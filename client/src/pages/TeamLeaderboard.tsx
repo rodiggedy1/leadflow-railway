@@ -47,10 +47,10 @@ export default function TeamLeaderboard() {
     return <AccessState title="Sign-in required" message="Open the login link provided by your manager to view the team leaderboard. An active team account is required." />;
   }
   const results = !resultsQuery.isError && !resultsQuery.isLoading && weeksReady && resultsQuery.data?.cleanerProfileId === meQuery.data.id && resultsQuery.data.selectionKey === selectionKey ? resultsQuery.data : null;
-  const unpublished = !overall && weeksReady && !weeks.some(week => week.weekStart === weekStart);
   const controls = <TeamLeaderboardHistoryControls key={`${meQuery.data.id}:${weekStart}`} weeks={weeks} weekStart={weekStart} overall={overall} coverageEnd={results?.period?.coverageEnd} onWeekChange={week => { setSelectedWeek(week); setOverall(false); }} loading={weeksQuery.isLoading || (!weeksReady && !weeksQuery.isError)} error={weeksQuery.isError ? "Unable to load saved weeks. Please contact your manager." : null}
     onRefresh={() => { void weeksQuery.refetch(); void resultsQuery.refetch(); }}>
-    {unpublished ? <p role="status">This week's results have not been published yet. Change week to view earlier results.</p> : resultsQuery.isError ? <p className="tl-history-error" role="alert">Unable to load team results for the selected view. Please contact your manager.</p> : !results && !weeksQuery.isLoading ? <p role="status">Loading your team results…</p> : null}
+    {results?.provisional && <p className="tl-history-message" role="status">Preliminary results: this week's review isn't finished yet, so these numbers may change. Final rankings determine job assignment priority.</p>}
+    {resultsQuery.isError ? <p className="tl-history-error" role="alert">Unable to load team results for the selected view. Please contact your manager.</p> : !results && !weeksQuery.isLoading ? <p role="status">Loading your team results…</p> : null}
   </TeamLeaderboardHistoryControls>;
   return <TeamLeaderboardView publication={results?.publication ?? null} ownTeamId={results?.ownTeamId ?? null} details={results?.details ?? {}} period={results?.period} overall={overall} onOverallChange={setOverall} controls={controls} />;
 }

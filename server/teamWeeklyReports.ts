@@ -1,7 +1,7 @@
 /** Phase 3 (2026-11-28): weekly team reports by SMS, sent only when an admin presses Send (no scheduled sending).
- * Owner-approved templates. Send first publishes the week's latest standings (the existing "publish from quality
- * records"), then builds every text from that published result, so the team's page shows exactly the same numbers.
- * If publishing fails, nothing is sent. No AI, no new analysis. Each attempt is one row in team_weekly_reports;
+ * Owner-approved templates. Every text is built from the same results as the admin page and the team portal
+ * (calculated from the saved quality records), so all three always agree; there is no publishing step.
+ * No AI, no new analysis. Each attempt is one row in team_weekly_reports;
  * (weekStart, teamId, attempt) is unique, so the same report is never sent twice by accident. */
 import type { Pool } from "mysql2/promise";
 import { rankAssessedScores } from "../shared/teamLeaderboardReviewScores";
@@ -12,7 +12,7 @@ import type { TeamLeaderboardRow } from "../shared/teamLeaderboard";
 /** A "pending" attempt older than this was interrupted: it may or may not have been sent. */
 export const PENDING_UNCERTAIN_MS = 2 * 60_000;
 
-/** Standings for a week: the live ones (preview) or the published ones (what is sent). */
+/** Standings for a week (the one source of truth shared with the admin page and the team portal). */
 export type ReportStandings = {
   weekEnd: string;
   teams: TeamLeaderboardRow[];
@@ -22,8 +22,6 @@ export type ReportWeek = ReportStandings & {
   teamAccounts: Record<string, { cleanerProfileId: number | null; reason?: string }>;
   /** null when final; otherwise the reason the week's numbers are provisional. */
   provisionalReason: string | null;
-  /** The week's current publication (for the publish step's change check). */
-  expectedPublicationId: string | null;
 };
 export type ReportProfile = { id: number; phone: string | null; language: string | null; isActive: number };
 export type ReportRow = {
@@ -42,10 +40,6 @@ export type ReportDeps = {
   readProfiles(ids: number[]): Promise<ReportProfile[]>;
   /** Each team account's personal link (the existing 30-day cleaner magic link, opening its team leaderboard). */
   links(profileIds: number[]): Promise<Map<number, string | null>>;
-  /** Publishes the week's latest standings (existing "publish from quality records"). Throws if it cannot. */
-  publish(weekStart: string, expectedPublicationId: string | null, agentId: number): Promise<void>;
-  /** The week's published standings, as the teams see them. */
-  readPublished(weekStart: string): Promise<ReportStandings>;
   store: ReportStore;
   sendSms(input: { to: string; content: string }): Promise<{ success: boolean; messageId?: string; error?: string }>;
   normalizePhone(phone: string): string | null;
@@ -75,7 +69,7 @@ export type TeamReportPreview = {
 export type TeamReportsView = { weekStart: string; weekEnd: string; provisional: boolean; provisionalReason: string | null; teams: TeamReportPreview[] };
 
 type Context = { week: ReportWeek; profiles: Map<number, ReportProfile>; links: Map<number, string | null>; rows: ReportRow[] };
-/** Builds every team's report from one set of standings (live for the preview, published for the send). */
+/** Builds every team's report from the week's standings. */
 function buildReports(deps: ReportDeps, weekStart: string, standings: ReportStandings, ctx: Context): TeamReportsView {
   const ranked = rankAssessedScores(standings.teams, standings.details as never).filter(team => team.eligibleJobs > 0);
   const rankedTeams = ranked.filter(team => team.rank !== null).length;
@@ -127,11 +121,9 @@ export async function previewTeamReports(deps: ReportDeps, weekStart: string): P
 
 export type SendOutcome = { teamId: string; teamName: string;
   result: "sent" | "failed" | "skipped_no_phone" | "skipped_already_sent" | "skipped_pending" | "skipped_in_progress" | "skipped_no_jobs"; detail: string | null };
-export class ReportPublishError extends Error { constructor() { super("REPORTS_PUBLISH_FAILED"); } }
 
-/** Publishes the week's latest standings, then sends the selected teams' reports built from that publication, one at a
- * time; one team's problem never stops the others. Nothing is published or sent when no selected team can be sent.
- * If publishing fails, nothing is sent (ReportPublishError). Without `resend`, a team already sent is skipped. */
+/** Sends the selected teams' reports (exactly the previewed texts), one at a time; one team's problem never stops the
+ * others. Without `resend`, a team already sent is skipped. */
 export async function sendTeamReports(deps: ReportDeps, input: { weekStart: string; teamIds: string[]; resend: boolean; seenAttempts?: number }, agentId: number): Promise<SendOutcome[]> {
   const ctx = await loadContext(deps, input.weekStart);
   const view = buildReports(deps, input.weekStart, ctx.week, ctx);
@@ -150,13 +142,11 @@ export async function sendTeamReports(deps: ReportDeps, input: { weekStart: stri
     toSend.push(teamId);
   }
   if (toSend.length) {
-    // Publish first; the texts are then built from exactly what the teams will see on their page.
-    try { await deps.publish(input.weekStart, ctx.week.expectedPublicationId, agentId); } catch { throw new ReportPublishError(); }
-    const published = buildReports(deps, input.weekStart, await deps.readPublished(input.weekStart), ctx);
+    const published = view;
     for (const teamId of toSend) {
       const team = published.teams.find(candidate => candidate.teamId === teamId);
       if (!team || team.issue || !team.phone || !team.cleanerProfileId) {
-        outcomes.set(teamId, { teamId, teamName: team?.teamName ?? "", result: team ? "skipped_no_phone" : "skipped_no_jobs", detail: team?.issue ?? "This team has no jobs in the published results." });
+        outcomes.set(teamId, { teamId, teamName: team?.teamName ?? "", result: team ? "skipped_no_phone" : "skipped_no_jobs", detail: team?.issue ?? "This team has no jobs this week." });
         continue;
       }
       const at = deps.now();
@@ -211,13 +201,12 @@ export function createReportStore(pool: Pool): ReportStore {
 }
 
 /** Reads the week exactly as the leaderboard page does (same live standings and team links). */
-export function readReportWeek(live: { snapshot: { period?: { weekEnd?: string } | null }; countsComplete: boolean; expectedPublicationId: string | null },
+export function readReportWeek(live: { snapshot: { period?: { weekEnd?: string } | null }; countsComplete: boolean },
   restricted: { publication: { teams: TeamLeaderboardRow[] }; details: ReportWeek["details"] }, teamAccounts: ReportWeek["teamAccounts"],
   analysis: { state: string; scope: string | null }, weekStart: string): ReportWeek {
   const final = analysis.state === "complete" && analysis.scope === "week";
   return {
     weekEnd: live.snapshot.period?.weekEnd ?? shiftBookingDate(weekStart, 6), teams: restricted.publication.teams, details: restricted.details, teamAccounts,
     provisionalReason: !final ? "The week's complaint analysis is not complete." : !live.countsComplete ? "Some of the week's job counts are incomplete." : null,
-    expectedPublicationId: live.expectedPublicationId,
   };
 }

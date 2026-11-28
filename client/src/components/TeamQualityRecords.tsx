@@ -39,7 +39,6 @@ export function TeamQualityRecords({ agentId, weekStart, fromRecords, onToggleRe
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const publish = trpc.leadflowJobs.leaderboard.history.publishFromRecords.useMutation({ retry: false });
   const run = async (work: () => Promise<unknown>, done: string) => {
     if (busy) return;
     setBusy(true); setMessage(null);
@@ -50,13 +49,7 @@ export function TeamQualityRecords({ agentId, weekStart, fromRecords, onToggleRe
   return <section className="tl-history-admin" aria-label="Quality records">
     <div className="tl-history-heading"><div><h3>Quality records</h3><p>Complaints from texts, emails, calls, ratings and sign-offs are detected, categorised, matched to the visit and team, de-duplicated and scored automatically. No staff action is needed; overrides are optional.</p></div>
       <button type="button" onClick={() => setOpen(!open)}>{open ? "Hide records" : "Show records"}</button></div>
-    <div className="tl-history-buttons">
-      <button type="button" onClick={() => onToggleRecords(!fromRecords)}>{fromRecords ? "Show published results" : "Show this week's automatic scores"}</button>
-      {fromRecords && <button type="button" className="tl-history-primary" disabled={busy} onClick={() => {
-        if (!window.confirm("Publish this week's scores from the saved quality records? Teams will see the new results. No texts are sent.")) return;
-        void run(() => publish.mutateAsync({ requestId: crypto.randomUUID(), weekStart, expectedPublicationId: expectedPublicationId ?? null }), "Published from quality records.");
-      }}>Publish these scores</button>}
-    </div>
+    {/* No publishing step: team pages and texts always show these same automatic scores (owner, 2026-11-28). */}
     {message && <p role="status">{message}</p>}
     {open && <QualityRecordsList agentId={agentId} weekStart={weekStart} onChanged={onChanged} />}
   </section>;

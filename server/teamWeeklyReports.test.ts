@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildTeamReportMessage, plainText, reportLanguage, reportWeekRange, PRELIMINARY_NOTICE, type TeamReportFacts } from "../shared/teamWeeklyReport";
-import { previewTeamReports, sendTeamReports, PENDING_UNCERTAIN_MS, ReportPublishError, type ReportDeps, type ReportRow, type ReportStandings, type ReportWeek } from "./teamWeeklyReports";
+import { previewTeamReports, sendTeamReports, PENDING_UNCERTAIN_MS, type ReportDeps, type ReportRow, type ReportWeek } from "./teamWeeklyReports";
 import { TEAM_SCORE_METRICS } from "../shared/teamLeaderboard";
 import { rankAssessedScores } from "../shared/teamLeaderboardReviewScores";
 import { normalizePhone } from "./utils/phone";
@@ -56,13 +56,13 @@ function week(change: Partial<ReportWeek> = {}): ReportWeek {
     details: { "1": { complaintCases: 2 }, "2": { complaintCases: 0 }, "3": { complaintCases: 0 }, "4": { complaintCases: 0 }, "6": { complaintCases: 1 } },
     teamAccounts: { "1": { cleanerProfileId: 11 }, "2": { cleanerProfileId: 12 }, "3": { cleanerProfileId: 13 }, "4": { cleanerProfileId: 14 }, "5": { cleanerProfileId: 15 },
       "6": { cleanerProfileId: null, reason: "missing_cleaner_account" } },
-    provisionalReason: null, expectedPublicationId: "pub-1",
+    provisionalReason: null,
     ...change,
   };
 }
 function deps(change: Partial<ReportDeps> = {}, w = week()) {
   const rows: ReportRow[] = [], calls: string[] = [];
-  let clock = Date.parse("2026-11-29T14:00:00Z"), published: ReportStandings | null = null;
+  let clock = Date.parse("2026-11-29T14:00:00Z");
   const sent: Array<{ to: string; content: string }> = [];
   const d: ReportDeps = {
     readWeek: vi.fn(async () => w),
@@ -70,8 +70,6 @@ function deps(change: Partial<ReportDeps> = {}, w = week()) {
       { id: 11, phone: "(302) 555-0111", language: "en", isActive: 1 }, { id: 12, phone: "+13025550112", language: "es", isActive: 1 },
       { id: 13, phone: "555", language: "en", isActive: 1 }, { id: 14, phone: "+13025550114", language: "en", isActive: 1 }, { id: 15, phone: "+13025550115", language: "en", isActive: 1 }]),
     links: vi.fn(async (ids: number[]) => new Map(ids.map(id => [id, LINK.replace("a".repeat(64), String(id).repeat(32).slice(0, 64).padEnd(64, "0"))]))),
-    publish: vi.fn(async () => { calls.push("publish"); published = structuredClone({ weekEnd: w.weekEnd, teams: w.teams, details: w.details }); }),
-    readPublished: vi.fn(async () => { if (!published) throw new Error("nothing published"); return published; }),
     store: {
       list: async () => rows.map(r => ({ ...r })),
       reserve: async r => { if (rows.some(x => x.weekStart === r.weekStart && x.teamId === r.teamId && x.attempt === r.attempt)) return "duplicate"; rows.push({ ...r, id: rows.length + 1 }); return rows.length; },
@@ -142,7 +140,7 @@ describe("preview", () => {
     expect(view.teams.find(t => t.teamId === "3")!.issue).toBe("The team account's phone number is not a valid US mobile number.");
     expect(view.teams.find(t => t.teamId === "6")!.issue).toBe("No team account is linked to this team.");
     expect(view.teams.map(t => t.teamId)).not.toContain("5"); // no jobs this week
-    expect(d.publish).not.toHaveBeenCalled(); expect(d.sendSms).not.toHaveBeenCalled();
+    expect(d.sendSms).not.toHaveBeenCalled();
   });
   it("a team whose personal link cannot be prepared is skipped with that reason", async () => {
     const { d } = deps({ links: vi.fn(async (ids: number[]) => new Map(ids.map(id => [id, id === 11 ? null : LINK]))) });
@@ -150,42 +148,28 @@ describe("preview", () => {
   });
 });
 
-describe("publish, then send", () => {
-  it("publishes the week's latest standings once, then texts each team the report built from the published results", async () => {
+describe("send: the same results as the admin page and team portal, no publishing step", () => {
+  it("texts each team exactly its previewed report; nothing is published", async () => {
     const { d, rows, sent, calls } = deps();
     const preview = await previewTeamReports(d, "2026-11-22");
     const outcomes = await sendTeamReports(d, { weekStart: "2026-11-22", teamIds: ["3", "1", "6", "2"], resend: false }, 7);
     expect(outcomes.map(o => [o.teamName, o.result])).toEqual([["Team Cielo", "skipped_no_phone"], ["Team Alba", "sent"], ["Team Faro", "skipped_no_phone"], ["Team Brisa", "sent"]]);
-    expect(calls).toEqual(["publish", "send", "send"]);
-    expect(d.publish).toHaveBeenCalledWith("2026-11-22", "pub-1", 7);
+    expect(calls).toEqual(["send", "send"]);
     expect(sent.map(s => s.to)).toEqual(["+13025550111", "+13025550112"]);
     expect(sent[0].content).toBe(preview.teams.find(t => t.teamId === "1")!.message); // preview identical to the text
     expect(sent[1].content).toBe(preview.teams.find(t => t.teamId === "2")!.message);
     expect(rows.map(r => [r.teamId, r.attempt, r.status, r.language])).toEqual([[1, 1, "sent", "en"], [2, 1, "sent", "es"]]);
-    expect(rows[0].messageText).toBe(sent[0].content);
+    expect(Object.keys(d)).not.toContain("publish");
   });
-  it("the texts use the PUBLISHED numbers (what the team page shows), even if the live numbers moved since the preview", async () => {
+  it("a complaint recorded since the preview is in the text, because the text is built from the current results", async () => {
     const w = week();
     const { d, sent } = deps({}, w);
-    d.publish = vi.fn(async () => { /* someone recorded one more complaint for Alba just before Send */ });
-    d.readPublished = vi.fn(async () => ({ weekEnd: w.weekEnd, teams: w.teams, details: { ...w.details, "1": { complaintCases: 3 } } }));
+    await previewTeamReports(d, "2026-11-22");
+    w.details = { ...w.details, "1": { complaintCases: 3 } };
     await sendTeamReports(d, { weekStart: "2026-11-22", teamIds: ["1"], resend: false }, 7);
     expect(sent[0].content).toContain("🧹 Cleaning complaints: 3");
   });
-  it("if publishing fails, nothing is sent and nothing is recorded", async () => {
-    const { d, rows, sent } = deps({ publish: vi.fn(async () => { throw new Error("WEEK_REVIEW_NOT_READY"); }) });
-    await expect(sendTeamReports(d, { weekStart: "2026-11-22", teamIds: ["1", "2"], resend: false }, 7)).rejects.toBeInstanceOf(ReportPublishError);
-    expect(sent).toEqual([]); expect(rows).toEqual([]);
-  });
-  it("nothing to send (already sent or no phone): nothing is published or sent", async () => {
-    const { d, sent } = deps();
-    await sendTeamReports(d, { weekStart: "2026-11-22", teamIds: ["1"], resend: false }, 7);
-    vi.mocked(d.publish).mockClear();
-    const again = await sendTeamReports(d, { weekStart: "2026-11-22", teamIds: ["1", "3"], resend: false }, 8);
-    expect(again.map(o => o.result)).toEqual(["skipped_already_sent", "skipped_no_phone"]);
-    expect(d.publish).not.toHaveBeenCalled(); expect(sent).toHaveLength(1);
-  });
-  it("preliminary week: published and sent texts carry the preliminary notice", async () => {
+  it("preliminary week: the texts carry the preliminary notice", async () => {
     const { d, sent, rows } = deps({}, week({ provisionalReason: "The week's complaint analysis is not complete." }));
     await sendTeamReports(d, { weekStart: "2026-11-22", teamIds: ["1", "2"], resend: false }, 7);
     expect(sent[0].content.startsWith(PRELIMINARY_NOTICE.en + "\n🏆")).toBe(true);
@@ -245,7 +229,7 @@ describe("scope", () => {
     expect(router).toContain("sendTeamReports: admin.input(sendTeamReportsInputSchema).mutation(");
     expect(router).toContain("db.insert(cleanerMagicLinkTokens).values({ cleanerProfileId: id, token, expiresAt: new Date(now + 30 * 86_400_000), used: 0 })");
     expect(router).toContain("withTeamLeaderboardDestination(");
-    expect(router).toContain("await service().publishFromRecords(agentId, { requestId: randomUUID(), weekStart: week, expectedPublicationId });");
+    expect(router).not.toMatch(/async publish\(week|readPublished/); // no publishing step before sending
     expect(readFileSync("server/internalCron.ts", "utf8")).not.toMatch(/teamWeeklyReports|sendTeamReports/);
   });
   it("migration 0084 is unchanged and still the last one (no new migration)", async () => {

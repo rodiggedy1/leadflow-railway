@@ -86,8 +86,6 @@ const reportCall = async <T>(fn: () => Promise<T>): Promise<T> => {
   try { return await fn(); }
   catch (error) {
     if (error instanceof TRPCError) throw error;
-    if (error instanceof Error && error.message === "REPORTS_PUBLISH_FAILED")
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Publishing this week's results failed, so no reports were sent. Check the week's job counts, then try again." });
     throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Team reports could not be loaded or sent. Check each team's status before trying again." });
   }
 };
@@ -135,16 +133,6 @@ export function createTeamLeaderboardHistoryRouter(options: { resolveService?: (
         }
         return result;
       },
-      async publish(week, expectedPublicationId, agentId) {
-        const { randomUUID } = await import("node:crypto");
-        await service().publishFromRecords(agentId, { requestId: randomUUID(), weekStart: week, expectedPublicationId });
-      },
-      async readPublished(week) {
-        const snapshot = await service().published({ weekStart: week });
-        if (snapshot.period?.weekStart !== week) throw new Error("REPORTS_PUBLISHED_WEEK_MISMATCH");
-        const restricted = restrictTeamLeaderboardAdminPublication(snapshot);
-        return { weekEnd: snapshot.period.weekEnd, teams: restricted.publication.teams, details: restricted.details as never };
-      },
       readProfiles: ids => db.select({ id: cleanerProfiles.id, phone: cleanerProfiles.phone, language: cleanerProfiles.language, isActive: cleanerProfiles.isActive })
         .from(cleanerProfiles).where(inArray(cleanerProfiles.id, ids)),
       store: reports.createReportStore(pool),
@@ -164,12 +152,22 @@ export function createTeamLeaderboardHistoryRouter(options: { resolveService?: (
     })),
     weeksForMe: cleanerProcedure.query(({ ctx }) => safe(async () => {
       const identity = await cleanerIdentity(ctx);
-      return { cleanerProfileId: identity.id, weeks: await service().weeks() };
+      // Every week up to this one: the team page never shows "not published".
+      return { cleanerProfileId: identity.id, weeks: await service().teamWeeks() };
     })),
     forMe: cleanerProcedure.input(historySelectionSchema).query(({ ctx, input }) => safe(async () => {
       const identity = await cleanerIdentity(ctx);
-      const snapshot = await service().published(input);
-      return { ...restrictTeamLeaderboardPublication(snapshot, identity.team, identity.id), selectionKey: input.summary ? "summary" : snapshot.period?.weekStart ?? "latest" };
+      // Same results as the admin page and the SMS reports (calculated from the saved quality records), so a new
+      // complaint or a recalculated score shows here automatically. Only this team's own complaints are returned.
+      if (input.summary) {
+        const summary = await service().teamSummary();
+        return { ...restrictTeamLeaderboardPublication(summary, identity.team, identity.id), selectionKey: "summary", provisional: false };
+      }
+      const weekStart = input.weekStart ?? (await service().teamWeeks())[0].weekStart;
+      const week = await service().live(weekStart);
+      const analysis = week.historyId ? null : await weekAnalysis().status(weekStart);
+      const provisional = analysis !== null && (!(analysis.state === "complete" && analysis.scope === "week") || !week.countsComplete);
+      return { ...restrictTeamLeaderboardPublication(week.snapshot, identity.team, identity.id), selectionKey: week.snapshot.period?.weekStart ?? weekStart, provisional };
     })),
     startReview: admin.input(reviewStartSchema).mutation(({ ctx, input }) => safe(async () => ({ agentId: ctx.agent.agentId, ...await service().start(ctx.agent.agentId, input) }))),
     reviewRuns: admin.input(teamEvidenceWeekInputSchema).query(({ ctx, input }) => safe(async () => ({ agentId: ctx.agent.agentId, runs: await service().runs(input.weekStart) }))),

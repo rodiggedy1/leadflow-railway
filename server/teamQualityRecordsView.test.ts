@@ -44,12 +44,12 @@ describe("quality records staff screen", () => {
     expect(html).toContain("No reply is re-sent.");
     expect(html).toContain("Code: QUALITY_PROCESSING_FAILED");
   });
-  it("keeps the panel closed (nothing read) until staff open it, with the live/published toggle always available", () => {
+  it("keeps the panel closed (nothing read) until staff open it; no publishing buttons (team pages update automatically)", () => {
     const html = renderToStaticMarkup(React.createElement(TeamQualityRecords, { agentId: 7, weekStart: "2026-11-22", fromRecords: false, onToggleRecords: vi.fn(), expectedPublicationId: null, onChanged: vi.fn() }));
-    expect(html).toContain("Show records"); expect(html).toContain("Show this week&#x27;s automatic scores");
+    expect(html).toContain("Show records");
     expect(html).toContain("No staff action is needed; overrides are optional.");
     expect(html).not.toContain("Counted against a team");
     const live = renderToStaticMarkup(React.createElement(TeamQualityRecords, { agentId: 7, weekStart: "2026-11-22", fromRecords: true, onToggleRecords: vi.fn(), expectedPublicationId: null, onChanged: vi.fn() }));
-    expect(live).toContain("Publish these scores"); expect(live).toContain("Show published results");
+    for (const page of [html, live]) { expect(page).not.toContain("Publish these scores"); expect(page).not.toContain("Show published results"); expect(page).not.toContain("Show this week&#x27;s automatic scores"); }
   });
 });

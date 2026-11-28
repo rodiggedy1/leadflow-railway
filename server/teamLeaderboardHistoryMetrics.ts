@@ -353,6 +353,8 @@ export function aggregateTeamPublications(records: Array<{ id: string; published
   return result;
 }
 
+/** Label of a week calculated from the saved quality records. */
+export const RECORDS_PUBLICATION_LABEL = "Calculated from saved quality records";
 export type StoredIncident = IncidentForScoring & { reportedAtMs: number; severity: string; jobDate?: string | null; customerName?: string | null; jobCustomerName?: string | null };
 const CATEGORY_LABELS: Record<string, string> = { cleaning_quality: "Cleaning quality complaint", team_service: "Team service complaint" };
 /** The customer's own complaint, never a generic label (owner, 2026-11-28); the category label only if no words were saved. */
@@ -402,7 +404,7 @@ export function buildTeamWeekPublicationFromIncidents(counts: TeamWeekCounts, in
     });
   }
   const result: ReviewedSnapshot = { period: { ...counts.period }, publication: {
-    weekLabel: `${counts.period.weekStart} – ${counts.period.weekEnd}`, nextWeekLabel: "", publishedLabel: "Calculated from saved quality records", teams, ownIncidents,
+    weekLabel: `${counts.period.weekStart} – ${counts.period.weekEnd}`, nextWeekLabel: "", publishedLabel: RECORDS_PUBLICATION_LABEL, teams, ownIncidents,
   }, details, reviewMetadata: { countsComplete: counts.complete, warnings, unmatchedWarnings: [], incidents: incidentRecords } };
   return result;
 }

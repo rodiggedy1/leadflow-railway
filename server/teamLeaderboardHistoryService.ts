@@ -3,7 +3,9 @@ import { historySelectionSchema, reviewPublishSchema, reviewStartSchema } from "
 import type { TeamEvidenceWeekInput, TeamEvidenceWindow } from "../shared/teamLeaderboardEvidence";
 import type { TeamEvidenceAuditRead } from "./teamLeaderboardEvidenceService";
 import type { ReviewFailure, ReviewRecord, TeamHistoryRepository } from "./teamLeaderboardHistoryRepository";
-import { aggregateTeamPublications, buildTeamWeekPublication, buildTeamWeekPublicationFromIncidents, type StoredIncident, type TeamWeekCounts } from "./teamLeaderboardHistoryMetrics";
+import { aggregateTeamPublications, buildTeamWeekPublication, buildTeamWeekPublicationFromIncidents, RECORDS_PUBLICATION_LABEL, type StoredIncident, type TeamWeekCounts } from "./teamLeaderboardHistoryMetrics";
+import { getEasternBusinessDate } from "./leadflowJobsService";
+import { shiftBookingDate } from "../shared/bookingReschedule";
 import type { QualitySignal } from "./teamQualityIncidents";
 import type { QualityCategory } from "../shared/teamQualityIncidents";
 import { reviewTeamCommunicationSnapshot, TEAM_WEEKLY_REVIEW_TIME_LIMIT_MS, type TeamWeeklyReviewStatus } from "./teamWeeklyReviewService";
@@ -64,6 +66,23 @@ export function createTeamLeaderboardHistoryService(options: {
     });
     if (!weeks.some(week => week.weekStart === seed.weekStart)) weeks.push(clone(seed));
     return weeks.sort((a, b) => b.weekStart.localeCompare(a.weekStart));
+  }
+  /** THE source of truth for a week, used by the admin page, the team portal and the SMS reports: calculated every
+   * time from the saved quality records and the week's jobs, so a new complaint or a recalculated score shows
+   * everywhere at once. Only a past week reviewed by the older AI review that has no saved quality records keeps its
+   * historical result (there is nothing to calculate it from). */
+  async function teamWeek(weekStart: string) {
+    const quality = options.quality ?? fail("QUALITY_RECORDS_UNAVAILABLE");
+    const window = resolveTeamEvidenceWindow({ weekStart }, new Date(clock()));
+    await quality.refresh?.(weekStart).catch(() => undefined);
+    const incidents = await quality.readIncidents(weekStart);
+    const history = (await publications()).find(week => week.weekStart === weekStart);
+    if (history && !incidents.length && history.snapshot.publication.publishedLabel !== RECORDS_PUBLICATION_LABEL) {
+      const metadata = (history.snapshot as { reviewMetadata?: { countsComplete?: boolean } }).reviewMetadata;
+      return { snapshot: clone(history.snapshot), countsComplete: metadata?.countsComplete ?? true, expectedPublicationId: history.id, historyId: history.id as string | null };
+    }
+    const counts = await options.readCounts(window);
+    return { snapshot: buildTeamWeekPublicationFromIncidents(counts, incidents), countsComplete: counts.complete, expectedPublicationId: history?.id ?? null, historyId: null as string | null };
   }
   async function expectedId(weekStart: string): Promise<string | null> {
     return (await publications()).find(week => week.weekStart === weekStart)?.id ?? null;
@@ -174,12 +193,33 @@ export function createTeamLeaderboardHistoryService(options: {
     },
     /** Phase 2: this week's scores from saved quality records (no AI). Read-only. */
     async live(weekStart: string) {
-      const quality = options.quality ?? fail("QUALITY_RECORDS_UNAVAILABLE");
-      const window = resolveTeamEvidenceWindow({ weekStart }, new Date(clock()));
-      await quality.refresh?.(weekStart).catch(() => undefined);
-      const counts = await options.readCounts(window);
-      const incidents = await quality.readIncidents(weekStart);
-      return { snapshot: buildTeamWeekPublicationFromIncidents(counts, incidents), countsComplete: counts.complete, expectedPublicationId: await expectedId(weekStart) };
+      return teamWeek(weekStart);
+    },
+    /** The weeks a team can open: every week up to this one (back to the oldest saved week, at most a year), so no
+     * week is ever "not published". */
+    async teamWeeks(): Promise<WeekOption[]> {
+      const today = getEasternBusinessDate(new Date(clock()));
+      const current = shiftBookingDate(today, -new Date(`${today}T12:00:00Z`).getUTCDay());
+      const saved = (await publications()).map(week => week.weekStart).filter(week => week <= current).sort();
+      const oldest = [saved[0], shiftBookingDate(current, -7 * 7)].filter(Boolean).sort()[0]!;
+      const floor = shiftBookingDate(current, -7 * 52);
+      const weeks: WeekOption[] = [];
+      for (let week = current; week >= oldest && week >= floor; week = shiftBookingDate(week, -7)) {
+        const weekEnd = shiftBookingDate(week, 6);
+        weeks.push({ id: `week:${week}`, weekStart: week, weekEnd, coverageEnd: weekEnd < today ? weekEnd : today, publishedAtMs: clock() });
+      }
+      return weeks;
+    },
+    /** All weeks combined (the team page Summary), from the same per-week results. */
+    async teamSummary(): Promise<HistorySnapshot> {
+      const weeks = await this.teamWeeks();
+      const records = [];
+      for (const week of weeks) {
+        const result = await teamWeek(week.weekStart);
+        const snapshot = result.historyId === LEGACY_TEAM_WEEK_ID ? legacyTeamSnapshotForSummary(result.snapshot) : result.snapshot;
+        records.push({ id: week.id, weekStart: week.weekStart, weekEnd: week.weekEnd, coverageEnd: week.coverageEnd, publishedAtMs: week.publishedAtMs, snapshot });
+      }
+      return aggregateTeamPublications(records);
     },
     /** Phase 2: publish the week from saved quality records (explicit staff action; Phase 3 schedules it). */
     async publishFromRecords(actorId: number, input: { requestId: string; weekStart: string; expectedPublicationId: string | null }) {

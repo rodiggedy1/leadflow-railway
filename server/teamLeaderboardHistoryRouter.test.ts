@@ -38,6 +38,9 @@ beforeEach(() => {
     start: vi.fn(async () => ({ id, weekStart: "2026-11-15", status: "reading" })),
     runs: vi.fn(async () => []), draft: vi.fn(async () => ({ id, status: "completed", private: "SYNTHETIC_REVIEW_ONLY" })),
     publish: vi.fn(async () => ({ id, publishedAtMs: 1 })) };
+  // Team pages read the same week results as the admin page (no publishing step); here they return the same fixture.
+  Object.assign(service, { live: vi.fn(async (weekStart: string) => ({ snapshot: await service.published({ weekStart }), countsComplete: true, historyId: "legacy-2026-11-15" })),
+    teamSummary: vi.fn(async () => service.published({ summary: true })), teamWeeks: vi.fn(async () => service.weeks()) });
   route = createTeamLeaderboardHistoryRouter({ resolveService: () => service as TeamLeaderboardHistoryService });
 });
 
