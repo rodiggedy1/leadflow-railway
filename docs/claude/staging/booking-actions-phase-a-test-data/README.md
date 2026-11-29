@@ -12,6 +12,8 @@ Fictional customers in the **staging** database for testing the unified booking-
 | Kim (Phase A Test), 202-555-0116 | Launch27 only (`990116`, fictional) | in 4 days | Claude: skip | Must show "Manual action required — Launch27" and no Approve |
 | Lena (Phase A Test), 202-555-0117 | `STG-PA-L` one-time, 10 AM | in 6 days | Claude: **Reschedule** 3 days later at 2 PM | Approve reschedule, then Send confirmation (simulated) |
 
+After the confirmation step the task stays open: close it with **Mark done**, tick the confirmation box, then **Confirm & close task**.
+
 Two fictional teams are created: `Team One (Phase A Test)` (assigned to every booking) and `Team Two (Phase A Test)`.
 Payment status is `not_started` and no payment records exist, so nothing can be charged. Staging's text simulator records confirmations instead of sending them.
 Opening one of these bookings in Booking CRM shows "no linked portal account" on the team-link button: the fictional teams have no portal profile (existing behaviour).
