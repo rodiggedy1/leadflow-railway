@@ -1,0 +1,99 @@
+// Phase 2 / Phase A (owner-approved 2026-11-29): the smallest addition to the existing SMS instructions, Claude's proposal
+// format, and the draft confirmation texts. Offline, no AI calls, invented data.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { SMS_HISTORY_AND_RECORDS_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
+import { bookingActionRecordSchema, bookingActionRequestSchema, bookingConfirmationText, modelBookingActionSchema } from "../../shared/claudeBookingActions";
+import { attachProposedBookingAction } from "./claudeBookingActions";
+
+const ADDED = "\nOTHER VISIT CHANGES (";
+const quote = "skip next week's cleaning";
+async function attach(raw: unknown, inbound = `Hi, can we ${quote}? Thanks`) {
+  let saved: any = null;
+  const tx = { insert: () => ({ values: async (row: any) => { saved = JSON.parse(row.metadata); } }) };
+  const ok = await attachProposedBookingAction(tx as any, { id: 7, items: [{ id: "item-1", evidenceQuote: inbound }] }, raw, inbound);
+  return { ok, saved };
+}
+const base = { visitDate: "2026-12-05", newDate: null, newTime: null, evidenceQuote: quote };
+
+describe("SMS instructions: one added paragraph, the rest byte-identical", () => {
+  it("the existing instructions are unchanged (same text as main) and the addition comes once, at the end", () => {
+    const cut = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.indexOf(ADDED);
+    expect(cut).toBeGreaterThan(0);
+    const existing = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(0, cut);
+    expect(createHash("sha256").update(existing).digest("hex")).toBe("cee687aec044427a896956bee5ba12d4bff04fbbdb6b4a90d64702f1e593c0cc");
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.split(ADDED)).toHaveLength(2);
+    const added = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(cut);
+    expect(added.length).toBeLessThan(800);
+    for (const phrase of ['{"type":"skip_visit"}', "never for stopping or cancelling all cleanings", '"type":"update_instructions"', '"type":"reassign_team"',
+      'scope "future" (that visit and every later one) only when the customer clearly says so', "The same staff-approval rule applies."]) expect(added).toContain(phrase);
+  });
+  it("no other prompt, model, transport or cache setting is touched by the booking-change code", () => {
+    const source = readFileSync("server/instinct/claudeBookingActions.ts", "utf8") + readFileSync("server/bookingVisitChangeService.ts", "utf8");
+    expect(source).not.toMatch(/runInitialLeadDraft|claudeAgentClient|cacheTtl|SESSION_MODEL_ID|sendSms|openphone/i);
+  });
+});
+
+describe("Claude's proposals", () => {
+  it("accepts the three new shapes and still accepts the existing shape unchanged", () => {
+    expect(modelBookingActionSchema.safeParse({ type: "skip_visit", ...base }).success).toBe(true);
+    expect(modelBookingActionSchema.safeParse({ type: "update_instructions", ...base, scope: "future", instructions: "Use the side door." }).success).toBe(true);
+    expect(modelBookingActionSchema.safeParse({ type: "reassign_team", ...base, scope: "visit", teamName: null }).success).toBe(true);
+    expect(modelBookingActionSchema.safeParse({ type: "cancel_visit", ...base }).success).toBe(true);
+    expect(modelBookingActionSchema.safeParse({ type: "skip_visit", ...base, teamId: 3 }).success).toBe(false); // staff choose teams, never Claude
+    expect(modelBookingActionSchema.safeParse({ type: "pause_series", ...base }).success).toBe(false); // later phases are not accepted
+  });
+  it("a skip becomes a proposed skip of that one visit", async () => {
+    const { ok, saved } = await attach({ type: "skip_visit", ...base, scope: "future" });
+    expect(ok).toBe(true);
+    expect(saved.request).toEqual({ type: "skip_visit", ...base, jobId: null, scope: "visit", instructions: null, teamId: null, teamName: null });
+    expect(saved.status).toBe("proposed"); expect(saved.source).toBe("claude");
+  });
+  it("instructions need the customer's instructions; a team request never carries a team id", async () => {
+    expect((await attach({ type: "update_instructions", ...base, scope: "visit" })).ok).toBe(false);
+    const instructions = await attach({ type: "update_instructions", ...base, scope: "future", instructions: "  Use the side door.  " });
+    expect(instructions.saved.request).toMatchObject({ scope: "future", instructions: "Use the side door.", teamId: null });
+    const team = await attach({ type: "reassign_team", ...base, teamName: "Team Blue" });
+    expect(team.saved.request).toMatchObject({ scope: "visit", teamId: null, teamName: "Team Blue", instructions: null });
+  });
+  it("the evidence must be the customer's own words in the current message", async () => {
+    expect((await attach({ type: "skip_visit", ...base, evidenceQuote: "skip all cleanings" })).ok).toBe(false);
+  });
+  it("existing reschedule/cancel proposals are stored exactly as before (no new fields)", async () => {
+    const { saved } = await attach({ type: "cancel_visit", ...base });
+    expect(Object.keys(saved.request).sort()).toEqual(["evidenceQuote", "jobId", "newDate", "newTime", "type", "visitDate"]);
+  });
+  it("every record saved before Phase A still reads exactly as stored", () => {
+    const old = { version: 1, taskId: 4, source: "claude", itemId: "item-1", revision: 1, status: "closed",
+      request: { type: "reschedule_visit", visitDate: "2026-11-30", jobId: 12, newDate: "2026-12-02", newTime: "14:00", evidenceQuote: "Friday" },
+      execution: { by: { id: "1", name: "Ana" }, at: 1, bookingId: 3, jobId: 12, publicBookingNumber: "B-1", canonicalVisit: true,
+        previous: { date: "2026-11-30", time: "10:00" }, expected: { date: "2026-12-02", time: "14:00", arrivalWindow: null, cancelled: false },
+        availabilityConfirmed: true, lateRescheduleWarning: false },
+      verification: null, confirmation: null, history: [] };
+    expect(bookingActionRecordSchema.parse(old)).toEqual(old);
+    expect(bookingActionRequestSchema.parse(old.request)).toEqual(old.request);
+  });
+});
+
+describe("draft confirmation texts (staff review and can edit before sending)", () => {
+  const common = { customerName: "Maya Lane", date: "2026-12-05", time: "10:00", arrivalWindow: null };
+  it("skip names the next visit", () => {
+    expect(bookingConfirmationText({ ...common, type: "skip_visit", next: { date: "2026-12-12", time: "10:00", arrivalWindow: null } }))
+      .toBe("Hi Maya, your cleaning on Saturday, December 5 has been skipped. Your next cleaning is Saturday, December 12 at 10:00 AM. – Maids in Black");
+    expect(bookingConfirmationText({ ...common, type: "skip_visit", next: { date: "2026-12-12", time: "08:00", arrivalWindow: { start: "08:00", end: "12:00" } } }))
+      .toContain("Your next cleaning is Saturday, December 12, with your arrival window of 8:00 AM–12:00 PM.");
+  });
+  it("instructions and team say which visits", () => {
+    expect(bookingConfirmationText({ ...common, type: "update_instructions", scope: "visit" }))
+      .toBe("Hi Maya, thank you! We've added your instructions for your cleaning on Saturday, December 5. – Maids in Black");
+    expect(bookingConfirmationText({ ...common, type: "update_instructions", scope: "future" }))
+      .toBe("Hi Maya, thank you! We've added your instructions for your cleaning on Saturday, December 5 and your future cleanings. – Maids in Black");
+    expect(bookingConfirmationText({ ...common, type: "reassign_team", scope: "future" }))
+      .toBe("Hi Maya, we've updated the cleaning team for your cleaning on Saturday, December 5 and your future cleanings. – Maids in Black");
+  });
+  it("the owner-approved reschedule and cancel wording is unchanged", () => {
+    expect(bookingConfirmationText({ ...common, type: "cancel_visit" })).toBe("Hi Maya, your cleaning on Saturday, December 5 has been cancelled. If you'd like to book again, just reply here. – Maids in Black");
+    expect(bookingConfirmationText({ ...common, type: "reschedule_visit" })).toBe("Hi Maya, you're all set! Your cleaning has been moved to Saturday, December 5 at 10:00 AM. – Maids in Black");
+  });
+});

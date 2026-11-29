@@ -55,3 +55,8 @@
 .cbc-label select:disabled { color: #a7a2b3; }
 .cbc-section textarea { min-height: 96px; padding: 10px 12px; line-height: 1.5; resize: vertical; }
 .cbc-label select:focus-visible, .cbc-label input:focus-visible, .cbc-section textarea:focus-visible, .cbc-section button:focus-visible, .cbc-setup-link:focus-visible { outline: 2px solid #b6a0e6; outline-offset: 2px; }
+
+/* Phase A (skip / instructions / team): the change buttons wrap on a narrow card; nothing else changes. */
+.cbc-segment-wrap { flex-wrap: wrap; border-radius: 14px; max-width: 100%; }
+.cbc-instructions { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.cbc-team { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }

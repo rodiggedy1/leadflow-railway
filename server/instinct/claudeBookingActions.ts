@@ -9,12 +9,12 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import {
   bookingCashAppPayments, bookingPaymentProfiles, bookings, cleanerPortalJobProgress, leadflowJobs,
-  opsChatMessages, paymentAuthorizations,
+  opsChatMessages, paymentAuthorizations, schedulingTeams,
 } from "../../drizzle/schema";
 import {
   BOOKING_ACTION_CHANNEL, BOOKING_ACTION_QUICK_ACTION, CLAUDE_BOOKING_ACTIONS_ENABLED, bookingActionKey, dismissedBookingActionKey,
   bookingActionRecordSchema, bookingActionRequestSchema, bookingConfirmationText, formatArrivalWindow, formatBookingDate,
-  formatBookingTime, modelBookingActionSchema,
+  formatBookingTime, isVisitChangeType, modelBookingActionSchema,
   type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView,
   type BookingActionVisit,
 } from "../../shared/claudeBookingActions";
@@ -26,8 +26,10 @@ import { authorizedScopeSchema, type ExtractionAction, type VerifiedIdentity } f
 import { cancelCanonicalBookingInTransaction } from "../bookingCancellationService";
 import { NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "../bookingLifecycleService";
 import { operationalBookingLocalTime, rescheduleOperationalBooking } from "../bookingRescheduleService";
+import { isRecurringBookingFrequency } from "../../shared/bookingReschedule";
+import { applyVisitChange, notesSha, planVisitChange, protectedFingerprint, readBackVisitChange, type VisitChangeKind, type VisitChangePlan } from "../bookingVisitChangeService";
 import type { getDb } from "../db";
-import { getEasternBusinessDate } from "../leadflowJobsService";
+import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "../leadflowJobsService";
 import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
 import { normalizePhone } from "../utils/phone";
 import { createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
@@ -57,6 +59,8 @@ const NOT_STARTED_PROGRESS = new Set(["assigned", "new", "not_started"]);
 const PAYMENT_SAFE_FOR_CANCEL = new Set(["not_started", "card_on_file"]);
 const ACTIVE_HOLD = ["authorized", "pending_card"];
 const INACTIVE_CASH_APP = new Set(["failed", "cancelled", "canceled"]);
+/** Skip: a Cash App payment still in progress is a staff decision (a paid one is history and does not block). */
+const PENDING_CASH_APP = new Set(["pending", "pending_payment", "needs_attention"]);
 const SENDING_STALE_MS = 2 * 60_000;
 // Created on first use: the task store also imports this module (it attaches proposals at task creation).
 let persistenceInstance: ReturnType<typeof createClaudeCustomerTaskPersistence> | undefined;
@@ -137,12 +141,16 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
     // A reschedule is proposed only once the customer has given the new date; otherwise the task stays manual
     // (staff can still set one up by hand).
     if (p.type === "reschedule_visit" && !p.newDate) return false;
+    // Instructions are proposed only with the customer's instructions; staff can still set one up by hand.
+    if (p.type === "update_instructions" && !p.instructions?.trim()) return false;
     const matching = task.items.find(item => item.evidenceQuote === p.evidenceQuote);
     const now = Date.now();
     await insertRecord(tx, {
       version: 1, taskId: task.id, source: "claude", itemId: matching?.id ?? (task.items.length === 1 ? task.items[0].id : null),
       request: { type: p.type, visitDate: p.visitDate, jobId: null, newDate: p.type === "reschedule_visit" ? p.newDate : null,
-        newTime: p.type === "reschedule_visit" ? p.newTime : null, evidenceQuote: p.evidenceQuote },
+        newTime: p.type === "reschedule_visit" ? p.newTime : null, evidenceQuote: p.evidenceQuote,
+        ...(isVisitChangeType(p.type) ? normalizeRequest({ type: p.type, visitDate: p.visitDate, jobId: null, newDate: null, newTime: null, evidenceQuote: p.evidenceQuote,
+          scope: p.scope ?? "visit", instructions: p.instructions ?? null, teamId: null, teamName: p.teamName ?? null }) : {}) },
       revision: 1, status: "proposed", execution: null, verification: null, confirmation: null,
       history: [{ action: "proposed", actor: null, at: now, note: "Proposed by Claude" }],
     });
@@ -169,22 +177,25 @@ function visitOf(booking: BookingRow, job: JobRow): BookingActionVisit {
   return { jobId: job.id, bookingId: booking.id, publicBookingNumber: booking.publicBookingNumber, date: job.jobDate,
     time: operationalBookingLocalTime(job.serviceDateTime, booking.requestedTimeZone || TIME_ZONE),
     arrivalWindow: window, serviceName: job.serviceName ?? booking.serviceName, address: job.jobAddress ?? booking.address,
-    teamName: job.teamName, recurrence: booking.recurrence, canonicalVisit: job.jobDate === booking.requestedLocalDate };
+    teamName: job.teamName, recurrence: booking.recurrence, canonicalVisit: job.jobDate === booking.requestedLocalDate,
+    ...(job.origin === LEADFLOW_JOB_ORIGIN_RECURRENCE ? { continuation: true } : {}) };
 }
 const jobActive = (job: JobRow) => !INACTIVE_JOB.has(job.bookingStatus.trim().toLowerCase());
 
-/** This customer's native bookings and their operational visits (Launch27 visits are excluded by bookingId/origin). */
-async function customerRecords(q: Q, phone: string, forUpdate: boolean): Promise<{ bookings: BookingRow[]; jobs: JobRow[] }> {
+/** This customer's native bookings and their operational visits (Launch27 visits are excluded by bookingId/origin).
+ * Phase A changes also see the later visits LeadFlow's recurrence created for these same native bookings (bookingId set);
+ * reschedule and cancel keep looking at the booking's own visits only, exactly as before. */
+async function customerRecords(q: Q, phone: string, forUpdate: boolean, includeContinuations = false): Promise<{ bookings: BookingRow[]; jobs: JobRow[] }> {
   const bookingQuery = q.select().from(bookings).where(eq(bookings.customerPhone, phone));
   const bookingRows = forUpdate ? await bookingQuery.for("update") : await bookingQuery;
   if (!bookingRows.length) return { bookings: [], jobs: [] };
   const jobQuery = q.select().from(leadflowJobs).where(and(inArray(leadflowJobs.bookingId, bookingRows.map(row => row.id)),
-    eq(leadflowJobs.origin, NATIVE_BOOKING_OPERATIONAL_ORIGIN)));
+    includeContinuations ? inArray(leadflowJobs.origin, [NATIVE_BOOKING_OPERATIONAL_ORIGIN, LEADFLOW_JOB_ORIGIN_RECURRENCE]) : eq(leadflowJobs.origin, NATIVE_BOOKING_OPERATIONAL_ORIGIN)));
   const jobRows = forUpdate ? await jobQuery.for("update") : await jobQuery;
   return { bookings: bookingRows, jobs: jobRows };
 }
-export async function upcomingVisits(q: Q, phone: string, today = getEasternBusinessDate()): Promise<BookingActionVisit[]> {
-  const { bookings: bookingRows, jobs } = await customerRecords(q, phone, false);
+export async function upcomingVisits(q: Q, phone: string, today = getEasternBusinessDate(), options: { includeContinuations?: boolean } = {}): Promise<BookingActionVisit[]> {
+  const { bookings: bookingRows, jobs } = await customerRecords(q, phone, false, options.includeContinuations === true);
   const byId = new Map(bookingRows.map(row => [row.id, row]));
   return jobs.filter(job => jobActive(job) && job.jobDate >= today && !CLOSED_BOOKING.has((byId.get(job.bookingId!)?.status ?? "").toLowerCase()))
     .sort((a, b) => a.jobDate.localeCompare(b.jobDate) || (a.serviceDateTime ?? "").localeCompare(b.serviceDateTime ?? "") || a.id - b.id)
@@ -222,7 +233,8 @@ async function importedVisitsByPhone(db: Db, today: string): Promise<Map<string,
   return byPhone;
 }
 async function phoneBookingSource(db: Db, phone: string, imported: Array<Record<string, unknown>>, today: string): Promise<TaskBookingSource> {
-  const native = await upcomingVisits(db, phone, today);
+  // Later visits of a native recurring booking are native LeadFlow visits too (never Launch27).
+  const native = await upcomingVisits(db, phone, today, { includeContinuations: true });
   const ids = Array.from(new Set(imported.map(row => Number(row.launch27BookingId)).filter(id => Number.isSafeInteger(id) && id > 0))).slice(0, 3);
   if (imported.length && !native.length) return { source: "launch27", launch27BookingIds: ids };
   if (native.length && !imported.length) return { source: "native", launch27BookingIds: [] };
@@ -268,25 +280,29 @@ export async function taskBookingSources(db: Db, today = getEasternBusinessDate(
 export async function taskUpcomingVisits(db: Db, taskId: number): Promise<BookingActionVisit[]> {
   const task = await readTask(db, taskId);
   const phone = isSmsTask(task) ? normalizePhone(task.customerPhone) : null;
-  return phone ? upcomingVisits(db, phone) : [];
+  return phone ? upcomingVisits(db, phone, undefined, { includeContinuations: true }) : [];
 }
 
-interface AssessmentResult { assessment: BookingActionAssessment; resolved: Resolved | null; newTime: string | null }
+interface AssessmentResult { assessment: BookingActionAssessment; resolved: Resolved | null; newTime: string | null;
+  visitChange?: { plan: VisitChangePlan | null; team: { id: number; name: string } | null } }
 export async function assessBookingAction(q: Q, task: CustomerTask, request: BookingActionRequest,
   options: { forUpdate?: boolean; now?: Date } = {}): Promise<AssessmentResult> {
   const now = options.now ?? new Date(), today = getEasternBusinessDate(now);
   const manual: string[] = [], warnings: string[] = [];
+  const phaseA = isVisitChangeType(request.type);
+  let visitChange: AssessmentResult["visitChange"], change: BookingActionAssessment["change"];
   const done = (resolved: Resolved | null, newTime: string | null = null, paymentStatus: string | null = null): AssessmentResult => ({
     assessment: { executable: manual.length === 0, manualReasons: manual, warnings,
       visit: resolved ? visitOf(resolved.booking, resolved.job) : null, paymentStatus,
-      effectiveNewTime: newTime, requiresAvailabilityConfirmation: request.type === "reschedule_visit" },
-    resolved, newTime });
+      effectiveNewTime: newTime, requiresAvailabilityConfirmation: request.type === "reschedule_visit" || request.type === "reassign_team",
+      ...(change ? { change } : {}) },
+    resolved, newTime, ...(visitChange ? { visitChange } : {}) });
   if (!CLAUDE_BOOKING_ACTIONS_ENABLED) manual.push("Booking changes are switched off. Handle this task manually.");
   if (!isSmsTask(task)) { manual.push("Booking changes are available on SMS tasks only."); return done(null); }
   if (task.status === "done") manual.push("This task is already done.");
   const phone = normalizePhone(task.customerPhone);
   if (!phone) { manual.push("This task has no usable customer phone number."); return done(null); }
-  const { bookings: bookingRows, jobs } = await customerRecords(q, phone, options.forUpdate === true);
+  const { bookings: bookingRows, jobs } = await customerRecords(q, phone, options.forUpdate === true, phaseA);
   if (!bookingRows.length) { manual.push("No LeadFlow booking was found for this customer's phone number."); return done(null); }
   const byId = new Map(bookingRows.map(row => [row.id, row]));
   const candidates = request.jobId !== null ? jobs.filter(job => job.id === request.jobId)
@@ -311,8 +327,15 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   const [progress] = await q.select({ jobStatus: cleanerPortalJobProgress.jobStatus, startedAt: cleanerPortalJobProgress.startedAt })
     .from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
   if (progress && (progress.startedAt !== null || !NOT_STARTED_PROGRESS.has(progress.jobStatus))) manual.push("The cleaners have already started this visit.");
-  if (arrivalWindow && previousTime && previousTime !== arrivalWindow.start) manual.push("The visit time and its arrival window disagree. Handle it manually.");
+  if (!phaseA && arrivalWindow && previousTime && previousTime !== arrivalWindow.start) manual.push("The visit time and its arrival window disagree. Handle it manually.");
   const late = isCustomerPortalRescheduleWithin24Hours({ scheduledAt: job.serviceDateTime, scheduledDate: job.jobDate, now });
+  if (phaseA) {
+    visitChange = await assessVisitChange(q, request, booking, job, jobs, previousTime, today, late, options.forUpdate === true, manual, warnings);
+    const plan = visitChange.plan;
+    change = { scope: plan?.scope ?? request.scope ?? "visit", recurring: plan?.recurring ?? false, laterVisitCount: plan ? plan.changed.length - 1 : 0,
+      nextVisit: plan?.continuation ? { date: plan.continuation.date, time: plan.continuation.time } : null, team: visitChange.team, currentTeamName: job.teamName };
+    return done(resolved, null, booking.paymentStatus);
+  }
   if (request.type === "reschedule_visit") {
     let newTime: string | null = null;
     if (!request.newDate) manual.push("Choose the new date.");
@@ -349,6 +372,48 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   if (cashApp.some(row => !INACTIVE_CASH_APP.has(row.status.toLowerCase()))) manual.push("A Cash App payment exists on this booking. Staff must handle it, so cancel it manually.");
   if (late) warnings.push("Within 24 hours of the visit: any late-cancellation fee is a staff decision. Nothing is charged.");
   return done(resolved, null, booking.paymentStatus);
+}
+
+/** Phase A checks for skip / instructions / team (the visit itself was already checked above). Read-only. */
+async function assessVisitChange(q: Q, request: BookingActionRequest, booking: BookingRow, job: JobRow, jobs: JobRow[], previousTime: string | null,
+  today: string, late: boolean, forUpdate: boolean, manual: string[], warnings: string[]): Promise<NonNullable<AssessmentResult["visitChange"]>> {
+  const kind = request.type as VisitChangeKind;
+  let team: { id: number; name: string } | null = null;
+  if (kind === "reassign_team") {
+    if (!request.teamId) manual.push(request.teamName ? `The customer asked for "${request.teamName}". Choose the new team.` : "Choose the new team.");
+    else {
+      const [row] = await q.select({ id: schedulingTeams.id, name: schedulingTeams.name }).from(schedulingTeams)
+        .where(and(eq(schedulingTeams.id, request.teamId), eq(schedulingTeams.isActive, 1), eq(schedulingTeams.isArchived, 0))).limit(1);
+      if (!row) manual.push("That team is not active. Choose another team.");
+      else { team = row; if (job.teamId === row.id) manual.push(`That visit is already assigned to ${row.name}.`); }
+    }
+    warnings.push("LeadFlow can't check the new team's schedule. Make sure the team is available before approving.");
+  }
+  if (kind === "update_instructions") {
+    const text = request.instructions?.trim();
+    if (!text) manual.push("Enter the new cleaning instructions.");
+    else if ((job.customerNotes ?? "").includes(text)) manual.push("The visit's instructions already include this text.");
+  }
+  if (kind === "skip_visit") {
+    if (booking.recurrence === "one-time" || !isRecurringBookingFrequency(job.frequency)) manual.push("Skipping is for recurring bookings. Use Cancel for a one-time booking, or handle it manually.");
+    else if (job.jobDate === booking.requestedLocalDate) manual.push("This is the booking's first visit. Reschedule it instead, or handle it manually.");
+    // Payment safeguards: a card hold or a Cash App payment in progress is a staff decision, as for Cancel.
+    if (booking.paymentStatus === "authorized" || booking.paymentStatus === "pending_card") manual.push(`Payment status is "${booking.paymentStatus}". Staff must handle the payment side, so skip it manually.`);
+    const [profile] = await q.select({ id: bookingPaymentProfiles.id }).from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1);
+    if (profile) {
+      const holds = await q.select({ id: paymentAuthorizations.id }).from(paymentAuthorizations)
+        .where(and(eq(paymentAuthorizations.bookingPaymentProfileId, profile.id), inArray(paymentAuthorizations.status, ACTIVE_HOLD))).limit(1);
+      if (holds.length) manual.push("A card hold exists on this booking. Staff decide whether to release it, so skip it manually.");
+    }
+    const cashApp = await q.select({ status: bookingCashAppPayments.status }).from(bookingCashAppPayments).where(eq(bookingCashAppPayments.bookingId, booking.id));
+    if (cashApp.some(row => PENDING_CASH_APP.has(row.status.toLowerCase()))) manual.push("A Cash App payment is in progress on this booking. Staff must handle it, so skip it manually.");
+    warnings.push("Nothing is charged or refunded. The skipped visit is simply not done.");
+    if (late) warnings.push("Within 24 hours of the visit: any late-cancellation fee is a staff decision. Nothing is charged.");
+  }
+  const plan = previousTime ? await planVisitChange(q, { kind, scope: request.scope ?? "visit", booking, job, bookingJobs: jobs.filter(row => row.bookingId === booking.id),
+    today, previousTime, timeZone: booking.requestedTimeZone || TIME_ZONE, instructions: request.instructions?.trim() ?? null, team, forUpdate }) : null;
+  if (plan) { manual.push(...plan.manual); warnings.push(...plan.warnings); }
+  return { plan, team };
 }
 
 // ───────────────────────── staff: set up / edit / view ─────────────────────────
@@ -397,10 +462,19 @@ export async function editBookingAction(db: Db, taskId: number, input: { revisio
   });
 }
 function normalizeRequest(request: BookingActionRequest): BookingActionRequest {
-  return request.type === "cancel_visit" ? { ...request, newDate: null, newTime: null } : request;
+  const base = { type: request.type, visitDate: request.visitDate, jobId: request.jobId, newDate: request.newDate, newTime: request.newTime, evidenceQuote: request.evidenceQuote };
+  if (!isVisitChangeType(request.type)) return request.type === "cancel_visit" ? { ...base, newDate: null, newTime: null } : base;
+  return { ...base, newDate: null, newTime: null, scope: request.type === "skip_visit" ? "visit" : request.scope ?? "visit",
+    instructions: request.type === "update_instructions" ? request.instructions?.trim() || null : null,
+    teamId: request.type === "reassign_team" ? request.teamId ?? null : null,
+    teamName: request.type === "reassign_team" ? request.teamName?.trim() || null : null };
 }
 function summary(request: BookingActionRequest): string {
   const visit = `visit ${request.visitDate}${request.jobId ? ` (visit #${request.jobId})` : ""}`;
+  const scope = request.scope === "future" ? "this and later visits" : "this visit only";
+  if (request.type === "skip_visit") return `Skip ${visit}`;
+  if (request.type === "update_instructions") return `Add cleaning instructions to ${visit} (${scope})`;
+  if (request.type === "reassign_team") return `Reassign the team for ${visit} to ${request.teamName ?? (request.teamId ? `team #${request.teamId}` : "?")} (${scope})`;
   return request.type === "cancel_visit" ? `Cancel ${visit}` : `Reschedule ${visit} to ${request.newDate ?? "?"} ${request.newTime ?? "(current time)"}`;
 }
 
@@ -458,12 +532,14 @@ export async function executeBookingAction(db: Db, taskId: number,
       if (record.status !== "proposed") return { record, executedNow: false };
       if (record.revision !== input.revision) fail("CONFLICT", "This booking change was edited. Refresh and review it before executing.");
       const task = await lockTask(tx, taskId);
-      const { assessment, resolved, newTime } = await assessBookingAction(tx, task, record.request, { forUpdate: true, now });
+      const { assessment, resolved, newTime, visitChange } = await assessBookingAction(tx, task, record.request, { forUpdate: true, now });
       if (!assessment.executable || !resolved) fail("PRECONDITION_FAILED", assessment.manualReasons.join(" ") || "This booking change can't be executed.");
       const { booking, job, canonicalVisit, previousTime, arrivalWindow } = resolved!;
       if (job.id !== input.jobId) fail("CONFLICT", "The visit for this booking change has changed. Refresh and review it.");
       const reschedule = record.request.type === "reschedule_visit";
-      if (reschedule && !input.availabilityConfirmed) fail("PRECONDITION_FAILED", "Confirm team availability before executing.");
+      if ((reschedule || record.request.type === "reassign_team") && !input.availabilityConfirmed) fail("PRECONDITION_FAILED", "Confirm team availability before executing.");
+      const phaseA = isVisitChangeType(record.request.type);
+      let change: NonNullable<BookingActionRecord["execution"]>["change"];
       if (reschedule) {
         const newDate = record.request.newDate!, time = newTime!;
         if (canonicalVisit) {
@@ -473,6 +549,18 @@ export async function executeBookingAction(db: Db, taskId: number,
           await rescheduleOperationalBooking(tx, { jobId: job.id, previousLocalDate: job.jobDate, previousLocalTime: previousTime,
             requestedLocalDate: newDate, requestedLocalTime: time, requestedTimeZone: booking.requestedTimeZone || TIME_ZONE, mode: "visit" });
         }
+      } else if (phaseA) {
+        const plan = visitChange?.plan ?? fail("PRECONDITION_FAILED", "This booking change can't be executed.");
+        // Fingerprint of everything that must stay unchanged, taken with the rows locked, before any write.
+        const fingerprint = await protectedFingerprint(tx, booking.id, plan.protectedIds);
+        const instructions = record.request.type === "update_instructions" ? record.request.instructions!.trim() : null;
+        const applied = await applyVisitChange(tx, plan, { booking, instructions, team: visitChange!.team,
+          actorAgentId: /^[1-9]\d*$/.test(actor.id) ? Number(actor.id) : null, now });
+        change = { kind: plan.kind, scope: plan.scope, wholeBooking: plan.wholeBooking, changedJobIds: plan.changed.map(row => row.id),
+          instructions, team: visitChange!.team, original: { teamId: job.teamId, teamName: job.teamName, notesSha: notesSha(job.customerNotes) },
+          continuation: plan.continuation && applied.continuationJobId ? { jobId: applied.continuationJobId, date: plan.continuation.date,
+            time: plan.continuation.time, created: applied.continuationCreated } : null,
+          protectedJobIds: plan.protectedIds, protectedFingerprint: fingerprint };
       } else {
         const cancelled = await cancelCanonicalBookingInTransaction(tx, booking.id, now);
         if (!cancelled) fail("NOT_FOUND", "Booking not found.");
@@ -482,11 +570,15 @@ export async function executeBookingAction(db: Db, taskId: number,
         execution: { by: actor, at, bookingId: booking.id, jobId: job.id, publicBookingNumber: booking.publicBookingNumber, canonicalVisit,
           previous: { date: job.jobDate, time: previousTime },
           expected: reschedule ? { date: record.request.newDate!, time: newTime!, arrivalWindow: arrivalWindow ? { start: arrivalWindow.start, end: arrivalWindow.end, label: arrivalWindow.label } : null, cancelled: false }
+            : phaseA ? { date: job.jobDate, time: previousTime, cancelled: false,
+              arrivalWindow: arrivalWindow && previousTime === arrivalWindow.start ? { start: arrivalWindow.start, end: arrivalWindow.end, label: arrivalWindow.label } : null }
             : { date: null, time: null, arrivalWindow: null, cancelled: true },
-          availabilityConfirmed: reschedule ? input.availabilityConfirmed : false,
-          lateRescheduleWarning: assessment.warnings.some(warning => warning.startsWith("Within 24 hours")) },
+          availabilityConfirmed: reschedule || record.request.type === "reassign_team" ? input.availabilityConfirmed : false,
+          lateRescheduleWarning: assessment.warnings.some(warning => warning.startsWith("Within 24 hours")),
+          ...(change ? { change } : {}) },
         history: [...record.history, { action: "executed", actor, at, note: reschedule
           ? `Moved booking ${booking.publicBookingNumber} visit ${job.jobDate} ${previousTime} → ${record.request.newDate} ${newTime}`
+          : change ? visitChangeNote(booking.publicBookingNumber, job, change)
           : `Cancelled one-time booking ${booking.publicBookingNumber} (visit ${job.jobDate})` }] };
       if (task.status === "unclaimed") {
         task.owner = actor; task.status = "claimed"; task.claimedAt = at;
@@ -504,6 +596,13 @@ export async function executeBookingAction(db: Db, taskId: number,
     try { (await import("../cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh only */ }
   }
   return result;
+}
+function visitChangeNote(number: string, job: JobRow, change: NonNullable<NonNullable<BookingActionRecord["execution"]>["change"]>): string {
+  const scope = change.scope === "future" ? ` and ${change.changedJobIds.length - 1} later visit(s); later new visits follow automatically` : " (this visit only)";
+  const next = change.continuation ? `; next visit ${change.continuation.date} ${change.continuation.created ? "created" : "kept"} (original cadence)` : "";
+  if (change.kind === "skip_visit") return `Skipped booking ${number} visit ${job.jobDate}${next}`;
+  if (change.kind === "update_instructions") return `Added cleaning instructions to booking ${number} visit ${job.jobDate}${scope}${next}`;
+  return `Reassigned booking ${number} visit ${job.jobDate} from ${job.teamName ?? "no team"} to ${change.team!.name}${scope}${next}`;
 }
 type UpdateCanonical = (tx: Tx, input: { bookingId: number; requestedLocalDate: string; requestedLocalTime: string; rescheduleMode: "visit" }) => Promise<unknown>;
 async function recordFailure(db: Db, taskId: number, actor: TaskActor, error: unknown): Promise<void> {
@@ -542,8 +641,11 @@ export async function verifyBookingAction(db: Db, taskId: number, actor: TaskAct
       return next;
     }
     const lockedTask = await lockTask(tx, taskId);
+    const change = execution.change;
     const confirmation = bookingConfirmationText({ customerName: lockedTask.customerName, type: record.request.type,
-      date: execution.expected.date ?? execution.previous.date, time: execution.expected.time, arrivalWindow: execution.expected.arrivalWindow });
+      date: execution.expected.date ?? execution.previous.date, time: execution.expected.time, arrivalWindow: execution.expected.arrivalWindow,
+      ...(change ? { scope: change.scope, next: change.kind === "skip_visit" && change.continuation
+        ? { date: change.continuation.date, time: change.continuation.time, arrivalWindow: execution.expected.arrivalWindow } : null } : {}) });
     const item = record.itemId ? lockedTask.items.find(candidate => candidate.id === record.itemId) : undefined;
     if (item && !item.completedBy && lockedTask.status !== "done") {
       // Existing checklist semantics: the approving staff member, noted as executed and verified by LeadFlow.
@@ -562,6 +664,12 @@ export async function verifyBookingAction(db: Db, taskId: number, actor: TaskAct
 /** Fresh read after commit. The Instinct verifier decides first; an exact re-read is used only when it cannot
  * decide (for example a customer with several emails). A discrepancy reported by Instinct is never overridden. */
 async function checkStoredState(db: Db, task: CustomerTask, record: BookingActionRecord, options: VerifyOptions): Promise<Check> {
+  // Phase A: an exact re-read of every changed visit, the next visit and everything that must not change.
+  const change = record.execution?.change;
+  if (change) {
+    const result = await readBackVisitChange(db, record.execution!.bookingId, change);
+    return { outcome: result.ok ? "verified" : "not_verified", method: "direct_readback", explanation: result.explanation };
+  }
   let instinctNote = "";
   try {
     const result = await verifyWithInstinct(task, record, options);
