@@ -458,18 +458,10 @@ export const settingsRouter = router({
     if (!db) throw new Error("DB unavailable");
     await seedDefaultSettings();
     const rows = await db.select().from(appSettings).where(inArray(appSettings.key, [...AUTOPILOT_SWITCH_KEYS]));
-    return { stagingTest: process.env.RAILWAY_ENVIRONMENT_NAME === "staging", switches: AUTOPILOT_SWITCH_KEYS.map(key => {
+    return { switches: AUTOPILOT_SWITCH_KEYS.map(key => {
       const row = rows.find(candidate => candidate.key === key);
       return { key, label: row?.label ?? key, description: row?.description ?? null, enabled: row?.value === "true" };
     }) };
-  }),
-  /** STAGING ONLY (refused elsewhere): staging receives no real customer texts, so this runs the autonomous step for the
-   * Claude proposals still waiting, as if each request had just arrived. Never shown on task cards. */
-  runAutopilotStagingTest: adminAgentProcedure.mutation(async ({ ctx }) => {
-    const db = await getDb();
-    if (!db) throw new Error("DB unavailable");
-    const { runAutopilotStagingTest } = await import("./instinct/bookingAutopilot");
-    return runAutopilotStagingTest(db as any, { id: String(ctx.agent.agentId), name: ctx.agent.agentName });
   }),
   setAutopilotSwitch: adminAgentProcedure
     .input(z.object({ key: z.enum(AUTOPILOT_SWITCH_KEYS), enabled: z.boolean() }))
