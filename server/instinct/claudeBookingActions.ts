@@ -508,7 +508,8 @@ export async function getBookingActionView(db: Db, taskId: number): Promise<Book
   const phone = normalizePhone(task.customerPhone);
   const assessment = found.record.status === "proposed" ? (await assessBookingAction(db, task, found.record.request)).assessment : null;
   return { enabled: CLAUDE_BOOKING_ACTIONS_ENABLED, record: withStaleSending(found.record), assessment,
-    visits: phone && found.record.status === "proposed" ? await upcomingVisits(db, phone) : [] };
+    // The card's appointment choices (read-only; the same list as a staff set-up, so no extra request per card).
+    visits: phone && found.record.status === "proposed" ? await upcomingVisits(db, phone, undefined, { includeContinuations: true }) : [] };
 }
 /** A confirmation left "sending" (browser closed mid-send) is shown as uncertain: never offered for a blind resend. */
 function withStaleSending(record: BookingActionRecord, now = Date.now()): BookingActionRecord {

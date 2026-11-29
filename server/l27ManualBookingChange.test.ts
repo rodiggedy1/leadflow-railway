@@ -144,9 +144,9 @@ describe("task card: native keeps its workflow; Launch27 or unclear is manual", 
     expect(render(null, null)).toContain("Set up booking change");
     const manualHtml = render(manualView, l27);
     expect(manualHtml).not.toContain("Approve");
-    expect(manualHtml).toContain("Dismiss proposal");
+    expect(manualHtml).toContain(">Dismiss</button>"); // unified card (2026-11-29)
     expect(manualHtml).not.toMatch(/verified/i);
-    expect(render(nativeView, null)).toContain("Approve &amp; cancel");
+    expect(render(nativeView, null)).toContain("Approve cancellation");
   });
   it("one shared request for every card: no per-card lookup, no input, de-duplicated refetch for a new task", () => {
     const source = readFileSync("client/src/components/ClaudeBookingChangePanel.tsx", "utf8");
