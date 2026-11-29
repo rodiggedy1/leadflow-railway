@@ -17,7 +17,7 @@ vi.mock("@/lib/trpc", () => {
       bookingActionVersions: { useQuery: () => ({ data: current ? { "9": "v1" } : {}, isLoading: false, isError: false }) },
       bookingActionVisits: { useQuery: () => ({ data: [], isLoading: false }) },
       setupBookingAction: mutation(), editBookingAction: mutation(), dismissBookingAction: mutation(), executeBookingAction: mutation(), verifyBookingAction: mutation(),
-      beginBookingConfirmation: mutation(), finishBookingConfirmation: mutation(), retryTeamNotice: mutation(), markTeamNotice: mutation(), runBookingAutopilot: mutation(),
+      beginBookingConfirmation: mutation(), finishBookingConfirmation: mutation(), retryTeamNotice: mutation(), markTeamNotice: mutation(),
     },
     bookings: { teams: { useQuery: () => ({ data: [], isLoading: false, isError: false }) } },
     leads: { sendMessage: mutation() },
@@ -35,6 +35,17 @@ describe("switches: one master and one per action, all off; team changes have no
     expect(settings).toContain("setAutopilotSwitch: adminAgentProcedure\n    .input(z.object({ key: z.enum(AUTOPILOT_SWITCH_KEYS), enabled: z.boolean() }))");
     expect(page).toContain("<section className=\"settings-column\"><AutopilotSwitchesLive />");
     expect(page).toContain("trpc.settings.setAutopilotSwitch.useMutation(");
+    // STAGING ONLY test, separate from the task cards: shown only when the server says it is staging, refused elsewhere.
+    expect(page).toContain("{switches.data?.stagingTest && <footer className=\"settings-staging-test\">");
+    expect(settings).toContain("stagingTest: process.env.RAILWAY_ENVIRONMENT_NAME === \"staging\"");
+    const run = readFileSync("server/instinct/bookingAutopilot.ts", "utf8");
+    expect(run).toContain('if (environment !== "staging") throw new Error("The AI staging test runs on the staging site only.");');
+    // No staff-facing "Let AI handle it": nothing on the task cards starts the AI.
+    const panel = readFileSync("client/src/components/ClaudeBookingChangePanel.tsx", "utf8"), router = readFileSync("server/claudeCustomerTasksRouter.ts", "utf8");
+    expect(panel).not.toMatch(/Let AI handle it|runBookingAutopilot|runAutopilotStagingTest/);
+    expect(router).not.toMatch(/runBookingAutopilot|bookingAutopilot/);
+    // Never closes a task: no task write in the autonomous run.
+    expect(run).not.toMatch(/closeTask|completeTask|saveTask|status = "done"/);
     expect(settings).not.toMatch(/autoBookingTeam|autoBookingReassign/);
     const autopilot = readFileSync("server/instinct/bookingAutopilot.ts", "utf8");
     expect(autopilot).toContain("if (!setting || !await on(AUTOPILOT_MASTER_SETTING) || !await on(setting)) return \"off\";");
@@ -60,12 +71,17 @@ const done = ["Skipped Friday, December 4 at 9:00 AM; next cleaning Friday, Dece
   "Confirmation sent to the customer: “Hi Nora, your cleaning has been skipped.”"];
 
 describe("the existing task card shows everything AI did", () => {
-  it("Done: green 'Resolved automatically by AI', the request, the change, verification, confirmation and completion time", async () => {
+  it("Open: green 'Completed by AI — Awaiting review' with the request, the change, verification, confirmation and completion time; no buttons", async () => {
     const { bookingChangeStatus } = await import("../client/src/components/ClaudeBookingChangePanel");
     const data = { enabled: true, visits: [], assessment: null, record: record({ autopilot: { outcome: "resolved", at: 4, done, remaining: [], completedAt: Date.UTC(2026, 11, 1, 15, 5) } }) };
-    expect(bookingChangeStatus(data as any)).toEqual({ tone: "done", text: "Resolved automatically by AI" });
-    const html = await render(data);
-    expect(html).toContain('class="cbc-ai cbc-ai-ok"'); expect(html).toContain("Resolved automatically by AI");
+    expect(bookingChangeStatus(data as any)).toEqual({ tone: "done", text: "Completed by AI — Awaiting review" });
+    expect(bookingChangeStatus(data as any, true)).toEqual({ tone: "done", text: "Completed by AI · Reviewed" });
+    const html = await render(data, { ...task, status: "unclaimed", completedBy: null, completedAt: null });
+    expect(html).toContain('class="cbc-ai cbc-ai-ok"'); expect(html).toContain("Completed by AI — Awaiting review");
+    expect(html).toContain("Everything below is already done. Review it, then use Mark done. Nothing is done or sent again.");
+    expect(html).not.toMatch(/<button/); // reviewing can never execute or send anything
+    const reviewed = await render(data, { ...task, status: "done", completedBy: { id: "11", name: "Ana" }, completedAt: Date.UTC(2026, 11, 1, 16, 0) });
+    expect(reviewed).toContain("Completed by AI · Reviewed"); expect(reviewed).toContain("Reviewed and marked done by Ana · Dec 1, 11:00 AM"); expect(reviewed).not.toContain("Awaiting review");
     expect(html).toContain("Customer request: “Can we skip next week&#x27;s cleaning?”");
     for (const line of done) expect(html).toContain(line.replace(/'/g, "&#x27;"));
     expect(html).toContain("Completed Dec 1, 10:05 AM · LeadFlow AI");
@@ -81,7 +97,7 @@ describe("the existing task card shows everything AI did", () => {
     expect(html).toContain('class="cbc-ai cbc-ai-open"'); expect(html).toContain("Done by AI"); expect(html).toContain("Staff still need to");
     expect(html).toContain("<li>Still to do: Add fridge</li>"); expect(html).toContain("Send confirmation"); // the existing next step
   });
-  it("Not done automatically: the reasons, then the existing approval card; 'Let AI handle it' only on Claude's unchanged proposals", async () => {
+  it("Not done automatically: the reasons, then the existing approval card; no 'Let AI handle it' anywhere", async () => {
     const proposal = (extra: any = {}, assessment: any = {}) => ({ enabled: true, visits: [{ jobId: 601, bookingId: 77, publicBookingNumber: "B-1", date: "2026-12-04", time: "09:00", arrivalWindow: null,
       serviceName: "S", address: "A", teamName: "T", recurrence: "weekly", canonicalVisit: false, continuation: true }],
       record: record({ status: "proposed", execution: null, verification: null, confirmation: null, ...extra }),
@@ -90,7 +106,7 @@ describe("the existing task card shows everything AI did", () => {
         requiresAvailabilityConfirmation: false, change: { scope: "visit", recurring: true, laterVisitCount: 0, nextVisit: null, team: null, currentTeamName: "T" }, ...assessment } });
     const open = { ...task, status: "unclaimed", items: [{ ...task.items[0], completedBy: null, completedAt: null }] };
     const fresh = await render(proposal(), open);
-    expect(fresh).toContain("Let AI handle it"); expect(fresh).toContain("Approve skip");
+    expect(fresh).not.toContain("Let AI handle it"); expect(fresh).toContain("Approve skip");
     const notRun = await render(proposal({ autopilot: { outcome: "not_run", at: 4, done: [], remaining: ["The customer sent another message after this request. Read it before changing the booking."], completedAt: null } }), open);
     expect(notRun).toContain("Not done automatically"); expect(notRun).toContain("<li>The customer sent another message after this request. Read it before changing the booking.</li>");
     expect(notRun).toContain("Approve skip"); expect(notRun).not.toContain("Let AI handle it");

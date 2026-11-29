@@ -103,8 +103,8 @@ export const teamRecipientSchema = z.object({
 export type TeamRecipient = z.infer<typeof teamRecipientSchema>;
 
 /** Autonomous booking actions (owner-approved 2026-11-29): what LeadFlow AI did on its own and what staff still need to
- * do. "resolved" = everything done and the task closed; "open" = stopped or flagged, task left open for staff;
- * "not_run" = switched on but not done automatically (the reasons are listed for staff). */
+ * do. "resolved" = everything done, awaiting staff review (the task stays open until staff use Mark done; completedAt
+ * is when the AI finished); "open" = stopped or flagged for staff; "not_run" = switched on but not done automatically. */
 export const autopilotSchema = z.object({
   outcome: z.enum(["resolved", "open", "not_run"]),
   at: z.number().finite(),

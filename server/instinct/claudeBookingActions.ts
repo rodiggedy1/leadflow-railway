@@ -914,29 +914,10 @@ export async function saveAutopilot(db: Db, taskId: number, autopilot: Autopilot
     const current = await lockRecord(tx, taskId) ?? fail("NOT_FOUND", "Booking change not found.");
     const { rowId, record } = current;
     const action = autopilot.outcome === "resolved" ? "auto_resolved" as const : autopilot.outcome === "open" ? "auto_open" as const : "auto_not_run" as const;
-    const note = autopilot.outcome === "resolved" ? "Resolved automatically by AI"
+    const note = autopilot.outcome === "resolved" ? "Completed by AI — awaiting staff review"
       : `${autopilot.outcome === "open" ? "Left open for staff" : "Not done automatically"}: ${autopilot.remaining.join(" ")}`.slice(0, 300);
     const next: BookingActionRecord = { ...record, autopilot, history: [...record.history, { action, actor, at: autopilot.at, note }] };
     await saveRecord(tx, rowId, next);
     return next;
-  });
-}
-/** Close the task as LeadFlow AI, only when the whole request is resolved: the booking change is verified and closed
- * and every checklist item is complete. Returns the completion time, or null when the task must stay open. */
-export async function closeTaskAutomatically(db: Db, taskId: number, note: string, actor: TaskActor): Promise<number | null> {
-  return db.transaction(async tx => {
-    const current = await lockRecord(tx, taskId);
-    const task = await lockTask(tx, taskId);
-    if (!current || current.record.status !== "closed" || task.status === "done" || task.items.some(item => !item.completedBy)) return null;
-    const at = Date.now();
-    // The existing task rules: whoever closes a task owns it. LeadFlow AI takes it only at the moment it closes it.
-    if (task.owner?.id !== actor.id) {
-      task.activity.push({ action: "claimed", actor, at, note: task.owner ? `Took over from ${task.owner.name} to close the resolved request.` : "Claimed to close the resolved request." });
-      task.owner = actor; task.claimedAt = at;
-    }
-    task.status = "done"; task.completedAt = at; task.completedBy = actor; task.completionNote = note.slice(0, 2000);
-    task.activity.push({ action: "completed", actor, at, note: task.completionNote });
-    await persistence().saveTask(tx, task);
-    return at;
   });
 }
