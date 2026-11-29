@@ -420,7 +420,8 @@ function BookingRequestForm({ task, initial, busy, error, onSave, onCancel }: {
   const valid = Boolean(visitDate) && (!reschedule || Boolean(newDate)) && (type !== "update_instructions" || Boolean(instructions.trim()))
     && (type !== "reassign_team" || Boolean(chosenTeam));
   const times = newTime && !TIMES.includes(newTime) ? [newTime, ...TIMES] : TIMES;
-  const empty = !visits.isLoading && !visits.isError && options.length === 0;
+  const empty = !visits.isLoading && !visits.isError && (visits.data ?? []).length === 0;
+  const onlyLaterVisits = !empty && options.length === 0; // reschedule/cancel of a later recurring visit stays manual, as before
   const request = (): BookingActionRequest => phaseA
     ? { type, visitDate, jobId: chosen?.jobId ?? jobId, newDate: null, newTime: null, evidenceQuote: initial?.evidenceQuote ?? null,
         scope: type === "skip_visit" || !recurring ? "visit" : scope, instructions: type === "update_instructions" ? instructions.trim() : null,
@@ -437,6 +438,7 @@ function BookingRequestForm({ task, initial, busy, error, onSave, onCancel }: {
           {([["reschedule_visit", "Reschedule"], ["cancel_visit", "Cancel"], ["skip_visit", "Skip"], ["update_instructions", "Instructions"], ["reassign_team", "Team"]] as const)
             .map(([value, text]) => <button key={value} type="button" aria-pressed={type === value} disabled={busy} onClick={() => setType(value)}>{text}</button>)}
         </div>
+        {onlyLaterVisits && <p className="cbc-note">This customer's upcoming appointments are later visits of a recurring booking. Reschedule or cancel them manually; Skip, Instructions and Team work here.</p>}
         <label className="cbc-label">Current appointment<select value={chosen ? String(chosen.jobId) : ""} disabled={busy}
           onChange={event => { const visit = options.find(option => option.jobId === Number(event.target.value)); setJobId(visit?.jobId ?? null); setVisitDate(visit?.date ?? ""); }}>
           <option value="">Choose an appointment</option>
