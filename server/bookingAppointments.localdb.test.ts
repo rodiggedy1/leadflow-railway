@@ -61,7 +61,7 @@ async function proposeAndRun(phone: string, request: Record<string, unknown>, te
   });
   const record = await actions.setupBookingAction(db, id, { request: { jobId: null, newDate: null, newTime: null, evidenceQuote: null, ...request, ...(team ? { teamId: team } : {}) } as any, itemId: null }, ana);
   const view = await actions.getBookingActionView(db, id);
-  await actions.executeBookingAction(db, id, { revision: record.revision, jobId: view!.assessment!.visit!.jobId, availabilityConfirmed: true }, ana);
+  await actions.executeBookingAction(db, id, { revision: record.revision, jobId: view!.assessment!.visit!.jobId, availabilityConfirmed: true, teamNotice: { cleanerProfileId: null, text: null } }, ana);
   expect((await actions.verifyBookingAction(db, id, ana, { env: { DATABASE_URL: url } })).status).toBe("verified");
 }
 const jobsOf = async (b: number) => db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, b));

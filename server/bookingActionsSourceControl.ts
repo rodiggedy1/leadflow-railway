@@ -79,7 +79,41 @@ const approvedCompletionConfirm: Record<string, Array<[string, string]>> = {
   ]
  ]
 };
+// Approved team notice for cleaning instructions (2026-11-29): exact hunks, removed first so every earlier guard still applies.
+const approvedTeamNotice: Record<string, Array<[string, string]>> = {
+ "server/claudeCustomerTasksRouter.ts": [
+  [
+   "  /** Team notice: the text-sending function and cleaner-portal link (offline tests inject fakes). */\n  teamNoticeDeps?: Partial<import(\"./instinct/bookingTeamNotice\").TeamNoticeDeps>;\n",
+   ""
+  ],
+  [
+   "  // Team notice (instructions only): the team and the exact message staff approved; checked again on the server.\n  const teamNoticeInput = z.object({ cleanerProfileId: z.number().int().positive().nullable(), text: z.string().max(1000).nullable() }).strict();\n  /** Once the instructions are verified, text the appointment's team (a pending notice only; never throws). */\n  async function notifyTeam(db: import(\"./instinct/claudeBookingActions\").BookingActionDb, taskId: number, actor: TaskActor,\n    record: import(\"../shared/claudeBookingActions\").BookingActionRecord) {\n    if (record.teamNotice?.status !== \"pending\" || record.status !== \"verified\") return record;\n    try { return await (await import(\"./instinct/bookingTeamNotice\")).sendTeamNotice(db, taskId, \"auto\", actor, options.teamNoticeDeps); }\n    catch { return record; } // shown as uncertain once stale; never resent automatically\n  }\n",
+   ""
+  ],
+  [
+   "      availabilityConfirmed: z.boolean(), teamNotice: teamNoticeInput.optional() }).strict()).output(bookingActionRecordSchema)\n",
+   "      availabilityConfirmed: z.boolean() }).strict()).output(bookingActionRecordSchema)\n"
+  ],
+  [
+   "        const { record } = await actions.executeBookingAction(db, input.id, { revision: input.revision, jobId: input.jobId, availabilityConfirmed: input.availabilityConfirmed, teamNotice: input.teamNotice }, actor);\n",
+   "        const { record } = await actions.executeBookingAction(db, input.id, { revision: input.revision, jobId: input.jobId, availabilityConfirmed: input.availabilityConfirmed }, actor);\n"
+  ],
+  [
+   "        let verified = record;\n        try { verified = await actions.verifyBookingAction(db, input.id, actor); } catch { return record; }\n        return notifyTeam(db, input.id, actor, verified);\n",
+   "        try { return await actions.verifyBookingAction(db, input.id, actor); } catch { return record; }\n"
+  ],
+  [
+   "      .mutation(({ input, ctx }) => bookingActions(async (actions, db) =>\n        notifyTeam(db, input.id, bookingsActor(ctx.agent), await actions.verifyBookingAction(db, input.id, bookingsActor(ctx.agent))))),\n    /** Team notice: staff send again after a definite failure. It never re-executes the booking change. */\n    retryTeamNotice: bookingsAgentProcedure.input(idInput).output(bookingActionRecordSchema)\n      .mutation(({ input, ctx }) => bookingActions(async (_actions, db) =>\n        (await import(\"./instinct/bookingTeamNotice\")).sendTeamNotice(db, input.id, \"retry\", bookingsActor(ctx.agent), options.teamNoticeDeps))),\n    /** Team notice: after checking an uncertain send, staff record whether it was sent. Never sends. */\n    markTeamNotice: bookingsAgentProcedure.input(z.object({ id, outcome: z.enum([\"mark_sent\", \"mark_not_sent\"]) }).strict()).output(bookingActionRecordSchema)\n      .mutation(({ input, ctx }) => bookingActions((actions, db) => actions.markTeamNotice(db, input.id, input.outcome, bookingsActor(ctx.agent)))),\n",
+   "      .mutation(({ input, ctx }) => bookingActions((actions, db) => actions.verifyBookingAction(db, input.id, bookingsActor(ctx.agent)))),\n"
+  ]
+ ]
+};
 export function withoutApprovedBookingActions(path: string, source: string): string {
+  for (const [current, original] of approvedTeamNotice[path] ?? []) {
+    const count = source.split(current).length - 1;
+    if (count !== 0 && count !== 1) throw new Error(`Unexpected team-notice hunk: ${path}`);
+    if (count === 1) source = source.replace(current, original);
+  }
   for (const [current, original] of approvedCompletionConfirm[path] ?? []) {
     const count = source.split(current).length - 1;
     if (count !== 0 && count !== 1) throw new Error(`Unexpected completion-popup hunk: ${path}`);

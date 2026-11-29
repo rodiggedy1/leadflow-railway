@@ -2,21 +2,22 @@
  * Phase 1 booking changes on Claude customer SMS tasks: reschedule one native visit, or cancel a one-time native
  * booking. Staff approve; LeadFlow executes with the EXISTING booking functions inside one transaction together with
  * the action's own record; LeadFlow then verifies the stored state (Instinct verifier first, exact re-read fallback);
- * staff send or skip the confirmation; only then does the task close. Nothing here charges, refunds, releases a
- * hold, sends a message or contacts anyone. Launch27 visits are never touched.
+ * staff send or skip the confirmation; staff close the task with Mark done. Nothing here charges, refunds, releases a
+ * hold, sends a message or contacts anyone (the team notice for instructions is only prepared and tracked here; the
+ * router hands it to the existing text-sending function). Launch27 visits are never touched.
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import {
-  bookingCashAppPayments, bookingPaymentProfiles, bookings, cleanerPortalJobProgress, leadflowJobs,
+  bookingCashAppPayments, bookingPaymentProfiles, bookings, cleanerPortalJobProgress, cleanerProfiles, leadflowJobs,
   opsChatMessages, paymentAuthorizations, schedulingTeams,
 } from "../../drizzle/schema";
 import {
   BOOKING_ACTION_CHANNEL, BOOKING_ACTION_QUICK_ACTION, CLAUDE_BOOKING_ACTIONS_ENABLED, bookingActionKey, dismissedBookingActionKey,
   bookingActionRecordSchema, bookingActionRequestSchema, bookingConfirmationText, formatArrivalWindow, formatBookingDate,
-  formatBookingTime, isVisitChangeType, modelBookingActionSchema,
+  formatBookingTime, isVisitChangeType, modelBookingActionSchema, modelTeamTranslationsSchema, teamLanguageOf, teamNoticeDraft,
   type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView,
-  type BookingActionVisit,
+  type BookingActionVisit, type TeamLanguage, type TeamNotice, type TeamRecipient,
 } from "../../shared/claudeBookingActions";
 import { getPublicBookingArrivalPreference } from "../../shared/publicBookingPricing";
 import { isCustomerPortalRescheduleWithin24Hours } from "../../shared/customerPortalScheduleRequest";
@@ -135,7 +136,11 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
   raw: unknown, inboundText: string): Promise<boolean> {
   if (raw === undefined || raw === null) return false;
   try {
-    const proposal = modelBookingActionSchema.safeParse(raw);
+    // Team notice: Claude's translations are optional; unusable ones are dropped without losing the proposal.
+    const plain = typeof raw === "object" && !Array.isArray(raw);
+    const { teamTranslations: rawTranslations, ...rest } = plain ? raw as Record<string, unknown> : { teamTranslations: undefined };
+    const proposal = modelBookingActionSchema.safeParse(plain ? rest : raw);
+    const translations = modelTeamTranslationsSchema.safeParse(rawTranslations);
     if (!proposal.success || !inboundText.includes(proposal.data.evidenceQuote)) return false;
     const p = proposal.data;
     // A reschedule is proposed only once the customer has given the new date; otherwise the task stays manual
@@ -150,7 +155,9 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
       request: { type: p.type, visitDate: p.visitDate, jobId: null, newDate: p.type === "reschedule_visit" ? p.newDate : null,
         newTime: p.type === "reschedule_visit" ? p.newTime : null, evidenceQuote: p.evidenceQuote,
         ...(isVisitChangeType(p.type) ? normalizeRequest({ type: p.type, visitDate: p.visitDate, jobId: null, newDate: null, newTime: null, evidenceQuote: p.evidenceQuote,
-          scope: p.scope ?? "visit", instructions: p.instructions ?? null, teamId: null, teamName: p.teamName ?? null }) : {}) },
+          scope: p.scope ?? "visit", instructions: p.instructions ?? null, teamId: null, teamName: p.teamName ?? null,
+          ...(p.type === "update_instructions" && translations.success && (translations.data.es || translations.data.pt)
+            ? { teamTranslations: { source: p.instructions!.trim(), es: translations.data.es ?? null, pt: translations.data.pt ?? null } } : {}) }) : {}) },
       revision: 1, status: "proposed", execution: null, verification: null, confirmation: null,
       history: [{ action: "proposed", actor: null, at: now, note: "Proposed by Claude" }],
     });
@@ -290,12 +297,12 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   const now = options.now ?? new Date(), today = getEasternBusinessDate(now);
   const manual: string[] = [], warnings: string[] = [];
   const phaseA = isVisitChangeType(request.type);
-  let visitChange: AssessmentResult["visitChange"], change: BookingActionAssessment["change"];
+  let visitChange: AssessmentResult["visitChange"], change: BookingActionAssessment["change"], teamRecipient: TeamRecipient | undefined;
   const done = (resolved: Resolved | null, newTime: string | null = null, paymentStatus: string | null = null): AssessmentResult => ({
     assessment: { executable: manual.length === 0, manualReasons: manual, warnings,
       visit: resolved ? visitOf(resolved.booking, resolved.job) : null, paymentStatus,
       effectiveNewTime: newTime, requiresAvailabilityConfirmation: request.type === "reschedule_visit" || request.type === "reassign_team",
-      ...(change ? { change } : {}) },
+      ...(change ? { change } : {}), ...(teamRecipient ? { teamRecipient } : {}) },
     resolved, newTime, ...(visitChange ? { visitChange } : {}) });
   if (!CLAUDE_BOOKING_ACTIONS_ENABLED) manual.push("Booking changes are switched off. Handle this task manually.");
   if (!isSmsTask(task)) { manual.push("Booking changes are available on SMS tasks only."); return done(null); }
@@ -334,6 +341,7 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
     const plan = visitChange.plan;
     change = { scope: plan?.scope ?? request.scope ?? "visit", recurring: plan?.recurring ?? false, laterVisitCount: plan ? plan.changed.length - 1 : 0,
       nextVisit: plan?.continuation ? { date: plan.continuation.date, time: plan.continuation.time } : null, team: visitChange.team, currentTeamName: job.teamName };
+    if (request.type === "update_instructions") teamRecipient = publicRecipient(await teamRecipientFor(q, job));
     return done(resolved, null, booking.paymentStatus);
   }
   if (request.type === "reschedule_visit") {
@@ -467,7 +475,9 @@ function normalizeRequest(request: BookingActionRequest): BookingActionRequest {
   return { ...base, newDate: null, newTime: null, scope: request.type === "skip_visit" ? "visit" : request.scope ?? "visit",
     instructions: request.type === "update_instructions" ? request.instructions?.trim() || null : null,
     teamId: request.type === "reassign_team" ? request.teamId ?? null : null,
-    teamName: request.type === "reassign_team" ? request.teamName?.trim() || null : null };
+    teamName: request.type === "reassign_team" ? request.teamName?.trim() || null : null,
+    ...(request.type === "update_instructions" && request.teamTranslations ? { teamTranslations: request.teamTranslations } : {}),
+    ...(request.type === "update_instructions" && request.teamMessage ? { teamMessage: request.teamMessage } : {}) };
 }
 function summary(request: BookingActionRequest): string {
   const visit = `visit ${request.visitDate}${request.jobId ? ` (visit #${request.jobId})` : ""}`;
@@ -513,6 +523,8 @@ export async function getBookingActionView(db: Db, taskId: number): Promise<Book
 }
 /** A confirmation left "sending" (browser closed mid-send) is shown as uncertain: never offered for a blind resend. */
 function withStaleSending(record: BookingActionRecord, now = Date.now()): BookingActionRecord {
+  const notice = record.teamNotice;
+  if (notice?.status === "sending" && (notice.at ?? 0) <= now - SENDING_STALE_MS) record = { ...record, teamNotice: { ...notice, status: "uncertain" } };
   if (record.confirmation?.status !== "sending" || (record.confirmation.at ?? 0) > now - SENDING_STALE_MS) return record;
   return { ...record, confirmation: { ...record.confirmation, status: "uncertain" } };
 }
@@ -522,7 +534,7 @@ function withStaleSending(record: BookingActionRecord, now = Date.now()): Bookin
  * existing booking function with the same transaction, and save "executed". A failure anywhere rolls back all of it.
  * A repeated click, retry or call after a restart finds "executed" (committed) and changes nothing. */
 export async function executeBookingAction(db: Db, taskId: number,
-  input: { revision: number; jobId: number; availabilityConfirmed: boolean }, actor: TaskActor,
+  input: { revision: number; jobId: number; availabilityConfirmed: boolean; teamNotice?: { cleanerProfileId: number | null; text: string | null } }, actor: TaskActor,
   options: { now?: Date; updateCanonicalBookingDetails?: UpdateCanonical } = {}): Promise<{ record: BookingActionRecord; executedNow: boolean }> {
   const now = options.now ?? new Date();
   let result: { record: BookingActionRecord; executedNow: boolean };
@@ -539,6 +551,8 @@ export async function executeBookingAction(db: Db, taskId: number,
       if (job.id !== input.jobId) fail("CONFLICT", "The visit for this booking change has changed. Refresh and review it.");
       const reschedule = record.request.type === "reschedule_visit";
       if ((reschedule || record.request.type === "reassign_team") && !input.availabilityConfirmed) fail("PRECONDITION_FAILED", "Confirm team availability before executing.");
+      // Team notice: the team and the exact message staff saw are resolved and compared again, before anything changes.
+      const teamNotice = record.request.type === "update_instructions" ? await approvedTeamNotice(tx, record.request, task, job, previousTime, input.teamNotice, actor, now) : null;
       const phaseA = isVisitChangeType(record.request.type);
       let change: NonNullable<BookingActionRecord["execution"]>["change"];
       if (reschedule) {
@@ -577,10 +591,12 @@ export async function executeBookingAction(db: Db, taskId: number,
           availabilityConfirmed: reschedule || record.request.type === "reassign_team" ? input.availabilityConfirmed : false,
           lateRescheduleWarning: assessment.warnings.some(warning => warning.startsWith("Within 24 hours")),
           ...(change ? { change } : {}) },
+        ...(teamNotice ? { teamNotice } : {}),
         history: [...record.history, { action: "executed", actor, at, note: reschedule
           ? `Moved booking ${booking.publicBookingNumber} visit ${job.jobDate} ${previousTime} → ${record.request.newDate} ${newTime}`
           : change ? visitChangeNote(booking.publicBookingNumber, job, change)
-          : `Cancelled one-time booking ${booking.publicBookingNumber} (visit ${job.jobDate})` }] };
+          : `Cancelled one-time booking ${booking.publicBookingNumber} (visit ${job.jobDate})` },
+          ...(teamNotice?.status === "not_sent" ? [{ action: "team_notice_not_sent" as const, actor, at, note: teamNotice.error }] : [])] };
       if (task.status === "unclaimed") {
         task.owner = actor; task.status = "claimed"; task.claimedAt = at;
         task.activity.push({ action: "claimed", actor, at, note: "Claimed to execute the booking change." });
@@ -781,6 +797,108 @@ export async function finishBookingConfirmation(db: Db, taskId: number, outcome:
     // as they are; staff close it only with Mark done and its mandatory confirmation box.
     if (task.status !== "done") history.push({ action: "closed", actor, at, note: "Task left open for staff to mark done." });
     const next: BookingActionRecord = { ...record, status: "closed", confirmation: { ...confirmation, status: sent ? "sent" : "skipped", by: actor, at }, history };
+    await saveRecord(tx, rowId, next);
+    return next;
+  });
+}
+
+// ───────────────────────── team notice (instructions only; owner-approved 2026-11-29) ─────────────────────────
+// The appointment's assigned team is texted once the instructions are saved and verified. This module only resolves
+// the team, checks the approved message and tracks the state; the router hands the text to the existing text-sending
+// function. It is never written to the customer-visible booking messages.
+type TeamContact = TeamRecipient & { phone: string | null };
+/** The appointment's assigned team and its cleaner-portal contact (phone and language), read fresh. */
+export async function teamRecipientFor(q: Q, job: { teamId: number | null; teamName: string | null }): Promise<TeamContact> {
+  const base = { teamId: job.teamId ?? null, teamName: job.teamName ?? null, cleanerProfileId: null, phoneLast4: null, language: "en" as TeamLanguage, phone: null };
+  if (!job.teamId) return { ...base, problem: "No team is assigned to this appointment, so no team can be texted." };
+  const [profile] = await q.select({ id: cleanerProfiles.id, phone: cleanerProfiles.phone, language: cleanerProfiles.language }).from(cleanerProfiles)
+    .where(and(eq(cleanerProfiles.launch27TeamId, job.teamId), eq(cleanerProfiles.isActive, 1))).orderBy(asc(cleanerProfiles.id)).limit(1);
+  const team = job.teamName ?? "The team";
+  if (!profile) return { ...base, problem: `${team} has no cleaner portal profile, so they can't be texted.` };
+  const language = teamLanguageOf(profile.language), digits = (profile.phone ?? "").replace(/\D/g, "");
+  if (digits.length < 10) return { ...base, cleanerProfileId: profile.id, language, problem: `${team} has no phone number on file, so they can't be texted.` };
+  return { ...base, cleanerProfileId: profile.id, language, phone: profile.phone, phoneLast4: digits.slice(-4), problem: null };
+}
+function publicRecipient(contact: TeamContact): TeamRecipient {
+  const { phone: _phone, ...recipient } = contact;
+  return recipient;
+}
+async function approvedTeamNotice(tx: Tx, request: BookingActionRequest, task: CustomerTask, job: JobRow, previousTime: string,
+  approved: { cleanerProfileId: number | null; text: string | null } | undefined, actor: TaskActor, now: Date): Promise<TeamNotice> {
+  if (!approved) return fail("PRECONDITION_FAILED", "The team message is missing. Refresh the page and review the card.");
+  const recipient = await teamRecipientFor(tx, job);
+  const text = recipient.problem ? null : teamNoticeDraft({ request, language: recipient.language, customerName: task.customerName ?? null, date: job.jobDate, time: previousTime }).text;
+  if (approved.cleanerProfileId !== (recipient.problem ? null : recipient.cleanerProfileId) || (approved.text ?? null) !== text)
+    fail("CONFLICT", "The team or the team message changed. Review the card and approve again.");
+  return { status: recipient.problem ? "not_sent" : "pending", jobId: job.id, teamId: recipient.teamId, teamName: recipient.teamName,
+    cleanerProfileId: recipient.cleanerProfileId, phoneLast4: recipient.phoneLast4, language: recipient.language, text,
+    linkIncluded: null, messageId: null, error: recipient.problem, attempts: 0, approvedBy: actor, approvedAt: now.getTime(), by: null, at: null };
+}
+export interface TeamNoticeSend { phone: string; text: string; language: TeamLanguage; cleanerProfileId: number; jobId: number; attempt: number }
+/** Reserve exactly one send. "auto": right after the instructions are verified (a pending notice only). "retry": staff,
+ * after a definite failure only. An uncertain send is never reserved again: staff check and record what they found. */
+export async function beginTeamNotice(db: Db, taskId: number, mode: "auto" | "retry", actor: TaskActor): Promise<{ record: BookingActionRecord; send: TeamNoticeSend | null }> {
+  return db.transaction(async tx => {
+    const current = await lockRecord(tx, taskId) ?? fail("NOT_FOUND", "Booking change not found.");
+    const { rowId, record } = current;
+    const notice = record.teamNotice;
+    const saved = record.status === "verified" || record.status === "closed";
+    if (mode === "auto" && (!notice || notice.status !== "pending" || !saved)) return { record, send: null };
+    // A pending notice can be sent by staff too, if the automatic send never started (instructions verified, nothing reserved).
+    if (mode === "retry" && (!notice || !saved || (notice.status !== "failed" && notice.status !== "pending")))
+      fail("CONFLICT", notice?.status === "sent" ? "The team message was already sent." : "The team message can't be sent again now. Refresh the task.");
+    const at = Date.now();
+    const [job] = await tx.select({ teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName }).from(leadflowJobs).where(eq(leadflowJobs.id, notice!.jobId)).limit(1);
+    const recipient = job ? await teamRecipientFor(tx, job) : null;
+    const problem = !recipient ? "The appointment could not be read, so the team was not texted."
+      : recipient.problem ?? (recipient.cleanerProfileId !== notice!.cleanerProfileId ? "The appointment's team changed after approval, so the message was not sent. Contact the assigned team directly." : null);
+    if (problem || !notice!.text) {
+      const error = problem ?? "There is no message to send.";
+      const next: BookingActionRecord = { ...record, teamNotice: { ...notice!, status: "failed", error, by: actor, at },
+        history: [...record.history, { action: "team_notice_failed", actor, at, note: error }] };
+      await saveRecord(tx, rowId, next);
+      return { record: next, send: null };
+    }
+    const attempt = notice!.attempts + 1;
+    const next: BookingActionRecord = { ...record, teamNotice: { ...notice!, status: "sending", attempts: attempt, phoneLast4: recipient!.phoneLast4, error: null, by: actor, at },
+      history: [...record.history, { action: "team_notice_sending", actor, at, note: `Texting ${notice!.teamName ?? "the team"} (phone ending ${recipient!.phoneLast4})` }] };
+    await saveRecord(tx, rowId, next);
+    return { record: next, send: { phone: recipient!.phone!, text: notice!.text!, language: notice!.language, cleanerProfileId: notice!.cleanerProfileId!, jobId: notice!.jobId, attempt } };
+  });
+}
+export type TeamNoticeOutcome = { status: "sent"; messageId: string | null; linkIncluded: boolean }
+  | { status: "failed" | "uncertain"; error: string; linkIncluded: boolean };
+/** Record the text service's answer for the reserved attempt (a later or repeated answer changes nothing). */
+export async function finishTeamNotice(db: Db, taskId: number, attempt: number, outcome: TeamNoticeOutcome, actor: TaskActor): Promise<BookingActionRecord> {
+  return db.transaction(async tx => {
+    const current = await lockRecord(tx, taskId) ?? fail("NOT_FOUND", "Booking change not found.");
+    const { rowId, record } = current;
+    const notice = record.teamNotice;
+    if (!notice || notice.status !== "sending" || notice.attempts !== attempt) return record;
+    const at = Date.now();
+    const error = outcome.status === "sent" ? null : outcome.error.slice(0, 300);
+    const next: BookingActionRecord = { ...record,
+      teamNotice: { ...notice, status: outcome.status, linkIncluded: outcome.linkIncluded, messageId: outcome.status === "sent" ? outcome.messageId : null, error, at },
+      history: [...record.history, outcome.status === "sent"
+        ? { action: "team_notice_sent", actor, at, note: `Text accepted by the text service${outcome.messageId ? ` (message ${outcome.messageId})` : ""}` }
+        : { action: outcome.status === "failed" ? "team_notice_failed" : "team_notice_uncertain", actor, at, note: error }] };
+    await saveRecord(tx, rowId, next);
+    return next;
+  });
+}
+/** After checking an uncertain send (with the team or in the text service), staff record what they found. Never sends. */
+export async function markTeamNotice(db: Db, taskId: number, outcome: "mark_sent" | "mark_not_sent", actor: TaskActor): Promise<BookingActionRecord> {
+  return db.transaction(async tx => {
+    const current = await lockRecord(tx, taskId) ?? fail("NOT_FOUND", "Booking change not found.");
+    const { rowId, record } = current;
+    const notice = withStaleSending(record).teamNotice;
+    if (!notice || notice.status !== "uncertain") return fail("CONFLICT", "There is no uncertain team message to resolve. Refresh the task.");
+    const at = Date.now();
+    const next: BookingActionRecord = { ...record,
+      teamNotice: outcome === "mark_sent" ? { ...notice, status: "sent", error: null, by: actor, at } : { ...notice, status: "failed", error: "Marked not sent by staff after checking.", by: actor, at },
+      history: [...record.history, outcome === "mark_sent"
+        ? { action: "team_notice_sent", actor, at, note: "Marked sent by staff after checking" }
+        : { action: "team_notice_failed", actor, at, note: "Marked not sent by staff after checking" }] };
     await saveRecord(tx, rowId, next);
     return next;
   });

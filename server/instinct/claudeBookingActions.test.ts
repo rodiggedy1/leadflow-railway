@@ -115,7 +115,8 @@ describe("scope, permissions and switches", () => {
   });
   it("approved 320px design: Approve is the staff approval (no checkbox); Mark done is untouched", () => {
     const panel = read("client/src/components/ClaudeBookingChangePanel.tsx");
-    expect(panel).toContain("execute.mutateAsync({ id: task.id, revision: record.revision, jobId: visit.jobId, availabilityConfirmed: true })");
+    // Team notice (owner-approved 2026-11-29): instructions also send the team and message staff saw, checked again on the server.
+    expect(panel).toContain("execute.mutateAsync({ id: task.id, revision: record.revision, jobId: visit.jobId, availabilityConfirmed: true,\n              ...(record.request.type === \"update_instructions\" ? { teamNotice: approvedTeamNotice(record.request, assessment!, task.customerName) } : {}) })");
     expect(panel).not.toContain("I confirmed a team is available");
     // Server rule unchanged for reschedule; Phase A (owner-approved 2026-11-29) applies the same rule to a team reassignment.
     expect(module).toContain('if ((reschedule || record.request.type === "reassign_team") && !input.availabilityConfirmed) fail("PRECONDITION_FAILED", "Confirm team availability before executing.");');

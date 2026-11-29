@@ -27,6 +27,14 @@ export const isVisitChangeType = (type: string): type is (typeof VISIT_CHANGE_TY
 /** "visit" = this appointment only; "future" = this appointment and every later one. */
 export const bookingActionScopeSchema = z.enum(["visit", "future"]);
 const instructionsText = z.string().trim().min(1).max(1000);
+/** Team notice (owner-approved 2026-11-29): the languages a team can choose in its cleaner portal. */
+export const teamLanguageSchema = z.enum(["en", "es", "pt"]);
+export type TeamLanguage = z.infer<typeof teamLanguageSchema>;
+export const teamLanguageOf = (value: string | null | undefined): TeamLanguage => value === "es" || value === "pt" ? value : "en";
+export const TEAM_LANGUAGE_NAMES: Record<TeamLanguage, string> = { en: "English", es: "Spanish", pt: "Portuguese" };
+const teamText = z.string().trim().min(1).max(1000);
+/** Claude's translations of the instructions, proposed with them (no separate AI call). Dropped alone if unusable. */
+export const modelTeamTranslationsSchema = z.object({ es: teamText.nullable().optional(), pt: teamText.nullable().optional() }).strict();
 
 /** What Claude may propose inside its task. Anything that does not match is dropped (the task stays manual). */
 export const modelBookingActionSchema = z.object({
@@ -57,11 +65,42 @@ export const bookingActionRequestSchema = z.object({
   instructions: instructionsText.nullable().optional(),
   teamId: z.number().int().positive().nullable().optional(),
   teamName: z.string().trim().max(120).nullable().optional(),
+  /** Team notice (instructions only): translations made for exactly these instructions ("source"). If staff change the
+   * instructions they no longer match and are never used. */
+  teamTranslations: z.object({ source: instructionsText, es: teamText.nullable(), pt: teamText.nullable() }).strict().nullable().optional(),
+  /** Team notice: the message as edited by staff, for these instructions and this language only. */
+  teamMessage: z.object({ text: teamText, instructions: instructionsText, language: teamLanguageSchema }).strict().nullable().optional(),
 }).strict();
 export type BookingActionRequest = z.infer<typeof bookingActionRequestSchema>;
 
 const arrivalWindowSchema = z.object({ start: localTime, end: localTime, label: z.string() }).strict();
 export type BookingActionArrivalWindow = z.infer<typeof arrivalWindowSchema>;
+
+/** Team notice (instructions only). pending = approved, sent once the instructions are verified; sending = handed to
+ * the text service; sent = the text service accepted it (not a reply from the team); failed = definitely not sent;
+ * uncertain = it may have been sent (never retried blindly); not_sent = no team phone to text. */
+export const teamNoticeStatusSchema = z.enum(["pending", "sending", "sent", "failed", "uncertain", "not_sent"]);
+export const teamNoticeSchema = z.object({
+  status: teamNoticeStatusSchema,
+  jobId: z.number().int().positive(),
+  teamId: z.number().int().positive().nullable(), teamName: z.string().nullable(),
+  cleanerProfileId: z.number().int().positive().nullable(), phoneLast4: z.string().nullable(), language: teamLanguageSchema,
+  /** The message staff approved (the portal link is added when it is sent). */
+  text: z.string().max(1000).nullable(),
+  linkIncluded: z.boolean().nullable(), messageId: z.string().nullable(), error: z.string().nullable(),
+  attempts: z.number().int().nonnegative(),
+  approvedBy: taskActorSchema, approvedAt: z.number().finite(),
+  by: taskActorSchema.nullable(), at: z.number().finite().nullable(),
+}).strict();
+export type TeamNotice = z.infer<typeof teamNoticeSchema>;
+/** Who would be texted, resolved fresh from the appointment's assigned team (only the last 4 digits leave the server). */
+export const teamRecipientSchema = z.object({
+  teamId: z.number().int().positive().nullable(), teamName: z.string().nullable(),
+  cleanerProfileId: z.number().int().positive().nullable(), phoneLast4: z.string().nullable(), language: teamLanguageSchema,
+  /** Why the team can't be texted (null when it can). */
+  problem: z.string().nullable(),
+}).strict();
+export type TeamRecipient = z.infer<typeof teamRecipientSchema>;
 
 export const bookingActionStatusSchema = z.enum(["proposed", "executed", "verified", "verification_failed", "closed"]);
 export const bookingActionRecordSchema = z.object({
@@ -105,9 +144,12 @@ export const bookingActionRecordSchema = z.object({
     by: taskActorSchema.nullable(),
     at: z.number().finite().nullable(),
   }).strict().nullable(),
+  /** Team notice (instructions only; optional, so every earlier record stays valid exactly as stored). */
+  teamNotice: teamNoticeSchema.nullable().optional(),
   history: z.array(z.object({
     action: z.enum(["proposed", "set_up", "edited", "executed", "execution_failed", "verified", "verification_failed",
-      "confirmation_sending", "confirmation_sent", "confirmation_failed", "confirmation_skipped", "closed", "dismissed"]),
+      "confirmation_sending", "confirmation_sent", "confirmation_failed", "confirmation_skipped", "closed", "dismissed",
+      "team_notice_sending", "team_notice_sent", "team_notice_failed", "team_notice_uncertain", "team_notice_not_sent"]),
     actor: taskActorSchema.nullable(), at: z.number().finite(), note: z.string().nullable(),
   }).strict()),
 }).strict();
@@ -146,6 +188,8 @@ export const bookingActionAssessmentSchema = z.object({
     team: z.object({ id: z.number().int().positive(), name: z.string() }).strict().nullable(),
     currentTeamName: z.string().nullable(),
   }).strict().optional(),
+  /** Instructions only: the appointment's assigned team, to be texted on approval. */
+  teamRecipient: teamRecipientSchema.optional(),
 }).strict();
 export type BookingActionAssessment = z.infer<typeof bookingActionAssessmentSchema>;
 
@@ -189,4 +233,56 @@ export function bookingConfirmationText(input: { customerName: string | null; ty
     ? `${formatBookingDate(input.date)}, with your arrival window of ${formatArrivalWindow(input.arrivalWindow)}`
     : `${formatBookingDate(input.date)} at ${formatBookingTime(input.time!)}`;
   return `${greeting} you're all set! Your cleaning has been moved to ${when}. – Maids in Black`;
+}
+
+// ───────────── Team notice text (owner-approved templates, 2026-11-29) ─────────────
+// Fixed word lists (not the browser's or server's locale data), so the card and the server build the same text.
+const TEAM_WEEKDAYS: Record<TeamLanguage, string[]> = {
+  en: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], es: ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"], pt: ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"] };
+const TEAM_MONTHS: Record<TeamLanguage, string[]> = {
+  en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+  es: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
+  pt: ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"] };
+export const TEAM_NOTICE_LINK_LABEL: Record<TeamLanguage, string> = { en: "Details", es: "Detalles", pt: "Detalhes" };
+function teamDate(date: string, language: TeamLanguage): string {
+  const day = new Date(`${date}T12:00:00.000Z`);
+  const weekday = TEAM_WEEKDAYS[language][day.getUTCDay()], month = TEAM_MONTHS[language][day.getUTCMonth()], n = day.getUTCDate();
+  return language === "en" ? `${weekday}, ${month} ${n}` : language === "es" ? `${weekday} ${n} ${month}` : `${weekday}, ${n} ${month}`;
+}
+function teamTime(time: string, language: TeamLanguage): string {
+  if (language !== "pt") return formatBookingTime(time);
+  const [hour, minute] = time.split(":").map(Number);
+  return `${hour}:${String(minute).padStart(2, "0")}`;
+}
+/** Which instructions go into the team's message: the translation only if it was made for exactly these instructions. */
+export function teamInstructionsFor(request: Pick<BookingActionRequest, "instructions" | "teamTranslations">, language: TeamLanguage):
+  { text: string; translation: "not_needed" | "translated" | "missing" | "outdated" } {
+  const instructions = request.instructions?.trim() ?? "";
+  if (language === "en") return { text: instructions, translation: "not_needed" };
+  const translations = request.teamTranslations;
+  if (translations && translations.source.trim() !== instructions) return { text: instructions, translation: "outdated" };
+  const translated = translations?.[language]?.trim();
+  return translated ? { text: translated, translation: "translated" } : { text: instructions, translation: "missing" };
+}
+/** The prepared team message (without the portal link, which is added when it is sent). A staff edit is used only while
+ * the instructions and the team's language are still the ones it was written for. */
+export function teamNoticeDraft(input: { request: Pick<BookingActionRequest, "instructions" | "teamTranslations" | "teamMessage">; language: TeamLanguage;
+  customerName: string | null; date: string; time: string | null }): { text: string; edited: boolean; editReset: boolean; translation: ReturnType<typeof teamInstructionsFor>["translation"] } {
+  const { request, language } = input;
+  const instructions = teamInstructionsFor(request, language);
+  const edit = request.teamMessage;
+  const editValid = Boolean(edit && edit.language === language && edit.instructions.trim() === (request.instructions?.trim() ?? ""));
+  if (edit && editValid) return { text: edit.text, edited: true, editReset: false, translation: instructions.translation };
+  const name = input.customerName?.trim().split(/\s+/)[0] || null;
+  const when = teamDate(input.date, language), at = input.time ? teamTime(input.time, language) : null;
+  const text = language === "es"
+    ? `Maids in Black: nuevas instrucciones ${name ? `de ${name}` : "del cliente"} para el ${when}${at ? ` a las ${at}` : ""}: ${instructions.text}`
+    : language === "pt"
+      ? `Maids in Black: novas instruções ${name ? `de ${name}` : "do cliente"} para ${when}${at ? ` às ${at}` : ""}: ${instructions.text}`
+      : `Maids in Black: new instructions ${name ? `from ${name}` : "from the customer"} for ${when}${at ? ` at ${at}` : ""}: ${instructions.text}`;
+  return { text, edited: false, editReset: Boolean(edit), translation: instructions.translation };
+}
+/** The text as sent: the approved message plus the existing cleaner-portal job link (when one could be made). */
+export function teamNoticeSmsText(text: string, language: TeamLanguage, link: string | null): string {
+  return link ? `${text}\n${TEAM_NOTICE_LINK_LABEL[language]}: ${link}` : text;
 }

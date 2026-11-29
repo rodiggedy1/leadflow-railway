@@ -25,9 +25,11 @@ describe("SMS instructions: one added paragraph, the rest byte-identical", () =>
     expect(createHash("sha256").update(existing).digest("hex")).toBe("cee687aec044427a896956bee5ba12d4bff04fbbdb6b4a90d64702f1e593c0cc");
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.split(ADDED)).toHaveLength(2);
     const added = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(cut);
-    expect(added.length).toBeLessThan(800);
+    expect(added.length).toBeLessThan(1000);
     for (const phrase of ['{"type":"skip_visit"}', "never for stopping or cancelling all cleanings", '"type":"update_instructions"', '"type":"reassign_team"',
       'scope "future" (that visit and every later one) only when the customer clearly says so', "The same staff-approval rule applies."]) expect(added).toContain(phrase);
+    // Team notice (owner-approved 2026-11-29): exactly one sentence added, at the end of the paragraph.
+    expect(added.endsWith(' The same staff-approval rule applies. With update_instructions also add "teamTranslations":{"es":"…","pt":"…"}: faithful Spanish and Portuguese translations of instructions for the cleaning team, meaning unchanged, nothing added.')).toBe(true);
   });
   it("no other prompt, model, transport or cache setting is touched by the booking-change code", () => {
     const source = readFileSync("server/instinct/claudeBookingActions.ts", "utf8") + readFileSync("server/bookingVisitChangeService.ts", "utf8");
