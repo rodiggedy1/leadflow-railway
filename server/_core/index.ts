@@ -989,6 +989,15 @@ async function startServer() {
     } catch (err) {
       console.error("[LeadflowJobs] Failed to mark synthetic recurrence rows for manual review:", err);
     }
+  } else if (process.env.RAILWAY_ENVIRONMENT_NAME === "staging") {
+    // STAGING ONLY (never released): staging runs with PREVIEW_MODE=true, which skips the production startup review
+    // step above. Run that same step here so a staging restart tests exactly what a production restart does to visits.
+    try {
+      await markSyntheticRecurrenceRowsNotInLaunch27();
+      console.log("[LeadflowJobs] STAGING: production startup review step ran (synthetic recurrence rows marked Not in Launch27).");
+    } catch (err) {
+      console.error("[LeadflowJobs] STAGING: production startup review step failed:", err);
+    }
   }
 
   const app = express();
