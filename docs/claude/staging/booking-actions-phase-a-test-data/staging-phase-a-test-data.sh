@@ -105,9 +105,8 @@ OTHER_ROWS_SQL="SELECT CONCAT_WS(' / ',
   (SELECT COUNT(*) FROM booking_assignments WHERE bookingId NOT IN (SELECT id FROM bookings WHERE publicBookingNumber LIKE 'STG-PA-%')),
   (SELECT COUNT(*) FROM leadflow_jobs WHERE (bookingId IS NULL OR bookingId NOT IN (SELECT id FROM bookings WHERE publicBookingNumber LIKE 'STG-PA-%'))
      AND NOT (launch27BookingId = 990116 AND customerPhone = '+12025550116')),
-  (SELECT COUNT(*) FROM ops_chat_messages WHERE (activeDedupKey IS NULL OR activeDedupKey NOT LIKE 'staging-pa-task:%')
-     AND NOT (IFNULL(channel, '') = 'instinct_booking_action' AND IFNULL(quickAction, '') = 'claude_booking_action'
-       AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, '\$.taskId')) AS UNSIGNED), 0) IN (SELECT id FROM (SELECT id FROM ops_chat_messages WHERE activeDedupKey LIKE 'staging-pa-task:%') AS t))))"
+  (SELECT COUNT(*) FROM ops_chat_messages WHERE activeDedupKey IS NULL OR (activeDedupKey NOT LIKE 'staging-pa-task:%'
+     AND SUBSTRING_INDEX(activeDedupKey, ':dismissed:', 1) NOT IN (SELECT k FROM (SELECT CONCAT('claude-booking-action:v1:', id) AS k FROM ops_chat_messages WHERE activeDedupKey LIKE 'staging-pa-task:%') AS t))))"
 OTHER_BEFORE="$(query "$OTHER_ROWS_SQL")"
 
 echo
@@ -121,7 +120,8 @@ if [ "${ASSUME_YES:-}" != 1 ]; then printf 'Press Enter to continue, or Ctrl-C t
 
 check() { echo "SELECT CONCAT(RPAD('$1', 64, '.'), ' ', ROW_COUNT(), ' rows (expected $2) ', JSON_UNQUOTE(CAST(IF(ROW_COUNT() = $2, '\"OK\"', 'STOP_UNEXPECTED_ROW_COUNT') AS JSON)));"; }
 removed() { echo "SELECT CONCAT(RPAD('$1', 64, '.'), ' ', ROW_COUNT(), ' rows removed');"; }
-D() { echo "DATE_FORMAT(CURDATE() + INTERVAL ($1) DAY, '%Y-%m-%d')"; }
+# Positive whole numbers only and no bracket after the INTERVAL keyword: TiDB 7.5/8.1 read a bracket there as the INTERVAL() function (ERROR 1064).
+D() { if [ "$1" -lt 0 ]; then echo "DATE_FORMAT(CURDATE() - INTERVAL ${1#-} DAY, '%Y-%m-%d')"; else echo "DATE_FORMAT(CURDATE() + INTERVAL $1 DAY, '%Y-%m-%d')"; fi; }
 UTC() { echo "DATE_FORMAT(CONVERT_TZ(CONCAT($(D "$1"), ' $2:00'), 'America/New_York', '+00:00'), '%Y-%m-%dT%H:%i:%s.000Z')"; }
 MS() { echo "TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', CONVERT_TZ(CONCAT($(D "$1"), ' $2:00'), 'America/New_York', '+00:00')) * 1000"; }
 SNAP_WEEKLY='{"version":"public-book-v2","input":{"pricingMode":"home","serviceId":"standard","bedrooms":2,"bathrooms":1,"homeType":"House","condition":5,"maidCount":1,"hourCount":1,"extras":[],"recurrence":"weekly"},"serviceName":"Standard Cleaning","breakdown":{"pricingMode":"home","homeServiceBaseTotalCents":23900,"conditionMultiplier":1,"conditionAdjustmentCents":0,"hourlyServiceTotalCents":7000,"serviceSubtotalCents":23900,"extrasTotalCents":0,"firstCleaningTotalCents":23900,"futureVisitBaseTotalCents":23900,"futureVisitTotalCents":19100,"discountPercent":20,"extras":[]}}'
@@ -130,8 +130,8 @@ SNAP_ONCE='{"version":"public-book-v2","input":{"pricingMode":"home","serviceId"
 remove_sql() {
   cat <<SQL
 -- Step R1: Remove earlier Phase A test proposals (active and dismissed)
-DELETE FROM ops_chat_messages WHERE DATABASE() = 'leadflow_staging' AND channel = 'instinct_booking_action' AND quickAction = 'claude_booking_action'
-  AND CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, '\$.taskId')) AS UNSIGNED) IN (SELECT id FROM (SELECT id FROM ops_chat_messages WHERE activeDedupKey LIKE 'staging-pa-task:%') AS t);
+DELETE FROM ops_chat_messages WHERE DATABASE() = 'leadflow_staging' AND activeDedupKey LIKE 'claude-booking-action:v1:%'
+  AND SUBSTRING_INDEX(activeDedupKey, ':dismissed:', 1) IN (SELECT k FROM (SELECT CONCAT('claude-booking-action:v1:', id) AS k FROM ops_chat_messages WHERE activeDedupKey LIKE 'staging-pa-task:%') AS t);
 $(removed "Step R1: earlier Phase A test proposals")
 -- Step R2: Remove earlier Phase A test tasks
 DELETE FROM ops_chat_messages WHERE DATABASE() = 'leadflow_staging' AND activeDedupKey LIKE 'staging-pa-task:%';
@@ -158,25 +158,27 @@ $(removed "Step R8: earlier Phase A test conversations")
 SQL
 }
 
-MSG_F="Hi! Can we skip this week's cleaning? We'll be away. See you the week after!"
+# Customer messages, already written as SQL text (an apostrophe is doubled: '').
+MSG_F="Hi! Can we skip this week''s cleaning? We''ll be away. See you the week after!"
 MSG_G="From now on please use the side door, the front lock is broken. Thanks!"
-MSG_H="Could Team Two do this week's cleaning instead? Just this once."
+MSG_H="Could Team Two do this week''s cleaning instead? Just this once."
 MSG_I="Our new puppy will be home, please keep the back door closed during the cleaning."
 MSG_J="Can we skip that cleaning? Thank you"
-MSG_K="Can we skip next week's cleaning please?"
-esc() { printf '%s' "${1//\'/\'\'}"; }
+MSG_K="Can we skip next week''s cleaning please?"
+# CASE on the task key, one value per customer F G H I J K (the form the Phase 1 script ran on staging).
+pick() { echo "CASE activeDedupKey WHEN 'staging-pa-task:F' THEN '$1' WHEN 'staging-pa-task:G' THEN '$2' WHEN 'staging-pa-task:H' THEN '$3' WHEN 'staging-pa-task:I' THEN '$4' WHEN 'staging-pa-task:J' THEN '$5' WHEN 'staging-pa-task:K' THEN '$6' END"; }
 
 create_sql() {
   cat <<SQL
 -- Step 1: Create 6 fictional conversations
 INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory)
 SELECT p, n, JSON_ARRAY(JSON_OBJECT('role', 'user', 'content', m, 'ts', UNIX_TIMESTAMP() * 1000)) FROM (
-  SELECT '+12025550111' AS p, 'Fiona (Phase A Test)' AS n, '$(esc "$MSG_F")' AS m UNION ALL
-  SELECT '+12025550112', 'Gabe (Phase A Test)', '$(esc "$MSG_G")' UNION ALL
-  SELECT '+12025550113', 'Hana (Phase A Test)', '$(esc "$MSG_H")' UNION ALL
-  SELECT '+12025550114', 'Ivan (Phase A Test)', '$(esc "$MSG_I")' UNION ALL
-  SELECT '+12025550115', 'Jade (Phase A Test)', '$(esc "$MSG_J")' UNION ALL
-  SELECT '+12025550116', 'Kim (Phase A Test)', '$(esc "$MSG_K")'
+  SELECT '+12025550111' AS p, 'Fiona (Phase A Test)' AS n, '$MSG_F' AS m UNION ALL
+  SELECT '+12025550112', 'Gabe (Phase A Test)', '$MSG_G' UNION ALL
+  SELECT '+12025550113', 'Hana (Phase A Test)', '$MSG_H' UNION ALL
+  SELECT '+12025550114', 'Ivan (Phase A Test)', '$MSG_I' UNION ALL
+  SELECT '+12025550115', 'Jade (Phase A Test)', '$MSG_J' UNION ALL
+  SELECT '+12025550116', 'Kim (Phase A Test)', '$MSG_K'
 ) AS x WHERE DATABASE() = 'leadflow_staging';
 $(check "Step 1: 6 fictional conversations" 6)
 -- Step 2: Create 2 fictional teams
@@ -241,23 +243,21 @@ SELECT NULL, 'Instinct', 'system', x.ti, NULL, cs.id, 'active', x.dk, UNIX_TIMES
 ) AS x JOIN conversation_sessions cs ON CAST(cs.leadPhone AS BINARY) = CAST(x.p AS BINARY) AND CAST(cs.leadName AS BINARY) = CAST(x.n AS BINARY) WHERE DATABASE() = 'leadflow_staging';
 $(check "Step 7: 6 task rows" 6)
 -- Step 8: Complete the 6 tasks and show them in Command Chat
-UPDATE ops_chat_messages m JOIN (
-  SELECT 'staging-pa-task:F' AS dk, 'Fiona (Phase A Test)' AS n, '+12025550111' AS p, '$(esc "$MSG_F")' AS t, 'Skip this week''s cleaning' AS it, 'skip this week''s cleaning' AS ev UNION ALL
-  SELECT 'staging-pa-task:G', 'Gabe (Phase A Test)', '+12025550112', '$(esc "$MSG_G")', 'Use the side door from now on', 'From now on please use the side door' UNION ALL
-  SELECT 'staging-pa-task:H', 'Hana (Phase A Test)', '+12025550113', '$(esc "$MSG_H")', 'Team Two for this week''s cleaning', 'Could Team Two do this week''s cleaning instead?' UNION ALL
-  SELECT 'staging-pa-task:I', 'Ivan (Phase A Test)', '+12025550114', '$(esc "$MSG_I")', 'Tell the cleaners to keep the back door closed', 'please keep the back door closed during the cleaning' UNION ALL
-  SELECT 'staging-pa-task:J', 'Jade (Phase A Test)', '+12025550115', '$(esc "$MSG_J")', 'Skip the cleaning', 'Can we skip that cleaning?' UNION ALL
-  SELECT 'staging-pa-task:K', 'Kim (Phase A Test)', '+12025550116', '$(esc "$MSG_K")', 'Skip next week''s cleaning', 'skip next week''s cleaning'
-) AS x ON CAST(m.activeDedupKey AS BINARY) = CAST(x.dk AS BINARY)
-SET m.channel = 'command', m.quickAction = 'claude_customer_task', m.metadata = JSON_OBJECT('taskId', m.id, 'task', JSON_OBJECT(
-  'id', m.id, 'version', 1, 'kind', 'claude_customer_task', 'sessionId', m.sessionId, 'customerName', x.n, 'customerPhone', x.p,
-  'sourceMessageId', CONCAT('staging-pa-message-', RIGHT(x.dk, 1)), 'sourceText', x.t, 'receivedAt', UNIX_TIMESTAMP() * 1000,
-  'receivingPhoneNumberId', 'PN-staging-test', 'receivingPhoneNumber', '+12025550100', 'title', m.body,
-  'items', JSON_ARRAY(JSON_OBJECT('id', 'item-1', 'title', x.it, 'evidenceQuote', x.ev, 'completedBy', NULL, 'completedAt', NULL)),
+UPDATE ops_chat_messages SET channel = 'command', quickAction = 'claude_customer_task', metadata = JSON_OBJECT('taskId', id, 'task', JSON_OBJECT(
+  'id', id, 'version', 1, 'kind', 'claude_customer_task', 'sessionId', sessionId,
+  'customerName', $(pick 'Fiona (Phase A Test)' 'Gabe (Phase A Test)' 'Hana (Phase A Test)' 'Ivan (Phase A Test)' 'Jade (Phase A Test)' 'Kim (Phase A Test)'),
+  'customerPhone', $(pick '+12025550111' '+12025550112' '+12025550113' '+12025550114' '+12025550115' '+12025550116'),
+  'sourceMessageId', CONCAT('staging-pa-message-', RIGHT(activeDedupKey, 1)),
+  'sourceText', $(pick "$MSG_F" "$MSG_G" "$MSG_H" "$MSG_I" "$MSG_J" "$MSG_K"), 'receivedAt', UNIX_TIMESTAMP() * 1000,
+  'receivingPhoneNumberId', 'PN-staging-test', 'receivingPhoneNumber', '+12025550100', 'title', body,
+  'items', JSON_ARRAY(JSON_OBJECT('id', 'item-1',
+    'title', $(pick "Skip this week''s cleaning" 'Use the side door from now on' "Team Two for this week''s cleaning" 'Tell the cleaners to keep the back door closed' 'Skip the cleaning' "Skip next week''s cleaning"),
+    'evidenceQuote', $(pick "skip this week''s cleaning" 'From now on please use the side door' "Could Team Two do this week''s cleaning instead?" 'please keep the back door closed during the cleaning' 'Can we skip that cleaning?' "skip next week''s cleaning"),
+    'completedBy', NULL, 'completedAt', NULL)),
   'status', 'unclaimed', 'owner', NULL, 'claimedAt', NULL, 'completedAt', NULL, 'completedBy', NULL, 'completionNote', NULL,
-  'reply', JSON_OBJECT('text', 'Thanks! We''ll take care of it and confirm once it''s done.', 'status', 'sent', 'providerMessageId', CONCAT('staging-pa-reply-', RIGHT(x.dk, 1))),
+  'reply', JSON_OBJECT('text', 'Thanks! We''ll take care of it and confirm once it''s done.', 'status', 'sent', 'providerMessageId', CONCAT('staging-pa-reply-', RIGHT(activeDedupKey, 1))),
   'activity', JSON_ARRAY(JSON_OBJECT('action', 'created', 'actor', NULL, 'at', UNIX_TIMESTAMP() * 1000, 'note', NULL))))
-WHERE DATABASE() = 'leadflow_staging' AND m.sessionId IS NOT NULL;
+WHERE DATABASE() = 'leadflow_staging' AND activeDedupKey IN ('staging-pa-task:F', 'staging-pa-task:G', 'staging-pa-task:H', 'staging-pa-task:I', 'staging-pa-task:J', 'staging-pa-task:K') AND sessionId IS NOT NULL;
 $(check "Step 8: 6 tasks shown in Command Chat" 6)
 -- Step 9: Add Claude-style proposals for Fiona, Gabe, Hana, Jade and Kim (Ivan has none: staff set it up)
 INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, quickAction, cardStatus, activeDedupKey, lastActivityAt, metadata)

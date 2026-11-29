@@ -33,4 +33,4 @@ To delete everything afterwards (including the next visits LeadFlow created duri
 bash docs/claude/staging/booking-actions-phase-a-test-data/staging-phase-a-test-data.sh --remove
 ```
 
-Tested on a local TiDB, offline: create, create again and remove. The real app was then driven in a browser through every row above, with completed visits, prices and payments checked unchanged. The script also refuses a database that is missing a column, and a database that is not `leadflow_staging`.
+Every SQL statement the script sends is checked with the TiDB 7.5, 8.1 and 8.5 parsers (the first version failed on 7.5/8.1: ERROR 1064 at Step 3). Tested on a local TiDB, offline: create, create again and remove. The real app was then driven in a browser through every row above, with completed visits, prices and payments checked unchanged. The script also refuses a database that is missing a column, and a database that is not `leadflow_staging`.
