@@ -182,7 +182,7 @@ FROM (
   SELECT 'STG-ST-D', 'leadflow_recurrence', $(D 14), $(UTC 14 12:00), 'assigned', 0 UNION ALL
   SELECT 'STG-ST-E', 'native_booking', $(D -14), $(UTC -14 13:00), 'completed', 1 UNION ALL
   SELECT 'STG-ST-E', 'leadflow_recurrence', $(D -7), $(UTC -7 13:00), 'missing_from_launch27', 1
-) AS x JOIN bookings bk ON bk.publicBookingNumber = x.b JOIN scheduling_teams t ON t.name = 'Startup Team (Startup Test)' WHERE DATABASE() = 'leadflow_staging';
+) AS x JOIN bookings bk ON CAST(bk.publicBookingNumber AS BINARY) = CAST(x.b AS BINARY) JOIN scheduling_teams t ON t.name = 'Startup Team (Startup Test)' WHERE DATABASE() = 'leadflow_staging';
 $(check "Step 5: 12 visits of the 5 native bookings" 12)
 -- Step 6: 1 LeadFlow-made recurring row of a Launch27 customer (no native booking): the restart must still mark it
 INSERT INTO leadflow_jobs (origin, launch27BookingId, bookingId, jobDate, serviceDateTime, customerName, customerPhone, jobAddress, serviceName, frequency, bookingStatus, teamName, customerNotes, jobTotalCents)
