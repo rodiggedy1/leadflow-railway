@@ -18,6 +18,16 @@ Two fictional teams are created: `Team One (Phase A Test)` (Spanish, fictional p
 Payment status is `not_started` and no payment records exist, so nothing can be charged. Staging's text simulator records confirmations instead of sending them.
 The fictional teams have a portal contact (phone and language) but no portal password, so nobody can sign in as them. On staging, the portal link inside a team text points to the live site's address (the existing link helper always does), so it doesn't open the staging portal.
 
+## AI booking actions (autonomous)
+
+All switches start **off**. Turn them on in **Settings → General → AI booking actions** (admin staff): the master switch plus Reschedule, Cancel, Skip and Cleaning instructions. Team changes and Launch27 bookings always stay with staff.
+
+On the live site LeadFlow AI runs by itself right after its reply to the customer. Staging receives no real customer texts, so each Claude proposal card has a **Let AI handle it** link that starts the same run:
+
+- **Fiona** (skip), **Lena** (reschedule to 2 PM), **Gabe** (instructions: Team One is texted in Spanish): done, verified, confirmed with the customer (simulated text) and closed. They move to **Done** with a green **Resolved automatically by AI**; open the card to see the request, the change, the verification, the team text, the confirmation and the completion time.
+- **Jade** (skip on a one-time booking), **Hana** (team change) and **Kim** (Launch27): no link; they stay with staff.
+- Anything that stops (not verified, a text that failed, a possible fee or schedule conflict, another item still to do) stays under **Open** with "Done by AI" and "Staff still need to".
+
 ## Run it (one command on your Mac)
 
 ```bash

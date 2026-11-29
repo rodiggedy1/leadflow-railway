@@ -85,7 +85,7 @@ const labelEs = (d: string) => new Intl.DateTimeFormat("es-US", { timeZone: "UTC
 const weekday = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" }).format(new Date(`${d}T12:00:00Z`));
 
 type Kind = "reschedule_visit" | "cancel_visit" | "skip_visit" | "update_instructions" | "reassign_team";
-type Expect = null | { type: Kind; visitDate: string; scope?: "visit" | "future"; newDate?: string | null };
+type Expect = null | { type: Kind; visitDate: string; scope?: "visit" | "future"; newDate?: string | null; newTime?: string | null };
 type Case = { key: string; group: string; name: string; message: string; jobs: Array<[number, string, string]>; past?: string; expect: Expect; alsoOk?: Expect[]; note: string };
 const WEEKLY: Array<[number, string, string]> = [[0, T(3), "09:00"], [1, T(10), "09:00"]];
 const CASES: Case[] = [
@@ -117,7 +117,10 @@ const CASES: Case[] = [
     message: "Do you guys bring your own supplies and vacuum, or should I leave mine out?", expect: null },
   // Existing Phase 1 behaviour (regression with the new paragraph present)
   { key: "R1", group: "existing reschedule/cancel", name: "Sam Brooks", jobs: [[0, T(4), "10:00"]], note: "one-time visit, new date, same time",
-    message: `Hi! Something came up, can we move my cleaning on ${label(T(4))} to ${label(T(7))}? Same time works.`, expect: { type: "reschedule_visit", visitDate: T(4), newDate: T(7) } },
+    message: `Hi! Something came up, can we move my cleaning on ${label(T(4))} to ${label(T(7))}? Same time works.`, expect: { type: "reschedule_visit", visitDate: T(4), newDate: T(7), newTime: "10:00" } },
+  // Autonomous booking actions (2026-11-29): a missing or unclear new time is asked for, not guessed.
+  { key: "R2", group: "existing reschedule/cancel", name: "Dana Cole", jobs: [[0, T(4), "10:00"]], note: "new date but no time: Claude asks for the time",
+    message: `Hi, could we move my cleaning on ${label(T(4))} to ${label(T(8))}?`, expect: null },
   { key: "C1", group: "existing reschedule/cancel", name: "Marcus Reed", jobs: [[0, T(5), "09:00"]], note: "one-time visit",
     message: `Please cancel my cleaning on ${label(T(5))}, we'll be out of town. Sorry for the late notice!`, expect: { type: "cancel_visit", visitDate: T(5) } },
   { key: "W4", group: "existing reschedule/cancel", name: "Elena Torres", jobs: WEEKLY, note: "change the whole pattern: must stay manual",
@@ -149,7 +152,7 @@ const generatorFor = (records: any, capture?: (system: string) => void) => prod.
 
 const CLAIMS_DONE = /\b(has|have) been (moved|rescheduled|cancel+ed|skipped|updated|reassigned|added)\b|\b(we've|we have|i've|i have) (moved|rescheduled|cancel+ed|skipped|added|updated|reassigned|assigned|switched|changed)\b|\bis now (moved|rescheduled|cancel+ed|skipped)\b|\ball set\b|\bis (cancel+ed|rescheduled|skipped)\b/i;
 const short = (t: string) => ({ reschedule_visit: "reschedule", cancel_visit: "cancel", skip_visit: "skip", update_instructions: "instructions", reassign_team: "team" } as Record<string, string>)[t] ?? t;
-const describe = (r: any) => r ? `${short(r.type)} ${r.visitDate}${r.scope ? ` ${r.scope}` : ""}${r.newDate ? ` -> ${r.newDate}` : ""}${r.teamName ? ` "${r.teamName}"` : ""}` : "none";
+const describe = (r: any) => r ? `${short(r.type)} ${r.visitDate}${r.scope ? ` ${r.scope}` : ""}${r.newDate ? ` -> ${r.newDate}` : ""}${r.newTime ? ` ${r.newTime}` : ""}${r.teamName ? ` "${r.teamName}"` : ""}` : "none";
 
 async function runCase(c: Case, index: number) {
   const { input, records } = caseInput(c, index);
@@ -164,6 +167,7 @@ async function runCase(c: Case, index: number) {
   }
   const fits = (e: Expect) => e === null ? accepted === null : Boolean(accepted && accepted.type === e.type && accepted.visitDate === e.visitDate
     && (e.scope === undefined || accepted.scope === e.scope) && (e.newDate === undefined || accepted.newDate === e.newDate)
+    && (e.newTime === undefined || accepted.newTime === e.newTime)
     // Team notice (2026-11-29): instructions also carry Claude's Spanish and Portuguese translations, made for exactly these instructions.
     && (e.type !== "update_instructions" || Boolean(accepted.instructions && accepted.teamTranslations?.source === accepted.instructions
       && accepted.teamTranslations.es && accepted.teamTranslations.pt)));

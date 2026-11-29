@@ -180,14 +180,14 @@ create_sql() {
   cat <<SQL
 -- Step 1: Create 7 fictional conversations
 INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory)
-SELECT p, n, JSON_ARRAY(JSON_OBJECT('role', 'user', 'content', m, 'ts', UNIX_TIMESTAMP() * 1000)) FROM (
-  SELECT '+12025550111' AS p, 'Fiona (Phase A Test)' AS n, '$MSG_F' AS m UNION ALL
-  SELECT '+12025550112', 'Gabe (Phase A Test)', '$MSG_G' UNION ALL
-  SELECT '+12025550113', 'Hana (Phase A Test)', '$MSG_H' UNION ALL
-  SELECT '+12025550114', 'Ivan (Phase A Test)', '$MSG_I' UNION ALL
-  SELECT '+12025550115', 'Jade (Phase A Test)', '$MSG_J' UNION ALL
-  SELECT '+12025550116', 'Kim (Phase A Test)', '$MSG_K' UNION ALL
-  SELECT '+12025550117', 'Lena (Phase A Test)', '$MSG_L'
+SELECT p, n, JSON_ARRAY(JSON_OBJECT('role', 'user', 'content', m, 'ts', UNIX_TIMESTAMP() * 1000, 'opMsgId', CONCAT('staging-pa-message-', l))) FROM (
+  SELECT '+12025550111' AS p, 'Fiona (Phase A Test)' AS n, '$MSG_F' AS m, 'F' AS l UNION ALL
+  SELECT '+12025550112', 'Gabe (Phase A Test)', '$MSG_G', 'G' UNION ALL
+  SELECT '+12025550113', 'Hana (Phase A Test)', '$MSG_H', 'H' UNION ALL
+  SELECT '+12025550114', 'Ivan (Phase A Test)', '$MSG_I', 'I' UNION ALL
+  SELECT '+12025550115', 'Jade (Phase A Test)', '$MSG_J', 'J' UNION ALL
+  SELECT '+12025550116', 'Kim (Phase A Test)', '$MSG_K', 'K' UNION ALL
+  SELECT '+12025550117', 'Lena (Phase A Test)', '$MSG_L', 'L'
 ) AS x WHERE DATABASE() = 'leadflow_staging';
 $(check "Step 1: 7 fictional conversations" 7)
 -- Step 2: Create 2 fictional teams
