@@ -76,7 +76,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     "shared/claudeCustomerTasks.ts": "57ce1ad7fefe44da89a92986fdb0fd951029263794a705a383c408ff31972e10",
     // Quality complaint label (Phase 2, 2026-11-28): the SMS generator is given onQualityComplaint, which saves an
     // independently validated label in the background (never awaited, never changes the reply/task/booking/send).
-    "server/instinct/claudeCustomerSmsApplication.ts": "00f89bc88e0c7d365ab2e09e311a0cc40c3e417cc6c48c1268b315002b6298e9",
+    // Autonomous booking actions (2026-11-29): after a reply is accepted, the existing acceptance step is followed by the
+    // background autonomous run (off unless switched on in Settings). The reply, its send and its acceptance are unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "9d698a4774e9173a433c62cb0eeef5dfa80b58d288fcf1f65d794f52145fd820",
   };
   it.each(protectedSources)("preserves delivery, authority, state, transport and prompts byte-for-byte: %s", path => {
     const source = readFileSync(path, "utf8");

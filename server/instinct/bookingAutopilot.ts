@@ -1,0 +1,234 @@
+/**
+ * Autonomous booking actions (owner-approved 2026-11-29). When the master switch and the action's own switch are on
+ * (Settings → General → AI booking actions; all off by default), LeadFlow AI handles Claude's booking-change proposal
+ * by itself with the EXISTING steps, in the existing order, recorded in the existing history as "LeadFlow AI":
+ *   checks (the same as for staff approval) → execute → verify → text the team (instructions) → confirm with the
+ *   customer → close the task, only when the whole request is resolved.
+ * It stops at the first problem and leaves the task open (unclaimed) on the existing card, listing what it did and what
+ * staff still need to do. Possible fees and known schedule conflicts are flagged for staff; nothing is ever charged.
+ * Launch27 bookings and team changes always stay with staff. No extra AI call is made.
+ */
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { cleanerProfiles, leadflowJobs, teamAvailabilityCheckins, teamDayConfig, teamDayUnavailability } from "../../drizzle/schema";
+import {
+  AUTOPILOT_ACTION_SETTINGS, AUTOPILOT_MASTER_SETTING, LEADFLOW_AI_ACTOR, formatArrivalWindow, formatBookingDate, formatBookingTime, teamNoticeDraft,
+  type Autopilot, type BookingActionAssessment, type BookingActionRecord,
+} from "../../shared/claudeBookingActions";
+import type { CustomerTask } from "../../shared/claudeCustomerTasks";
+import type { BookingActionDb } from "./claudeBookingActions";
+import { definitelyNotSent, sendTeamNotice, type TeamNoticeDeps } from "./bookingTeamNotice";
+import { customerSmsHistory, customerSmsIds, customerSmsTurnAfter } from "./customerSmsFreshness";
+
+type Send = (input: { to: string; content: string; fromNumberId?: string }) => Promise<{ success: boolean; messageId?: string; error?: string }>;
+export interface AutopilotDeps extends Partial<TeamNoticeDeps> {
+  readSetting?(key: string): Promise<string>;
+  sendSms?: Send;
+}
+export type AutopilotResult = "off" | Autopilot["outcome"];
+type SmsTask = Extract<CustomerTask, { sessionId: number }>;
+const AI = LEADFLOW_AI_ACTOR;
+const rowsOf = (result: unknown): Array<Record<string, any>> => {
+  const first = Array.isArray(result) ? result[0] : result;
+  return Array.isArray(first) ? first as Array<Record<string, any>> : [];
+};
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : "unknown error").slice(0, 200);
+const when = (date: string, time: string | null, window: { start: string; end: string } | null = null) =>
+  `${formatBookingDate(date)}${window ? `, ${formatArrivalWindow(window)} window` : time ? ` at ${formatBookingTime(time)}` : ""}`;
+
+/** Run once for a task's booking change. Returns "off" when it is not switched on (or not Claude's untouched proposal). */
+export async function runBookingAutopilot(db: BookingActionDb, taskId: number, deps: AutopilotDeps = {}, handedOverBy: { id: string; name: string } | null = null): Promise<AutopilotResult> {
+  const actions = await import("./claudeBookingActions");
+  const read = deps.readSetting ?? (async (key: string) => (await import("../settingsRouter")).getSetting(key, "false"));
+  const on = async (key: string) => (await read(key)).trim() === "true";
+  const view = await actions.getBookingActionView(db, taskId);
+  if (!view) return "off";
+  const { record, assessment } = view;
+  const setting = AUTOPILOT_ACTION_SETTINGS[record.request.type];
+  if (!setting || !await on(AUTOPILOT_MASTER_SETTING) || !await on(setting)) return "off";
+  // Only Claude's own proposal, untouched by staff, and only once.
+  if (record.source !== "claude" || record.status !== "proposed" || record.revision !== 1 || record.autopilot) return "off";
+  const task = await actions.readBookingTask(db, taskId);
+  const finish = async (outcome: Autopilot["outcome"], done: string[], remaining: string[], completedAt: number | null = null) => {
+    try { await actions.saveAutopilot(db, taskId, { outcome, at: Date.now(), done, remaining, completedAt }, AI); }
+    catch (error) { console.error("[BookingAutopilot] summary not saved:", messageOf(error)); }
+    return outcome;
+  };
+
+  // 1. The same checks as for staff approval, plus: native booking, exactly one appointment, a clear request, latest message.
+  const reasons: string[] = [];
+  if ("email" in task || "call" in task || typeof task.sessionId !== "number") return "off";
+  const source = await actions.taskBookingSource(db, taskId);
+  if (source.source !== "native") reasons.push(source.source === "launch27" ? "This is a Launch27 booking: make the change in Launch27."
+    : source.source === "both" ? "The customer has Launch27 and LeadFlow bookings: check which one they mean." : "LeadFlow couldn't confirm which booking system this is.");
+  if (!assessment || !assessment.executable || !assessment.visit) reasons.push(...(assessment?.manualReasons.length ? assessment.manualReasons : ["LeadFlow couldn't match exactly one appointment."]));
+  if (record.request.type === "reschedule_visit" && !record.request.newTime && !assessment?.visit?.arrivalWindow) reasons.push("The customer didn't give the new time.");
+  const latest = await latestCustomerMessage(db, task as SmsTask);
+  if (latest === "newer") reasons.push("The customer sent another message after this request. Read it before changing the booking.");
+  if (latest === "unknown") reasons.push("LeadFlow couldn't confirm this is the customer's latest message.");
+  if (reasons.length) return finish("not_run", handedOverBy ? [`Handed to LeadFlow AI by ${handedOverBy.name}.`] : [], Array.from(new Set(reasons)));
+
+  // 2. Execute (exactly once, the existing function), as LeadFlow AI, without claiming the task.
+  const visit = assessment!.visit!;
+  const teamNotice = record.request.type === "update_instructions" ? approvedTeamNotice(record, assessment!, task.customerName) : undefined;
+  let executed: BookingActionRecord;
+  try {
+    const result = await actions.executeBookingAction(db, taskId, { revision: record.revision, jobId: visit.jobId, availabilityConfirmed: true,
+      ...(teamNotice ? { teamNotice } : {}) }, AI, { claimTask: false });
+    if (!result.executedNow) return "off"; // staff handled it meanwhile
+    executed = result.record;
+  } catch (error) {
+    return finish("open", handedOverBy ? [`Handed to LeadFlow AI by ${handedOverBy.name}.`] : [], [`The change could not be made (${messageOf(error)}). Review it and approve it on the card.`]);
+  }
+  const done = [...(handedOverBy ? [`Handed to LeadFlow AI by ${handedOverBy.name}.`] : []), changeLine(executed)];
+
+  // 3. Verify the stored result (the existing check). Nothing else happens unless it is verified.
+  let current = executed;
+  try { current = await actions.verifyBookingAction(db, taskId, AI); } catch { /* shown as not verified */ }
+  if (current.status !== "verified") return finish("open", done, [`Not verified${current.verification ? `: ${current.verification.explanation}` : ""}. Use Check again on the card before confirming with the customer.`]);
+  done.push(`Verified: ${current.verification!.explanation}`);
+  const remaining: string[] = [];
+  // Flags for staff (nothing is charged): possible fees, and known conflicts from the existing scheduling information.
+  for (const warning of assessment!.warnings) if (/^Within 24 hours/.test(warning)) remaining.push(`Fee check: ${warning}`);
+  if (record.request.type === "reschedule_visit") {
+    for (const conflict of await knownScheduleConflicts(db, current.execution!.jobId)) remaining.push(`Possible schedule conflict: ${conflict}`);
+  }
+
+  // 4. Text the team (instructions; the existing team notice).
+  if (current.teamNotice?.status === "pending") {
+    try { current = await sendTeamNotice(db, taskId, "auto", AI, deps); } catch { current = (await actions.getBookingActionView(db, taskId))?.record ?? current; }
+  }
+  const notice = current.teamNotice;
+  if (notice) {
+    const team = notice.teamName ?? "the team";
+    if (notice.status === "sent") done.push(`Texted ${team}${notice.phoneLast4 ? ` (phone ending ${notice.phoneLast4})` : ""}${notice.linkIncluded ? " with the cleaner portal link" : ""}.`);
+    else if (notice.status === "sending" || notice.status === "uncertain") remaining.push(`The text to ${team} may have been sent: check with the team, then record it on the card.`);
+    else remaining.push(`${team} was not texted: ${notice.error ?? "the text was not sent"} Contact the team or use Send again on the card.`);
+  }
+
+  // 5. Confirm with the customer (the existing confirmation steps; approved wording).
+  const confirmation = await confirmCustomer(db, taskId, current, task as SmsTask, deps);
+  if (confirmation.state === "sent") done.push(`Confirmation sent to the customer: “${confirmation.text}”`);
+  else if (confirmation.state === "uncertain") remaining.push("The customer confirmation may have been sent: check the conversation, then record it on the card.");
+  else remaining.push("The customer confirmation was not sent: send it from the card.");
+
+  // 6. Anything else the customer asked for stays with staff; close only when everything is resolved.
+  const fresh = await actions.readBookingTask(db, taskId);
+  for (const item of fresh.items) if (!item.completedBy) remaining.push(`Still to do: ${item.title}`);
+  let completedAt: number | null = null;
+  if (!remaining.length) {
+    completedAt = await actions.closeTaskAutomatically(db, taskId, `Resolved automatically by AI. ${done.join(" ")}`, AI);
+    if (completedAt === null) remaining.push("The task could not be closed automatically. Check it and mark it done.");
+  }
+  return finish(remaining.length ? "open" : "resolved", done, remaining, completedAt);
+}
+
+/** What the card shows staff before they approve the same instructions (the server checks it again). */
+function approvedTeamNotice(record: BookingActionRecord, assessment: BookingActionAssessment, customerName: string | null) {
+  const recipient = assessment.teamRecipient, visit = assessment.visit;
+  if (!recipient || recipient.problem || !visit) return { cleanerProfileId: null, text: null };
+  return { cleanerProfileId: recipient.cleanerProfileId, text: teamNoticeDraft({ request: record.request, language: recipient.language, customerName, date: visit.date, time: visit.time }).text };
+}
+function changeLine(record: BookingActionRecord): string {
+  const execution = record.execution!, change = execution.change, before = when(execution.previous.date, execution.previous.time);
+  if (record.request.type === "reschedule_visit") return `Rescheduled ${before} → ${when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow)}${execution.expected.arrivalWindow ? " (arrival window kept)" : ""}.`;
+  if (record.request.type === "cancel_visit") return `Cancelled the one-time cleaning on ${before}.`;
+  if (change?.kind === "skip_visit") return `Skipped ${before}${change.continuation ? `; next cleaning ${when(change.continuation.date, change.continuation.time)} (regular schedule)` : ""}.`;
+  return `Added cleaning instructions to ${before}${change?.scope === "future" ? " and every later appointment" : ""}: “${change?.instructions ?? ""}”.`;
+}
+
+/** "latest" when no customer message arrived after this request; "unknown" when the request can't be found in the conversation. */
+async function latestCustomerMessage(db: BookingActionDb, task: SmsTask): Promise<"latest" | "newer" | "unknown"> {
+  const [row] = rowsOf(await db.execute(sql`SELECT messageHistory FROM conversation_sessions WHERE id = ${task.sessionId}`));
+  const history = customerSmsHistory(row?.messageHistory);
+  const anchor = history?.find(turn => turn.role === "user" && customerSmsIds(turn).includes(task.sourceMessageId));
+  if (!history || !anchor) return "unknown";
+  return history.some(turn => turn !== anchor && turn.role === "user" && customerSmsTurnAfter(history, turn, anchor)) ? "newer" : "latest";
+}
+
+/** Known conflicts for the team on the new date, from the existing scheduling information only (read-only). */
+export async function knownScheduleConflicts(db: BookingActionDb, jobId: number): Promise<string[]> {
+  const [job] = await db.select({ id: leadflowJobs.id, teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName, jobDate: leadflowJobs.jobDate,
+    serviceDateTime: leadflowJobs.serviceDateTime }).from(leadflowJobs).where(eq(leadflowJobs.id, jobId)).limit(1);
+  if (!job?.teamId) return [];
+  const team = job.teamName ?? "The team", day = formatBookingDate(job.jobDate), found: string[] = [];
+  const time = job.serviceDateTime ? new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(job.serviceDateTime)) : null;
+  const sameDay = await db.select({ id: leadflowJobs.id, status: leadflowJobs.bookingStatus, at: leadflowJobs.serviceDateTime }).from(leadflowJobs)
+    .where(and(eq(leadflowJobs.teamId, job.teamId), eq(leadflowJobs.jobDate, job.jobDate)));
+  const active = sameDay.filter(row => !["cancelled", "canceled", "rescheduled", "missing_from_launch27"].includes(row.status.trim().toLowerCase()));
+  if (job.serviceDateTime && active.some(row => row.id !== job.id && row.at === job.serviceDateTime)) found.push(`${team} already has another appointment at ${formatBookingTime(time!)} on ${day}.`);
+  // Each source is optional: a missing table or row never blocks and never invents a conflict.
+  try {
+    const [off] = await db.select({ id: teamDayUnavailability.id }).from(teamDayUnavailability).where(and(eq(teamDayUnavailability.teamId, job.teamId), eq(teamDayUnavailability.date, job.jobDate))).limit(1);
+    if (off) found.push(`${team} is marked unavailable on ${day} (Team availability).`);
+  } catch { /* not available */ }
+  try {
+    const [config] = await db.select({ maxJobs: teamDayConfig.maxJobs, earliest: teamDayConfig.earliestStartTime }).from(teamDayConfig)
+      .where(and(eq(teamDayConfig.teamId, job.teamId), eq(teamDayConfig.date, job.jobDate))).limit(1);
+    if (config?.maxJobs != null && active.length > config.maxJobs) found.push(`${team} now has ${active.length} appointments on ${day}, above its limit of ${config.maxJobs}.`);
+    if (config?.earliest && time && time < config.earliest) found.push(`${team} starts no earlier than ${formatBookingTime(config.earliest)} on ${day}.`);
+  } catch { /* not available */ }
+  try {
+    const profiles = await db.select({ id: cleanerProfiles.id }).from(cleanerProfiles).where(and(eq(cleanerProfiles.launch27TeamId, job.teamId), eq(cleanerProfiles.isActive, 1)));
+    if (profiles.length) {
+      const [checkin] = await db.select({ isAvailable: teamAvailabilityCheckins.isAvailable, maxJobs: teamAvailabilityCheckins.maxJobs }).from(teamAvailabilityCheckins)
+        .where(and(inArray(teamAvailabilityCheckins.cleanerProfileId, profiles.map(row => row.id)), eq(teamAvailabilityCheckins.availabilityDate, job.jobDate)))
+        .orderBy(desc(teamAvailabilityCheckins.submittedAt)).limit(1);
+      if (checkin && !checkin.isAvailable) found.push(`${team} said they aren't available on ${day} (end-of-day check-in).`);
+      else if (checkin?.maxJobs != null && active.length > checkin.maxJobs) found.push(`${team} said they can take ${checkin.maxJobs} appointments on ${day}; they now have ${active.length}.`);
+    }
+  } catch { /* not available */ }
+  return found;
+}
+
+/** The existing confirmation reservation, sent from the line the customer texted and added to the conversation like
+ * LeadFlow's own replies. Never claims "sent" unless the text service accepted it. */
+async function confirmCustomer(db: BookingActionDb, taskId: number, record: BookingActionRecord, task: SmsTask, deps: AutopilotDeps): Promise<{ state: "sent" | "failed" | "uncertain"; text: string }> {
+  const actions = await import("./claudeBookingActions");
+  const text = record.confirmation?.text ?? "";
+  if (!text || record.confirmation?.status !== "ready") return { state: "failed", text };
+  let begun: { text: string };
+  try { begun = await actions.beginBookingConfirmation(db, taskId, text, AI); } catch { return { state: "failed", text }; }
+  let result: { success: boolean; messageId?: string; error?: string };
+  try {
+    const send = deps.sendSms ?? (await import("../openphone")).sendSms;
+    result = await send({ to: task.customerPhone, content: begun.text, fromNumberId: task.receivingPhoneNumberId });
+  } catch { return { state: "uncertain", text: begun.text }; } // stays "sending"; shown as uncertain, never resent automatically
+  if (!result.success) {
+    if (!definitelyNotSent(result.error ?? "")) return { state: "uncertain", text: begun.text };
+    try { await actions.finishBookingConfirmation(db, taskId, "failed", AI); } catch { /* stays reserved; shown as uncertain */ }
+    return { state: "failed", text: begun.text };
+  }
+  try {
+    const now = Date.now();
+    const entry = { role: "assistant", content: begun.text, ts: now, senderName: AI.name, ...(result.messageId ? { opMsgId: result.messageId } : {}),
+      fromNumberId: task.receivingPhoneNumberId, receivingPhoneNumberId: task.receivingPhoneNumberId, to: [task.customerPhone] };
+    await db.execute(sql`UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(${JSON.stringify(entry)} AS JSON)),
+      lastMessageText = ${begun.text.slice(0, 255)}, lastMessageTs = ${now}, lastMessageRole = 'assistant', messageCount = messageCount + 1 WHERE id = ${task.sessionId}`);
+  } catch (error) { console.error("[BookingAutopilot] confirmation sent; conversation history not updated:", messageOf(error)); }
+  try { await actions.finishBookingConfirmation(db, taskId, "sent", AI); }
+  catch { return { state: "uncertain", text: begun.text }; } // sent, but not recorded: staff record it (never resent)
+  return { state: "sent", text: begun.text };
+}
+
+/** After LeadFlow's reply to the customer is accepted: find the task for that message and run in the background.
+ * Never throws and never delays the reply; everything it does is on the task card. */
+export function runBookingAutopilotInBackground(binding: { sessionId: number; providerMessageId: string }, deps: AutopilotDeps = {}): void {
+  void (async () => {
+    try {
+      const { getDb } = await import("../db");
+      const db = await getDb();
+      if (!db) return;
+      const rows = rowsOf(await db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE sessionId = ${binding.sessionId}
+        AND quickAction = 'claude_customer_task' ORDER BY id DESC LIMIT 20`));
+      const match = rows.find(row => { try { return JSON.parse(String(row.metadata))?.task?.sourceMessageId === binding.providerMessageId; } catch { return false; } });
+      if (!match) return;
+      const outcome = await runBookingAutopilot(db as BookingActionDb, Number(match.id), deps);
+      if (outcome !== "off") {
+        const { broadcastOpsUpdate } = await import("../sseBroadcast");
+        broadcastOpsUpdate("task_update", { channel: "command" });
+      }
+    } catch (error) {
+      console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error));
+    }
+  })();
+}

@@ -71,6 +71,11 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
         } catch { /* Refresh failure never changes the durable reply/send outcome. */ }
       }
       return prepared;
+    }, recordAcceptance: async (claim, providerMessageId) => {
+      const accepted = await taskStore.recordAcceptance(claim, providerMessageId);
+      // Autonomous booking actions (owner-approved 2026-11-29): after the reply is accepted, in the background. Off unless switched on.
+      if (accepted) (await import("./bookingAutopilot")).runBookingAutopilotInBackground(claim.binding);
+      return accepted;
     } },
     send: sendSms,
     onFailure: notifyCustomerSmsFailure,

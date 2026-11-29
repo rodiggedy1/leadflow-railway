@@ -18,6 +18,8 @@ export interface CustomerTasksRouterOptions {
   getDatabase?: () => Promise<import("./instinct/claudeBookingActions").BookingActionDb>;
   /** Team notice: the text-sending function and cleaner-portal link (offline tests inject fakes). */
   teamNoticeDeps?: Partial<import("./instinct/bookingTeamNotice").TeamNoticeDeps>;
+  /** Autonomous booking actions: settings, text-sending and link (offline tests inject fakes). */
+  autopilotDeps?: import("./instinct/bookingAutopilot").AutopilotDeps;
 }
 /** Injectable offline seam. Staff identity comes exclusively from opsChatProcedure. */
 export function createClaudeCustomerTasksRouter(options: CustomerTasksRouterOptions) {
@@ -114,6 +116,10 @@ export function createClaudeCustomerTasksRouter(options: CustomerTasksRouterOpti
     /** Team notice: after checking an uncertain send, staff record whether it was sent. Never sends. */
     markTeamNotice: bookingsAgentProcedure.input(z.object({ id, outcome: z.enum(["mark_sent", "mark_not_sent"]) }).strict()).output(bookingActionRecordSchema)
       .mutation(({ input, ctx }) => bookingActions((actions, db) => actions.markTeamNotice(db, input.id, input.outcome, bookingsActor(ctx.agent)))),
+    /** Autonomous booking actions: staff hand Claude's unchanged proposal to LeadFlow AI (the same run as after a reply). */
+    runBookingAutopilot: bookingsAgentProcedure.input(idInput).output(z.object({ outcome: z.enum(["off", "resolved", "open", "not_run"]) }).strict())
+      .mutation(({ input, ctx }) => bookingActions(async (_actions, db) => ({
+        outcome: await (await import("./instinct/bookingAutopilot")).runBookingAutopilot(db, input.id, options.autopilotDeps, bookingsActor(ctx.agent)) }))),
     beginBookingConfirmation: bookingsAgentProcedure.input(z.object({ id, text: z.string().min(1).max(1600) }).strict())
       .output(z.object({ text: z.string(), sessionId: z.number().int().positive() }).strict())
       .mutation(({ input, ctx }) => bookingActions(async (actions, db) => {
