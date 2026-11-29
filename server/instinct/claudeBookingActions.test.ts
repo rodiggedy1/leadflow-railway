@@ -106,6 +106,13 @@ describe("scope, permissions and switches", () => {
     expect(panel).not.toContain("trpc.claudeCustomerTasks.bookingAction.useQuery(");
     expect(panel).not.toContain("utils.claudeCustomerTasks.invalidate()");
   });
+  it("finishing a confirmation never closes the task: only Mark done with its mandatory confirmation box does (owner, 2026-11-29)", () => {
+    const finish = module.slice(module.indexOf("export async function finishBookingConfirmation"));
+    expect(finish).toContain('if (task.status !== "done") history.push({ action: "closed", actor, at, note: "Task left open for staff to mark done." });');
+    expect(finish).not.toMatch(/saveTask|task\.status = |task\.owner = |completedBy = |completionNote|action: "completed"/);
+    const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
+    expect(tasks).toContain("disabled={pending || !allowed || !confirmed} onClick={() => { if (confirmed) onConfirm(); }}");
+  });
   it("approved 320px design: Approve is the staff approval (no checkbox); Mark done is untouched", () => {
     const panel = read("client/src/components/ClaudeBookingChangePanel.tsx");
     expect(panel).toContain("execute.mutateAsync({ id: task.id, revision: record.revision, jobId: visit.jobId, availabilityConfirmed: true })");

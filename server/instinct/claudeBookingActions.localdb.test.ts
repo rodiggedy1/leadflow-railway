@@ -342,7 +342,7 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     expect(verified.verification!.explanation).toContain("Instinct verifier could not decide");
   });
 
-  it("any authorized staff member can execute; confirmation sends once and closes the task in its existing format", async () => {
+  it("any authorized staff member can execute; confirmation sends once and never closes the task (owner, 2026-11-29)", async () => {
     const phone = newPhone(), date = addDays(today(), 10), newDate = addDays(today(), 12);
     const b = await booking({ phone, date, time: "10:00" }); const j = await visit(b, date, "10:00");
     const id = await task(phone, "move it please", { type: "reschedule_visit", visitDate: date, newDate, newTime: "10:00", evidenceQuote: "move it please" });
@@ -357,10 +357,15 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     await expect(actions.beginBookingConfirmation(db, id, "again", ana)).rejects.toThrow(/not ready/);
     const closed = await actions.finishBookingConfirmation(db, id, "sent", ana);
     expect(closed.status).toBe("closed"); expect(closed.confirmation).toMatchObject({ status: "sent", by: ana });
-    const done = await taskOf(id);
-    expect(done).toMatchObject({ status: "done", owner: ana, completedBy: ana });
-    expect(done.completionNote).toBe("Booking change executed by Ana and verified by LeadFlow. Confirmation sent by Ana.");
-    expect(done.activity.some(entry => entry.note?.startsWith("Took over from Ben"))).toBe(true);
+    expect(closed.history.at(-1)).toMatchObject({ action: "closed", note: "Task left open for staff to mark done." });
+    // Every checklist item is complete, yet the task stays open with its owner: only Mark done closes it.
+    const open = await taskOf(id);
+    expect(open).toMatchObject({ status: "claimed", owner: ben, completedBy: null, completedAt: null, completionNote: null });
+    expect(open.items.every(item => Boolean(item.completedBy))).toBe(true);
+    expect(open.activity.some(entry => entry.action === "completed" || entry.note?.includes("to close after the booking change"))).toBe(false);
+    // Repeating the finish changes nothing.
+    await expect(actions.finishBookingConfirmation(db, id, "sent", ana)).resolves.toMatchObject({ status: "closed" });
+    expect(await taskOf(id)).toMatchObject({ status: "claimed", owner: ben, completedBy: null });
     await expect(actions.executeBookingAction(db, id, { revision: 1, jobId: j, availabilityConfirmed: true }, ana)).resolves.toMatchObject({ executedNow: false });
   });
 
@@ -381,7 +386,7 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     await actions.executeBookingAction(db, id, { revision: 2, jobId: j, availabilityConfirmed: true }, ana);
     await actions.verifyBookingAction(db, id, ana, verifyOptions());
     const closed = await actions.finishBookingConfirmation(db, id, "skipped", ana);
-    expect(closed.history.at(-1)).toMatchObject({ action: "closed", note: "Task left open: other checklist items remain." });
+    expect(closed.history.at(-1)).toMatchObject({ action: "closed", note: "Task left open for staff to mark done." });
     const open = await taskOf(id);
     expect(open.status).toBe("claimed"); expect(open.items.map(item => Boolean(item.completedBy))).toEqual([true, false]);
   });

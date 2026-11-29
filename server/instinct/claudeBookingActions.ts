@@ -775,24 +775,11 @@ export async function finishBookingConfirmation(db: Db, taskId: number, outcome:
     if ((outcome === "sent" || outcome === "mark_sent") && confirmation.status !== "sending") fail("CONFLICT", "No confirmation send is in progress.");
     const sent = outcome !== "skipped";
     const task = await lockTask(tx, taskId);
-    const execution = record.execution!;
     const history: BookingActionRecord["history"] = [...record.history, { action: sent ? "confirmation_sent" : "confirmation_skipped", actor, at,
       note: outcome === "mark_sent" ? "Marked sent after checking the conversation" : null }];
-    const open = task.items.filter(item => !item.completedBy);
-    if (task.status !== "done" && open.length === 0) {
-      if (task.owner?.id !== actor.id) {
-        const previous = task.owner;
-        task.owner = actor; task.status = "claimed"; task.claimedAt = at;
-        task.activity.push({ action: "claimed", actor, at, note: previous ? `Took over from ${previous.name} (${previous.id}) to close after the booking change.` : "Claimed to close after the booking change." });
-      }
-      task.status = "done"; task.completedAt = at; task.completedBy = actor;
-      task.completionNote = `Booking change executed by ${execution.by.name} and verified by LeadFlow. ${sent ? `Confirmation sent by ${actor.name}.` : `No confirmation needed (${actor.name}).`}`;
-      task.activity.push({ action: "completed", actor, at, note: task.completionNote });
-      await persistence().saveTask(tx, task);
-      history.push({ action: "closed", actor, at, note: null });
-    } else if (task.status !== "done") {
-      history.push({ action: "closed", actor, at, note: "Task left open: other checklist items remain." });
-    }
+    // Owner (2026-11-29): finishing a booking change never closes the task. The task, its owner and its status are left
+    // as they are; staff close it only with Mark done and its mandatory confirmation box.
+    if (task.status !== "done") history.push({ action: "closed", actor, at, note: "Task left open for staff to mark done." });
     const next: BookingActionRecord = { ...record, status: "closed", confirmation: { ...confirmation, status: sent ? "sent" : "skipped", by: actor, at }, history };
     await saveRecord(tx, rowId, next);
     return next;
