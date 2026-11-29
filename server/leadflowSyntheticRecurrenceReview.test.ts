@@ -16,6 +16,9 @@ describe("synthetic recurrence review behavior", () => {
     expect(service).toContain("export async function markSyntheticRecurrenceRowsNotInLaunch27");
     expect(service).toContain("eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_RECURRENCE)");
     expect(service).toContain("isNull(leadflowJobs.launch27BookingId)");
+    // Native LeadFlow visits (linked to a native booking) are never marked missing from Launch27 (owner, 2026-11-29).
+    const marking = service.slice(service.indexOf("export async function markSyntheticRecurrenceRowsNotInLaunch27"), service.indexOf("export function getRecurringInterval"));
+    expect(marking).toContain("isNull(leadflowJobs.bookingId)");
     expect(service).toContain('bookingStatus: "missing_from_launch27"');
     expect(service).toContain('ne(leadflowJobs.bookingStatus, "cancelled")');
     expect(service).toContain('ne(leadflowJobs.bookingStatus, "rescheduled")');

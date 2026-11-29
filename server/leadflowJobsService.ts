@@ -81,6 +81,8 @@ export async function markSyntheticRecurrenceRowsNotInLaunch27(): Promise<void> 
   }).where(and(
     eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_RECURRENCE),
     isNull(leadflowJobs.launch27BookingId),
+    // A visit of a native LeadFlow booking is never Launch27's, so it is never marked missing from Launch27 (owner, 2026-11-29).
+    isNull(leadflowJobs.bookingId),
     ne(leadflowJobs.bookingStatus, "cancelled"),
     ne(leadflowJobs.bookingStatus, "canceled"),
     ne(leadflowJobs.bookingStatus, "rescheduled"),
