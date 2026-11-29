@@ -5,18 +5,18 @@ Fictional customers in the **staging** database for testing the unified booking-
 | Customer (fictional) | Booking | Visits | Card shows | What to try |
 |---|---|---|---|---|
 | Fiona (Phase A Test), 202-555-0111 | `STG-PA-F` weekly, 9 AM | 2 completed, next in 3 days | Claude: **Skip appointment** | Approve skip, then Send confirmation (simulated) |
-| Gabe (Phase A Test), 202-555-0112 | `STG-PA-G` weekly, 10 AM | 2 completed, in 4 and 11 days | Claude: **Update cleaning instructions**, this and future | Change "Applies to" and back (saves automatically), then Approve instructions |
+| Gabe (Phase A Test), 202-555-0112 | `STG-PA-G` weekly, 10 AM | 2 completed, in 4 and 11 days | Claude: **Update cleaning instructions**, this and future, with a **Team message** to Team One in Spanish | Check the Spanish team message, then **Approve instructions & notify team**: "Text sent to Team One" |
 | Hana (Phase A Test), 202-555-0113 | `STG-PA-H` weekly, 11 AM | 2 completed, next in 5 days | Claude: **Change team** ("Team Two") | Team Two is selected automatically; Approve team change |
-| Ivan (Phase A Test), 202-555-0114 | `STG-PA-I` weekly, 9 AM | 2 completed, next in 6 days | No proposal | Set up booking change → choose the action, appointment and text on the card |
+| Ivan (Phase A Test), 202-555-0114 | `STG-PA-I` weekly, 9 AM, **Team Two** | 2 completed, next in 6 days | No proposal | Set up booking change → Update cleaning instructions, appointment, text; edit the team message (English); approve. The first team text is refused on purpose: "Team text not sent" → **Send again** |
 | Jade (Phase A Test), 202-555-0115 | `STG-PA-J` one-time | in 5 days | Claude: Skip (not allowed for a one-time booking) | Change the Action to **Cancel** on the card, then Approve cancellation |
 | Kim (Phase A Test), 202-555-0116 | Launch27 only (`990116`, fictional) | in 4 days | Claude: skip | Must show "Manual action required — Launch27" and no Approve |
 | Lena (Phase A Test), 202-555-0117 | `STG-PA-L` one-time, 10 AM | in 6 days | Claude: **Reschedule** 3 days later at 2 PM | Approve reschedule, then Send confirmation (simulated) |
 
 After the confirmation step the task stays open: close it with **Mark done**, tick the confirmation box, then **Confirm & close task**.
 
-Two fictional teams are created: `Team One (Phase A Test)` (assigned to every booking) and `Team Two (Phase A Test)`.
+Two fictional teams are created: `Team One (Phase A Test)` (Spanish, fictional phone 202-555-0190; every booking except Ivan's) and `Team Two (Phase A Test)` (English, fictional phone 202-555-0199; Ivan's booking). Team texts go to staging's text simulator, never to a phone. The simulator refuses the first text to 202-555-0199 after each restart, so the failed-then-retried team text can be tried.
 Payment status is `not_started` and no payment records exist, so nothing can be charged. Staging's text simulator records confirmations instead of sending them.
-Opening one of these bookings in Booking CRM shows "no linked portal account" on the team-link button: the fictional teams have no portal profile (existing behaviour).
+The fictional teams have a portal contact (phone and language) but no portal password, so nobody can sign in as them. On staging, the portal link inside a team text points to the live site's address (the existing link helper always does), so it doesn't open the staging portal.
 
 ## Run it (one command on your Mac)
 

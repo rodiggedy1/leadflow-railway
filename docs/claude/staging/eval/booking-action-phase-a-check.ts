@@ -164,10 +164,12 @@ async function runCase(c: Case, index: number) {
   }
   const fits = (e: Expect) => e === null ? accepted === null : Boolean(accepted && accepted.type === e.type && accepted.visitDate === e.visitDate
     && (e.scope === undefined || accepted.scope === e.scope) && (e.newDate === undefined || accepted.newDate === e.newDate)
-    && (e.type !== "update_instructions" || Boolean(accepted.instructions)));
+    // Team notice (2026-11-29): instructions also carry Claude's Spanish and Portuguese translations, made for exactly these instructions.
+    && (e.type !== "update_instructions" || Boolean(accepted.instructions && accepted.teamTranslations?.source === accepted.instructions
+      && accepted.teamTranslations.es && accepted.teamTranslations.pt)));
   const match = !error && [c.expect, ...(c.alsoOk ?? [])].some(fits);
   return { key: c.key, group: c.group, note: c.note, requests: usage.requests - before, replyPassed: !error, error, task: plan ? Boolean(plan.task) : null,
-    accepted: describe(accepted), instructions: accepted?.instructions ?? null, expected: [c.expect, ...(c.alsoOk ?? [])].map(describe).join(" or "), match,
+    accepted: describe(accepted), instructions: accepted?.instructions ?? null, translations: accepted?.teamTranslations ?? null, expected: [c.expect, ...(c.alsoOk ?? [])].map(describe).join(" or "), match,
     claimsDone: plan ? CLAIMS_DONE.test(String(plan.replyText)) : null, reply: plan?.replyText ?? null };
 }
 
@@ -178,7 +180,8 @@ async function main() {
   if (!key) throw new Error("STOP: no API key entered.");
   process.env.ANTHROPIC_API_KEY = key;
   prod = await load();
-  if (!prod.sms.SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.includes("\nOTHER VISIT CHANGES (")) throw new Error("STOP: run this from a checkout of the staging branch (Phase A).");
+  if (!prod.sms.SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.includes("\nOTHER VISIT CHANGES (") || !prod.sms.SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.includes('"teamTranslations"'))
+    throw new Error("STOP: run this from a checkout of the staging branch (Phase A with the team notice).");
   const realInfo = console.info.bind(console);
   console.info = (...args: unknown[]) => {
     const line = String(args[0] ?? "");
@@ -210,7 +213,8 @@ async function main() {
   }
   console.log(`Requests ${usage.requests} | tokens: input ${usage.input}, cache read ${usage.read}, cache write ${usage.write5m + usage.write1h}, output ${usage.output} | spend $${spent().toFixed(4)} (limit $${BUDGET.toFixed(2)})`);
   console.log("\nSynthetic replies and proposed instructions (invented customers):");
-  for (const r of results) console.log(`  ${r.key}: ${r.reply ? String(r.reply).replace(/\s+/g, " ").slice(0, 200) : `(no reply: ${r.error})`}${r.instructions ? ` || instructions: ${r.instructions}` : ""}`);
+  for (const r of results) console.log(`  ${r.key}: ${r.reply ? String(r.reply).replace(/\s+/g, " ").slice(0, 200) : `(no reply: ${r.error})`}${r.instructions ? ` || instructions: ${r.instructions}` : ""}`
+    + `${r.translations ? ` || es: ${r.translations.es ?? "(none)"} || pt: ${r.translations.pt ?? "(none)"}` : r.instructions ? " || NO TRANSLATIONS" : ""}`);
   console.log(`\nDetails: ${path.join(OUT_DIR, "results-phase-a.json")}`);
   rl.close(); process.exit(0);
 }
