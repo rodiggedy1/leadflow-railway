@@ -16,6 +16,8 @@ export interface CustomerTasksRouterOptions {
   readStaffCallRecordingUrl?: (providerCallId: string) => Promise<string | null>;
   /** Booking changes (Phase 1). Injectable for offline tests. */
   getDatabase?: () => Promise<import("./instinct/claudeBookingActions").BookingActionDb>;
+  /** Team notice: the text-sending function and cleaner-portal link (offline tests inject fakes). */
+  teamNoticeDeps?: Partial<import("./instinct/bookingTeamNotice").TeamNoticeDeps>;
 }
 /** Injectable offline seam. Staff identity comes exclusively from opsChatProcedure. */
 export function createClaudeCustomerTasksRouter(options: CustomerTasksRouterOptions) {
@@ -56,6 +58,15 @@ export function createClaudeCustomerTasksRouter(options: CustomerTasksRouterOpti
   // Executing staff: the existing "bookings" page permission, the same as rescheduling or cancelling by hand.
   const bookingsActor = (agent: { agentId: number; agentName: string }): TaskActor => ({ id: String(agent.agentId), name: agent.agentName });
   const bookingRequestInput = z.object({ id, request: bookingActionRequestSchema }).strict();
+  // Team notice (instructions only): the team and the exact message staff approved; checked again on the server.
+  const teamNoticeInput = z.object({ cleanerProfileId: z.number().int().positive().nullable(), text: z.string().max(1000).nullable() }).strict();
+  /** Once the instructions are verified, text the appointment's team (a pending notice only; never throws). */
+  async function notifyTeam(db: import("./instinct/claudeBookingActions").BookingActionDb, taskId: number, actor: TaskActor,
+    record: import("../shared/claudeBookingActions").BookingActionRecord) {
+    if (record.teamNotice?.status !== "pending" || record.status !== "verified") return record;
+    try { return await (await import("./instinct/bookingTeamNotice")).sendTeamNotice(db, taskId, "auto", actor, options.teamNoticeDeps); }
+    catch { return record; } // shown as uncertain once stale; never resent automatically
+  }
   return router({
     bookingAction: opsChatProcedure.input(idInput).output(bookingActionViewSchema.nullable())
       .query(({ input }) => bookingActions((actions, db) => actions.getBookingActionView(db, input.id), false)),
@@ -83,16 +94,26 @@ export function createClaudeCustomerTasksRouter(options: CustomerTasksRouterOpti
       .output(z.object({ dismissed: z.literal(true) }).strict())
       .mutation(({ input, ctx }) => bookingActions((actions, db) => actions.dismissBookingAction(db, input.id, { revision: input.revision }, bookingsActor(ctx.agent)))),
     executeBookingAction: bookingsAgentProcedure.input(z.object({ id, revision: z.number().int().positive(), jobId: z.number().int().positive(),
-      availabilityConfirmed: z.boolean() }).strict()).output(bookingActionRecordSchema)
+      availabilityConfirmed: z.boolean(), teamNotice: teamNoticeInput.optional() }).strict()).output(bookingActionRecordSchema)
       .mutation(({ input, ctx }) => bookingActions(async (actions, db) => {
         const actor = bookingsActor(ctx.agent);
-        const { record } = await actions.executeBookingAction(db, input.id, { revision: input.revision, jobId: input.jobId, availabilityConfirmed: input.availabilityConfirmed }, actor);
+        const { record } = await actions.executeBookingAction(db, input.id, { revision: input.revision, jobId: input.jobId, availabilityConfirmed: input.availabilityConfirmed, teamNotice: input.teamNotice }, actor);
         // Verification is a separate step: its failure never re-executes and can be retried on its own.
         if (record.status !== "executed") return record;
-        try { return await actions.verifyBookingAction(db, input.id, actor); } catch { return record; }
+        let verified = record;
+        try { verified = await actions.verifyBookingAction(db, input.id, actor); } catch { return record; }
+        return notifyTeam(db, input.id, actor, verified);
       })),
     verifyBookingAction: bookingsAgentProcedure.input(idInput).output(bookingActionRecordSchema)
-      .mutation(({ input, ctx }) => bookingActions((actions, db) => actions.verifyBookingAction(db, input.id, bookingsActor(ctx.agent)))),
+      .mutation(({ input, ctx }) => bookingActions(async (actions, db) =>
+        notifyTeam(db, input.id, bookingsActor(ctx.agent), await actions.verifyBookingAction(db, input.id, bookingsActor(ctx.agent))))),
+    /** Team notice: staff send again after a definite failure. It never re-executes the booking change. */
+    retryTeamNotice: bookingsAgentProcedure.input(idInput).output(bookingActionRecordSchema)
+      .mutation(({ input, ctx }) => bookingActions(async (_actions, db) =>
+        (await import("./instinct/bookingTeamNotice")).sendTeamNotice(db, input.id, "retry", bookingsActor(ctx.agent), options.teamNoticeDeps))),
+    /** Team notice: after checking an uncertain send, staff record whether it was sent. Never sends. */
+    markTeamNotice: bookingsAgentProcedure.input(z.object({ id, outcome: z.enum(["mark_sent", "mark_not_sent"]) }).strict()).output(bookingActionRecordSchema)
+      .mutation(({ input, ctx }) => bookingActions((actions, db) => actions.markTeamNotice(db, input.id, input.outcome, bookingsActor(ctx.agent)))),
     beginBookingConfirmation: bookingsAgentProcedure.input(z.object({ id, text: z.string().min(1).max(1600) }).strict())
       .output(z.object({ text: z.string(), sessionId: z.number().int().positive() }).strict())
       .mutation(({ input, ctx }) => bookingActions(async (actions, db) => {

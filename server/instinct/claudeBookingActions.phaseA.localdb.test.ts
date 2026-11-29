@@ -85,7 +85,9 @@ const moneyAndStatus = async (bookingId: number) => {
   return { status: b.status, paymentStatus: b.paymentStatus, recurrence: b.recurrence, first: b.firstCleaningTotalCents, future: b.futureVisitTotalCents,
     date: b.requestedLocalDate, series: series.map(s => [s.status, s.frequency, s.futureVisitTotalCents]) };
 };
-const execute = (id: number, jobId: number, availabilityConfirmed = true) => actions.executeBookingAction(db, id, { revision: 1, jobId, availabilityConfirmed }, ana);
+// Team notice (2026-11-29): these fictional teams have no cleaner-portal phone, so the card approves with no team text.
+const NO_TEAM_CONTACT = { cleanerProfileId: null, text: null };
+const execute = (id: number, jobId: number, availabilityConfirmed = true) => actions.executeBookingAction(db, id, { revision: 1, jobId, availabilityConfirmed, teamNotice: NO_TEAM_CONTACT }, ana);
 const verify = (id: number) => actions.verifyBookingAction(db, id, ana, { env: { DATABASE_URL: url } });
 
 run("Phase A booking changes on a real local TiDB", { timeout: 120_000 }, () => {

@@ -96,3 +96,11 @@
   .cbc-field { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .cbc-field-hint { margin: -6px 0 0; }
 }
+/* Team notice (2026-11-29): the prepared team message before approval, and one team-text line after it. */
+.cbc-team-message { display: grid; gap: 4px; }
+.cbc-team-line { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; }
+.cbc-team-line.cbc-ok { color: #8fd3a8; }
+.cbc-team-line svg { width: 14px; height: 14px; flex: 0 0 14px; }
+.cbc-team-box { display: grid; gap: 6px; }
+.cbc-team-box > p:not([class]) { margin: 0; font-size: 12px; }
+.cbc-team-box > .cbc-secondary { justify-self: start; }

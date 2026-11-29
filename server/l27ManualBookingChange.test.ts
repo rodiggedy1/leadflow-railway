@@ -23,7 +23,7 @@ vi.mock("@/lib/trpc", () => {
       bookingActionVisits: { useQuery: () => ({ data: [], isLoading: false }) },
       bookingSources: { useQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: async () => ({}) }) },
       setupBookingAction: mutation(), editBookingAction: mutation(), dismissBookingAction: mutation(), executeBookingAction: mutation(), verifyBookingAction: mutation(),
-      beginBookingConfirmation: mutation(), finishBookingConfirmation: mutation(),
+      beginBookingConfirmation: mutation(), finishBookingConfirmation: mutation(), retryTeamNotice: mutation(), markTeamNotice: mutation(),
     },
     leads: { sendMessage: mutation() },
   } };

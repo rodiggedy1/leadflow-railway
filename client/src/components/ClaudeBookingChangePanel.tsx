@@ -4,8 +4,9 @@ import { AlertTriangle, CalendarClock, CheckCircle2, ExternalLink, Loader2, Refr
 import { trpc } from "@/lib/trpc";
 import { looksLikeBookingChange } from "@shared/bookingChangeClaims";
 import {
-  formatArrivalWindow, formatBookingTime, isVisitChangeType,
-  type BookingActionRecord, type BookingActionRequest, type BookingActionView, type BookingActionVisit,
+  formatArrivalWindow, formatBookingTime, isVisitChangeType, TEAM_LANGUAGE_NAMES, teamNoticeDraft,
+  type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView, type BookingActionVisit,
+  type TeamLanguage,
 } from "@shared/claudeBookingActions";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import "./claude-booking-change.css";
@@ -74,7 +75,7 @@ export function useBookingChange(task: CustomerTask, expanded = false) {
     queryFn: () => utils.client.claudeCustomerTasks.bookingAction.query({ id: task.id }, { context: { batch: "background" } }),
     enabled: hasRecord, staleTime: 60_000, refetchOnWindowFocus: true, retry: false, placeholderData: previous => previous,
     // "Sending" turns into "may have been sent" after two minutes without any write: check again while it lasts.
-    refetchInterval: query => query.state.data?.record.confirmation?.status === "sending" ? 30_000 : false,
+    refetchInterval: query => query.state.data?.record.confirmation?.status === "sending" || query.state.data?.record.teamNotice?.status === "sending" ? 30_000 : false,
   });
   // Dismissed proposals (Activity history), only while the card is open; reloads when this task's booking change changes.
   const dismissed = useQuery({
@@ -149,6 +150,9 @@ export function bookingChangeStatus(view: BookingActionView | null): { tone: Sta
   const confirmation = record.confirmation;
   if (record.status === "proposed") return assessment && !assessment.executable ? { tone: "warning", text: "Booking change needs review" } : { tone: "pending", text: "Awaiting approval" };
   if (record.status === "executed" || record.status === "verification_failed") return { tone: "warning", text: "Changed · not verified yet" };
+  const notice = record.teamNotice?.status;
+  if (notice === "failed" || notice === "not_sent") return { tone: "warning", text: "Verified · Team text not sent" };
+  if (notice === "uncertain") return { tone: "warning", text: "Verified · Team text may have been sent" };
   if (record.status === "verified") {
     if (confirmation?.status === "uncertain") return { tone: "warning", text: "Confirmation may have been sent" };
     if (confirmation?.status === "sending") return { tone: "pending", text: "Verified · Sending confirmation" };
@@ -182,17 +186,27 @@ const visitWhen = (date: string, time: string | null, window: { start: string; e
 const visitsFor = (type: ActionType | null, visits: BookingActionVisit[]) => type && !isVisitChangeType(type) ? visits.filter(visit => !visit.continuation) : visits;
 
 type Draft = { type: ActionType | null; jobId: number | null; visitDate: string; newDate: string; newTime: string;
-  instructions: string; scope: "visit" | "future"; teamId: number | null; teamName: string | null; evidenceQuote: string | null };
+  instructions: string; scope: "visit" | "future"; teamId: number | null; teamName: string | null; evidenceQuote: string | null;
+  teamTranslations: BookingActionRequest["teamTranslations"] | null; teamMessage: BookingActionRequest["teamMessage"] | null };
 const draftOf = (request: BookingActionRequest | null): Draft => ({ type: request?.type ?? null, jobId: request?.jobId ?? null, visitDate: request?.visitDate ?? "",
   newDate: request?.newDate ?? "", newTime: request?.newTime ?? "", instructions: request?.instructions ?? "", scope: request?.scope ?? "visit",
-  teamId: request?.teamId ?? null, teamName: request?.teamName ?? null, evidenceQuote: request?.evidenceQuote ?? null });
+  teamId: request?.teamId ?? null, teamName: request?.teamName ?? null, evidenceQuote: request?.evidenceQuote ?? null,
+  teamTranslations: request?.teamTranslations ?? null, teamMessage: request?.teamMessage ?? null });
 function requestOf(draft: Draft, visit: BookingActionVisit | undefined): BookingActionRequest {
   const type = draft.type!;
   const base = { type, visitDate: draft.visitDate, jobId: draft.jobId, newDate: null, newTime: null, evidenceQuote: draft.evidenceQuote };
   if (type === "reschedule_visit") return { ...base, newDate: draft.newDate || null, newTime: visit?.arrivalWindow ? null : draft.newTime || null };
   if (!isVisitChangeType(type)) return base;
   return { ...base, scope: draft.scope, instructions: type === "update_instructions" ? draft.instructions.trim() || null : null,
-    teamId: type === "reassign_team" ? draft.teamId : null, teamName: type === "reassign_team" ? draft.teamName : null };
+    teamId: type === "reassign_team" ? draft.teamId : null, teamName: type === "reassign_team" ? draft.teamName : null,
+    ...(type === "update_instructions" && draft.teamTranslations ? { teamTranslations: draft.teamTranslations } : {}),
+    ...(type === "update_instructions" && draft.teamMessage ? { teamMessage: draft.teamMessage } : {}) };
+}
+/** Team notice: the exact team and message the server checks again when staff approve the instructions. */
+function approvedTeamNotice(request: BookingActionRequest, assessment: BookingActionAssessment, customerName: string | null) {
+  const recipient = assessment.teamRecipient, visit = assessment.visit;
+  if (!recipient || recipient.problem || !visit) return { cleanerProfileId: null, text: null };
+  return { cleanerProfileId: recipient.cleanerProfileId, text: teamNoticeDraft({ request, language: recipient.language, customerName, date: visit.date, time: visit.time }).text };
 }
 /** The server's reasons, in plain words (no explanation of how recurring visits are stored). */
 const plainReason = (reason: string) => /^Cancelling one visit of a recurring booking/.test(reason) ? "For a recurring cleaning, use Skip appointment for one visit."
@@ -222,6 +236,38 @@ function RecordedSummary({ record, ok = false }: { record: BookingActionRecord; 
     : [<span key="r"><s>{before}</s> → {visitWhen(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow)}</span>, execution.expected.arrivalWindow ? "Arrival window kept" : null];
   return <div className="cbc-summary"><b className={ok ? "cbc-ok" : undefined}>{actionOf(record.request.type)?.done}</b>
     {lines.filter(Boolean).map((line, index) => <span key={index}>{line}</span>)}</div>;
+}
+/** Team notice after approval: instructions saved, team text sent, failed, or uncertain. "Sent" means the text service
+ * accepted the text; it never means the team read or acknowledged it. */
+const teamNoticeWord = (status: NonNullable<BookingActionRecord["teamNotice"]>["status"]) => status === "sent" ? "Team text sent"
+  : status === "uncertain" ? "Team text may have been sent" : status === "pending" || status === "sending" ? "Team text pending" : "Team text not sent";
+/** The text service's answer in plain words (the full answer stays in the history). */
+function plainTeamError(error: string | null): string {
+  const refused = error?.match(/^OpenPhone API returned (\d{3})/);
+  if (refused) return `the text service refused it (error ${refused[1]}).`;
+  if (error === "OpenPhone credentials not configured") return "texting isn't set up on this site.";
+  return error ?? "the text service did not send it.";
+}
+function TeamNoticeLine({ record, busy, run, retry, mark }: { record: BookingActionRecord; busy: boolean;
+  run: (request: () => Promise<unknown>) => Promise<void>; retry: () => Promise<unknown>; mark: (outcome: "mark_sent" | "mark_not_sent") => Promise<unknown> }) {
+  const notice = record.teamNotice;
+  if (!notice) return null;
+  const team = notice.teamName ?? "the team", phone = notice.phoneLast4 ? ` · phone ending ${notice.phoneLast4}` : "";
+  const saved = record.status === "verified" || record.status === "closed";
+  if (notice.status === "sent") return <p className="cbc-team-line cbc-ok"><CheckCircle2 aria-hidden="true" />Text sent to {team}{phone}</p>;
+  if (notice.status === "sending") return <p className="cbc-loading"><Loader2 aria-hidden="true" />Texting {team}…</p>;
+  if (notice.status === "pending") return saved
+    ? <div className="cbc-team-box"><p>The team text has not been sent yet.</p>
+        <button type="button" className="cbc-secondary" disabled={busy} onClick={() => void run(retry)}><Send aria-hidden="true" />Text {team}</button></div>
+    : <p className="cbc-muted">The team text is sent once the instructions are verified.</p>;
+  if (notice.status === "not_sent") return <p className="cbc-block-box">Team not texted: {notice.error} Contact the team directly.</p>;
+  if (notice.status === "failed") return <div className="cbc-team-box"><p className="cbc-block-box">Team text not sent: {plainTeamError(notice.error)}</p>
+    {saved && <button type="button" className="cbc-secondary" disabled={busy} onClick={() => void run(retry)}><RefreshCw aria-hidden="true" />Send again</button>}</div>;
+  return <div className="cbc-team-box"><p className="cbc-note-box">The text to {team} may have been sent. Check with the team before choosing.</p>
+    <div className="cbc-pair">
+      <button type="button" className="cbc-secondary" disabled={busy} onClick={() => void run(() => mark("mark_not_sent"))}>It was not sent</button>
+      <button type="button" className="cbc-primary" disabled={busy} onClick={() => void run(() => mark("mark_sent"))}>It was sent</button>
+    </div></div>;
 }
 function CardTop({ pill, tone = "" }: { pill: string; tone?: string }) {
   return <div className="cbc-top"><span className="cbc-title">Booking change</span><span className={`cbc-pill ${tone}`}>{pill}</span></div>;
@@ -260,6 +306,8 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
   const begin = trpc.claudeCustomerTasks.beginBookingConfirmation.useMutation();
   const finish = trpc.claudeCustomerTasks.finishBookingConfirmation.useMutation();
   const send = trpc.leads.sendMessage.useMutation();
+  const retryTeam = trpc.claudeCustomerTasks.retryTeamNotice.useMutation();
+  const markTeam = trpc.claudeCustomerTasks.markTeamNotice.useMutation();
   const refresh = async () => {
     // Only what this card's step can change: the booking-change fingerprints (a changed one reloads this card) and the task list.
     try { await Promise.all([utils.claudeCustomerTasks.bookingActionVersions.invalidate(), utils.claudeCustomerTasks.list.invalidate()]); }
@@ -274,6 +322,8 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
     finally { busyRef.current = false; setBusy(false); await refresh(); }
   };
   const feedback = error ? <p className="cct-feedback" role="alert">{error}</p> : null;
+  const teamLine = record ? <TeamNoticeLine record={record} busy={busy} run={run} retry={() => retryTeam.mutateAsync({ id: task.id })}
+    mark={outcome => markTeam.mutateAsync({ id: task.id, outcome })} /> : null;
 
   if (record && record.status !== "proposed") {
     const action = actionOf(record.request.type)!;
@@ -281,6 +331,7 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
     if (record.status === "executed" || record.status === "verification_failed") return <section className="cbc-card" aria-label="Booking change">
       <CardTop pill="Changed · not verified" tone="warn" />
       <RecordedSummary record={record} />
+      {teamLine}
       <p className="cbc-muted">The change was saved and will not be made again. Check it before sending a confirmation.</p>
       {record.verification && <p className="cbc-muted">{record.verification.explanation}</p>}
       <button type="button" className="cbc-secondary" disabled={busy} onClick={() => void run(() => verify.mutateAsync({ id: task.id }))}>
@@ -297,6 +348,7 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
       return <section className="cbc-card" aria-label="Booking change">
         <CardTop pill="✓ Verified" tone="ok" />
         <RecordedSummary record={record} ok />
+        {teamLine}
         <p className="cbc-field-title">Customer confirmation</p>
         {confirmation.status === "ready" && <>
           <textarea className="cbc-textarea" aria-label="Confirmation to the customer" value={text} disabled={busy} maxLength={1600} onChange={event => setConfirmationText(event.target.value)} />
@@ -318,8 +370,10 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
       </section>;
     }
     const execution = record.execution!;
+    const notice = record.teamNotice;
     return <section className="cbc-card cbc-card-done" aria-label="Booking change">
-      <p className="cbc-done-line"><CheckCircle2 aria-hidden="true" />{action.done} · Verified · {confirmation?.status === "sent" ? "Confirmation sent" : "No confirmation needed"}</p>
+      <p className="cbc-done-line"><CheckCircle2 aria-hidden="true" />{action.done} · Verified{notice ? ` · ${teamNoticeWord(notice.status)}` : ""} · {confirmation?.status === "sent" ? "Confirmation sent" : "No confirmation needed"}</p>
+      {notice && notice.status !== "sent" && teamLine}
       <p className="cbc-muted">{record.request.type === "reschedule_visit"
         ? visitWhen(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow)
         : visitWhen(execution.previous.date, execution.previous.time, null)} · approved by {execution.by.name}</p>
@@ -446,6 +500,9 @@ function ProposedCard({ task, manual, data, record, fetching, busy, run, refresh
         <option value="visit">This appointment only</option><option value="future">This and future appointments</option>
       </select>
     </Field>}
+    {draft.type === "update_instructions" && record && assessment?.teamRecipient && assessment.visit && draft.instructions.trim()
+      && <TeamMessageField draft={draft} request={requestOf(draft, visit)} recipient={assessment.teamRecipient} visit={assessment.visit} customerName={task.customerName}
+        busy={busy} update={update} flush={() => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; save(); } }} />}
     {saving ? <p className="cbc-saved">Saving…</p> : record && !dirty ? <p className="cbc-saved">{fetching ? "Checking…" : "Saved"}</p> : null}
     {summary}
     {blocking.map(reason => <p key={reason} className="cbc-block-box">{reason}</p>)}
@@ -454,14 +511,39 @@ function ProposedCard({ task, manual, data, record, fetching, busy, run, refresh
     <div className="cbc-actions">
       {showApprove && (record
         ? <button type="button" className="cbc-primary" disabled={busy || !ready} title={data && !data.enabled ? "Booking changes are switched off" : undefined}
-            onClick={() => { const visit = assessment?.visit; if (!ready || !record || !visit) return; void run(() => execute.mutateAsync({ id: task.id, revision: record.revision, jobId: visit.jobId, availabilityConfirmed: true })); }}>
-            {busy ? <><Loader2 aria-hidden="true" />Approving…</> : action?.approve ?? "Approve"}</button>
+            onClick={() => { const visit = assessment?.visit; if (!ready || !record || !visit) return; void run(() => execute.mutateAsync({ id: task.id, revision: record.revision, jobId: visit.jobId, availabilityConfirmed: true,
+              ...(record.request.type === "update_instructions" ? { teamNotice: approvedTeamNotice(record.request, assessment!, task.customerName) } : {}) })); }}>
+            {busy ? <><Loader2 aria-hidden="true" />Approving…</> : draft.type === "update_instructions" && assessment?.teamRecipient && !assessment.teamRecipient.problem ? "Approve instructions & notify team" : action?.approve ?? "Approve"}</button>
         : <button type="button" className="cbc-primary" disabled>{action?.approve ?? "Approve"}</button>)}
       {record
         ? <button type="button" className="cbc-link cbc-link-muted" disabled={busy || saving} onClick={() => void run(() => dismiss.mutateAsync({ id: task.id, revision: revisionRef.current }))}>Dismiss</button>
         : <button type="button" className="cbc-link cbc-link-muted" disabled={saving} onClick={onCancelSetup}>Cancel set-up</button>}
     </div>
   </section>;
+}
+
+/** Team notice (instructions only): who is texted on approval and the prepared message, editable here and saved with
+ * the change. A translation is used only for the instructions it was made for; the cleaner-portal link is added when sent. */
+function TeamMessageField({ draft, request, recipient, visit, customerName, busy, update, flush }: { draft: Draft; request: BookingActionRequest;
+  recipient: NonNullable<BookingActionAssessment["teamRecipient"]>; visit: BookingActionVisit; customerName: string | null; busy: boolean;
+  update: (patch: Partial<Draft>, typing?: boolean) => void; flush: () => void }) {
+  if (recipient.problem) return <p className="cbc-note-box">{recipient.problem} Approving saves the instructions only.</p>;
+  const language: TeamLanguage = recipient.language;
+  const prepared = teamNoticeDraft({ request, language, customerName, date: visit.date, time: visit.time });
+  const note = prepared.editReset ? "The instructions changed, so your edit was replaced. Check the message."
+    : prepared.edited ? null
+    : prepared.translation === "translated" ? "Translated by Claude from the instructions."
+    : prepared.translation === "outdated" ? "The instructions changed, so the earlier translation is not used. Edit the message if needed."
+    : prepared.translation === "missing" ? `No ${TEAM_LANGUAGE_NAMES[language]} translation: the instructions are in their original words. Edit the message if needed.` : null;
+  return <div className="cbc-team-message">
+    <Field label="Team message">
+      <textarea className="cbc-textarea" aria-label="Message to the team" value={prepared.text} disabled={busy} maxLength={1000}
+        onChange={event => update({ teamMessage: event.target.value.trim() ? { text: event.target.value, instructions: draft.instructions.trim(), language } : null }, true)}
+        onBlur={flush} />
+    </Field>
+    <p className="cbc-field-hint">To {recipient.teamName ?? "the team"} · {TEAM_LANGUAGE_NAMES[language]}{recipient.phoneLast4 ? ` · phone ending ${recipient.phoneLast4}` : ""} · portal link added when sent</p>
+    {note && <p className="cbc-field-hint">{note}</p>}
+  </div>;
 }
 
 /** "Change team": the active teams (one shared request for all cards, only while a team change is shown). The team the
