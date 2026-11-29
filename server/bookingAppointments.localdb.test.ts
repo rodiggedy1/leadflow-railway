@@ -134,6 +134,10 @@ run("Booking CRM appointments = the Day Board's visit records", { timeout: 120_0
     await db.insert(leadflowJobs).values({ origin: LEADFLOW_JOB_ORIGIN_RECURRENCE, bookingId: s.b, jobDate: s.nextDate, serviceDateTime: iso(s.nextDate, "15:00"),
       customerName: "dup", bookingStatus: "assigned" } as any);
     expect((await nativeJobsOnDate(db as any, s.nextDate)).filter(j => j.bookingId === s.b)).toHaveLength(1);
+    // A cancelled record earlier that day never stands in for the active appointment (the day list hides cancelled ones).
+    await db.insert(leadflowJobs).values({ origin: LEADFLOW_JOB_ORIGIN_RECURRENCE, bookingId: s.b, jobDate: s.nextDate, serviceDateTime: iso(s.nextDate, "07:00"),
+      customerName: "cancelled earlier", bookingStatus: "cancelled" } as any);
+    expect((await nativeJobsOnDate(db as any, s.nextDate)).filter(j => j.bookingId === s.b).map(j => j.id)).toEqual([s.next]);
     // Launch27 imported visits are never in the native day list (they keep their own rows, unchanged).
     await db.insert(leadflowJobs).values({ origin: "launch27_import", launch27BookingId: 77001, bookingId: null, jobDate: s.nextDate, serviceDateTime: iso(s.nextDate, "11:00"),
       customerName: "Fictional L27", bookingStatus: "assigned" } as any);

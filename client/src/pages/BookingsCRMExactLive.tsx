@@ -1558,6 +1558,40 @@ function BookingDetailDrawer({ model }: { model: any }) {
   );
 }
 
+/** The day list's Filters menu: one option, off by default; closes on Escape or a click outside. */
+function BookingListFilters({ showInactive, onShowInactive }: { showInactive: boolean; onShowInactive: (show: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: MouseEvent) => { if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("keydown", escape); };
+  }, [open]);
+  return (
+    <div className="bcr-filters" ref={ref}>
+      <button type="button" className={`bcr-filter-button${showInactive ? " active" : ""}`} aria-expanded={open} aria-haspopup="true"
+        onClick={() => setOpen(value => !value)}>
+        <Filter size={14} />
+        Filters{showInactive ? " · 1" : ""}
+      </button>
+      {open && (
+        <div className="bcr-filters-menu" role="group" aria-label="Booking list filters">
+          <label>
+            <input type="checkbox" checked={showInactive} onChange={event => onShowInactive(event.target.checked)} />
+            <span>
+              Show skipped and cancelled appointments
+              <small>Includes appointments moved to another day. They always stay in each booking's Appointments section.</small>
+            </span>
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ExactBookingsCRMShell({ model }: { model: any }) {
   const [newBookingOpen, setNewBookingOpen] = useState(false);
   const [newQuoteOpen, setNewQuoteOpen] = useState(false);
@@ -1891,10 +1925,19 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
               </button>
             )}
           </div>
-          <button type="button" className="bcr-filter-button" disabled>
-            <Filter size={14} />
-            Filters
-          </button>
+          {view === "bookings" ? (
+            // Filters menu (owner, 2026-11-29): one option. Skipped and cancelled appointments are hidden from the
+            // day list by default; they always stay in the booking's Appointments section.
+            <BookingListFilters
+              showInactive={Boolean(model.showInactiveAppointments)}
+              onShowInactive={model.setShowInactiveAppointments}
+            />
+          ) : (
+            <button type="button" className="bcr-filter-button" disabled>
+              <Filter size={14} />
+              Filters
+            </button>
+          )}
         </section>
         {(model.importSummary ||
           model.importLeadflowJobs.error ||

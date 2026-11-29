@@ -105,6 +105,8 @@ const ACTIVE_BOOKING_SOURCES: WorkspaceRow["source"][] = [
 const LEADFLOW_JOB_ORIGIN_LAUNCH27 = "launch27_import";
 const isCancelledBookingStatus = (status: string) =>
   ["cancelled", "canceled"].includes(status.trim().toLowerCase());
+/** Appointment states hidden from the day list by default (shown with Filters → show skipped and cancelled). */
+const INACTIVE_APPOINTMENT_STATES: readonly string[] = ["skipped", "cancelled", "rescheduled"];
 const isInactiveBookingStatus = (status: string) =>
   ["cancelled", "canceled", "skipped", "rescheduled", "missing_from_launch27"].includes(
     status.trim().toLowerCase()
@@ -582,6 +584,9 @@ export default function NativeBookingsWorkspace({
   const [date, setDate] = useState(businessDate);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("All");
+  // Filters menu (owner, 2026-11-29): skipped, cancelled and moved-away appointments are hidden from the day list unless
+  // staff choose to show them. They always stay in the booking's Appointments section.
+  const [showInactiveAppointments, setShowInactiveAppointments] = useState(false);
   const [importSummary, setImportSummary] = useState<string | null>(null);
   const teamPortalLinkVersion = useRef(0);
   const bookingSaveInFlight = useRef(false);
@@ -778,9 +783,11 @@ export default function NativeBookingsWorkspace({
     // and editing unchanged) with this appointment highlighted.
     const appointmentRows = (dayAppointmentsFailed ? [] : dayAppointments?.appointments ?? [])
       .filter(appointment => !bookingRows.some(row => row.id === appointment.booking.id))
+      .filter(appointment => showInactiveAppointments || (!appointment.bookingCancelled && !INACTIVE_APPOINTMENT_STATES.includes(appointment.state)))
       .map(appointment => {
         const row = toBookingRow(appointment.booking);
-        const state = appointment.state;
+        // A cancelled booking's open appointments read Cancelled (shown only with the Filters option).
+        const state = appointment.bookingCancelled && appointment.state !== "completed" && appointment.state !== "skipped" ? "cancelled" : appointment.state;
         return {
           ...row,
           status: state === "completed" || state === "skipped" || state === "cancelled" || state === "rescheduled" ? state : row.status,
@@ -976,6 +983,7 @@ export default function NativeBookingsWorkspace({
     funnelLeads,
     leadflowJobsQuery.data,
     portalRequests,
+    showInactiveAppointments,
     status,
     view,
   ]);
@@ -1417,6 +1425,8 @@ export default function NativeBookingsWorkspace({
           setRescheduleDate,
           setRescheduleTime,
           setStatus,
+          setShowInactiveAppointments,
+          showInactiveAppointments,
           setView,
           staffMessages,
           staffMessagesQuery,
