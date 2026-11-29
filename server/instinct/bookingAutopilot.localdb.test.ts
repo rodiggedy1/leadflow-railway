@@ -1,0 +1,239 @@
+// Autonomous booking actions (owner-approved 2026-11-29) against a REAL local throwaway TiDB, with the real booking-change
+// steps and FAKE settings and text service (nothing is sent anywhere). Invented data only.
+// Runs only when BOOKING_ACTIONS_TEST_DB points at 127.0.0.1; skipped otherwise.
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
+import { eq } from "drizzle-orm";
+import { bookingAssignments, bookings, bookingSeries, cleanerProfiles, leadflowJobs, schedulingTeams, teamDayUnavailability } from "../../drizzle/schema";
+import { createPublicBookingPriceSnapshot } from "../../shared/publicBookingPricing";
+import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "../leadflowJobsService";
+import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "../bookingLifecycleService";
+import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
+import { createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
+import * as actions from "./claudeBookingActions";
+import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
+
+const url = process.env.BOOKING_ACTIONS_TEST_DB;
+const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
+const run = local ? describe : describe.skip;
+let pool: mysql.Pool, db: actions.BookingActionDb;
+let seq = 0, teamEs = 0, teamNoPhone = 0, phoneSeq = 800;
+const newPhone = () => `+1302555${String(++phoneSeq).padStart(4, "0")}`;
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const today = () => getEasternBusinessDate();
+const iso = (date: string, time: string) => new Date(businessLocalDateTimeToUtcMs(date, time, "America/New_York")).toISOString();
+const ALL_ON: Record<string, string> = { autoBookingActions: "true", autoBookingReschedule: "true", autoBookingCancel: "true", autoBookingSkip: "true", autoBookingInstructions: "true" };
+
+/** Fake settings and text service: every text is recorded; answers as told. */
+function fakes(settings: Record<string, string> = ALL_ON, answer: (to: string) => { success: boolean; messageId?: string; error?: string } = () => ({ success: true, messageId: `MSG-${++seq}` })) {
+  const texts: Array<{ to: string; content: string; fromNumberId?: string }> = [];
+  const deps: AutopilotDeps = {
+    readSetting: async key => settings[key] ?? "false",
+    sendSms: async input => { texts.push(input); return answer(input.to); },
+    cleanerJobLink: async (profileId, jobId) => `https://portal.example.invalid/c?t=${profileId}&job=leadflow%3A${jobId}`,
+  };
+  return { texts, deps };
+}
+async function customer(options: { recurrence?: "weekly" | "one-time"; nextInDays?: number; time?: string; teamId?: number; teamName?: string } = {}) {
+  const n = ++seq, phone = newPhone(), recurrence = options.recurrence ?? "weekly", nextInDays = options.nextInDays ?? 6, time = options.time ?? "10:00", now = new Date();
+  const teamId = options.teamId ?? teamEs, teamName = options.teamName ?? "Equipo Uno (Fictional)";
+  const first = recurrence === "one-time" ? addDays(today(), nextInDays) : addDays(today(), nextInDays - 14);
+  const snapshot = createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 1, homeType: "House",
+    condition: 5, maidCount: 1, hourCount: 1, extras: [], recurrence } as any);
+  const [inserted] = await db.insert(bookings).values({ publicBookingNumber: `B-AU${Date.now()}${n}`, idempotencyKey: `00000000-0000-4000-8000-${String(Date.now()).slice(-8)}${String(n).padStart(4, "0")}`,
+    commandHash: "a".repeat(64), source: "public", status: "confirmed", availabilityStatus: "requested", assignmentStatus: "assigned", paymentStatus: "not_started",
+    customerName: "Nora Fictional", customerPhone: phone, customerEmail: "nora@example.invalid", serviceId: "standard", serviceName: "Standard cleaning",
+    bedrooms: 2, bathrooms: 1, extras: [], specialRequestNotes: [], address: "9 Test St", companyNotes: "Gate code on file", requestedLocalDate: first,
+    requestedLocalTime: time, requestedTimeZone: "America/New_York", requestedStartAt: businessLocalDateTimeToUtcMs(first, time, "America/New_York"),
+    recurrence, pricingVersion: "public-book-v2", firstCleaningTotalCents: 20000, futureVisitTotalCents: recurrence === "one-time" ? null : 18000, priceSnapshot: snapshot, createdAt: now, updatedAt: now });
+  const b = Number((inserted as any).insertId);
+  if (recurrence !== "one-time") await db.insert(bookingSeries).values({ bookingId: b, status: "intent_pending", frequency: recurrence, anchorLocalDate: first, anchorLocalTime: time,
+    timeZone: "America/New_York", firstCleaningTotalCents: 20000, futureVisitTotalCents: 18000, createdAt: now, updatedAt: now });
+  await db.insert(bookingAssignments).values({ bookingId: b, teamId, teamName, status: "assigned", assignedAt: now, createdAt: now, updatedAt: now });
+  const visit = async (date: string, extra: Record<string, unknown> = {}) => Number(((await db.insert(leadflowJobs).values({
+    origin: date === first ? NATIVE_BOOKING_OPERATIONAL_ORIGIN : LEADFLOW_JOB_ORIGIN_RECURRENCE, bookingId: b, jobDate: date, serviceDateTime: iso(date, time),
+    customerName: "Nora Fictional", customerPhone: phone, customerEmail: "nora@example.invalid", jobAddress: "9 Test St", serviceName: "Standard cleaning",
+    bedrooms: 2, bathrooms: 1, extras: "[]", frequency: nativeBookingFrequency(recurrence), bookingStatus: "assigned", teamName, teamId,
+    customerNotes: "Gate code on file", jobTotalCents: 18000, ...extra } as any))[0] as any).insertId);
+  if (recurrence !== "one-time") { await visit(first, { bookingStatus: "completed", nextOccurrenceCreatedAt: now }); await visit(addDays(first, 7), { bookingStatus: "completed", nextOccurrenceCreatedAt: now }); }
+  const next = await visit(addDays(today(), nextInDays));
+  return { phone, b, next, nextDate: addDays(today(), nextInDays) };
+}
+/** A customer text with Claude's proposal, as the SMS pipeline stores it (conversation + task + proposal). */
+async function request(c: { phone: string }, inbound: string, proposal: Record<string, unknown>, extraItems: string[] = [], laterMessage = false) {
+  const n = ++seq, messageId = `AU-msg-${Date.now()}-${n}`, now = Date.now();
+  const history = [{ role: "user", content: inbound, ts: now, opMsgId: messageId }, ...(laterMessage ? [{ role: "user", content: "Actually, wait", ts: now + 1000, opMsgId: `${messageId}-2` }] : [])];
+  const [session] = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, ?, ?)", [c.phone, "Nora Fictional", JSON.stringify(history)]) as any;
+  const sessionId = Number(session.insertId), persistence = createClaudeCustomerTaskPersistence();
+  const items = [{ title: "Booking change", evidenceQuote: inbound }, ...extraItems.map(title => ({ title, evidenceQuote: inbound }))];
+  return db.transaction(async tx => {
+    const id = await persistence.createTask(tx, { sessionId, customerName: "Nora Fictional", customerPhone: c.phone, sourceMessageId: messageId, sourceText: inbound,
+      receivedAt: now, receivingPhoneNumberId: "PN-line-2", receivingPhoneNumber: "+13025550100" },
+      { replyText: "We'll take care of it and confirm once it's done.", task: { title: "Booking change", items, bookingAction: proposal } }, `au-task:${now}:${n}`);
+    await actions.attachProposedBookingAction(tx, { id: id!, items: items.map((item, index) => ({ id: `item-${index + 1}`, evidenceQuote: item.evidenceQuote })) }, proposal, inbound);
+    return { id: id!, sessionId };
+  });
+}
+const base = (visitDate: string, quote: string) => ({ visitDate, newDate: null, newTime: null, evidenceQuote: quote });
+const view = async (id: number) => (await actions.getBookingActionView(db, id))!;
+const taskOf = async (id: number) => { const persistence = createClaudeCustomerTaskPersistence(); return db.transaction(async tx => persistence.parseTask(await persistence.taskRow(tx, id))); };
+const historyOf = async (sessionId: number) => JSON.parse(((await pool.query("SELECT messageHistory FROM conversation_sessions WHERE id = ?", [sessionId])) as any)[0][0].messageHistory);
+const jobOf = async (id: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.id, id)))[0];
+
+run("Autonomous booking actions on a real local TiDB (fake settings and text service)", { timeout: 180_000 }, () => {
+  beforeAll(async () => {
+    pool = mysql.createPool({ uri: url! });
+    db = drizzle(pool) as unknown as actions.BookingActionDb;
+    for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "ops_chat_messages", "scheduling_teams", "cleaner_profiles", "conversation_sessions",
+      "leadflow_booking_messages", "cleaner_portal_job_progress", "team_day_unavailability", "team_day_config", "team_availability_checkins", "payment_authorizations",
+      "booking_payment_profiles", "booking_cash_app_payments"]) await pool.query(`DELETE FROM \`${table}\``);
+    teamEs = Number(((await db.insert(schedulingTeams).values({ name: "Equipo Uno (Fictional)" } as any))[0] as any).insertId);
+    teamNoPhone = Number(((await db.insert(schedulingTeams).values({ name: "Team Three (Fictional)" } as any))[0] as any).insertId);
+    await db.insert(cleanerProfiles).values([{ name: "Equipo Uno (Fictional)", phone: "+13025550901", language: "es", isActive: 1, launch27TeamId: teamEs },
+      { name: "Team Three (Fictional)", phone: null, language: "en", isActive: 1, launch27TeamId: teamNoPhone }] as any);
+  });
+  afterAll(async () => { await pool?.end(); });
+  beforeEach(() => { process.env.DATABASE_URL = url; });
+
+  it("all switches off by default (and the master switch rules): nothing happens, the card waits for staff", async () => {
+    const c = await customer(), quote = "Can we skip that cleaning?";
+    const { id } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) });
+    for (const settings of [{}, { ...ALL_ON, autoBookingActions: "false" }, { ...ALL_ON, autoBookingSkip: "false" }]) {
+      const f = fakes(settings);
+      expect(await runBookingAutopilot(db, id, f.deps)).toBe("off"); expect(f.texts).toHaveLength(0);
+    }
+    expect((await view(id)).record).toMatchObject({ status: "proposed", revision: 1 }); expect((await view(id)).record.autopilot).toBeUndefined();
+  });
+
+  it("RESCHEDULE: clear date and time → rescheduled, verified, customer confirmed from the line they texted, task closed as Done by LeadFlow AI", async () => {
+    const c = await customer({ recurrence: "one-time", nextInDays: 6 }), newDate = addDays(c.nextDate, 3), quote = "move my cleaning three days later at 2pm";
+    const { id, sessionId } = await request(c, `Hi, can we ${quote}?`, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "14:00", evidenceQuote: quote });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    expect((await jobOf(c.next)).jobDate).toBe(newDate);
+    expect(f.texts).toEqual([{ to: c.phone, content: expect.stringMatching(/^Hi Nora, you're all set! Your cleaning has been moved to .+ at 2:00 PM\. – Maids in Black$/), fromNumberId: "PN-line-2" }]);
+    const record = (await view(id)).record;
+    expect(record).toMatchObject({ status: "closed", confirmation: { status: "sent", by: { name: "LeadFlow AI" } }, execution: { by: { id: "leadflow-ai", name: "LeadFlow AI" } },
+      autopilot: { outcome: "resolved", remaining: [], completedAt: expect.any(Number) } });
+    expect(record.autopilot!.done.join(" ")).toMatch(/Rescheduled .+ → .+ at 2:00 PM\. Verified: .+ Confirmation sent to the customer: “Hi Nora/);
+    expect(record.history.map(h => h.action)).toEqual(expect.arrayContaining(["executed", "verified", "confirmation_sent", "auto_resolved"]));
+    const task = await taskOf(id);
+    expect(task).toMatchObject({ status: "done", owner: { id: "leadflow-ai" }, completedBy: { id: "leadflow-ai", name: "LeadFlow AI" } });
+    expect(task.completionNote).toMatch(/^Resolved automatically by AI\. /);
+    expect((await historyOf(sessionId)).at(-1)).toMatchObject({ role: "assistant", senderName: "LeadFlow AI", content: f.texts[0].content, fromNumberId: "PN-line-2" });
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("off"); expect(f.texts).toHaveLength(1); // once only
+  });
+
+  it("RESCHEDULE within 24 hours: still rescheduled and confirmed (no new restriction); the possible fee is flagged and the task stays open; nothing charged", async () => {
+    const c = await customer({ recurrence: "one-time", nextInDays: 1, time: "08:00" }), newDate = addDays(c.nextDate, 2), quote = "move it two days later at 9am";
+    const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "09:00", evidenceQuote: quote });
+    const f = fakes();
+    const outcome = await runBookingAutopilot(db, id, f.deps);
+    const run = (await view(id)).record.autopilot!;
+    if (outcome === "open") { // the visit is within 24 hours of now (depends on the time the test runs)
+      expect(run.remaining.join(" ")).toMatch(/^Fee check: Within 24 hours of the visit: the \$70 late-reschedule fee may apply\./);
+      expect((await taskOf(id)).status).not.toBe("done");
+    } else expect(outcome).toBe("resolved");
+    expect((await jobOf(c.next)).jobDate).toBe(newDate); expect(f.texts).toHaveLength(1);
+    expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
+  });
+
+  it("RESCHEDULE with a known conflict (team marked unavailable that day): rescheduled and confirmed; the conflict is flagged and the task stays open", async () => {
+    const c = await customer({ recurrence: "one-time", nextInDays: 5 }), newDate = addDays(c.nextDate, 2), quote = "move it two days later, same time";
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("open");
+    expect((await view(id)).record.autopilot!.remaining).toEqual([expect.stringMatching(/^Possible schedule conflict: Equipo Uno \(Fictional\) is marked unavailable on .+ \(Team availability\)\.$/)]);
+    expect((await jobOf(c.next)).jobDate).toBe(newDate); expect(f.texts).toHaveLength(1);
+    expect(await taskOf(id)).toMatchObject({ status: "unclaimed", owner: null }); // stays in the staff queue
+  });
+
+  it("not done automatically (listed for staff): no new time, a newer customer message, Launch27 too; nothing changed or sent", async () => {
+    const quote = "can we move it to next week";
+    const c1 = await customer({ recurrence: "one-time", nextInDays: 5 });
+    const a = await request(c1, quote, { type: "reschedule_visit", visitDate: c1.nextDate, newDate: addDays(c1.nextDate, 7), newTime: null, evidenceQuote: quote });
+    const c2 = await customer({ nextInDays: 5 }), quote2 = "Can we skip that cleaning?";
+    const b = await request(c2, quote2, { type: "skip_visit", ...base(c2.nextDate, quote2) }, [], true);
+    const c3 = await customer({ nextInDays: 5 });
+    await db.insert(leadflowJobs).values({ origin: "launch27_import", launch27BookingId: 88001, bookingId: null, jobDate: c3.nextDate, serviceDateTime: iso(c3.nextDate, "12:00"),
+      customerName: "Nora Fictional", customerPhone: c3.phone, bookingStatus: "assigned" } as any);
+    const c = await request(c3, quote2, { type: "skip_visit", ...base(c3.nextDate, quote2) });
+    const f = fakes();
+    for (const [task, reason] of [[a, "The customer didn't give the new time."], [b, "The customer sent another message after this request."], [c, "The customer has Launch27 and LeadFlow bookings"]] as const) {
+      expect(await runBookingAutopilot(db, task.id, f.deps)).toBe("not_run");
+      const record = (await view(task.id)).record;
+      expect(record).toMatchObject({ status: "proposed", autopilot: { outcome: "not_run", done: [] } });
+      expect(record.autopilot!.remaining.join(" ")).toContain(reason);
+    }
+    expect(f.texts).toHaveLength(0);
+    expect((await jobOf(c1.next)).jobDate).toBe(c1.nextDate);
+  });
+
+  it("INSTRUCTIONS: saved, verified, team texted in Spanish, customer confirmed, closed; if the team can't be texted, everything else is done and the task stays open", async () => {
+    const quote = "please use the side door";
+    const c1 = await customer();
+    const a = await request(c1, `From now on ${quote}.`, { type: "update_instructions", ...base(c1.nextDate, quote), scope: "visit", instructions: "Please use the side door.",
+      teamTranslations: { es: "Por favor usen la puerta lateral.", pt: "Por favor usem a porta lateral." } });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, a.id, f.deps)).toBe("resolved");
+    expect(f.texts.map(t => t.to)).toEqual(["+13025550901", c1.phone]); // team first, then the customer
+    expect(f.texts[0].content).toMatch(/^Maids in Black: nuevas instrucciones de Nora para el .+: Por favor usen la puerta lateral\.\nDetalles: https:\/\/portal\.example\.invalid/);
+    expect((await view(a.id)).record.autopilot!.done.join(" ")).toContain("Texted Equipo Uno (Fictional) (phone ending 0901) with the cleaner portal link.");
+    const c2 = await customer({ teamId: teamNoPhone, teamName: "Team Three (Fictional)" });
+    const b = await request(c2, `From now on ${quote}.`, { type: "update_instructions", ...base(c2.nextDate, quote), scope: "visit", instructions: "Please use the side door." });
+    const g = fakes();
+    expect(await runBookingAutopilot(db, b.id, g.deps)).toBe("open");
+    expect(g.texts.map(t => t.to)).toEqual([c2.phone]);
+    expect((await view(b.id)).record.autopilot!.remaining.join(" ")).toMatch(/Team Three \(Fictional\) was not texted: Team Three \(Fictional\) has no phone number on file/);
+    expect((await jobOf(c2.next)).customerNotes).toContain("Please use the side door.");
+  });
+
+  it("SKIP and CANCEL resolved; a team change is never automatic", async () => {
+    const quote = "Can we skip that cleaning?";
+    const c1 = await customer();
+    const skip = await request(c1, quote, { type: "skip_visit", ...base(c1.nextDate, quote) });
+    const c2 = await customer({ recurrence: "one-time", nextInDays: 5 }), quote2 = "Please cancel my cleaning";
+    const cancel = await request(c2, quote2, { type: "cancel_visit", ...base(c2.nextDate, quote2) });
+    const c3 = await customer(), quote3 = "Could Team Blue come instead?";
+    const team = await request(c3, quote3, { type: "reassign_team", ...base(c3.nextDate, quote3), scope: "visit", teamName: "Team Blue" });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, skip.id, f.deps)).toBe("resolved");
+    expect((await jobOf(c1.next)).bookingStatus).toBe("cancelled");
+    expect(await runBookingAutopilot(db, cancel.id, f.deps)).toBe("resolved");
+    expect((await db.select().from(bookings).where(eq(bookings.id, c2.b)))[0].status).toBe("cancelled");
+    expect(await runBookingAutopilot(db, team.id, f.deps)).toBe("off");
+    expect(f.texts).toHaveLength(2);
+    for (const id of [skip.id, cancel.id]) expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { name: "LeadFlow AI" } });
+  });
+
+  it("partial request: the booking change is done and confirmed; the other item stays open for staff", async () => {
+    const c = await customer(), quote = "Can we skip that cleaning?";
+    const { id } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) }, ["Add fridge cleaning next time"]);
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("open");
+    expect((await view(id)).record.autopilot).toMatchObject({ outcome: "open", remaining: ["Still to do: Add fridge cleaning next time"] });
+    expect(f.texts).toHaveLength(1);
+    expect((await taskOf(id)).status).toBe("unclaimed");
+  });
+
+  it("failures stop and stay open: confirmation refused (staff can send it), confirmation uncertain (never resent), staff already edited it (AI stays out)", async () => {
+    const quote = "Can we skip that cleaning?";
+    const c1 = await customer();
+    const a = await request(c1, quote, { type: "skip_visit", ...base(c1.nextDate, quote) });
+    const refused = fakes(ALL_ON, () => ({ success: false, error: "OpenPhone API returned 400: bad" }));
+    expect(await runBookingAutopilot(db, a.id, refused.deps)).toBe("open");
+    expect((await view(a.id)).record).toMatchObject({ status: "verified", confirmation: { status: "ready" }, autopilot: { remaining: ["The customer confirmation was not sent: send it from the card."] } });
+    const c2 = await customer();
+    const b = await request(c2, quote, { type: "skip_visit", ...base(c2.nextDate, quote) });
+    const lost = fakes(ALL_ON, () => ({ success: false, error: "socket hang up" }));
+    expect(await runBookingAutopilot(db, b.id, lost.deps)).toBe("open");
+    expect((await view(b.id)).record).toMatchObject({ confirmation: { status: "sending" }, autopilot: { remaining: [expect.stringContaining("may have been sent")] } });
+    expect((await historyOf(b.sessionId)).some((turn: any) => turn.senderName === "LeadFlow AI")).toBe(false); // not added unless accepted
+    const c3 = await customer();
+    const c = await request(c3, quote, { type: "skip_visit", ...base(c3.nextDate, quote) });
+    await actions.editBookingAction(db, c.id, { revision: 1, request: (await view(c.id)).record.request }, { id: "11", name: "Ana" });
+    expect(await runBookingAutopilot(db, c.id, fakes().deps)).toBe("off");
+  });
+});

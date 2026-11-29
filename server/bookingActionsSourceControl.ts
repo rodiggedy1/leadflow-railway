@@ -108,7 +108,25 @@ const approvedTeamNotice: Record<string, Array<[string, string]>> = {
   ]
  ]
 };
+// Approved autonomous booking actions (2026-11-29): exact hunks, removed first so every earlier guard still applies.
+const approvedAutopilot: Record<string, Array<[string, string]>> = {
+ "server/claudeCustomerTasksRouter.ts": [
+  [
+   "  /** Autonomous booking actions: settings, text-sending and link (offline tests inject fakes). */\n  autopilotDeps?: import(\"./instinct/bookingAutopilot\").AutopilotDeps;\n",
+   ""
+  ],
+  [
+   "    /** Autonomous booking actions: staff hand Claude's unchanged proposal to LeadFlow AI (the same run as after a reply). */\n    runBookingAutopilot: bookingsAgentProcedure.input(idInput).output(z.object({ outcome: z.enum([\"off\", \"resolved\", \"open\", \"not_run\"]) }).strict())\n      .mutation(({ input, ctx }) => bookingActions(async (_actions, db) => ({\n        outcome: await (await import(\"./instinct/bookingAutopilot\")).runBookingAutopilot(db, input.id, options.autopilotDeps, bookingsActor(ctx.agent)) }))),\n",
+   ""
+  ]
+ ]
+};
 export function withoutApprovedBookingActions(path: string, source: string): string {
+  for (const [current, original] of approvedAutopilot[path] ?? []) {
+    const count = source.split(current).length - 1;
+    if (count !== 0 && count !== 1) throw new Error(`Unexpected autonomous-action hunk: ${path}`);
+    if (count === 1) source = source.replace(current, original);
+  }
   for (const [current, original] of approvedTeamNotice[path] ?? []) {
     const count = source.split(current).length - 1;
     if (count !== 0 && count !== 1) throw new Error(`Unexpected team-notice hunk: ${path}`);

@@ -107,7 +107,7 @@ describe("scope, permissions and switches", () => {
     expect(panel).not.toContain("utils.claudeCustomerTasks.invalidate()");
   });
   it("finishing a confirmation never closes the task: only Mark done with its mandatory confirmation box does (owner, 2026-11-29)", () => {
-    const finish = module.slice(module.indexOf("export async function finishBookingConfirmation"));
+    const finish = module.slice(module.indexOf("export async function finishBookingConfirmation"), module.indexOf("// ───────────────────────── team notice"));
     expect(finish).toContain('if (task.status !== "done") history.push({ action: "closed", actor, at, note: "Task left open for staff to mark done." });');
     expect(finish).not.toMatch(/saveTask|task\.status = |task\.owner = |completedBy = |completionNote|action: "completed"/);
     const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");

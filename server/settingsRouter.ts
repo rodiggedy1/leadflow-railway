@@ -9,8 +9,9 @@ import { z } from "zod";
 import { adminAgentProcedure, protectedProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { appSettings, customPayRules } from "../drizzle/schema";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { BOOKING_WIDGET_DRAFT_SETTING } from "../shared/bookingWidgetConfig";
+import { AUTOPILOT_SWITCH_KEYS } from "../shared/claudeBookingActions";
 
 // ── Default settings seeded on first access ──────────────────────────────────
 
@@ -297,6 +298,42 @@ const DEFAULT_SETTINGS = [
     description: "Comma-separated list of service types to completely suppress — no leads saved, no SMS sent, no alerts fired. Leave blank to allow all services.",
     fieldType: "textarea",
   },
+  // Autonomous booking actions (owner-approved 2026-11-29): all off until the owner turns them on. Team changes stay staff-approved.
+  {
+    key: "autoBookingActions",
+    value: "false",
+    label: "AI booking actions (master switch)",
+    description: "When on, LeadFlow AI completes the booking changes switched on below by itself: it makes the change, checks it, texts the team where needed, confirms with the customer and closes the task. Anything unclear or failed stays open for staff. Launch27 bookings and team changes always stay with staff.",
+    fieldType: "toggle",
+  },
+  {
+    key: "autoBookingReschedule",
+    value: "false",
+    label: "AI: reschedule appointments",
+    description: "Only when the customer gives a clear new date and time. Arrival windows are kept. Possible fees and known schedule conflicts are flagged for staff; nothing is charged.",
+    fieldType: "toggle",
+  },
+  {
+    key: "autoBookingCancel",
+    value: "false",
+    label: "AI: cancel one-time bookings",
+    description: "Only one-time LeadFlow bookings with no payment taken or held. Possible fees are flagged for staff; nothing is charged or refunded.",
+    fieldType: "toggle",
+  },
+  {
+    key: "autoBookingSkip",
+    value: "false",
+    label: "AI: skip recurring appointments",
+    description: "Skips one appointment; the regular schedule continues. Possible fees are flagged for staff; nothing is charged.",
+    fieldType: "toggle",
+  },
+  {
+    key: "autoBookingInstructions",
+    value: "false",
+    label: "AI: update cleaning instructions",
+    description: "Saves the customer's instructions and texts the assigned team in its language.",
+    fieldType: "toggle",
+  },
   BOOKING_WIDGET_DRAFT_SETTING,
 ] as const;
 
@@ -414,6 +451,28 @@ export async function getPayRules(): Promise<PayRules> {
 }
 
 export const settingsRouter = router({
+  /** Autonomous booking actions (owner-approved 2026-11-29): the master switch and one per action, stored in the same
+   * settings rows (all off by default). Admin staff (agent login), like the other admin-only settings. */
+  autopilotSwitches: adminAgentProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await seedDefaultSettings();
+    const rows = await db.select().from(appSettings).where(inArray(appSettings.key, [...AUTOPILOT_SWITCH_KEYS]));
+    return AUTOPILOT_SWITCH_KEYS.map(key => {
+      const row = rows.find(candidate => candidate.key === key);
+      return { key, label: row?.label ?? key, description: row?.description ?? null, enabled: row?.value === "true" };
+    });
+  }),
+  setAutopilotSwitch: adminAgentProcedure
+    .input(z.object({ key: z.enum(AUTOPILOT_SWITCH_KEYS), enabled: z.boolean() }))
+    .mutation(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new Error("DB unavailable");
+      await seedDefaultSettings();
+      await db.update(appSettings).set({ value: input.enabled ? "true" : "false" }).where(eq(appSettings.key, input.key));
+      return { key: input.key, enabled: input.enabled };
+    }),
+
   /**
    * Book with AI draft access uses the same admin-agent session as the page guard.
    * It is intentionally isolated from the legacy settings procedures below.

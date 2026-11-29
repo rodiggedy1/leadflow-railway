@@ -17,7 +17,7 @@ import {
   bookingActionRecordSchema, bookingActionRequestSchema, bookingConfirmationText, formatArrivalWindow, formatBookingDate,
   formatBookingTime, isVisitChangeType, modelBookingActionSchema, modelTeamTranslationsSchema, teamLanguageOf, teamNoticeDraft,
   type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView,
-  type BookingActionVisit, type TeamLanguage, type TeamNotice, type TeamRecipient,
+  type Autopilot, type BookingActionVisit, type TeamLanguage, type TeamNotice, type TeamRecipient,
 } from "../../shared/claudeBookingActions";
 import { getPublicBookingArrivalPreference } from "../../shared/publicBookingPricing";
 import { isCustomerPortalRescheduleWithin24Hours } from "../../shared/customerPortalScheduleRequest";
@@ -535,7 +535,7 @@ function withStaleSending(record: BookingActionRecord, now = Date.now()): Bookin
  * A repeated click, retry or call after a restart finds "executed" (committed) and changes nothing. */
 export async function executeBookingAction(db: Db, taskId: number,
   input: { revision: number; jobId: number; availabilityConfirmed: boolean; teamNotice?: { cleanerProfileId: number | null; text: string | null } }, actor: TaskActor,
-  options: { now?: Date; updateCanonicalBookingDetails?: UpdateCanonical } = {}): Promise<{ record: BookingActionRecord; executedNow: boolean }> {
+  options: { now?: Date; updateCanonicalBookingDetails?: UpdateCanonical; claimTask?: boolean } = {}): Promise<{ record: BookingActionRecord; executedNow: boolean }> {
   const now = options.now ?? new Date();
   let result: { record: BookingActionRecord; executedNow: boolean };
   try {
@@ -597,7 +597,8 @@ export async function executeBookingAction(db: Db, taskId: number,
           : change ? visitChangeNote(booking.publicBookingNumber, job, change)
           : `Cancelled one-time booking ${booking.publicBookingNumber} (visit ${job.jobDate})` },
           ...(teamNotice?.status === "not_sent" ? [{ action: "team_notice_not_sent" as const, actor, at, note: teamNotice.error }] : [])] };
-      if (task.status === "unclaimed") {
+      // LeadFlow AI never claims a task: anything it leaves open stays unclaimed in the staff queue.
+      if (task.status === "unclaimed" && options.claimTask !== false) {
         task.owner = actor; task.status = "claimed"; task.claimedAt = at;
         task.activity.push({ action: "claimed", actor, at, note: "Claimed to execute the booking change." });
         await persistence().saveTask(tx, task);
@@ -901,5 +902,41 @@ export async function markTeamNotice(db: Db, taskId: number, outcome: "mark_sent
         : { action: "team_notice_failed", actor, at, note: "Marked not sent by staff after checking" }] };
     await saveRecord(tx, rowId, next);
     return next;
+  });
+}
+
+// ───────────────────────── autonomous run bookkeeping (owner-approved 2026-11-29) ─────────────────────────
+/** The task, read fresh (the autonomous run needs its customer, line, conversation and checklist). */
+export const readBookingTask = (q: Q, taskId: number) => readTask(q, taskId);
+/** Record what LeadFlow AI did on its own and what staff still need to do (shown on the card and in the history). */
+export async function saveAutopilot(db: Db, taskId: number, autopilot: Autopilot, actor: TaskActor): Promise<BookingActionRecord> {
+  return db.transaction(async tx => {
+    const current = await lockRecord(tx, taskId) ?? fail("NOT_FOUND", "Booking change not found.");
+    const { rowId, record } = current;
+    const action = autopilot.outcome === "resolved" ? "auto_resolved" as const : autopilot.outcome === "open" ? "auto_open" as const : "auto_not_run" as const;
+    const note = autopilot.outcome === "resolved" ? "Resolved automatically by AI"
+      : `${autopilot.outcome === "open" ? "Left open for staff" : "Not done automatically"}: ${autopilot.remaining.join(" ")}`.slice(0, 300);
+    const next: BookingActionRecord = { ...record, autopilot, history: [...record.history, { action, actor, at: autopilot.at, note }] };
+    await saveRecord(tx, rowId, next);
+    return next;
+  });
+}
+/** Close the task as LeadFlow AI, only when the whole request is resolved: the booking change is verified and closed
+ * and every checklist item is complete. Returns the completion time, or null when the task must stay open. */
+export async function closeTaskAutomatically(db: Db, taskId: number, note: string, actor: TaskActor): Promise<number | null> {
+  return db.transaction(async tx => {
+    const current = await lockRecord(tx, taskId);
+    const task = await lockTask(tx, taskId);
+    if (!current || current.record.status !== "closed" || task.status === "done" || task.items.some(item => !item.completedBy)) return null;
+    const at = Date.now();
+    // The existing task rules: whoever closes a task owns it. LeadFlow AI takes it only at the moment it closes it.
+    if (task.owner?.id !== actor.id) {
+      task.activity.push({ action: "claimed", actor, at, note: task.owner ? `Took over from ${task.owner.name} to close the resolved request.` : "Claimed to close the resolved request." });
+      task.owner = actor; task.claimedAt = at;
+    }
+    task.status = "done"; task.completedAt = at; task.completedBy = actor; task.completionNote = note.slice(0, 2000);
+    task.activity.push({ action: "completed", actor, at, note: task.completionNote });
+    await persistence().saveTask(tx, task);
+    return at;
   });
 }

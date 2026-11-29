@@ -102,6 +102,27 @@ export const teamRecipientSchema = z.object({
 }).strict();
 export type TeamRecipient = z.infer<typeof teamRecipientSchema>;
 
+/** Autonomous booking actions (owner-approved 2026-11-29): what LeadFlow AI did on its own and what staff still need to
+ * do. "resolved" = everything done and the task closed; "open" = stopped or flagged, task left open for staff;
+ * "not_run" = switched on but not done automatically (the reasons are listed for staff). */
+export const autopilotSchema = z.object({
+  outcome: z.enum(["resolved", "open", "not_run"]),
+  at: z.number().finite(),
+  done: z.array(z.string().max(500)).max(20),
+  remaining: z.array(z.string().max(500)).max(20),
+  completedAt: z.number().finite().nullable(),
+}).strict();
+export type Autopilot = z.infer<typeof autopilotSchema>;
+/** The actor recorded for everything LeadFlow AI does on its own. */
+export const LEADFLOW_AI_ACTOR = { id: "leadflow-ai", name: "LeadFlow AI" } as const;
+/** Switches in the existing Settings (app_settings), all off until the owner turns them on. Team changes stay staff-approved. */
+export const AUTOPILOT_MASTER_SETTING = "autoBookingActions";
+/** Every switch, master first (Settings → General → AI booking actions; admin staff). */
+export const AUTOPILOT_SWITCH_KEYS = ["autoBookingActions", "autoBookingReschedule", "autoBookingCancel", "autoBookingSkip", "autoBookingInstructions"] as const;
+export const AUTOPILOT_ACTION_SETTINGS: Partial<Record<BookingActionType, string>> = {
+  reschedule_visit: "autoBookingReschedule", cancel_visit: "autoBookingCancel", skip_visit: "autoBookingSkip", update_instructions: "autoBookingInstructions",
+};
+
 export const bookingActionStatusSchema = z.enum(["proposed", "executed", "verified", "verification_failed", "closed"]);
 export const bookingActionRecordSchema = z.object({
   version: z.literal(1),
@@ -146,10 +167,13 @@ export const bookingActionRecordSchema = z.object({
   }).strict().nullable(),
   /** Team notice (instructions only; optional, so every earlier record stays valid exactly as stored). */
   teamNotice: teamNoticeSchema.nullable().optional(),
+  /** Autonomous run, if LeadFlow AI handled (or tried to handle) this change on its own. */
+  autopilot: autopilotSchema.nullable().optional(),
   history: z.array(z.object({
     action: z.enum(["proposed", "set_up", "edited", "executed", "execution_failed", "verified", "verification_failed",
       "confirmation_sending", "confirmation_sent", "confirmation_failed", "confirmation_skipped", "closed", "dismissed",
-      "team_notice_sending", "team_notice_sent", "team_notice_failed", "team_notice_uncertain", "team_notice_not_sent"]),
+      "team_notice_sending", "team_notice_sent", "team_notice_failed", "team_notice_uncertain", "team_notice_not_sent",
+      "auto_resolved", "auto_open", "auto_not_run"]),
     actor: taskActorSchema.nullable(), at: z.number().finite(), note: z.string().nullable(),
   }).strict()),
 }).strict();
