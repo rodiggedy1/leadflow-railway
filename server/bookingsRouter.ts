@@ -876,9 +876,12 @@ export const bookingsRouter = router({
       const search = input.query?.trim().toLowerCase();
       const appointments = jobs.flatMap(job => {
         const row = byId.get(job.bookingId!);
-        if (!row || ["cancelled", "canceled"].includes(row.status.toLowerCase())) return []; // cancelled bookings stay hidden, as before
+        if (!row) return [];
         if (search && !`${row.customerName} ${row.customerPhone} ${row.customerEmail} ${row.address} ${row.publicBookingNumber}`.toLowerCase().includes(search)) return [];
-        return [{ ...appointmentOf(job, row, changes.get(job.id) ?? [], today), booking: mapAdminBooking(row, assignments.get(row.id)) }];
+        // A cancelled booking's appointments are marked so the day list hides them by default, as before; staff can
+        // show them with the Filters option (owner, 2026-11-29).
+        const bookingCancelled = ["cancelled", "canceled"].includes(row.status.toLowerCase());
+        return [{ ...appointmentOf(job, row, changes.get(job.id) ?? [], today), bookingCancelled, booking: mapAdminBooking(row, assignments.get(row.id)) }];
       });
       return { appointments, bookingIdsWithAppointments: withAppointments };
     }),

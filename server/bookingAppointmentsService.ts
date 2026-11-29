@@ -102,9 +102,13 @@ export async function bookingAppointments(db: Db, booking: { id: number; request
 export async function nativeJobsOnDate(db: Db, date: string): Promise<LeadflowJob[]> {
   const jobs = await db.select().from(leadflowJobs).where(and(eq(leadflowJobs.jobDate, date), isNotNull(leadflowJobs.bookingId),
     ne(leadflowJobs.bookingStatus, "missing_from_launch27")));
+  // One per booking: an active appointment wins over a skipped, cancelled or moved-away one on the same day, so hiding
+  // those in the day list can never hide a real appointment (owner, 2026-11-29).
+  const inactive = (job: LeadflowJob) => ["cancelled", "canceled", "rescheduled"].includes(job.bookingStatus.trim().toLowerCase()) ? 1 : 0;
+  const byTime = (a: LeadflowJob, b: LeadflowJob) => (a.serviceDateTime ?? "").localeCompare(b.serviceDateTime ?? "") || a.id - b.id;
   const seen = new Set<number>();
-  return jobs.sort((a, b) => (a.serviceDateTime ?? "").localeCompare(b.serviceDateTime ?? "") || a.id - b.id)
-    .filter(job => (seen.has(job.bookingId!) ? false : (seen.add(job.bookingId!), true)));
+  return jobs.sort((a, b) => inactive(a) - inactive(b) || byTime(a, b))
+    .filter(job => (seen.has(job.bookingId!) ? false : (seen.add(job.bookingId!), true))).sort(byTime);
 }
 
 /** Of these bookings, the ones that have any appointment record (they are listed on their appointments' dates). */
