@@ -70,6 +70,8 @@ import {
 import { broadcastOpsUpdate } from "./sseBroadcast";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { getUnifiedBookingDetails } from "./unifiedBookingMetrics";
+import { appointmentOf, bookingAppointments, bookingChangeRecords, bookingIdsWithAppointments, changesByJob, nativeJobsOnDate } from "./bookingAppointmentsService";
+import { getEasternBusinessDate } from "./leadflowJobsService";
 import { sendBookingCompletionNotifications } from "./bookingCompletionNotifications";
 import {
   NATIVE_BOOKING_OPERATIONAL_ORIGIN,
@@ -838,6 +840,47 @@ export const bookingsRouter = router({
               .includes(search)
         )
         .map(row => mapAdminBooking(row, assignments.get(row.id)));
+    }),
+
+  /** Booking CRM (read-only): this booking's appointments, i.e. its Day Board visit records, with the booking changes
+   * that touched each one. Loaded only when a booking is opened. */
+  appointments: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive() }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const [booking] = await db.select({ id: bookings.id, requestedLocalDate: bookings.requestedLocalDate, requestedTimeZone: bookings.requestedTimeZone })
+        .from(bookings).where(eq(bookings.id, input.bookingId)).limit(1);
+      if (!booking) throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found." });
+      return { today: getEasternBusinessDate(), appointments: await bookingAppointments(db, booking, getEasternBusinessDate()) };
+    }),
+  /** Booking CRM day list (read-only, one request per day shown): the native appointments on this date (the Day
+   * Board's rows), each with its booking; and which bookings dated this day have appointment records (those are
+   * listed on their appointments' actual dates instead of the booking's original date). */
+  dayAppointments: bookingsAgentProcedure
+    .input(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), query: z.string().trim().max(200).optional() }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const today = getEasternBusinessDate();
+      const jobs = await nativeJobsOnDate(db, input.date);
+      const ids = Array.from(new Set(jobs.map(job => job.bookingId!)));
+      const bookingRows = ids.length ? await db.select().from(bookings).where(inArray(bookings.id, ids)) : [];
+      const byId = new Map(bookingRows.map(row => [row.id, row]));
+      const dated = await db.select({ id: bookings.id }).from(bookings).where(eq(bookings.requestedLocalDate, input.date)).limit(500);
+      // One step at a time on one connection (no burst of parallel queries per request).
+      const assignments = await activeAssignmentsByBookingId(db, bookingRows.map(row => row.id));
+      const records = await bookingChangeRecords(db, bookingRows.map(row => row.id));
+      const withAppointments = await bookingIdsWithAppointments(db, dated.map(row => row.id));
+      const changes = changesByJob(records);
+      const search = input.query?.trim().toLowerCase();
+      const appointments = jobs.flatMap(job => {
+        const row = byId.get(job.bookingId!);
+        if (!row || ["cancelled", "canceled"].includes(row.status.toLowerCase())) return []; // cancelled bookings stay hidden, as before
+        if (search && !`${row.customerName} ${row.customerPhone} ${row.customerEmail} ${row.address} ${row.publicBookingNumber}`.toLowerCase().includes(search)) return [];
+        return [{ ...appointmentOf(job, row, changes.get(job.id) ?? [], today), booking: mapAdminBooking(row, assignments.get(row.id)) }];
+      });
+      return { appointments, bookingIdsWithAppointments: withAppointments };
     }),
 
   standardTimeCounts: bookingsAgentProcedure

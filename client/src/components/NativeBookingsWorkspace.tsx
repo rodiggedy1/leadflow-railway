@@ -93,6 +93,8 @@ type WorkspaceRow = {
   originalFutureVisitTotalCents?: number | null;
   manualAmountRevision?: number;
   companyNotes: string | null;
+  /** Native booking rows in the day list: the actual appointment (Day Board visit) this row stands for. */
+  appointment?: { jobId: number; state: string; bookingVisit: boolean; date: string; time: string | null } | null;
 };
 
 const ACTIVE_BOOKING_SOURCES: WorkspaceRow["source"][] = [
@@ -104,7 +106,7 @@ const LEADFLOW_JOB_ORIGIN_LAUNCH27 = "launch27_import";
 const isCancelledBookingStatus = (status: string) =>
   ["cancelled", "canceled"].includes(status.trim().toLowerCase());
 const isInactiveBookingStatus = (status: string) =>
-  ["cancelled", "canceled", "rescheduled", "missing_from_launch27"].includes(
+  ["cancelled", "canceled", "skipped", "rescheduled", "missing_from_launch27"].includes(
     status.trim().toLowerCase()
   );
 const isActiveBookingRow = (row: WorkspaceRow) =>
@@ -633,6 +635,11 @@ export default function NativeBookingsWorkspace({
     { date, query: query.trim() || undefined },
     { staleTime: 10_000 }
   );
+  // Native appointments on this day: the Day Board's own visit records, one request per day shown (never per row).
+  const dayAppointmentsQuery = trpc.bookings.dayAppointments.useQuery(
+    { date, query: query.trim() || undefined },
+    { enabled: isValidDateKey(date), staleTime: 10_000 }
+  );
   const leadflowJobsImportStatus = trpc.leadflowJobs.importStatus.useQuery(
     undefined,
     { staleTime: 10_000 }
@@ -681,6 +688,11 @@ export default function NativeBookingsWorkspace({
     { id: selectedBookingId ?? 0 },
     { enabled: selectedBookingId !== null, staleTime: 10_000 }
   );
+  // The opened booking's appointments (loaded only when a booking is opened).
+  const appointmentsQuery = trpc.bookings.appointments.useQuery(
+    { bookingId: selectedBookingId ?? 0 },
+    { enabled: selectedBookingId !== null, staleTime: 10_000 }
+  );
   const funnelDetailQuery = trpc.bookingFunnel.get.useQuery(
     { id: selectedFunnelId ?? 0 },
     { enabled: selectedFunnelId !== null, staleTime: 10_000 }
@@ -693,7 +705,9 @@ export default function NativeBookingsWorkspace({
     void listQuery.refetch();
     void portalRequestsQuery.refetch();
     void leadflowJobsQuery.refetch();
+    void dayAppointmentsQuery.refetch();
     if (selectedBookingId !== null) void detailQuery.refetch();
+    if (selectedBookingId !== null) void appointmentsQuery.refetch();
   };
   useOpsStream(
     {
@@ -712,10 +726,10 @@ export default function NativeBookingsWorkspace({
   const bookings = listQuery.data ?? [];
   const funnelLeads = funnelListQuery.data ?? [];
   const portalRequests = portalRequestsQuery.data ?? [];
+  const dayAppointments = dayAppointmentsQuery.data;
+  const dayAppointmentsFailed = dayAppointmentsQuery.isError;
   const rows = useMemo<WorkspaceRow[]>(() => {
-    const bookingRows = bookings
-      .filter(booking => !isCancelledBookingStatus(booking.status))
-      .map(booking => ({
+    const toBookingRow = (booking: (typeof bookings)[number]) => ({
         key: `booking:${booking.id}`,
         source: "booking" as const,
         id: booking.id,
@@ -750,7 +764,36 @@ export default function NativeBookingsWorkspace({
         originalFutureVisitTotalCents: booking.originalFutureVisitTotalCents,
         manualAmountRevision: booking.manualAmountRevision,
         companyNotes: booking.companyNotes,
-      }));
+      });
+    // A booking with appointment records is listed on its appointments' actual dates (below), not on the booking's
+    // original date. Until that day's appointments load, native rows wait (no stale or duplicate row); if they cannot
+    // load, the booking rows are shown exactly as before.
+    const listedByAppointment = new Set(dayAppointments?.bookingIdsWithAppointments ?? []);
+    const bookingRows = bookings
+      .filter(booking => !isCancelledBookingStatus(booking.status))
+      .filter(booking => dayAppointmentsFailed || (dayAppointments !== undefined && !listedByAppointment.has(booking.id)))
+      .map(toBookingRow);
+    // One row per booking per day (same key as the booking, so a booking can never appear twice on a day). The row
+    // shows that appointment's own time, team, price and status; opening it opens the booking (booking-level payment
+    // and editing unchanged) with this appointment highlighted.
+    const appointmentRows = (dayAppointmentsFailed ? [] : dayAppointments?.appointments ?? [])
+      .filter(appointment => !bookingRows.some(row => row.id === appointment.booking.id))
+      .map(appointment => {
+        const row = toBookingRow(appointment.booking);
+        const state = appointment.state;
+        return {
+          ...row,
+          status: state === "completed" || state === "skipped" || state === "cancelled" || state === "rescheduled" ? state : row.status,
+          requestedLocalDate: appointment.date,
+          requestedLocalTime: appointment.time ?? row.requestedLocalTime,
+          arrivalPreference: appointment.time === row.requestedLocalTime ? row.arrivalPreference : null,
+          assignmentStatus: appointment.teamName ? "assigned" : "unassigned",
+          assignedTeamId: appointment.teamId,
+          assignedTeamName: appointment.teamName,
+          firstCleaningTotalCents: appointment.amountCents ?? row.firstCleaningTotalCents,
+          appointment: { jobId: appointment.jobId, state, bookingVisit: appointment.bookingVisit, date: appointment.date, time: appointment.time },
+        };
+      });
     const funnelRows = funnelLeads
       .filter(lead => lead.source !== "customer-booking-link" && !lead.bookingId)
       .map(lead => ({
@@ -907,6 +950,7 @@ export default function NativeBookingsWorkspace({
         row => row.status !== "lead" && !isCancelledBookingStatus(row.status)
       ),
       ...bookingRows,
+      ...appointmentRows,
       ...importedRows,
     ]
       .filter(row => row.requestedLocalDate === date)
@@ -915,7 +959,9 @@ export default function NativeBookingsWorkspace({
           row.source !== "leadflow" ||
           status === "All" ||
           status === "Confirmed"
-      );
+      )
+      // Booking rows are filtered by the server; appointment rows by the same status here.
+      .filter(row => !("appointment" in row && row.appointment) || status === "All" || row.status === API_STATUS[status]);
     const scheduledPortalRows = portalRequestRows.filter(
       row => row.requestedLocalDate === date
     );
@@ -925,12 +971,16 @@ export default function NativeBookingsWorkspace({
   }, [
     bookings,
     date,
+    dayAppointments,
+    dayAppointmentsFailed,
     funnelLeads,
     leadflowJobsQuery.data,
     portalRequests,
     status,
     view,
   ]);
+  // The appointment the opened row stands for (highlighted in the booking's Appointments section).
+  const activeAppointmentJobId = (rows.find(row => row.key === activeKey) as WorkspaceRow | undefined)?.appointment?.jobId ?? null;
 
   const active = useMemo<WorkspaceRow | null>(() => {
     if (selectedBookingId !== null && detailQuery.data) {
@@ -1323,6 +1373,9 @@ export default function NativeBookingsWorkspace({
           activeKey,
           activePhoto,
           activePhotoBookingKey,
+          activeAppointmentJobId,
+          appointmentsQuery,
+          dayAppointmentsQuery,
           assignActiveBookingTeam,
           assignBookingTeam,
           teamPortalLinkVersion,

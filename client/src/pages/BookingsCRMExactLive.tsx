@@ -40,6 +40,7 @@ import "./bookings-avatar-cohesion.css";
 import "./bookings-customer-avatar-cohesion.css";
 import "./bookings-portraits.css";
 import "./bookings-crm-exact-live.css";
+import "./bookings-appointments.css";
 
 const NAV = [
   { label: "Home", icon: House },
@@ -230,7 +231,7 @@ function BookingListRow({
           {home}
           {row.recurrence ? ` · ${labelRecurrence(row.recurrence)}` : ""}
         </small>
-        <em>{sourceLabel(row)}</em>
+        <em>{sourceLabel(row)}{row.appointment ? ` · ${appointmentRowLabel(row.appointment)}` : ""}</em>
       </span>
       <span className="bcr-team-cell">
         <i
@@ -758,6 +759,67 @@ function NativeBookingCommercialEditor({
   );
 }
 
+// ───────────── Appointments (the booking's Day Board visit records; read-only) ─────────────
+const APPOINTMENT_STATE: Record<string, string> = {
+  scheduled: "Scheduled", past: "Past · not marked completed", completed: "Completed",
+  skipped: "Skipped", cancelled: "Cancelled", rescheduled: "Rescheduled",
+};
+const appointmentRowLabel = (appointment: { state: string; bookingVisit: boolean }) =>
+  appointment.state === "scheduled" || appointment.state === "past"
+    ? (appointment.bookingVisit ? "First visit" : "Recurring visit")
+    : APPOINTMENT_STATE[appointment.state] ?? appointment.state;
+function AppointmentItem({ appointment, highlighted }: { appointment: any; highlighted: boolean }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => { if (highlighted) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [highlighted]);
+  return (
+    <article ref={ref} className={`bcr-appointment state-${appointment.state}${highlighted ? " highlighted" : ""}`} aria-current={highlighted ? "true" : undefined}>
+      <header>
+        <strong>{displayDate(appointment.date)}{appointment.time ? ` · ${displayTime(appointment.time)}` : ""}</strong>
+        <span className={`bcr-appointment-state ${appointment.state}`}>{APPOINTMENT_STATE[appointment.state] ?? appointment.state}</span>
+      </header>
+      {highlighted && <small className="bcr-appointment-selected">Selected appointment</small>}
+      <p><span>Team</span>{appointment.teamName ?? "Unassigned"}{appointment.bookingVisit ? " · booking's first visit" : ""}</p>
+      <p><span>Instructions</span>{appointment.instructions?.trim() ? appointment.instructions : "None"}</p>
+      {appointment.changes.map((change: any, index: number) => (
+        <p key={`${change.at}-${index}`} className="bcr-appointment-change">
+          {change.label} · booking change by {change.by}, {new Date(change.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+          {change.verified ? " · verified" : " · not verified yet"}
+        </p>
+      ))}
+    </article>
+  );
+}
+function BookingAppointmentsSection({ model }: { model: any }) {
+  const query = model.appointmentsQuery;
+  const highlighted: number | null = model.activeAppointmentJobId ?? null;
+  const [showPast, setShowPast] = useState(false);
+  const list: any[] = query.data?.appointments ?? [];
+  const today: string = query.data?.today ?? "";
+  const upcoming = list.filter(appointment => appointment.date >= today);
+  const past = list.filter(appointment => appointment.date < today).reverse();
+  const pastShown = showPast || past.some(appointment => appointment.jobId === highlighted);
+  return (
+    <section className="bcr-editor-section bcr-appointments" aria-label="Appointments">
+      <div className="bcr-section-title"><div><small>APPOINTMENTS</small><h3>Each visit, as on the Day Board</h3></div></div>
+      <p className="bcr-appointments-note">Date, time, team, instructions and status here belong to each appointment. The booking details below are the booking's defaults.</p>
+      {query.isLoading ? <p className="bcr-home-line">Loading appointments…</p>
+        : query.isError ? <p className="bcr-home-line">Appointments could not be loaded. Close and reopen the booking.</p>
+        : list.length === 0 ? <p className="bcr-home-line">No appointments scheduled yet.</p>
+        : <>
+          <small className="bcr-appointments-group">Upcoming</small>
+          {upcoming.length ? upcoming.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} />)
+            : <p className="bcr-home-line">No upcoming appointments.</p>}
+          {past.length > 0 && (
+            <button type="button" className="bcr-appointments-toggle" onClick={() => setShowPast(!pastShown)}>
+              {pastShown ? "Hide past appointments" : `Show past appointments (${past.length})`}
+            </button>
+          )}
+          {pastShown && past.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} />)}
+        </>}
+    </section>
+  );
+}
+
 function BookingDetailDrawer({ model }: { model: any }) {
   const { active } = model;
   const [commercialDraft, setCommercialDraft] = useState<{
@@ -831,7 +893,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
             <div>
               <CalendarDays />
               <span>
-                <small>REQUESTED TIME</small>
+                <small>{active.source === "booking" ? "BOOKING START (FIRST VISIT)" : "REQUESTED TIME"}</small>
                 <strong>
                   {active.requestedLocalTime && active.requestedLocalDate
                     ? `${getBookingArrivalWindowLabel(active.requestedLocalTime, active.arrivalPreference) ?? displayTime(active.requestedLocalTime)} · ${displayDate(active.requestedLocalDate)}`
@@ -847,6 +909,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
               </span>
             </div>
           </section>
+          {active.source === "booking" && model.appointmentsQuery && <BookingAppointmentsSection model={model} />}
           <section className="bcr-editor-section">
             <div className="bcr-section-title">
               <div>
@@ -970,6 +1033,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
           </section>
           <section className="bcr-editor-section">
             <small>ASSIGNED TEAM</small>
+            {active.source === "booking" && <p className="bcr-defaults-note">Booking default team. Each appointment's own team is shown under Appointments.</p>}
             {active.source === "booking" ? (
               <label className="bcr-team-assignment-picker">
                 <span>
@@ -1066,6 +1130,9 @@ function BookingDetailDrawer({ model }: { model: any }) {
           <BookingPayrollPanel active={active} model={model} />
           <section className="bcr-editor-section">
             <small>PAYMENT</small>
+            {active.source === "booking" && model.activeAppointmentJobId != null && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && !appointment.bookingVisit) && (
+              <p className="bcr-defaults-note bcr-payment-scope-note">Payment actions here are for the booking (its first-cleaning amount), not for the selected appointment.</p>
+            )}
             {active.source === "leadflow" ? (
               <div
                 className={
@@ -1369,6 +1436,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
           </section>
           <section className="bcr-editor-section">
             <small>NOTES &amp; SPECIAL REQUESTS</small>
+            {active.source === "booking" && <p className="bcr-defaults-note">Booking notes. Instructions for a specific visit are shown under Appointments.</p>}
             {active.source === "leadflow" && <p className="bcr-home-line">Customer notes</p>}
             <textarea
               value={active.specialRequestNotes.join("\n")}
