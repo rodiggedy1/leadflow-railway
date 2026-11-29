@@ -1,23 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowDown, CalendarClock, CheckCircle2, Clock3, ExternalLink, Loader2, Pencil, RefreshCw, Send } from "lucide-react";
+import { AlertTriangle, CalendarClock, CheckCircle2, ExternalLink, Loader2, RefreshCw, Send } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { looksLikeBookingChange } from "@shared/bookingChangeClaims";
 import {
   formatArrivalWindow, formatBookingTime, isVisitChangeType,
-  type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView, type BookingActionVisit,
+  type BookingActionRecord, type BookingActionRequest, type BookingActionView, type BookingActionVisit,
 } from "@shared/claudeBookingActions";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import "./claude-booking-change.css";
 
-/** Booking changes on SMS customer task cards (Phase 1), in the approved 320px card design. Tasks without a booking
- * change only show the optional "Set up booking change" link; every existing manual control keeps working. */
+/** Booking changes on SMS customer task cards: ONE card for every action type (owner-approved unified design,
+ * 2026-11-29), for Claude's proposals and staff set-ups alike. Tasks without a booking change only show the optional
+ * "Set up booking change" link; every existing manual control keeps working. */
 const background = { trpc: { context: { batch: "background" } } } as const;
 const shortDate = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" })
   .format(new Date(`${date}T12:00:00.000Z`));
-const shortTime = (time: string) => formatBookingTime(time).replace(":00 ", " ");
-const timeOrWindow = (time: string | null, window: { start: string; end: string } | null) => window ? formatArrivalWindow(window) : time ? formatBookingTime(time) : null;
-const visitOption = (visit: BookingActionVisit) => `${shortDate(visit.date)} · ${visit.arrivalWindow ? `${formatArrivalWindow(visit.arrivalWindow)} window` : visit.time ? formatBookingTime(visit.time) : "time unavailable"}`;
 
 /** Only LeadFlow's own booking-change messages reach the screen; database and other server errors never do. */
 class PanelMessage extends Error {}
@@ -164,81 +162,92 @@ export function bookingChangeHistory(record: BookingActionRecord | null | undefi
     text: `Booking change ${entry.action.replace(/_/g, " ")}${entry.actor ? ` · ${entry.actor.name}` : ""}${entry.note ? ` · ${entry.note}` : ""}` }));
 }
 
-function Appointment({ before, after, cancelled, windowKept, label, compact = false }: {
-  before: { date: string; time: string | null; window: { start: string; end: string } | null } | null;
-  after: { date: string; time: string | null; window: { start: string; end: string } | null } | null;
-  cancelled: boolean; windowKept: boolean; label: boolean; compact?: boolean;
-}) {
-  const beforeText = before ? `${shortDate(before.date)}${before.window ? ` · ${formatArrivalWindow(before.window)}` : before.time ? ` · ${shortTime(before.time)}` : ""}` : null;
-  if (compact) return <div className="cbc-appointment cbc-appointment-compact">
-    {beforeText && <s className="cbc-before">{beforeText}</s>}
-    {cancelled ? <strong className="cbc-cancelled">Cancelled</strong> : after && <strong className="cbc-after-compact">{shortDate(after.date)}
-      {after.window ? ` · ${formatArrivalWindow(after.window)}` : after.time ? ` · ${shortTime(after.time)}` : ""}</strong>}
-  </div>;
-  return <div className="cbc-appointment">
-    {label && <span className="cbc-caption">{cancelled ? "Appointment" : "Current appointment"}</span>}
-    {beforeText && <s className="cbc-before">{beforeText}</s>}
-    {cancelled ? <strong className="cbc-cancelled">Cancelled</strong> : after && <>
-      {label && <><ArrowDown className="cbc-arrow" aria-hidden="true" /><span className="cbc-caption">New appointment</span></>}
-      <strong className="cbc-after">{shortDate(after.date)}</strong>
-      {timeOrWindow(after.time, after.window) && <span className="cbc-time">{timeOrWindow(after.time, after.window)}</span>}
-      {windowKept && <span className="cbc-muted">Arrival window preserved</span>}
-    </>}
-  </div>;
+// ───────────── One booking-change card for every action (owner-approved unified design, 2026-11-29) ─────────────
+// Claude's proposals and staff set-ups use the same card: Action → Appointment → only that action's fields → a summary
+// of the result → only the relevant notes → one Approve button. Fields are edited on the card and saved automatically
+// with the existing edit step; approval, execution, verification and confirmation use the existing steps unchanged.
+// A future action type is added to ACTIONS and to its fields and summary below; it never gets a screen of its own.
+type ActionType = BookingActionRequest["type"];
+const ACTIONS: Array<{ type: ActionType; label: string; approve: string; done: string }> = [
+  { type: "reschedule_visit", label: "Reschedule", approve: "Approve reschedule", done: "Rescheduled" },
+  { type: "cancel_visit", label: "Cancel", approve: "Approve cancellation", done: "Cancelled" },
+  { type: "skip_visit", label: "Skip appointment", approve: "Approve skip", done: "Skipped" },
+  { type: "update_instructions", label: "Update cleaning instructions", approve: "Approve instructions", done: "Instructions updated" },
+  { type: "reassign_team", label: "Change team", approve: "Approve team change", done: "Team changed" },
+];
+const actionOf = (type: ActionType | null) => ACTIONS.find(action => action.type === type) ?? null;
+const visitWhen = (date: string, time: string | null, window: { start: string; end: string } | null) =>
+  `${shortDate(date)} · ${window ? formatArrivalWindow(window) : time ? formatBookingTime(time) : "time not set"}`;
+/** Reschedule and cancel work on a booking's own appointments; the other actions on any upcoming appointment. */
+const visitsFor = (type: ActionType | null, visits: BookingActionVisit[]) => type && !isVisitChangeType(type) ? visits.filter(visit => !visit.continuation) : visits;
+
+type Draft = { type: ActionType | null; jobId: number | null; visitDate: string; newDate: string; newTime: string;
+  instructions: string; scope: "visit" | "future"; teamId: number | null; teamName: string | null; evidenceQuote: string | null };
+const draftOf = (request: BookingActionRequest | null): Draft => ({ type: request?.type ?? null, jobId: request?.jobId ?? null, visitDate: request?.visitDate ?? "",
+  newDate: request?.newDate ?? "", newTime: request?.newTime ?? "", instructions: request?.instructions ?? "", scope: request?.scope ?? "visit",
+  teamId: request?.teamId ?? null, teamName: request?.teamName ?? null, evidenceQuote: request?.evidenceQuote ?? null });
+function requestOf(draft: Draft, visit: BookingActionVisit | undefined): BookingActionRequest {
+  const type = draft.type!;
+  const base = { type, visitDate: draft.visitDate, jobId: draft.jobId, newDate: null, newTime: null, evidenceQuote: draft.evidenceQuote };
+  if (type === "reschedule_visit") return { ...base, newDate: draft.newDate || null, newTime: visit?.arrivalWindow ? null : draft.newTime || null };
+  if (!isVisitChangeType(type)) return base;
+  return { ...base, scope: draft.scope, instructions: type === "update_instructions" ? draft.instructions.trim() || null : null,
+    teamId: type === "reassign_team" ? draft.teamId : null, teamName: type === "reassign_team" ? draft.teamName : null };
+}
+/** The server's reasons, in plain words (no explanation of how recurring visits are stored). */
+const plainReason = (reason: string) => /^Cancelling one visit of a recurring booking/.test(reason) ? "For a recurring cleaning, use Skip appointment for one visit."
+  : /^The customer asked for /.test(reason) ? "Choose the new team." : reason;
+/** Only the notes that matter for this action; the fields already show kept times and windows. */
+function plainNotes(warnings: string[], teamName: string | null): string[] {
+  return warnings.flatMap(warning => /^Within 24 hours/.test(warning) ? [warning]
+    : /new team's schedule/.test(warning) ? [`Make sure ${teamName ?? "the new team"} is available.`] : []);
 }
 
-// ───────────── Phase A (skip one visit, cleaning instructions, team): same card, same steps ─────────────
-type VisitChangeType = "skip_visit" | "update_instructions" | "reassign_team";
-const VISIT_CHANGE_WORDS: Record<VisitChangeType, { approve: string; busy: string; done: string }> = {
-  skip_visit: { approve: "Approve & skip", busy: "Skipping…", done: "Skipped" },
-  update_instructions: { approve: "Approve & add instructions", busy: "Saving…", done: "Instructions added" },
-  reassign_team: { approve: "Approve & reassign team", busy: "Reassigning…", done: "Team reassigned" },
-};
-const when = (date: string, time: string | null) => `${shortDate(date)}${time ? ` · ${shortTime(time)}` : ""}`;
-const scopeText = (scope: "visit" | "future" | undefined, recurring: boolean, later = 0) => !recurring ? "This appointment."
-  : scope === "future" ? `This appointment and all future appointments${later ? ` (${later} more already scheduled)` : ""}. Completed visits never change.`
-  : "This appointment only. The next appointment stays as it is.";
-/** What a Phase A change does, from the proposal (before approval) or from what LeadFlow recorded (after). */
-function VisitChangeSummary({ type, date, time, scope, recurring, later, nextVisit, currentTeam, newTeam, instructions, requestedTeam, done }: {
-  type: VisitChangeType; date: string; time: string | null; scope?: "visit" | "future"; recurring: boolean; later?: number;
-  nextVisit: { date: string; time: string | null } | null; currentTeam: string | null; newTeam: string | null; instructions: string | null; requestedTeam?: string | null; done: boolean;
-}) {
-  return <div className="cbc-appointment">
-    <span className="cbc-caption">Appointment</span>
-    {type === "skip_visit" ? <><s className="cbc-before">{when(date, time)}</s><strong className="cbc-cancelled">Skipped</strong>
-      {nextVisit && <span className="cbc-muted">Next cleaning {done ? "stays" : "will stay"}: {when(nextVisit.date, nextVisit.time)}</span>}</>
-      : <strong className="cbc-after-compact">{when(date, time)}</strong>}
-    {type === "update_instructions" && <>
-      <span className="cbc-caption">{done ? "Added to cleaning instructions" : "Add to cleaning instructions"}</span>
-      <p className="cct-verbatim cbc-instructions">{instructions ?? "Not entered yet."}</p></>}
-    {type === "reassign_team" && <>
-      <span className="cbc-caption">Team</span>
-      <span className="cbc-team">{currentTeam ? <s className="cbc-before">{currentTeam}</s> : null}<strong>{newTeam ?? "Choose the team"}</strong></span>
-      {!newTeam && requestedTeam && <span className="cbc-muted">Customer asked for: {requestedTeam}</span>}</>}
-    {type !== "skip_visit" && <span className="cbc-muted">{scopeText(scope, recurring, later)}</span>}
-  </div>;
+function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string | null }) {
+  return <><label className="cbc-field"><span>{label}</span>{children}</label>{hint && <p className="cbc-field-hint">{hint}</p>}</>;
 }
-function ProposedVisitChange({ record, assessment }: { record: BookingActionRecord; assessment: BookingActionAssessment | null }) {
-  const visit = assessment?.visit ?? null, change = assessment?.change;
-  const request = record.request, type = request.type as VisitChangeType;
-  return <VisitChangeSummary type={type} date={visit?.date ?? request.visitDate} time={visit?.arrivalWindow ? null : visit?.time ?? null}
-    scope={change?.scope ?? request.scope} recurring={change?.recurring ?? (visit ? visit.recurrence !== "one-time" : true)} later={change?.laterVisitCount}
-    nextVisit={change?.nextVisit ?? null} currentTeam={change?.currentTeamName ?? visit?.teamName ?? null} newTeam={change?.team?.name ?? null}
-    instructions={request.instructions ?? null} requestedTeam={request.teamName} done={false} />;
+function Summary({ main, sub }: { main: ReactNode; sub?: ReactNode }) {
+  return <div className="cbc-summary"><b>{main}</b>{sub && <span>{sub}</span>}</div>;
 }
-function RecordedVisitChange({ record }: { record: BookingActionRecord }) {
-  const execution = record.execution!, change = execution.change!;
-  return <VisitChangeSummary type={change.kind} date={execution.previous.date} time={execution.previous.time} scope={change.scope}
-    recurring={change.scope === "future" || change.continuation !== null} later={change.changedJobIds.length - 1}
-    nextVisit={change.continuation ? { date: change.continuation.date, time: change.continuation.time } : null}
-    currentTeam={change.original.teamName} newTeam={change.team?.name ?? null} instructions={change.instructions} done />;
+/** The recorded result (after approval): the same for every action. */
+/** The recorded result (after approval), the same for every action: the result word, then what changed. */
+function RecordedSummary({ record, ok = false }: { record: BookingActionRecord; ok?: boolean }) {
+  const execution = record.execution!, change = execution.change;
+  const before = visitWhen(execution.previous.date, execution.previous.time, null);
+  const later = `${shortDate(execution.previous.date)} and every later appointment`;
+  const lines: ReactNode[] = change?.kind === "skip_visit" ? [<s key="b">{before}</s>, change.continuation ? `Next cleaning: ${visitWhen(change.continuation.date, change.continuation.time, null)}` : null]
+    : change?.kind === "update_instructions" ? [change.instructions, change.scope === "future" ? later : before]
+    : change?.kind === "reassign_team" ? [<span key="t">{change.original.teamName ? <><s>{change.original.teamName}</s> → </> : null}{change.team?.name}</span>, change.scope === "future" ? later : before]
+    : execution.expected.cancelled ? [<s key="b">{before}</s>]
+    : [<span key="r"><s>{before}</s> → {visitWhen(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow)}</span>, execution.expected.arrivalWindow ? "Arrival window kept" : null];
+  return <div className="cbc-summary"><b className={ok ? "cbc-ok" : undefined}>{actionOf(record.request.type)?.done}</b>
+    {lines.filter(Boolean).map((line, index) => <span key={index}>{line}</span>)}</div>;
+}
+function CardTop({ pill, tone = "" }: { pill: string; tone?: string }) {
+  return <div className="cbc-top"><span className="cbc-title">Booking change</span><span className={`cbc-pill ${tone}`}>{pill}</span></div>;
 }
 
-/** The expanded booking-change section of an SMS task card (null for other tasks). */
+/** The booking-change card of an SMS task card (null for other tasks). */
 export function ClaudeBookingChangePanel({ task, manual = null }: { task: CustomerTask; manual?: ManualBookingChange }) {
   const { sms, hasRecord, versions, view, data } = useBookingChange(task);
+  const [settingUp, setSettingUp] = useState(false);
+  useEffect(() => { if (data) setSettingUp(false); }, [data]);
+  if (!sms) return null;
+  if (versions.isLoading || (hasRecord && view.isLoading)) return <p className="cbc-loading"><Loader2 aria-hidden="true" />Loading booking change…</p>;
+  if (!data) {
+    // Launch27 or unclear booking: the card shows "Manual action required" instead of the native set-up.
+    if ((manual && manual.source !== "both") || task.status === "done" || versions.isError || (hasRecord && view.isError)) return null;
+    return settingUp ? <BookingChangeCard task={task} manual={manual} data={null} fetching={false} onCancelSetup={() => setSettingUp(false)} />
+      : <button type="button" className="cbc-setup-link" onClick={() => setSettingUp(true)}><CalendarClock aria-hidden="true" />Set up booking change</button>;
+  }
+  return <BookingChangeCard task={task} manual={manual} data={data} fetching={view.isFetching} onCancelSetup={() => setSettingUp(false)} />;
+}
+
+function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
+  task: CustomerTask; manual: ManualBookingChange; data: BookingActionView | null; fetching: boolean; onCancelSetup: () => void;
+}) {
   const utils = trpc.useUtils();
-  const [editing, setEditing] = useState(false);
+  const record = data?.record ?? null;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -251,223 +260,233 @@ export function ClaudeBookingChangePanel({ task, manual = null }: { task: Custom
   const begin = trpc.claudeCustomerTasks.beginBookingConfirmation.useMutation();
   const finish = trpc.claudeCustomerTasks.finishBookingConfirmation.useMutation();
   const send = trpc.leads.sendMessage.useMutation();
-  if (!sms) return null;
-
+  const refresh = async () => {
+    // Only what this card's step can change: the booking-change fingerprints (a changed one reloads this card) and the task list.
+    try { await Promise.all([utils.claudeCustomerTasks.bookingActionVersions.invalidate(), utils.claudeCustomerTasks.list.invalidate()]); }
+    catch { /* the next refresh picks it up */ }
+  };
   /** One request at a time per card; the server separately guarantees each step happens at most once. */
   const run = async (request: () => Promise<unknown>) => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError("");
     try { await request(); }
     catch (caught) { setError(errorText(caught)); }
-    finally {
-      busyRef.current = false; setBusy(false);
-      // Refresh only what this card's step can change: the booking-change fingerprints (a changed one reloads this
-      // card's details) and the task list.
-      try {
-        await Promise.all([utils.claudeCustomerTasks.bookingActionVersions.invalidate(), utils.claudeCustomerTasks.list.invalidate()]);
-      } catch { /* the next refresh picks it up */ }
-    }
+    finally { busyRef.current = false; setBusy(false); await refresh(); }
   };
   const feedback = error ? <p className="cct-feedback" role="alert">{error}</p> : null;
 
-  if (versions.isLoading || (hasRecord && view.isLoading)) return <p className="cbc-loading"><Loader2 aria-hidden="true" />Loading booking change…</p>;
-  if (!data) {
-    // Launch27 or unclear booking: the card shows "Manual action required" instead of the native setup.
-    if ((manual && manual.source !== "both") || task.status === "done" || versions.isError || (hasRecord && view.isError)) return null;
-    return editing
-      ? <BookingRequestForm task={task} busy={busy} error={error} onCancel={() => { setEditing(false); setError(""); }}
-          onSave={(request, itemId) => void run(async () => { await setup.mutateAsync({ id: task.id, request, itemId }); setEditing(false); })} />
-      : <button type="button" className="cbc-setup-link" disabled={busy} onClick={() => { setError(""); setEditing(true); }}><CalendarClock aria-hidden="true" />Set up booking change</button>;
-  }
-
-  const { record, assessment } = data;
-  const reschedule = record.request.type === "reschedule_visit";
-  const visitChange = isVisitChangeType(record.request.type) ? record.request.type : null;
-
-  if (record.status === "proposed") {
-    if (editing) return <BookingRequestForm task={task} initial={record.request} busy={busy} error={error} onCancel={() => { setEditing(false); setError(""); }}
-      onSave={request => void run(async () => { await edit.mutateAsync({ id: task.id, revision: record.revision, request }); setEditing(false); })} />;
-    const visit = assessment?.visit ?? null;
-    const executable = Boolean(data.enabled && assessment?.executable && visit);
-    const window = visit?.arrivalWindow ?? null;
-    if (visitChange) {
-      const words = VISIT_CHANGE_WORDS[visitChange];
-      return <section className="cbc-section" aria-label="Booking change">
-        {executable ? <p className="cbc-status cbc-status-pending"><Clock3 aria-hidden="true" />Awaiting approval</p>
-          : <p className="cbc-status cbc-status-warning"><AlertTriangle aria-hidden="true" />Needs manual handling</p>}
-        <div className="cct-block"><h5>Customer request</h5><p className="cct-verbatim cct-request">{task.sourceText}</p></div>
-        <ProposedVisitChange record={record} assessment={assessment} />
-        {(assessment?.manualReasons ?? []).map(reason => <p key={reason} className="cbc-note cbc-warning-text">{reason}</p>)}
-        {(assessment?.warnings ?? []).map(warning => <p key={warning} className="cbc-note">{warning}</p>)}
-        {(!manual || manual.source === "both") && <button type="button" className="cbc-primary" disabled={busy || !executable} title={!data.enabled ? "Booking changes are switched off" : undefined}
-          onClick={() => { if (!executable || !visit) return; void run(() => execute.mutateAsync({ id: task.id, revision: record.revision, jobId: visit.jobId, availabilityConfirmed: true })); }}>
-          {busy ? <><Loader2 aria-hidden="true" />{words.busy}</> : words.approve}</button>}
-        <div className="cbc-links">
-          <button type="button" className="cbc-link" disabled={busy} onClick={() => { setError(""); setEditing(true); }}><Pencil aria-hidden="true" />Edit change</button>
-          <button type="button" className="cbc-link cbc-link-muted" disabled={busy} onClick={() => void run(() => dismiss.mutateAsync({ id: task.id, revision: record.revision }))}>Dismiss proposal</button>
-        </div>
+  if (record && record.status !== "proposed") {
+    const action = actionOf(record.request.type)!;
+    const confirmation = record.confirmation;
+    if (record.status === "executed" || record.status === "verification_failed") return <section className="cbc-card" aria-label="Booking change">
+      <CardTop pill="Changed · not verified" tone="warn" />
+      <RecordedSummary record={record} />
+      <p className="cbc-muted">The change was saved and will not be made again. Check it before sending a confirmation.</p>
+      {record.verification && <p className="cbc-muted">{record.verification.explanation}</p>}
+      <button type="button" className="cbc-secondary" disabled={busy} onClick={() => void run(() => verify.mutateAsync({ id: task.id }))}>
+        {busy ? <><Loader2 aria-hidden="true" />Checking…</> : <><RefreshCw aria-hidden="true" />Check again</>}</button>
+      {feedback}
+    </section>;
+    if (record.status === "verified" && confirmation) {
+      const text = confirmationText ?? confirmation.text;
+      const sendConfirmation = () => void run(() => sendBookingConfirmation({
+        begin: () => begin.mutateAsync({ id: task.id, text }),
+        send: reserved => send.mutateAsync({ sessionId: reserved.sessionId, message: reserved.text }),
+        finish: outcome => finish.mutateAsync({ id: task.id, outcome }),
+      }));
+      return <section className="cbc-card" aria-label="Booking change">
+        <CardTop pill="✓ Verified" tone="ok" />
+        <RecordedSummary record={record} ok />
+        <p className="cbc-field-title">Customer confirmation</p>
+        {confirmation.status === "ready" && <>
+          <textarea className="cbc-textarea" aria-label="Confirmation to the customer" value={text} disabled={busy} maxLength={1600} onChange={event => setConfirmationText(event.target.value)} />
+          <div className="cbc-actions cbc-actions-stack">
+            <button type="button" className="cbc-primary" disabled={busy || !text.trim()} onClick={sendConfirmation}>
+              {busy ? <><Loader2 aria-hidden="true" />Sending…</> : <><Send aria-hidden="true" />Send confirmation</>}</button>
+            <button type="button" className="cbc-link cbc-link-muted" disabled={busy} onClick={() => void run(() => finish.mutateAsync({ id: task.id, outcome: "skipped" }))}>No confirmation needed</button>
+          </div>
+        </>}
+        {confirmation.status === "sending" && <p className="cbc-loading"><Loader2 aria-hidden="true" />Sending the confirmation…</p>}
+        {confirmation.status === "uncertain" && <>
+          <p className="cbc-note-box">The confirmation may have been sent. Check the conversation before choosing.</p>
+          <div className="cbc-pair">
+            <button type="button" className="cbc-secondary" disabled={busy} onClick={() => void run(() => finish.mutateAsync({ id: task.id, outcome: "mark_not_sent" }))}>It was not sent</button>
+            <button type="button" className="cbc-primary" disabled={busy} onClick={() => void run(() => finish.mutateAsync({ id: task.id, outcome: "mark_sent" }))}>It was sent</button>
+          </div>
+        </>}
         {feedback}
       </section>;
     }
-    return <section className="cbc-section" aria-label="Booking change">
-      {executable ? <p className="cbc-status cbc-status-pending"><Clock3 aria-hidden="true" />Awaiting approval</p>
-        : <p className="cbc-status cbc-status-warning"><AlertTriangle aria-hidden="true" />Needs manual handling</p>}
-      <div className="cct-block"><h5>Customer request</h5><p className="cct-verbatim cct-request">{task.sourceText}</p></div>
-      <Appointment label cancelled={!reschedule} windowKept={reschedule && Boolean(window)}
-        before={visit ? { date: visit.date, time: visit.time, window } : { date: record.request.visitDate, time: null, window: null }}
-        after={reschedule && record.request.newDate ? { date: record.request.newDate, time: assessment?.effectiveNewTime ?? null, window } : null} />
-      {reschedule && !record.request.newDate && <p className="cbc-note">New date not chosen yet.</p>}
-      {(assessment?.manualReasons ?? []).map(reason => <p key={reason} className="cbc-note cbc-warning-text">{reason}</p>)}
-      {(assessment?.warnings ?? []).filter(warning => !/team availability/i.test(warning)).map(warning => <p key={warning} className="cbc-note">{warning}</p>)}
-      {executable && <p className="cbc-muted">Only this appointment will change.</p>}
-      {(!manual || manual.source === "both") && <button type="button" className="cbc-primary" disabled={busy || !executable} title={!data.enabled ? "Booking changes are switched off" : undefined}
-        onClick={() => { if (!executable || !visit) return; void run(() => execute.mutateAsync({ id: task.id, revision: record.revision, jobId: visit.jobId, availabilityConfirmed: true })); }}>
-        {busy ? <><Loader2 aria-hidden="true" />{reschedule ? "Rescheduling…" : "Cancelling…"}</> : reschedule ? "Approve & reschedule" : "Approve & cancel"}</button>}
-      <div className="cbc-links">
-        <button type="button" className="cbc-link" disabled={busy} onClick={() => { setError(""); setEditing(true); }}><Pencil aria-hidden="true" />Edit change</button>
-        <button type="button" className="cbc-link cbc-link-muted" disabled={busy} onClick={() => void run(() => dismiss.mutateAsync({ id: task.id, revision: record.revision }))}>Dismiss proposal</button>
-      </div>
-      {feedback}
+    const execution = record.execution!;
+    return <section className="cbc-card cbc-card-done" aria-label="Booking change">
+      <p className="cbc-done-line"><CheckCircle2 aria-hidden="true" />{action.done} · Verified · {confirmation?.status === "sent" ? "Confirmation sent" : "No confirmation needed"}</p>
+      <p className="cbc-muted">{record.request.type === "reschedule_visit"
+        ? visitWhen(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow)
+        : visitWhen(execution.previous.date, execution.previous.time, null)} · approved by {execution.by.name}</p>
     </section>;
   }
+  return <ProposedCard task={task} manual={manual} data={data} record={record} fetching={fetching} busy={busy} run={run} refresh={refresh}
+    setup={setup} edit={edit} dismiss={dismiss} execute={execute} onCancelSetup={onCancelSetup} error={error} setError={setError} />;
+}
 
-  const execution = record.execution!;
-  const before = { date: execution.previous.date, time: execution.expected.arrivalWindow ? null : execution.previous.time, window: null };
-  const after = execution.expected.cancelled || !execution.expected.date ? null
-    : { date: execution.expected.date, time: execution.expected.time, window: execution.expected.arrivalWindow };
-  const recorded = visitChange && execution.change ? execution.change : null;
-  const doneWord = recorded ? VISIT_CHANGE_WORDS[recorded.kind].done : reschedule ? "Rescheduled" : "Cancelled";
-  const result = recorded ? <RecordedVisitChange record={record} />
-    : <Appointment label={false} cancelled={execution.expected.cancelled} windowKept={Boolean(execution.expected.arrivalWindow)} before={before} after={after} />;
+/** Claude's proposal or a staff set-up, before approval: every field is edited here and saved automatically. */
+function ProposedCard({ task, manual, data, record, fetching, busy, run, refresh, setup, edit, dismiss, execute, onCancelSetup, error, setError }: {
+  task: CustomerTask; manual: ManualBookingChange; data: BookingActionView | null; record: BookingActionRecord | null; fetching: boolean; busy: boolean;
+  run: (request: () => Promise<unknown>) => Promise<void>; refresh: () => Promise<void>; setup: any; edit: any; dismiss: any; execute: any;
+  onCancelSetup: () => void; error: string; setError: (message: string) => void;
+}) {
+  const assessment = data?.assessment ?? null;
+  // Appointments: from the card's own details when it has a booking change (no extra request); for a new set-up, loaded once when it opens.
+  const setupVisits = trpc.claudeCustomerTasks.bookingActionVisits.useQuery({ id: task.id }, { enabled: !record, staleTime: 30_000, retry: false, ...background });
+  const allVisits = record ? data?.visits ?? [] : setupVisits.data ?? [];
+  const [draft, setDraft] = useState<Draft>(() => draftOf(record?.request ?? null));
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const revisionRef = useRef(record?.revision ?? 0);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveChain = useRef<Promise<void>>(Promise.resolve());
+  // A change saved elsewhere (another screen, or a refresh after our own save) shows here unless this card has unsaved edits.
+  useEffect(() => {
+    if (!record) return;
+    if (record.revision > revisionRef.current) revisionRef.current = record.revision;
+    if (!dirty && !saving && record.revision === revisionRef.current) setDraft(draftOf(record.request));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [record?.revision]);
+  const visits = visitsFor(draft.type, allVisits);
+  const listed = visits.find(option => option.jobId === draft.jobId) ?? (draft.jobId === null ? visits.find(option => option.date === draft.visitDate) : undefined);
+  // The appointment LeadFlow just checked for this change is the freshest copy of the selected one.
+  const assessed = assessment?.visit && (draft.jobId !== null ? assessment.visit.jobId === draft.jobId : assessment.visit.date === draft.visitDate) ? assessment.visit : undefined;
+  const visit = assessed && (listed?.jobId === assessed.jobId || !listed) && visits.some(option => option.jobId === assessed.jobId) ? assessed : listed;
 
-  if (record.status === "executed" || record.status === "verification_failed") {
-    return <section className="cbc-section" aria-label="Booking change">
-      <p className="cbc-status cbc-status-warning"><AlertTriangle aria-hidden="true" />{doneWord} · not verified yet</p>
-      {result}
-      <p className="cbc-muted">The change was saved and will not be made again. Verify it before sending a confirmation.</p>
-      {record.verification && <p className="cbc-note">{record.verification.explanation}</p>}
-      <button type="button" className="cbc-secondary" disabled={busy} onClick={() => void run(() => verify.mutateAsync({ id: task.id }))}>
-        {busy ? <><Loader2 aria-hidden="true" />Checking…</> : <><RefreshCw aria-hidden="true" />Verify again</>}</button>
-      {feedback}
-    </section>;
-  }
+  /** Save the latest draft (one save at a time; the newest edit always wins). A new set-up becomes a booking change
+   * as soon as its action and appointment are chosen. */
+  const save = () => {
+    saveChain.current = saveChain.current.then(async () => {
+      const current = draftRef.current;
+      if (!current.type || !current.visitDate) return; // incomplete: stays unsaved, so Approve stays disabled
+      const chosen = visitsFor(current.type, allVisits).find(option => option.jobId === current.jobId);
+      setSaving(true); setError("");
+      try {
+        const saved = revisionRef.current === 0 && !record
+          ? await setup.mutateAsync({ id: task.id, request: requestOf(current, chosen), itemId: task.items.length === 1 ? task.items[0].id : null })
+          : await edit.mutateAsync({ id: task.id, revision: revisionRef.current, request: requestOf(current, chosen) });
+        revisionRef.current = saved.revision;
+        if (draftRef.current === current) setDirty(false);
+        await refresh();
+      } catch (caught) { setError(errorText(caught)); }
+      finally { setSaving(false); }
+    });
+  };
+  const update = (patch: Partial<Draft>, typing = false) => {
+    const next = { ...draftRef.current, ...patch };
+    draftRef.current = next; setDraft(next); setDirty(true);
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => { saveTimer.current = null; save(); }, typing ? 700 : 0);
+  };
+  useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
 
-  const confirmation = record.confirmation;
-  if (record.status === "verified" && confirmation) {
-    const text = confirmationText ?? confirmation.text;
-    const sendConfirmation = () => void run(() => sendBookingConfirmation({
-      begin: () => begin.mutateAsync({ id: task.id, text }),
-      send: reserved => send.mutateAsync({ sessionId: reserved.sessionId, message: reserved.text }),
-      finish: outcome => finish.mutateAsync({ id: task.id, outcome }),
-    }));
-    return <section className="cbc-section" aria-label="Booking change">
-      <p className="cbc-status cbc-status-done"><CheckCircle2 aria-hidden="true" />{doneWord} &amp; verified</p>
-      {result}
-      <div className="cbc-divider" />
-      <h5 className="cbc-heading">Customer confirmation</h5>
-      {confirmation.status === "ready" && <>
-        <textarea aria-label="Confirmation to the customer" value={text} disabled={busy} maxLength={1600} onChange={event => setConfirmationText(event.target.value)} />
-        <button type="button" className="cbc-primary" disabled={busy || !text.trim()} onClick={sendConfirmation}>
-          {busy ? <><Loader2 aria-hidden="true" />Sending…</> : <><Send aria-hidden="true" />Send confirmation</>}</button>
-        <button type="button" className="cbc-link cbc-link-muted cbc-center" disabled={busy} onClick={() => void run(() => finish.mutateAsync({ id: task.id, outcome: "skipped" }))}>No confirmation needed</button>
-      </>}
-      {confirmation.status === "sending" && <p className="cbc-loading"><Loader2 aria-hidden="true" />Sending the confirmation…</p>}
-      {confirmation.status === "uncertain" && <>
-        <p className="cbc-note cbc-warning-text">The confirmation may have been sent. Check the conversation before choosing.</p>
-        <div className="cbc-pair">
-          <button type="button" className="cbc-secondary" disabled={busy} onClick={() => void run(() => finish.mutateAsync({ id: task.id, outcome: "mark_not_sent" }))}>It was not sent</button>
-          <button type="button" className="cbc-primary" disabled={busy} onClick={() => void run(() => finish.mutateAsync({ id: task.id, outcome: "mark_sent" }))}>It was sent</button>
-        </div>
-      </>}
-      {feedback}
-    </section>;
-  }
+  const action = actionOf(draft.type);
+  const recurring = visit ? visit.recurrence !== "one-time" : false;
+  const chosenTeam = draft.teamId && draft.teamName ? { id: draft.teamId, name: draft.teamName } : null;
+  const pending = dirty || saving || fetching || (record !== null && (record.revision !== revisionRef.current || record.request.type !== draft.type));
+  const ready = Boolean(record && data?.enabled && assessment?.executable && assessment.visit && !pending);
+  const blocking = !pending && record ? (assessment?.manualReasons ?? []).map(plainReason) : [];
+  const notes = !pending && record ? plainNotes(assessment?.warnings ?? [], chosenTeam?.name ?? draft.teamName) : [];
+  const source = record?.source === "claude" ? "Proposed by Claude" : record ? `Set up by ${record.history[0]?.actor?.name ?? "staff"}` : "Set up by staff";
+  const showApprove = !manual || manual.source === "both";
+  const times = draft.newTime && !TIMES.includes(draft.newTime) ? [draft.newTime, ...TIMES] : TIMES;
+  const currentTime = visit?.time ?? null;
+  const loadingVisits = !record && setupVisits.isLoading;
 
-  return <section className="cbc-section" aria-label="Booking change">
-    {recorded ? <RecordedVisitChange record={record} /> : <Appointment label={false} compact cancelled={execution.expected.cancelled} windowKept={false} before={before} after={after} />}
-    <p className="cbc-status cbc-status-done"><CheckCircle2 aria-hidden="true" />Verified · {confirmation?.status === "sent" ? "Confirmation sent" : "No confirmation needed"}</p>
+  const summary = !action || !visit ? null
+    : draft.type === "reschedule_visit" ? (draft.newDate ? <Summary main={<><s>{visitWhen(visit.date, visit.time, visit.arrivalWindow)}</s> → {visitWhen(draft.newDate,
+        visit.arrivalWindow ? null : draft.newTime || currentTime, visit.arrivalWindow)}</>} sub={visit.arrivalWindow ? "Arrival window kept" : null} /> : null)
+    : draft.type === "cancel_visit" ? <Summary main={<><s>{visitWhen(visit.date, visit.time, visit.arrivalWindow)}</s> → Cancelled</>} />
+    : draft.type === "skip_visit" ? <Summary main={<><s>{visitWhen(visit.date, visit.time, visit.arrivalWindow)}</s> → Skipped</>}
+        sub={assessment?.change?.nextVisit && !pending ? `Next cleaning: ${visitWhen(assessment.change.nextVisit.date, assessment.change.nextVisit.time, null)} (no change)` : null} />
+    : draft.type === "update_instructions" ? (draft.instructions.trim() ? <Summary main="Added to the cleaning instructions"
+        sub={recurring && draft.scope === "future" ? `${shortDate(visit.date)} and every later appointment` : visitWhen(visit.date, visit.time, visit.arrivalWindow)} /> : null)
+    : chosenTeam ? <Summary main={<>{visit.teamName && visit.teamName !== chosenTeam.name ? <><s>{visit.teamName}</s> → </> : null}{chosenTeam.name}</>}
+        sub={recurring && draft.scope === "future" ? `${shortDate(visit.date)} and every later appointment` : visitWhen(visit.date, visit.time, visit.arrivalWindow)} /> : null;
+
+  return <section className="cbc-card" aria-label="Booking change">
+    <CardTop pill={record && !pending && assessment && !assessment.executable ? "Needs attention" : source}
+      tone={record && !pending && assessment && !assessment.executable ? "warn" : record?.source === "claude" ? "claude" : ""} />
+    {task.sourceText?.trim() && <p className="cbc-quote">“{task.sourceText}”</p>}
+    <Field label="Action">
+      <select value={draft.type ?? ""} disabled={busy} onChange={event => { const type = (event.target.value || null) as ActionType | null;
+        const keep = visitsFor(type, allVisits).some(option => option.jobId === visit?.jobId); update({ type, ...(keep ? {} : { jobId: null, visitDate: "" }) }); }}>
+        {!draft.type && <option value="">Choose an action</option>}
+        {ACTIONS.map(option => <option key={option.type} value={option.type}>{option.label}</option>)}
+      </select>
+    </Field>
+    <Field label="Appointment">
+      <select value={visit ? String(visit.jobId) : ""} disabled={busy || loadingVisits || visits.length === 0}
+        onChange={event => { const chosen = visits.find(option => option.jobId === Number(event.target.value)); update({ jobId: chosen?.jobId ?? null, visitDate: chosen?.date ?? "" }); }}>
+        <option value="">{loadingVisits ? "Loading appointments…" : visits.length ? "Choose an appointment" : "No appointments available"}</option>
+        {visits.map(option => <option key={option.jobId} value={option.jobId}>{visitWhen(option.date, option.time, option.arrivalWindow)}</option>)}
+      </select>
+    </Field>
+    {draft.type === "reschedule_visit" && <>
+      <Field label="New date"><input type="date" value={draft.newDate} disabled={busy} onChange={event => update({ newDate: event.target.value })} /></Field>
+      <Field label="New time">{visit?.arrivalWindow
+        ? <select disabled value="window"><option value="window">Keeps the {formatArrivalWindow(visit.arrivalWindow)} window</option></select>
+        : <select value={draft.newTime} disabled={busy} onChange={event => update({ newTime: event.target.value })}>
+            <option value="">{currentTime ? `Keep ${formatBookingTime(currentTime)}` : "Keep the current time"}</option>
+            {times.map(time => <option key={time} value={time}>{formatBookingTime(time)}</option>)}</select>}</Field>
+    </>}
+    {draft.type === "update_instructions" && <Field label="Add">
+      <textarea className="cbc-textarea" value={draft.instructions} disabled={busy} maxLength={1000} placeholder="Instructions for the cleaners"
+        onChange={event => update({ instructions: event.target.value }, true)} onBlur={() => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; save(); } }} />
+    </Field>}
+    {draft.type === "reassign_team" && <TeamField draft={draft} saved={record !== null} busy={busy} update={update} />}
+    {(draft.type === "update_instructions" || draft.type === "reassign_team") && recurring && <Field label="Applies to">
+      <select value={draft.scope} disabled={busy} onChange={event => update({ scope: event.target.value as "visit" | "future" })}>
+        <option value="visit">This appointment only</option><option value="future">This and future appointments</option>
+      </select>
+    </Field>}
+    {saving ? <p className="cbc-saved">Saving…</p> : record && !dirty ? <p className="cbc-saved">{fetching ? "Checking…" : "Saved"}</p> : null}
+    {summary}
+    {blocking.map(reason => <p key={reason} className="cbc-block-box">{reason}</p>)}
+    {notes.map(note => <p key={note} className="cbc-note-box">{note}</p>)}
+    {error && <p className="cct-feedback" role="alert">{error}</p>}
+    <div className="cbc-actions">
+      {showApprove && (record
+        ? <button type="button" className="cbc-primary" disabled={busy || !ready} title={data && !data.enabled ? "Booking changes are switched off" : undefined}
+            onClick={() => { const visit = assessment?.visit; if (!ready || !record || !visit) return; void run(() => execute.mutateAsync({ id: task.id, revision: record.revision, jobId: visit.jobId, availabilityConfirmed: true })); }}>
+            {busy ? <><Loader2 aria-hidden="true" />Approving…</> : action?.approve ?? "Approve"}</button>
+        : <button type="button" className="cbc-primary" disabled>{action?.approve ?? "Approve"}</button>)}
+      {record
+        ? <button type="button" className="cbc-link cbc-link-muted" disabled={busy || saving} onClick={() => void run(() => dismiss.mutateAsync({ id: task.id, revision: revisionRef.current }))}>Dismiss</button>
+        : <button type="button" className="cbc-link cbc-link-muted" disabled={saving} onClick={onCancelSetup}>Cancel set-up</button>}
+    </div>
   </section>;
+}
+
+/** "Change team": the active teams (one shared request for all cards, only while a team change is shown). The team the
+ * customer named is chosen automatically when exactly one active team matches; otherwise staff choose it here. */
+function TeamField({ draft, saved, busy, update }: { draft: Draft; saved: boolean; busy: boolean; update: (patch: Partial<Draft>) => void }) {
+  const teams = trpc.bookings.teams.useQuery(undefined, { staleTime: 300_000, retry: false, ...background });
+  const options = teams.data ?? [];
+  const askedFor = useRef(draft.teamId ? null : draft.teamName);
+  const hint = !draft.teamId ? draft.teamName?.trim().toLowerCase() : null;
+  const matches = hint ? options.filter(team => team.name.toLowerCase().includes(hint)) : [];
+  const applied = useRef(false);
+  useEffect(() => {
+    if (applied.current || !saved || matches.length !== 1) return;
+    applied.current = true;
+    update({ teamId: matches[0].id, teamName: matches[0].name });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matches.length, saved]);
+  return <Field label="New team" hint={askedFor.current ? `Customer asked for “${askedFor.current}”.` : null}>
+    <select value={draft.teamId ? String(draft.teamId) : ""} disabled={busy || teams.isLoading}
+      onChange={event => { const team = options.find(option => option.id === Number(event.target.value)); update({ teamId: team?.id ?? null, teamName: team?.name ?? null }); }}>
+      <option value="">{teams.isLoading ? "Loading teams…" : teams.isError ? "Teams could not be loaded" : "Choose a team"}</option>
+      {draft.teamId && !options.some(team => team.id === draft.teamId) && <option value={draft.teamId}>{draft.teamName}</option>}
+      {options.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
+    </select>
+  </Field>;
 }
 
 const TIMES = Array.from({ length: 25 }, (_, index) => `${String(7 + Math.floor(index / 2)).padStart(2, "0")}:${index % 2 ? "30" : "00"}`);
-function BookingRequestForm({ task, initial, busy, error, onSave, onCancel }: {
-  task: CustomerTask; initial?: BookingActionRequest; busy: boolean; error: string;
-  onSave: (request: BookingActionRequest, itemId: string | null) => void; onCancel: () => void;
-}) {
-  const visits = trpc.claudeCustomerTasks.bookingActionVisits.useQuery({ id: task.id }, { staleTime: 30_000, retry: false, ...background });
-  const [type, setType] = useState<BookingActionRequest["type"]>(initial?.type ?? "reschedule_visit");
-  const [jobId, setJobId] = useState<number | null>(initial?.jobId ?? null);
-  const [visitDate, setVisitDate] = useState(initial?.visitDate ?? "");
-  const [newDate, setNewDate] = useState(initial?.newDate ?? "");
-  const [newTime, setNewTime] = useState(initial?.newTime ?? "");
-  const [itemId, setItemId] = useState<string | null>(task.items.length === 1 ? task.items[0].id : null);
-  // Phase A fields
-  const [scope, setScope] = useState<"visit" | "future">(initial?.scope ?? "visit");
-  const [instructions, setInstructions] = useState(initial?.instructions ?? "");
-  const [teamId, setTeamId] = useState<number | null>(initial?.teamId ?? null);
-  const phaseA = isVisitChangeType(type);
-  const teams = trpc.bookings.teams.useQuery(undefined, { enabled: type === "reassign_team", staleTime: 300_000, retry: false, ...background });
-  const teamOptions = teams.data ?? [];
-  // Claude's proposal names a team in the customer's words; the matching team is only pre-selected (staff confirm it).
-  const hint = initial?.teamName?.trim().toLowerCase();
-  const hinted = !teamId && hint ? teamOptions.filter(team => team.name.toLowerCase().includes(hint)) : [];
-  const chosenTeam = teamOptions.find(team => team.id === (teamId ?? (hinted.length === 1 ? hinted[0].id : null)));
-  // Reschedule and cancel keep their existing visits (the booking's own); Phase A changes also list later recurring visits.
-  const options = (visits.data ?? []).filter(visit => phaseA || !visit.continuation);
-  const chosen = options.find(visit => visit.jobId === jobId) ?? (jobId === null ? options.filter(visit => visit.date === visitDate)[0] : undefined);
-  const reschedule = type === "reschedule_visit";
-  const recurring = chosen ? chosen.recurrence !== "one-time" : true;
-  const valid = Boolean(visitDate) && (!reschedule || Boolean(newDate)) && (type !== "update_instructions" || Boolean(instructions.trim()))
-    && (type !== "reassign_team" || Boolean(chosenTeam));
-  const times = newTime && !TIMES.includes(newTime) ? [newTime, ...TIMES] : TIMES;
-  const empty = !visits.isLoading && !visits.isError && (visits.data ?? []).length === 0;
-  const onlyLaterVisits = !empty && options.length === 0; // reschedule/cancel of a later recurring visit stays manual, as before
-  const request = (): BookingActionRequest => phaseA
-    ? { type, visitDate, jobId: chosen?.jobId ?? jobId, newDate: null, newTime: null, evidenceQuote: initial?.evidenceQuote ?? null,
-        scope: type === "skip_visit" || !recurring ? "visit" : scope, instructions: type === "update_instructions" ? instructions.trim() : null,
-        teamId: type === "reassign_team" ? chosenTeam?.id ?? null : null, teamName: type === "reassign_team" ? chosenTeam?.name ?? null : null }
-    : { type, visitDate, jobId: chosen?.jobId ?? jobId, newDate: reschedule ? newDate || null : null, newTime: reschedule && !chosen?.arrivalWindow ? newTime || null : null,
-        evidenceQuote: initial?.evidenceQuote ?? null };
-  return <section className="cbc-section cbc-form" aria-label="Booking change details">
-    <h5 className="cbc-heading">{initial ? "Edit booking change" : "Booking change"}</h5>
-    {visits.isLoading ? <p className="cbc-loading"><Loader2 aria-hidden="true" />Loading bookings…</p>
-      : visits.isError ? <p className="cct-feedback" role="alert">Bookings could not be loaded. Close and try again.</p>
-      : empty ? <p className="cbc-empty">No upcoming native bookings for this customer. Handle this request manually.</p>
-      : <>
-        <div className="cbc-segment cbc-segment-wrap" role="group" aria-label="Change">
-          {([["reschedule_visit", "Reschedule"], ["cancel_visit", "Cancel"], ["skip_visit", "Skip"], ["update_instructions", "Instructions"], ["reassign_team", "Team"]] as const)
-            .map(([value, text]) => <button key={value} type="button" aria-pressed={type === value} disabled={busy} onClick={() => setType(value)}>{text}</button>)}
-        </div>
-        {onlyLaterVisits && <p className="cbc-note">This customer's upcoming appointments are later visits of a recurring booking. Reschedule or cancel them manually; Skip, Instructions and Team work here.</p>}
-        <label className="cbc-label">Current appointment<select value={chosen ? String(chosen.jobId) : ""} disabled={busy}
-          onChange={event => { const visit = options.find(option => option.jobId === Number(event.target.value)); setJobId(visit?.jobId ?? null); setVisitDate(visit?.date ?? ""); }}>
-          <option value="">Choose an appointment</option>
-          {options.map(visit => <option key={visit.jobId} value={visit.jobId}>{visitOption(visit)}</option>)}</select></label>
-        {reschedule && <>
-          <label className="cbc-label">New date<input type="date" value={newDate} disabled={busy} onChange={event => setNewDate(event.target.value)} /></label>
-          <label className="cbc-label">New time{chosen?.arrivalWindow
-            ? <select disabled value="window"><option value="window">Keeps the {formatArrivalWindow(chosen.arrivalWindow)} window</option></select>
-            : <select value={newTime} disabled={busy} onChange={event => setNewTime(event.target.value)}>
-                <option value="">Keep existing time</option>
-                {times.map(time => <option key={time} value={time}>{formatBookingTime(time)}</option>)}</select>}</label>
-        </>}
-        {type === "skip_visit" && <p className="cbc-muted">Only this appointment is skipped. The next appointment keeps its usual date and time.</p>}
-        {type === "update_instructions" && <label className="cbc-label">Add to cleaning instructions
-          <textarea value={instructions} disabled={busy} maxLength={1000} onChange={event => setInstructions(event.target.value)} /></label>}
-        {type === "reassign_team" && <label className="cbc-label">New team{teams.isError
-          ? <span className="cct-feedback" role="alert">Teams could not be loaded. Close and try again.</span>
-          : <select value={chosenTeam ? String(chosenTeam.id) : ""} disabled={busy || teams.isLoading} onChange={event => setTeamId(Number(event.target.value) || null)}>
-              <option value="">{teams.isLoading ? "Loading teams…" : "Choose a team"}</option>
-              {teamOptions.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select>}</label>}
-        {(type === "update_instructions" || type === "reassign_team") && recurring && <div className="cbc-segment cbc-segment-wrap" role="group" aria-label="Which appointments">
-          <button type="button" aria-pressed={scope === "visit"} disabled={busy} onClick={() => setScope("visit")}>This appointment only</button>
-          <button type="button" aria-pressed={scope === "future"} disabled={busy} onClick={() => setScope("future")}>This and future appointments</button>
-        </div>}
-        {!initial && task.items.length > 1 && <label className="cbc-label">Linked checklist item<select value={itemId ?? ""} disabled={busy}
-          onChange={event => setItemId(event.target.value || null)}><option value="">None</option>{task.items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}
-        <button type="button" className="cbc-primary" disabled={busy || !valid} onClick={() => onSave(request(), itemId)}>{busy ? <><Loader2 aria-hidden="true" />Saving…</> : "Save booking change"}</button>
-      </>}
-    <button type="button" className="cbc-link cbc-link-muted cbc-center" disabled={busy} onClick={onCancel}>Cancel setup</button>
-    {error && <p className="cct-feedback" role="alert">{error}</p>}
-  </section>;
-}

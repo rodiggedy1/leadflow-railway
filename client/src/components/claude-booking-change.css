@@ -60,3 +60,39 @@
 .cbc-segment-wrap { flex-wrap: wrap; border-radius: 14px; max-width: 100%; }
 .cbc-instructions { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .cbc-team { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
+
+/* Unified booking-change card (owner-approved 2026-11-29): one layout for every action, Claude's or staff's. */
+.cbc-card { container-type: inline-size; box-sizing: border-box; display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid #34303f; border-radius: 12px; background: #17161c; }
+.cbc-card-done { gap: 4px; }
+.cbc-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.cbc-title { color: #c9c4d4; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.cbc-pill { flex-shrink: 0; padding: 2px 8px; border-radius: 999px; background: #2a2635; color: #c9c4d4; font-size: 11.5px; white-space: nowrap; }
+.cbc-pill.claude { background: #2c2440; color: #d2b5ff; } .cbc-pill.ok { background: #1f3428; color: #8fd3a8; } .cbc-pill.warn { background: #3a2c17; color: #f0c674; }
+.cbc-quote { margin: 0; padding: 8px 10px; border-left: 2px solid #4a4459; border-radius: 0 8px 8px 0; background: #1d1b23; color: #c9c4d4; font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.cbc-field { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; }
+.cbc-field > span { color: #a7a2b3; font-size: 12.5px; }
+.cbc-field select, .cbc-field input, .cbc-textarea { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; min-height: 36px; padding: 7px 10px; border: 1px solid #45405a; border-radius: 9px; background: #1d1b23; color: #f1eff6; font: inherit; font-size: 13px; }
+.cbc-field select:disabled, .cbc-field input:disabled { color: #a7a2b3; }
+.cbc-textarea { min-height: 64px; line-height: 1.4; resize: vertical; }
+.cbc-field select:focus-visible, .cbc-field input:focus-visible, .cbc-textarea:focus-visible, .cbc-card button:focus-visible { outline: 2px solid #b6a0e6; outline-offset: 2px; }
+.cbc-field-hint { margin: -6px 0 0 92px; color: #8f8a9c; font-size: 11.5px; overflow-wrap: anywhere; }
+.cbc-field-title { margin: 2px 0 -4px; color: #a7a2b3; font-size: 12.5px; }
+.cbc-saved { margin: -4px 0 0; color: #8f8a9c; font-size: 11.5px; text-align: right; }
+.cbc-summary { display: grid; gap: 3px; min-width: 0; padding: 10px 12px; border-radius: 10px; background: #1f1d26; font-size: 13px; overflow-wrap: anywhere; }
+.cbc-summary b { color: #f6f4fb; font-weight: 600; } .cbc-summary span { color: #a7a2b3; font-size: 12px; } .cbc-summary s { color: #8f8a9c; font-weight: 400; }
+.cbc-done-word { margin: 0 0 -4px; color: #8fd3a8; font-size: 14px; font-weight: 600; }
+.cbc-done-line { display: flex; align-items: center; gap: 6px; margin: 0; color: #8fd3a8; font-size: 13px; font-weight: 600; }
+.cbc-done-line svg { width: 14px; height: 14px; flex-shrink: 0; }
+.cbc-note-box { margin: 0; padding: 7px 10px; border-radius: 8px; background: #2b2116; color: #f3e6d2; font-size: 12.5px; overflow-wrap: anywhere; }
+.cbc-block-box { margin: 0; padding: 7px 10px; border-radius: 8px; background: #33191c; color: #f2c9cc; font-size: 12.5px; overflow-wrap: anywhere; }
+.cbc-actions { display: flex; align-items: center; gap: 10px; }
+.cbc-actions .cbc-primary { flex: 1; width: auto; }
+.cbc-actions .cbc-link { white-space: nowrap; text-decoration: underline; }
+.cbc-summary b.cbc-ok { color: #8fd3a8; }
+.cbc-actions-stack { flex-direction: column; align-items: stretch; gap: 6px; }
+.cbc-actions-stack .cbc-link { align-self: center; }
+/* Narrow cards (the right sidebar): each label sits above its field so dates, teams and choices are never cut off. */
+@container (max-width: 340px) {
+  .cbc-field { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .cbc-field-hint { margin: -6px 0 0; }
+}

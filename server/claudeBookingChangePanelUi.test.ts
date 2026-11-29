@@ -70,22 +70,24 @@ it("renders every booking-change state with the right controls; nothing for call
   expect(html(null, { ...task, status: "done" })).toBe("");
   expect(html(null, { ...task, call: {} })).toBe("");
   expect(html(null, { ...task, email: {} })).toBe("");
-  // Approved 320px design (2026-11-27): one approval button (no availability checkbox), previous and new appointment,
-  // Edit change and Dismiss proposal; every other state keeps its safeguards.
-  expect(out["2"]).toContain("Awaiting approval"); expect(out["2"]).toContain("Customer request");
-  expect(out["2"]).toMatch(/<button type="button" class="cbc-primary">Approve &amp; reschedule<\/button>/); // enabled: the click is the approval
+  // Approved unified card (2026-11-29; replaces the 2026-11-27 layout): one approval button with action wording (no
+  // availability checkbox), the appointment before and after, fields edited on the card (no separate Edit change), Dismiss;
+  // every other state keeps its safeguards.
+  expect(out["2"]).toContain("Proposed by Claude");
+  expect(out["2"]).toMatch(/<button type="button" class="cbc-primary">Approve reschedule<\/button>/); // enabled: the click is the approval
   expect(out["2"]).not.toContain("I confirmed a team is available"); expect(out["2"]).not.toContain("team availability");
-  expect(out["2"]).toContain("<s class=\"cbc-before\">Fri, Dec 4 · 9 AM</s>"); expect(out["2"]).toContain("Sat, Dec 5"); expect(out["2"]).toContain("2:00 PM");
-  expect(out["2"]).toContain("Only this appointment will change."); expect(out["2"]).toContain("Edit change"); expect(out["2"]).toContain("Dismiss proposal");
+  expect(out["2"]).toContain("<s>Fri, Dec 4 · 9:00 AM</s> → Sat, Dec 5 · 2:00 PM");
+  expect(out["2"]).toContain(">Reschedule</option>"); expect(out["2"]).toContain("Fri, Dec 4 · 9:00 AM</option>"); // action and appointment on the card
+  expect(out["2"]).toContain(">Dismiss</button>"); expect(out["2"]).not.toContain("Edit change");
   expect(out["2"]).toContain("late-reschedule fee may apply. Staff decide; nothing is charged.");
-  expect(out["3"]).toContain("8:00 AM–12:00 PM"); expect(out["3"]).toContain("Arrival window preserved"); expect(out["3"]).toContain("Keeps the booking&#x27;s morning arrival window");
-  expect(out["4"]).toContain("Needs manual handling"); expect(out["4"]).toContain("Cancelling one visit of a recurring booking isn&#x27;t supported yet.");
-  expect(out["4"]).toMatch(/<button type="button" class="cbc-primary" disabled="">Approve &amp; cancel<\/button>/);
-  expect(out["5"]).toContain("Rescheduled · not verified yet"); expect(out["5"]).toContain("Verify again"); expect(out["5"]).toContain("will not be made again");
-  expect(out["5"]).not.toContain("Approve &amp;");
-  expect(out["6"]).toContain("Rescheduled &amp; verified"); expect(out["6"]).toContain("Send confirmation"); expect(out["6"]).toContain("No confirmation needed"); expect(out["6"]).toContain("Hi Maya, you&#x27;re all set!");
+  expect(out["3"]).toContain("Keeps the 8:00 AM–12:00 PM window"); expect(out["3"]).toContain("Arrival window kept");
+  expect(out["4"]).toContain("Needs attention"); expect(out["4"]).toContain("For a recurring cleaning, use Skip appointment for one visit.");
+  expect(out["4"]).toMatch(/<button type="button" class="cbc-primary" disabled="">Approve cancellation<\/button>/);
+  expect(out["5"]).toContain("Changed · not verified"); expect(out["5"]).toContain("Check again"); expect(out["5"]).toContain("will not be made again");
+  expect(out["5"]).not.toContain("Approve");
+  expect(out["6"]).toContain("✓ Verified"); expect(out["6"]).toContain("Rescheduled"); expect(out["6"]).toContain("Send confirmation"); expect(out["6"]).toContain("No confirmation needed"); expect(out["6"]).toContain("Hi Maya, you&#x27;re all set!");
   expect(out["7"]).toContain("may have been sent"); expect(out["7"]).toContain("It was sent"); expect(out["7"]).toContain("It was not sent"); expect(out["7"]).not.toContain("Send confirmation");
-  expect(out["8"]).toContain("Verified · Confirmation sent"); expect(out["8"]).toContain("Sat, Dec 5 · 2 PM"); expect(out["8"]).not.toMatch(/<button/);
+  expect(out["8"]).toContain("Rescheduled · Verified · Confirmation sent"); expect(out["8"]).toContain("Sat, Dec 5 · 2:00 PM"); expect(out["8"]).not.toMatch(/<button/);
 });
 
 // Staff never see raw database errors (staging, 2026-11-26: a failed staff-record lookup showed its SQL text).
