@@ -22,11 +22,12 @@ The fictional teams have a portal contact (phone and language) but no portal pas
 
 All switches start **off**. Turn them on in **Settings → General → AI booking actions** (admin staff): the master switch plus Reschedule, Cancel, Skip and Cleaning instructions. Team changes and Launch27 bookings always stay with staff.
 
-On the live site LeadFlow AI runs by itself right after its reply to the customer. Staging receives no real customer texts, so each Claude proposal card has a **Let AI handle it** link that starts the same run:
+On the live site LeadFlow AI runs by itself right after its reply to a customer; nothing on the task cards starts it. Staging receives no real customer texts, so the same card in Settings has a **staging-only** button, **Staging test: let AI handle the waiting requests now**, which runs the AI for every Claude proposal still waiting, as if each request had just arrived (refused anywhere but staging).
 
-- **Fiona** (skip), **Lena** (reschedule to 2 PM), **Gabe** (instructions: Team One is texted in Spanish): done, verified, confirmed with the customer (simulated text) and closed. They move to **Done** with a green **Resolved automatically by AI**; open the card to see the request, the change, the verification, the team text, the confirmation and the completion time.
-- **Jade** (skip on a one-time booking), **Hana** (team change) and **Kim** (Launch27): no link; they stay with staff.
-- Anything that stops (not verified, a text that failed, a possible fee or schedule conflict, another item still to do) stays under **Open** with "Done by AI" and "Staff still need to".
+- **Fiona** (skip), **Lena** (reschedule to 2 PM), **Gabe** (instructions; Team One texted in Spanish): done, verified and confirmed (simulated texts). The tasks stay under **Open** with a green **Completed by AI — Awaiting review**; open the card to see the request, the change, the verification, the team text, the confirmation and the time. Review it, then use **Claim** and **Mark done** (the confirmation box is still required). Reviewing never repeats the change or a text; under **Done** it then reads **Completed by AI · Reviewed**.
+- **Jade** (skip on a one-time booking) and **Kim** (Launch27): **Not done automatically · needs staff**, with the reason. **Hana** (team change): left for staff.
+- Anything AI only partly did (not verified, a text that failed, a possible fee or schedule conflict, another item still to do) shows **AI did part of this · staff action needed**, with "Done by AI" and "Staff still need to".
+- Booking CRM updates by itself after an AI change (keep it open in another tab on Lena's appointment day to see it).
 
 ## Run it (one command on your Mac)
 
