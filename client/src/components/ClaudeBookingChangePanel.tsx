@@ -4,7 +4,7 @@ import { AlertTriangle, Bot, CalendarClock, CheckCircle2, ExternalLink, Loader2,
 import { trpc } from "@/lib/trpc";
 import { looksLikeBookingChange } from "@shared/bookingChangeClaims";
 import {
-  AUTOPILOT_ACTION_SETTINGS, formatArrivalWindow, formatBookingTime, isVisitChangeType, TEAM_LANGUAGE_NAMES, teamNoticeDraft,
+  formatArrivalWindow, formatBookingTime, isVisitChangeType, TEAM_LANGUAGE_NAMES, teamNoticeDraft,
   type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView, type BookingActionVisit,
   type TeamLanguage,
 } from "@shared/claudeBookingActions";
@@ -144,12 +144,13 @@ export function ManualBookingNotice({ task, manual }: { task: CustomerTask; manu
 
 type StatusTone = "pending" | "done" | "warning";
 /** One short line for the collapsed card (null when there is no booking change). */
-export function bookingChangeStatus(view: BookingActionView | null): { tone: StatusTone; text: string } | null {
+export function bookingChangeStatus(view: BookingActionView | null, taskDone = false): { tone: StatusTone; text: string } | null {
   if (!view) return null;
   const { record, assessment } = view;
   const confirmation = record.confirmation;
   // Autonomous booking actions: what LeadFlow AI did is the first thing staff see.
-  if (record.autopilot?.outcome === "resolved") return { tone: "done", text: "Resolved automatically by AI" };
+  // Completed by AI: green, and kept under Open until staff review it and use Mark done.
+  if (record.autopilot?.outcome === "resolved") return { tone: "done", text: taskDone ? "Completed by AI · Reviewed" : "Completed by AI — Awaiting review" };
   if (record.autopilot?.outcome === "open") return { tone: "warning", text: "AI did part of this · staff action needed" };
   if (record.autopilot?.outcome === "not_run" && record.status === "proposed") return { tone: "warning", text: "Not done automatically · needs staff" };
   if (record.status === "proposed") return assessment && !assessment.executable ? { tone: "warning", text: "Booking change needs review" } : { tone: "pending", text: "Awaiting approval" };
@@ -276,17 +277,20 @@ function TeamNoticeLine({ record, busy, run, retry, mark }: { record: BookingAct
 /** Autonomous booking actions: the request, what LeadFlow AI did (change, verification, team text, customer
  * confirmation), when it finished, and what staff still need to do. The same block on Open and Done cards. */
 const completedTime = (at: number) => new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
-function AutopilotSummary({ record, request }: { record: BookingActionRecord; request: string | null }) {
+function AutopilotSummary({ record, task }: { record: BookingActionRecord; task: CustomerTask }) {
   const run = record.autopilot;
   if (!run) return null;
-  const resolved = run.outcome === "resolved";
+  const resolved = run.outcome === "resolved", request = task.sourceText;
+  const reviewed = task.status === "done" ? `Reviewed and marked done by ${task.completedBy?.name ?? "staff"}${task.completedAt ? ` · ${completedTime(task.completedAt)}` : ""}` : null;
   return <div className={`cbc-ai ${resolved ? "cbc-ai-ok" : "cbc-ai-open"}`} role="status">
     <p className="cbc-ai-title">{resolved ? <CheckCircle2 aria-hidden="true" /> : <Bot aria-hidden="true" />}
-      {resolved ? "Resolved automatically by AI" : run.outcome === "open" ? "AI did part of this · staff action needed" : "Not done automatically"}</p>
+      {resolved ? (reviewed ? "Completed by AI · Reviewed" : "Completed by AI — Awaiting review") : run.outcome === "open" ? "AI did part of this · staff action needed" : "Not done automatically"}</p>
+    {resolved && !reviewed && <p className="cbc-ai-note">Everything below is already done. Review it, then use Mark done. Nothing is done or sent again.</p>}
     {request?.trim() && <p className="cbc-ai-request">Customer request: “{request.trim()}”</p>}
     {run.done.length > 0 && <><p className="cbc-ai-head">Done by AI</p><ul>{run.done.map((line, index) => <li key={index}>{line}</li>)}</ul></>}
     {run.remaining.length > 0 && <><p className="cbc-ai-head">{run.outcome === "not_run" ? "Why" : "Staff still need to"}</p><ul className="cbc-ai-todo">{run.remaining.map((line, index) => <li key={index}>{line}</li>)}</ul></>}
     <p className="cbc-muted">{resolved && run.completedAt ? `Completed ${completedTime(run.completedAt)} · LeadFlow AI` : `LeadFlow AI · ${completedTime(run.at)}`}</p>
+    {reviewed && <p className="cbc-muted">{reviewed}</p>}
   </div>;
 }
 function CardTop({ pill, tone = "" }: { pill: string; tone?: string }) {
@@ -322,7 +326,6 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
   const edit = trpc.claudeCustomerTasks.editBookingAction.useMutation();
   const dismiss = trpc.claudeCustomerTasks.dismissBookingAction.useMutation();
   const execute = trpc.claudeCustomerTasks.executeBookingAction.useMutation();
-  const autopilot = trpc.claudeCustomerTasks.runBookingAutopilot.useMutation();
   const verify = trpc.claudeCustomerTasks.verifyBookingAction.useMutation();
   const begin = trpc.claudeCustomerTasks.beginBookingConfirmation.useMutation();
   const finish = trpc.claudeCustomerTasks.finishBookingConfirmation.useMutation();
@@ -346,7 +349,7 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
   const teamLine = record ? <TeamNoticeLine record={record} busy={busy} run={run} retry={() => retryTeam.mutateAsync({ id: task.id })}
     mark={outcome => markTeam.mutateAsync({ id: task.id, outcome })} /> : null;
 
-  const aiSummary = record?.autopilot ? <AutopilotSummary record={record} request={task.sourceText} /> : null;
+  const aiSummary = record?.autopilot ? <AutopilotSummary record={record} task={task} /> : null;
   if (record && record.status !== "proposed") {
     const action = actionOf(record.request.type)!;
     const confirmation = record.confirmation;
@@ -405,13 +408,13 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
     </section>;
   }
   return <>{aiSummary}<ProposedCard task={task} manual={manual} data={data} record={record} fetching={fetching} busy={busy} run={run} refresh={refresh}
-    setup={setup} edit={edit} dismiss={dismiss} execute={execute} autopilot={autopilot} onCancelSetup={onCancelSetup} error={error} setError={setError} /></>;
+    setup={setup} edit={edit} dismiss={dismiss} execute={execute} onCancelSetup={onCancelSetup} error={error} setError={setError} /></>;
 }
 
 /** Claude's proposal or a staff set-up, before approval: every field is edited here and saved automatically. */
-function ProposedCard({ task, manual, data, record, fetching, busy, run, refresh, setup, edit, dismiss, execute, autopilot, onCancelSetup, error, setError }: {
+function ProposedCard({ task, manual, data, record, fetching, busy, run, refresh, setup, edit, dismiss, execute, onCancelSetup, error, setError }: {
   task: CustomerTask; manual: ManualBookingChange; data: BookingActionView | null; record: BookingActionRecord | null; fetching: boolean; busy: boolean;
-  run: (request: () => Promise<unknown>) => Promise<void>; refresh: () => Promise<void>; setup: any; edit: any; dismiss: any; execute: any; autopilot: any;
+  run: (request: () => Promise<unknown>) => Promise<void>; refresh: () => Promise<void>; setup: any; edit: any; dismiss: any; execute: any;
   onCancelSetup: () => void; error: string; setError: (message: string) => void;
 }) {
   const assessment = data?.assessment ?? null;
@@ -540,11 +543,6 @@ function ProposedCard({ task, manual, data, record, fetching, busy, run, refresh
               ...(record.request.type === "update_instructions" ? { teamNotice: approvedTeamNotice(record.request, assessment!, task.customerName) } : {}) })); }}>
             {busy ? <><Loader2 aria-hidden="true" />Approving…</> : draft.type === "update_instructions" && assessment?.teamRecipient && !assessment.teamRecipient.problem ? "Approve instructions & notify team" : action?.approve ?? "Approve"}</button>
         : <button type="button" className="cbc-primary" disabled>{action?.approve ?? "Approve"}</button>)}
-      {record && !manual && record.source === "claude" && record.revision === 1 && !record.autopilot && AUTOPILOT_ACTION_SETTINGS[record.request.type] && ready
-        && <button type="button" className="cbc-link" disabled={busy} onClick={() => void run(async () => {
-          const { outcome } = await autopilot.mutateAsync({ id: task.id });
-          if (outcome === "off") setError("LeadFlow AI didn't run: AI booking actions are switched off for this action in Settings.");
-        })}><Bot aria-hidden="true" />Let AI handle it</button>}
       {record
         ? <button type="button" className="cbc-link cbc-link-muted" disabled={busy || saving} onClick={() => void run(() => dismiss.mutateAsync({ id: task.id, revision: revisionRef.current }))}>Dismiss</button>
         : <button type="button" className="cbc-link cbc-link-muted" disabled={saving} onClick={onCancelSetup}>Cancel set-up</button>}

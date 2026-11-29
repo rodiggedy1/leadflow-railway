@@ -384,7 +384,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const done = task.status === "done";
   // Launch27 or unclear booking: always "Manual action required", never an automated or verified status.
   const manual = useManualBookingChange(task, booking.data);
-  const status = manual ? manualBookingStatus(manual) : bookingChangeStatus(booking.data);
+  const status = manual ? manualBookingStatus(manual) : bookingChangeStatus(booking.data, task.status === "done");
   const record = booking.data?.record ?? null;
   // Booking-related cards focus on the appointment once it has changed; others show the request and checklist.
   const showRequest = !call && !("email" in task) && !record;

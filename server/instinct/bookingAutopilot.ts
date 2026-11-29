@@ -3,7 +3,8 @@
  * (Settings → General → AI booking actions; all off by default), LeadFlow AI handles Claude's booking-change proposal
  * by itself with the EXISTING steps, in the existing order, recorded in the existing history as "LeadFlow AI":
  *   checks (the same as for staff approval) → execute → verify → text the team (instructions) → confirm with the
- *   customer → close the task, only when the whole request is resolved.
+ *   customer. It never closes the task (owner, 2026-11-29): a fully completed one stays under Open as "Completed by AI —
+ *   Awaiting review" until staff use the existing Mark done. Reviewing never executes or resends anything.
  * It stops at the first problem and leaves the task open (unclaimed) on the existing card, listing what it did and what
  * staff still need to do. Possible fees and known schedule conflicts are flagged for staff; nothing is ever charged.
  * Launch27 bookings and team changes always stay with staff. No extra AI call is made.
@@ -36,7 +37,7 @@ const when = (date: string, time: string | null, window: { start: string; end: s
   `${formatBookingDate(date)}${window ? `, ${formatArrivalWindow(window)} window` : time ? ` at ${formatBookingTime(time)}` : ""}`;
 
 /** Run once for a task's booking change. Returns "off" when it is not switched on (or not Claude's untouched proposal). */
-export async function runBookingAutopilot(db: BookingActionDb, taskId: number, deps: AutopilotDeps = {}, handedOverBy: { id: string; name: string } | null = null): Promise<AutopilotResult> {
+export async function runBookingAutopilot(db: BookingActionDb, taskId: number, deps: AutopilotDeps = {}, stagingTestBy: { id: string; name: string } | null = null): Promise<AutopilotResult> {
   const actions = await import("./claudeBookingActions");
   const read = deps.readSetting ?? (async (key: string) => (await import("../settingsRouter")).getSetting(key, "false"));
   const on = async (key: string) => (await read(key)).trim() === "true";
@@ -65,7 +66,8 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   const latest = await latestCustomerMessage(db, task as SmsTask);
   if (latest === "newer") reasons.push("The customer sent another message after this request. Read it before changing the booking.");
   if (latest === "unknown") reasons.push("LeadFlow couldn't confirm this is the customer's latest message.");
-  if (reasons.length) return finish("not_run", handedOverBy ? [`Handed to LeadFlow AI by ${handedOverBy.name}.`] : [], Array.from(new Set(reasons)));
+  const started = stagingTestBy ? [`Staging test run started by ${stagingTestBy.name}.`] : [];
+  if (reasons.length) return finish("not_run", started, Array.from(new Set(reasons)));
 
   // 2. Execute (exactly once, the existing function), as LeadFlow AI, without claiming the task.
   const visit = assessment!.visit!;
@@ -77,9 +79,9 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     if (!result.executedNow) return "off"; // staff handled it meanwhile
     executed = result.record;
   } catch (error) {
-    return finish("open", handedOverBy ? [`Handed to LeadFlow AI by ${handedOverBy.name}.`] : [], [`The change could not be made (${messageOf(error)}). Review it and approve it on the card.`]);
+    return finish("open", started, [`The change could not be made (${messageOf(error)}). Review it and approve it on the card.`]);
   }
-  const done = [...(handedOverBy ? [`Handed to LeadFlow AI by ${handedOverBy.name}.`] : []), changeLine(executed)];
+  const done = [...started, changeLine(executed)];
 
   // 3. Verify the stored result (the existing check). Nothing else happens unless it is verified.
   let current = executed;
@@ -111,15 +113,10 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   else if (confirmation.state === "uncertain") remaining.push("The customer confirmation may have been sent: check the conversation, then record it on the card.");
   else remaining.push("The customer confirmation was not sent: send it from the card.");
 
-  // 6. Anything else the customer asked for stays with staff; close only when everything is resolved.
+  // 6. Anything else the customer asked for stays with staff. The task is never closed here: staff review it and use Mark done.
   const fresh = await actions.readBookingTask(db, taskId);
   for (const item of fresh.items) if (!item.completedBy) remaining.push(`Still to do: ${item.title}`);
-  let completedAt: number | null = null;
-  if (!remaining.length) {
-    completedAt = await actions.closeTaskAutomatically(db, taskId, `Resolved automatically by AI. ${done.join(" ")}`, AI);
-    if (completedAt === null) remaining.push("The task could not be closed automatically. Check it and mark it done.");
-  }
-  return finish(remaining.length ? "open" : "resolved", done, remaining, completedAt);
+  return finish(remaining.length ? "open" : "resolved", done, remaining, remaining.length ? null : Date.now());
 }
 
 /** What the card shows staff before they approve the same instructions (the server checks it again). */
@@ -210,6 +207,35 @@ async function confirmCustomer(db: BookingActionDb, taskId: number, record: Book
   return { state: "sent", text: begun.text };
 }
 
+/** The existing live updates: task cards, and Booking CRM's booking and appointment views (no extra polling). */
+async function announce(): Promise<void> {
+  try {
+    const { broadcastOpsUpdate } = await import("../sseBroadcast");
+    broadcastOpsUpdate("task_update", { channel: "command" });
+    broadcastOpsUpdate("booking_funnel_update");
+  } catch { /* refresh only */ }
+}
+
+/** STAGING ONLY (refused elsewhere): staging receives no real customer texts, so this runs the same autonomous step for
+ * every Claude proposal still waiting, as if each request had just arrived. The switches still apply. */
+export async function runAutopilotStagingTest(db: BookingActionDb, startedBy: { id: string; name: string }, deps: AutopilotDeps = {}, environment = process.env.RAILWAY_ENVIRONMENT_NAME) {
+  if (environment !== "staging") throw new Error("The AI staging test runs on the staging site only.");
+  const { BOOKING_ACTION_CHANNEL, BOOKING_ACTION_QUICK_ACTION, bookingActionRecordSchema } = await import("../../shared/claudeBookingActions");
+  const rows = rowsOf(await db.execute(sql`SELECT metadata FROM ops_chat_messages WHERE channel = ${BOOKING_ACTION_CHANNEL} AND quickAction = ${BOOKING_ACTION_QUICK_ACTION}
+    AND activeDedupKey LIKE 'claude-booking-action:v1:%' AND activeDedupKey NOT LIKE '%:dismissed:%' ORDER BY id LIMIT 100`));
+  const waiting = rows.flatMap(row => {
+    const parsed = bookingActionRecordSchema.safeParse((() => { try { return JSON.parse(String(row.metadata)); } catch { return null; } })());
+    return parsed.success && parsed.data.status === "proposed" && parsed.data.source === "claude" && parsed.data.revision === 1 && !parsed.data.autopilot ? [parsed.data.taskId] : [];
+  });
+  const tally = { waiting: waiting.length, completed: 0, partly: 0, notDone: 0, switchedOff: 0 };
+  for (const taskId of waiting) {
+    const outcome = await runBookingAutopilot(db, taskId, deps, startedBy);
+    if (outcome === "resolved") tally.completed++; else if (outcome === "open") tally.partly++; else if (outcome === "not_run") tally.notDone++; else tally.switchedOff++;
+  }
+  if (waiting.length) await announce();
+  return tally;
+}
+
 /** After LeadFlow's reply to the customer is accepted: find the task for that message and run in the background.
  * Never throws and never delays the reply; everything it does is on the task card. */
 export function runBookingAutopilotInBackground(binding: { sessionId: number; providerMessageId: string }, deps: AutopilotDeps = {}): void {
@@ -223,10 +249,7 @@ export function runBookingAutopilotInBackground(binding: { sessionId: number; pr
       const match = rows.find(row => { try { return JSON.parse(String(row.metadata))?.task?.sourceMessageId === binding.providerMessageId; } catch { return false; } });
       if (!match) return;
       const outcome = await runBookingAutopilot(db as BookingActionDb, Number(match.id), deps);
-      if (outcome !== "off") {
-        const { broadcastOpsUpdate } = await import("../sseBroadcast");
-        broadcastOpsUpdate("task_update", { channel: "command" });
-      }
+      if (outcome !== "off") await announce();
     } catch (error) {
       console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error));
     }

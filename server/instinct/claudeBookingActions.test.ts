@@ -121,7 +121,10 @@ describe("scope, permissions and switches", () => {
     // Server rule unchanged for reschedule; Phase A (owner-approved 2026-11-29) applies the same rule to a team reassignment.
     expect(module).toContain('if ((reschedule || record.request.type === "reassign_team") && !input.availabilityConfirmed) fail("PRECONDITION_FAILED", "Confirm team availability before executing.");');
     expect(module).toContain('const reschedule = record.request.type === "reschedule_visit";');
-    expect(panel).not.toMatch(/actions\.complete|completeTask|Mark done/); // the booking panel never completes or gates the task
+    // The booking panel never completes or gates the task: no completion call and no Mark done button (it may tell staff,
+    // in words, to use the existing Mark done; owner, 2026-11-29).
+    expect(panel).not.toMatch(/actions\.complete|completeTask|complete\.mutate|>Mark done<|name: "Mark done"/);
+    expect(panel).toContain("Review it, then use Mark done. Nothing is done or sent again.");
   });
   it("Activity history includes dismissed proposals through a read-only lookup used only by an open card", () => {
     const fn = module.slice(module.indexOf("export async function dismissedBookingActions"), module.indexOf("export async function bookingActionVersions"));

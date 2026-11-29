@@ -10,9 +10,9 @@ import { createPublicBookingPriceSnapshot } from "../../shared/publicBookingPric
 import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "../leadflowJobsService";
 import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "../bookingLifecycleService";
 import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
-import { createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
+import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } from "./claudeCustomerTasksStore";
 import * as actions from "./claudeBookingActions";
-import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
+import { runAutopilotStagingTest, runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -106,7 +106,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect((await view(id)).record).toMatchObject({ status: "proposed", revision: 1 }); expect((await view(id)).record.autopilot).toBeUndefined();
   });
 
-  it("RESCHEDULE: clear date and time → rescheduled, verified, customer confirmed from the line they texted, task closed as Done by LeadFlow AI", async () => {
+  it("RESCHEDULE: clear date and time → rescheduled, verified, customer confirmed from the line they texted; the task stays open for staff review", async () => {
     const c = await customer({ recurrence: "one-time", nextInDays: 6 }), newDate = addDays(c.nextDate, 3), quote = "move my cleaning three days later at 2pm";
     const { id, sessionId } = await request(c, `Hi, can we ${quote}?`, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "14:00", evidenceQuote: quote });
     const f = fakes();
@@ -118,9 +118,9 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
       autopilot: { outcome: "resolved", remaining: [], completedAt: expect.any(Number) } });
     expect(record.autopilot!.done.join(" ")).toMatch(/Rescheduled .+ → .+ at 2:00 PM\. Verified: .+ Confirmation sent to the customer: “Hi Nora/);
     expect(record.history.map(h => h.action)).toEqual(expect.arrayContaining(["executed", "verified", "confirmation_sent", "auto_resolved"]));
-    const task = await taskOf(id);
-    expect(task).toMatchObject({ status: "done", owner: { id: "leadflow-ai" }, completedBy: { id: "leadflow-ai", name: "LeadFlow AI" } });
-    expect(task.completionNote).toMatch(/^Resolved automatically by AI\. /);
+    // Never closed automatically (owner, 2026-11-29): under Open, unclaimed, awaiting staff review.
+    expect(await taskOf(id)).toMatchObject({ status: "unclaimed", owner: null, completedBy: null, completedAt: null });
+    expect(record.history.at(-1)).toMatchObject({ action: "auto_resolved", note: "Completed by AI — awaiting staff review" });
     expect((await historyOf(sessionId)).at(-1)).toMatchObject({ role: "assistant", senderName: "LeadFlow AI", content: f.texts[0].content, fromNumberId: "PN-line-2" });
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("off"); expect(f.texts).toHaveLength(1); // once only
   });
@@ -205,7 +205,35 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect((await db.select().from(bookings).where(eq(bookings.id, c2.b)))[0].status).toBe("cancelled");
     expect(await runBookingAutopilot(db, team.id, f.deps)).toBe("off");
     expect(f.texts).toHaveLength(2);
-    for (const id of [skip.id, cancel.id]) expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { name: "LeadFlow AI" } });
+    for (const id of [skip.id, cancel.id]) expect(await taskOf(id)).toMatchObject({ status: "unclaimed", completedBy: null });
+  });
+
+  it("reviewing a completed AI task with the existing Claim and Mark done never executes or sends anything again", async () => {
+    const c = await customer(), quote = "Can we skip that cleaning?";
+    const { id } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    const before = JSON.stringify((await view(id)).record), job = JSON.stringify(await jobOf(c.next));
+    const store = createClaudeCustomerTasksStore(db as any), ana = { id: "11", name: "Ana" };
+    await store.claimTask(id, ana);
+    const done = await store.completeTask(id, undefined, ana);
+    expect(done).toMatchObject({ status: "done", owner: ana, completedBy: ana });
+    expect(JSON.stringify((await view(id)).record)).toBe(before); // the booking change record is untouched
+    expect(JSON.stringify(await jobOf(c.next))).toBe(job);
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("off");
+    expect(f.texts).toHaveLength(1); // only the AI's one confirmation, never again
+  });
+
+  it("STAGING TEST (staging only): runs the waiting Claude proposals as if they had just arrived; refused anywhere else", async () => {
+    const c = await customer(), quote = "Can we skip that cleaning?";
+    const { id } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) });
+    const f = fakes();
+    for (const environment of ["production", undefined, "preview"]) await expect(runAutopilotStagingTest(db, { id: "11", name: "Ana" }, f.deps, environment)).rejects.toThrow(/staging site only/);
+    expect((await view(id)).record.status).toBe("proposed");
+    const tally = await runAutopilotStagingTest(db, { id: "11", name: "Ana" }, f.deps, "staging");
+    expect(tally.completed).toBeGreaterThanOrEqual(1);
+    expect((await view(id)).record.autopilot).toMatchObject({ outcome: "resolved", done: expect.arrayContaining(["Staging test run started by Ana."]) });
+    expect((await runAutopilotStagingTest(db, { id: "11", name: "Ana" }, f.deps, "staging")).completed).toBe(0); // once only
   });
 
   it("partial request: the booking change is done and confirmed; the other item stays open for staff", async () => {

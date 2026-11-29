@@ -110,14 +110,10 @@ const approvedTeamNotice: Record<string, Array<[string, string]>> = {
 };
 // Approved autonomous booking actions (2026-11-29): exact hunks, removed first so every earlier guard still applies.
 const approvedAutopilot: Record<string, Array<[string, string]>> = {
- "server/claudeCustomerTasksRouter.ts": [
+ "client/src/components/ClaudeCustomerTasks.tsx": [
   [
-   "  /** Autonomous booking actions: settings, text-sending and link (offline tests inject fakes). */\n  autopilotDeps?: import(\"./instinct/bookingAutopilot\").AutopilotDeps;\n",
-   ""
-  ],
-  [
-   "    /** Autonomous booking actions: staff hand Claude's unchanged proposal to LeadFlow AI (the same run as after a reply). */\n    runBookingAutopilot: bookingsAgentProcedure.input(idInput).output(z.object({ outcome: z.enum([\"off\", \"resolved\", \"open\", \"not_run\"]) }).strict())\n      .mutation(({ input, ctx }) => bookingActions(async (_actions, db) => ({\n        outcome: await (await import(\"./instinct/bookingAutopilot\")).runBookingAutopilot(db, input.id, options.autopilotDeps, bookingsActor(ctx.agent)) }))),\n",
-   ""
+   "  const status = manual ? manualBookingStatus(manual) : bookingChangeStatus(booking.data, task.status === \"done\");\n",
+   "  const status = manual ? manualBookingStatus(manual) : bookingChangeStatus(booking.data);\n"
   ]
  ]
 };

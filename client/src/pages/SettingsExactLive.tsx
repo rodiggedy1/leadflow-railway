@@ -134,13 +134,21 @@ function AutopilotSwitchesLive() {
   const utils = trpc.useUtils();
   const switches = trpc.settings.autopilotSwitches.useQuery(undefined, { retry: false });
   const save = trpc.settings.setAutopilotSwitch.useMutation({ onSettled: () => void utils.settings.autopilotSwitches.invalidate() });
+  // STAGING ONLY: no real customer texts reach staging, so this runs the AI for the Claude proposals still waiting.
+  const stagingTest = trpc.settings.runAutopilotStagingTest.useMutation();
+  const tally = stagingTest.data;
   return <section className="settings-card" aria-label="AI booking actions"><header><div><span>Automation</span><h2>AI booking actions</h2>
     <p>When switched on, LeadFlow AI completes these booking changes by itself and closes resolved tasks. Anything unclear or failed stays open for staff. Launch27 bookings and team changes always stay with staff.</p></div></header>
     <div className="settings-live-fields">{switches.isLoading ? <Loader2 className="settings-live-loader animate-spin" />
       : switches.isError ? <div className="settings-live-empty">Only admin staff can view or change these switches.</div>
-      : (switches.data ?? []).map(row => <article key={row.key} className="settings-live-field"><div><b>{row.label}</b>{row.description && <p>{row.description}</p>}</div>
+      : (switches.data?.switches ?? []).map(row => <article key={row.key} className="settings-live-field"><div><b>{row.label}</b>{row.description && <p>{row.description}</p>}</div>
         <button type="button" className={`settings-toggle ${row.enabled ? "is-on" : ""}`} disabled={save.isPending} aria-pressed={row.enabled}
           onClick={() => save.mutate({ key: row.key, enabled: !row.enabled })}>{row.enabled ? <ToggleRight size={29} /> : <ToggleLeft size={29} />}<span>{row.enabled ? "Enabled" : "Disabled"}</span></button></article>)}</div>
+    {switches.data?.stagingTest && <footer className="settings-staging-test"><button type="button" className="settings-quiet" disabled={stagingTest.isPending} onClick={() => stagingTest.mutate()}>
+      {stagingTest.isPending ? <Loader2 size={14} className="animate-spin" /> : null}Staging test: let AI handle the waiting requests now</button>
+      <small>Staging only. Runs the AI for every Claude proposal still waiting, as if each request had just arrived. The switches above still apply.</small>
+      {tally && <small role="status">{tally.waiting} waiting · {tally.completed} completed by AI · {tally.partly} partly done · {tally.notDone} not done automatically · {tally.switchedOff} switched off</small>}
+      {stagingTest.error && <small role="alert">{stagingTest.error.message}</small>}</footer>}
   </section>;
 }
 
