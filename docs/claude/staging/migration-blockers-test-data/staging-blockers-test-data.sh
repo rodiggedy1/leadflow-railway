@@ -1,7 +1,7 @@
 #!/bin/bash
 # STAGING ONLY: creates (or, with --remove, deletes) fictional "(Blockers Test)" data in leadflow_staging, to test the
 # migration-blockers fix (Launch27 customers who moved single visits). Staging has no Launch27 connection, so this saves
-# SIMULATED Launch27 bookings (5 fictional customers) in the setting the migration tool reads only when Launch27 is not
+# SIMULATED Launch27 bookings (7 fictional customers: moved visits and hourly services) in the setting the migration tool reads only when Launch27 is not
 # connected, plus 1 fictional team linked to a fictional Launch27 team.
 #
 #   bash staging-blockers-test-data.sh            create / re-create the test data
@@ -116,16 +116,19 @@ DQ="$DQ$(ROW m3 "($MO_BASE + INTERVAL 2 MONTH - INTERVAL 2 DAY)" 11:00) UNION AL
 # Tess, weekly, two visits in one week (stays for review). Ivy, weekly, no bedroom count (stays for review). Nate, weekly, regular.
 for s in "t1 4 10:00" "t2 6 10:00" "t3 11 10:00" "i1 2 12:00" "i2 9 12:00" "i3 16 12:00" "n1 2 15:00" "n2 9 15:00" "n3 16 15:00"; do
   read -r k o t <<< "$s"; DQ="$DQ$(ROW "$k" "$(D "$o")" "$t") UNION ALL "; done
+# Hana, hourly every 2 weeks (Launch27 lists 3 hours and 2 maids). Hugo, hourly weekly (Launch27 lists no hours or cleaners).
+for s in "h1 2 10:00" "h2 16 10:00" "h3 30 10:00" "u1 3 13:00" "u2 10 13:00" "u3 17 13:00"; do
+  read -r k o t <<< "$s"; DQ="$DQ$(ROW "$k" "$(D "$o")" "$t") UNION ALL "; done
 DATES="$(query "${DQ% UNION ALL }")"
 get() { printf '%s\n' "$DATES" | awk -F'\t' -v k="$1" -v f="$2" '$1 == k { print $f }'; }
-[ "$(printf '%s\n' "$DATES" | wc -l | tr -d ' ')" = 19 ] || die "Could not compute the test dates."
+[ "$(printf '%s\n' "$DATES" | wc -l | tr -d ' ')" = 25 ] || die "Could not compute the test dates."
 TODAY_ET="$(query "SELECT DATE_FORMAT($ET, '%Y-%m-%d')")"
 ok "test dates counted from $TODAY_ET (New York)"
 
 # One simulated Launch27 booking (the fields LeadFlow's Launch27 reader returns), as JSON.
-L27() { # id key name phone4 email address frequency total bedrooms notes
-  printf '{"id":%s,"phone":"+1 202 555 %s","firstName":"%s","lastName":"Test","fullName":"%s","email":"%s","serviceDate":"%s","frequency":"%s","address":"%s","city":"Wilmington","state":"DE","zip":"19801","totalRevenue":%s,"baseRevenue":%s,"bookingStatus":"assigned","completed":false,"teams":[{"id":990261,"title":"Team B1 (Blockers Test)","share":50,"bgColor":"#888888"}],"serviceNames":["2 bedrooms"],"bedrooms":%s,"bathrooms":1,"extras":[],"customerNotes":"%s","staffNotes":"Gate code 0000 (test)","requestedTeam":null,"hasStripeCard":false,"stripeCustomerId":null,"paymentBrand":null,"paymentLast4":null,"chargesOnHoldCents":0,"chargesOutstandingCents":0}' \
-    "$1" "$4" "${3%% *}" "$3" "$5" "$(get "$2" 3)" "$7" "$6" "$8" "$8" "$9" "${10}"
+L27() { # id key name phone4 email address frequency total bedrooms notes [service bathrooms pricingParameters]
+  printf '{"id":%s,"phone":"+1 202 555 %s","firstName":"%s","lastName":"Test","fullName":"%s","email":"%s","serviceDate":"%s","frequency":"%s","address":"%s","city":"Wilmington","state":"DE","zip":"19801","totalRevenue":%s,"baseRevenue":%s,"bookingStatus":"assigned","completed":false,"teams":[{"id":990261,"title":"Team B1 (Blockers Test)","share":50,"bgColor":"#888888"}],"serviceNames":["%s"],"bedrooms":%s,"bathrooms":%s,"extras":[],"customerNotes":"%s","staffNotes":"Gate code 0000 (test)","requestedTeam":null,"hasStripeCard":false,"stripeCustomerId":null,"paymentBrand":null,"paymentLast4":null,"chargesOnHoldCents":0,"chargesOutstandingCents":0,"pricingParameters":%s}' \
+    "$1" "$4" "${3%% *}" "$3" "$5" "$(get "$2" 3)" "$7" "$6" "$8" "$8" "${11:-2 bedrooms}" "$9" "${12:-1}" "${10}" "${13:-[]}"
 }
 J=""
 N=0
@@ -135,8 +138,13 @@ for k in m1 m2 m3; do add $k "Mo (Blockers Test)" 0182 blk-mo@example.com "182 T
 for k in t1 t2 t3; do add $k "Tess (Blockers Test)" 0183 blk-tess@example.com "183 Test Street, Wilmington, DE 19801" "Weekly" 150 2 ""; done
 for k in i1 i2 i3; do add $k "Ivy (Blockers Test)" 0184 blk-ivy@example.com "184 Test Street, Wilmington, DE 19801" "Weekly" 150 null ""; done
 for k in n1 n2 n3; do add $k "Nate (Blockers Test)" 0185 blk-nate@example.com "185 Test Street, Wilmington, DE 19801" "Weekly" 150 2 ""; done
+HOURLY_SERVICE='Hourly Service - $35 per hour per maid'
+HANA_PARAMS='[{"name":"Hours","quantity":3},{"name":"Maids","quantity":2}]'
+add h1 "Hana (Blockers Test)" 0186 blk-hana@example.com "186 Test Street, Wilmington, DE 19801" "Every 2 Weeks (15%OFF)" 230 null "Focus on the kitchen (test)" "$HOURLY_SERVICE" null "$HANA_PARAMS"
+for k in h2 h3; do add $k "Hana (Blockers Test)" 0186 blk-hana@example.com "186 Test Street, Wilmington, DE 19801" "Every 2 Weeks (15%OFF)" 210 null "Focus on the kitchen (test)" "$HOURLY_SERVICE" null "$HANA_PARAMS"; done
+for k in u1 u2 u3; do add $k "Hugo (Blockers Test)" 0187 blk-hugo@example.com "187 Test Street, Wilmington, DE 19801" "Weekly" 140 null "Laundry and dishes (test)" "$HOURLY_SERVICE" null; done
 SIMULATED="[$J]"
-[ "$(printf '%s' "$SIMULATED" | grep -o '"id":990260[0-9][0-9],' | sort -u | wc -l | tr -d ' ')" = 17 ] || die "internal: the simulated Launch27 IDs are not unique"
+[ "$(printf '%s' "$SIMULATED" | grep -o '"id":990260[0-9][0-9],' | sort -u | wc -l | tr -d ' ')" = 23 ] || die "internal: the simulated Launch27 IDs are not unique"
 case "$SIMULATED" in *"'"*) die "internal: a quote in the simulated records";; esac
 
 TEST_BOOKINGS="SELECT id FROM (SELECT id FROM bookings WHERE customerName LIKE '% (Blockers Test)') AS t"
@@ -200,7 +208,7 @@ create_sql() {
 -- Step 1: 1 fictional team linked to the fictional Launch27 team 990261
 INSERT INTO scheduling_teams (name, isActive, isArchived, launch27TeamId) SELECT 'Team B1 (Blockers Test)', 1, 0, 990261 FROM (SELECT 1) AS x WHERE DATABASE() = 'leadflow_staging';
 $(check "Step 1: 1 fictional team" 1)
--- Step 2: 17 simulated Launch27 bookings of 5 fictional customers (read only by the migration tool, only while Launch27 is not connected)
+-- Step 2: 23 simulated Launch27 bookings of 7 fictional customers (read only by the migration tool, only while Launch27 is not connected)
 INSERT INTO app_settings (\`key\`, value, label, description, fieldType) SELECT 'launch27MigrationSimulatedSource', '$SIMULATED', 'Simulated Launch27 bookings (staging test)', 'Staging only: read by the Launch27 migration tool when Launch27 is not connected.', 'textarea' FROM (SELECT 1) AS x WHERE DATABASE() = 'leadflow_staging';
 $(check "Step 2: simulated Launch27 bookings" 1)
 SQL
@@ -234,10 +242,12 @@ if [ "$MODE" = remove ]; then
   printf '\n\033[32mDONE: Blockers test data removed.\033[0m\n'
   exit 0
 fi
-[ "$LEFT" = "0 0 1 1 17" ] || die "The test data is not as expected: bookings / visits / team / simulated source / simulated bookings = $LEFT (expected 0 0 1 1 17). It was saved; run with --remove to delete it. Send this output to Claude."
-ok "1 team, 17 simulated Launch27 bookings of 5 customers"
+[ "$LEFT" = "0 0 1 1 23" ] || die "The test data is not as expected: bookings / visits / team / simulated source / simulated bookings = $LEFT (expected 0 0 1 1 23). It was saved; run with --remove to delete it. Send this output to Claude."
+ok "1 team, 23 simulated Launch27 bookings of 7 customers"
 printf '  Rae (weekly):  Launch27 visits %s, %s, %s (moved), %s, %s (moved, 2 PM). LeadFlow continues on %s, then weekly.\n' "$(get r1 2)" "$(get r2 2)" "$(get r3 2)" "$(get r4 2)" "$(get r5 2)" "$(get rc 2)"
 printf '  Mo (monthly):  Launch27 visits %s, %s, %s (moved). LeadFlow continues on %s.\n' "$(get m1 2)" "$(get m2 2)" "$(get m3 2)" "$(get mc 2)"
 printf '  Tess: two visits in one week (%s and %s). Ivy: no bedroom count. Nate: regular weekly, from %s.\n' "$(get t1 2)" "$(get t2 2)" "$(get n1 2)"
+printf '  Hana (hourly, every 2 weeks, 2 maids x 3 hours in Launch27): %s at $230, then %s and %s at $210.\n' "$(get h1 2)" "$(get h2 2)" "$(get h3 2)"
+printf '  Hugo (hourly, weekly, no hours or cleaners in Launch27): %s, %s, %s at $140.\n' "$(get u1 2)" "$(get u2 2)" "$(get u3 2)"
 printf '\n\033[32mDONE: Blockers test data created and verified.\033[0m Next: Settings > Launch27 migration, Preview window 90 days (see README).\n'
 printf 'To delete it later:  bash %s --remove\n' "$0"
