@@ -116,13 +116,7 @@ export type MigrationOccurrence = {
 export type MigrationSchedule = {
   key: string; groupKey: string; recurrence: MigrationRecurrence | null; launch27Frequency: string; discountLabel: string | null;
   occurrences: MigrationOccurrence[];
-  /** Later visits Launch27 only forecasts (not created yet, so no Launch27 booking ID): shown, never copied. */
-  forecasted: Array<{ date: string; amountCents: number }>;
 };
-
-/** A real Launch27 booking ID. Launch27 creates a recurring booking's next visit only when the current one is completed;
- * the visits it lists beyond that are forecasts without an ID, and can't be tracked as Launch27 visits. */
-export const isLaunch27BookingId = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const serviceText = (booking: Launch27Booking) => booking.serviceNames.join(", ");
@@ -154,22 +148,15 @@ export function launch27DiscountLabel(frequency: string): string | null {
 export function groupLaunch27Schedules(entries: Launch27MigrationEntry[], window: { startDate: string; endDate: string }): MigrationSchedule[] {
   const seen = new Set<number>();
   const groups = new Map<string, MigrationSchedule>();
-  const forecasts: Array<{ groupKey: string; date: string; amountCents: number }> = [];
   for (const { date, booking } of entries) {
-    if (!booking || date < window.startDate || date > window.endDate || !isActiveLaunch27Booking(booking)) continue;
+    if (!booking || seen.has(booking.id) || date < window.startDate || date > window.endDate || !isActiveLaunch27Booking(booking)) continue;
+    seen.add(booking.id);
     const recurrence = launch27MigrationRecurrence(booking.frequency);
     const identity = `${launch27PhoneKey(booking.phone)}|${launch27AddressKey(booking.address)}|${serviceText(booking).toLowerCase()}`;
-    // A forecast (no Launch27 ID yet) is never a visit of its own: it's listed with its schedule, and LeadFlow adds that visit itself.
-    if (!isLaunch27BookingId(booking.id)) {
-      if (recurrence && recurrence !== "one-time") forecasts.push({ groupKey: `${identity}|${recurrence}`, date, amountCents: launch27BookingTotalCents(booking) });
-      continue;
-    }
-    if (seen.has(booking.id)) continue;
-    seen.add(booking.id);
     const groupKey = recurrence === "one-time" ? `one|${booking.id}` : `${identity}|${recurrence ?? `?${booking.frequency.toLowerCase()}`}`;
     let group = groups.get(groupKey);
     if (!group) {
-      group = { key: sha(groupKey).slice(0, 16), groupKey, recurrence, launch27Frequency: booking.frequency, discountLabel: launch27DiscountLabel(booking.frequency), occurrences: [], forecasted: [] };
+      group = { key: sha(groupKey).slice(0, 16), groupKey, recurrence, launch27Frequency: booking.frequency, discountLabel: launch27DiscountLabel(booking.frequency), occurrences: [] };
       groups.set(groupKey, group);
     }
     group.occurrences.push({
@@ -177,14 +164,7 @@ export function groupLaunch27Schedules(entries: Launch27MigrationEntry[], window
       serviceDateTime: booking.serviceDate, amountCents: launch27BookingTotalCents(booking), teams: booking.teams.map(team => ({ id: team.id, title: team.title })), booking,
     });
   }
-  // Forecasts of a schedule that has at least one real Launch27 visit (one per date, never on a date it already has).
-  for (const forecast of forecasts) {
-    const group = groups.get(forecast.groupKey);
-    if (!group || group.occurrences.some(occurrence => occurrence.date === forecast.date) || group.forecasted.some(item => item.date === forecast.date)) continue;
-    group.forecasted.push({ date: forecast.date, amountCents: forecast.amountCents });
-  }
   const schedules = Array.from(groups.values());
-  for (const schedule of schedules) schedule.forecasted.sort((a, b) => a.date.localeCompare(b.date));
   for (const schedule of schedules) schedule.occurrences.sort((a, b) => a.date.localeCompare(b.date) || a.launch27BookingId - b.launch27BookingId);
   return schedules.sort((a, b) => a.occurrences[0].date.localeCompare(b.occurrences[0].date) || a.key.localeCompare(b.key));
 }
@@ -218,7 +198,6 @@ type Context = {
   importedBeyond: Set<string>;
 };
 
-const formatCents = (cents: number | null) => cents === null ? "the booking's price" : `$${(cents / 100).toFixed(2)}`;
 const humanExtra = (key: string) => { const text = key.replace(/_/g, " ").trim(); return text.charAt(0).toUpperCase() + text.slice(1); };
 const mostCommon = (values: number[]) => {
   const counts = new Map<number, number>();
@@ -383,16 +362,7 @@ function describe(schedule: MigrationSchedule, context: Context): MigrationPrevi
 
   // Prices: exact, as fixed amounts.
   const later = schedule.occurrences.slice(1).map(occurrence => occurrence.amountCents);
-  // With a single real Launch27 visit (a new recurring booking), Launch27's forecast shows the price of the later visits.
-  const laterVisitAmountCents = schedule.recurrence === "one-time" ? null : mostCommon(later) ?? mostCommon(schedule.forecasted.map(item => item.amountCents)) ?? first.amountCents;
-  if (schedule.forecasted.length && schedule.recurrence && schedule.recurrence !== "one-time") {
-    const dates = schedule.forecasted.map(item => item.date);
-    const offSchedule = rhythm && !rhythm.problem ? dates.filter(date => !onLaunch27Cadence(schedule.recurrence as MigrationRecurrence, rhythm.anchorDate, date)) : [];
-    if (offSchedule.length) flag("blocking", "forecast_off_schedule", `Launch27 forecasts visits on ${offSchedule.join(", ")}, which LeadFlow's ${schedule.recurrence} schedule wouldn't create. Check this customer in Launch27.`);
-    else flag("info", "forecasted_visits", `Launch27 also lists ${dates.length === 1 ? "1 later visit" : `${dates.length} later visits`} it hasn't created yet (${dates.join(", ")}). `
-      + `They have no Launch27 booking ID, so they aren't copied: LeadFlow adds this schedule's later visits itself on the same dates, at ${formatCents(laterVisitAmountCents)}.`);
-    if (schedule.forecasted.some(item => item.amountCents !== laterVisitAmountCents)) flag("info", "forecast_price_varies", "Launch27's forecast shows different prices for some of those visits; LeadFlow uses the fixed later price.");
-  }
+  const laterVisitAmountCents = schedule.recurrence === "one-time" ? null : mostCommon(later) ?? first.amountCents;
   if (new Set(schedule.occurrences.map(occurrence => occurrence.amountCents)).size > 1) flag("info", "price_varies", "Visit prices differ; each visit keeps its exact Launch27 price.");
   if (schedule.occurrences.some(occurrence => occurrence.amountCents <= 0)) flag("blocking", "zero_price", "A visit has no price in Launch27.");
   if ((source.customerNotes ?? "").length > 1000) flag("info", "long_instructions", "Instructions are longer than staff can edit in one note; they're kept exactly.");
@@ -514,8 +484,6 @@ async function migrateSchedule(tx: Tx, schedule: MigrationSchedule, described: M
   const occurrences = schedule.occurrences;
   const ids = occurrences.map(occurrence => occurrence.launch27BookingId);
   // Lock and re-check every Launch27 visit of the schedule inside the transaction (a sync may have run since the preview).
-  // Only real Launch27 visits are migrated (forecasts are excluded when grouping); never write a visit without its Launch27 ID.
-  if (!ids.every(isLaunch27BookingId)) throw new Launch27MigrationConflict("A Launch27 visit has no booking ID yet; preview again.");
   const locked = await tx.select().from(leadflowJobs).where(inArray(leadflowJobs.launch27BookingId, ids)).for("update");
   const existingById = new Map(locked.map(row => [row.launch27BookingId!, row]));
   for (const row of locked) {
