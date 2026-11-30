@@ -290,6 +290,51 @@ run("Booking CRM cancel with confirmation, Cancelled tab and reinstate (native a
     expect(await visitsOf(c.b)).toEqual([]);
   });
 
+  it("a monthly booking with no appointment record yet (needs attention, no team): the popup offers the scope; 'this appointment only' keeps the schedule going; reschedule moves only the date", async () => {
+    const bookingsApi = await api();
+    const c = await nativeCustomer();
+    await db.update(bookings).set({ recurrence: "monthly", status: "needs_attention", assignmentStatus: "unassigned" }).where(eq(bookings.id, c.b));
+    await pool.query("DELETE FROM leadflow_jobs WHERE bookingId = ?", [c.b]);
+    await pool.query("DELETE FROM booking_assignments WHERE bookingId = ?", [c.b]);
+    const bookingBefore = await bookingOf(c.b);
+    const preview = await bookingsApi.cancellationPreview({ bookingId: c.b, jobId: null });
+    expect(preview).toMatchObject({ recurring: true, notYetScheduled: true, appointment: { jobId: null, date: bookingBefore.requestedLocalDate, time: "10:00", firstVisit: true } });
+    const { nextRecurringBusinessDate } = await import("./leadflowJobsService");
+    const next = nextRecurringBusinessDate(bookingBefore.requestedLocalDate, "Monthly")!;
+    expect(preview.scheduleNext).toBe(next);
+    // This appointment only: the first is recorded cancelled; the schedule continues with the next monthly appointment.
+    const result = await bookingsApi.cancelByStaff({ bookingId: c.b, jobId: null, scope: "visit", reason: "Customer unavailable (test)" });
+    expect(result.nextVisit?.date).toBe(next);
+    let rows = await visitsOf(c.b);
+    expect(rows.map((row: any) => [row.jobDate, row.bookingStatus])).toEqual([[bookingBefore.requestedLocalDate, "cancelled"], [next, "unassigned"]]);
+    expect(rows[1]).toMatchObject({ jobTotalCents: 18000, frequency: "Monthly", customerNotes: "Gate code on file", serviceDateTime: iso(next, "10:00") });
+    const after = await bookingOf(c.b);
+    for (const key of ["status", "requestedLocalDate", "requestedLocalTime", "paymentStatus", "firstCleaningTotalCents", "futureVisitTotalCents", "recurrence"])
+      expect((after as any)[key], key).toEqual((bookingBefore as any)[key]);
+    expect(await seriesOf(c.b)).toBe("intent_pending");
+    expect((await cancelled()).find((row: any) => row.bookingId === c.b)).toMatchObject({ type: "appointment", date: bookingBefore.requestedLocalDate, reason: "Customer unavailable (test)" });
+    // Assigning a team later: the next appointment gets the team; the cancelled first one stays cancelled; nothing added.
+    await bookingsApi.assignTeam({ bookingId: c.b, teamId: team });
+    rows = await visitsOf(c.b);
+    expect(rows.map((row: any) => [row.jobDate, row.bookingStatus, row.teamId])).toEqual([[bookingBefore.requestedLocalDate, "cancelled", null], [next, "assigned", team]]);
+    // The schedule carries on from the next appointment.
+    const { extendBookingHorizon } = await import("./nativeRecurrenceHorizon");
+    const horizon = await db.transaction((tx: any) => extendBookingHorizon(tx, c.b, today(), addDays(today(), 75)));
+    expect(horizon.stopped === null || !/ended|no visit/.test(horizon.stopped), String(horizon.stopped)).toBe(true);
+    // And the first appointment can be reinstated (the same record).
+    await bookingsApi.reinstate({ bookingId: c.b, mode: "appointment", jobIds: [rows[0].id], date: bookingBefore.requestedLocalDate, time: "10:00", teamId: null, reason: null });
+    expect(await statusOf(rows[0].id)).toBe("unassigned");
+    // A second monthly booking without a record: "Reschedule this appointment" moves only the booking's date and time.
+    const d = await nativeCustomer();
+    await db.update(bookings).set({ recurrence: "monthly", status: "needs_attention", assignmentStatus: "unassigned" }).where(eq(bookings.id, d.b));
+    await pool.query("DELETE FROM leadflow_jobs WHERE bookingId = ?", [d.b]);
+    await pool.query("DELETE FROM booking_assignments WHERE bookingId = ?", [d.b]);
+    await bookingsApi.updateDetails({ bookingId: d.b, requestedLocalDate: addDays(today(), 6), requestedLocalTime: "14:30", rescheduleMode: "visit" } as any);
+    const moved = await bookingOf(d.b);
+    expect([moved.requestedLocalDate, moved.requestedLocalTime, moved.status, moved.recurrence]).toEqual([addDays(today(), 6), "14:30", "needs_attention", "monthly"]);
+    expect(network.calls).toEqual([]);
+  });
+
   it("refuses: cancelling a completed appointment, reinstating an appointment that is not cancelled, and reinstating onto a date that already has one", async () => {
     const bookingsApi = await api();
     const c = await nativeCustomer();
