@@ -230,9 +230,10 @@ export async function importLaunch27JobsForDate(date: string, options: { markMis
       created++;
     } catch (error) {
       if (!isDuplicateEntry(error)) throw error;
-      const raced = await db.select({ id: leadflowJobs.id, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, booking.id)).limit(1);
+      const raced = await db.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, booking.id)).limit(1);
       if (raced.length === 0) throw error;
-      if (raced[0].bookingId !== null) { protectedNative++; continue; }
+      const [racedOwner] = await db.select({ bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.id, raced[0].id)).limit(1);
+      if (racedOwner?.bookingId != null) { protectedNative++; continue; }
       await db.update(leadflowJobs).set(values).where(eq(leadflowJobs.id, raced[0].id));
       if (placeholder && options.mergeExistingDuplicates) {
         consumedPlaceholderIds.add(placeholder.id);
@@ -246,7 +247,7 @@ export async function importLaunch27JobsForDate(date: string, options: { markMis
   if (options.markMissing) {
     const importedForDate = await db.select({ id: leadflowJobs.id, launch27BookingId: leadflowJobs.launch27BookingId, bookingStatus: leadflowJobs.bookingStatus })
       .from(leadflowJobs)
-      .where(and(eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_LAUNCH27), isNull(leadflowJobs.bookingId), eq(leadflowJobs.jobDate, date)));
+      .where(and(eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_LAUNCH27), eq(leadflowJobs.jobDate, date), isNull(leadflowJobs.bookingId)));
     for (const job of importedForDate) {
       if (!shouldMarkImportedLaunch27JobMissing(job, returnedBookingIds)) continue;
       await db.update(leadflowJobs).set({ bookingStatus: "missing_from_launch27", missingFromLaunch27At: new Date() }).where(eq(leadflowJobs.id, job.id));

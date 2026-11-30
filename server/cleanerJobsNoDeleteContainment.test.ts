@@ -5,7 +5,8 @@ const source = readFileSync(new URL("./qualityRouter.ts", import.meta.url), "utf
 
 describe("cleaner_jobs deletion audit", () => {
   it("executes the shared physical delete helper used by all four cleanup sites", () => {
-    expect(source.match(/deleteCleanerJobWithAudit\(db, auditRun/g)).toHaveLength(4);
+    // 4 Launch27 cleanup sites + 1 for rows fed from native LeadFlow visits (owner-approved 2026-11-30), all audited.
+    expect(source.match(/deleteCleanerJobWithAudit\(db, auditRun/g)).toHaveLength(5);
     expect(source).toContain("db.delete(cleanerJobs)");
     expect(source).toContain('event: "delete_attempt"');
     expect(source).toContain('event: "delete_result"');

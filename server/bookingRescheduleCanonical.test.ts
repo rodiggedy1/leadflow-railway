@@ -144,6 +144,10 @@ afterEach(() => {
 });
 
 describe("canonical BookingCRM schedule saves through real routers (offline)", () => {
+  // The fixture's visits (2026-11-10 onward) are upcoming visits. Whole-booking edits write only visits from today on
+  // (owner, 2026-11-30), so the clock is pinned to the day before them, as when this fixture was written.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-09T15:00:00Z")); });
+  afterEach(() => { vi.useRealTimers(); });
   it("persists and returns changed date and time, selects the old unassigned linked visit", async () => {
     const saved = await native().updateDetails({ bookingId: 7, requestedLocalDate: "2026-11-12", requestedLocalTime: "13:30", rescheduleMode: "visit" });
     expect(saved).toMatchObject({ requestedLocalDate: "2026-11-12", requestedLocalTime: "13:30" });
