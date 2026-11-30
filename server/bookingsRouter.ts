@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { nextScheduledVisit, replaceFutureVisitsForNewFrequency } from "./nativeRecurrenceHorizon";
+import { getLaunch27MigrationMarker, LAUNCH27_MIGRATION_SOURCE } from "./launch27MigrationRegistry";
 import { skipNativeVisit } from "./bookingSkipVisitService";
 import { and, asc, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -375,6 +376,9 @@ function mapAdminBooking(
     expiresAt: row.expiresAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    // Release 2: bookings migrated from Launch27 are still billed there (payments are migrated later).
+    billedThroughLaunch27: row.source === LAUNCH27_MIGRATION_SOURCE,
+    migratedFromLaunch27At: row.source === LAUNCH27_MIGRATION_SOURCE ? getLaunch27MigrationMarker(row.priceSnapshot)?.migratedAt ?? null : null,
   };
 }
 

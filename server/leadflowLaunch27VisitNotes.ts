@@ -1,6 +1,8 @@
 import { inArray, sql } from "drizzle-orm";
 import type { MySql2Database } from "drizzle-orm/mysql2";
 import { leadflowLaunch27VisitNotes } from "../drizzle/leadflowLaunch27VisitNotes";
+import { bookings } from "../drizzle/schema";
+import { getLaunch27MigrationMarker, LAUNCH27_MIGRATION_SOURCE } from "./launch27MigrationRegistry";
 
 type NotesReader = Pick<MySql2Database, "select">;
 type NotesWriter = Pick<MySql2Database, "insert">;
@@ -26,10 +28,22 @@ export async function staffNotesByLaunch27BookingIds(db: NotesReader, stableIds:
   return new Map(rows.filter(row => ids.includes(row.launch27BookingId)).map(row => [row.launch27BookingId, row.staffNotes]));
 }
 
-/** Native and unbound visits never inherit notes from a household/contact match. */
+/**
+ * Native and unbound visits never inherit notes from a household/contact match. The one exception is exact: a visit of
+ * a booking migrated from Launch27 (Release 2) shows the Launch27 staff notes saved on that booking at migration.
+ */
 export async function withLaunch27StaffNotes<T extends VisitIdentity>(db: NotesReader, jobs: readonly T[]) {
   const notes = await staffNotesByLaunch27BookingIds(db, jobs.filter(isImportedVisit).map(job => job.launch27BookingId!));
-  return jobs.map(job => ({ ...job, staffNotes: isImportedVisit(job) ? notes.get(job.launch27BookingId!) ?? null : null }));
+  const bookingIds = Array.from(new Set(jobs.map(job => job.bookingId).filter((id): id is number => validStableId(id))));
+  const migrated = new Map<number, string | null>();
+  if (bookingIds.length) {
+    const rows = await db.select({ id: bookings.id, source: bookings.source, priceSnapshot: bookings.priceSnapshot }).from(bookings)
+      .where(inArray(bookings.id, bookingIds));
+    for (const row of rows) if (bookingIds.includes(row.id) && row.source === LAUNCH27_MIGRATION_SOURCE)
+      migrated.set(row.id, getLaunch27MigrationMarker(row.priceSnapshot)?.staffNotes ?? null);
+  }
+  return jobs.map(job => ({ ...job, staffNotes: isImportedVisit(job) ? notes.get(job.launch27BookingId!) ?? null
+    : job.bookingId !== null && migrated.has(job.bookingId) ? migrated.get(job.bookingId) ?? null : null }));
 }
 
 /** Save only staff notes for the supplied stable IDs, including explicit clearing. */
