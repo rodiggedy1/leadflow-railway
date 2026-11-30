@@ -761,7 +761,7 @@ const noteError = (error: unknown) => (error as { message?: string })?.message |
 const appointmentLabel = (date: string | null, time: string | null) => date ? `${displayDate(date)}${time ? ` · ${displayTime(time)}` : ""}` : "Appointment";
 type NoteForm = "general" | "appointment" | "staff";
 type NoteRow = { key: string; kind: "general" | "customer" | "imported" | "appointment" | "staff"; label: string; scope?: string; text: string; by?: string | null; at?: number | null };
-function BookingNotesSection({ bookingId }: { model?: any; bookingId: number }) {
+function BookingNotesSection({ model, bookingId }: { model?: any; bookingId: number }) {
   const notesQuery = trpc.bookings.notes.useQuery({ bookingId }, { staleTime: 10_000 });
   const saveGeneral = trpc.bookings.saveGeneralInstructions.useMutation({ retry: false });
   const addAppointment = trpc.bookings.addAppointmentInstructions.useMutation({ retry: false });
@@ -782,7 +782,8 @@ function BookingNotesSection({ bookingId }: { model?: any; bookingId: number }) 
     setForm(next); setMessage(null); setGeneralMode("add"); setText(""); setJobId(null);
   };
   const chooseGeneralMode = (mode: "add" | "edit") => { setGeneralMode(mode); setText(mode === "edit" ? notes?.general.text ?? "" : ""); };
-  const done = (summary: string) => { setForm(null); setText(""); setMessage({ text: summary, error: false }); void notesQuery.refetch(); };
+  // After a save the notes, and (for instructions) the Appointments list and Day Board rows, show the change at once.
+  const done = (summary: string, appointments = true) => { setForm(null); setText(""); setMessage({ text: summary, error: false }); void notesQuery.refetch(); if (appointments) model?.refreshBookingAndFunnelQueries?.(); };
   const failed = (error: unknown) => { setMessage({ text: `Not saved: ${noteError(error)}`, error: true }); void notesQuery.refetch(); };
   const submit = async () => {
     if (!notes || busy) return;
@@ -802,7 +803,7 @@ function BookingNotesSection({ bookingId }: { model?: any; bookingId: number }) 
         done(`Appointment note saved for ${appointmentLabel(result.jobDate, visit?.time ?? null)}.`);
       } else if (form === "staff") {
         await addOffice.mutateAsync({ bookingId, text });
-        done("Staff note saved.");
+        done("Staff note saved.", false);
       }
     } catch (error) { failed(error); }
   };
