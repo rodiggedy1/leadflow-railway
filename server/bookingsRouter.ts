@@ -67,6 +67,7 @@ import {
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
 import { persistCanonicalBooking } from "./canonicalBookingPersistence";
 import { cancelCanonicalBooking } from "./bookingCancellationService";
+import { CancelReinstateError, cancelByStaff, cancellationPreview, cancelledItems, reinstateByStaff, reinstatePreview } from "./bookingCancelReinstateService";
 import {
   applyCanonicalAdditionalServices,
   BookingUpsellInputError,
@@ -695,6 +696,13 @@ export async function updateCanonicalBookingDetails(
 }
 
 const notesActor = (ctx: { agent: { agentId: number; agentName: string } }) => ({ id: String(ctx.agent.agentId), name: ctx.agent.agentName });
+async function cancelCall<T>(run: () => Promise<T>): Promise<T> {
+  try { return await run(); }
+  catch (error) {
+    if (error instanceof CancelReinstateError) throw new TRPCError({ code: error.code, message: error.message });
+    throw error;
+  }
+}
 async function notesCall<T>(run: () => Promise<T>): Promise<T> {
   try { return await run(); }
   catch (error) {
@@ -1299,8 +1307,63 @@ export const bookingsRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
       const result = await skipNativeVisit(db, { bookingId: input.bookingId, jobId: input.jobId, actorAgentId: ctx.agent.agentId });
+      // Who skipped it and when (owner, 2026-11-30): recorded for the Cancelled tab and the booking's history. Record only.
+      try {
+        const { recordStaffSkip } = await import("./bookingCancelReinstateService");
+        await recordStaffSkip(db, { bookingId: input.bookingId, jobId: input.jobId, actor: notesActor(ctx), result });
+      } catch (error) { console.warn("[bookings] skip record failed", error); }
       await publishNativeBookingRefresh(input.bookingId);
       return result;
+    }),
+  // ───────────── Cancel with confirmation, Cancelled tab, reinstate (owner-approved 2026-11-30) ─────────────
+  // Staff only. Nothing is charged, refunded, released or pre-authorized; payments needing attention are only flagged.
+  cancellationPreview: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive(), jobId: z.number().int().positive().nullable() }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      return cancelCall(() => cancellationPreview(db, { ...input, today: getEasternBusinessDate() }));
+    }),
+  cancelByStaff: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive(), jobId: z.number().int().positive().nullable(), scope: z.enum(["visit", "future"]), reason: z.string().max(500).nullable() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const result = await cancelCall(() => db.transaction(tx => cancelByStaff(tx, { ...input, actor: notesActor(ctx), today: getEasternBusinessDate() })));
+      await publishNativeBookingRefresh(input.bookingId);
+      return result;
+    }),
+  reinstatePreview: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive(), jobId: z.number().int().positive().nullable() }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      return cancelCall(() => reinstatePreview(db, { ...input, today: getEasternBusinessDate() }));
+    }),
+  reinstate: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive(), mode: z.enum(["appointment", "schedule"]), jobIds: z.array(z.number().int().positive()).max(400),
+      date: bookingRescheduleDateSchema, time: bookingRescheduleTimeSchema, teamId: z.number().int().positive().nullable(), reason: z.string().max(500).nullable() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      let team: { id: number; name: string } | null = null;
+      if (input.teamId !== null) {
+        const [row] = await db.select({ id: schedulingTeams.id, name: schedulingTeams.name }).from(schedulingTeams).where(eq(schedulingTeams.id, input.teamId)).limit(1);
+        if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Team not found." });
+        team = row;
+      }
+      const result = await cancelCall(() => db.transaction(tx => reinstateByStaff(tx, { ...input, team, actor: notesActor(ctx), today: getEasternBusinessDate() })));
+      await publishNativeBookingRefresh(input.bookingId);
+      return result;
+    }),
+  cancelledList: bookingsAgentProcedure
+    .input(z.object({ from: bookingRescheduleDateSchema.optional() }).optional())
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const today = getEasternBusinessDate();
+      const from = input?.from ?? new Date(Date.parse(`${today}T12:00:00Z`) - 60 * 86_400_000).toISOString().slice(0, 10);
+      return { today, from, items: await cancelledItems(db, { from }) };
     }),
   staffRequests: bookingsAgentProcedure
     .input(z.object({ limit: z.number().int().min(1).max(200).default(200) }))
