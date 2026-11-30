@@ -813,11 +813,18 @@ export async function finishBookingConfirmation(db: Db, taskId: number, outcome:
 // function. It is never written to the customer-visible booking messages.
 type TeamContact = TeamRecipient & { phone: string | null };
 /** The appointment's assigned team and its cleaner-portal contact (phone and language), read fresh. */
-export async function teamRecipientFor(q: Q, job: { teamId: number | null; teamName: string | null }): Promise<TeamContact> {
+export async function teamRecipientFor(q: Q, job: { teamId: number | null; teamName: string | null; bookingId?: number | null }): Promise<TeamContact> {
   const base = { teamId: job.teamId ?? null, teamName: job.teamName ?? null, cleanerProfileId: null, phoneLast4: null, language: "en" as TeamLanguage, phone: null };
   if (!job.teamId) return { ...base, problem: "No team is assigned to this appointment, so no team can be texted." };
-  const [profile] = await q.select({ id: cleanerProfiles.id, phone: cleanerProfiles.phone, language: cleanerProfiles.language }).from(cleanerProfiles)
-    .where(and(eq(cleanerProfiles.launch27TeamId, job.teamId), eq(cleanerProfiles.isActive, 1))).orderBy(asc(cleanerProfiles.id)).limit(1);
+  // A LeadFlow booking's visit stores the scheduling team ID; the team's cleaner profile is keyed by that team's Launch27 team ID
+  // (the same mapping the cleaner portal uses). An imported Launch27 visit already stores the Launch27 team ID.
+  let profileTeamId: number | null = job.teamId;
+  if (job.bookingId != null) {
+    const [schedulingTeam] = await q.select({ launch27TeamId: schedulingTeams.launch27TeamId }).from(schedulingTeams).where(eq(schedulingTeams.id, job.teamId)).limit(1);
+    profileTeamId = schedulingTeam?.launch27TeamId ?? null;
+  }
+  const [profile] = profileTeamId === null ? [] : await q.select({ id: cleanerProfiles.id, phone: cleanerProfiles.phone, language: cleanerProfiles.language }).from(cleanerProfiles)
+    .where(and(eq(cleanerProfiles.launch27TeamId, profileTeamId), eq(cleanerProfiles.isActive, 1))).orderBy(asc(cleanerProfiles.id)).limit(1);
   const team = job.teamName ?? "The team";
   if (!profile) return { ...base, problem: `${team} has no cleaner portal profile, so they can't be texted.` };
   const language = teamLanguageOf(profile.language), digits = (profile.phone ?? "").replace(/\D/g, "");
@@ -853,7 +860,7 @@ export async function beginTeamNotice(db: Db, taskId: number, mode: "auto" | "re
     if (mode === "retry" && (!notice || !saved || (notice.status !== "failed" && notice.status !== "pending")))
       fail("CONFLICT", notice?.status === "sent" ? "The team message was already sent." : "The team message can't be sent again now. Refresh the task.");
     const at = Date.now();
-    const [job] = await tx.select({ teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName }).from(leadflowJobs).where(eq(leadflowJobs.id, notice!.jobId)).limit(1);
+    const [job] = await tx.select({ teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.id, notice!.jobId)).limit(1);
     const recipient = job ? await teamRecipientFor(tx, job) : null;
     const problem = !recipient ? "The appointment could not be read, so the team was not texted."
       : recipient.problem ?? (recipient.cleanerProfileId !== notice!.cleanerProfileId ? "The appointment's team changed after approval, so the message was not sent. Contact the assigned team directly." : null);

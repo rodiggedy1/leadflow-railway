@@ -100,12 +100,13 @@ run("Team notice for approved instructions on a real local TiDB (fake text servi
     db = drizzle(pool) as unknown as actions.BookingActionDb;
     for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "ops_chat_messages", "scheduling_teams", "cleaner_profiles",
       "leadflow_booking_messages", "cleaner_portal_job_progress"]) await pool.query(`DELETE FROM \`${table}\``);
-    const team = async (name: string) => Number(((await db.insert(schedulingTeams).values({ name } as any))[0] as any).insertId);
-    teamEs = await team("Equipo Uno (Fictional)"); teamEn = await team("Team Two (Fictional)"); teamNoPhone = await team("Team Three (Fictional)"); teamNoProfile = await team("Team Four (Fictional)");
+    // Linked as in production: each scheduling team carries its Launch27 team ID; the team's cleaner profile is keyed by that ID.
+    const team = async (name: string, launch27TeamId: number) => Number(((await db.insert(schedulingTeams).values({ name, launch27TeamId } as any))[0] as any).insertId);
+    teamEs = await team("Equipo Uno (Fictional)", 880701); teamEn = await team("Team Two (Fictional)", 880702); teamNoPhone = await team("Team Three (Fictional)", 880703); teamNoProfile = await team("Team Four (Fictional)", 880704);
     await db.insert(cleanerProfiles).values([
-      { name: "Equipo Uno (Fictional)", phone: "+13025550901", language: "es", isActive: 1, launch27TeamId: teamEs },
-      { name: "Team Two (Fictional)", phone: "+13025550902", language: "en", isActive: 1, launch27TeamId: teamEn },
-      { name: "Team Three (Fictional)", phone: null, language: "pt", isActive: 1, launch27TeamId: teamNoPhone },
+      { name: "Equipo Uno (Fictional)", phone: "+13025550901", language: "es", isActive: 1, launch27TeamId: 880701 },
+      { name: "Team Two (Fictional)", phone: "+13025550902", language: "en", isActive: 1, launch27TeamId: 880702 },
+      { name: "Team Three (Fictional)", phone: null, language: "pt", isActive: 1, launch27TeamId: 880703 },
     ] as any);
   });
   afterAll(async () => { await pool?.end(); });

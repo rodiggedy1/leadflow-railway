@@ -88,10 +88,11 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "ops_chat_messages", "scheduling_teams", "cleaner_profiles", "conversation_sessions",
       "leadflow_booking_messages", "cleaner_portal_job_progress", "team_day_unavailability", "team_day_config", "team_availability_checkins", "payment_authorizations",
       "booking_payment_profiles", "booking_cash_app_payments"]) await pool.query(`DELETE FROM \`${table}\``);
-    teamEs = Number(((await db.insert(schedulingTeams).values({ name: "Equipo Uno (Fictional)" } as any))[0] as any).insertId);
-    teamNoPhone = Number(((await db.insert(schedulingTeams).values({ name: "Team Three (Fictional)" } as any))[0] as any).insertId);
-    await db.insert(cleanerProfiles).values([{ name: "Equipo Uno (Fictional)", phone: "+13025550901", language: "es", isActive: 1, launch27TeamId: teamEs },
-      { name: "Team Three (Fictional)", phone: null, language: "en", isActive: 1, launch27TeamId: teamNoPhone }] as any);
+    // Linked as in production: each scheduling team carries its Launch27 team ID; the team's cleaner profile is keyed by that ID.
+    teamEs = Number(((await db.insert(schedulingTeams).values({ name: "Equipo Uno (Fictional)", launch27TeamId: 880801 } as any))[0] as any).insertId);
+    teamNoPhone = Number(((await db.insert(schedulingTeams).values({ name: "Team Three (Fictional)", launch27TeamId: 880803 } as any))[0] as any).insertId);
+    await db.insert(cleanerProfiles).values([{ name: "Equipo Uno (Fictional)", phone: "+13025550901", language: "es", isActive: 1, launch27TeamId: 880801 },
+      { name: "Team Three (Fictional)", phone: null, language: "en", isActive: 1, launch27TeamId: 880803 }] as any);
   });
   afterAll(async () => { await pool?.end(); });
   beforeEach(() => { process.env.DATABASE_URL = url; });
