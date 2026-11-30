@@ -174,9 +174,10 @@ const INTERVAL_DAYS: Record<string, number> = { weekly: 7, biweekly: 14, triweek
 /**
  * The regular rhythm of a recurring Launch27 schedule whose customer moved individual visits. Every Launch27 visit is kept on
  * its own date; the rhythm only decides where LeadFlow continues after the last one, and what the sync protection matches.
- * Rhythm = the most common weekday-in-cycle (or day of the month) among the last three visits; with no majority, the latest
- * visit's. Each visit belongs to its nearest regular date ("slot"); two visits in one slot are not a reschedule and stay
- * blocked for review.
+ * Rhythm = the most common weekday-in-cycle (or day of the month) among the last three visits (so a customer who moved to
+ * a new day for good follows the new day); when those three all differ, the most common one across all visits; any
+ * remaining tie goes to the latest visit. Each visit belongs to its nearest regular date ("slot"); two visits in one slot
+ * are not a reschedule and stay blocked for review.
  */
 export type Launch27Rhythm = {
   anchorDate: string;          // the first visit on the rhythm (sync protection matches the regular dates from here)
@@ -198,11 +199,15 @@ export function launch27Rhythm(recurrence: MigrationRecurrence, dates: string[])
   if (!dates.length || recurrence === "one-time" || (recurrence !== "monthly" && !INTERVAL_DAYS[recurrence])) return null;
   const step = INTERVAL_DAYS[recurrence] ?? 0;
   const keyOf = (date: string) => step ? ((dayNumber(date) % step) + step) % step : Number(date.slice(8, 10));
-  const recent = dates.slice(-3);
-  const counts = new Map<number, number>();
-  for (const date of recent) counts.set(keyOf(date), (counts.get(keyOf(date)) ?? 0) + 1);
-  const best = Math.max(...Array.from(counts.values()));
-  const key = recent.slice().reverse().map(keyOf).find(candidate => counts.get(candidate) === best)!;
+  const mostCommonKeys = (sample: string[]) => {
+    const counts = new Map<number, number>();
+    for (const date of sample) counts.set(keyOf(date), (counts.get(keyOf(date)) ?? 0) + 1);
+    const best = Math.max(...Array.from(counts.values()));
+    return Array.from(counts.entries()).filter(([, count]) => count === best).map(([candidate]) => candidate);
+  };
+  const recent = mostCommonKeys(dates.slice(-3));
+  const tied = recent.length === 1 ? recent : mostCommonKeys(dates);
+  const key = dates.slice().reverse().map(keyOf).find(candidate => tied.includes(candidate))!;
   const anchorDate = dates.find(date => keyOf(date) === key)!;
   const onRhythm = (date: string) => onLaunch27Cadence(recurrence, anchorDate, date);
   const offRhythm = dates.filter(date => !onRhythm(date));

@@ -96,6 +96,8 @@ describe("Launch27 migration: rescheduled visits (owner, 2026-11-30)", () => {
       { anchorDate: "2026-12-14", offRhythm: ["2026-12-08"], continuation: null, problem: null }],
     ["weekly, the customer moved to Tuesdays for good: the latest rhythm wins", "weekly", ["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-29", "2027-01-05"],
       { anchorDate: "2026-12-29", offRhythm: ["2026-12-07", "2026-12-14", "2026-12-21"], continuation: null, problem: null }],
+    ["weekly, two of the last three visits moved (all three differ): the most common weekday overall", "weekly", ["2026-12-03", "2026-12-10", "2026-12-18", "2026-12-24", "2027-01-02"],
+      { anchorDate: "2026-12-03", offRhythm: ["2026-12-18", "2027-01-02"], continuation: "2027-01-07", problem: null }],
     ["biweekly, a visit moved two days", "biweekly", ["2026-12-07", "2026-12-23", "2027-01-04"], { anchorDate: "2026-12-07", offRhythm: ["2026-12-23"], continuation: null, problem: null }],
     ["biweekly, two visits and no majority: the latest visit's rhythm", "biweekly", ["2026-12-07", "2026-12-23"], { anchorDate: "2026-12-23", offRhythm: ["2026-12-07"], continuation: null, problem: null }],
     ["triweekly, the last visit moved a day later", "triweekly", ["2026-12-07", "2026-12-28", "2027-01-19"], { anchorDate: "2026-12-07", offRhythm: ["2027-01-19"], continuation: "2027-02-08", problem: null }],
