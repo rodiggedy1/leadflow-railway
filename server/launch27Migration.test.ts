@@ -147,7 +147,7 @@ describe("Launch27 migration: safety (source checks)", () => {
     expect(service).not.toMatch(/update\(bookingPaymentProfiles\)|insert\(bookingPaymentProfiles\)/);
   });
   it("Launch27 is only read, through the existing reader; a simulated source is used only when Launch27 is not connected", () => {
-    expect(service).toContain('getCompletedBookingsForDate(date, { includeAll: true })');
+    expect(service).toContain('getCompletedBookingsForDate(date, { includeAll: true, pricingParameters: true })');
     expect(service).toMatch(/if \(ENV\.launch27BearerToken\) \{[\s\S]*?kind: "launch27"[\s\S]*?\}\n  const \[row\] = await db\.select/);
     expect(service).not.toMatch(/fetch\(|axios|method: "(POST|PUT|PATCH|DELETE)"/);
   });

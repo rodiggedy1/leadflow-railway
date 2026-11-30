@@ -50,6 +50,27 @@ export function getLaunch27MigrationMarker(snapshot: unknown): Launch27Migration
   return candidate;
 }
 
+/**
+ * Hourly migrated bookings (owner, 2026-11-30): the price snapshot carries the native hourly fields
+ * (pricingMode "hourly", maidCount = cleaners, hourCount = hours; null when Launch27 didn't list them). They are display
+ * facts only: the migrated snapshot is not a public pricing snapshot, so nothing ever recalculates its price.
+ */
+export type MigratedHourlyFields = { pricingMode: "hourly"; maidCount: number | null; hourCount: number | null };
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+/** "Hourly · 2 cleaners · 3 hours" (parts Launch27 didn't list are left out). */
+export function launch27HourlyLabel(fields: { maidCount: number | null; hourCount: number | null }): string {
+  return ["Hourly", fields.maidCount !== null ? plural(fields.maidCount, "cleaner") : null, fields.hourCount !== null ? plural(fields.hourCount, "hour") : null]
+    .filter(Boolean).join(" · ");
+}
+/** The label of a MIGRATED hourly booking; null for anything else (native bookings, including native hourly ones, are untouched). */
+export function migratedHourlyLabel(snapshot: unknown): string | null {
+  if (!getLaunch27MigrationMarker(snapshot)) return null;
+  const value = (typeof snapshot === "string" ? (() => { try { return JSON.parse(snapshot) as unknown; } catch { return null; } })() : snapshot) as Partial<MigratedHourlyFields> | null;
+  if (value?.pricingMode !== "hourly") return null;
+  const count = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
+  return launch27HourlyLabel({ maidCount: count(value.maidCount), hourCount: count(value.hourCount) });
+}
+
 /** Launch27 frequency names → LeadFlow recurrence. Anything not clearly one of these is "unusual" (null) and needs a person. */
 export type MigrationRecurrence = "one-time" | "weekly" | "biweekly" | "triweekly" | "monthly";
 export function launch27MigrationRecurrence(name: string | null | undefined): MigrationRecurrence | null {
