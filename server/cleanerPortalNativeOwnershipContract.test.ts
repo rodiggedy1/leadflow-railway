@@ -26,6 +26,12 @@ describe("native Cleaner Portal ownership", () => {
     expect(ownership).toContain("bookingAssignments");
   });
 
+  it("native visits follow the visit's own team; the booking's team is only the fallback for a visit without a known team", () => {
+    expect(ownership).toContain("eq(leadflowJobs.teamId, team.schedulingTeamId)");
+    expect(ownership).toContain("NOT EXISTS");
+    expect(ownership).toContain("visit_team.id = ${leadflowJobs.teamId}");
+  });
+
   it("uses the same ownership resolver for reads and every native portal action", () => {
     for (const router of portalRouters) expect(router).toContain("cleanerPortalJobOwnership");
   });

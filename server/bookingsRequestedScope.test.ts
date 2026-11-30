@@ -28,6 +28,15 @@ function withoutSavedHoldSupport(file: string, source: string): string {
     source = source.replaceAll("${holdAmount}", "${amount}").replace("Capture {holdAmount}", "Capture {amount}");
     source = source.replace("placeHold.mutate({ bookingId, confirmed: true, ...(holdTotalCents !== undefined ? { expectedAmountCents: holdTotalCents } : {}) });", "placeHold.mutate({ bookingId, confirmed: true });");
   }
+  if (file === "server/cleanerPortalOwnership.ts") {
+    // Owner-approved 2026-11-30: native visits are shown to the team on the visit; the booking's team only for a visit without one.
+    source = source.replace(
+      " * - native visits belong to the team on the visit itself (its scheduling team ID), as on the Day Board and in\n *   operations, so a visit kept on a different team than the booking's is that team's (owner, 2026-11-30);\n * - only a native visit without a known team falls back to the booking's active assignment (the default team).\n",
+      " * - native jobs require an active booking assignment to this scheduling team.\n");
+    source = source.replace(
+      "    or(\n      eq(leadflowJobs.teamId, team.schedulingTeamId),\n      sql`(NOT EXISTS (\n        SELECT 1\n        FROM ${schedulingTeams} AS visit_team\n        WHERE visit_team.id = ${leadflowJobs.teamId}\n      ) AND EXISTS (\n        SELECT 1\n        FROM ${bookingAssignments} AS active_assignment\n        WHERE active_assignment.bookingId = ${leadflowJobs.bookingId}\n          AND active_assignment.teamId = ${team.schedulingTeamId}\n          AND active_assignment.status = 'assigned'\n      ))`,\n    ),\n",
+      "    sql`EXISTS (\n      SELECT 1\n      FROM ${bookingAssignments} AS active_assignment\n      WHERE active_assignment.bookingId = ${leadflowJobs.bookingId}\n        AND active_assignment.teamId = ${team.schedulingTeamId}\n        AND active_assignment.status = 'assigned'\n    )`,\n");
+  }
   return source;
 }
 
