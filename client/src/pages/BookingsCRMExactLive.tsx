@@ -5,6 +5,7 @@ import { BookingPaymentActions } from "@/components/BookingPaymentActions";
 import { PortalRequestPaymentActions } from "@/components/PortalRequestPaymentActions";
 import { trpc } from "@/lib/trpc";
 import { BookingTeamMagicLink } from "@/components/BookingTeamMagicLink";
+import { CancelBookingDialog, CancelledPanel, ReinstateDialog } from "@/components/BookingCancelReinstate";
 import { NativeBookingAmountEditor, type NativeBookingAmountSaveControl, type NativeBookingAmountSaveState } from "@/components/NativeBookingAmountEditor";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "@shared/publicBookingPricing";
 import { getBookingArrivalWindowLabel } from "@/lib/bookingArrivalDisplay";
@@ -890,7 +891,7 @@ const appointmentRowLabel = (appointment: { state: string; bookingVisit: boolean
   appointment.state === "scheduled" || appointment.state === "past"
     ? (appointment.bookingVisit ? "First visit" : "Recurring visit")
     : APPOINTMENT_STATE[appointment.state] ?? appointment.state;
-function AppointmentItem({ appointment, highlighted }: { appointment: any; highlighted: boolean }) {
+function AppointmentItem({ appointment, highlighted, onReinstate }: { appointment: any; highlighted: boolean; onReinstate?: (jobId: number) => void }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => { if (highlighted) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [highlighted]);
   return (
@@ -898,6 +899,9 @@ function AppointmentItem({ appointment, highlighted }: { appointment: any; highl
       <header>
         <strong>{displayDate(appointment.date)}{appointment.time ? ` · ${displayTime(appointment.time)}` : ""}</strong>
         <span className={`bcr-appointment-state ${appointment.state}`}>{APPOINTMENT_STATE[appointment.state] ?? appointment.state}</span>
+        {onReinstate && (appointment.state === "cancelled" || appointment.state === "skipped") && (
+          <button type="button" className="bcr-appointment-reinstate" onClick={() => onReinstate(appointment.jobId)}>Reinstate</button>
+        )}
       </header>
       {highlighted && <small className="bcr-appointment-selected">Selected appointment</small>}
       <p><span>Team</span>{appointment.teamName ?? "Unassigned"}{appointment.bookingVisit ? " · booking's first visit" : ""}</p>
@@ -916,7 +920,7 @@ function AppointmentItem({ appointment, highlighted }: { appointment: any; highl
     </article>
   );
 }
-function BookingAppointmentsSection({ model }: { model: any }) {
+function BookingAppointmentsSection({ model, onReinstate }: { model: any; onReinstate?: (jobId: number) => void }) {
   const query = model.appointmentsQuery;
   const highlighted: number | null = model.activeAppointmentJobId ?? null;
   const [showPast, setShowPast] = useState(false);
@@ -934,20 +938,20 @@ function BookingAppointmentsSection({ model }: { model: any }) {
         : list.length === 0 ? <p className="bcr-home-line">No appointments scheduled yet.</p>
         : <>
           <small className="bcr-appointments-group">Upcoming</small>
-          {upcoming.length ? upcoming.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} />)
+          {upcoming.length ? upcoming.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} />)
             : <p className="bcr-home-line">No upcoming appointments.</p>}
           {past.length > 0 && (
             <button type="button" className="bcr-appointments-toggle" onClick={() => setShowPast(!pastShown)}>
               {pastShown ? "Hide past appointments" : `Show past appointments (${past.length})`}
             </button>
           )}
-          {pastShown && past.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} />)}
+          {pastShown && past.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} />)}
         </>}
     </section>
   );
 }
 
-function BookingDetailDrawer({ model }: { model: any }) {
+function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void }) {
   const { active } = model;
   const [commercialDraft, setCommercialDraft] = useState<{
     bookingKey: string;
@@ -1035,7 +1039,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
             </div>
           </section>
           {active.source === "booking" && model.appointmentsQuery && <BookingNotesSection model={model} bookingId={active.id} />}
-          {active.source === "booking" && model.appointmentsQuery && <BookingAppointmentsSection model={model} />}
+          {active.source === "booking" && model.appointmentsQuery && <BookingAppointmentsSection model={model} onReinstate={onReinstate ? jobId => onReinstate(active.id, jobId) : undefined} />}
           <section className="bcr-editor-section">
             <div className="bcr-section-title">
               <div>
@@ -1688,14 +1692,18 @@ function BookingDetailDrawer({ model }: { model: any }) {
               {model.skipAppointmentPending ? "Skipping…" : "Skip this visit"}
             </button>
           )}
-          <button
-            type="button"
-            className="bcr-cancel-booking"
-            disabled={model.cancellationPending}
-            onClick={model.cancelActiveRecord}
-          >
-            {model.cancellationPending ? "Cancelling…" : "Cancel booking"}
-          </button>
+          {onReinstate && active.source === "booking" && ["cancelled", "canceled"].includes(String(active.status).toLowerCase()) ? (
+            <button type="button" className="bcr-save-changes bcr-reinstate" onClick={() => onReinstate(active.id, null)}>Reinstate booking</button>
+          ) : (
+            <button
+              type="button"
+              className="bcr-cancel-booking"
+              disabled={model.cancellationPending}
+              onClick={onCancel ?? model.cancelActiveRecord}
+            >
+              {model.cancellationPending ? "Cancelling…" : "Cancel booking"}
+            </button>
+          )}
         </footer>
       </aside>
     </>
@@ -1739,6 +1747,10 @@ function BookingListFilters({ showInactive, onShowInactive }: { showInactive: bo
 function ExactBookingsCRMShell({ model }: { model: any }) {
   const [newBookingOpen, setNewBookingOpen] = useState(false);
   const [newQuoteOpen, setNewQuoteOpen] = useState(false);
+  // Cancelled tab and the cancel / reinstate popups (owner, 2026-11-30).
+  const [showCancelled, setShowCancelled] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [reinstateFor, setReinstateFor] = useState<{ bookingId: number; jobId: number | null } | null>(null);
   const {
     view,
     setView,
@@ -1891,27 +1903,34 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
           <div className="ocr-tabs bcr-view-tabs">
             <button
               type="button"
-              className={view === "bookings" ? "is-active" : ""}
-              onClick={() => setView("bookings")}
+              className={view === "bookings" && !showCancelled ? "is-active" : ""}
+              onClick={() => { setShowCancelled(false); setView("bookings"); }}
             >
               Bookings
             </button>
             <button
               type="button"
-              className={view === "leads" ? "is-active" : ""}
-              onClick={() => setView("leads")}
+              className={view === "leads" && !showCancelled ? "is-active" : ""}
+              onClick={() => { setShowCancelled(false); setView("leads"); }}
             >
               Leads
             </button>
             <button
               type="button"
-              className={view === "quotes" ? "is-active" : ""}
-              onClick={() => setView("quotes")}
+              className={view === "quotes" && !showCancelled ? "is-active" : ""}
+              onClick={() => { setShowCancelled(false); setView("quotes"); }}
             >
               Quotes
             </button>
+            <button
+              type="button"
+              className={showCancelled ? "is-active" : ""}
+              onClick={() => setShowCancelled(true)}
+            >
+              Cancelled
+            </button>
           </div>
-          {view === "bookings" && (
+          {view === "bookings" && !showCancelled && (
             <div className="bcr-toolbar-operations">
               <button
                 type="button"
@@ -1940,7 +1959,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
                 type="button"
                 className="bcr-inline-action"
                 disabled={!model.active || model.cancellationPending}
-                onClick={model.cancelActiveRecord}
+                onClick={() => setCancelOpen(true)}
               >
                 <X size={14} />
                 {model.cancellationPending
@@ -1950,6 +1969,13 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
             </div>
           )}
         </section>
+        {showCancelled && (
+          <CancelledPanel
+            onOpen={bookingId => model.setActiveKey(`booking:${bookingId}`)}
+            onReinstate={(bookingId, jobId) => setReinstateFor({ bookingId, jobId })}
+          />
+        )}
+        {!showCancelled && <>
         {view === "bookings" && (
           <section className="bcr-date-rail" aria-label="Select booking date">
             {dates.filter((option: string) => /^\d{4}-\d{2}-\d{2}$/.test(option)).map((option: string) => {
@@ -2162,8 +2188,19 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
             </div>
           )}
         </section>
+        </>}
       </main>
-      <BookingDetailDrawer model={model} />
+      <BookingDetailDrawer model={model} onCancel={() => setCancelOpen(true)} onReinstate={(bookingId, jobId) => setReinstateFor({ bookingId, jobId })} />
+      {cancelOpen && model.active && <CancelBookingDialog model={model} onClose={() => setCancelOpen(false)} />}
+      {reinstateFor && (
+        <ReinstateDialog
+          bookingId={reinstateFor.bookingId}
+          jobId={reinstateFor.jobId}
+          teams={model.bookingTeams ?? []}
+          onClose={() => setReinstateFor(null)}
+          onDone={message => { setReinstateFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); }}
+        />
+      )}
       <PhotoLightbox model={model} />
       {newBookingOpen && <InternalBooking onClose={() => setNewBookingOpen(false)} />}
       {newQuoteOpen && (

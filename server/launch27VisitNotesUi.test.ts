@@ -19,6 +19,7 @@ const childModules: Record<string, unknown> = {
   "@/components/PortalRequestPaymentActions": { PortalRequestPaymentActions: noop },
   "@/components/BookingTeamMagicLink": { BookingTeamMagicLink: noop },
   "@/components/NativeBookingAmountEditor": { NativeBookingAmountEditor: noop },
+  "@/components/BookingCancelReinstate": { CancelBookingDialog: noop, CancelledPanel: noop, ReinstateDialog: noop },
   "@shared/publicBookingPricing": { PUBLIC_BOOKING_PRICED_EXTRAS: {} },
   "@/lib/bookingArrivalDisplay": { getBookingArrivalWindowLabel: () => null },
   "@/lib/trpc": { trpc: new Proxy({}, { get() { throw new Error("Offline CRM must not call a backend"); } }) },
