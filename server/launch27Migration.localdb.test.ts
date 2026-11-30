@@ -120,8 +120,9 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
     expect(by("Cy").flags.map(flag => flag.code)).toContain("unassigned");
     expect(by("Di")).toMatchObject({ status: "ready", recurrence: "monthly", discountLabel: "10% off" });
     expect(by("Eve")).toMatchObject({ status: "ready", recurrence: "one-time", laterVisitAmountCents: null });
-    expect(by("Fay")).toMatchObject({ status: "blocked", recurrence: null });
+    expect(by("Fay")).toMatchObject({ status: "ready", recurrence: "fourweekly" });                     // LeadFlow's own every-4-weeks (owner, 2026-11-30)
     expect(by("Gus").flags.map(flag => flag.code)).toEqual(["team_not_linked"]);
+    expect(by("Gus")).toMatchObject({ status: "needs_confirmation" });                                  // migrated without a team, once confirmed
     expect(by("Hal")).toMatchObject({ status: "needs_confirmation", existingBookings: [{ id: existingNative, publicBookingNumber: "B-R2-NATIVE" }] });
     expect(by("Ida")).toMatchObject({ status: "blocked" });
     expect(by("Ida").flags.map(flag => flag.code)).toEqual(["home_size_unknown"]);
@@ -144,7 +145,8 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
       scheduleKeys: ["Ann", "Bo", "Cy", "Di", "Eve", "Fay", "Gus", "Hal", "Ida"].map(keyOf), confirmDuplicates: [] });
     const outcome = (name: string) => result.outcomes.find(row => row.customerName.startsWith(name))!;
     for (const name of ["Ann", "Bo", "Cy", "Di", "Eve"]) expect(outcome(name).result).toBe("migrated");
-    for (const name of ["Fay", "Gus", "Ida"]) expect(outcome(name).result).toBe("skipped");
+    expect(outcome("Fay").result).toBe("migrated");
+    for (const name of ["Gus", "Ida"]) expect(outcome(name).result).toBe("skipped");
     expect(outcome("Hal")).toMatchObject({ result: "skipped", reason: "Possible duplicate: confirm it first." });
 
     // Ann: one native booking, billed through Launch27, exact prices as fixed amounts.
@@ -188,7 +190,7 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
     expect(sent.sms).toEqual([]); expect(sent.notifications).toEqual([]); expect(sent.network).toEqual([]);
     expect(await db.select().from(bookingNotificationDeliveries)).toEqual([]);
     const records = await M.listMigrationRecords(db);
-    expect(records.map(row => row.record.customerName).sort()).toEqual(["Ann Weekly (fictional)", "Bo Biweekly (fictional)", "Cy Triweekly (fictional)", "Di Monthly (fictional)", "Eve Onetime (fictional)"]);
+    expect(records.map(row => row.record.customerName).sort()).toEqual(["Ann Weekly (fictional)", "Bo Biweekly (fictional)", "Cy Triweekly (fictional)", "Di Monthly (fictional)", "Eve Onetime (fictional)", "Fay Fourweekly (fictional)"]);
     expect(records.find(row => row.record.bookingId === ann.id)!.record).toMatchObject({ stripeCustomerId: "cus_FICTIONAL0001", launch27BookingIds: A.map(row => row.id) });
   });
 

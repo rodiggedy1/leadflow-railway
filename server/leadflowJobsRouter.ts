@@ -27,7 +27,7 @@ const updateInput = z.object({
   jobDate: bookingRescheduleDateSchema.optional(),
   jobTime: bookingRescheduleTimeSchema.optional(),
   rescheduleMode: bookingRescheduleModeSchema.optional(),
-  frequency: z.enum(["One time", "Weekly", "Bi-weekly", "Tri-weekly", "Monthly"]).optional(),
+  frequency: z.enum(["One time", "Weekly", "Bi-weekly", "Tri-weekly", "Four-weekly", "Monthly"]).optional(),
 }).refine((value) => value.jobDate !== undefined || value.jobTime !== undefined || value.frequency !== undefined, "Choose a date, time, or frequency to update.");
 const bookingPhotoReferenceInput = z.object({
   bookingKey: z.string().regex(/^(leadflow|booking|funnel|portal):\d+$/, "Invalid booking reference."),

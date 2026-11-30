@@ -79,11 +79,12 @@ export function migratedHomeLabel(snapshot: unknown): string | null {
 }
 
 /** Launch27 frequency names → LeadFlow recurrence. Anything not clearly one of these is "unusual" (null) and needs a person. */
-export type MigrationRecurrence = "one-time" | "weekly" | "biweekly" | "triweekly" | "monthly";
+export type MigrationRecurrence = "one-time" | "weekly" | "biweekly" | "triweekly" | "fourweekly" | "monthly";
 export function launch27MigrationRecurrence(name: string | null | undefined): MigrationRecurrence | null {
   const text = (name ?? "").toLowerCase().replace(/\(.*?\)/g, " ").replace(/[–—_]/g, "-").replace(/\s+/g, " ").trim();
   if (!text || /\b(one[- ]?time|once|single)\b/.test(text)) return text ? "one-time" : null;
-  if (/\b(every 4 weeks|every four weeks|4 weeks)\b/.test(text)) return null;
+  // LeadFlow's own "every 4 weeks" (owner, 2026-11-30): every 28 days on the same weekday; calendar monthly stays separate.
+  if (/\b(every 4 weeks|every four weeks|4 weeks|four-?weekly|4-?weekly)\b/.test(text)) return "fourweekly";
   if (/\b(tri-?weekly|every 3 weeks|every three weeks)\b/.test(text)) return "triweekly";
   if (/\b(bi-?weekly|every 2 weeks|every two weeks|every other week)\b/.test(text)) return "biweekly";
   if (/\b(monthly|every month|once a month)\b/.test(text)) return "monthly";
@@ -106,7 +107,7 @@ export type MigratedLaunch27Registry = { entries: MigratedScheduleEntry[]; booki
 const ENDED_GRACE_MS = 90 * 86_400_000;
 export const launch27ServiceKey = (value: string | null | undefined) => (value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 const dayGap = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
-const STEP: Record<string, number> = { weekly: 7, biweekly: 14, triweekly: 21 };
+const STEP: Record<string, number> = { weekly: 7, biweekly: 14, triweekly: 21, fourweekly: 28 };
 
 /** Is `date` on the rhythm of a schedule that started on `anchorDate` (same weekday cycle, or same day of the month)? */
 export function onLaunch27Cadence(recurrence: MigrationRecurrence, anchorDate: string, date: string): boolean {

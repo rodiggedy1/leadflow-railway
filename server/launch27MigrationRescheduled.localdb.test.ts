@@ -71,11 +71,13 @@ run("Migration: rescheduled Launch27 visits", { timeout: 300_000 }, () => {
     expect(flag).toMatchObject({ severity: "info" });
     expect(flag.message).toContain(dates[2]);
     expect(flag.message).toContain(continuation);
-    expect(by("Tess")).toMatchObject({ status: "blocked" });
-    expect(by("Tess").flags.find(item => item.code === "irregular_dates")!.message).toMatch(/same week/);
+    expect(by("Tess")).toMatchObject({ status: "ready" });                                                       // extra visit kept (owner, 2026-11-30)
+    expect(by("Tess").flags.find(item => item.code === "extra_visits")!.message).toMatch(/same week/);
 
     const result = await M.migrateLaunch27Schedules(db, { entries, window, source: "launch27", actor, scheduleKeys: [by("Rae").key, by("Tess").key], confirmDuplicates: [] });
-    expect(result.outcomes.find(row => row.customerName.startsWith("Tess"))!.result).toBe("skipped");          // normal validation still blocks it
+    const tessOutcome = result.outcomes.find(row => row.customerName.startsWith("Tess"))!;
+    expect(tessOutcome.result).toBe("migrated");
+    expect((await visitsOf(tessOutcome.bookingId!)).filter((row: any) => row.launch27BookingId !== null).map((row: any) => row.launch27BookingId)).toEqual(tess.map(row => row.id)); // both visits of that week kept
     const outcome = result.outcomes.find(row => row.customerName.startsWith("Rae"))!;
     expect(outcome.result).toBe("migrated");
     const [booking] = await db.select().from(bookings).where(eq(bookings.id, outcome.bookingId!));

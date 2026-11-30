@@ -142,6 +142,14 @@ describe("isolated LeadFlow jobs import", () => {
     expect(nextRecurringBusinessDate("2026-09-06", "One time")).toBeNull();
   });
 
+  it("every 4 weeks (owner, 2026-11-30): LeadFlow's 'Four-weekly' is every 28 days on the same weekday; Launch27's 'Every 4 Weeks' text stays without a LeadFlow-made recurrence", () => {
+    expect(nextRecurringBusinessDate("2026-09-06", "Four-weekly")).toBe("2026-10-04");
+    expect(nextRecurringBusinessDate("2026-12-28", "four-weekly")).toBe("2027-01-25");
+    expect(new Date("2026-10-04T12:00:00Z").getUTCDay()).toBe(new Date("2026-09-06T12:00:00Z").getUTCDay());
+    expect(nextRecurringBusinessDate("2026-09-06", "Every 4 Weeks")).toBeNull();                 // as before: imported Launch27 visits are untouched
+    expect(nextRecurringBusinessDate("2026-09-06", "Monthly")).toBe("2026-10-06");                // calendar monthly unchanged
+  });
+
   it("promotes exactly one same-visit recurrence placeholder even when its team assignment changed", () => {
     const placeholder = {
       ...launch27BookingToLeadflowJob(booking({ teams: [{ id: 7, title: "Martha Calderon", share: 55, bgColor: "#000" }] }), "2026-09-13"),

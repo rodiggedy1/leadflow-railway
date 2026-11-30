@@ -95,7 +95,7 @@ export function NativeBookingAmountEditor({
     });
   }, [identity]);
 
-  const recurring = active.recurrence === "weekly" || active.recurrence === "biweekly" || active.recurrence === "triweekly" || active.recurrence === "monthly";
+  const recurring = active.recurrence === "weekly" || active.recurrence === "biweekly" || active.recurrence === "triweekly" || active.recurrence === "fourweekly" || active.recurrence === "monthly";
   const currentDraft = draft.identity === identity ? draft : {
     identity,
     amount: active.firstCleaningTotalCents === null ? "" : formatNativeBookingAmount(active.firstCleaningTotalCents),

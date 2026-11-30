@@ -127,6 +127,8 @@ const labelRecurrence = (value: string | null | undefined) => {
     ? "Every 2 weeks"
     : normalized === "triweekly"
       ? "Every 3 weeks"
+    : normalized === "fourweekly"
+      ? "Every 4 weeks"
     : normalized === "one-time"
       ? "One-time"
       : normalized.charAt(0).toUpperCase() + normalized.slice(1);
@@ -969,6 +971,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
                     "Weekly",
                     "Bi-weekly",
                     "Tri-weekly",
+                    "Four-weekly",
                     "Monthly",
                   ] as const
                 ).map(frequency => (
@@ -997,7 +1000,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
               </div>
             ) : active.source === "booking" ? (
               <div className="bcr-choice-grid">
-                {(["one-time", "weekly", "biweekly", "triweekly", "monthly"] as const).map(
+                {(["one-time", "weekly", "biweekly", "triweekly", "fourweekly", "monthly"] as const).map(
                   frequency => (
                     <button
                       type="button"

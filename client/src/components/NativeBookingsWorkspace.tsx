@@ -188,6 +188,8 @@ const labelRecurrence = (value: string | null | undefined) => {
     ? "Every 2 weeks"
     : normalized === "triweekly"
       ? "Every 3 weeks"
+    : normalized === "fourweekly"
+      ? "Every 4 weeks"
     : normalized === "one-time"
       ? "One-time"
       : normalized.charAt(0).toUpperCase() + normalized.slice(1);
@@ -1315,7 +1317,7 @@ export default function NativeBookingsWorkspace({
   const updateActiveBookingSchedule = (input: {
     requestedLocalDate?: string;
     requestedLocalTime?: string;
-    recurrence?: "one-time" | "weekly" | "biweekly" | "triweekly" | "monthly";
+    recurrence?: "one-time" | "weekly" | "biweekly" | "triweekly" | "fourweekly" | "monthly";
   }) => {
     if (!active || active.source !== "booking" || scheduleSavePending || pendingReschedule) return;
     const booking = active;
@@ -1914,6 +1916,7 @@ export default function NativeBookingsWorkspace({
                       "Weekly",
                       "Bi-weekly",
                       "Tri-weekly",
+                      "Four-weekly",
                       "Monthly",
                     ] as const
                   ).map(frequency => (

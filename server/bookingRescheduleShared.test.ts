@@ -29,7 +29,7 @@ describe("booking reschedule shared contract — pure offline tests", () => {
 
   it.each([
     "weekly", "Weekly", " WEEKLY ", "biweekly", "Bi-weekly", "bi weekly", "Bi–weekly", "Bi—weekly",
-    "triweekly", "Tri-weekly", "tri weekly", "Tri–weekly", "Tri—weekly", "monthly", "Monthly", " MONTHLY ",
+    "triweekly", "Tri-weekly", "tri weekly", "Tri–weekly", "Tri—weekly", "fourweekly", "Four-weekly", "monthly", "Monthly", " MONTHLY ",
   ])("recognizes native and imported recurring spelling %s", frequency => {
     expect(isRecurringBookingFrequency(frequency)).toBe(true);
   });

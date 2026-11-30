@@ -27,7 +27,7 @@ let seq = 0, teamA = 0;
 async function booking(opts: { recurrence?: string; status?: string; firstInDays?: number; team?: boolean; seriesStatus?: string; phone?: string; address?: string; firstStatus?: string } = {}) {
   const n = ++seq, recurrence = opts.recurrence ?? "weekly", first = addDays(today, opts.firstInDays ?? -7), now = new Date();
   const snapshot = createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 1, homeType: "House",
-    condition: 5, maidCount: 1, hourCount: 1, extras: [], recurrence: recurrence === "triweekly" ? "monthly" : recurrence } as any);
+    condition: 5, maidCount: 1, hourCount: 1, extras: [], recurrence: recurrence === "triweekly" || recurrence === "fourweekly" ? "monthly" : recurrence } as any);
   const phone = opts.phone ?? `+1302555${String(6000 + n)}`, address = opts.address ?? `${n} Schedule St`;
   const [ins] = await db.insert(bookings).values({ publicBookingNumber: `B-NS${Date.now()}${n}`, idempotencyKey: `00000000-0000-4000-8000-${String(Date.now()).slice(-8)}${String(n).padStart(4, "0")}`,
     commandHash: "a".repeat(64), source: "public", status: opts.status ?? "confirmed", availabilityStatus: "requested", assignmentStatus: opts.team === false ? "unassigned" : "assigned",
@@ -39,7 +39,7 @@ async function booking(opts: { recurrence?: string; status?: string; firstInDays
   if (recurrence !== "one-time") await db.insert(bookingSeries).values({ bookingId: id, status: opts.seriesStatus ?? "intent_pending", frequency: recurrence, anchorLocalDate: first,
     anchorLocalTime: "10:00", timeZone: "America/New_York", firstCleaningTotalCents: 20000, futureVisitTotalCents: 18000, createdAt: now, updatedAt: now });
   if (opts.team !== false) await db.insert(bookingAssignments).values({ bookingId: id, teamId: teamA, teamName: "Fictional Team A", status: "assigned", assignedAt: now, createdAt: now, updatedAt: now });
-  const frequency = { weekly: "Weekly", biweekly: "Bi-weekly", triweekly: "Tri-weekly", monthly: "Monthly", "one-time": "One time" }[recurrence]!;
+  const frequency = { weekly: "Weekly", biweekly: "Bi-weekly", triweekly: "Tri-weekly", fourweekly: "Four-weekly", monthly: "Monthly", "one-time": "One time" }[recurrence]!;
   const [visit] = await db.insert(leadflowJobs).values({ origin: "native_booking", bookingId: id, jobDate: first, serviceDateTime: iso(first), customerName: `Fictional Schedule ${n}`,
     customerPhone: phone, customerEmail: `s${n}@example.invalid`, jobAddress: address, serviceName: "Standard cleaning", bedrooms: 2, bathrooms: 1, extras: "[]", frequency,
     bookingStatus: opts.firstStatus ?? (opts.team === false ? "unassigned" : "assigned"), teamName: opts.team === false ? null : "Fictional Team A", teamId: opts.team === false ? null : teamA,
@@ -160,6 +160,47 @@ run("Release 1: native scheduling foundations", { timeout: 180_000 }, () => {
     expect(saved.futureVisitTotalCents).not.toBe(next.jobTotalCents);                         // the new frequency's discount applies to later visits
     expect(tails(after).map((r: any) => r.jobDate)).toEqual([expected.at(-1)]);
     expect((await extend([b.id])).visitsCreated).toBe(0);                                     // no extra run needed
+    await setSwitch(false);
+  });
+
+  it("every 4 weeks (owner, 2026-11-30): every 28 days on the same weekday; monthly stays calendar-monthly; skip continues the schedule", async () => {
+    const four = await booking({ recurrence: "fourweekly", firstInDays: -3 }), monthly = await booking({ recurrence: "monthly", firstInDays: -3 });
+    await extend([four.id, monthly.id]);
+    const fourRows = await visitsOf(four.id);
+    const expected: string[] = []; for (let d = addDays(four.first, 28); d <= addDays(today, 90); d = addDays(d, 28)) expected.push(d);
+    expect(fourRows.slice(1).map((r: any) => r.jobDate)).toEqual(expected);
+    expect(fourRows.every((r: any) => new Date(`${r.jobDate}T12:00:00Z`).getUTCDay() === new Date(`${four.first}T12:00:00Z`).getUTCDay())).toBe(true); // same weekday
+    expect(fourRows.slice(1).every((r: any) => r.frequency === "Four-weekly" && r.teamId === teamA && r.jobTotalCents === 18000 && r.serviceDateTime === iso(r.jobDate))).toBe(true);
+    const { nextRecurringBusinessDate } = await import("./leadflowJobsService");
+    expect((await visitsOf(monthly.id))[1].jobDate).toBe(nextRecurringBusinessDate(monthly.first, "Monthly"));                     // monthly unchanged
+    const { skipNativeVisit } = await import("./bookingSkipVisitService");
+    const skipped = await skipNativeVisit(db, { bookingId: four.id, jobId: fourRows[1].id, actorAgentId: 1 });
+    expect(skipped.nextVisitDate).toBe(fourRows[2].jobDate);
+    await extend([four.id], addDays(today, 28));
+    const after = await visitsOf(four.id);
+    expect(after.find((r: any) => r.id === fourRows[1].id).bookingStatus).toBe("cancelled");
+    expect(new Set(after.map((r: any) => r.jobDate)).size).toBe(after.length);                                                     // no duplicates
+    expect(tails(after).length).toBe(1);
+  });
+
+  it("Monthly → Every 4 weeks in the CRM: the next visit is kept, later visits every 28 days at the 10% recurring price (same as monthly)", async () => {
+    await setSwitch(true);
+    const b = await booking({ recurrence: "monthly", status: "completed", firstStatus: "completed", firstInDays: -7 });
+    await extend([b.id]);
+    const [, next] = await visitsOf(b.id);
+    const { updateCanonicalBookingDetails } = await import("./bookingsRouter");
+    await db.transaction((tx: any) => updateCanonicalBookingDetails(tx, { bookingId: b.id, recurrence: "fourweekly" } as any));
+    const after = await visitsOf(b.id);
+    const [saved] = await db.select().from(bookings).where(eq(bookings.id, b.id));
+    expect(saved.recurrence).toBe("fourweekly");
+    expect(after.find((r: any) => r.id === next.id)).toMatchObject({ jobDate: next.jobDate, jobTotalCents: next.jobTotalCents });
+    const later = after.filter((r: any) => r.jobDate > next.jobDate);
+    const expected: string[] = []; for (let d = addDays(next.jobDate, 28); d <= addDays(today, 90); d = addDays(d, 28)) expected.push(d);
+    expect(later.map((r: any) => r.jobDate)).toEqual(expected);
+    const { calculatePublicBookingPrice } = await import("../shared/publicBookingPricing");
+    const monthlyPrice = calculatePublicBookingPrice({ ...(saved.priceSnapshot as any).input, recurrence: "monthly" }).futureVisitTotalCents;
+    expect(saved.futureVisitTotalCents).toBe(monthlyPrice);
+    expect(later.every((r: any) => r.jobTotalCents === monthlyPrice && r.frequency === "Four-weekly")).toBe(true);
     await setSwitch(false);
   });
 

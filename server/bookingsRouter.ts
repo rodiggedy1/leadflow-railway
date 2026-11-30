@@ -94,6 +94,7 @@ const NATIVE_BOOKING_RECURRENCES = [
   "weekly",
   "biweekly",
   "triweekly", // native bookings only (staff/AI edits); the public /book options are unchanged (owner, 2026-11-30)
+  "fourweekly", // every 28 days, same weekday: native bookings only (CRM edits, migration); not on /book or the internal form (owner, 2026-11-30)
   "monthly",
 ] as const;
 
@@ -183,10 +184,10 @@ function nativeBookingFutureVisitTotalCents(
 ) {
   if (recurrence === "one-time") return null;
   if (isPublicBookingPriceSnapshot(booking.priceSnapshot)) {
-    // Tri-weekly has no public price: it gets the 10% recurring discount, the same as monthly (owner, 2026-11-30).
+    // Tri-weekly and every-4-weeks have no public price: they get the 10% recurring discount, the same as monthly (owner, 2026-11-30).
     return calculatePublicBookingPrice({
       ...booking.priceSnapshot.input,
-      recurrence: recurrence === "triweekly" ? "monthly" : recurrence,
+      recurrence: recurrence === "triweekly" || recurrence === "fourweekly" ? "monthly" : recurrence,
     }).futureVisitTotalCents;
   }
   return booking.futureVisitTotalCents;
