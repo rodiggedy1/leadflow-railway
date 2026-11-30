@@ -98,9 +98,10 @@ describe("Launch27 migration: safety (source checks)", () => {
     // The payment profile is only read (undo check) and removed with an undone booking; it is never filled in.
     expect(service).not.toMatch(/update\(bookingPaymentProfiles\)|insert\(bookingPaymentProfiles\)/);
   });
-  it("Launch27 is only read, through the existing reader; a simulated source is used only when Launch27 is not connected", () => {
+  it("Launch27 is only read, through the existing reader; there is no simulated source in the release", () => {
     expect(service).toContain('getCompletedBookingsForDate(date, { includeAll: true })');
-    expect(service).toMatch(/if \(ENV\.launch27BearerToken\) \{[\s\S]*?kind: "launch27"[\s\S]*?\}\n  const \[row\] = await db\.select/);
+    expect(service).toContain("if (!ENV.launch27BearerToken) return null;");
+    expect(service + read("./launch27MigrationRouter.ts") + read("../client/src/components/Launch27MigrationPanel.tsx")).not.toMatch(/simulat/i);
     expect(service).not.toMatch(/fetch\(|axios|method: "(POST|PUT|PATCH|DELETE)"/);
   });
   it("migration requires Recurring visits to be on, and reuses the Release 1 job for later visits", () => {

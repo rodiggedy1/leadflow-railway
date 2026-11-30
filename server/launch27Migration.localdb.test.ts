@@ -106,7 +106,7 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
 
   it("preview groups Launch27 visits into schedules, keeps exact prices, and flags what needs a person; it writes nothing", async () => {
     const before = await pool.query("SELECT COUNT(*) AS n FROM bookings").then(([rows]: any) => rows[0].n);
-    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "simulated");
+    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "launch27");
     const by = (name: string) => preview.schedules.find(row => row.customerName.startsWith(name))!;
     expect(preview.schedules).toHaveLength(9);
     expect(by("Ann")).toMatchObject({ status: "ready", recurrence: "weekly", discountLabel: "20% off", firstVisit: { date: entriesOf(A)[0].date, localTime: "09:00", amountCents: 16000 },
@@ -130,17 +130,17 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
 
   it("refuses to migrate while Recurring visits is switched off", async () => {
     await setSwitch(false);
-    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "simulated");
-    await expect(M.migrateLaunch27Schedules(db, { entries: entriesOf(all), window, source: "simulated", scheduleKeys: [preview.schedules[0].key], confirmDuplicates: [], actor }))
+    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "launch27");
+    await expect(M.migrateLaunch27Schedules(db, { entries: entriesOf(all), window, source: "launch27", scheduleKeys: [preview.schedules[0].key], confirmDuplicates: [], actor }))
       .rejects.toThrow(/Turn on Recurring visits/);
     expect((await db.select().from(bookings)).length).toBe(1);
     await setSwitch(true);
   });
 
   it("migrates selected schedules exactly: visits converted in place, prices fixed, team assigned, later visits added, nothing sent, no payment", async () => {
-    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "simulated");
+    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "launch27");
     const keyOf = (name: string) => preview.schedules.find(row => row.customerName.startsWith(name))!.key;
-    const result = await M.migrateLaunch27Schedules(db, { entries: entriesOf(all), window, source: "simulated", actor,
+    const result = await M.migrateLaunch27Schedules(db, { entries: entriesOf(all), window, source: "launch27", actor,
       scheduleKeys: ["Ann", "Bo", "Cy", "Di", "Eve", "Fay", "Gus", "Hal", "Ida"].map(keyOf), confirmDuplicates: [] });
     const outcome = (name: string) => result.outcomes.find(row => row.customerName.startsWith(name))!;
     for (const name of ["Ann", "Bo", "Cy", "Di", "Eve"]) expect(outcome(name).result).toBe("migrated");
@@ -194,19 +194,19 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
 
   it("running the same migration again creates nothing (duplicates prevented); a confirmed possible duplicate migrates", async () => {
     const before = (await db.select().from(bookings)).length;
-    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "simulated");
+    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "launch27");
     const ann = preview.schedules.find(row => row.customerName.startsWith("Ann"))!;
     expect(ann.status).toBe("migrated");
-    const again = await M.migrateLaunch27Schedules(db, { entries: entriesOf(all), window, source: "simulated", actor, scheduleKeys: [ann.key], confirmDuplicates: [] });
+    const again = await M.migrateLaunch27Schedules(db, { entries: entriesOf(all), window, source: "launch27", actor, scheduleKeys: [ann.key], confirmDuplicates: [] });
     expect(again.outcomes[0].result).toBe("skipped");
     // Even a later Launch27 read with a new visit ID for Ann (a later date) is recognised as already migrated.
     const shifted = M.migrationWindow({ startDate: addDays(window.startDate, 7), days: 45 }, today);
     const moreA = [...A.slice(1), l27(addDays(entriesOf(A).at(-1)!.date, 7))];
-    const preview2 = await M.previewLaunch27Migration(db, entriesOf(moreA), shifted, "simulated");
+    const preview2 = await M.previewLaunch27Migration(db, entriesOf(moreA), shifted, "launch27");
     expect(preview2.schedules[0]).toMatchObject({ status: "migrated", customerName: "Ann Weekly (fictional)" });
     expect((await db.select().from(bookings)).length).toBe(before);
     const hal = preview.schedules.find(row => row.customerName.startsWith("Hal"))!;
-    const confirmed = await M.migrateLaunch27Schedules(db, { entries: entriesOf(all), window, source: "simulated", actor, scheduleKeys: [hal.key], confirmDuplicates: [hal.key] });
+    const confirmed = await M.migrateLaunch27Schedules(db, { entries: entriesOf(all), window, source: "launch27", actor, scheduleKeys: [hal.key], confirmDuplicates: [hal.key] });
     expect(confirmed.outcomes[0].result).toBe("migrated");
     expect((await db.select().from(bookings).where(eq(bookings.id, existingNative)))[0].status).toBe("needs_attention"); // the existing booking is untouched
   });
@@ -303,10 +303,10 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
     expect((await M.listMigrationRecords(db, { bookingIds: [cy.bookingId] }))[0].record.undoneAt).toBeTruthy();
     expect((await M.undoLaunch27Migration(db, { bookingIds: [cy.bookingId] }, actor))[0].result).toBe("already_undone");
     // Cy can be migrated again after the undo.
-    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "simulated");
+    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "launch27");
     const cyKey = preview.schedules.find(row => row.customerName.startsWith("Cy"))!;
     expect(cyKey.status).toBe("ready");
-    expect((await M.migrateLaunch27Schedules(db, { entries: entriesOf(all), window, source: "simulated", actor, scheduleKeys: [cyKey.key], confirmDuplicates: [] })).outcomes[0].result).toBe("migrated");
+    expect((await M.migrateLaunch27Schedules(db, { entries: entriesOf(all), window, source: "launch27", actor, scheduleKeys: [cyKey.key], confirmDuplicates: [] })).outcomes[0].result).toBe("migrated");
   });
 
   it("undo of converted Day Board visits puts every field back exactly (same IDs, earlier portal activity kept)", async () => {
@@ -317,8 +317,8 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
     for (const booking of J.slice(0, 3)) imported.push(await importAsDayBoard(booking));
     const earlier = { leadflowJobId: imported[0].id, cleanerProfileId: cleanerMig, teamId: 880001, jobStatus: "on_the_way", createdAt: new Date(Date.now() - 3_600_000), updatedAt: new Date(Date.now() - 3_600_000) };
     await db.insert(cleanerPortalJobProgress).values(earlier as any);
-    const preview = await M.previewLaunch27Migration(db, entriesOf(J), window, "simulated");
-    const migrated = await M.migrateLaunch27Schedules(db, { entries: entriesOf(J), window, source: "simulated", actor, scheduleKeys: [preview.schedules[0].key], confirmDuplicates: [] });
+    const preview = await M.previewLaunch27Migration(db, entriesOf(J), window, "launch27");
+    const migrated = await M.migrateLaunch27Schedules(db, { entries: entriesOf(J), window, source: "launch27", actor, scheduleKeys: [preview.schedules[0].key], confirmDuplicates: [] });
     expect(migrated.outcomes[0]).toMatchObject({ result: "migrated", visitsConverted: 3 });
     const undone = await M.undoLaunch27Migration(db, { bookingIds: [migrated.outcomes[0].bookingId!] }, actor);
     expect(undone[0]).toMatchObject({ result: "undone" });
@@ -329,12 +329,9 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
     expect(await db.select().from(leadflowJobs).where(inArray(leadflowJobs.launch27BookingId, J.slice(3).map(row => row.id)))).toEqual([]);
   });
 
-  it("the simulated Launch27 source is used only where Launch27 is not connected", async () => {
+  it("Launch27 is the only source: without a Launch27 connection nothing can be read (no simulated records in production)", async () => {
     await db.insert(appSettings).values({ key: "launch27MigrationSimulatedSource", value: JSON.stringify(E), label: "test", fieldType: "textarea" } as any);
-    const reader = await M.launch27MigrationReader(db);
-    expect(reader?.kind).toBe("simulated");
-    const entries = await M.readLaunch27MigrationWindow(reader!, window.dates);
-    expect(entries.map(row => row.booking.id)).toEqual(E.map(row => row.id));
+    expect(await M.launch27MigrationReader(db)).toBeNull();                       // a leftover staging setting is ignored
     const { ENV } = await import("./_core/env");
     const saved = ENV.launch27BearerToken;
     (ENV as any).launch27BearerToken = "test-placeholder-not-a-key";

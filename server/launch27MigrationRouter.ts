@@ -32,7 +32,7 @@ async function readWindow(db: Awaited<ReturnType<typeof dbRequired>>, input: z.i
   let window: ReturnType<typeof migrationWindow>;
   try { window = migrationWindow(input); } catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message }); }
   const reader = await launch27MigrationReader(db);
-  if (!reader) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Launch27 isn't connected here, and there are no simulated Launch27 records." });
+  if (!reader) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Launch27 isn't connected here." });
   try { return { window, reader, entries: await readLaunch27MigrationWindow(reader, window.dates) }; }
   catch (error) { throw new TRPCError({ code: "BAD_GATEWAY" as never, message: (error as Error).message }); }
 }

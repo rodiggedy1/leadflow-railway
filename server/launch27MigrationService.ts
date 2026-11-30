@@ -2,8 +2,8 @@
  * Launch27 → LeadFlow booking migration (Release 2, owner-approved 2026-11-30).
  *
  * Preview (reads only) → migrate selected schedules (one transaction each) → undo (only while nothing has happened since).
- * - Source: the existing Launch27 reader (getCompletedBookingsForDate, read-only). Only where Launch27 is NOT connected
- *   (staging), simulated Launch27 records saved in the "launch27MigrationSimulatedSource" setting are used instead.
+ * - Source: the existing Launch27 reader (getCompletedBookingsForDate, read-only). Without a Launch27 connection there is
+ *   no source and nothing can be previewed or migrated.
  * - Each upcoming Launch27 visit of a schedule becomes a visit of ONE native booking: an imported Day Board visit is
  *   converted in place (same ID, portal activity, photos and history kept); a visit not imported yet is created with the
  *   existing import mapper. Every visit keeps its Launch27 ID, which blocks any re-import.
@@ -16,7 +16,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, isNull } from "drizzle-orm";
 import {
-  appSettings, bookingAssignments, bookingCashAppPayments, bookingFunnelRecords, bookingNotificationDeliveries, bookingPaymentProfiles,
+  bookingAssignments, bookingCashAppPayments, bookingFunnelRecords, bookingNotificationDeliveries, bookingPaymentProfiles,
   bookingSeries, bookings, cleanerPortalJobPhotos, cleanerPortalJobProgress, cleanerPortalJobSignoffs, confirmationCalls, leadflowBookingMessages,
   leadflowJobPayrollAdjustments, leadflowJobs, opsChatMessages, schedulingTeams, type Booking, type LeadflowJob,
 } from "../drizzle/schema";
@@ -43,7 +43,6 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 export const LAUNCH27_MIGRATION_CHANNEL = "launch27_migration";
 export const LAUNCH27_MIGRATION_RECORD_ACTION = "launch27_migration_booking";
-export const LAUNCH27_MIGRATION_SIMULATION_SETTING = "launch27MigrationSimulatedSource";
 export const LAUNCH27_MIGRATION_DEFAULT_DAYS = 45;
 export const LAUNCH27_MIGRATION_MAX_DAYS = NATIVE_RECURRENCE_HORIZON_DAYS;
 const TIME_ZONE = "America/New_York";
@@ -52,7 +51,7 @@ const ACTIVE_VISIT = ["assigned", "unassigned"];
 
 // ── Source ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export type Launch27MigrationEntry = { date: string; booking: Launch27Booking };
-export type Launch27MigrationReader = { kind: "launch27" | "simulated"; read: (date: string) => Promise<Launch27SyncResult> };
+export type Launch27MigrationReader = { kind: "launch27"; read: (date: string) => Promise<Launch27SyncResult> };
 
 const easternDateOf = (value: string) => {
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
@@ -60,25 +59,11 @@ const easternDateOf = (value: string) => {
   return Number.isFinite(time.getTime()) ? getEasternBusinessDate(time) : null;
 };
 
-/** The live Launch27 reader when Launch27 is connected; otherwise (staging only) the saved simulated records, if any. */
-export async function launch27MigrationReader(db: Db): Promise<Launch27MigrationReader | null> {
-  if (ENV.launch27BearerToken) {
-    const { getCompletedBookingsForDate } = await import("./launch27");
-    return { kind: "launch27", read: date => getCompletedBookingsForDate(date, { includeAll: true }) };
-  }
-  const [row] = await db.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, LAUNCH27_MIGRATION_SIMULATION_SETTING)).limit(1);
-  if (!row?.value) return null;
-  let parsed: unknown;
-  try { parsed = JSON.parse(row.value); } catch { throw new Error("The simulated Launch27 records are not valid JSON."); }
-  const records = (Array.isArray(parsed) ? parsed : (parsed as { bookings?: unknown })?.bookings) as Launch27Booking[] | undefined;
-  if (!Array.isArray(records)) throw new Error("The simulated Launch27 records must be a list of bookings.");
-  return {
-    kind: "simulated",
-    read: async date => {
-      const bookingsForDate = records.filter(booking => booking && typeof booking.serviceDate === "string" && easternDateOf(booking.serviceDate) === date);
-      return { date, fetched: bookingsForDate.length, bookings: bookingsForDate };
-    },
-  };
+/** The live Launch27 reader (read only), or null when Launch27 is not connected. */
+export async function launch27MigrationReader(_db: Db): Promise<Launch27MigrationReader | null> {
+  if (!ENV.launch27BearerToken) return null;
+  const { getCompletedBookingsForDate } = await import("./launch27");
+  return { kind: "launch27", read: date => getCompletedBookingsForDate(date, { includeAll: true }) };
 }
 
 /** Reads each date of the window (a few at a time). Any failed date fails the whole read: a partial picture is never used. */

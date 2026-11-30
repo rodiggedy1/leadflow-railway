@@ -52,7 +52,7 @@ export default function Launch27MigrationPanel() {
         <p>Moves customers' upcoming Launch27 bookings into LeadFlow, so staff and AI manage them here. Prices are kept exactly; Day Board visits keep their history, photos and portal activity. Nothing is sent to customers or teams. <b>Payments stay in Launch27.</b></p></div></header>
       <div className="settings-live-fields">
         {status.isLoading ? <Loader2 className="settings-live-loader animate-spin" /> : status.isError ? <div className="settings-live-empty">Only admin staff can use the migration tool.</div> : <>
-          <article className="settings-live-field"><div><b>Launch27 source</b><p>{status.data?.source === "launch27" ? "Live Launch27 (read only)." : status.data?.source === "simulated" ? "Simulated Launch27 records (staging test data). Launch27 isn't connected here." : "Not available: Launch27 isn't connected and there are no simulated records."}</p></div></article>
+          <article className="settings-live-field"><div><b>Launch27 source</b><p>{status.data?.source === "launch27" ? "Live Launch27 (read only)." : "Not available: Launch27 isn't connected here."}</p></div></article>
           <article className="settings-live-field"><div><b>Recurring visits</b><p>{status.data?.recurringVisitsOn ? "On: LeadFlow adds each migrated customer's later visits." : "Off. Turn on Recurring visits (General tab) before migrating: migrated customers rely on it for their visits after the Launch27 dates."}</p></div></article>
           <article className="settings-live-field"><div><b>Preview window</b><p>Upcoming Launch27 visits from tomorrow. A longer window reads Launch27 for more days.</p></div>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -64,7 +64,7 @@ export default function Launch27MigrationPanel() {
     </section>
 
     {data && <section className="settings-card" aria-label="Migration preview">
-      <header><div><span>Preview · {data.source === "simulated" ? "simulated Launch27 records" : "live Launch27"} · {dayLabel(data.window.startDate)} – {dayLabel(data.window.endDate)}</span>
+      <header><div><span>Preview · live Launch27 · {dayLabel(data.window.startDate)} – {dayLabel(data.window.endDate)}</span>
         <h2>{data.schedules.length} schedule{data.schedules.length === 1 ? "" : "s"}</h2>
         <p>{data.totals.ready} ready · {data.totals.needs_confirmation} to confirm · {data.totals.blocked} need review · {data.totals.migrated} already in LeadFlow. Nothing has been changed.</p></div>
         <button type="button" className="settings-save" disabled={!selected.filter(selectable).length || migrate.isPending || !data.recurringVisitsOn} onClick={() => void runMigrate()}>
