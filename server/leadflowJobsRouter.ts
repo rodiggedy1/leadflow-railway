@@ -83,6 +83,12 @@ const dayBoardProcedure = agentPageProcedure("field-management");
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 
 const PAYROLL_INACTIVE_BOOKING_STATUSES = new Set(["cancelled", "rescheduled", "missing_from_launch27"]);
+/**
+ * Native visits dated on or after this day (the first Sunday of the pay week the rule was approved in, 2026-11-30) are
+ * paid to the team on the visit itself, not the booking's default team. Earlier visits keep the previous rule, so past
+ * pay weeks are never recalculated.
+ */
+export const PER_VISIT_TEAM_PAYROLL_FROM = "2026-11-29";
 const payrollBookingInput = z.object({
   jobId: z.number().int().positive(),
   source: z.enum(["booking", "leadflow"]).default("leadflow"),
@@ -129,7 +135,21 @@ async function bookingPayrollPayoutSummary(
     };
   }
 
-  if (job.bookingId !== null) {
+  if (job.bookingId !== null && job.jobDate >= PER_VISIT_TEAM_PAYROLL_FROM) {
+    // From PER_VISIT_TEAM_PAYROLL_FROM the visit's own team is paid (owner, 2026-11-30); a visit marked unassigned earns no pay.
+    if (job.bookingStatus.trim().toLowerCase() === "unassigned") {
+      return {
+        leadflowJobId: job.id,
+        assignedTeamName: job.teamName,
+        canAdjust: false,
+        unavailableReason: "This appointment is unassigned.",
+        basePayCents: null,
+        adjustmentCents: 0,
+        finalPayCents: null,
+        adjustments: [],
+      };
+    }
+  } else if (job.bookingId !== null) {
     const activeAssignments = await db
       .select({ id: bookingAssignments.id })
       .from(bookingAssignments)
@@ -264,15 +284,18 @@ async function leadflowPayrollProjection(db: Db, weekStart: string, requestedTea
     ne(leadflowJobs.bookingStatus, "missing_from_launch27"),
   );
   // Imported jobs store a Launch27 team ID; native jobs store scheduling_teams.id.
-  // Native visits must still have an active assignment to the stored team.
+  // Native visits before PER_VISIT_TEAM_PAYROLL_FROM: unchanged rule (an active booking assignment to the stored team).
+  // From then on (owner, 2026-11-30): each visit is paid to the team on the visit; a visit marked unassigned earns no pay.
   const assignmentFilter = or(
     isNull(leadflowJobs.bookingId),
-    sql`EXISTS (
+    and(sql`${leadflowJobs.jobDate} < ${PER_VISIT_TEAM_PAYROLL_FROM}`, sql`EXISTS (
       SELECT 1 FROM ${bookingAssignments} AS active_assignment
       WHERE active_assignment.bookingId = ${leadflowJobs.bookingId}
         AND active_assignment.teamId = ${leadflowJobs.teamId}
         AND active_assignment.status = 'assigned'
-    )`,
+    )`),
+    and(gte(leadflowJobs.jobDate, PER_VISIT_TEAM_PAYROLL_FROM), isNotNull(leadflowJobs.teamId),
+      sql`LOWER(TRIM(${leadflowJobs.bookingStatus})) <> 'unassigned'`),
   );
   const whereClause = and(
     activeBookingFilter,
