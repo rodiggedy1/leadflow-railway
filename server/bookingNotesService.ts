@@ -16,7 +16,7 @@ import { bookings, cleanerPortalJobProgress, leadflowJobs, opsChatMessages } fro
 import { getLaunch27MigrationMarker } from "./launch27MigrationRegistry";
 import { nativeBookingCustomerNotes } from "./bookingLifecycleService";
 import { appendInstructions } from "./bookingVisitChangeService";
-import { bookingChangeRecords } from "./bookingAppointmentsService";
+import { bookingAppointments, bookingChangeRecords } from "./bookingAppointmentsService";
 import type { getDb } from "./db";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -130,15 +130,17 @@ export async function keepingAppointmentInstructions<T>(tx: Tx, bookingId: numbe
 }
 
 /** General cleaning instructions: saved on the booking and onto every upcoming appointment (after the customer's own
- * booking notes), keeping each appointment's own instructions. `expectedText` must match what staff edited, so one
- * person's save never overwrites another's unseen change. */
-export async function saveGeneralInstructions(tx: Tx, input: { bookingId: number; text: string; expectedText: string | null; actor: NotesActor; today: string; now?: Date }) {
+ * booking notes), keeping each appointment's own instructions. `append` adds a line to the current instructions (nothing
+ * existing can be lost). Otherwise (edit) `expectedText` must match what staff edited, so one person's save never
+ * overwrites another's unseen change. */
+export async function saveGeneralInstructions(tx: Tx, input: { bookingId: number; text: string; expectedText: string | null; append?: boolean; actor: NotesActor; today: string; now?: Date }) {
   const now = input.now ?? new Date();
-  const text = input.text.trim() || null;
-  if (text && text.length > GENERAL_INSTRUCTIONS_MAX) fail("BAD_REQUEST", "The instructions are too long.");
   const [booking] = await tx.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1).for("update");
   if (!booking) return fail("NOT_FOUND", "Booking not found.");
-  if ((booking.companyNotes?.trim() || null) !== (input.expectedText?.trim() || null))
+  if (input.append && !input.text.trim()) fail("BAD_REQUEST", "Enter the instructions to add.");
+  const text = input.append ? appendInstructions(booking.companyNotes?.trim() || null, input.text.trim()) : input.text.trim() || null;
+  if (text && text.length > GENERAL_INSTRUCTIONS_MAX) fail("BAD_REQUEST", "The instructions are too long.");
+  if (!input.append && (booking.companyNotes?.trim() || null) !== (input.expectedText?.trim() || null))
     fail("CONFLICT", "These instructions were changed by someone else. Reload the booking to see the current instructions, then save again.");
   if ((booking.companyNotes?.trim() || null) === text) return { changed: false, text, updatedVisits: 0, by: input.actor, at: now.getTime() };
   await tx.update(bookings).set({ companyNotes: text, updatedAt: now }).where(eq(bookings.id, booking.id));
@@ -187,22 +189,26 @@ export async function addOfficeNote(tx: Tx, input: { bookingId: number; text: st
   return { text, by: input.actor, at: now.getTime() };
 }
 
-/** Everything the Booking CRM's notes section shows (staff only). */
-export async function bookingNotes(q: Q, bookingId: number) {
-  const [booking] = await q.select({ id: bookings.id, companyNotes: bookings.companyNotes, specialRequestNotes: bookings.specialRequestNotes, priceSnapshot: bookings.priceSnapshot })
+/** Everything the Booking CRM's notes section shows (staff only). The upcoming appointments come from the same list
+ * as the Appointments section (the booking's own visit records), for original and migrated bookings alike. */
+export async function bookingNotes(q: Q, bookingId: number, today: string) {
+  const [booking] = await q.select({ id: bookings.id, companyNotes: bookings.companyNotes, specialRequestNotes: bookings.specialRequestNotes, priceSnapshot: bookings.priceSnapshot,
+    requestedLocalDate: bookings.requestedLocalDate, requestedTimeZone: bookings.requestedTimeZone })
     .from(bookings).where(eq(bookings.id, bookingId)).limit(1);
   if (!booking) return fail("NOT_FOUND", "Booking not found.");
   const records = await bookingNoteRecords(q, [bookingId]);
-  const jobs = await q.select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate }).from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId));
-  const dates = new Map(jobs.map(job => [job.id, job.jobDate]));
+  const visits = await bookingAppointments(q as Db, booking, today);
+  const visitOf = new Map(visits.map(visit => [visit.jobId, visit]));
   const byJob = await appointmentInstructionsByJob(q, [bookingId]);
   const lastGeneral = [...records].reverse().find(note => note.kind === "general_instructions");
   return {
     general: { text: booking.companyNotes ?? null, updatedBy: lastGeneral?.by.name ?? null, updatedAt: lastGeneral?.at ?? null },
     customerNotes: (booking.specialRequestNotes ?? []).filter(Boolean),
     launch27StaffNotes: getLaunch27MigrationMarker(booking.priceSnapshot)?.staffNotes ?? null,
-    appointments: Array.from(byJob.entries()).flatMap(([jobId, list]) => list.map(entry => ({ jobId, jobDate: dates.get(jobId) ?? null, ...entry })))
+    appointments: Array.from(byJob.entries()).flatMap(([jobId, list]) => list.map(entry => ({ jobId, jobDate: visitOf.get(jobId)?.date ?? null, jobTime: visitOf.get(jobId)?.time ?? null, ...entry })))
       .sort((a, b) => b.at - a.at),
+    upcoming: visits.filter(visit => visit.state === "scheduled" && visit.date >= today)
+      .map(visit => ({ jobId: visit.jobId, date: visit.date, time: visit.time, teamName: visit.teamName })),
     office: records.filter(note => note.kind === "office_note").map(note => ({ text: note.text ?? "", by: note.by.name, at: note.at })).sort((a, b) => b.at - a.at),
   };
 }

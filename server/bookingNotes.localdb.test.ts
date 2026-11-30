@@ -210,6 +210,42 @@ run("Booking CRM notes: general instructions, one appointment's instructions, of
     expect(network.calls).toEqual([]);
   });
 
+  it("the appointment picker lists every upcoming visit with its date and time (original and migrated); none once there are none", async () => {
+    for (const c of await both()) {
+      const bookingsApi = await api();
+      const notes = await bookingsApi.notes({ bookingId: c.b });
+      const expected = (await visitsOf(c.b)).filter((row: any) => row.jobDate >= today() && row.bookingStatus === "assigned").map((row: any) => row.id);
+      expect(expected.length, c.kind).toBeGreaterThanOrEqual(3);
+      expect(notes.upcoming.map((visit: any) => visit.jobId), c.kind).toEqual(expected);
+      expect(notes.upcoming[0], c.kind).toMatchObject({ jobId: c.visits[0], date: addDays(today(), 2), time: "10:00" });
+      // The same list as the Appointments section (never the completed past visit).
+      const shownUpcoming = (await bookingsApi.appointments({ bookingId: c.b })).appointments.filter((row: any) => row.state === "scheduled").map((row: any) => row.jobId);
+      expect(notes.upcoming.map((visit: any) => visit.jobId), c.kind).toEqual(shownUpcoming);
+      expect(notes.upcoming.map((visit: any) => visit.jobId), c.kind).not.toContain(c.past);
+      // An appointment note carries its appointment's date and time.
+      await bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: c.visits[1], text: "Picker test note" });
+      expect((await bookingsApi.notes({ bookingId: c.b })).appointments[0], c.kind).toMatchObject({ jobId: c.visits[1], jobDate: addDays(today(), 9), jobTime: "10:00" });
+      // All upcoming visits cancelled: nothing to pick.
+      await pool.query("UPDATE leadflow_jobs SET bookingStatus = 'cancelled' WHERE bookingId = ? AND jobDate >= ?", [c.b, today()]);
+      expect((await bookingsApi.notes({ bookingId: c.b })).upcoming, c.kind).toEqual([]);
+    }
+  });
+
+  it("general note 'add a line' adds to the current instructions and can never overwrite them (even if someone saved meanwhile)", async () => {
+    for (const c of await both()) {
+      const bookingsApi = await api();
+      const start = (await bookingsApi.notes({ bookingId: c.b })).general.text;
+      await bookingsApi.saveGeneralInstructions({ bookingId: c.b, text: "Line from Jane", expectedText: null, append: true });
+      // A second person adds a line from an older screen (expectedText is stale): still only added, nothing lost.
+      await bookingsApi.saveGeneralInstructions({ bookingId: c.b, text: "Line from Sam", expectedText: "stale", append: true });
+      const general = [start, "Line from Jane", "Line from Sam"].filter(Boolean).join("\n");
+      expect((await bookingOf(c.b)).companyNotes, c.kind).toBe(general);
+      const visit = (await visitsOf(c.b)).find((row: any) => row.id === c.visits[0]);
+      expect(visit.customerNotes, c.kind).toBe([c.kind === "migrated" ? "Gate code on file" : "", general].filter(Boolean).join("\n"));
+      await expect(bookingsApi.saveGeneralInstructions({ bookingId: c.b, text: "  ", expectedText: null, append: true }), c.kind).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+  });
+
   it("office notes: staff only, added (never overwritten) with who and when; never in any cleaner or customer data", async () => {
     for (const c of await both()) {
       const bookingsApi = await api();

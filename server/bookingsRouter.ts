@@ -1175,10 +1175,10 @@ export const bookingsRouter = router({
     .query(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
-      return notesCall(() => bookingNotes(db, input.bookingId));
+      return notesCall(() => bookingNotes(db, input.bookingId, getEasternBusinessDate()));
     }),
   saveGeneralInstructions: bookingsAgentProcedure
-    .input(z.object({ bookingId: z.number().int().positive(), text: z.string().max(GENERAL_INSTRUCTIONS_MAX), expectedText: z.string().max(GENERAL_INSTRUCTIONS_MAX).nullable() }))
+    .input(z.object({ bookingId: z.number().int().positive(), text: z.string().max(GENERAL_INSTRUCTIONS_MAX), expectedText: z.string().max(GENERAL_INSTRUCTIONS_MAX).nullable(), append: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });

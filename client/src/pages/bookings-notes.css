@@ -1,20 +1,39 @@
-/* Booking CRM notes (owner, 2026-11-30): three clearly separated blocks near the top of the booking drawer. */
-.bcr-notes { display: grid; gap: 10px; }
-.bcr-notes-block { padding: 9px 10px; display: grid; gap: 6px; border: 1px solid #383838; border-radius: 7px; background: #1d1d1d; }
-.bcr-notes-block.office { border-color: #5a4a2a; background: rgba(196, 148, 38, .06); }
-.bcr-notes-block h4 { margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #ececec; font-size: 11px; font-weight: 600; }
-.bcr-notes-block h4 small { color: #8d8d8d; font-size: 9px; font-weight: 500; letter-spacing: 0; text-transform: none; }
-.bcr-notes-hint { margin: 0; color: #8d8d8d; font-size: 10px; line-height: 14px; }
-.bcr-notes-block textarea { width: 100%; min-height: 64px; padding: 7px 8px; border: 1px solid #3a3a3a; border-radius: 5px; background: #151515; color: #e6e6e6; font-size: 11px; line-height: 15px; resize: vertical; box-sizing: border-box; }
-.bcr-notes-block textarea[readonly] { color: #bdbdbd; }
-.bcr-notes-block select { width: 100%; height: 28px; padding: 0 6px; border: 1px solid #3a3a3a; border-radius: 5px; background: #151515; color: #e6e6e6; font-size: 11px; }
-.bcr-notes-label { color: #7c7c7c; font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-.bcr-notes-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.bcr-notes-actions button { height: 26px; padding: 0 10px; border: 1px solid #6c59fa; border-radius: 5px; background: #5a48e8; color: #fff; font-size: 10px; font-weight: 600; cursor: pointer; }
-.bcr-notes-actions button:disabled { border-color: #3a3a3a; background: #2a2a2a; color: #8d8d8d; cursor: default; }
-.bcr-notes-meta { color: #8d8d8d; font-size: 9px; line-height: 13px; }
-.bcr-notes-saved { color: #a8dabd; font-size: 10px; font-weight: 600; }
-.bcr-notes-error { color: #e99a9a; font-size: 10px; line-height: 14px; }
-.bcr-notes-list { margin: 0; padding: 0; display: grid; gap: 5px; list-style: none; }
-.bcr-notes-list li { padding: 6px 8px; display: grid; gap: 2px; border-radius: 5px; background: #232323; color: #d6d6d6; font-size: 10px; line-height: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.bcr-notes-empty { color: #7c7c7c; font-size: 10px; }
+/* Booking CRM notes (owner, 2026-11-30): one compact section; three add buttons, one small form at a time, a short list. */
+.bcr-notes { display: grid; gap: 6px; }
+.bcr-notes-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.bcr-notes-head > small { color: #8d8d8d; font-size: 9px; font-weight: 700; letter-spacing: .1em; }
+.bcr-notes-buttons { display: flex; gap: 4px; flex-wrap: wrap; }
+.bcr-notes-buttons button { height: 22px; padding: 0 7px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid #3a3a3a; border-radius: 5px; background: #232323; color: #d6d6d6; font-size: 10px; cursor: pointer; }
+.bcr-notes-buttons button[aria-pressed="true"] { border-color: #6c59fa; background: rgba(96, 75, 244, .18); color: #fff; }
+.bcr-notes-buttons button:disabled { color: #6f6f6f; cursor: default; }
+.bcr-notes-form { padding: 6px; display: grid; gap: 5px; border: 1px solid #343434; border-radius: 6px; background: #1b1b1b; }
+.bcr-notes-form textarea { width: 100%; min-height: 0; padding: 5px 7px; border: 1px solid #3a3a3a; border-radius: 5px; background: #151515; color: #e6e6e6; font-size: 11px; line-height: 15px; resize: vertical; box-sizing: border-box; }
+.bcr-notes-form select { width: 100%; height: 26px; padding: 0 6px; border: 1px solid #3a3a3a; border-radius: 5px; background: #151515; color: #e6e6e6; font-size: 11px; }
+.bcr-notes-modes { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.bcr-notes-modes button { height: 20px; padding: 0 7px; border: 1px solid #3a3a3a; border-radius: 999px; background: transparent; color: #bdbdbd; font-size: 10px; cursor: pointer; }
+.bcr-notes-modes button[aria-checked="true"] { border-color: #6c59fa; color: #fff; }
+.bcr-notes-modes button:disabled { color: #666; cursor: default; }
+.bcr-notes-modes span { margin-left: auto; color: #8d8d8d; font-size: 9px; }
+.bcr-notes-private { display: inline-flex; align-items: center; gap: 4px; color: #d9b46c; font-size: 9px; }
+.bcr-notes-actions { display: flex; gap: 5px; }
+.bcr-notes-actions button { height: 22px; padding: 0 10px; border: 1px solid #3a3a3a; border-radius: 5px; background: #232323; color: #d0d0d0; font-size: 10px; cursor: pointer; }
+.bcr-notes-actions button.primary { border-color: #6c59fa; background: #5a48e8; color: #fff; font-weight: 600; }
+.bcr-notes-actions button:disabled { opacity: .5; cursor: default; }
+.bcr-notes-saved { margin: 0; color: #a8dabd; font-size: 10px; font-weight: 600; }
+.bcr-notes-error { margin: 0; color: #e99a9a; font-size: 10px; line-height: 14px; }
+.bcr-notes-empty { margin: 0; color: #7c7c7c; font-size: 10px; }
+.bcr-notes-list { margin: 0; padding: 0; display: grid; list-style: none; }
+.bcr-note { padding: 4px 0; display: grid; gap: 1px; border-top: 1px solid #2a2a2a; }
+.bcr-note:first-child { border-top: 0; }
+.bcr-note p { margin: 0; color: #dcdcdc; font-size: 11px; line-height: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bcr-note-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 9px; line-height: 13px; }
+.bcr-note-type { display: inline-flex; align-items: center; gap: 2px; padding: 0 5px; border-radius: 3px; background: #2a2a2a; color: #cfcfcf; font-weight: 700; letter-spacing: .02em; }
+.bcr-note-type.general { background: rgba(59, 139, 95, .2); color: #a8dabd; }
+.bcr-note-type.appointment { background: rgba(96, 75, 244, .2); color: #c9c0ff; }
+.bcr-note-type.staff { background: rgba(196, 148, 38, .18); color: #e4bd6a; }
+.bcr-note-private { color: #e4bd6a; font-weight: 600; }
+.bcr-note-when { color: #ececec; font-weight: 700; }
+.bcr-note-scope { color: #9a9a9a; }
+.bcr-note-by { margin-left: auto; color: #7f7f7f; }
+.bcr-notes-more { justify-self: start; height: 20px; padding: 0; border: 0; background: transparent; color: #a99dff; font-size: 10px; cursor: pointer; }
+.bcr-appointment-note { color: #c9c0ff !important; }

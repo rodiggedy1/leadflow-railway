@@ -50,7 +50,7 @@ describe("native booking drawer commercial edits", () => {
       "NativeBookingCommercialEditor",
       "Extras &amp; price",
       "Final price ($)",
-      "Cleaning instructions (every appointment)",
+      "General note",
       "Future visits remain",
       'active.source === "booking" && (',
       'active.source === "booking" ? (',
