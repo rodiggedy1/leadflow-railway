@@ -177,13 +177,12 @@ run("Booking CRM notes: general instructions, one appointment's instructions, of
       expect(appointment.changes.map((change: any) => [change.label, change.by]), c.kind).toContainEqual(["Instructions added: Please also clean inside the oven", "Jane Office (fictional)"]);
       const job = (await portalWeek()).find((row: any) => row.portalJobKey === `leadflow:${c.visits[0]}`);
       expect(job?.customerNotes, c.kind).toBe(`${c.general}\nPlease also clean inside the oven`);
-      // Refused: a past appointment, another booking's appointment, an appointment the cleaners started, an exact repeat.
+      // Refused: a past appointment and another booking's appointment. Allowed (owner): an appointment the cleaners started.
       await expect(bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: c.past, text: "x" }), c.kind).rejects.toMatchObject({ code: "BAD_REQUEST" });
       const other = (await nativeCustomer()).visits[1];
       await expect(bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: other, text: "x" }), c.kind).rejects.toMatchObject({ code: "NOT_FOUND" });
       await pool.query("INSERT INTO cleaner_portal_job_progress (leadflowJobId, cleanerProfileId, teamId, jobStatus, startedAt, createdAt, updatedAt) VALUES (?, ?, ?, 'in_progress', NOW(), NOW(), NOW())", [c.visits[1], cleanerId, team]);
-      await expect(bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: c.visits[1], text: "x" }), c.kind).rejects.toMatchObject({ code: "BAD_REQUEST" });
-      await expect(bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: c.visits[0], text: "Please also clean inside the oven" }), c.kind).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: c.visits[1], text: "Started visit note" }), c.kind).resolves.toMatchObject({ jobId: c.visits[1] });
     }
     expect(network.calls).toEqual([]);
   });
@@ -225,6 +224,12 @@ run("Booking CRM notes: general instructions, one appointment's instructions, of
       // An appointment note carries its appointment's date and time.
       await bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: c.visits[1], text: "Picker test note" });
       expect((await bookingsApi.notes({ bookingId: c.b })).appointments[0], c.kind).toMatchObject({ jobId: c.visits[1], jobDate: addDays(today(), 9), jobTime: "10:00" });
+      // Same day, any status (owner): a visit today that is already marked completed can still take a note.
+      const sameDay = (await visitsOf(c.b)).find((row: any) => row.id === c.visits[0]);
+      await db.update(leadflowJobs).set({ jobDate: today(), serviceDateTime: iso(today(), "08:00"), bookingStatus: "completed" }).where(eq(leadflowJobs.id, c.visits[0]));
+      expect((await bookingsApi.notes({ bookingId: c.b })).upcoming.map((visit: any) => visit.jobId), c.kind).toContain(c.visits[0]);
+      await expect(bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: c.visits[0], text: "Same-day note" }), c.kind).resolves.toMatchObject({ jobId: c.visits[0], jobDate: today() });
+      await db.update(leadflowJobs).set({ jobDate: sameDay.jobDate, serviceDateTime: sameDay.serviceDateTime, bookingStatus: sameDay.bookingStatus }).where(eq(leadflowJobs.id, c.visits[0]));
       // All upcoming visits cancelled: nothing to pick.
       await pool.query("UPDATE leadflow_jobs SET bookingStatus = 'cancelled' WHERE bookingId = ? AND jobDate >= ?", [c.b, today()]);
       expect((await bookingsApi.notes({ bookingId: c.b })).upcoming, c.kind).toEqual([]);
