@@ -137,26 +137,55 @@ run("Release 1: native scheduling foundations", { timeout: 180_000 }, () => {
     await setSwitch(false);
   });
 
-  it("a frequency change replaces only not-yet-happened generated visits; skipped visits stay; team activity blocks it", async () => {
+  it("frequency change (Ada): completed visit untouched, the next visit kept exactly, later visits every 3 weeks from it at the new price", async () => {
     await setSwitch(true);
-    const b = await booking({ firstInDays: -14 });
+    const b = await booking({ status: "completed", firstStatus: "completed" });               // like Ada: signed off 7 days ago
     await extend([b.id]);
-    const rows = await visitsOf(b.id);
-    const { skipNativeVisit } = await import("./bookingSkipVisitService");
-    await skipNativeVisit(db, { bookingId: b.id, jobId: rows[3].id, actorAgentId: 1 });
+    const before = await visitsOf(b.id);
+    const [completed, next] = before;                                                          // next = today (first visit + 7)
+    expect(next.jobDate).toBe(addDays(b.first, 7));
     const { updateCanonicalBookingDetails } = await import("./bookingsRouter");
     await db.transaction((tx: any) => updateCanonicalBookingDetails(tx, { bookingId: b.id, recurrence: "triweekly" } as any));
     const after = await visitsOf(b.id);
-    const kept = after.filter((r: any) => r.jobDate <= today);
-    expect(kept.map((r: any) => r.id)).toEqual(rows.filter((r: any) => r.jobDate <= today).map((r: any) => r.id));
-    expect(after.some((r: any) => r.id === rows[3].id && r.bookingStatus === "cancelled")).toBe(true);
-    const lastKept = kept.filter((r: any) => !["cancelled"].includes(r.bookingStatus)).at(-1);
-    const fresh = after.filter((r: any) => r.jobDate > today && r.bookingStatus !== "cancelled");
-    expect(fresh[0].jobDate).toBe(addDays(lastKept.jobDate, 21));
-    expect(fresh.every((r: any, i: number) => i === 0 || r.jobDate === addDays(fresh[i - 1].jobDate, 21))).toBe(true);
-    expect(fresh.every((r: any) => r.frequency === "Tri-weekly")).toBe(true);
-    // A future visit with team-portal activity blocks the next frequency change; nothing changes.
-    await db.insert(cleanerPortalJobProgress).values({ leadflowJobId: fresh[1].id, cleanerProfileId: 1, teamId: 1, jobStatus: "on_the_way", createdAt: new Date(), updatedAt: new Date() } as any);
+    expect(after[0]).toEqual(completed);                                                       // completed: exactly as it was
+    const kept = after.find((r: any) => r.id === next.id);
+    expect(kept).toMatchObject({ jobDate: next.jobDate, serviceDateTime: next.serviceDateTime, jobTotalCents: next.jobTotalCents, teamId: next.teamId,
+      teamName: next.teamName, customerNotes: next.customerNotes, customerPhone: next.customerPhone, bookingStatus: "assigned" });
+    const [saved] = await db.select().from(bookings).where(eq(bookings.id, b.id));
+    const later = after.filter((r: any) => r.jobDate > next.jobDate);
+    const expected: string[] = []; for (let d = addDays(next.jobDate, 21); d <= addDays(today, 90); d = addDays(d, 21)) expected.push(d);
+    expect(later.map((r: any) => r.jobDate)).toEqual(expected);                                // every 21 days from the kept visit
+    expect(later.every((r: any) => r.jobTotalCents === saved.futureVisitTotalCents && r.teamId === next.teamId && r.customerNotes === next.customerNotes
+      && r.serviceDateTime === iso(r.jobDate) && r.frequency === "Tri-weekly")).toBe(true);     // the normal tri-weekly price, same team/notes/time
+    expect(saved.futureVisitTotalCents).not.toBe(next.jobTotalCents);                         // the new frequency's discount applies to later visits
+    expect(tails(after).map((r: any) => r.jobDate)).toEqual([expected.at(-1)]);
+    expect((await extend([b.id])).visitsCreated).toBe(0);                                     // no extra run needed
+    await setSwitch(false);
+  });
+
+  it("frequency change keeps skipped visits, keeps fixed (migrated) prices, and is blocked by team activity on a later visit", async () => {
+    await setSwitch(true);
+    const b = await booking({ firstInDays: -14 });
+    await db.update(bookings).set({ manualAmountOverrides: { version: 1, revision: 0, visits: [], seriesRules: [{ fromDate: addDays(today, -30), amountCents: 15555 }], history: [] } as any })
+      .where(eq(bookings.id, b.id));
+    await extend([b.id]);
+    const rows = await visitsOf(b.id);
+    const next = rows.find((r: any) => r.jobDate >= today)!;
+    const skippedRow = rows.find((r: any) => r.jobDate > addDays(next.jobDate, 14))!;
+    const { skipNativeVisit } = await import("./bookingSkipVisitService");
+    await skipNativeVisit(db, { bookingId: b.id, jobId: skippedRow.id, actorAgentId: 1 });
+    const { updateCanonicalBookingDetails } = await import("./bookingsRouter");
+    await db.transaction((tx: any) => updateCanonicalBookingDetails(tx, { bookingId: b.id, recurrence: "biweekly" } as any));
+    const after = await visitsOf(b.id);
+    expect(after.filter((r: any) => r.jobDate < today).map((r: any) => r.id)).toEqual(rows.filter((r: any) => r.jobDate < today).map((r: any) => r.id));
+    expect(after.find((r: any) => r.id === next.id)).toMatchObject({ jobDate: next.jobDate, jobTotalCents: next.jobTotalCents });
+    expect(after.find((r: any) => r.id === skippedRow.id)).toMatchObject({ bookingStatus: "cancelled", jobDate: skippedRow.jobDate }); // skip kept
+    const later = after.filter((r: any) => r.jobDate > next.jobDate && r.bookingStatus !== "cancelled");
+    expect(later.every((r: any, i: number) => r.jobDate === addDays(next.jobDate, 14 * (i + 1)) || (r.jobDate === addDays(next.jobDate, 14 * (i + 2))))).toBe(true);
+    expect(later.every((r: any) => r.jobTotalCents === 15555)).toBe(true);                     // fixed price stays fixed
+    expect(after.filter((r: any) => r.jobDate === skippedRow.jobDate).length).toBe(1);        // the skipped date is never refilled
+    // A later visit with team-portal activity blocks the next frequency change; nothing changes.
+    await db.insert(cleanerPortalJobProgress).values({ leadflowJobId: later[1].id, cleanerProfileId: 1, teamId: 1, jobStatus: "on_the_way", createdAt: new Date(), updatedAt: new Date() } as any);
     const snapshot = await visitsOf(b.id);
     await expect(db.transaction((tx: any) => updateCanonicalBookingDetails(tx, { bookingId: b.id, recurrence: "weekly" } as any))).rejects.toThrow(/already has activity/);
     expect(await visitsOf(b.id)).toEqual(snapshot);

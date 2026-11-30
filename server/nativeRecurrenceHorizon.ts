@@ -161,18 +161,35 @@ export async function runNativeRecurrenceIfEnabled(db: Db, by: string): Promise<
   return summary;
 }
 
+const SCHEDULED = ["assigned", "unassigned"];
+const isScheduled = (row: LeadflowJob) => SCHEDULED.includes(row.bookingStatus.trim().toLowerCase());
+/** The next visit that has not happened yet (today counts): the one a frequency change keeps exactly as it is. */
+const pickNextVisit = (rows: LeadflowJob[], today: string) =>
+  rows.filter(row => row.jobDate >= today && isScheduled(row)).sort((a, b) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id)[0] ?? null;
+export async function nextScheduledVisit(tx: Tx, bookingId: number, today = getEasternBusinessDate()): Promise<LeadflowJob | null> {
+  return pickNextVisit(await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId)), today);
+}
+
 /**
- * Frequency change on a recurring booking (owner, 2026-11-30): its future visits that were created on the old schedule
- * and have not happened (today or later is kept; only later dates, still assigned/unassigned, no team-portal progress,
- * sign-off, photo or message) are replaced on the new schedule. Skipped/cancelled visits stay as they are. Any future
- * visit with team activity blocks the change. Done only while recurring visits are switched on; otherwise the visits are
- * left exactly as before (existing behavior).
+ * Frequency change on a recurring booking (owner, 2026-11-30):
+ * - The next scheduled visit stays exactly as it was before the save: date, time, team, instructions and price (`anchor`,
+ *   read before the save, gives back its price after the booking-wide update). It is the anchor of the new schedule.
+ * - The not-yet-happened visits AFTER it (still assigned/unassigned, no team-portal progress, sign-off, photo, message or
+ *   payroll adjustment) are replaced on the new frequency, counted from the anchor; they take the booking's normal price
+ *   for the new frequency (fixed amounts of migrated bookings stay fixed). Completed and skipped/cancelled visits are
+ *   never touched; any later visit with team activity blocks the change. With no upcoming visit, the latest visit anchors.
+ * - The replacement runs only while recurring visits are switched on; otherwise the visits stay where they are (as before).
  */
-export async function replaceFutureVisitsForNewFrequency(tx: Tx, bookingId: number, today = getEasternBusinessDate()): Promise<{ removed: number; created: number } | null> {
+export async function replaceFutureVisitsForNewFrequency(tx: Tx, bookingId: number, anchor: Pick<LeadflowJob, "id" | "jobTotalCents"> | null = null,
+  today = getEasternBusinessDate()): Promise<{ removed: number; created: number } | null> {
+  if (anchor) await tx.update(leadflowJobs).set({ jobTotalCents: anchor.jobTotalCents })
+    .where(and(eq(leadflowJobs.id, anchor.id), eq(leadflowJobs.bookingId, bookingId), inArray(leadflowJobs.bookingStatus, SCHEDULED)));
   const [setting] = await tx.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, NATIVE_RECURRENCE_SETTING)).limit(1);
   if (setting?.value !== "true") return null;
   const rows = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId)).for("update");
-  const future = rows.filter(row => row.jobDate > today && row.origin === "leadflow_recurrence" && ["assigned", "unassigned"].includes(row.bookingStatus.trim().toLowerCase()));
+  const next = pickNextVisit(rows, today);
+  const after = next ? next.jobDate : today;
+  const future = rows.filter(row => row.jobDate > after && row.origin === "leadflow_recurrence" && isScheduled(row));
   if (future.length) {
     const ids = future.map(row => row.id);
     // One query at a time on the transaction's single connection.
@@ -188,9 +205,9 @@ export async function replaceFutureVisitsForNewFrequency(tx: Tx, bookingId: numb
     }
     await tx.delete(leadflowJobs).where(inArray(leadflowJobs.id, ids));
   }
-  // The latest remaining visit that carries the schedule continues it on the new frequency.
+  // The kept next visit (or, without one, the latest remaining visit) continues the schedule on the new frequency.
   const remaining = rows.filter(row => !future.some(gone => gone.id === row.id) && CARRIES_SCHEDULE(row))
-    .sort((a, b) => b.jobDate.localeCompare(a.jobDate) || b.id - a.id);
+    .sort((a, b) => (next && a.id === next.id ? -1 : next && b.id === next.id ? 1 : 0) || b.jobDate.localeCompare(a.jobDate) || b.id - a.id);
   if (remaining.length) {
     await tx.update(leadflowJobs).set({ nextOccurrenceCreatedAt: null }).where(eq(leadflowJobs.id, remaining[0].id));
     for (const row of remaining.slice(1).filter(row => row.nextOccurrenceCreatedAt === null))
