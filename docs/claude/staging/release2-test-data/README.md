@@ -56,3 +56,14 @@ Nothing is sent or charged. All rows carry the marker `(Release 2 Test)`.
    ```bash
    bash docs/claude/staging/release2-test-data/staging-release2-test-data.sh --remove
    ```
+
+## What staging can't show: operations
+
+Field Management reminders, ETA calls and tracker texts run from the rows "Sync from Launch27" builds for a date. Staging has no Launch27 connection, so that sync can't run there. These rules were therefore tested locally, against a stand-in for Launch27:
+
+- A migrated customer's operational appointment is the LeadFlow visit (its date, time, team and price). Launch27's copy never enters operations, and an existing copy is removed.
+- Classic payroll pays a migrated visit once, from the LeadFlow visit's operations row. It uses the same pay share and arithmetic as before, and still reads only its own table.
+- **Moved visit:** its operations row moves to the new date immediately, so messages go out for the new date.
+- **Skipped or cancelled visit:** its row is removed immediately, so nothing is sent for it.
+- **Review requests:** Launch27's completed copy of a migrated visit never becomes a review request, from either the button or the nightly sync.
+- **Separate schedules:** another Launch27 schedule for the same customer and address is never hidden. That covers a different service, frequency, weekday or day of the month, and any one-time booking.
