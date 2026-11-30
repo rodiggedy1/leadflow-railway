@@ -23,6 +23,7 @@ import {
   House,
   ImageIcon,
   Loader2,
+  Lock,
   MapPin,
   MessageCircle,
   MoreHorizontal,
@@ -752,137 +753,129 @@ function NativeBookingCommercialEditor({
   );
 }
 
-// ───────────── Notes (owner, 2026-11-30): three kinds, each saved on its own, never with prices or extras ─────────────
+// ───────────── Notes (owner, 2026-11-30): one compact section; each kind saved on its own, never with prices or extras ─────────────
 const noteTime = (at: number | null | undefined) => at
-  ? new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })
+  ? new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
   : "";
 const noteError = (error: unknown) => (error as { message?: string })?.message || "Please try again.";
-function BookingNotesSection({ model, bookingId }: { model: any; bookingId: number }) {
+const appointmentLabel = (date: string | null, time: string | null) => date ? `${displayDate(date)}${time ? ` · ${displayTime(time)}` : ""}` : "Appointment";
+type NoteForm = "general" | "appointment" | "staff";
+type NoteRow = { key: string; kind: "general" | "customer" | "imported" | "appointment" | "staff"; label: string; scope?: string; text: string; by?: string | null; at?: number | null };
+function BookingNotesSection({ bookingId }: { model?: any; bookingId: number }) {
   const notesQuery = trpc.bookings.notes.useQuery({ bookingId }, { staleTime: 10_000 });
   const saveGeneral = trpc.bookings.saveGeneralInstructions.useMutation({ retry: false });
   const addAppointment = trpc.bookings.addAppointmentInstructions.useMutation({ retry: false });
   const addOffice = trpc.bookings.addOfficeNote.useMutation({ retry: false });
   const notes = notesQuery.data;
-  const serverGeneral = notes?.general.text ?? "";
-  const [general, setGeneral] = useState<{ bookingId: number; base: string; text: string } | null>(null);
-  const generalDraft = general && general.bookingId === bookingId && general.base === serverGeneral ? general.text : serverGeneral;
-  const [appointmentJobId, setAppointmentJobId] = useState<number | null>(null);
-  const [appointmentText, setAppointmentText] = useState("");
-  const [officeText, setOfficeText] = useState("");
-  const [message, setMessage] = useState<{ bookingId: number; block: "general" | "appointment" | "office"; text: string; error: boolean } | null>(null);
-  useEffect(() => { setGeneral(null); setAppointmentJobId(null); setAppointmentText(""); setOfficeText(""); setMessage(null); }, [bookingId]);
-  const today: string = model.appointmentsQuery?.data?.today ?? "";
-  const upcoming: any[] = (model.appointmentsQuery?.data?.appointments ?? []).filter((appointment: any) => appointment.state === "scheduled" && appointment.date >= today);
-  const selectedJobId = upcoming.some(appointment => appointment.jobId === appointmentJobId) ? appointmentJobId
-    : upcoming.find(appointment => appointment.jobId === model.activeAppointmentJobId)?.jobId ?? upcoming[0]?.jobId ?? null;
-  const refresh = () => { void notesQuery.refetch(); model.refreshBookingAndFunnelQueries?.(); };
-  const shown = (block: "general" | "appointment" | "office") => message && message.bookingId === bookingId && message.block === block ? message : null;
+  const [form, setForm] = useState<NoteForm | null>(null);
+  const [generalMode, setGeneralMode] = useState<"add" | "edit">("add");
+  const [text, setText] = useState("");
+  const [jobId, setJobId] = useState<number | null>(null);
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => { setForm(null); setText(""); setJobId(null); setMessage(null); setShowAll(false); }, [bookingId]);
+  const upcoming = notes?.upcoming ?? [];
+  const selectedJobId = upcoming.some(visit => visit.jobId === jobId) ? jobId : upcoming[0]?.jobId ?? null;
   const busy = saveGeneral.isPending || addAppointment.isPending || addOffice.isPending;
-  const generalChanged = generalDraft.trim() !== serverGeneral.trim();
-  const onSaveGeneral = async () => {
+  const open = (next: NoteForm) => {
+    if (form === next) { setForm(null); return; }
+    setForm(next); setMessage(null); setGeneralMode("add"); setText(""); setJobId(null);
+  };
+  const chooseGeneralMode = (mode: "add" | "edit") => { setGeneralMode(mode); setText(mode === "edit" ? notes?.general.text ?? "" : ""); };
+  const done = (summary: string) => { setForm(null); setText(""); setMessage({ text: summary, error: false }); void notesQuery.refetch(); };
+  const failed = (error: unknown) => { setMessage({ text: `Not saved: ${noteError(error)}`, error: true }); void notesQuery.refetch(); };
+  const submit = async () => {
+    if (!notes || busy) return;
     try {
-      const result = await saveGeneral.mutateAsync({ bookingId, text: generalDraft, expectedText: notes?.general.text ?? null });
-      setGeneral(null);
-      setMessage({ bookingId, block: "general", error: false, text: result.changed
-        ? `Saved. Cleaning instructions updated${result.updatedVisits ? ` on ${result.updatedVisits} upcoming appointment${result.updatedVisits === 1 ? "" : "s"}` : ""}.`
-        : "No changes to save." });
-    } catch (error) { setMessage({ bookingId, block: "general", error: true, text: `Not saved: ${noteError(error)}` }); }
-    refresh();
+      if (form === "general") {
+        if (generalMode === "edit") {
+          // Editing replaces the instructions: make removing existing lines a deliberate choice.
+          const kept = new Set(text.split("\n").map(line => line.trim()).filter(Boolean));
+          const removed = (notes.general.text ?? "").split("\n").map(line => line.trim()).filter(line => line && !kept.has(line));
+          if (removed.length && !window.confirm(`This removes ${removed.length} existing line${removed.length === 1 ? "" : "s"} of the general instructions. Continue?`)) return;
+        }
+        const result = await saveGeneral.mutateAsync({ bookingId, text, expectedText: notes.general.text ?? null, append: generalMode === "add" });
+        done(result.changed ? `General note saved${result.updatedVisits ? ` · ${result.updatedVisits} upcoming appointment${result.updatedVisits === 1 ? "" : "s"} updated` : ""}.` : "No changes to save.");
+      } else if (form === "appointment" && selectedJobId !== null) {
+        const result = await addAppointment.mutateAsync({ bookingId, jobId: selectedJobId, text });
+        const visit = upcoming.find(row => row.jobId === result.jobId);
+        done(`Appointment note saved for ${appointmentLabel(result.jobDate, visit?.time ?? null)}.`);
+      } else if (form === "staff") {
+        await addOffice.mutateAsync({ bookingId, text });
+        done("Staff note saved.");
+      }
+    } catch (error) { failed(error); }
   };
-  const onAddAppointment = async () => {
-    if (selectedJobId === null) return;
-    try {
-      const result = await addAppointment.mutateAsync({ bookingId, jobId: selectedJobId, text: appointmentText });
-      setAppointmentText("");
-      setMessage({ bookingId, block: "appointment", error: false, text: `Saved. Added to the ${displayDate(result.jobDate)} appointment only.` });
-    } catch (error) { setMessage({ bookingId, block: "appointment", error: true, text: `Not saved: ${noteError(error)}` }); }
-    refresh();
-  };
-  const onAddOffice = async () => {
-    try {
-      await addOffice.mutateAsync({ bookingId, text: officeText });
-      setOfficeText("");
-      setMessage({ bookingId, block: "office", error: false, text: "Saved. Office note added." });
-    } catch (error) { setMessage({ bookingId, block: "office", error: true, text: `Not saved: ${noteError(error)}` }); }
-    void notesQuery.refetch();
-  };
-  const status = (block: "general" | "appointment" | "office") => {
-    const current = shown(block);
-    return current ? <p className={current.error ? "bcr-notes-error" : "bcr-notes-saved"} role={current.error ? "alert" : "status"}>{current.text}</p> : null;
-  };
+  const rows: NoteRow[] = !notes ? [] : [
+    ...(notes.general.text ? [{ key: "general", kind: "general" as const, label: "General", scope: "All upcoming appointments", text: notes.general.text, by: notes.general.updatedBy, at: notes.general.updatedAt }] : []),
+    ...(notes.customerNotes.length ? [{ key: "customer", kind: "customer" as const, label: "Customer note", scope: "From the booking", text: notes.customerNotes.join("\n") }] : []),
+    ...(notes.launch27StaffNotes ? [{ key: "imported", kind: "imported" as const, label: "Launch27 note", scope: "Imported", text: notes.launch27StaffNotes }] : []),
+    ...[...notes.appointments.map((entry, index) => ({ key: `a-${entry.jobId}-${entry.at}-${index}`, kind: "appointment" as const, label: "Appointment",
+        scope: appointmentLabel(entry.jobDate, entry.jobTime), text: entry.text, by: entry.source === "ai" ? `${entry.by} (booking change)` : entry.by, at: entry.at })),
+      ...notes.office.map((entry, index) => ({ key: `s-${entry.at}-${index}`, kind: "staff" as const, label: "Staff", text: entry.text, by: entry.by, at: entry.at }))]
+      .sort((a, b) => (b.at ?? 0) - (a.at ?? 0)),
+  ];
+  const LIMIT = 5;
+  const shown = showAll ? rows : rows.slice(0, LIMIT);
+  const canSubmit = !busy && (form !== "appointment" || selectedJobId !== null)
+    && (form === "general" && generalMode === "edit" ? text.trim() !== (notes?.general.text ?? "").trim() : text.trim().length > 0);
   return (
     <section className="bcr-editor-section bcr-notes" aria-label="Booking notes">
-      <div className="bcr-section-title"><div><small>NOTES</small><h3>Instructions &amp; office notes</h3></div></div>
-      {notesQuery.isLoading ? <p className="bcr-home-line">Loading notes…</p>
+      <div className="bcr-notes-head">
+        <small>NOTES</small>
+        <div className="bcr-notes-buttons" role="group" aria-label="Add a note">
+          <button type="button" aria-pressed={form === "general"} disabled={!notes} onClick={() => open("general")}><Plus size={12} />General note</button>
+          <button type="button" aria-pressed={form === "appointment"} disabled={!notes || upcoming.length === 0}
+            title={notes && upcoming.length === 0 ? "This booking has no upcoming appointments." : undefined} onClick={() => open("appointment")}><Plus size={12} />Appointment note</button>
+          <button type="button" aria-pressed={form === "staff"} disabled={!notes} onClick={() => open("staff")}><Lock size={11} />Staff note</button>
+        </div>
+      </div>
+      {form && notes && (
+        <div className={`bcr-notes-form ${form}`} role="group" aria-label={form === "general" ? "General note" : form === "appointment" ? "Appointment note" : "Staff note"}>
+          {form === "general" && (
+            <div className="bcr-notes-modes" role="radiogroup" aria-label="General note mode">
+              <button type="button" role="radio" aria-checked={generalMode === "add"} onClick={() => chooseGeneralMode("add")}>Add a line</button>
+              <button type="button" role="radio" aria-checked={generalMode === "edit"} disabled={!notes.general.text} onClick={() => chooseGeneralMode("edit")}>Edit all</button>
+              <span>Applies to all upcoming appointments</span>
+            </div>
+          )}
+          {form === "appointment" && (
+            <select value={selectedJobId ?? ""} disabled={busy} aria-label="Appointment" onChange={event => setJobId(Number(event.target.value))}>
+              {upcoming.map(visit => (
+                <option key={visit.jobId} value={visit.jobId}>{appointmentLabel(visit.date, visit.time)}{visit.teamName ? ` · ${visit.teamName}` : ""}</option>
+              ))}
+            </select>
+          )}
+          {form === "staff" && <span className="bcr-notes-private"><Lock size={10} />Private · staff only, never shown to cleaners or the customer</span>}
+          <textarea autoFocus rows={form === "general" && generalMode === "edit" ? 4 : 2} value={text} disabled={busy}
+            maxLength={form === "general" ? 4000 : form === "appointment" ? 1000 : 2000}
+            aria-label={form === "general" ? (generalMode === "edit" ? "Edit general instructions" : "New general instruction") : form === "appointment" ? "Note for this appointment" : "New staff note"}
+            placeholder={form === "general" ? "e.g. Use the side door." : form === "appointment" ? "e.g. Please also clean inside the oven." : "e.g. Customer prefers a call, not a text."}
+            onChange={event => setText(event.target.value)} />
+          <div className="bcr-notes-actions">
+            <button type="button" className="primary" disabled={!canSubmit} onClick={submit}>{busy ? "Saving…" : "Save"}</button>
+            <button type="button" disabled={busy} onClick={() => { setForm(null); setText(""); }}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {message && <p className={message.error ? "bcr-notes-error" : "bcr-notes-saved"} role={message.error ? "alert" : "status"}>{message.text}</p>}
+      {notesQuery.isLoading ? <p className="bcr-notes-empty">Loading notes…</p>
         : notesQuery.isError || !notes ? <p className="bcr-notes-error">Notes could not be loaded. Close and reopen the booking.</p>
-        : <>
-          <div className="bcr-notes-block" aria-label="Cleaning instructions (every appointment)">
-            <h4>Cleaning instructions (every appointment)</h4>
-            <p className="bcr-notes-hint">Shown to the cleaning team on every upcoming appointment. Past and completed appointments are not changed.</p>
-            {notes.customerNotes.length > 0 && <>
-              <span className="bcr-notes-label">Customer's notes from booking</span>
-              <textarea value={notes.customerNotes.join("\n")} readOnly aria-label="Customer's notes from booking" />
-            </>}
-            <span className="bcr-notes-label">Instructions from the office</span>
-            <textarea value={generalDraft} maxLength={4000} disabled={busy} aria-label="Cleaning instructions for every appointment"
-              placeholder="e.g. Use the side door. No bleach in the bathrooms."
-              onChange={event => setGeneral({ bookingId, base: serverGeneral, text: event.target.value })} />
-            <div className="bcr-notes-actions">
-              <button type="button" disabled={busy || !generalChanged} onClick={onSaveGeneral}>{saveGeneral.isPending ? "Saving…" : "Save cleaning instructions"}</button>
-              {notes.general.updatedBy && <span className="bcr-notes-meta">Last updated by {notes.general.updatedBy}, {noteTime(notes.general.updatedAt)}</span>}
-            </div>
-            {status("general")}
-            {notes.launch27StaffNotes && <>
-              <span className="bcr-notes-label">Staff notes imported from Launch27</span>
-              <textarea value={notes.launch27StaffNotes} readOnly aria-label="Staff notes imported from Launch27" />
-            </>}
-          </div>
-          <div className="bcr-notes-block" aria-label="Instructions for one appointment">
-            <h4>Instructions for one appointment</h4>
-            <p className="bcr-notes-hint">Added to the chosen appointment only, after the cleaning instructions. The cleaning team sees them for that visit.</p>
-            {upcoming.length === 0 ? <span className="bcr-notes-empty">No upcoming appointments.</span> : <>
-              <select value={selectedJobId ?? ""} disabled={busy} aria-label="Appointment" onChange={event => setAppointmentJobId(Number(event.target.value))}>
-                {upcoming.map(appointment => (
-                  <option key={appointment.jobId} value={appointment.jobId}>
-                    {displayDate(appointment.date)}{appointment.time ? ` · ${displayTime(appointment.time)}` : ""}{appointment.teamName ? ` · ${appointment.teamName}` : ""}
-                  </option>
-                ))}
-              </select>
-              <textarea value={appointmentText} maxLength={1000} disabled={busy} aria-label="Instructions for this appointment"
-                placeholder="e.g. This time, please also clean inside the oven." onChange={event => setAppointmentText(event.target.value)} />
-              <div className="bcr-notes-actions">
-                <button type="button" disabled={busy || !appointmentText.trim() || selectedJobId === null} onClick={onAddAppointment}>{addAppointment.isPending ? "Saving…" : "Add to this appointment"}</button>
+        : rows.length === 0 ? <p className="bcr-notes-empty">No notes yet.</p>
+        : <ul className="bcr-notes-list" aria-label="Notes">
+          {shown.map(row => (
+            <li key={row.key} className={`bcr-note ${row.kind}`}>
+              <div className="bcr-note-meta">
+                <span className={`bcr-note-type ${row.kind}`}>{row.kind === "staff" && <Lock size={9} />}{row.label}</span>
+                {row.kind === "staff" && <span className="bcr-note-private">Private</span>}
+                {row.scope && <span className={row.kind === "appointment" ? "bcr-note-when" : "bcr-note-scope"}>{row.scope}</span>}
+                {(row.by || row.at) && <span className="bcr-note-by">{[row.by, noteTime(row.at)].filter(Boolean).join(" · ")}</span>}
               </div>
-            </>}
-            {status("appointment")}
-            {notes.appointments.length > 0 ? (
-              <ul className="bcr-notes-list" aria-label="Appointment instructions added">
-                {notes.appointments.map((entry: any, index: number) => (
-                  <li key={`${entry.jobId}-${entry.at}-${index}`}>
-                    <span>{entry.text}</span>
-                    <span className="bcr-notes-meta">{entry.jobDate ? `For ${displayDate(entry.jobDate)} · ` : ""}{entry.source === "ai" ? "booking change" : "added"} by {entry.by}, {noteTime(entry.at)}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : <span className="bcr-notes-empty">No appointment instructions added yet.</span>}
-          </div>
-          <div className="bcr-notes-block office" aria-label="Office notes (staff only)">
-            <h4>Office notes <small>Staff only · never shown to cleaners or the customer</small></h4>
-            <textarea value={officeText} maxLength={2000} disabled={busy} aria-label="New office note"
-              placeholder="e.g. Customer prefers a call, not a text." onChange={event => setOfficeText(event.target.value)} />
-            <div className="bcr-notes-actions">
-              <button type="button" disabled={busy || !officeText.trim()} onClick={onAddOffice}>{addOffice.isPending ? "Saving…" : "Add office note"}</button>
-            </div>
-            {status("office")}
-            {notes.office.length > 0 ? (
-              <ul className="bcr-notes-list" aria-label="Office notes">
-                {notes.office.map((entry: any, index: number) => (
-                  <li key={`${entry.at}-${index}`}><span>{entry.text}</span><span className="bcr-notes-meta">{entry.by}, {noteTime(entry.at)}</span></li>
-                ))}
-              </ul>
-            ) : <span className="bcr-notes-empty">No office notes yet.</span>}
-          </div>
-        </>}
+              <p>{row.text}</p>
+            </li>
+          ))}
+        </ul>}
+      {rows.length > LIMIT && <button type="button" className="bcr-notes-more" onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : `Show all ${rows.length} notes`}</button>}
     </section>
   );
 }
@@ -908,7 +901,12 @@ function AppointmentItem({ appointment, highlighted }: { appointment: any; highl
       {highlighted && <small className="bcr-appointment-selected">Selected appointment</small>}
       <p><span>Team</span>{appointment.teamName ?? "Unassigned"}{appointment.bookingVisit ? " · booking's first visit" : ""}</p>
       <p><span>Instructions</span>{appointment.instructions?.trim() ? appointment.instructions : "None"}</p>
-      {appointment.changes.map((change: any, index: number) => (
+      {appointment.changes.filter((change: any) => change.kind === "update_instructions").map((change: any, index: number) => (
+        <p key={`note-${change.at}-${index}`} className="bcr-appointment-note">
+          <span>Note</span>{String(change.label).replace(/^Instructions added: /, "")} · {change.by}, {new Date(change.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+        </p>
+      ))}
+      {appointment.changes.filter((change: any) => change.kind !== "update_instructions").map((change: any, index: number) => (
         <p key={`${change.at}-${index}`} className="bcr-appointment-change">
           {change.label} · booking change by {change.by}, {new Date(change.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
           {change.verified ? " · verified" : " · not verified yet"}
