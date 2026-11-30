@@ -177,6 +177,17 @@ run("Migration: the final Launch27 schedules", { timeout: 300_000 }, () => {
     expect(await seen(cleanerB, kimBooking.id)).not.toContain(spare.id);
     await db.update(leadflowJobs).set({ teamId: teamA }).where(eq(leadflowJobs.id, spare.id));
 
+    // An appointment explicitly marked unassigned is shown to no team: not the booking's default team, and not a team
+    // still written on the visit.
+    for (const values of [{ teamId: null, teamName: null, bookingStatus: "unassigned" }, { bookingStatus: "unassigned" }]) {
+      await db.update(leadflowJobs).set(values as any).where(eq(leadflowJobs.id, spare.id));
+      expect(await seen(cleanerA, kimBooking.id)).not.toContain(spare.id);
+      expect(await seen(cleanerB, kimBooking.id)).not.toContain(spare.id);
+      await expect(resolveOwnedLeadflowJob(cleanerA, `leadflow:${spare.id}`, "unavailable")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await db.update(leadflowJobs).set({ teamId: teamA, teamName: spare.teamName, bookingStatus: spare.bookingStatus }).where(eq(leadflowJobs.id, spare.id));
+    expect(await seen(cleanerA, kimBooking.id)).toContain(spare.id);
+
     // Uma: no team on the booking or its visits: no team sees them until one is assigned in LeadFlow.
     const [umaBooking] = await db.select().from(bookings).where(eq(bookings.customerName, uma[0].fullName));
     expect([...await seen(cleanerA, umaBooking.id), ...await seen(cleanerB, umaBooking.id)]).toEqual([]);

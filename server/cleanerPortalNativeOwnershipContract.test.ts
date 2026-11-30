@@ -30,6 +30,7 @@ describe("native Cleaner Portal ownership", () => {
     expect(ownership).toContain("eq(leadflowJobs.teamId, team.schedulingTeamId)");
     expect(ownership).toContain("NOT EXISTS");
     expect(ownership).toContain("visit_team.id = ${leadflowJobs.teamId}");
+    expect(ownership).toContain("LOWER(TRIM(${leadflowJobs.bookingStatus})) <> 'unassigned'"); // an unassigned visit: no team
   });
 
   it("uses the same ownership resolver for reads and every native portal action", () => {

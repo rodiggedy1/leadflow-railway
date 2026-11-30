@@ -44,7 +44,8 @@ export async function findCleanerPortalTeam(
  * - existing Launch27-imported jobs retain the exact Launch27-team predicate;
  * - native visits belong to the team on the visit itself (its scheduling team ID), as on the Day Board and in
  *   operations, so a visit kept on a different team than the booking's is that team's (owner, 2026-11-30);
- * - only a native visit without a known team falls back to the booking's active assignment (the default team).
+ * - only a native visit without a known team falls back to the booking's active assignment (the default team);
+ * - a native visit marked unassigned is shown to no team, not even the booking's default team.
  * No job row, assignment row, or payroll value is changed by this resolver.
  */
 export function cleanerPortalJobOwnership(team: CleanerPortalTeam): SQL<unknown> {
@@ -56,6 +57,7 @@ export function cleanerPortalJobOwnership(team: CleanerPortalTeam): SQL<unknown>
 
   const nativeOwnership = and(
     isNotNull(leadflowJobs.bookingId),
+    sql`LOWER(TRIM(${leadflowJobs.bookingStatus})) <> 'unassigned'`,
     or(
       eq(leadflowJobs.teamId, team.schedulingTeamId),
       sql`(NOT EXISTS (

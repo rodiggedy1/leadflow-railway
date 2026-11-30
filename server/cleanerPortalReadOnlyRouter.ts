@@ -119,6 +119,18 @@ async function adjustmentCentsByJob(db: NonNullable<Awaited<ReturnType<typeof ge
   return totals;
 }
 
+/**
+ * A native visit's instructions in the portal: the booking's current general instructions, then any lines saved on this
+ * visit only (instructions added for this appointment), in their order, each once (owner, 2026-11-30).
+ */
+export function nativeVisitInstructions(general: string | null, visitNotes: string | null): string | null {
+  const lines = (text: string | null) => (text ?? "").split("\n").map(line => line.trim()).filter(Boolean);
+  const seen = new Set(lines(general));
+  const extra = lines(visitNotes).filter(line => !seen.has(line) && (seen.add(line), true));
+  const all = [general?.trim() ?? "", ...extra].filter(Boolean);
+  return all.length ? all.join("\n") : null;
+}
+
 async function listOwnedImportedJobs(cleanerId: number, startDate: string, endDate: string, includeStaffNotes = false) {
   const { db, team, jobs } = await listOwnedLeadflowJobs(cleanerId, startDate, endDate, "Cleaner Portal is temporarily unavailable.");
   const adjustmentCents = await adjustmentCentsByJob(db, jobs.map(({ job }) => job.id));
@@ -133,7 +145,8 @@ async function listOwnedImportedJobs(cleanerId: number, startDate: string, endDa
     customerNotes: nativeBookingCustomerNotes(booking), extras: nativeBookingExtras(booking),
   }]));
   const jobsWithSavedNotes = jobs.map(row => row.job.bookingId !== null && savedDetailsByBookingId.has(row.job.bookingId)
-    ? { ...row, job: { ...row.job, ...savedDetailsByBookingId.get(row.job.bookingId)! } }
+    ? { ...row, job: { ...row.job, ...savedDetailsByBookingId.get(row.job.bookingId)!,
+      customerNotes: nativeVisitInstructions(savedDetailsByBookingId.get(row.job.bookingId)!.customerNotes, row.job.customerNotes) } }
     : row);
   const enriched = includeStaffNotes ? await withLaunch27StaffNotes(db, jobsWithSavedNotes.map(row => row.job)) : null;
   return { cleaner: team, jobs: jobsWithSavedNotes.map((row, index) => ({ ...row, job: enriched?.[index] ?? { ...row.job, staffNotes: null } })), adjustmentCents };
