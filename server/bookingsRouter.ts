@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { replaceFutureVisitsForNewFrequency } from "./nativeRecurrenceHorizon";
+import { nextScheduledVisit, replaceFutureVisitsForNewFrequency } from "./nativeRecurrenceHorizon";
 import { skipNativeVisit } from "./bookingSkipVisitService";
 import { and, asc, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -644,6 +644,9 @@ export async function updateCanonicalBookingDetails(
     recurrence,
     futureVisitTotalCents,
   };
+  // A frequency change keeps the next scheduled visit exactly as it is (owner, 2026-11-30): read it before the update.
+  const frequencyChanged = recurrence !== booking.recurrence && recurrence !== "one-time" && booking.recurrence !== "one-time";
+  const frequencyAnchor = frequencyChanged ? await nextScheduledVisit(tx as never, booking.id) : null;
   // A schedule-only save must not project its temporary visit date/frequency
   // back into the future cadence. Combined saves project commercial fields only.
   if (!scheduleChanged || hasCommercialChanges)
@@ -662,8 +665,7 @@ export async function updateCanonicalBookingDetails(
     );
   // A new frequency on a recurring booking: its not-yet-happened future visits move to the new schedule (only while
   // recurring visits are switched on; otherwise unchanged, as before). Owner, 2026-11-30.
-  if (recurrence !== booking.recurrence && recurrence !== "one-time" && booking.recurrence !== "one-time")
-    await replaceFutureVisitsForNewFrequency(tx as never, booking.id);
+  if (frequencyChanged) await replaceFutureVisitsForNewFrequency(tx as never, booking.id, frequencyAnchor);
 
   return {
     bookingId: booking.id,
