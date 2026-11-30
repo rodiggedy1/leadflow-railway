@@ -37,7 +37,7 @@ const when = (date: string, time: string | null, window: { start: string; end: s
   `${formatBookingDate(date)}${window ? `, ${formatArrivalWindow(window)} window` : time ? ` at ${formatBookingTime(time)}` : ""}`;
 
 /** Run once for a task's booking change. Returns "off" when it is not switched on (or not Claude's untouched proposal). */
-export async function runBookingAutopilot(db: BookingActionDb, taskId: number, deps: AutopilotDeps = {}, stagingTestBy: { id: string; name: string } | null = null): Promise<AutopilotResult> {
+export async function runBookingAutopilot(db: BookingActionDb, taskId: number, deps: AutopilotDeps = {}): Promise<AutopilotResult> {
   const actions = await import("./claudeBookingActions");
   const read = deps.readSetting ?? (async (key: string) => (await import("../settingsRouter")).getSetting(key, "false"));
   const on = async (key: string) => (await read(key)).trim() === "true";
@@ -66,8 +66,7 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   const latest = await latestCustomerMessage(db, task as SmsTask);
   if (latest === "newer") reasons.push("The customer sent another message after this request. Read it before changing the booking.");
   if (latest === "unknown") reasons.push("LeadFlow couldn't confirm this is the customer's latest message.");
-  const started = stagingTestBy ? [`Staging test run started by ${stagingTestBy.name}.`] : [];
-  if (reasons.length) return finish("not_run", started, Array.from(new Set(reasons)));
+  if (reasons.length) return finish("not_run", [], Array.from(new Set(reasons)));
 
   // 2. Execute (exactly once, the existing function), as LeadFlow AI, without claiming the task.
   const visit = assessment!.visit!;
@@ -79,9 +78,9 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     if (!result.executedNow) return "off"; // staff handled it meanwhile
     executed = result.record;
   } catch (error) {
-    return finish("open", started, [`The change could not be made (${messageOf(error)}). Review it and approve it on the card.`]);
+    return finish("open", [], [`The change could not be made (${messageOf(error)}). Review it and approve it on the card.`]);
   }
-  const done = [...started, changeLine(executed)];
+  const done = [changeLine(executed)];
 
   // 3. Verify the stored result (the existing check). Nothing else happens unless it is verified.
   let current = executed;
@@ -214,26 +213,6 @@ async function announce(): Promise<void> {
     broadcastOpsUpdate("task_update", { channel: "command" });
     broadcastOpsUpdate("booking_funnel_update");
   } catch { /* refresh only */ }
-}
-
-/** STAGING ONLY (refused elsewhere): staging receives no real customer texts, so this runs the same autonomous step for
- * every Claude proposal still waiting, as if each request had just arrived. The switches still apply. */
-export async function runAutopilotStagingTest(db: BookingActionDb, startedBy: { id: string; name: string }, deps: AutopilotDeps = {}, environment = process.env.RAILWAY_ENVIRONMENT_NAME) {
-  if (environment !== "staging") throw new Error("The AI staging test runs on the staging site only.");
-  const { BOOKING_ACTION_CHANNEL, BOOKING_ACTION_QUICK_ACTION, bookingActionRecordSchema } = await import("../../shared/claudeBookingActions");
-  const rows = rowsOf(await db.execute(sql`SELECT metadata FROM ops_chat_messages WHERE channel = ${BOOKING_ACTION_CHANNEL} AND quickAction = ${BOOKING_ACTION_QUICK_ACTION}
-    AND activeDedupKey LIKE 'claude-booking-action:v1:%' AND activeDedupKey NOT LIKE '%:dismissed:%' ORDER BY id LIMIT 100`));
-  const waiting = rows.flatMap(row => {
-    const parsed = bookingActionRecordSchema.safeParse((() => { try { return JSON.parse(String(row.metadata)); } catch { return null; } })());
-    return parsed.success && parsed.data.status === "proposed" && parsed.data.source === "claude" && parsed.data.revision === 1 && !parsed.data.autopilot ? [parsed.data.taskId] : [];
-  });
-  const tally = { waiting: waiting.length, completed: 0, partly: 0, notDone: 0, switchedOff: 0 };
-  for (const taskId of waiting) {
-    const outcome = await runBookingAutopilot(db, taskId, deps, startedBy);
-    if (outcome === "resolved") tally.completed++; else if (outcome === "open") tally.partly++; else if (outcome === "not_run") tally.notDone++; else tally.switchedOff++;
-  }
-  if (waiting.length) await announce();
-  return tally;
 }
 
 /** After LeadFlow's reply to the customer is accepted: find the task for that message and run in the background.

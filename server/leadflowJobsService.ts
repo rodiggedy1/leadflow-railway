@@ -5,6 +5,7 @@ import { getCompletedBookingsForDate, type Launch27Booking } from "./launch27";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { effectiveNativeFutureAmount } from "../shared/nativeBookingManualAmounts";
 import { saveLaunch27StaffNotes } from "./leadflowLaunch27VisitNotes";
+import { isMigratedLaunch27Occurrence, loadMigratedLaunch27Identities } from "./launch27MigrationRegistry";
 
 export const LEADFLOW_JOB_IMPORT_DAYS = 30;
 export const LEADFLOW_JOB_ORIGIN_LAUNCH27 = "launch27_import";
@@ -25,6 +26,8 @@ export type LeadflowJobImportDay = {
   sourceMissing: number;
   /** Launch27 bookings whose visit is a native LeadFlow visit: never overwritten by the import (owner, 2026-11-30). */
   protectedNative?: number;
+  /** Launch27 recurring visits of a customer schedule migrated to LeadFlow: managed there, never imported again (Release 2). */
+  managedInLeadFlow?: number;
   error: string | null;
 };
 
@@ -188,6 +191,8 @@ export async function importLaunch27JobsForDate(date: string, options: { markMis
     eq(leadflowJobs.jobDate, date),
   ));
   const consumedPlaceholderIds = new Set<number>();
+  const migratedIdentities = await loadMigratedLaunch27Identities(db);
+  let managedInLeadFlow = 0;
 
   for (const booking of response.bookings) {
     if (seenBookingIds.has(booking.id)) continue;
@@ -197,6 +202,8 @@ export async function importLaunch27JobsForDate(date: string, options: { markMis
     const existing = await db.select({ id: leadflowJobs.id, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, booking.id)).limit(1);
     // A visit that belongs to a native LeadFlow booking (e.g. a migrated one) is managed in LeadFlow: never overwrite it.
     if (existing.length > 0 && existing[0].bookingId !== null) { protectedNative++; continue; }
+    // A new Launch27 visit of a schedule migrated to LeadFlow (Launch27 keeps it for billing only): LeadFlow has its own visit.
+    if (existing.length === 0 && isMigratedLaunch27Occurrence(migratedIdentities, booking)) { managedInLeadFlow++; continue; }
     const { staffNotes, ...jobValues } = launch27BookingToLeadflowJob(booking, date);
     const values = {
       ...jobValues,
@@ -254,7 +261,7 @@ export async function importLaunch27JobsForDate(date: string, options: { markMis
       sourceMissing++;
     }
   }
-  return { date, fetched: response.fetched, active, created, updated, alreadyPresent, sourceMissing, protectedNative, error: null };
+  return { date, fetched: response.fetched, active, created, updated, alreadyPresent, sourceMissing, protectedNative, managedInLeadFlow, error: null };
 }
 
 export async function importNextThirtyDaysOfLaunch27Jobs(now = new Date()): Promise<{

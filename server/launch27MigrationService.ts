@@ -1,0 +1,646 @@
+/**
+ * Launch27 → LeadFlow booking migration (Release 2, owner-approved 2026-11-30).
+ *
+ * Preview (reads only) → migrate selected schedules (one transaction each) → undo (only while nothing has happened since).
+ * - Source: the existing Launch27 reader (getCompletedBookingsForDate, read-only). Only where Launch27 is NOT connected
+ *   (staging), simulated Launch27 records saved in the "launch27MigrationSimulatedSource" setting are used instead.
+ * - Each upcoming Launch27 visit of a schedule becomes a visit of ONE native booking: an imported Day Board visit is
+ *   converted in place (same ID, portal activity, photos and history kept); a visit not imported yet is created with the
+ *   existing import mapper. Every visit keeps its Launch27 ID, which blocks any re-import.
+ * - Exact Launch27 prices are kept as fixed amounts (per visit, plus a fixed price for later visits).
+ * - The booking's team, schedule and price use the existing native booking code; later visits come from the Release 1
+ *   recurring-visit job (which must be switched on). Nothing is sent to customers or teams; no payment record is touched.
+ * - Each migrated booking has a migration record (ops_chat_messages, channel "launch27_migration") with the Launch27 IDs,
+ *   the Stripe customer ID and the exact "before" state of every visit, for undo.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { and, eq, gt, inArray, isNull } from "drizzle-orm";
+import {
+  appSettings, bookingAssignments, bookingCashAppPayments, bookingFunnelRecords, bookingNotificationDeliveries, bookingPaymentProfiles,
+  bookingSeries, bookings, cleanerPortalJobPhotos, cleanerPortalJobProgress, cleanerPortalJobSignoffs, confirmationCalls, leadflowBookingMessages,
+  leadflowJobPayrollAdjustments, leadflowJobs, opsChatMessages, schedulingTeams, type Booking, type LeadflowJob,
+} from "../drizzle/schema";
+import { nativeBookingManualAmountsSchema, type NativeBookingManualAmounts } from "../shared/nativeBookingManualAmounts";
+import { ENV } from "./_core/env";
+import { nativeBookingCustomerNotes, nativeBookingExtras, nativeBookingFrequency } from "./bookingLifecycleService";
+import { operationalBookingLocalTime } from "./bookingRescheduleService";
+import type { PreparedNativeBooking } from "./bookingsService";
+import { persistCanonicalBooking } from "./canonicalBookingPersistence";
+import type { getDb } from "./db";
+import type { Launch27Booking, Launch27SyncResult } from "./launch27";
+import { saveLaunch27StaffNotes } from "./leadflowLaunch27VisitNotes";
+import { getConsecutiveBusinessDates, getEasternBusinessDate, isActiveLaunch27Booking, launch27BookingToLeadflowJob, launch27BookingTotalCents, LEADFLOW_JOB_ORIGIN_LAUNCH27, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "./leadflowJobsService";
+import {
+  getLaunch27MigrationMarker, launch27AddressKey, launch27MigrationRecurrence, launch27PhoneKey, LAUNCH27_MIGRATION_PRICING_VERSION,
+  LAUNCH27_MIGRATION_SOURCE, type Launch27MigrationMarker, type MigrationRecurrence,
+} from "./launch27MigrationRegistry";
+import { addBusinessDays, extendBookingHorizon, nativeRecurrenceEnabled, NATIVE_RECURRENCE_HORIZON_DAYS } from "./nativeRecurrenceHorizon";
+import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
+import { normalizePhone } from "./utils/phone";
+
+type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+export const LAUNCH27_MIGRATION_CHANNEL = "launch27_migration";
+export const LAUNCH27_MIGRATION_RECORD_ACTION = "launch27_migration_booking";
+export const LAUNCH27_MIGRATION_SIMULATION_SETTING = "launch27MigrationSimulatedSource";
+export const LAUNCH27_MIGRATION_DEFAULT_DAYS = 45;
+export const LAUNCH27_MIGRATION_MAX_DAYS = NATIVE_RECURRENCE_HORIZON_DAYS;
+const TIME_ZONE = "America/New_York";
+const NATIVE_FIRST_ORIGIN = "native_booking";
+const ACTIVE_VISIT = ["assigned", "unassigned"];
+
+// ── Source ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+export type Launch27MigrationEntry = { date: string; booking: Launch27Booking };
+export type Launch27MigrationReader = { kind: "launch27" | "simulated"; read: (date: string) => Promise<Launch27SyncResult> };
+
+const easternDateOf = (value: string) => {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const time = new Date(value);
+  return Number.isFinite(time.getTime()) ? getEasternBusinessDate(time) : null;
+};
+
+/** The live Launch27 reader when Launch27 is connected; otherwise (staging only) the saved simulated records, if any. */
+export async function launch27MigrationReader(db: Db): Promise<Launch27MigrationReader | null> {
+  if (ENV.launch27BearerToken) {
+    const { getCompletedBookingsForDate } = await import("./launch27");
+    return { kind: "launch27", read: date => getCompletedBookingsForDate(date, { includeAll: true }) };
+  }
+  const [row] = await db.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, LAUNCH27_MIGRATION_SIMULATION_SETTING)).limit(1);
+  if (!row?.value) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(row.value); } catch { throw new Error("The simulated Launch27 records are not valid JSON."); }
+  const records = (Array.isArray(parsed) ? parsed : (parsed as { bookings?: unknown })?.bookings) as Launch27Booking[] | undefined;
+  if (!Array.isArray(records)) throw new Error("The simulated Launch27 records must be a list of bookings.");
+  return {
+    kind: "simulated",
+    read: async date => {
+      const bookingsForDate = records.filter(booking => booking && typeof booking.serviceDate === "string" && easternDateOf(booking.serviceDate) === date);
+      return { date, fetched: bookingsForDate.length, bookings: bookingsForDate };
+    },
+  };
+}
+
+/** Reads each date of the window (a few at a time). Any failed date fails the whole read: a partial picture is never used. */
+export async function readLaunch27MigrationWindow(reader: Launch27MigrationReader, dates: string[], concurrency = 3): Promise<Launch27MigrationEntry[]> {
+  const entries: Launch27MigrationEntry[] = [];
+  const failures: string[] = [];
+  for (let index = 0; index < dates.length; index += concurrency) {
+    const results = await Promise.all(dates.slice(index, index + concurrency).map(async date => ({ date, result: await reader.read(date) })));
+    for (const { date, result } of results) {
+      if (result.error) { failures.push(`${date}: ${result.error.slice(0, 120)}`); continue; }
+      for (const booking of result.bookings) entries.push({ date, booking });
+    }
+  }
+  if (failures.length) throw new Error(`Launch27 could not be read for ${failures.length} date(s): ${failures.slice(0, 3).join("; ")}`);
+  return entries;
+}
+
+export function migrationWindow(input: { startDate?: string; days?: number }, today = getEasternBusinessDate()) {
+  const startDate = input.startDate ?? addBusinessDays(today, 1);
+  if (startDate <= today) throw new Error("The migration window starts tomorrow at the earliest: today's and past visits stay as they are.");
+  const days = Math.min(Math.max(Math.trunc(input.days ?? LAUNCH27_MIGRATION_DEFAULT_DAYS), 7), LAUNCH27_MIGRATION_MAX_DAYS);
+  const dates = getConsecutiveBusinessDates(startDate, days);
+  return { today, startDate, endDate: dates[dates.length - 1], days, dates };
+}
+
+// ── Grouping into schedules ───────────────────────────────────────────────────────────────────────────────────────────
+export type MigrationFlag = { code: string; message: string; severity: "blocking" | "confirm" | "info" };
+export type MigrationOccurrence = {
+  launch27BookingId: number; date: string; localTime: string | null; serviceDateTime: string; amountCents: number;
+  teams: Array<{ id: number; title: string }>; booking: Launch27Booking;
+};
+export type MigrationSchedule = {
+  key: string; groupKey: string; recurrence: MigrationRecurrence | null; launch27Frequency: string; discountLabel: string | null;
+  occurrences: MigrationOccurrence[];
+};
+
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const serviceText = (booking: Launch27Booking) => booking.serviceNames.join(", ");
+
+export function launch27DiscountLabel(frequency: string): string | null {
+  const match = /(\d+(?:\.\d+)?)\s*%\s*off/i.exec(frequency);
+  return match ? `${match[1]}% off` : null;
+}
+
+export function groupLaunch27Schedules(entries: Launch27MigrationEntry[], window: { startDate: string; endDate: string }): MigrationSchedule[] {
+  const seen = new Set<number>();
+  const groups = new Map<string, MigrationSchedule>();
+  for (const { date, booking } of entries) {
+    if (!booking || seen.has(booking.id) || date < window.startDate || date > window.endDate || !isActiveLaunch27Booking(booking)) continue;
+    seen.add(booking.id);
+    const recurrence = launch27MigrationRecurrence(booking.frequency);
+    const identity = `${launch27PhoneKey(booking.phone)}|${launch27AddressKey(booking.address)}|${serviceText(booking).toLowerCase()}`;
+    const groupKey = recurrence === "one-time" ? `one|${booking.id}` : `${identity}|${recurrence ?? `?${booking.frequency.toLowerCase()}`}`;
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = { key: sha(groupKey).slice(0, 16), groupKey, recurrence, launch27Frequency: booking.frequency, discountLabel: launch27DiscountLabel(booking.frequency), occurrences: [] };
+      groups.set(groupKey, group);
+    }
+    group.occurrences.push({
+      launch27BookingId: booking.id, date, localTime: /T\d{2}:\d{2}/.test(booking.serviceDate) ? operationalBookingLocalTime(booking.serviceDate, TIME_ZONE) : null,
+      serviceDateTime: booking.serviceDate, amountCents: launch27BookingTotalCents(booking), teams: booking.teams.map(team => ({ id: team.id, title: team.title })), booking,
+    });
+  }
+  const schedules = Array.from(groups.values());
+  for (const schedule of schedules) schedule.occurrences.sort((a, b) => a.date.localeCompare(b.date) || a.launch27BookingId - b.launch27BookingId);
+  return schedules.sort((a, b) => a.occurrences[0].date.localeCompare(b.occurrences[0].date) || a.key.localeCompare(b.key));
+}
+
+// ── Preview ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+export type MigrationPreviewVisit = {
+  launch27BookingId: number; date: string; localTime: string | null; amountCents: number; teamTitle: string | null;
+  existingJobId: number | null; state: "imported" | "not_imported" | "already_native";
+};
+export type MigrationPreviewSchedule = {
+  key: string; status: "ready" | "needs_confirmation" | "blocked" | "migrated";
+  customerName: string; customerPhone: string; customerEmail: string; address: string; serviceName: string; bedrooms: number | null; bathrooms: number | null;
+  recurrence: MigrationRecurrence | null; launch27Frequency: string; discountLabel: string | null;
+  firstVisit: { date: string; localTime: string | null; amountCents: number };
+  laterVisitAmountCents: number | null; visits: MigrationPreviewVisit[];
+  extras: string[]; instructions: string | null; staffNotes: string | null;
+  launch27Team: { id: number; title: string } | null; leadflowTeam: { id: number; name: string } | null;
+  stripeCustomerId: string | null; existingBookings: Array<{ id: number; publicBookingNumber: string; recurrence: string; status: string }>;
+  migratedBookingId: number | null; flags: MigrationFlag[];
+};
+export type MigrationPreview = { source: Launch27MigrationReader["kind"]; window: { startDate: string; endDate: string; days: number }; recurringVisitsOn: boolean;
+  schedules: MigrationPreviewSchedule[]; totals: Record<MigrationPreviewSchedule["status"], number> };
+
+type Context = {
+  bound: Map<number, Pick<LeadflowJob, "id" | "bookingId" | "origin" | "bookingStatus" | "jobDate">>;
+  teamsByLaunch27Id: Map<number, Array<{ id: number; name: string }>>;
+  migratedIdentities: Map<string, number>;
+  nativeByPhone: Map<string, Array<{ id: number; publicBookingNumber: string; recurrence: string; status: string; address: string }>>;
+  importedBeyond: Set<string>;
+};
+
+const humanExtra = (key: string) => { const text = key.replace(/_/g, " ").trim(); return text.charAt(0).toUpperCase() + text.slice(1); };
+const mostCommon = (values: number[]) => {
+  const counts = new Map<number, number>();
+  values.forEach(value => counts.set(value, (counts.get(value) ?? 0) + 1));
+  return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? null;
+};
+const dayGap = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
+const INTERVAL_DAYS: Record<string, number> = { weekly: 7, biweekly: 14, triweekly: 21 };
+
+async function loadContext(db: Db | Tx, schedules: MigrationSchedule[], windowEnd: string): Promise<Context> {
+  const ids = schedules.flatMap(schedule => schedule.occurrences.map(occurrence => occurrence.launch27BookingId));
+  const bound = new Map<number, Pick<LeadflowJob, "id" | "bookingId" | "origin" | "bookingStatus" | "jobDate">>();
+  for (let index = 0; index < ids.length; index += 500) {
+    const rows = await db.select({ id: leadflowJobs.id, launch27BookingId: leadflowJobs.launch27BookingId, bookingId: leadflowJobs.bookingId, origin: leadflowJobs.origin,
+      bookingStatus: leadflowJobs.bookingStatus, jobDate: leadflowJobs.jobDate }).from(leadflowJobs).where(inArray(leadflowJobs.launch27BookingId, ids.slice(index, index + 500)));
+    for (const row of rows) if (row.launch27BookingId !== null) bound.set(row.launch27BookingId, row);
+  }
+  const teamRows = await db.select({ id: schedulingTeams.id, name: schedulingTeams.name, launch27TeamId: schedulingTeams.launch27TeamId, isActive: schedulingTeams.isActive, isArchived: schedulingTeams.isArchived })
+    .from(schedulingTeams);
+  const teamsByLaunch27Id = new Map<number, Array<{ id: number; name: string }>>();
+  for (const team of teamRows) {
+    if (team.launch27TeamId === null || team.isActive !== 1 || team.isArchived === 1) continue;
+    teamsByLaunch27Id.set(team.launch27TeamId, [...(teamsByLaunch27Id.get(team.launch27TeamId) ?? []), { id: team.id, name: team.name }]);
+  }
+  const migratedIdentities = new Map<string, number>();
+  const migrated = await db.select({ id: bookings.id, priceSnapshot: bookings.priceSnapshot, status: bookings.status, recurrence: bookings.recurrence }).from(bookings)
+    .where(eq(bookings.source, LAUNCH27_MIGRATION_SOURCE));
+  for (const row of migrated) {
+    const marker = getLaunch27MigrationMarker(row.priceSnapshot);
+    if (marker && row.recurrence !== "one-time" && !["cancelled", "canceled", "expired"].includes(row.status.toLowerCase()))
+      migratedIdentities.set(`${marker.phoneKey}|${marker.addressKey}`, row.id);
+  }
+  const phones = Array.from(new Set(schedules.map(schedule => normalizePhone(schedule.occurrences[0].booking.phone)).filter((phone): phone is string => !!phone)));
+  const nativeByPhone = new Map<string, Array<{ id: number; publicBookingNumber: string; recurrence: string; status: string; address: string }>>();
+  for (let index = 0; index < phones.length; index += 500) {
+    const rows = await db.select({ id: bookings.id, publicBookingNumber: bookings.publicBookingNumber, recurrence: bookings.recurrence, status: bookings.status, address: bookings.address,
+      customerPhone: bookings.customerPhone, source: bookings.source }).from(bookings).where(inArray(bookings.customerPhone, phones.slice(index, index + 500)));
+    for (const row of rows) {
+      if (row.source === LAUNCH27_MIGRATION_SOURCE || ["cancelled", "canceled", "expired"].includes(row.status.toLowerCase())) continue;
+      const key = launch27PhoneKey(row.customerPhone);
+      nativeByPhone.set(key, [...(nativeByPhone.get(key) ?? []), row]);
+    }
+  }
+  const beyond = await db.select({ customerPhone: leadflowJobs.customerPhone, jobAddress: leadflowJobs.jobAddress }).from(leadflowJobs)
+    .where(and(eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_LAUNCH27), isNull(leadflowJobs.bookingId), gt(leadflowJobs.jobDate, windowEnd), inArray(leadflowJobs.bookingStatus, ACTIVE_VISIT)));
+  const importedBeyond = new Set(beyond.map(row => `${launch27PhoneKey(row.customerPhone)}|${launch27AddressKey(row.jobAddress)}`));
+  return { bound, teamsByLaunch27Id, migratedIdentities, nativeByPhone, importedBeyond };
+}
+
+function describe(schedule: MigrationSchedule, context: Context): MigrationPreviewSchedule {
+  const flags: MigrationFlag[] = [];
+  const flag = (severity: MigrationFlag["severity"], code: string, message: string) => { if (!flags.some(item => item.code === code)) flags.push({ severity, code, message }); };
+  const first = schedule.occurrences[0];
+  const source = first.booking;
+  const phone = normalizePhone(source.phone);
+  const email = (source.email ?? "").trim().toLowerCase();
+  const address = (source.address ?? "").trim().replace(/\s+/g, " ");
+  const serviceName = serviceText(source);
+  const identity = `${launch27PhoneKey(source.phone)}|${launch27AddressKey(source.address)}`;
+
+  // Customer and home details the native booking needs. Nothing is invented: missing details stop the schedule.
+  if (!phone) flag("blocking", "missing_phone", "No valid US phone number in Launch27.");
+  if (!email.includes("@")) flag("blocking", "missing_email", "No email address in Launch27.");
+  if (address.length < 5) flag("blocking", "missing_address", "No service address in Launch27.");
+  if (!serviceName) flag("blocking", "missing_service", "No service in Launch27.");
+  if (serviceName.length > 120) flag("blocking", "long_service", "The Launch27 service name is longer than LeadFlow allows (120 characters).");
+  if (source.bedrooms === null || source.bathrooms === null) flag("blocking", "home_size_unknown", "Bedrooms or bathrooms are missing in Launch27, and LeadFlow needs both.");
+  if (schedule.occurrences.some(occurrence => !occurrence.localTime)) flag("blocking", "missing_time", "A visit has no appointment time in Launch27.");
+  if (schedule.occurrences.some(occurrence => occurrence.date !== (easternDateOf(occurrence.serviceDateTime) ?? occurrence.date))) flag("blocking", "date_mismatch", "A visit's Launch27 time falls on a different day.");
+  const differs = (pick: (booking: Launch27Booking) => unknown) => schedule.occurrences.some(occurrence => JSON.stringify(pick(occurrence.booking)) !== JSON.stringify(pick(source)));
+  if (differs(booking => [booking.fullName, booking.email, booking.bedrooms, booking.bathrooms])) flag("blocking", "details_vary", "The customer or home details differ between visits in Launch27.");
+
+  // Frequency and dates.
+  if (schedule.recurrence === null) flag("blocking", "unusual_frequency", `Launch27 frequency "${schedule.launch27Frequency || "none"}" has no exact LeadFlow match.`);
+  const gaps = schedule.occurrences.slice(1).map((occurrence, index) => dayGap(schedule.occurrences[index].date, occurrence.date));
+  if (schedule.recurrence && INTERVAL_DAYS[schedule.recurrence]) {
+    const step = INTERVAL_DAYS[schedule.recurrence];
+    if (gaps.some(gap => gap % step !== 0 || gap === 0)) flag("blocking", "irregular_dates", "The Launch27 dates don't follow the frequency.");
+    else if (gaps.some(gap => gap > step)) flag("info", "skipped_dates", "Launch27 skips a date in this window; the dates are kept exactly.");
+  }
+  if (schedule.recurrence === "monthly" && gaps.length) {
+    if (gaps.every(gap => gap === 28)) flag("blocking", "every_four_weeks", "Launch27 repeats this every 4 weeks; LeadFlow monthly repeats on the same date each month.");
+    else if (gaps.some(gap => gap < 28 || gap > 31 && gap < 56)) flag("blocking", "irregular_dates", "The Launch27 dates don't follow the frequency.");
+  }
+  if (schedule.recurrence === "one-time" && schedule.occurrences.length !== 1) flag("blocking", "irregular_dates", "A one-time booking has more than one visit.");
+  if (new Set(schedule.occurrences.map(occurrence => occurrence.localTime)).size > 1) flag("info", "time_varies", "Visit times differ; each visit keeps its own time.");
+
+  // Teams: one LeadFlow team for the booking (the team portal shows a booking to its assigned team).
+  if (schedule.occurrences.some(occurrence => occurrence.teams.length > 1)) flag("blocking", "multiple_teams", "A visit has more than one team in Launch27.");
+  const teamIds = new Set(schedule.occurrences.map(occurrence => occurrence.teams[0]?.id ?? 0));
+  if (teamIds.size > 1) flag("blocking", "team_varies", "Visits have different teams in Launch27; LeadFlow assigns one team to the booking.");
+  const launch27Team = first.teams[0] ?? null;
+  const mapped = launch27Team ? context.teamsByLaunch27Id.get(launch27Team.id) ?? [] : [];
+  if (launch27Team && mapped.length !== 1)
+    flag("blocking", "team_not_linked", mapped.length ? `More than one LeadFlow team is linked to Launch27 team "${launch27Team.title}".` : `No active LeadFlow team is linked to Launch27 team "${launch27Team.title}".`);
+  if (!launch27Team) flag("info", "unassigned", "No team in Launch27; the booking is migrated without a team.");
+
+  // Prices: exact, as fixed amounts.
+  const later = schedule.occurrences.slice(1).map(occurrence => occurrence.amountCents);
+  const laterVisitAmountCents = schedule.recurrence === "one-time" ? null : mostCommon(later) ?? first.amountCents;
+  if (new Set(schedule.occurrences.map(occurrence => occurrence.amountCents)).size > 1) flag("info", "price_varies", "Visit prices differ; each visit keeps its exact Launch27 price.");
+  if (schedule.occurrences.some(occurrence => occurrence.amountCents <= 0)) flag("blocking", "zero_price", "A visit has no price in Launch27.");
+  if ((source.customerNotes ?? "").length > 1000) flag("info", "long_instructions", "Instructions are longer than staff can edit in one note; they're kept exactly.");
+
+  // Duplicates.
+  const visits: MigrationPreviewVisit[] = schedule.occurrences.map(occurrence => {
+    const existing = context.bound.get(occurrence.launch27BookingId);
+    return { launch27BookingId: occurrence.launch27BookingId, date: occurrence.date, localTime: occurrence.localTime, amountCents: occurrence.amountCents,
+      teamTitle: occurrence.teams[0]?.title ?? null, existingJobId: existing?.id ?? null,
+      state: existing ? (existing.bookingId !== null ? "already_native" : "imported") : "not_imported" };
+  });
+  const migratedBookingIds = Array.from(new Set(schedule.occurrences.map(occurrence => context.bound.get(occurrence.launch27BookingId)?.bookingId).filter((id): id is number => typeof id === "number")));
+  let migratedBookingId = migratedBookingIds[0] ?? null;
+  if (migratedBookingIds.length) flag("blocking", "already_migrated", "Already a LeadFlow booking.");
+  else if (schedule.recurrence !== "one-time" && context.migratedIdentities.has(identity)) {
+    migratedBookingId = context.migratedIdentities.get(identity)!;
+    flag("blocking", "already_migrated", "This customer's recurring schedule at this address is already a LeadFlow booking.");
+  }
+  if (schedule.occurrences.some(occurrence => { const existing = context.bound.get(occurrence.launch27BookingId); return existing && existing.bookingId === null && existing.origin !== LEADFLOW_JOB_ORIGIN_LAUNCH27; }))
+    flag("blocking", "unexpected_visit", "A visit with this Launch27 ID isn't a normal imported visit; check it on the Day Board.");
+  if (schedule.recurrence !== "one-time" && context.importedBeyond.has(identity))
+    flag("blocking", "imported_beyond_window", "The Day Board has imported Launch27 visits for this customer after the preview window; widen the window.");
+  const existingBookings = (context.nativeByPhone.get(launch27PhoneKey(source.phone)) ?? []).map(({ address: _address, ...row }) => row);
+  if (existingBookings.length) flag("confirm", "possible_duplicate", `This customer already has ${existingBookings.length === 1 ? "a LeadFlow booking" : `${existingBookings.length} LeadFlow bookings`} (${existingBookings.map(row => row.publicBookingNumber).join(", ")}). Confirm it's a different schedule.`);
+
+  const status: MigrationPreviewSchedule["status"] = migratedBookingId !== null && flags.some(item => item.code === "already_migrated") ? "migrated"
+    : flags.some(item => item.severity === "blocking") ? "blocked" : flags.some(item => item.severity === "confirm") ? "needs_confirmation" : "ready";
+  return {
+    key: schedule.key, status, customerName: (source.fullName || "Customer").trim(), customerPhone: phone ?? source.phone, customerEmail: email, address, serviceName,
+    bedrooms: source.bedrooms, bathrooms: source.bathrooms, recurrence: schedule.recurrence, launch27Frequency: schedule.launch27Frequency, discountLabel: schedule.discountLabel,
+    firstVisit: { date: first.date, localTime: first.localTime, amountCents: first.amountCents }, laterVisitAmountCents, visits,
+    extras: source.extras.map(humanExtra), instructions: source.customerNotes?.trim() || null, staffNotes: source.staffNotes?.trim() || null,
+    launch27Team, leadflowTeam: mapped.length === 1 ? mapped[0] : null, stripeCustomerId: source.stripeCustomerId ?? null, existingBookings, migratedBookingId, flags,
+  };
+}
+
+export async function previewLaunch27Migration(db: Db, entries: Launch27MigrationEntry[], window: { startDate: string; endDate: string; days: number }, source: Launch27MigrationReader["kind"]): Promise<MigrationPreview> {
+  const schedules = groupLaunch27Schedules(entries, window);
+  const context = await loadContext(db, schedules, window.endDate);
+  const described = schedules.map(schedule => describe(schedule, context));
+  const totals = { ready: 0, needs_confirmation: 0, blocked: 0, migrated: 0 };
+  described.forEach(schedule => totals[schedule.status]++);
+  return { source, window, recurringVisitsOn: await nativeRecurrenceEnabled(db), schedules: described, totals };
+}
+
+// ── Migrate ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+export type MigrationActor = { agentId: number; agentName: string };
+export type MigrationVisitRecord = { jobId: number; launch27BookingId: number; date: string; created: boolean; before: Record<string, unknown> | null; after: string };
+export type MigrationRecord = {
+  version: 1; batchId: string; scheduleKey: string; bookingId: number; publicBookingNumber: string; migratedAt: string; migratedBy: MigrationActor;
+  customerName: string; launch27BookingIds: number[]; stripeCustomerId: string | null; assignmentId: number | null;
+  visits: MigrationVisitRecord[]; bookingAfter: string; horizonCreatedJobIds: number[];
+  undoneAt?: string; undoneBy?: MigrationActor;
+};
+export type MigrationOutcome = { key: string; customerName: string; result: "migrated" | "skipped" | "failed"; reason?: string; bookingId?: number; publicBookingNumber?: string;
+  visitsConverted?: number; visitsCreated?: number; laterVisitsAdded?: number };
+
+export class Launch27MigrationConflict extends Error {}
+
+const uuidFrom = (text: string) => { const hex = sha(text); return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`; };
+const VISIT_FINGERPRINT_FIELDS = ["jobDate", "serviceDateTime", "bookingStatus", "teamId", "jobTotalCents", "customerNotes", "extras", "customerName", "customerPhone", "jobAddress", "bookingId"] as const;
+export const visitFingerprint = (row: Partial<LeadflowJob>) => sha(JSON.stringify(VISIT_FINGERPRINT_FIELDS.map(field => row[field] ?? null)));
+const BOOKING_FINGERPRINT_FIELDS = ["status", "recurrence", "requestedLocalDate", "requestedLocalTime", "customerName", "customerPhone", "customerEmail", "address", "serviceName",
+  "bedrooms", "bathrooms", "extras", "specialRequestNotes", "companyNotes", "firstCleaningTotalCents", "futureVisitTotalCents", "manualAmountOverrides", "assignmentStatus",
+  "paymentStatus", "paymentMethod"] as const;
+export const bookingFingerprint = (row: Partial<Booking>) => sha(JSON.stringify(BOOKING_FINGERPRINT_FIELDS.map(field => row[field] ?? null)));
+/** Columns a conversion changes, restored exactly on undo (review, payroll and activity data are never touched). */
+const RESTORED_FIELDS = ["origin", "bookingId", "bookingSeriesId", "jobDate", "serviceDateTime", "customerName", "customerPhone", "customerEmail", "jobAddress", "serviceName",
+  "bedrooms", "bathrooms", "extras", "frequency", "bookingStatus", "teamName", "teamId", "customerNotes", "jobTotalCents", "hasStripeCard", "paymentBrand", "paymentLast4",
+  "missingFromLaunch27At", "nextOccurrenceCreatedAt"] as const;
+const DATE_FIELDS = new Set(["missingFromLaunch27At", "nextOccurrenceCreatedAt"]);
+
+function affected(result: unknown): number {
+  const value = result as { affectedRows?: number } | [{ affectedRows?: number }];
+  return Number((Array.isArray(value) ? value[0]?.affectedRows : value.affectedRows) ?? 0);
+}
+
+function preparedBooking(schedule: MigrationPreviewSchedule, occurrences: MigrationOccurrence[], marker: Launch27MigrationMarker): PreparedNativeBooking {
+  const first = occurrences[0];
+  const source = first.booking;
+  const ids = occurrences.map(occurrence => occurrence.launch27BookingId).sort((a, b) => a - b);
+  const idempotencyKey = uuidFrom(`launch27-migration:${ids.join(",")}`);
+  const services = serviceText(source).toLowerCase();
+  const serviceId = services.includes("move") ? "moveout" : services.includes("deep") ? "deep" : "standard";
+  const extras = source.extras.map(key => ({ id: key, label: humanExtra(key), quantity: 1, unitPriceCents: 0, totalCents: 0 }));
+  const recurrence = schedule.recurrence as MigrationRecurrence;
+  const localTime = first.localTime!;
+  const requestedStartAt = businessLocalDateTimeToUtcMs(first.date, localTime, TIME_ZONE);
+  const specialRequestNotes = schedule.instructions ? [schedule.instructions] : [];
+  const priceSnapshot = {
+    version: LAUNCH27_MIGRATION_PRICING_VERSION, serviceId, serviceName: schedule.serviceName, bedrooms: schedule.bedrooms!, bathrooms: schedule.bathrooms!, extras,
+    firstCleaningTotalCents: first.amountCents, recurringFrequency: recurrence, futureVisitTotalCents: schedule.laterVisitAmountCents, launch27Migration: marker,
+  };
+  const commandHash = sha(JSON.stringify({ ids, customer: [schedule.customerName, schedule.customerPhone, schedule.customerEmail], address: schedule.address, serviceName: schedule.serviceName,
+    recurrence, first: [first.date, localTime, first.amountCents], later: schedule.laterVisitAmountCents, extras: source.extras, notes: specialRequestNotes }));
+  return {
+    publicBookingNumber: `MIB-${sha(idempotencyKey).slice(0, 12).toUpperCase()}`, idempotencyKey, commandHash, source: "popup", status: "needs_attention",
+    availabilityStatus: "requested", assignmentStatus: "unassigned", paymentStatus: "not_started", customerName: schedule.customerName, customerPhone: schedule.customerPhone,
+    customerEmail: schedule.customerEmail, serviceId, serviceName: schedule.serviceName, bedrooms: schedule.bedrooms!, bathrooms: schedule.bathrooms!, homeType: null, extras,
+    specialRequestNotes, address: schedule.address, requestedLocalDate: first.date, requestedLocalTime: localTime, requestedTimeZone: TIME_ZONE, requestedStartAt,
+    recurrence: recurrence as PreparedNativeBooking["recurrence"], recurringIntentStatus: recurrence === "one-time" ? null : "intent_pending",
+    pricingVersion: LAUNCH27_MIGRATION_PRICING_VERSION as PreparedNativeBooking["pricingVersion"], firstCleaningTotalCents: first.amountCents,
+    futureVisitTotalCents: schedule.laterVisitAmountCents, priceSnapshot: priceSnapshot as unknown as PreparedNativeBooking["priceSnapshot"], expiresAt: null,
+    summary: { customerName: schedule.customerName, serviceName: schedule.serviceName, homeSummary: `${schedule.bedrooms} bed · ${schedule.bathrooms} bath`, address: schedule.address,
+      requestedLocalDate: first.date, requestedLocalTime: localTime, requestedTimeZone: TIME_ZONE, totalCents: first.amountCents, recurrence: (recurrence === "triweekly" ? "monthly" : recurrence),
+      futureVisitTotalCents: schedule.laterVisitAmountCents },
+  };
+}
+
+async function migrateSchedule(tx: Tx, schedule: MigrationSchedule, described: MigrationPreviewSchedule, batchId: string, actor: MigrationActor, today: string): Promise<MigrationOutcome> {
+  const now = new Date();
+  const occurrences = schedule.occurrences;
+  const ids = occurrences.map(occurrence => occurrence.launch27BookingId);
+  // Lock and re-check every Launch27 visit of the schedule inside the transaction (a sync may have run since the preview).
+  const locked = await tx.select().from(leadflowJobs).where(inArray(leadflowJobs.launch27BookingId, ids)).for("update");
+  const existingById = new Map(locked.map(row => [row.launch27BookingId!, row]));
+  for (const row of locked) {
+    if (row.bookingId !== null) throw new Launch27MigrationConflict("Already a LeadFlow booking.");
+    if (row.origin !== LEADFLOW_JOB_ORIGIN_LAUNCH27) throw new Launch27MigrationConflict("A visit with this Launch27 ID isn't a normal imported visit.");
+  }
+  const recheck = await loadContext(tx, [schedule], addBusinessDays(occurrences[occurrences.length - 1].date, 0));
+  const identity = `${launch27PhoneKey(occurrences[0].booking.phone)}|${launch27AddressKey(occurrences[0].booking.address)}`;
+  if (schedule.recurrence !== "one-time" && recheck.migratedIdentities.has(identity)) throw new Launch27MigrationConflict("This customer's recurring schedule is already a LeadFlow booking.");
+
+  const team = described.leadflowTeam;
+  const marker: Launch27MigrationMarker = {
+    version: 1, billedThrough: "launch27", batchId, migratedAt: now.toISOString(), migratedBy: actor, launch27BookingIds: ids,
+    launch27TeamId: described.launch27Team?.id ?? null, launch27TeamTitle: described.launch27Team?.title ?? null, stripeCustomerId: described.stripeCustomerId,
+    launch27Frequency: schedule.launch27Frequency, discountLabel: schedule.discountLabel, phoneKey: launch27PhoneKey(occurrences[0].booking.phone),
+    addressKey: launch27AddressKey(occurrences[0].booking.address), staffNotes: described.staffNotes,
+  };
+  const prepared = preparedBooking(described, occurrences, marker);
+  // The existing native booking creation (booking, schedule, internal record, empty payment profile). It sends nothing.
+  const persisted = await persistCanonicalBooking(tx as unknown as Db, prepared, {
+    funnelSource: "internal", funnelStage: "booked", bookingSource: LAUNCH27_MIGRATION_SOURCE as PreparedNativeBooking["source"], paymentMethod: "card",
+    bookedByAgentId: actor.agentId, bookedByAgentName: actor.agentName, companyNotes: null, initialBookingStatus: "needs_attention",
+  });
+  if (!persisted.created) throw new Launch27MigrationConflict(`Already a LeadFlow booking (${persisted.publicBookingNumber}).`);
+  const bookingId = persisted.bookingId;
+  let assignmentId: number | null = null;
+  if (team) {
+    const inserted = await tx.insert(bookingAssignments).values({ bookingId, teamId: team.id, teamName: team.name, status: "assigned", assignedByAgentId: actor.agentId,
+      assignedAt: now, createdAt: now, updatedAt: now });
+    assignmentId = Number((inserted as unknown as [{ insertId: number }])[0]?.insertId ?? (inserted as unknown as { insertId: number }).insertId);
+    await tx.update(bookings).set({ assignmentStatus: "assigned", updatedAt: now }).where(eq(bookings.id, bookingId));
+  }
+  const [booking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+  if (!booking) throw new Error("The migrated booking could not be read back.");
+
+  // Visits: converted in place (imported) or created with the existing import mapper (not imported yet).
+  const shared = {
+    bookingId, bookingSeriesId: null, customerName: booking.customerName, customerPhone: booking.customerPhone, customerEmail: booking.customerEmail, jobAddress: booking.address,
+    serviceName: booking.serviceName, bedrooms: booking.bedrooms, bathrooms: booking.bathrooms, extras: nativeBookingExtras(booking), frequency: nativeBookingFrequency(booking.recurrence),
+    teamId: team?.id ?? null, teamName: team?.name ?? null, bookingStatus: team ? "assigned" : "unassigned", customerNotes: nativeBookingCustomerNotes(booking), missingFromLaunch27At: null,
+  };
+  const visits: MigrationVisitRecord[] = [];
+  for (let index = 0; index < occurrences.length; index++) {
+    const occurrence = occurrences[index];
+    const values = {
+      ...shared, origin: index === 0 ? NATIVE_FIRST_ORIGIN : LEADFLOW_JOB_ORIGIN_RECURRENCE, jobDate: occurrence.date, serviceDateTime: occurrence.serviceDateTime,
+      jobTotalCents: occurrence.amountCents, nextOccurrenceCreatedAt: index < occurrences.length - 1 ? now : null,
+    };
+    const existing = existingById.get(occurrence.launch27BookingId);
+    let jobId: number;
+    if (existing) {
+      const before = Object.fromEntries(RESTORED_FIELDS.map(field => [field, existing[field] ?? null]));
+      const result = await tx.update(leadflowJobs).set({ ...values, updatedAt: now })
+        .where(and(eq(leadflowJobs.id, existing.id), isNull(leadflowJobs.bookingId), eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_LAUNCH27)));
+      if (affected(result) !== 1) throw new Launch27MigrationConflict("A visit changed during migration; try again.");
+      jobId = existing.id;
+      visits.push({ jobId, launch27BookingId: occurrence.launch27BookingId, date: occurrence.date, created: false, before, after: "" });
+    } else {
+      const { staffNotes, ...mapped } = launch27BookingToLeadflowJob(occurrence.booking, occurrence.date);
+      await tx.insert(leadflowJobs).values({ ...mapped, ...values });
+      const [created] = await tx.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, occurrence.launch27BookingId)).limit(1);
+      if (!created) throw new Error("A migrated visit could not be created.");
+      jobId = created.id;
+      await saveLaunch27StaffNotes(tx, [{ launch27BookingId: occurrence.launch27BookingId, staffNotes: staffNotes ?? null }]);
+      visits.push({ jobId, launch27BookingId: occurrence.launch27BookingId, date: occurrence.date, created: true, before: null, after: "" });
+    }
+  }
+
+  // Exact Launch27 prices as fixed amounts: every migrated visit keeps its own price; later visits use the fixed later price.
+  const overrides: NativeBookingManualAmounts = nativeBookingManualAmountsSchema.parse({
+    version: 1, revision: 0, history: [],
+    visits: visits.map((visit, index) => ({ jobId: visit.jobId, date: visit.date, firstVisit: index === 0, amountCents: occurrences[index].amountCents, protected: false })),
+    seriesRules: described.recurrence === "one-time" || described.laterVisitAmountCents === null ? [] : [{ fromDate: occurrences[0].date, amountCents: described.laterVisitAmountCents }],
+  });
+  await tx.update(bookings).set({ manualAmountOverrides: overrides, updatedAt: now }).where(eq(bookings.id, bookingId));
+
+  // Later visits beyond Launch27's dates: the Release 1 recurring-visit job, for this booking only (it is switched on: checked by the caller).
+  let horizonCreatedJobIds: number[] = [];
+  if (described.recurrence !== "one-time") {
+    const extended = await extendBookingHorizon(tx, bookingId, today, addBusinessDays(today, NATIVE_RECURRENCE_HORIZON_DAYS), now);
+    horizonCreatedJobIds = extended.created.map(row => row.jobId);
+  }
+
+  const finalVisits = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId));
+  for (const visit of visits) {
+    const row = finalVisits.find(candidate => candidate.id === visit.jobId);
+    if (!row || row.jobTotalCents !== occurrences.find(occurrence => occurrence.launch27BookingId === visit.launch27BookingId)!.amountCents)
+      throw new Error("A migrated visit did not keep its exact Launch27 price.");
+    visit.after = visitFingerprint(row);
+  }
+  const [finalBooking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+  const record: MigrationRecord = {
+    version: 1, batchId, scheduleKey: schedule.key, bookingId, publicBookingNumber: persisted.publicBookingNumber, migratedAt: now.toISOString(), migratedBy: actor,
+    customerName: booking.customerName, launch27BookingIds: ids, stripeCustomerId: described.stripeCustomerId, assignmentId, visits, bookingAfter: bookingFingerprint(finalBooking!),
+    horizonCreatedJobIds,
+  };
+  await tx.insert(opsChatMessages).values({ channel: LAUNCH27_MIGRATION_CHANNEL, quickAction: LAUNCH27_MIGRATION_RECORD_ACTION, authorName: actor.agentName, authorRole: "system",
+    body: `Launch27 schedule for ${booking.customerName} migrated as ${persisted.publicBookingNumber} (${visits.length} visits). Billed through Launch27.`,
+    cardStatus: "resolved", metadata: JSON.stringify(record), lastActivityAt: Date.now() });
+  return { key: schedule.key, customerName: booking.customerName, result: "migrated", bookingId, publicBookingNumber: persisted.publicBookingNumber,
+    visitsConverted: visits.filter(visit => !visit.created).length, visitsCreated: visits.filter(visit => visit.created).length, laterVisitsAdded: horizonCreatedJobIds.length };
+}
+
+/**
+ * Migrates the chosen schedules from a fresh read of the same window. Each schedule is its own transaction: one failure
+ * never leaves a half-migrated customer and never stops the others. Blocked schedules are never migrated; a possible
+ * duplicate only with an explicit confirmation for that schedule.
+ */
+export async function migrateLaunch27Schedules(db: Db, input: { entries: Launch27MigrationEntry[]; window: { startDate: string; endDate: string; days: number; today: string };
+  source: Launch27MigrationReader["kind"]; scheduleKeys: string[]; confirmDuplicates: string[]; actor: MigrationActor }): Promise<{ batchId: string; outcomes: MigrationOutcome[] }> {
+  if (!await nativeRecurrenceEnabled(db))
+    throw new Launch27MigrationConflict("Turn on Recurring visits (Settings → General) first: migrated customers rely on it for their visits after the Launch27 dates.");
+  const batchId = randomUUID();
+  const schedules = groupLaunch27Schedules(input.entries, input.window);
+  const preview = await previewLaunch27Migration(db, input.entries, input.window, input.source);
+  const outcomes: MigrationOutcome[] = [];
+  for (const key of Array.from(new Set(input.scheduleKeys))) {
+    const schedule = schedules.find(candidate => candidate.key === key);
+    const described = preview.schedules.find(candidate => candidate.key === key);
+    if (!schedule || !described) { outcomes.push({ key, customerName: "", result: "skipped", reason: "No longer in Launch27's upcoming visits for this window." }); continue; }
+    if (described.status === "migrated" || described.status === "blocked") {
+      outcomes.push({ key, customerName: described.customerName, result: "skipped", reason: described.flags.filter(item => item.severity === "blocking").map(item => item.message).join(" ") });
+      continue;
+    }
+    if (described.status === "needs_confirmation" && !input.confirmDuplicates.includes(key)) {
+      outcomes.push({ key, customerName: described.customerName, result: "skipped", reason: "Possible duplicate: confirm it first." });
+      continue;
+    }
+    try {
+      outcomes.push(await db.transaction(tx => migrateSchedule(tx, schedule, described, batchId, input.actor, input.window.today)));
+    } catch (error) {
+      const reason = error instanceof Launch27MigrationConflict ? error.message : `Not migrated: ${(error as Error).message}`;
+      if (!(error instanceof Launch27MigrationConflict)) console.error(`[Launch27Migration] Schedule ${key} failed:`, error);
+      outcomes.push({ key, customerName: described.customerName, result: "failed", reason });
+    }
+  }
+  return { batchId, outcomes };
+}
+
+// ── Records and undo ──────────────────────────────────────────────────────────────────────────────────────────────────
+export async function listMigrationRecords(db: Db | Tx, filter: { bookingIds?: number[]; batchId?: string } = {}): Promise<Array<{ id: number; record: MigrationRecord }>> {
+  const rows = await db.select({ id: opsChatMessages.id, metadata: opsChatMessages.metadata }).from(opsChatMessages)
+    .where(and(eq(opsChatMessages.channel, LAUNCH27_MIGRATION_CHANNEL), eq(opsChatMessages.quickAction, LAUNCH27_MIGRATION_RECORD_ACTION)));
+  return rows.flatMap(row => {
+    try {
+      const record = JSON.parse(row.metadata ?? "") as MigrationRecord;
+      if (record?.version !== 1 || !Number.isInteger(record.bookingId)) return [];
+      if (filter.bookingIds && !filter.bookingIds.includes(record.bookingId)) return [];
+      if (filter.batchId && record.batchId !== filter.batchId) return [];
+      return [{ id: row.id, record }];
+    } catch { return []; }
+  });
+}
+
+export type UndoOutcome = { bookingId: number; publicBookingNumber: string; customerName: string; result: "undone" | "blocked" | "already_undone"; reasons: string[] };
+
+/** Everything that happened since migration. Any item blocks the undo (the booking is then listed for a person). */
+async function changesSinceMigration(tx: Tx, record: MigrationRecord): Promise<string[]> {
+  const reasons: string[] = [];
+  const since = new Date(record.migratedAt);
+  const [booking] = await tx.select().from(bookings).where(eq(bookings.id, record.bookingId)).limit(1).for("update");
+  if (!booking) return ["The booking no longer exists."];
+  if (bookingFingerprint(booking) !== record.bookingAfter) reasons.push("The booking was changed after migration (details, price, schedule, status or team).");
+  const assignments = await tx.select().from(bookingAssignments).where(eq(bookingAssignments.bookingId, record.bookingId));
+  if (assignments.length !== (record.assignmentId ? 1 : 0) || assignments.some(row => row.id !== record.assignmentId || row.status !== "assigned")) reasons.push("The team assignment changed.");
+  const [profile] = await tx.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, record.bookingId)).limit(1);
+  if (!profile || profile.paymentStatus !== "not_started" || profile.stripeCustomerId || profile.stripePaymentMethodId || profile.stripeSetupIntentId || profile.stripePaymentIntentId)
+    reasons.push("A LeadFlow payment record was started for this booking.");
+  if ((await tx.select({ id: bookingCashAppPayments.id }).from(bookingCashAppPayments).where(eq(bookingCashAppPayments.bookingId, record.bookingId)).limit(1)).length)
+    reasons.push("A LeadFlow payment record was started for this booking.");
+  if ((await tx.select({ id: bookingNotificationDeliveries.id }).from(bookingNotificationDeliveries).where(eq(bookingNotificationDeliveries.bookingId, record.bookingId)).limit(1)).length)
+    reasons.push("A booking message was sent for this booking.");
+  const visits = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, record.bookingId)).for("update");
+  for (const migrated of record.visits) {
+    const row = visits.find(visit => visit.id === migrated.jobId);
+    if (!row) { reasons.push(`The visit of ${migrated.date} was removed.`); continue; }
+    if (visitFingerprint(row) !== migrated.after) reasons.push(`The visit of ${migrated.date} was changed (moved, skipped, completed, re-priced, new instructions or team).`);
+  }
+  for (const extra of visits.filter(visit => !record.visits.some(migrated => migrated.jobId === visit.id))) {
+    if (extra.origin !== LEADFLOW_JOB_ORIGIN_RECURRENCE || extra.launch27BookingId !== null || !ACTIVE_VISIT.includes(extra.bookingStatus.trim().toLowerCase()) || extra.jobDate <= getEasternBusinessDate())
+      reasons.push(`The visit of ${extra.jobDate} was added or changed by staff after migration.`);
+  }
+  const ids = visits.map(visit => visit.id);
+  if (ids.length) {
+    const recent = <T extends { createdAt: unknown }>(rows: T[]) => rows.some(row => new Date(row.createdAt as string | Date).getTime() >= since.getTime());
+    if (recent(await tx.select({ createdAt: cleanerPortalJobProgress.createdAt }).from(cleanerPortalJobProgress).where(inArray(cleanerPortalJobProgress.leadflowJobId, ids)))) reasons.push("The team started a visit in the portal.");
+    if (recent(await tx.select({ createdAt: cleanerPortalJobSignoffs.createdAt }).from(cleanerPortalJobSignoffs).where(inArray(cleanerPortalJobSignoffs.leadflowJobId, ids)))) reasons.push("The team signed off a visit.");
+    if (recent(await tx.select({ createdAt: cleanerPortalJobPhotos.createdAt }).from(cleanerPortalJobPhotos).where(inArray(cleanerPortalJobPhotos.leadflowJobId, ids)))) reasons.push("The team added photos.");
+    if (recent(await tx.select({ createdAt: leadflowBookingMessages.createdAt }).from(leadflowBookingMessages).where(inArray(leadflowBookingMessages.leadflowJobId, ids)))) reasons.push("Messages were exchanged about a visit.");
+    if (recent(await tx.select({ createdAt: leadflowJobPayrollAdjustments.createdAt }).from(leadflowJobPayrollAdjustments).where(inArray(leadflowJobPayrollAdjustments.leadflowJobId, ids)))) reasons.push("A payroll adjustment was made.");
+    if (recent(await tx.select({ createdAt: confirmationCalls.createdAt }).from(confirmationCalls).where(inArray(confirmationCalls.leadflowJobId, ids)))) reasons.push("A confirmation call was made.");
+  }
+  return Array.from(new Set(reasons));
+}
+
+/**
+ * Undo: only for bookings with no activity since migration. Imported visits go back to exactly what they were (same IDs,
+ * so earlier portal activity, photos and history stay); visits the migration or the recurring job created are removed;
+ * the native booking and its schedule, team assignment, internal record and empty payment profile are deleted. The
+ * migration record is kept and marked undone. Launch27 is never contacted.
+ */
+export async function undoLaunch27Migration(db: Db, filter: { bookingIds?: number[]; batchId?: string }, actor: MigrationActor): Promise<UndoOutcome[]> {
+  const records = await listMigrationRecords(db, filter);
+  const outcomes: UndoOutcome[] = [];
+  for (const { id, record } of records) {
+    const base = { bookingId: record.bookingId, publicBookingNumber: record.publicBookingNumber, customerName: record.customerName };
+    if (record.undoneAt) { outcomes.push({ ...base, result: "already_undone", reasons: [] }); continue; }
+    try {
+      const outcome = await db.transaction(async tx => {
+        const reasons = await changesSinceMigration(tx, record);
+        if (reasons.length) return { ...base, result: "blocked" as const, reasons };
+        const visits = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, record.bookingId));
+        for (const migrated of record.visits) {
+          if (migrated.before) {
+            const restored = Object.fromEntries(Object.entries(migrated.before).map(([field, value]) => [field, DATE_FIELDS.has(field) && value ? new Date(value as string) : value]));
+            await tx.update(leadflowJobs).set({ ...restored, updatedAt: new Date() }).where(and(eq(leadflowJobs.id, migrated.jobId), eq(leadflowJobs.bookingId, record.bookingId)));
+          } else {
+            await tx.delete(leadflowJobs).where(and(eq(leadflowJobs.id, migrated.jobId), eq(leadflowJobs.bookingId, record.bookingId)));
+          }
+        }
+        const generated = visits.filter(visit => !record.visits.some(migrated => migrated.jobId === visit.id)).map(visit => visit.id);
+        if (generated.length) await tx.delete(leadflowJobs).where(and(inArray(leadflowJobs.id, generated), eq(leadflowJobs.bookingId, record.bookingId)));
+        if ((await tx.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.bookingId, record.bookingId))).length) throw new Error("Some visits could not be restored.");
+        await tx.delete(bookingAssignments).where(eq(bookingAssignments.bookingId, record.bookingId));
+        await tx.delete(bookingSeries).where(eq(bookingSeries.bookingId, record.bookingId));
+        await tx.delete(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, record.bookingId));
+        await tx.delete(bookingFunnelRecords).where(eq(bookingFunnelRecords.bookingId, record.bookingId));
+        const removed = await tx.delete(bookings).where(and(eq(bookings.id, record.bookingId), eq(bookings.source, LAUNCH27_MIGRATION_SOURCE)));
+        if (affected(removed) !== 1) throw new Error("The migrated booking could not be removed.");
+        const undone: MigrationRecord = { ...record, undoneAt: new Date().toISOString(), undoneBy: actor };
+        await tx.update(opsChatMessages).set({ metadata: JSON.stringify(undone), body: `Launch27 migration of ${record.customerName} (${record.publicBookingNumber}) undone by ${actor.agentName}.` })
+          .where(eq(opsChatMessages.id, id));
+        return { ...base, result: "undone" as const, reasons: [] };
+      });
+      outcomes.push(outcome);
+    } catch (error) {
+      console.error(`[Launch27Migration] Undo of booking ${record.bookingId} failed:`, error);
+      outcomes.push({ ...base, result: "blocked", reasons: [`Not undone: ${(error as Error).message}`] });
+    }
+  }
+  return outcomes;
+}
+
+/** Bookings of each batch, with whether they can still be undone (read-only). */
+export async function migrationBatches(db: Db) {
+  const records = await listMigrationRecords(db);
+  const batches = new Map<string, { batchId: string; migratedAt: string; migratedBy: string; bookings: Array<{ bookingId: number; publicBookingNumber: string; customerName: string; visits: number; undoneAt: string | null }> }>();
+  for (const { record } of records.sort((a, b) => b.record.migratedAt.localeCompare(a.record.migratedAt))) {
+    const batch = batches.get(record.batchId) ?? { batchId: record.batchId, migratedAt: record.migratedAt, migratedBy: record.migratedBy.agentName, bookings: [] };
+    batch.bookings.push({ bookingId: record.bookingId, publicBookingNumber: record.publicBookingNumber, customerName: record.customerName, visits: record.visits.length, undoneAt: record.undoneAt ?? null });
+    batches.set(record.batchId, batch);
+  }
+  return Array.from(batches.values());
+}
+
+export const _testing = { preparedBooking, uuidFrom };

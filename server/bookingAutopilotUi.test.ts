@@ -35,11 +35,9 @@ describe("switches: one master and one per action, all off; team changes have no
     expect(settings).toContain("setAutopilotSwitch: adminAgentProcedure\n    .input(z.object({ key: z.enum(AUTOPILOT_SWITCH_KEYS), enabled: z.boolean() }))");
     expect(page).toContain("<section className=\"settings-column\"><AutopilotSwitchesLive />");
     expect(page).toContain("trpc.settings.setAutopilotSwitch.useMutation(");
-    // STAGING ONLY test, separate from the task cards: shown only when the server says it is staging, refused elsewhere.
-    expect(page).toContain("{switches.data?.stagingTest && <footer className=\"settings-staging-test\">");
-    expect(settings).toContain("stagingTest: process.env.RAILWAY_ENVIRONMENT_NAME === \"staging\"");
+    // Release: no staging-only test path at all (the AI starts only after its reply to a customer is accepted).
     const run = readFileSync("server/instinct/bookingAutopilot.ts", "utf8");
-    expect(run).toContain('if (environment !== "staging") throw new Error("The AI staging test runs on the staging site only.");');
+    for (const source of [page, settings, run]) expect(source).not.toMatch(/runAutopilotStagingTest|stagingTest|Staging test/);
     // No staff-facing "Let AI handle it": nothing on the task cards starts the AI.
     const panel = readFileSync("client/src/components/ClaudeBookingChangePanel.tsx", "utf8"), router = readFileSync("server/claudeCustomerTasksRouter.ts", "utf8");
     expect(panel).not.toMatch(/Let AI handle it|runBookingAutopilot|runAutopilotStagingTest/);

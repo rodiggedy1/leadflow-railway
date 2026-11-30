@@ -18,6 +18,7 @@ type Job = Record<string, any>;
 type Query = { sql: string; params: unknown[] };
 let jobs: Job[];
 let notes: Job[];
+let migratedBookings: Job[];
 let queries: Query[];
 let db: NonNullable<Awaited<ReturnType<typeof import("./db").getDb>>>;
 const job = (overrides: Job = {}): Job => ({
@@ -39,12 +40,17 @@ function selectedRows(sql: string, rows: Job[]) {
 const caller = () => leadflowJobsRouter.createCaller({ req: {}, res: {}, user: null } as any);
 beforeEach(() => {
   vi.clearAllMocks();
-  jobs = [job()]; notes = []; queries = [];
+  jobs = [job()]; notes = []; migratedBookings = []; queries = [];
   mocks.auth.mockResolvedValue({ agentId: 9, agentName: "Synthetic Agent", agentEmail: "agent@example.test", isAdmin: false });
   mocks.getAgentById.mockResolvedValue({ id: 9, name: "Synthetic Agent", email: "agent@example.test", isActive: 1, isAdmin: 0, pagePermissions: '["bookings"]' });
   db = drizzle(async (sql, params) => {
     queries.push({ sql, params });
     if (sql.startsWith("select ") && sql.includes(" from `leadflow_launch27_visit_notes`")) return { rows: selectedRows(sql, notes) };
+    // Release 2: bookings migrated from Launch27 (source "launch27_migration"); none unless a test adds them.
+    if (sql.startsWith("select ") && sql.includes(" from `bookings`")) {
+      const ids = params.filter((value): value is number => typeof value === "number");
+      return { rows: selectedRows(sql, migratedBookings.filter(row => !ids.length || ids.includes(row.id)).map(row => ({ source: "launch27_migration", ...row, priceSnapshot: JSON.stringify(row.priceSnapshot) }))) };
+    }
     if (sql.startsWith("select ") && sql.includes(" from `leadflow_jobs`")) {
       if (params.includes("leadflow_recurrence")) return { rows: [] };
       const rows = sql.includes("`leadflow_jobs`.`launch27BookingId` = ?")
@@ -95,7 +101,15 @@ describe("owned Launch27 visit staff notes (offline)", () => {
   it("empty lookups and native-only lists do not issue any notes query", async () => {
     expect(await staffNotesByLaunch27BookingIds(db, [])).toEqual(new Map());
     expect((await withLaunch27StaffNotes(db, [job({ bookingId: 88 })]))[0].staffNotes).toBeNull();
-    expect(queries).toEqual([]);
+    // Release 2: the only read for native visits is whether their booking was migrated from Launch27 (exact booking ID).
+    expect(queries.filter(query => query.sql.includes("leadflow_launch27_visit_notes"))).toEqual([]);
+    expect(queries.map(query => query.params)).toEqual([[88]]);
+  });
+  it("a visit of a booking migrated from Launch27 shows the staff notes saved on that booking (exact booking ID only)", async () => {
+    migratedBookings = [{ id: 88, priceSnapshot: { launch27Migration: { version: 1, billedThrough: "launch27", launch27BookingIds: [701], phoneKey: "2025550123", addressKey: "x", staffNotes: "Key under the mat" } } }];
+    const values = [job({ id: 42, bookingId: 88, origin: "leadflow_recurrence", launch27BookingId: null }), job({ id: 43, bookingId: 89, origin: "native_booking", launch27BookingId: null })];
+    expect((await withLaunch27StaffNotes(db, values)).map(row => row.staffNotes)).toEqual(["Key under the mat", null]);
+    expect(queries.filter(query => query.sql.includes("leadflow_launch27_visit_notes"))).toEqual([]);
   });
   it("upserts only the supplied staff notes and supports clearing", async () => {
     await saveLaunch27StaffNotes(db, [{ launch27BookingId: 701, staffNotes: "Current" }, { launch27BookingId: 702, staffNotes: "" }]);
@@ -125,7 +139,8 @@ describe("owned Launch27 visit staff notes (offline)", () => {
     expect(result.map(row => row.staffNotes)).toEqual(["Staff 701", null, "Staff 702"]);
     expect(result[0]).toMatchObject({ serviceName: "Hourly Cleaning", customerNotes: "Owned customer note" });
     expect(queries.filter(query => query.sql.includes(" from `leadflow_launch27_visit_notes`"))).toHaveLength(1);
-    expect(queries.at(-1)?.params).toEqual([701, 702]);
+    expect(queries.filter(query => query.sql.includes(" from `leadflow_launch27_visit_notes`")).at(-1)?.params).toEqual([701, 702]);
+    expect(queries.at(-1)?.params).toEqual([88]); // Release 2: the migrated-booking check for the native visit (exact booking ID)
     expect(mocks.source).not.toHaveBeenCalled();
     expect(JSON.stringify(result)).not.toContain("Unowned");
     expect(leadflowJobsRouter._def.procedures).not.toHaveProperty("refreshLaunch27VisitNotes");

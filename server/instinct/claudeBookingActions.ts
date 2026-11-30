@@ -222,10 +222,12 @@ export async function taskBookingSource(db: Db, taskId: number, today = getEaste
  * customers, so a screen full of task cards never runs one phone scan per card. */
 async function importedVisitsByPhone(db: Db, today: string): Promise<Map<string, Array<Record<string, unknown>>>> {
   const since = new Date(Date.parse(`${today}T12:00:00Z`) - 14 * 86_400_000).toISOString().slice(0, 10);
-  // Imported visits keep their Launch27 booking ID (the same rule the rest of LeadFlow uses for imported jobs).
+  // Imported visits keep their Launch27 booking ID (the same rule the rest of LeadFlow uses for imported jobs). A visit of a
+  // booking migrated from Launch27 keeps its Launch27 ID too, but it belongs to a LeadFlow booking: native, not Launch27 (Release 2).
   const rows = rowsOf(await db.execute(sql`SELECT launch27BookingId, bookingStatus, customerPhone FROM leadflow_jobs
     WHERE jobDate >= ${since}
       AND (launch27BookingId IS NOT NULL OR origin = 'launch27_import' OR (bookingId IS NULL AND origin = 'leadflow_recurrence'))
+      AND (bookingId IS NULL OR bookingId NOT IN (SELECT id FROM bookings WHERE source = 'launch27_migration'))
     ORDER BY jobDate ASC, id ASC LIMIT 50000`));
   const byPhone = new Map<string, Array<Record<string, unknown>>>();
   for (const row of rows) {

@@ -93,6 +93,8 @@ type WorkspaceRow = {
   originalFutureVisitTotalCents?: number | null;
   manualAmountRevision?: number;
   companyNotes: string | null;
+  /** Release 2: a booking migrated from Launch27, still billed in Launch27 until the payment migration. */
+  billedThroughLaunch27?: boolean;
   /** Native booking rows in the day list: the actual appointment (Day Board visit) this row stands for. */
   appointment?: { jobId: number; state: string; bookingVisit: boolean; date: string; time: string | null } | null;
 };
@@ -773,6 +775,7 @@ export default function NativeBookingsWorkspace({
         originalFutureVisitTotalCents: booking.originalFutureVisitTotalCents,
         manualAmountRevision: booking.manualAmountRevision,
         companyNotes: booking.companyNotes,
+        billedThroughLaunch27: booking.billedThroughLaunch27,
       });
     // A booking with appointment records is listed on its appointments' actual dates (below), not on the booking's
     // original date. Until that day's appointments load, native rows wait (no stale or duplicate row); if they cannot
@@ -1032,6 +1035,7 @@ export default function NativeBookingsWorkspace({
         originalFutureVisitTotalCents: booking.originalFutureVisitTotalCents,
         manualAmountRevision: booking.manualAmountRevision,
         companyNotes: booking.companyNotes,
+        billedThroughLaunch27: booking.billedThroughLaunch27,
       };
     }
     if (selectedFunnelId !== null && funnelDetailQuery.data) {

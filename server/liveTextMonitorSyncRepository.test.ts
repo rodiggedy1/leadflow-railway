@@ -98,13 +98,13 @@ function fixture(options: { uniqueStableIds?: boolean } = {}) {
       return `\`${column.name}\` ${column.getSQLType().includes("int") ? "INTEGER" : "TEXT"}${defaults[column.name] ? ` DEFAULT ${defaults[column.name]}` : ""}`;
     })
     .join(", ")}, payrollLocked INTEGER DEFAULT 0, workflowState TEXT);
-  CREATE TABLE bookings (id INTEGER PRIMARY KEY, paymentStatus TEXT, firstCleaningTotalCents INTEGER);
+  CREATE TABLE bookings (id INTEGER PRIMARY KEY, paymentStatus TEXT, firstCleaningTotalCents INTEGER, source TEXT, status TEXT, recurrence TEXT, priceSnapshot TEXT);
   CREATE TABLE booking_assignments (id INTEGER PRIMARY KEY, bookingId INTEGER, teamId INTEGER);
   CREATE TABLE leadflow_job_payroll_adjustments (id INTEGER PRIMARY KEY, leadflowJobId INTEGER, amountCents INTEGER);
   CREATE TABLE cleaner_portal_job_progress (id INTEGER PRIMARY KEY, leadflowJobId INTEGER, jobStatus TEXT);
   CREATE TABLE leadflow_launch27_visit_notes (launch27BookingId INTEGER PRIMARY KEY, staffNotes TEXT);
   CREATE TABLE leadflow_booking_messages (id INTEGER PRIMARY KEY, leadflowJobId INTEGER, message TEXT);
-  INSERT INTO bookings VALUES (201, 'paid', 12345);
+  INSERT INTO bookings (id, paymentStatus, firstCleaningTotalCents) VALUES (201, 'paid', 12345);
   INSERT INTO booking_assignments VALUES (1, 201, 8);
   INSERT INTO leadflow_job_payroll_adjustments VALUES (1, 41, 777);
   INSERT INTO cleaner_portal_job_progress VALUES (1, 41, 'completed');
@@ -222,7 +222,8 @@ function fixture(options: { uniqueStableIds?: boolean } = {}) {
         .replace(/\bdefault\b/gi, "null");
       const statement = sqlite.prepare(localSql);
       if (/^select/i.test(sql)) {
-        if (selectOverride)
+        // The override stands in for the stable-binding read of leadflow_jobs only (Release 2 adds a bookings read).
+        if (selectOverride && /from `leadflow_jobs`/i.test(sql))
           return [
             selectOverride.map(row => [
               row.id,
@@ -443,7 +444,8 @@ describe("safe selected-date local monitor persistence — actual Drizzle, offli
     expect(h.snapshot().leadflow_jobs.slice(0, 2)).toEqual(
       before.leadflow_jobs
     );
-    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(1);
+    // The stable-binding read, plus (Release 2) the read of migrated bookings' Launch27 identities: no other select.
+    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(2);
     expect(
       h.trace.some(call =>
         /delete|customerPhone.*where|customerName.*where/i.test(call.sql)
@@ -653,7 +655,8 @@ describe("safe selected-date local monitor persistence — actual Drizzle, offli
     ).rejects.toThrow();
     expect(h.snapshot()).toEqual(before);
     expect(h.writes()).toHaveLength(2);
-    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(1);
+    // The stable-binding read, plus (Release 2) the read of migrated bookings' Launch27 identities: no other select.
+    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(2);
     expect(h.trace.at(-1)?.sql).toBe("rollback");
   });
 
@@ -738,8 +741,9 @@ describe("safe selected-date local monitor persistence — actual Drizzle, offli
     expect(result.refreshedJobIds).toHaveLength(500);
     expect(h.writes()).toHaveLength(501);
     expect(h.snapshot().leadflow_launch27_visit_notes).toHaveLength(500);
-    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(1);
-    expect(h.trace).toHaveLength(504); // BEGIN, SELECT, <=500 job writes, one notes batch, COMMIT.
+    // The stable-binding read, plus (Release 2) the read of migrated bookings' Launch27 identities: no other select.
+    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(2);
+    expect(h.trace).toHaveLength(505); // (+1: migrated identities read) BEGIN, SELECT, <=500 job writes, one notes batch, COMMIT.
     assertOnlyJobWrites(h);
   });
   it.each(["select", "first-write", "last-write"])(

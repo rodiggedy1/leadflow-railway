@@ -12,7 +12,7 @@ import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "../bo
 import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
 import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } from "./claudeCustomerTasksStore";
 import * as actions from "./claudeBookingActions";
-import { runAutopilotStagingTest, runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
+import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -222,18 +222,6 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(JSON.stringify(await jobOf(c.next))).toBe(job);
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("off");
     expect(f.texts).toHaveLength(1); // only the AI's one confirmation, never again
-  });
-
-  it("STAGING TEST (staging only): runs the waiting Claude proposals as if they had just arrived; refused anywhere else", async () => {
-    const c = await customer(), quote = "Can we skip that cleaning?";
-    const { id } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) });
-    const f = fakes();
-    for (const environment of ["production", undefined, "preview"]) await expect(runAutopilotStagingTest(db, { id: "11", name: "Ana" }, f.deps, environment)).rejects.toThrow(/staging site only/);
-    expect((await view(id)).record.status).toBe("proposed");
-    const tally = await runAutopilotStagingTest(db, { id: "11", name: "Ana" }, f.deps, "staging");
-    expect(tally.completed).toBeGreaterThanOrEqual(1);
-    expect((await view(id)).record.autopilot).toMatchObject({ outcome: "resolved", done: expect.arrayContaining(["Staging test run started by Ana."]) });
-    expect((await runAutopilotStagingTest(db, { id: "11", name: "Ana" }, f.deps, "staging")).completed).toBe(0); // once only
   });
 
   it("partial request: the booking change is done and confirmed; the other item stays open for staff", async () => {

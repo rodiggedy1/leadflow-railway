@@ -68,7 +68,9 @@ describe("cleaner portal reads the same saved notes as Booking CRM (offline)", (
     expect(result[0]).toMatchObject({ portalJobKey: "leadflow:701", customerNotes: "Ring the bell\nDog stays upstairs\nUse the side entrance", staffNotes: null,
       jobStatus: "in_progress", time: "12:30 PM", address: "701 Test Street", basePay: 80 });
     expect(rows).toEqual(before);
-    expect(selections.filter(query => query.table === "bookings")).toEqual([{ table: "bookings", fields: ["id", "specialRequestNotes", "companyNotes", "extras"], values: [7] }]);
+    expect(selections.filter(query => query.table === "bookings")).toEqual([{ table: "bookings", fields: ["id", "specialRequestNotes", "companyNotes", "extras"], values: [7] },
+      // Release 2: the staff-notes step checks, by exact booking ID, whether the booking was migrated from Launch27.
+      { table: "bookings", fields: ["id", "source", "priceSnapshot"], values: [7] }]);
     expect(mocks.list).toHaveBeenCalledWith(9, expect.any(String), expect.any(String), expect.any(String));
     expect(mocks.pay).toHaveBeenCalledWith({ jobDate: "2026-11-13", jobRevenue: 190, payPercent: 50, manualAdjustment: 0 });
   });

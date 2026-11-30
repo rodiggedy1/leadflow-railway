@@ -1,0 +1,134 @@
+import { useMemo, useState } from "react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Loader2, RefreshCw, Undo2 } from "lucide-react";
+import { toast } from "sonner";
+import { trpc } from "@/lib/trpc";
+
+/**
+ * Launch27 → LeadFlow booking migration (Release 2, admin only). Preview reads Launch27 and writes nothing; "Migrate"
+ * creates LeadFlow bookings for the ticked schedules; "Undo" reverses a booking only while nothing has happened since.
+ * Nothing here sends a message to a customer or team, and payments stay in Launch27.
+ */
+const money = (cents: number | null | undefined) => cents == null ? "—" : `$${(cents / 100).toFixed(2)}`;
+const FREQUENCY: Record<string, string> = { "one-time": "One time", weekly: "Weekly", biweekly: "Every 2 weeks", triweekly: "Every 3 weeks", monthly: "Monthly" };
+const STATUS: Record<string, { label: string; tone: string }> = {
+  ready: { label: "Ready", tone: "#0f7b3f" }, needs_confirmation: { label: "Confirm first", tone: "#9a6700" },
+  blocked: { label: "Needs review", tone: "#b42318" }, migrated: { label: "Already in LeadFlow", tone: "#475467" },
+};
+const maskStripe = (id: string | null) => id ? `${id.slice(0, 4)}…${id.slice(-4)}` : "—";
+const dayLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+
+export default function Launch27MigrationPanel() {
+  const utils = trpc.useUtils();
+  const status = trpc.launch27Migration.status.useQuery(undefined, { retry: false });
+  const preview = trpc.launch27Migration.preview.useMutation({ onError: error => toast.error(error.message) });
+  const migrate = trpc.launch27Migration.migrate.useMutation({ onError: error => toast.error(error.message), onSettled: () => void utils.launch27Migration.status.invalidate() });
+  const undo = trpc.launch27Migration.undo.useMutation({ onError: error => toast.error(error.message), onSettled: () => void utils.launch27Migration.status.invalidate() });
+  const [days, setDays] = useState(45);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [confirmed, setConfirmed] = useState<string[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  const [filter, setFilter] = useState<"all" | "ready" | "needs_confirmation" | "blocked" | "migrated">("all");
+  const data = preview.data;
+  const schedules = useMemo(() => (data?.schedules ?? []).filter(row => filter === "all" || row.status === filter), [data, filter]);
+  const selectable = (key: string) => data?.schedules.some(row => row.key === key && (row.status === "ready" || row.status === "needs_confirmation")) ?? false;
+  const toggle = (list: string[], key: string) => list.includes(key) ? list.filter(item => item !== key) : [...list, key];
+  const runPreview = () => { setSelected([]); setConfirmed([]); preview.mutate({ days }); };
+  const runMigrate = async () => {
+    const keys = selected.filter(selectable);
+    if (!keys.length) return;
+    if (!window.confirm(`Create ${keys.length} LeadFlow booking${keys.length === 1 ? "" : "s"} from Launch27?\n\nNothing is sent to customers or teams. Payments stay in Launch27. You can undo a booking until something happens on it.`)) return;
+    const result = await migrate.mutateAsync({ days, scheduleKeys: keys, confirmDuplicates: confirmed.filter(key => keys.includes(key)) });
+    const done = result.outcomes.filter(outcome => outcome.result === "migrated").length;
+    toast.success(`${done} of ${keys.length} migrated.`);
+    preview.mutate({ days });
+    setSelected([]);
+  };
+  const lastOutcomes = migrate.data?.outcomes ?? [];
+  const batches = status.data?.batches ?? [];
+
+  return <section className="settings-single" aria-label="Launch27 migration">
+    <section className="settings-card">
+      <header><div><span>Booking migration</span><h2>Launch27 → LeadFlow</h2>
+        <p>Moves customers' upcoming Launch27 bookings into LeadFlow, so staff and AI manage them here. Prices are kept exactly; Day Board visits keep their history, photos and portal activity. Nothing is sent to customers or teams. <b>Payments stay in Launch27.</b></p></div></header>
+      <div className="settings-live-fields">
+        {status.isLoading ? <Loader2 className="settings-live-loader animate-spin" /> : status.isError ? <div className="settings-live-empty">Only admin staff can use the migration tool.</div> : <>
+          <article className="settings-live-field"><div><b>Launch27 source</b><p>{status.data?.source === "launch27" ? "Live Launch27 (read only)." : status.data?.source === "simulated" ? "Simulated Launch27 records (staging test data). Launch27 isn't connected here." : "Not available: Launch27 isn't connected and there are no simulated records."}</p></div></article>
+          <article className="settings-live-field"><div><b>Recurring visits</b><p>{status.data?.recurringVisitsOn ? "On: LeadFlow adds each migrated customer's later visits." : "Off. Turn on Recurring visits (General tab) before migrating: migrated customers rely on it for their visits after the Launch27 dates."}</p></div></article>
+          <article className="settings-live-field"><div><b>Preview window</b><p>Upcoming Launch27 visits from tomorrow. A longer window reads Launch27 for more days.</p></div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <select aria-label="Preview window" value={days} onChange={event => setDays(Number(event.target.value))}>{[14, 30, 45, 60, 90].map(value => <option key={value} value={value}>{value} days</option>)}</select>
+              <button type="button" className="settings-save" disabled={preview.isPending || !status.data?.source} onClick={runPreview}>{preview.isPending ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}Preview</button>
+            </div></article>
+        </>}
+      </div>
+    </section>
+
+    {data && <section className="settings-card" aria-label="Migration preview">
+      <header><div><span>Preview · {data.source === "simulated" ? "simulated Launch27 records" : "live Launch27"} · {dayLabel(data.window.startDate)} – {dayLabel(data.window.endDate)}</span>
+        <h2>{data.schedules.length} schedule{data.schedules.length === 1 ? "" : "s"}</h2>
+        <p>{data.totals.ready} ready · {data.totals.needs_confirmation} to confirm · {data.totals.blocked} need review · {data.totals.migrated} already in LeadFlow. Nothing has been changed.</p></div>
+        <button type="button" className="settings-save" disabled={!selected.filter(selectable).length || migrate.isPending || !data.recurringVisitsOn} onClick={() => void runMigrate()}>
+          {migrate.isPending ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}Migrate selected ({selected.filter(selectable).length})</button></header>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "0 0 10px" }}>
+        {(["all", "ready", "needs_confirmation", "blocked", "migrated"] as const).map(value => <button key={value} type="button" className={`settings-quiet ${filter === value ? "is-active" : ""}`} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === "all" ? "All" : STATUS[value].label}</button>)}
+        <button type="button" className="settings-quiet" onClick={() => setSelected(data.schedules.filter(row => row.status === "ready").map(row => row.key))}>Select all ready</button>
+      </div>
+      <div className="settings-pay-list" role="list">
+        {schedules.map(row => {
+          const expanded = open === row.key;
+          const canSelect = row.status === "ready" || row.status === "needs_confirmation";
+          return <article key={row.key} role="listitem" data-schedule-key={row.key} style={{ display: "block" }}>
+            <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+              <input type="checkbox" aria-label={`Select ${row.customerName}`} disabled={!canSelect} checked={selected.includes(row.key)} onChange={() => setSelected(toggle(selected, row.key))} />
+              <button type="button" aria-label={expanded ? "Hide details" : "Show details"} onClick={() => setOpen(expanded ? null : row.key)} style={{ background: "none", border: 0, padding: 0 }}>{expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <b>{row.customerName}</b> <small style={{ color: STATUS[row.status].tone, fontWeight: 600 }}>· {STATUS[row.status].label}</small>
+                <small style={{ display: "block" }}>{row.recurrence ? FREQUENCY[row.recurrence] : `Launch27: ${row.launch27Frequency || "no frequency"}`}{row.discountLabel ? ` (${row.discountLabel})` : ""} · next {dayLabel(row.firstVisit.date)} {row.firstVisit.localTime ?? ""} · {money(row.firstVisit.amountCents)}{row.recurrence && row.recurrence !== "one-time" ? `, then ${money(row.laterVisitAmountCents)}` : ""} · {row.visits.length} visit{row.visits.length === 1 ? "" : "s"} · {row.leadflowTeam ? row.leadflowTeam.name : row.launch27Team ? `${row.launch27Team.title} (not linked)` : "No team"}</small>
+                {row.flags.filter(item => item.severity !== "info").map(item => <small key={item.code} style={{ display: "block", color: item.severity === "blocking" ? "#b42318" : "#9a6700" }}><AlertTriangle size={12} /> {item.message}</small>)}
+                {row.status === "needs_confirmation" && <label style={{ display: "block", fontSize: 12 }}><input type="checkbox" checked={confirmed.includes(row.key)} onChange={() => setConfirmed(toggle(confirmed, row.key))} /> I checked: this is a different schedule, migrate it.</label>}
+              </div>
+            </div>
+            {expanded && <div style={{ padding: "8px 0 4px 52px", fontSize: 13 }}>
+              <p>{row.customerPhone} · {row.customerEmail} · {row.address}</p>
+              <p>{row.serviceName} · {row.bedrooms ?? "?"} bed · {row.bathrooms ?? "?"} bath{row.extras.length ? ` · Extras: ${row.extras.join(", ")}` : ""}</p>
+              {row.instructions && <p><b>Instructions:</b> {row.instructions}</p>}
+              {row.staffNotes && <p><b>Staff notes:</b> {row.staffNotes}</p>}
+              <p>Stripe customer (kept for the payment migration): {maskStripe(row.stripeCustomerId)}</p>
+              {row.existingBookings.length > 0 && <p>Existing LeadFlow bookings: {row.existingBookings.map(item => `${item.publicBookingNumber} (${FREQUENCY[item.recurrence] ?? item.recurrence}, ${item.status})`).join(", ")}</p>}
+              <table style={{ width: "100%", borderCollapse: "collapse" }}><thead><tr><th align="left">Date</th><th align="left">Time</th><th align="left">Price</th><th align="left">Team</th><th align="left">Day Board</th></tr></thead>
+                <tbody>{row.visits.map(visit => <tr key={visit.launch27BookingId}><td>{dayLabel(visit.date)}</td><td>{visit.localTime ?? "—"}</td><td>{money(visit.amountCents)}</td><td>{visit.teamTitle ?? "—"}</td>
+                  <td>{visit.state === "imported" ? "converted in place" : visit.state === "not_imported" ? "added" : "already LeadFlow"}</td></tr>)}</tbody></table>
+              {row.flags.filter(item => item.severity === "info").map(item => <small key={item.code} style={{ display: "block" }}>{item.message}</small>)}
+            </div>}
+          </article>;
+        })}
+        {!schedules.length && <div className="settings-live-empty">No schedules{filter === "all" ? " in this window" : " with this status"}.</div>}
+      </div>
+      {lastOutcomes.length > 0 && <div style={{ paddingTop: 10 }} aria-label="Last migration results">
+        <b>Last migration</b>
+        {lastOutcomes.map(outcome => <small key={outcome.key} style={{ display: "block", color: outcome.result === "migrated" ? "#0f7b3f" : "#b42318" }}>
+          {outcome.customerName || outcome.key}: {outcome.result === "migrated" ? `${outcome.publicBookingNumber} · ${outcome.visitsConverted} converted, ${outcome.visitsCreated} added, ${outcome.laterVisitsAdded} later visits` : outcome.reason}</small>)}
+      </div>}
+    </section>}
+
+    <section className="settings-card" aria-label="Migration batches">
+      <header><div><span>Undo</span><h2>Migrated batches</h2><p>Undo puts the Day Board visits back exactly as they were and removes the LeadFlow booking. It's refused for any booking with activity since migration (a change, an AI action, team-portal activity, a message or a payment record); those are listed for you.</p></div></header>
+      <div className="settings-pay-list">
+        {batches.map(batch => {
+          const active = batch.bookings.filter(item => !item.undoneAt);
+          return <article key={batch.batchId} style={{ display: "block" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <div><b>{new Date(batch.migratedAt).toLocaleString()}</b><small style={{ display: "block" }}>by {batch.migratedBy} · {batch.bookings.length} booking{batch.bookings.length === 1 ? "" : "s"}{active.length !== batch.bookings.length ? ` · ${batch.bookings.length - active.length} undone` : ""}</small></div>
+              <button type="button" className="settings-quiet" disabled={!active.length || undo.isPending} onClick={() => { if (window.confirm(`Undo ${active.length} migrated booking${active.length === 1 ? "" : "s"}?`)) undo.mutate({ batchId: batch.batchId }); }}><Undo2 size={14} />Undo batch</button>
+            </div>
+            {batch.bookings.map(item => <small key={item.bookingId} style={{ display: "block" }}>{item.publicBookingNumber} · {item.customerName} · {item.visits} visits{item.undoneAt ? ` · undone ${new Date(item.undoneAt).toLocaleString()}` : ""}
+              {!item.undoneAt && <button type="button" className="settings-quiet" style={{ marginLeft: 8 }} disabled={undo.isPending} onClick={() => { if (window.confirm(`Undo ${item.customerName}?`)) undo.mutate({ bookingIds: [item.bookingId] }); }}>Undo</button>}</small>)}
+          </article>;
+        })}
+        {!batches.length && <div className="settings-live-empty">No migrations yet.</div>}
+      </div>
+      {undo.data && <div style={{ paddingTop: 10 }} aria-label="Last undo results">{undo.data.map(outcome => <small key={outcome.bookingId} style={{ display: "block", color: outcome.result === "undone" ? "#0f7b3f" : "#b42318" }}>
+        {outcome.publicBookingNumber} · {outcome.customerName}: {outcome.result === "undone" ? "undone" : outcome.result === "already_undone" ? "already undone" : `not undone: ${outcome.reasons.join(" ")}`}</small>)}</div>}
+    </section>
+  </section>;
+}

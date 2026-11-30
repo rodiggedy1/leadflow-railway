@@ -260,10 +260,12 @@ function BookingListRow({
         </span>
       </span>
       <span
-        className={hasCard || isNonCardBooking ? "bcr-payment-ok" : "bcr-payment-missing"}
+        className={hasCard || isNonCardBooking || row.billedThroughLaunch27 ? "bcr-payment-ok" : "bcr-payment-missing"}
       >
         <CreditCard size={14} />
-        {row.paymentStatus === "captured"
+        {row.billedThroughLaunch27
+          ? "Billed through Launch27"
+          : row.paymentStatus === "captured"
           ? row.paymentMethod === "cashapp"
             ? "Cash App · paid"
             : "Paid"
@@ -1132,6 +1134,11 @@ function BookingDetailDrawer({ model }: { model: any }) {
           <BookingPayrollPanel active={active} model={model} />
           <section className="bcr-editor-section">
             <small>PAYMENT</small>
+            {active.source === "booking" && active.billedThroughLaunch27 && (
+              <p className="bcr-defaults-note bcr-payment-scope-note" role="note" data-billed-through-launch27="true">
+                <strong>Billed through Launch27.</strong> This booking was migrated from Launch27, which still preauthorizes and charges each visit. Mirror any LeadFlow reschedule, skip, cancellation or price change in Launch27 before charging there, and don't use LeadFlow payment links or invoices for it.
+              </p>
+            )}
             {active.source === "booking" && model.activeAppointmentJobId != null && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && !appointment.bookingVisit) && (
               <p className="bcr-defaults-note bcr-payment-scope-note">Payment actions here are for the booking (its first-cleaning amount), not for the selected appointment.</p>
             )}
