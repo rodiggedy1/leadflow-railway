@@ -30,7 +30,7 @@ describe("Launch27 migration: frequencies, discounts and identity", () => {
       serviceKey: "2 bedrooms", recurrence: "weekly" as const, anchorDate: "2026-12-07" }] };                 // a Monday, weekly
     const visit = { phone: "(302) 555-0101", address: "1 test st testville", frequency: "Weekly (20%OFF)", service: "2 Bedrooms", date: "2026-12-21" };
     expect(migratedScheduleOf(registry, visit)).toBe(41);                                                       // same schedule, two weeks later
-    expect(migratedScheduleOf(registry, { ...visit, date: "2026-11-30" })).toBe(41);                           // and before
+    expect(migratedScheduleOf(registry, { ...visit, date: "2026-11-30" })).toBeNull();                         // never before the migration (history untouched)
     // A separate schedule of the same customer at the same address is never matched:
     expect(migratedScheduleOf(registry, { ...visit, date: "2026-12-24" })).toBeNull();                         // another weekday (Thursday weekly)
     expect(migratedScheduleOf(registry, { ...visit, service: "Deep clean" })).toBeNull();                       // another service
@@ -116,8 +116,10 @@ describe("Launch27 migration: safety (source checks)", () => {
     const quality = read("./qualityRouter.ts"), payroll = read("./legacyPayrollProcedures.ts"), bookingsRouter = read("./bookingsRouter.ts");
     expect(quality).toContain("const bookings = result.bookings.filter((booking) => !managedInLeadFlow.has(booking.id));");
     expect(quality).toContain("if (!migratedVisit && launch27Phones.has(phoneKey(visit.customerPhone))) { result.sameCustomerInLaunch27++; continue; }");
-    expect(payroll).toContain("const MIGRATED_VISIT_ROW = sql`(${cleanerJobs.bookingId} < 0 AND ${cleanerJobs.payPercent} IS NOT NULL)`;");
-    expect(payroll).not.toMatch(/leadflow_jobs|leadflowJobs|\bJOIN\b|\.innerJoin\(|\.leftJoin\(/);
+    // Payroll is not changed by the migration: classic payroll is exactly as before, and the operations feed stores no pay for native visits.
+    expect(payroll).not.toContain("MIGRATED_VISIT_ROW");
+    expect(payroll.match(/sql`\(\$\{cleanerJobs\.bookingId\} IS NULL OR \$\{cleanerJobs\.bookingId\} > 0\)`/g)).toHaveLength(2);
+    expect(quality).not.toMatch(/migratedVisitPayFields|calculateEffectivePayroll\(\{ jobDate: visit\./);
     expect(bookingsRouter.match(/await publishNativeBookingRefresh\((persisted\.booking\.id|input\.bookingId|input\.id)\);/g)).toHaveLength(6);
     expect(read("./leadflowJobsRouter.ts").match(/await refreshNativeOperations\(\{ visitIds: \[(job|result)\.id\] \}/g)).toHaveLength(2);
     expect(read("./instinct/claudeBookingActions.ts")).toContain('refreshNativeOperations({ visitIds: [input.jobId] }, "AI booking action")');

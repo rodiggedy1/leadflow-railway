@@ -146,15 +146,6 @@ export interface NativeFeedResult { visits: number; created: number; updated: nu
   /** Launch27 copies of migrated LeadFlow visits taken out of operations (Release 2). */
   launch27CopiesRemoved?: number }
 
-/** Classic-payroll fields of a migrated visit's operational row: the same arithmetic the Launch27 sync uses for Launch27 rows. */
-function migratedVisitPayFields(profile: { payPercent: string | null }, visit: { jobDate: string; jobTotalCents: number | null }, manualAdjustment: unknown) {
-  const payPct = parseFloat(profile.payPercent ?? "0");
-  const revenue = (visit.jobTotalCents ?? 0) / 100;
-  // The pay share is always stored for these rows (even 0): classic payroll recognises a migrated visit's row by it.
-  if (!(payPct > 0)) return { payPercent: String(Number.isFinite(payPct) ? payPct : 0), basePay: null };
-  const payroll = calculateEffectivePayroll({ jobDate: visit.jobDate, jobRevenue: revenue, payPercent: payPct, manualAdjustment: manualAdjustment as any ?? 0, legacyBasePay: (revenue * payPct) / 100 });
-  return { payPercent: String(payPct), basePay: String(payroll.basePay), ...(isNewPayrollPeriod(visit.jobDate) ? { finalPay: String(payroll.finalPay) } : {}) };
-}
 const NATIVE_FEED_INACTIVE = ["cancelled", "canceled", "rescheduled", "missing_from_launch27"];
 const phoneKey = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "").slice(-10);
 
@@ -205,10 +196,8 @@ export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, 
         paymentBrand: visit.paymentBrand ?? null,
         paymentLast4: visit.paymentLast4 ?? null,
       };
-      const [fedRow] = await db.select({ id: cleanerJobs.id, bookingStatus: cleanerJobs.bookingStatus, manualAdjustment: cleanerJobs.manualAdjustment }).from(cleanerJobs)
+      const [fedRow] = await db.select({ id: cleanerJobs.id, bookingStatus: cleanerJobs.bookingStatus }).from(cleanerJobs)
         .where(and(eq(cleanerJobs.bookingId, -visit.id), eq(cleanerJobs.cleanerProfileId, profile.id))).limit(1);
-      // Migrated visits are paid by classic payroll from this row (it replaces the Launch27 copy); other native visits are not.
-      if (migratedVisit) Object.assign(jobData, migratedVisitPayFields(profile, { jobDate: dateStr, jobTotalCents: visit.jobTotalCents }, fedRow?.manualAdjustment ?? 0));
       if (fedRow !== undefined) {
         const terminal = fedRow.bookingStatus === "completed" || fedRow.bookingStatus === "cancelled";
         await db.update(cleanerJobs).set(terminal ? (({ bookingStatus, ...rest }) => rest)(jobData) : jobData).where(eq(cleanerJobs.id, fedRow.id));

@@ -78,13 +78,6 @@ function calcEffectivePay(
   return { finalPay: payroll.finalPay, photoAdj };
 }
 
-/**
- * Release 2: the operations row of a visit of a booking migrated from Launch27 (bookingId = minus the LeadFlow visit ID).
- * The operations sync fills the classic-pay share on a LeadFlow row ONLY for such visits (it replaces the Launch27 copy,
- * which no longer enters operations), so classic payroll still reads this table alone.
- */
-const MIGRATED_VISIT_ROW = sql`(${cleanerJobs.bookingId} < 0 AND ${cleanerJobs.payPercent} IS NOT NULL)`;
-
 export const legacyPayrollProcedures = {
   /**
    * getLegacyPayrollSummary — returns one row per team with all adjustment types summed,
@@ -108,9 +101,8 @@ export const legacyPayrollProcedures = {
             ne(cleanerJobs.bookingStatus, "cancelled"),
             ne(cleanerJobs.bookingStatus, "rescheduled"),
             isNotNull(cleanerJobs.teamName),
-            // Classic payroll stays Launch27-only: native LeadFlow visits (negative bookingId) are paid through team pay,
-            // except visits of bookings migrated from Launch27, whose LeadFlow row replaces the Launch27 copy (Release 2).
-            sql`(${cleanerJobs.bookingId} IS NULL OR ${cleanerJobs.bookingId} > 0 OR ${MIGRATED_VISIT_ROW})`
+            // Classic payroll stays Launch27-only: native LeadFlow visits (negative bookingId) are paid through team pay.
+            sql`(${cleanerJobs.bookingId} IS NULL OR ${cleanerJobs.bookingId} > 0)`
           )
         )
         .orderBy(cleanerJobs.jobDate);
@@ -217,7 +209,7 @@ export const legacyPayrollProcedures = {
             lte(cleanerJobs.jobDate, weekEnd),
             ne(cleanerJobs.bookingStatus, "cancelled"),
             ne(cleanerJobs.bookingStatus, "rescheduled"),
-            sql`(${cleanerJobs.bookingId} IS NULL OR ${cleanerJobs.bookingId} > 0 OR ${MIGRATED_VISIT_ROW})`, // Launch27 rows + migrated visits (see above)
+            sql`(${cleanerJobs.bookingId} IS NULL OR ${cleanerJobs.bookingId} > 0)`, // Launch27 rows only (see above)
           )
         )
         .orderBy(cleanerJobs.jobDate, cleanerJobs.serviceDateTime);
