@@ -114,6 +114,53 @@ run("Migration: rescheduled Launch27 visits", { timeout: 300_000 }, () => {
     expect(sent.sms).toEqual([]); expect(sent.notifications).toEqual([]); expect(sent.network).toEqual([]);
   });
 
+  it("hourly: migrates as an hourly booking (hours, cleaners, exact price, frequency, team, notes); a non-hourly booking without home details stays for review", async () => {
+    const window = M.migrationWindow({ days: 45 }, today);
+    const HANA = { phone: "+1 302 555 7104", name: "Hana", frequency: "Every 2 Weeks (15%OFF)" };
+    const params = [{ name: "Hours", quantity: 3 }, { name: "Maids", quantity: 2 }];
+    const hana = [1, 15, 29].map((offset, i) => l27(addDays(window.startDate, offset), HANA, "10:00", {
+      serviceNames: ["Hourly Service - $35 per hour per maid"], bedrooms: null, bathrooms: null, totalRevenue: i === 0 ? 230 : 210,
+      customerNotes: "Focus on kitchen (fictional).", staffNotes: "Key in lockbox (fictional)", pricingParameters: params }));
+    const NOEL = { phone: "+1 302 555 7105", name: "Noel", frequency: "Weekly" };
+    const noel = [2, 9].map(offset => l27(addDays(window.startDate, offset), NOEL, "10:00", { bedrooms: null }));     // "2 bedrooms" service, no counts
+    const entries = entriesOf([...hana, ...noel]);
+    const preview = await M.previewLaunch27Migration(db, entries, window, "launch27");
+    const by = (name: string) => preview.schedules.find(row => row.customerName.startsWith(name))!;
+    expect(by("Hana")).toMatchObject({ status: "ready", recurrence: "biweekly", hourly: { hours: 3, cleaners: 2, label: "Hourly · 2 cleaners · 3 hours" },
+      firstVisit: { amountCents: 23000 }, laterVisitAmountCents: 21000, staffNotes: "Key in lockbox (fictional)", leadflowTeam: { id: team } });
+    expect(by("Hana").flags.map(item => item.code)).toEqual(expect.arrayContaining(["hourly_service"]));
+    expect(by("Hana").flags.some(item => item.code === "home_size_unknown")).toBe(false);
+    expect(by("Noel")).toMatchObject({ status: "blocked" });
+    expect(by("Noel").flags.map(item => item.code)).toContain("home_size_unknown");
+
+    const result = await M.migrateLaunch27Schedules(db, { entries, window, source: "launch27", actor, scheduleKeys: [by("Hana").key, by("Noel").key], confirmDuplicates: [] });
+    expect(result.outcomes.find(row => row.customerName.startsWith("Noel"))!.result).toBe("skipped");
+    const outcome = result.outcomes.find(row => row.customerName.startsWith("Hana"))!;
+    expect(outcome.result).toBe("migrated");
+    const [booking] = await db.select().from(bookings).where(eq(bookings.id, outcome.bookingId!));
+    expect(booking).toMatchObject({ recurrence: "biweekly", serviceName: "Hourly Service - $35 per hour per maid", firstCleaningTotalCents: 23000, futureVisitTotalCents: 21000,
+      pricingVersion: "launch27-migration-v1", specialRequestNotes: ["Focus on kitchen (fictional)."], assignmentStatus: "assigned" });
+    expect(booking.priceSnapshot).toMatchObject({ pricingMode: "hourly", maidCount: 2, hourCount: 3 });
+    const { migratedHourlyLabel } = await import("./launch27MigrationRegistry");
+    expect(migratedHourlyLabel(booking.priceSnapshot)).toBe("Hourly · 2 cleaners · 3 hours");
+    const visits = await visitsOf(booking.id);
+    const fromLaunch27 = visits.filter((row: any) => row.launch27BookingId !== null);
+    expect(fromLaunch27.map((row: any) => row.jobTotalCents)).toEqual([23000, 21000, 21000]);                     // exact Launch27 prices
+    expect(visits.every((row: any) => row.bedrooms === null && row.bathrooms === null)).toBe(true);              // no invented home details on any visit
+    expect(visits.every((row: any) => row.teamId === team && row.customerNotes === "Focus on kitchen (fictional).")).toBe(true);
+    expect(visits.filter((row: any) => row.launch27BookingId === null).every((row: any) => row.jobTotalCents === 21000)).toBe(true);
+    const { withLaunch27StaffNotes } = await import("./leadflowLaunch27VisitNotes");
+    expect((await withLaunch27StaffNotes(db, fromLaunch27)).every(row => row.staffNotes === "Key in lockbox (fictional)")).toBe(true);
+
+    // A staff frequency change keeps the fixed Launch27 price: nothing is recalculated for hourly bookings.
+    const { updateCanonicalBookingDetails } = await import("./bookingsRouter");
+    await db.transaction((tx: any) => updateCanonicalBookingDetails(tx, { bookingId: booking.id, recurrence: "weekly" } as any));
+    const after = await visitsOf(booking.id);
+    expect(after.filter((row: any) => row.jobDate > fromLaunch27[0].jobDate && row.bookingStatus !== "cancelled").every((row: any) => row.jobTotalCents === 21000)).toBe(true);
+    const [changed] = await db.select().from(bookings).where(eq(bookings.id, booking.id));
+    expect(changed.priceSnapshot).toMatchObject({ pricingMode: "hourly", maidCount: 2, hourCount: 3 });
+  });
+
   it("monthly: a moved last visit is kept; LeadFlow continues on the regular day of the month", async () => {
     let first = addDays(today, 1); while (first.slice(8, 10) !== "05") first = addDays(first, 1);
     const window = M.migrationWindow({ startDate: first, days: 90 }, today);

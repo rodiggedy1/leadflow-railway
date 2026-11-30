@@ -90,7 +90,7 @@ export default function Launch27MigrationPanel() {
             </div>
             {expanded && <div style={{ padding: "8px 0 4px 52px", fontSize: 13 }}>
               <p>{row.customerPhone} · {row.customerEmail} · {row.address}</p>
-              <p>{row.serviceName} · {row.bedrooms ?? "?"} bed · {row.bathrooms ?? "?"} bath{row.extras.length ? ` · Extras: ${row.extras.join(", ")}` : ""}</p>
+              <p>{row.serviceName} · {row.hourly ? row.hourly.label : `${row.bedrooms ?? "?"} bed · ${row.bathrooms ?? "?"} bath`}{row.extras.length ? ` · Extras: ${row.extras.join(", ")}` : ""}</p>
               {row.instructions && <p><b>Instructions:</b> {row.instructions}</p>}
               {row.staffNotes && <p><b>Staff notes:</b> {row.staffNotes}</p>}
               <p>Stripe customer (kept for the payment migration): {maskStripe(row.stripeCustomerId)}</p>

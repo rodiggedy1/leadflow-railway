@@ -46,6 +46,9 @@ export interface Launch27Booking {
   paymentLast4: string | null;
   chargesOnHoldCents: number;   // sum of onhold charges in cents (L27 dollars × 100)
   chargesOutstandingCents: number; // outstanding balance in cents
+  /** Only when asked for ({ pricingParameters: true }, the booking migration preview): the services' pricing parameters
+   * as Launch27 sends them (name and quantity), e.g. the hours and cleaners of an hourly service. Read only. */
+  pricingParameters?: Array<{ name: string; quantity: number }>;
 }
 export interface Launch27SyncResult {
   date: string;
@@ -158,13 +161,28 @@ function getBearer(): string {
   return token;
 }
 
+/** The name and quantity of every pricing parameter of a booking's services (Launch27 may send the list as JSON text). */
+export function launch27PricingParameters(services: unknown): Array<{ name: string; quantity: number }> {
+  const out: Array<{ name: string; quantity: number }> = [];
+  for (const service of Array.isArray(services) ? services : []) {
+    let list: unknown = (service as { pricing_parameters?: unknown } | null)?.pricing_parameters;
+    if (typeof list === "string") { try { list = JSON.parse(list); } catch { list = []; } }
+    for (const item of Array.isArray(list) ? list : []) {
+      const name = (item as { name?: unknown } | null)?.name;
+      const quantity = Number((item as { quantity?: unknown } | null)?.quantity);
+      if (typeof name === "string" && name.trim() && Number.isFinite(quantity)) out.push({ name: name.trim(), quantity });
+    }
+  }
+  return out;
+}
+
 /**
  * Fetch all completed bookings for a specific date (YYYY-MM-DD).
  * Handles pagination automatically (20 per page).
  */
 export async function getCompletedBookingsForDate(
   date: string,
-  opts?: { includeAll?: boolean; request?: typeof fetch } // if true, fetch all bookings (assigned + completed), not just completed
+  opts?: { includeAll?: boolean; request?: typeof fetch; pricingParameters?: boolean } // includeAll: fetch all bookings (assigned + completed), not just completed
 ): Promise<Launch27SyncResult> {
   const baseUrl = getBaseUrl();
   const bearer = getBearer();
@@ -288,6 +306,8 @@ export async function getCompletedBookingsForDate(
           (b.charges?.onhold ?? []).reduce((sum: number, c: any) => sum + Number(c.amount ?? 0), 0) * 100
         ),
         chargesOutstandingCents: Math.round((b.charges?.outstanding ?? 0) * 100),
+        // Same request, nothing new fetched: added only for the booking migration (every other caller gets exactly what it got before).
+        ...(opts?.pricingParameters ? { pricingParameters: launch27PricingParameters(b.services) } : {}),
       });
     }
 
