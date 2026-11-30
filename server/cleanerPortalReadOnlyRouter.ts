@@ -140,13 +140,9 @@ async function instructionsAddedByJob(db: unknown, bookingIds: number[]): Promis
   const byJob = new Map<number, string[]>();
   if (!bookingIds.length) return byJob;
   try {
-    const { bookingChangeRecords } = await import("./bookingAppointmentsService");
-    const records = (await bookingChangeRecords(db as never, bookingIds)).sort((a, b) => a.execution!.at - b.execution!.at);
-    for (const record of records) {
-      const change = record.execution!.change;
-      if (!change || change.kind !== "update_instructions" || !change.instructions) continue;
-      for (const jobId of change.changedJobIds) byJob.set(jobId, [...(byJob.get(jobId) ?? []), change.instructions]);
-    }
+    // Added by the AI booking change or by staff in Booking CRM (owner, 2026-11-30). Private office notes are never read here.
+    const { appointmentInstructionsByJob } = await import("./bookingNotesService");
+    (await appointmentInstructionsByJob(db as never, bookingIds)).forEach((list, jobId) => byJob.set(jobId, list.map(entry => entry.text)));
   } catch (error) {
     console.warn("[CleanerPortal] appointment instructions unavailable; showing the booking's instructions only:", (error as Error)?.message);
   }

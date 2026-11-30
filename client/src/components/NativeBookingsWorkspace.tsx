@@ -1263,7 +1263,7 @@ export default function NativeBookingsWorkspace({
   const updateActiveBookingDetails = (input: {
     extras: Array<{ id: string; quantity: number }>;
     firstCleaningTotalCents: number;
-    companyNotes: string | null;
+    companyNotes?: string | null;
   }, options?: { detailsChanged: boolean; beforeSubmit?: () => Promise<boolean> }) => {
     if (!active || active.source !== "booking" || scheduleSavePending || pendingReschedule || bookingSaveInFlight.current) return;
     const booking = active;

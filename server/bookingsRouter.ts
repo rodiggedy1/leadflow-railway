@@ -76,6 +76,10 @@ import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { getUnifiedBookingDetails } from "./unifiedBookingMetrics";
 import { appointmentOf, bookingAppointments, bookingChangeRecords, bookingIdsWithAppointments, changesByJob, nativeJobsOnDate } from "./bookingAppointmentsService";
 import { getEasternBusinessDate } from "./leadflowJobsService";
+import {
+  APPOINTMENT_INSTRUCTIONS_MAX, BookingNotesError, GENERAL_INSTRUCTIONS_MAX, OFFICE_NOTE_MAX, addAppointmentInstructions, addOfficeNote, bookingNotes,
+  keepingAppointmentInstructions, saveGeneralInstructions,
+} from "./bookingNotesService";
 import { sendBookingCompletionNotifications } from "./bookingCompletionNotifications";
 import {
   NATIVE_BOOKING_OPERATIONAL_ORIGIN,
@@ -659,8 +663,9 @@ export async function updateCanonicalBookingDetails(
   const frequencyAnchor = frequencyChanged ? await nextScheduledVisit(tx as never, booking.id) : null;
   // A schedule-only save must not project its temporary visit date/frequency
   // back into the future cadence. Combined saves project commercial fields only.
+  // Instructions added to single appointments are kept when the booking's details are re-copied (owner, 2026-11-30).
   if (!scheduleChanged || hasCommercialChanges)
-    await syncNativeBookingOperationalProjection(
+    await keepingAppointmentInstructions(tx as never, booking.id, getEasternBusinessDate(), () => syncNativeBookingOperationalProjection(
       tx,
       nextBooking,
       activeAssignment &&
@@ -672,7 +677,7 @@ export async function updateCanonicalBookingDetails(
           }
         : null,
       scheduleChanged ? { commercialOnly: true, selectedJobId, futureJobIds: commercialFutureJobIds } : undefined,
-    );
+    ));
   // A new frequency on a recurring booking: its not-yet-happened future visits move to the new schedule (only while
   // recurring visits are switched on; otherwise unchanged, as before). Owner, 2026-11-30.
   if (frequencyChanged) await replaceFutureVisitsForNewFrequency(tx as never, booking.id, frequencyAnchor);
@@ -687,6 +692,19 @@ export async function updateCanonicalBookingDetails(
     requestedLocalTime,
     recurrence,
   };
+}
+
+const notesActor = (ctx: { agent: { agentId: number; agentName: string } }) => ({ id: String(ctx.agent.agentId), name: ctx.agent.agentName });
+async function notesCall<T>(run: () => Promise<T>): Promise<T> {
+  try { return await run(); }
+  catch (error) {
+    if (error instanceof BookingNotesError) throw new TRPCError({ code: error.code, message: error.message });
+    throw error;
+  }
+}
+/** After instructions change: the Day Board's operations rows and the cleaner portal refresh at once. */
+async function notesChanged(bookingId: number) {
+  try { await publishNativeBookingRefresh(bookingId); } catch (error) { console.warn("[bookings] notes refresh failed", error); }
 }
 
 export const bookingsRouter = router({
@@ -1136,10 +1154,10 @@ export const bookingsRouter = router({
           .update(bookings)
           .set({ assignmentStatus: "assigned", updatedAt: now })
           .where(eq(bookings.id, input.bookingId));
-        await syncNativeBookingOperationalProjection(tx, booking, {
+        await keepingAppointmentInstructions(tx as never, booking.id, getEasternBusinessDate(), () => syncNativeBookingOperationalProjection(tx, booking, {
           teamId: team.id,
           teamName: team.name,
-        });
+        }));
         return {
           bookingId: input.bookingId,
           teamId: team.id,
@@ -1149,6 +1167,41 @@ export const bookingsRouter = router({
       });
       await publishNativeBookingRefresh(input.bookingId);
       return assignment;
+    }),
+  // ───────────── Notes (owner-approved 2026-11-30): general instructions, one appointment's instructions, office notes ─────────────
+  // Each saved on its own (never with prices or extras), recorded with the staff member and time. Office notes are staff only.
+  notes: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive() }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      return notesCall(() => bookingNotes(db, input.bookingId));
+    }),
+  saveGeneralInstructions: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive(), text: z.string().max(GENERAL_INSTRUCTIONS_MAX), expectedText: z.string().max(GENERAL_INSTRUCTIONS_MAX).nullable() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const result = await notesCall(() => db.transaction(tx => saveGeneralInstructions(tx, { ...input, actor: notesActor(ctx), today: getEasternBusinessDate() })));
+      if (result.changed) await notesChanged(input.bookingId);
+      return result;
+    }),
+  addAppointmentInstructions: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive(), jobId: z.number().int().positive(), text: z.string().min(1).max(APPOINTMENT_INSTRUCTIONS_MAX) }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const result = await notesCall(() => db.transaction(tx => addAppointmentInstructions(tx, { ...input, actor: notesActor(ctx), today: getEasternBusinessDate() })));
+      await notesChanged(input.bookingId);
+      return result;
+    }),
+  addOfficeNote: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive(), text: z.string().min(1).max(OFFICE_NOTE_MAX) }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      // Staff only: nothing to refresh for cleaners or customers.
+      return notesCall(() => db.transaction(tx => addOfficeNote(tx, { ...input, actor: notesActor(ctx) })));
     }),
   updateAdditionalServices: bookingsAgentProcedure
     .input(
