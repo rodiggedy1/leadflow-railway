@@ -129,7 +129,7 @@ describe("native booking drawer commercial edits", () => {
     for (const marker of [
       "<BookingPaymentActions", "<PortalRequestPaymentActions", "<BookingTeamMagicLink",
       "<BookingPayrollPanel active={active} model={model}", "onClick={model.copyCustomerMagicLink}",
-      "onClick={model.updateActiveRecordSchedule}", "onClick={model.cancelActiveRecord}",
+      "onClick={model.updateActiveRecordSchedule}", "onClick={onCancel ?? model.cancelActiveRecord}",
       "totalCents={active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents}",
       "holdTotalCents={active.firstCleaningTotalCents}",
     ]) expect(page).toContain(marker);
