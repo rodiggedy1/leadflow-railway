@@ -1,0 +1,147 @@
+// The final Launch27 schedules (owner, 2026-11-30): extra visits in one period, different teams per visit, every 4 weeks
+// (LeadFlow's own frequency now), unlinked teams with confirmation, forecast-only entries ignored, real duplicates blocked.
+// Real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1), the real functions, invented customers. Skipped otherwise.
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import mysql from "mysql2/promise";
+import { drizzle } from "drizzle-orm/mysql2";
+import { eq } from "drizzle-orm";
+import { bookingAssignments, bookings, leadflowJobs, schedulingTeams } from "../drizzle/schema";
+import type { Launch27Booking } from "./launch27";
+import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
+
+const sent = vi.hoisted(() => ({ sms: [] as unknown[], network: [] as unknown[] }));
+vi.mock("./openphone", async importOriginal => ({ ...(await importOriginal<object>()), sendSms: async (...args: unknown[]) => { sent.sms.push(args); return { success: false }; } }));
+const fakeLaunch27 = vi.hoisted(() => ({ byDate: new Map<string, unknown[]>() }));
+vi.mock("./launch27", async importOriginal => ({ ...(await importOriginal<object>()),
+  getCompletedBookingsForDate: async (date: string) => { const rows = fakeLaunch27.byDate.get(date) ?? []; return { date, fetched: rows.length, bookings: rows }; } }));
+
+const url = process.env.BOOKING_ACTIONS_TEST_DB;
+const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
+const run = local ? describe : describe.skip;
+let pool: mysql.Pool, db: any, M: typeof import("./launch27MigrationService"), today: string, window: any, teamA = 0, teamB = 0;
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const iso = (date: string, time: string) => new Date(businessLocalDateTimeToUtcMs(date, time, "America/New_York")).toISOString();
+const entriesOf = (rows: Launch27Booking[]) => rows.map(booking => ({ date: new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(booking.serviceDate)), booking }));
+const visitsOf = async (bookingId: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId))).sort((a: any, b: any) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
+const actor = { agentId: 7, agentName: "Fictional Admin" };
+const TEAM_A = { id: 880101, title: "L27 Team A", share: 50, bgColor: "#888" }, TEAM_B = { id: 880102, title: "L27 Team B", share: 50, bgColor: "#888" };
+const TEAM_GONE = { id: 889999, title: "L27 Team Gone", share: 50, bgColor: "#888" };
+let nextId = 9_600_000;
+function l27(who: { phone: string; name: string; frequency: string }, date: string, time: string, o: Partial<Launch27Booking> = {}): Launch27Booking {
+  return { id: nextId++, phone: who.phone, firstName: who.name, lastName: "Fictional", fullName: `${who.name} (fictional)`, email: `${who.name.toLowerCase()}@example.invalid`,
+    serviceDate: iso(date, time), frequency: who.frequency, address: `${who.phone.slice(-2)} Fictional Way, Testville, DE 19901`, city: "", state: "", zip: "",
+    totalRevenue: 150, baseRevenue: 150, bookingStatus: "assigned", completed: false, teams: [TEAM_A], serviceNames: ["2 bedrooms"], bedrooms: 2, bathrooms: 1, extras: [],
+    customerNotes: "Side door (fictional).", staffNotes: "", requestedTeam: null, hasStripeCard: false, stripeCustomerId: null, paymentBrand: null, paymentLast4: null,
+    chargesOnHoldCents: 0, chargesOutstandingCents: 0, ...o };
+}
+const KIM = { phone: "+1 302 555 7201", name: "Kim", frequency: "Weekly" };
+const DEE = { phone: "+1 302 555 7202", name: "Dee", frequency: "Weekly" };
+const FRAN = { phone: "+1 302 555 7203", name: "Fran", frequency: "Every 4 Weeks" };
+const UMA = { phone: "+1 302 555 7204", name: "Uma", frequency: "Every 2 Weeks" };
+let kim: Launch27Booking[], dee: Launch27Booking[], fran: Launch27Booking[], uma: Launch27Booking[], forecast: Launch27Booking, all: Launch27Booking[];
+
+run("Migration: the final Launch27 schedules", { timeout: 300_000 }, () => {
+  beforeAll(async () => {
+    vi.stubGlobal("fetch", (...args: unknown[]) => { sent.network.push(args); throw new Error("network forbidden in this test"); });
+    pool = mysql.createPool({ uri: url! }); db = drizzle(pool); process.env.DATABASE_URL = url;
+    await pool.query("CREATE TABLE IF NOT EXISTS leadflow_launch27_visit_notes (launch27BookingId INT NOT NULL PRIMARY KEY, staffNotes TEXT NULL)");
+    for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "booking_funnel_records", "booking_payment_profiles", "booking_notification_deliveries",
+      "scheduling_teams", "ops_chat_messages", "app_settings", "leadflow_launch27_visit_notes"]) await pool.query(`DELETE FROM \`${table}\``);
+    teamA = Number((await db.insert(schedulingTeams).values({ name: "Team A (fictional)", launch27TeamId: TEAM_A.id } as any))[0].insertId);
+    teamB = Number((await db.insert(schedulingTeams).values({ name: "Team B (fictional)", launch27TeamId: TEAM_B.id } as any))[0].insertId);
+    await db.insert(schedulingTeams).values({ name: "Team Gone (fictional, inactive)", launch27TeamId: TEAM_GONE.id, isActive: 0 } as any);
+    await pool.query("INSERT INTO app_settings (`key`, value, label, fieldType) VALUES ('nativeRecurrenceHorizon', 'true', 't', 'toggle'), ('nativeRecurrenceHorizonLastRun', '', 't', 'text')");
+    M = await import("./launch27MigrationService");
+    today = (await import("./leadflowJobsService")).getEasternBusinessDate();
+    window = M.migrationWindow({ days: 60 }, today);
+    const s = window.startDate;
+    // Kim, weekly: an extra visit in the first week (different time and price), Team A then Team B, and a Launch27 forecast without an ID.
+    kim = [l27(KIM, addDays(s, 1), "09:00"), l27(KIM, addDays(s, 3), "14:00", { totalRevenue: 90 }),
+      l27(KIM, addDays(s, 8), "09:00", { teams: [TEAM_B] }), l27(KIM, addDays(s, 15), "09:00", { teams: [TEAM_B] })];
+    forecast = { ...l27(KIM, addDays(s, 22), "09:00", { teams: [TEAM_B] }), id: null as unknown as number };
+    // Dee: two Launch27 visits at the same date and time: a duplicate, not two appointments.
+    dee = [l27(DEE, addDays(s, 2), "10:00"), l27(DEE, addDays(s, 2), "10:00"), l27(DEE, addDays(s, 9), "10:00")];
+    // Fran: every 4 weeks, $180.
+    fran = [2, 30, 58].map(offset => l27(FRAN, addDays(s, offset), "11:00", { totalRevenue: 180, teams: [TEAM_B] }));
+    // Uma: every 2 weeks, her Launch27 team has no active LeadFlow team.
+    uma = [4, 18, 32].map(offset => l27(UMA, addDays(s, offset), "13:00", { teams: [TEAM_GONE] }));
+    all = [...kim, forecast, ...dee, ...fran, ...uma];
+  });
+  afterAll(async () => { vi.unstubAllGlobals(); await pool?.end(); });
+
+  it("preview: extra visit and different teams kept; forecast ignored; duplicate blocked; every 4 weeks is its own frequency; unlinked team asks to confirm", async () => {
+    const preview = await M.previewLaunch27Migration(db, entriesOf(all), window, "launch27");
+    const by = (name: string) => preview.schedules.find(row => row.customerName.startsWith(name))!;
+    expect(by("Kim")).toMatchObject({ status: "ready", recurrence: "weekly", leadflowTeam: { id: teamA }, laterVisitAmountCents: 15000 });
+    expect(by("Kim").visits.map(visit => visit.launch27BookingId)).toEqual(kim.map(row => row.id));              // the forecast is not a visit
+    expect(by("Kim").flags.map(item => item.code)).toEqual(expect.arrayContaining(["extra_visits", "team_varies"]));
+    expect(by("Kim").flags.find(item => item.code === "team_varies")!.message).toContain("Team A (fictional)");
+    expect(by("Dee")).toMatchObject({ status: "blocked" });
+    expect(by("Dee").flags.map(item => item.code)).toContain("duplicate_visit");
+    expect(by("Fran")).toMatchObject({ status: "ready", recurrence: "fourweekly", laterVisitAmountCents: 18000, leadflowTeam: { id: teamB } });
+    expect(by("Fran").flags.some(item => item.severity === "blocking")).toBe(false);
+    expect(by("Uma")).toMatchObject({ status: "needs_confirmation", leadflowTeam: null });
+    expect(by("Uma").flags.find(item => item.code === "team_not_linked")!.message).toMatch(/migrated without a team/);
+  });
+
+  it("migrates Kim and Fran exactly; Uma only after confirmation, without a team; Dee never", async () => {
+    const entries = entriesOf(all);
+    const preview = await M.previewLaunch27Migration(db, entries, window, "launch27");
+    const key = (name: string) => preview.schedules.find(row => row.customerName.startsWith(name))!.key;
+    const first = await M.migrateLaunch27Schedules(db, { entries, window, source: "launch27", actor, scheduleKeys: ["Kim", "Dee", "Fran", "Uma"].map(key), confirmDuplicates: [] });
+    const outcome = (name: string) => first.outcomes.find(row => row.customerName.startsWith(name))!;
+    expect(outcome("Dee").result).toBe("skipped");
+    expect(outcome("Uma")).toMatchObject({ result: "skipped" });
+    expect(outcome("Uma").reason).toMatch(/^Confirm first: No active LeadFlow team/);
+
+    // Kim: every Launch27 visit exactly (date, time, price, its own team); later visits on Team A (the next visit's team).
+    const [kimBooking] = await db.select().from(bookings).where(eq(bookings.id, outcome("Kim").bookingId!));
+    expect((await db.select().from(bookingAssignments).where(eq(bookingAssignments.bookingId, kimBooking.id)))[0]).toMatchObject({ teamId: teamA });
+    const kimVisits = await visitsOf(kimBooking.id);
+    const fromLaunch27 = kimVisits.filter((row: any) => row.launch27BookingId !== null);
+    expect(fromLaunch27.map((row: any) => [row.jobDate, row.serviceDateTime, row.jobTotalCents, row.teamId])).toEqual(
+      kim.map(row => [entriesOf([row])[0].date, row.serviceDate, Math.round(row.totalRevenue * 100), row.teams[0].id === TEAM_A.id ? teamA : teamB]));
+    const later = kimVisits.filter((row: any) => row.launch27BookingId === null);
+    expect(later[0].jobDate).toBe(entriesOf([forecast])[0].date);                                              // LeadFlow's own visit on the forecast date
+    expect(later.filter((row: any) => row.jobDate === later[0].jobDate)).toHaveLength(1);                     // once
+    expect(later.every((row: any) => row.teamId === teamA && row.bookingStatus === "assigned" && row.jobTotalCents === 15000)).toBe(true);
+    expect(new Set(kimVisits.map((row: any) => `${row.jobDate} ${row.serviceDateTime}`)).size).toBe(kimVisits.length);  // no duplicate appointment
+    // The recurring-visit job continues on Team A, adding nothing twice.
+    const { extendBookingHorizon, addBusinessDays } = await import("./nativeRecurrenceHorizon");
+    expect((await db.transaction((tx: any) => extendBookingHorizon(tx, kimBooking.id, today, addBusinessDays(today, 90)))).created).toEqual([]);
+
+    // Fran: LeadFlow's every-4-weeks frequency, her Launch27 dates exactly, then every 28 days on the same weekday at $180.
+    const [franBooking] = await db.select().from(bookings).where(eq(bookings.id, outcome("Fran").bookingId!));
+    expect(franBooking).toMatchObject({ recurrence: "fourweekly", firstCleaningTotalCents: 18000, futureVisitTotalCents: 18000 });
+    const franVisits = await visitsOf(franBooking.id);
+    expect(franVisits.slice(0, 3).map((row: any) => row.jobDate)).toEqual(fran.map(row => entriesOf([row])[0].date));
+    const expected: string[] = []; for (let d = addDays(franVisits[2].jobDate, 28); d <= addDays(today, 90); d = addDays(d, 28)) expected.push(d);
+    expect(franVisits.slice(3).map((row: any) => row.jobDate)).toEqual(expected);
+    expect(franVisits.every((row: any) => row.frequency === "Four-weekly" && row.jobTotalCents === 18000 && row.teamId === teamB)).toBe(true);
+
+    // Uma, confirmed: migrated without a team; every visit unassigned, ready for a team in LeadFlow.
+    const confirmed = await M.migrateLaunch27Schedules(db, { entries, window, source: "launch27", actor, scheduleKeys: [key("Uma")], confirmDuplicates: [key("Uma")] });
+    expect(confirmed.outcomes[0].result).toBe("migrated");
+    const [umaBooking] = await db.select().from(bookings).where(eq(bookings.id, confirmed.outcomes[0].bookingId!));
+    expect(umaBooking.assignmentStatus).toBe("unassigned");
+    expect(await db.select().from(bookingAssignments).where(eq(bookingAssignments.bookingId, umaBooking.id))).toEqual([]);
+    expect((await visitsOf(umaBooking.id)).every((row: any) => row.teamId === null && row.bookingStatus === "unassigned")).toBe(true);
+    expect(sent.sms).toEqual([]); expect(sent.network).toEqual([]);
+  });
+
+  it("sync protection: Launch27's later every-4-weeks visit is recognised (no second copy); imported Launch27 'Every 4 Weeks' visits get no LeadFlow-made recurrence", async () => {
+    const { importLaunch27JobsForDate, runEndOfDayLeadflowJobRecurrence, launch27BookingToLeadflowJob } = await import("./leadflowJobsService");
+    const franDates = fran.map(row => entriesOf([row])[0].date);
+    const nextDate = addDays(franDates[2], 28);
+    const launch27Next = l27(FRAN, nextDate, "11:00", { totalRevenue: 180, teams: [TEAM_B] });
+    fakeLaunch27.byDate.set(nextDate, [launch27Next]);
+    expect(await importLaunch27JobsForDate(nextDate, { markMissing: true })).toMatchObject({ managedInLeadFlow: 1, created: 0, error: null });
+    expect((await db.select().from(leadflowJobs).where(eq(leadflowJobs.jobDate, nextDate))).filter((row: any) => row.customerPhone === "+13025557203")).toHaveLength(1);
+    // Another customer still on Launch27, every 4 weeks, visit today: the end-of-day job leaves it alone (as before).
+    const other = l27({ phone: "+1 302 555 7299", name: "Ola", frequency: "Every 4 Weeks" }, today, "09:00");
+    const { staffNotes: _s, ...values } = launch27BookingToLeadflowJob(other, today);
+    await db.insert(leadflowJobs).values(values);
+    await runEndOfDayLeadflowJobRecurrence();
+    expect((await db.select().from(leadflowJobs).where(eq(leadflowJobs.customerPhone, "+1 302 555 7299")))).toHaveLength(1);
+  });
+});

@@ -32,6 +32,10 @@ describe("Release 1 safety rules", () => {
     expect(read("../shared/booking.ts")).not.toContain("triweekly");
     expect(read("../shared/publicBookingPricing.ts")).not.toContain("triweekly");
     expect(read("./bookingsRouter.ts")).toContain('"triweekly", // native bookings only');
+    // Every 4 weeks (owner, 2026-11-30): native bookings only; the public form, the internal booking form and checkout are unchanged.
+    expect(read("./bookingsRouter.ts")).toContain('"fourweekly", // every 28 days, same weekday: native bookings only');
+    for (const file of ["../shared/booking.ts", "../shared/publicBookingPricing.ts", "./bookingPaymentTargetService.ts", "./bookingCashAppRouter.ts",
+      "../client/src/pages/Book.tsx", "../client/src/components/internal-booking/InternalPublicBook.tsx"]) expect(read(file)).not.toMatch(/fourweekly|four-weekly/i);
   });
 
   it("whole-booking edits only touch visits from today on that are still active", () => {

@@ -18,7 +18,7 @@ describe("Launch27 migration: frequencies, discounts and identity", () => {
     ["One Time", "one-time"], ["Onetime", "one-time"], ["Weekly", "weekly"], ["Weekly (20%OFF)", "weekly"], ["Every Week", "weekly"],
     ["Bi-Weekly", "biweekly"], ["Biweekly (15% OFF)", "biweekly"], ["Every 2 Weeks", "biweekly"], ["Every other week", "biweekly"],
     ["Tri-Weekly", "triweekly"], ["Every 3 Weeks (10% off)", "triweekly"], ["Monthly (10%OFF)", "monthly"], ["Every Month", "monthly"],
-    ["Every 4 Weeks", null], ["", null], ["Quarterly", null],
+    ["Every 4 Weeks", "fourweekly"], ["Every 4 weeks (10%OFF)", "fourweekly"], ["", null], ["Quarterly", null],
   ])("%s → %s", (name, expected) => expect(launch27MigrationRecurrence(name)).toBe(expected));
   it("keeps discount labels as text and never computes a price from them", () => {
     expect(launch27DiscountLabel("Weekly (20%OFF)")).toBe("20% off");
@@ -86,36 +86,50 @@ describe("Launch27 migration: window and grouping", () => {
 describe("Launch27 migration: rescheduled visits (owner, 2026-11-30)", () => {
   // 2026-12-07 is a Monday. Every Launch27 visit is kept on its own date; only the continuation follows the regular rhythm.
   it.each([
-    ["weekly, all regular", "weekly", ["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28"], { anchorDate: "2026-12-07", offRhythm: [], continuation: null, problem: null }],
-    ["weekly, a middle visit moved to Tuesday", "weekly", ["2026-12-07", "2026-12-15", "2026-12-21", "2026-12-28"], { anchorDate: "2026-12-07", offRhythm: ["2026-12-15"], continuation: null, problem: null }],
+    ["weekly, all regular", "weekly", ["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28"], { anchorDate: "2026-12-07", offRhythm: [], extraVisits: [], continuation: null, problem: null }],
+    ["weekly, a middle visit moved to Tuesday", "weekly", ["2026-12-07", "2026-12-15", "2026-12-21", "2026-12-28"], { anchorDate: "2026-12-07", offRhythm: ["2026-12-15"], extraVisits: [], continuation: null, problem: null }],
     ["weekly, the last visit moved to Wednesday: continue on the next Monday", "weekly", ["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-30"],
-      { anchorDate: "2026-12-07", offRhythm: ["2026-12-30"], continuation: "2027-01-04", problem: null }],
+      { anchorDate: "2026-12-07", offRhythm: ["2026-12-30"], extraVisits: [], continuation: "2027-01-04", problem: null }],
     ["weekly, the last visit moved earlier (Saturday before): continue on the following Monday", "weekly", ["2026-12-07", "2026-12-14", "2026-12-19"],
-      { anchorDate: "2026-12-07", offRhythm: ["2026-12-19"], continuation: "2026-12-28", problem: null }],
+      { anchorDate: "2026-12-07", offRhythm: ["2026-12-19"], extraVisits: [], continuation: "2026-12-28", problem: null }],
     ["weekly, the first visit moved: the rhythm starts at the first regular visit", "weekly", ["2026-12-08", "2026-12-14", "2026-12-21"],
-      { anchorDate: "2026-12-14", offRhythm: ["2026-12-08"], continuation: null, problem: null }],
+      { anchorDate: "2026-12-14", offRhythm: ["2026-12-08"], extraVisits: [], continuation: null, problem: null }],
     ["weekly, the customer moved to Tuesdays for good: the latest rhythm wins", "weekly", ["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-29", "2027-01-05"],
-      { anchorDate: "2026-12-29", offRhythm: ["2026-12-07", "2026-12-14", "2026-12-21"], continuation: null, problem: null }],
+      { anchorDate: "2026-12-29", offRhythm: ["2026-12-07", "2026-12-14", "2026-12-21"], extraVisits: [], continuation: null, problem: null }],
     ["weekly, two of the last three visits moved (all three differ): the most common weekday overall", "weekly", ["2026-12-03", "2026-12-10", "2026-12-18", "2026-12-24", "2027-01-02"],
-      { anchorDate: "2026-12-03", offRhythm: ["2026-12-18", "2027-01-02"], continuation: "2027-01-07", problem: null }],
-    ["biweekly, a visit moved two days", "biweekly", ["2026-12-07", "2026-12-23", "2027-01-04"], { anchorDate: "2026-12-07", offRhythm: ["2026-12-23"], continuation: null, problem: null }],
-    ["biweekly, two visits and no majority: the latest visit's rhythm", "biweekly", ["2026-12-07", "2026-12-23"], { anchorDate: "2026-12-23", offRhythm: ["2026-12-07"], continuation: null, problem: null }],
-    ["triweekly, the last visit moved a day later", "triweekly", ["2026-12-07", "2026-12-28", "2027-01-19"], { anchorDate: "2026-12-07", offRhythm: ["2027-01-19"], continuation: "2027-02-08", problem: null }],
-    ["monthly, a middle visit moved", "monthly", ["2026-12-15", "2027-01-17", "2027-02-15"], { anchorDate: "2026-12-15", offRhythm: ["2027-01-17"], continuation: null, problem: null }],
+      { anchorDate: "2026-12-03", offRhythm: ["2026-12-18", "2027-01-02"], extraVisits: [], continuation: "2027-01-07", problem: null }],
+    ["biweekly, a visit moved two days", "biweekly", ["2026-12-07", "2026-12-23", "2027-01-04"], { anchorDate: "2026-12-07", offRhythm: ["2026-12-23"], extraVisits: [], continuation: null, problem: null }],
+    ["biweekly, two visits and no majority: the latest visit's rhythm", "biweekly", ["2026-12-07", "2026-12-23"], { anchorDate: "2026-12-23", offRhythm: ["2026-12-07"], extraVisits: [], continuation: null, problem: null }],
+    ["triweekly, the last visit moved a day later", "triweekly", ["2026-12-07", "2026-12-28", "2027-01-19"], { anchorDate: "2026-12-07", offRhythm: ["2027-01-19"], extraVisits: [], continuation: "2027-02-08", problem: null }],
+    ["monthly, a middle visit moved", "monthly", ["2026-12-15", "2027-01-17", "2027-02-15"], { anchorDate: "2026-12-15", offRhythm: ["2027-01-17"], extraVisits: [], continuation: null, problem: null }],
     ["monthly, the last visit moved earlier: continue on the 15th of the next month", "monthly", ["2026-12-15", "2027-01-15", "2027-02-12"],
-      { anchorDate: "2026-12-15", offRhythm: ["2027-02-12"], continuation: "2027-03-15", problem: null }],
-    ["monthly on the 31st, all regular (short months use their last day)", "monthly", ["2027-01-31", "2027-02-28", "2027-03-31"], { anchorDate: "2027-01-31", offRhythm: [], continuation: null, problem: null }],
+      { anchorDate: "2026-12-15", offRhythm: ["2027-02-12"], extraVisits: [], continuation: "2027-03-15", problem: null }],
+    ["monthly on the 31st, all regular (short months use their last day)", "monthly", ["2027-01-31", "2027-02-28", "2027-03-31"], { anchorDate: "2027-01-31", offRhythm: [], extraVisits: [], continuation: null, problem: null }],
   ] as const)("%s", (_name, recurrence, dates, expected) => expect(launch27Rhythm(recurrence, [...dates])).toEqual(expected));
 
   it.each([
-    ["two visits in one week", "weekly", ["2026-12-07", "2026-12-09", "2026-12-14"]],
-    ["two visits on the same day", "weekly", ["2026-12-07", "2026-12-07", "2026-12-14"]],
-    ["two visits in one month", "monthly", ["2026-12-15", "2027-01-05", "2027-01-15"]],
-    ["a moved monthly visit when the regular day is after the 28th", "monthly", ["2026-12-30", "2027-01-27", "2027-03-30"]],
-  ] as const)("stays blocked for review: %s", (_name, recurrence, dates) => {
+    ["an extra visit in one week (Wednesday next to Monday)", "weekly", ["2026-12-07", "2026-12-09", "2026-12-14"], ["2026-12-09"], []],
+    ["two visits on the same day", "weekly", ["2026-12-07", "2026-12-07", "2026-12-14"], ["2026-12-07"], []],
+    ["an extra visit in one month", "monthly", ["2026-12-15", "2027-01-05", "2027-01-15"], ["2027-01-05"], []],
+    ["an extra visit, and the last visit moved", "weekly", ["2026-12-07", "2026-12-08", "2026-12-14", "2026-12-23"], ["2026-12-08"], ["2026-12-23"]],
+  ] as const)("kept (owner, 2026-11-30): %s", (_name, recurrence, dates, extras, moved) => {
     const rhythm = launch27Rhythm(recurrence, [...dates])!;
-    expect(rhythm.problem).toMatch(/same|don't follow/);
+    expect(rhythm.problem).toBeNull();
+    expect(rhythm.extraVisits).toEqual([...extras]);
+    expect(rhythm.offRhythm).toEqual([...moved]);
+  });
+
+  it("a moved monthly visit when the regular day is after the 28th still needs review", () => {
+    const rhythm = launch27Rhythm("monthly", ["2026-12-30", "2027-01-27", "2027-03-30"])!;
+    expect(rhythm.problem).toMatch(/don't follow/);
     expect(rhythm.continuation).toBeNull();
+  });
+
+  it("every 4 weeks: a 28-day rhythm on the same weekday, moved visits handled like any other frequency", () => {
+    expect(launch27Rhythm("fourweekly", ["2026-12-07", "2027-01-04", "2027-02-01"])).toEqual({ anchorDate: "2026-12-07", offRhythm: [], extraVisits: [], continuation: null, problem: null });
+    expect(launch27Rhythm("fourweekly", ["2026-12-07", "2027-01-04", "2027-02-03"])).toMatchObject({ offRhythm: ["2027-02-03"], continuation: "2027-03-01" });
+    expect(onLaunch27Cadence("fourweekly", "2026-12-07", "2027-03-01")).toBe(true);
+    expect(onLaunch27Cadence("fourweekly", "2026-12-07", "2027-01-07")).toBe(false);                    // not calendar monthly
   });
 
   it("one-time bookings and unknown frequencies have no rhythm", () => {

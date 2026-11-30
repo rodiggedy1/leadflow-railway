@@ -199,11 +199,15 @@ export function launch27DiscountLabel(frequency: string): string | null {
   return match ? `${match[1]}% off` : null;
 }
 
+/** A real Launch27 booking ID. Launch27 also lists forecasts of later recurring visits it hasn't created yet, without an ID:
+ * those are ignored (LeadFlow adds those visits itself), never migrated (owner, 2026-11-30). */
+export const isLaunch27BookingId = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
 export function groupLaunch27Schedules(entries: Launch27MigrationEntry[], window: { startDate: string; endDate: string }): MigrationSchedule[] {
   const seen = new Set<number>();
   const groups = new Map<string, MigrationSchedule>();
   for (const { date, booking } of entries) {
-    if (!booking || seen.has(booking.id) || date < window.startDate || date > window.endDate || !isActiveLaunch27Booking(booking)) continue;
+    if (!booking || !isLaunch27BookingId(booking.id) || seen.has(booking.id) || date < window.startDate || date > window.endDate || !isActiveLaunch27Booking(booking)) continue;
     seen.add(booking.id);
     const recurrence = launch27MigrationRecurrence(booking.frequency);
     const identity = `${launch27PhoneKey(booking.phone)}|${launch27AddressKey(booking.address)}|${serviceText(booking).toLowerCase()}`;
@@ -265,19 +269,20 @@ const mostCommon = (values: number[]) => {
   return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? null;
 };
 const dayGap = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
-const INTERVAL_DAYS: Record<string, number> = { weekly: 7, biweekly: 14, triweekly: 21 };
+const INTERVAL_DAYS: Record<string, number> = { weekly: 7, biweekly: 14, triweekly: 21, fourweekly: 28 };
 
 /**
  * The regular rhythm of a recurring Launch27 schedule whose customer moved individual visits. Every Launch27 visit is kept on
  * its own date; the rhythm only decides where LeadFlow continues after the last one, and what the sync protection matches.
  * Rhythm = the most common weekday-in-cycle (or day of the month) among the last three visits (so a customer who moved to
  * a new day for good follows the new day); when those three all differ, the most common one across all visits; any
- * remaining tie goes to the latest visit. Each visit belongs to its nearest regular date ("slot"); two visits in one slot
- * are not a reschedule and stay blocked for review.
+ * remaining tie goes to the latest visit. Each visit belongs to its nearest regular date ("slot"). More than one visit in
+ * a slot (owner, 2026-11-30): genuine extra appointments, each kept with its own date, time and price.
  */
 export type Launch27Rhythm = {
   anchorDate: string;          // the first visit on the rhythm (sync protection matches the regular dates from here)
   offRhythm: string[];         // visits moved off the rhythm, kept exactly
+  extraVisits: string[];       // additional visits in a slot that already has one, kept exactly
   continuation: string | null; // when the last visit is off the rhythm: the next regular date LeadFlow continues from
   problem: string | null;      // set when the dates can't be read as one schedule with moved visits
 };
@@ -289,7 +294,7 @@ const monthlyDate = (monthIndex: number, day: number) => {
   return `${year}-${String(month + 1).padStart(2, "0")}-${String(Math.min(day, lastDay)).padStart(2, "0")}`;
 };
 const monthIndexOf = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
-const CYCLE_WORD: Record<string, string> = { weekly: "week", biweekly: "two-week period", triweekly: "three-week period", monthly: "month" };
+const CYCLE_WORD: Record<string, string> = { weekly: "week", biweekly: "two-week period", triweekly: "three-week period", fourweekly: "four-week period", monthly: "month" };
 
 export function launch27Rhythm(recurrence: MigrationRecurrence, dates: string[]): Launch27Rhythm | null {
   if (!dates.length || recurrence === "one-time" || (recurrence !== "monthly" && !INTERVAL_DAYS[recurrence])) return null;
@@ -306,7 +311,6 @@ export function launch27Rhythm(recurrence: MigrationRecurrence, dates: string[])
   const key = dates.slice().reverse().map(keyOf).find(candidate => tied.includes(candidate))!;
   const anchorDate = dates.find(date => keyOf(date) === key)!;
   const onRhythm = (date: string) => onLaunch27Cadence(recurrence, anchorDate, date);
-  const offRhythm = dates.filter(date => !onRhythm(date));
   // Slot = the nearest regular date (a tie counts as moved later). Weekly-type slots are day numbers, monthly slots month indexes.
   const slotOf = (date: string) => {
     if (step) {
@@ -318,13 +322,23 @@ export function launch27Rhythm(recurrence: MigrationRecurrence, dates: string[])
       .sort((a, b) => a.distance - b.distance || a.candidate - b.candidate)[0].candidate;
   };
   const slots = dates.map(slotOf);
+  // In a slot with several visits, the one on the regular date (else the first) is the regular visit; the others are extras.
+  const bySlot = new Map<number, number[]>();
+  slots.forEach((slot, index) => bySlot.set(slot, [...(bySlot.get(slot) ?? []), index]));
+  const extraIndexes = new Set<number>();
+  for (const indexes of Array.from(bySlot.values())) {
+    if (indexes.length < 2) continue;
+    const regular = indexes.find(index => onRhythm(dates[index])) ?? indexes[0];
+    for (const index of indexes) if (index !== regular) extraIndexes.add(index);
+  }
+  const extraVisits = dates.filter((_, index) => extraIndexes.has(index));
+  const offRhythm = dates.filter((date, index) => !onRhythm(date) && !extraIndexes.has(index));
   let problem: string | null = null;
-  if (new Set(slots).size !== slots.length) problem = `Two Launch27 visits fall in the same ${CYCLE_WORD[recurrence]} of the schedule.`;
-  else if (!step && key > 28 && offRhythm.length) problem = "The Launch27 dates don't follow the frequency (a visit was moved, and the regular day is after the 28th).";
+  if (!step && key > 28 && offRhythm.length) problem = "The Launch27 dates don't follow the frequency (a visit was moved, and the regular day is after the 28th).";
   const last = dates[dates.length - 1];
   const continuation = problem || onRhythm(last) ? null
     : step ? dateOfDayNumber(slots[slots.length - 1] + step) : monthlyDate(slots[slots.length - 1] + 1, key);
-  return { anchorDate, offRhythm, continuation, problem };
+  return { anchorDate, offRhythm, extraVisits, continuation, problem };
 }
 
 async function loadContext(db: Db | Tx, schedules: MigrationSchedule[], windowEnd: string): Promise<Context> {
@@ -407,23 +421,41 @@ function describe(schedule: MigrationSchedule, context: Context): MigrationPrevi
   if (schedule.recurrence === "monthly" && gaps.length && gaps.every(gap => gap === 28))
     flag("blocking", "every_four_weeks", "Launch27 repeats this every 4 weeks; LeadFlow monthly repeats on the same date each month.");
   else if (rhythm?.problem) flag("blocking", "irregular_dates", rhythm.problem);
-  else if (rhythm?.offRhythm.length) {
+  else if (rhythm?.offRhythm.length || rhythm?.extraVisits.length) {
+    if (rhythm.extraVisits.length) flag("info", "extra_visits", `${rhythm.extraVisits.length === 1 ? "1 extra visit" : `${rhythm.extraVisits.length} extra visits`} in the same `
+      + `${CYCLE_WORD[schedule.recurrence!]} as another (${rhythm.extraVisits.join(", ")}); each is kept as its own appointment with its own time and price.`);
+  }
+  if (rhythm && !rhythm.problem && rhythm.offRhythm.length) {
     const moved = rhythm.offRhythm.length;
     flag("info", "rescheduled_dates", `${moved === 1 ? "1 visit was" : `${moved} visits were`} moved off the regular schedule in Launch27 (${rhythm.offRhythm.join(", ")}); each is kept on its own date. `
       + (rhythm.continuation ? `Later visits continue on the regular schedule from ${rhythm.continuation}.` : "Later visits continue on the regular schedule."));
-  } else if (schedule.recurrence && INTERVAL_DAYS[schedule.recurrence] && gaps.some(gap => gap > INTERVAL_DAYS[schedule.recurrence!]))
+  } else if (rhythm && !rhythm.problem && !rhythm.extraVisits.length && schedule.recurrence && INTERVAL_DAYS[schedule.recurrence] && gaps.some(gap => gap > INTERVAL_DAYS[schedule.recurrence!]))
     flag("info", "skipped_dates", "Launch27 skips a date in this window; the dates are kept exactly.");
   if (schedule.recurrence === "one-time" && schedule.occurrences.length !== 1) flag("blocking", "irregular_dates", "A one-time booking has more than one visit.");
+  // Duplicates: two Launch27 visits at the same date AND time are not two appointments; they need a look in Launch27.
+  const slotsSeen = new Set<string>();
+  for (const occurrence of schedule.occurrences) {
+    const slot = `${occurrence.date} ${occurrence.localTime ?? ""}`;
+    if (slotsSeen.has(slot)) flag("blocking", "duplicate_visit", `Two Launch27 visits on ${occurrence.date}${occurrence.localTime ? ` at ${occurrence.localTime}` : ""}: check Launch27 for a duplicate.`);
+    slotsSeen.add(slot);
+  }
   if (new Set(schedule.occurrences.map(occurrence => occurrence.localTime)).size > 1) flag("info", "time_varies", "Visit times differ; each visit keeps its own time.");
 
-  // Teams: one LeadFlow team for the booking (the team portal shows a booking to its assigned team).
+  // Teams (owner, 2026-11-30): each visit keeps its own Launch27 team (as its linked LeadFlow team, like a native visit
+  // reassigned to another team); the booking's team, used for the visits LeadFlow adds later, is the next visit's team.
+  // A Launch27 team with no active LeadFlow team: those visits are migrated without a team, after staff confirm.
   if (schedule.occurrences.some(occurrence => occurrence.teams.length > 1)) flag("blocking", "multiple_teams", "A visit has more than one team in Launch27.");
-  const teamIds = new Set(schedule.occurrences.map(occurrence => occurrence.teams[0]?.id ?? 0));
-  if (teamIds.size > 1) flag("blocking", "team_varies", "Visits have different teams in Launch27; LeadFlow assigns one team to the booking.");
+  const linkedTeams = (team: { id: number } | undefined) => team ? context.teamsByLaunch27Id.get(team.id) ?? [] : [];
+  const ambiguous = Array.from(new Set(schedule.occurrences.filter(occurrence => linkedTeams(occurrence.teams[0]).length > 1).map(occurrence => occurrence.teams[0].title)));
+  if (ambiguous.length) flag("blocking", "team_ambiguous", `More than one LeadFlow team is linked to Launch27 team ${ambiguous.map(title => `"${title}"`).join(", ")}.`);
+  const unlinked = Array.from(new Set(schedule.occurrences.filter(occurrence => occurrence.teams[0] && linkedTeams(occurrence.teams[0]).length === 0).map(occurrence => occurrence.teams[0].title)));
+  if (unlinked.length) flag("confirm", "team_not_linked", `No active LeadFlow team is linked to Launch27 team ${unlinked.map(title => `"${title}"`).join(", ")}. `
+    + "Those visits are migrated without a team; assign the team in LeadFlow afterwards.");
   const launch27Team = first.teams[0] ?? null;
-  const mapped = launch27Team ? context.teamsByLaunch27Id.get(launch27Team.id) ?? [] : [];
-  if (launch27Team && mapped.length !== 1)
-    flag("blocking", "team_not_linked", mapped.length ? `More than one LeadFlow team is linked to Launch27 team "${launch27Team.title}".` : `No active LeadFlow team is linked to Launch27 team "${launch27Team.title}".`);
+  const mapped = linkedTeams(launch27Team ?? undefined);
+  if (new Set(schedule.occurrences.map(occurrence => occurrence.teams[0]?.id ?? 0)).size > 1)
+    flag("info", "team_varies", `Visits have different teams in Launch27; each visit keeps its own team, and the visits LeadFlow adds later go to `
+      + `${mapped.length === 1 ? mapped[0].name : "no team"} (the next visit's team).`);
   if (!launch27Team) flag("info", "unassigned", "No team in Launch27; the booking is migrated without a team.");
 
   // Prices: exact, as fixed amounts.
@@ -562,7 +594,7 @@ function preparedBooking(schedule: MigrationPreviewSchedule, occurrences: Migrat
     pricingVersion: LAUNCH27_MIGRATION_PRICING_VERSION as PreparedNativeBooking["pricingVersion"], firstCleaningTotalCents: first.amountCents,
     futureVisitTotalCents: schedule.laterVisitAmountCents, priceSnapshot: priceSnapshot as unknown as PreparedNativeBooking["priceSnapshot"], expiresAt: null,
     summary: { customerName: schedule.customerName, serviceName: schedule.serviceName, homeSummary: schedule.hourly ? schedule.hourly.label : schedule.homeLabel ?? `${bedrooms} bed · ${bathrooms} bath`, address: schedule.address,
-      requestedLocalDate: first.date, requestedLocalTime: localTime, requestedTimeZone: TIME_ZONE, totalCents: first.amountCents, recurrence: (recurrence === "triweekly" ? "monthly" : recurrence),
+      requestedLocalDate: first.date, requestedLocalTime: localTime, requestedTimeZone: TIME_ZONE, totalCents: first.amountCents, recurrence: (recurrence === "triweekly" || recurrence === "fourweekly" ? "monthly" : recurrence),
       futureVisitTotalCents: schedule.laterVisitAmountCents },
   };
 }
@@ -572,6 +604,7 @@ async function migrateSchedule(tx: Tx, schedule: MigrationSchedule, described: M
   const occurrences = schedule.occurrences;
   const ids = occurrences.map(occurrence => occurrence.launch27BookingId);
   // Lock and re-check every Launch27 visit of the schedule inside the transaction (a sync may have run since the preview).
+  if (!ids.every(isLaunch27BookingId)) throw new Launch27MigrationConflict("A Launch27 visit has no booking ID; preview again.");
   const locked = await tx.select().from(leadflowJobs).where(inArray(leadflowJobs.launch27BookingId, ids)).for("update");
   const existingById = new Map(locked.map(row => [row.launch27BookingId!, row]));
   for (const row of locked) {
@@ -618,13 +651,19 @@ async function migrateSchedule(tx: Tx, schedule: MigrationSchedule, described: M
     // Flat rate: bedrooms as stated in the service name, bathrooms as Launch27 has them (empty), never the stand-in.
     bedrooms: described.hourly ? head.bedrooms : booking.bedrooms,
     bathrooms: described.hourly || !described.bathroomsRecorded ? head.bathrooms : booking.bathrooms, extras: nativeBookingExtras(booking), frequency: nativeBookingFrequency(booking.recurrence),
-    teamId: team?.id ?? null, teamName: team?.name ?? null, bookingStatus: team ? "assigned" : "unassigned", customerNotes: nativeBookingCustomerNotes(booking), missingFromLaunch27At: null,
+    customerNotes: nativeBookingCustomerNotes(booking), missingFromLaunch27At: null,
+  };
+  // Each visit keeps its own Launch27 team (its single linked active LeadFlow team), or no team when none is linked.
+  const visitTeam = (occurrence: MigrationOccurrence) => {
+    const linked = occurrence.teams[0] ? recheck.teamsByLaunch27Id.get(occurrence.teams[0].id) ?? [] : [];
+    const own = linked.length === 1 ? linked[0] : null;
+    return { teamId: own?.id ?? null, teamName: own?.name ?? null, bookingStatus: own ? "assigned" : "unassigned" };
   };
   const visits: MigrationVisitRecord[] = [];
   for (let index = 0; index < occurrences.length; index++) {
     const occurrence = occurrences[index];
     const values = {
-      ...shared, origin: index === 0 ? NATIVE_FIRST_ORIGIN : LEADFLOW_JOB_ORIGIN_RECURRENCE, jobDate: occurrence.date, serviceDateTime: occurrence.serviceDateTime,
+      ...shared, ...visitTeam(occurrence), origin: index === 0 ? NATIVE_FIRST_ORIGIN : LEADFLOW_JOB_ORIGIN_RECURRENCE, jobDate: occurrence.date, serviceDateTime: occurrence.serviceDateTime,
       jobTotalCents: occurrence.amountCents, nextOccurrenceCreatedAt: index < occurrences.length - 1 ? now : null,
     };
     const existing = existingById.get(occurrence.launch27BookingId);
@@ -686,6 +725,11 @@ async function migrateSchedule(tx: Tx, schedule: MigrationSchedule, described: M
     const extended = await extendBookingHorizon(tx, bookingId, today, addBusinessDays(today, NATIVE_RECURRENCE_HORIZON_DAYS), now);
     horizonCreatedJobIds.push(...extended.created.map(row => row.jobId));
   }
+  // The visits LeadFlow added go to the booking's team (the next actual visit's team), whatever team the last Launch27 visit
+  // had; the recurring-visit job then keeps copying that team from the latest of them.
+  if (horizonCreatedJobIds.length) await tx.update(leadflowJobs)
+    .set({ teamId: team?.id ?? null, teamName: team?.name ?? null, bookingStatus: team ? "assigned" : "unassigned" })
+    .where(and(eq(leadflowJobs.bookingId, bookingId), inArray(leadflowJobs.id, horizonCreatedJobIds)));
 
   const finalVisits = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId));
   for (const visit of visits) {
@@ -729,7 +773,9 @@ export async function migrateLaunch27Schedules(db: Db, input: { entries: Launch2
       continue;
     }
     if (described.status === "needs_confirmation" && !input.confirmDuplicates.includes(key)) {
-      outcomes.push({ key, customerName: described.customerName, result: "skipped", reason: "Possible duplicate: confirm it first." });
+      const toConfirm = described.flags.filter(item => item.severity === "confirm");
+      outcomes.push({ key, customerName: described.customerName, result: "skipped",
+        reason: toConfirm.every(item => item.code === "possible_duplicate") ? "Possible duplicate: confirm it first." : `Confirm first: ${toConfirm.map(item => item.message).join(" ")}` });
       continue;
     }
     try {

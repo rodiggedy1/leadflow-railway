@@ -34,6 +34,7 @@ export function nativeBookingFrequency(recurrence: string): string {
   if (recurrence === "weekly") return "Weekly";
   if (recurrence === "biweekly") return "Bi-weekly";
   if (recurrence === "triweekly") return "Tri-weekly";
+  if (recurrence === "fourweekly") return "Four-weekly";
   if (recurrence === "monthly") return "Monthly";
   return "One time";
 }

@@ -9,7 +9,7 @@ import { trpc } from "@/lib/trpc";
  * Nothing here sends a message to a customer or team, and payments stay in Launch27.
  */
 const money = (cents: number | null | undefined) => cents == null ? "—" : `$${(cents / 100).toFixed(2)}`;
-const FREQUENCY: Record<string, string> = { "one-time": "One time", weekly: "Weekly", biweekly: "Every 2 weeks", triweekly: "Every 3 weeks", monthly: "Monthly" };
+const FREQUENCY: Record<string, string> = { "one-time": "One time", weekly: "Weekly", biweekly: "Every 2 weeks", triweekly: "Every 3 weeks", fourweekly: "Every 4 weeks", monthly: "Monthly" };
 const STATUS: Record<string, { label: string; tone: string }> = {
   ready: { label: "Ready", tone: "#0f7b3f" }, needs_confirmation: { label: "Confirm first", tone: "#9a6700" },
   blocked: { label: "Needs review", tone: "#b42318" }, migrated: { label: "Already in LeadFlow", tone: "#475467" },
@@ -85,7 +85,7 @@ export default function Launch27MigrationPanel() {
                 <b>{row.customerName}</b> <small style={{ color: STATUS[row.status].tone, fontWeight: 600 }}>· {STATUS[row.status].label}</small>
                 <small style={{ display: "block" }}>{row.recurrence ? FREQUENCY[row.recurrence] : `Launch27: ${row.launch27Frequency || "no frequency"}`}{row.discountLabel ? ` (${row.discountLabel})` : ""} · next {dayLabel(row.firstVisit.date)} {row.firstVisit.localTime ?? ""} · {money(row.firstVisit.amountCents)}{row.recurrence && row.recurrence !== "one-time" ? `, then ${money(row.laterVisitAmountCents)}` : ""} · {row.visits.length} visit{row.visits.length === 1 ? "" : "s"} · {row.leadflowTeam ? row.leadflowTeam.name : row.launch27Team ? `${row.launch27Team.title} (not linked)` : "No team"}</small>
                 {row.flags.filter(item => item.severity !== "info").map(item => <small key={item.code} style={{ display: "block", color: item.severity === "blocking" ? "#b42318" : "#9a6700" }}><AlertTriangle size={12} /> {item.message}</small>)}
-                {row.status === "needs_confirmation" && <label style={{ display: "block", fontSize: 12 }}><input type="checkbox" checked={confirmed.includes(row.key)} onChange={() => setConfirmed(toggle(confirmed, row.key))} /> I checked: this is a different schedule, migrate it.</label>}
+                {row.status === "needs_confirmation" && <label style={{ display: "block", fontSize: 12 }}><input type="checkbox" checked={confirmed.includes(row.key)} onChange={() => setConfirmed(toggle(confirmed, row.key))} /> {row.flags.filter(item => item.severity === "confirm").every(item => item.code === "possible_duplicate") ? "I checked: this is a different schedule, migrate it." : "I checked the points above: migrate it."}</label>}
               </div>
             </div>
             {expanded && <div style={{ padding: "8px 0 4px 52px", fontSize: 13 }}>

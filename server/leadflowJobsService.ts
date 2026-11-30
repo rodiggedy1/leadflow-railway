@@ -95,8 +95,11 @@ export async function markSyntheticRecurrenceRowsNotInLaunch27(): Promise<void> 
   ));
 }
 
-export function getRecurringInterval(value: string | null): "weekly" | "biweekly" | "triweekly" | "monthly" | null {
+export function getRecurringInterval(value: string | null): "weekly" | "biweekly" | "triweekly" | "fourweekly" | "monthly" | null {
   const normalized = value?.toLowerCase().replace(/[–—]/g, "-").trim() ?? "";
+  // LeadFlow's own "Four-weekly" label only (owner, 2026-11-30). Launch27's "Every 4 Weeks" text is deliberately not
+  // matched: imported Launch27 visits keep getting no LeadFlow-made recurrence, exactly as before.
+  if (normalized.includes("four-weekly") || normalized.includes("fourweekly")) return "fourweekly";
   if (normalized.includes("tri-weekly") || normalized.includes("triweekly")) return "triweekly";
   if (normalized.includes("bi-weekly") || normalized.includes("biweekly")) return "biweekly";
   if (normalized.includes("monthly")) return "monthly";
@@ -112,6 +115,7 @@ export function nextRecurringBusinessDate(currentDate: string, frequency: string
   if (interval === "weekly") value.setUTCDate(value.getUTCDate() + 7);
   if (interval === "biweekly") value.setUTCDate(value.getUTCDate() + 14);
   if (interval === "triweekly") value.setUTCDate(value.getUTCDate() + 21);
+  if (interval === "fourweekly") value.setUTCDate(value.getUTCDate() + 28);   // same weekday, every 28 days
   if (interval === "monthly") value.setUTCMonth(value.getUTCMonth() + 1);
   return value.toISOString().slice(0, 10);
 }
