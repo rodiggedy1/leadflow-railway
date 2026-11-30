@@ -1,8 +1,8 @@
-# Migration: moved visits, hourly and legacy flat-rate services — staging test data and steps
+# Migration: the final Launch27 schedules — staging test data and steps
 
-**STAGING ONLY.** Staging has no Launch27 connection. `staging-blockers-test-data.sh` therefore saves **simulated Launch27 bookings** for 10 fictional customers, in the setting the migration tool reads only while Launch27 is not connected. Production has Launch27 connected, so it never reads that setting.
+**STAGING ONLY.** Staging has no Launch27 connection. `staging-blockers-test-data.sh` therefore saves **simulated Launch27 bookings** for 14 fictional customers, in the setting the migration tool reads only while Launch27 is not connected. Production has Launch27 connected, so it never reads that setting.
 
-The script also creates 1 fictional team (Team B1), linked to a fictional Launch27 team.
+The script also creates 2 fictional teams (Team B1 and Team B2), linked to fictional Launch27 teams. A third Launch27 team is deliberately left unlinked.
 
 Nothing is sent or charged. All rows carry the marker `(Blockers Test)`.
 
@@ -15,7 +15,11 @@ Nothing is sent or charged. All rows carry the marker `(Blockers Test)`.
 | Hugo | The same hourly service, weekly, $140, no hours or cleaners listed in Launch27 | hourly booking without invented details | Ready, "Hourly" |
 | **Mia** | **"2 Maids for 1 Hour - (Minimum Call out)"**, weekly (10% off), dropdowns "2 Maids" and "1 Hour", $125 then $108, no bedroom or bathroom counts | the minimum call-out format: hourly, with cleaners and hours from its dropdowns | Ready, "Hourly · 2 cleaners · 1 hour" |
 | **Flo** | **"Four Bedroom Home: $189 Flat rate"**, every 2 weeks, $189; Launch27 never asked for bathrooms (no bathroom field) | legacy flat rate: 4 bedrooms read from the spelled-out name, bathrooms "not recorded" | Ready, "4 bed · bathrooms not recorded" |
-| Tess | Weekly, two visits in the same week | not a moved visit: stays for review | Needs review |
+| Tess | Weekly, two visits in the same week | an extra visit in one week is kept | Ready, note "1 extra visit…" |
+| **Kim** | Weekly. An **extra visit** 2 days after the first (2 PM, $90). **Team B1** for the first two visits, **Team B2** for the next two. Plus a Launch27 **forecast entry without an ID** | extra visit kept; each visit keeps its team; later visits on the next visit's team (B1); forecast ignored | Ready, notes about the extra visit and the teams |
+| **Dee** | Weekly, **two visits at the same date and time** | a real duplicate is still caught | Needs review: "Two Launch27 visits on …" |
+| **Fran** | **Every 4 Weeks**, $180 | LeadFlow's new every-4-weeks frequency | Ready, "Every 4 weeks" |
+| **Uma** | Every 2 weeks; her Launch27 team has **no LeadFlow team** | migrate without a team after confirming | Confirm first |
 | Ivy | Weekly "Standard cleaning" (not hourly), no bedroom count anywhere | genuinely missing home details still stop it | Needs review |
 | **Ned** | The same flat-rate service as Flo, but with a bathroom field that has no count | a real missing bathroom count still stops it | Needs review |
 
@@ -34,7 +38,14 @@ Nothing is sent or charged. All rows carry the marker `(Blockers Test)`.
 3. **Preview** (this writes nothing):
    - Open Settings → **Launch27 migration**.
    - Set the Preview window to **90 days**, then click **Preview**.
-   - Expect **10 schedules: 7 ready, 3 need review**.
+   - Expect **14 schedules: 10 ready, 1 to confirm, 3 need review** (Ivy, Ned and Dee).
+   - **Tess:** Ready. A note says 1 extra visit in the same week is kept as its own appointment.
+   - **Kim:**
+     - Ready, with 4 visits in the table. The forecast date is not one of them.
+     - The notes say 1 extra visit is kept, and that each visit keeps its own team, with later visits going to Team B1 (the next visit's team).
+   - **Dee:** Needs review: "Two Launch27 visits on … at 10:00: check Launch27 for a duplicate."
+   - **Fran:** Ready, "Every 4 weeks", $180.00.
+   - **Uma:** Confirm first. The note says her Launch27 team has no LeadFlow team, so her visits will be migrated without a team.
    - **Rae:** Ready. Open her details: a note lists the 2 moved dates and says "Later visits continue on the regular schedule from …". That date matches the script output.
    - **Mo:** Ready, with the same kind of note for 1 moved visit.
    - **Nate:** Ready, with no note about moved visits.
@@ -42,16 +53,26 @@ Nothing is sent or charged. All rows carry the marker `(Blockers Test)`.
    - **Hugo:** Ready, "Hourly". The note says Launch27 doesn't list the hours or cleaners.
    - **Mia:** Ready. Her details show "2 Maids for 1 Hour - (Minimum Call out) · Hourly · 2 cleaners · 1 hour", and the prices show $125.00, then $108.00 (10% off).
    - **Flo:** Ready. Her details show "Four Bedroom Home: $189 Flat rate · 4 bed · bathrooms not recorded". The notes say the bedrooms were taken from the service name, and that Launch27 never asked for bathrooms.
-   - **Tess:** Needs review: "Two Launch27 visits fall in the same week of the schedule."
    - **Ivy** and **Ned:** Needs review: "Bedrooms or bathrooms are missing in Launch27…".
    - **Service list:** at the bottom of the preview, open **"Launch27 services in this window"**. It lists every service name, how it's migrated (hourly, home size, bedrooms only, or needs home details) and the Launch27 fields seen. In production, this is where you check every real service type before migrating.
 
 4. **Turn on Recurring visits** (Settings → General) if it is off, then preview again.
 
 5. **Migrate:**
-   - Click **Select all ready**. Rae, Mo, Nate, Hana, Hugo, Mia and Flo should be selected.
-   - Click **Migrate selected (7)** and confirm.
-   - Preview again: the 7 now show **Already in LeadFlow**.
+   - Click **Select all ready**. Ten schedules should be selected: Rae, Mo, Nate, Hana, Hugo, Mia, Flo, Tess, Kim and Fran.
+   - Also tick **Uma**, then tick "I checked the points above: migrate it."
+   - Click **Migrate selected (11)** and confirm.
+   - Preview again: 11 now show **Already in LeadFlow**. Ivy, Ned and Dee still need review.
+
+5b. **Check the final cases** (Booking CRM / Day Board):
+   - **Kim:**
+     - His 4 Launch27 visits are on the printed dates with their own times and prices: 9 AM $150, the extra one at 2 PM $90, then $150.
+     - The first two visits are Team B1; the next two are Team B2.
+     - LeadFlow's later visits (starting on the printed forecast date) are on **Team B1**, at $150, one per week, with no duplicate.
+   - **Fran:** the booking shows **Every 4 weeks**. Her 3 Launch27 dates are exact, then a visit every 28 days on the same weekday, all $180, Team B2.
+   - **Uma:** her booking has **no team**, and her visits show as unassigned. Assign a team from her booking as usual.
+   - **Every 4 weeks for a new booking:** create a normal booking as **Monthly** (internal form), then in the Booking CRM change its frequency to **Every 4 weeks**. The next visit stays where it is, later visits come every 28 days on the same weekday, and the price is the same 10% recurring price as monthly.
+   - Skip or reschedule one of Fran's visits: the schedule continues every 28 days.
 
 6. **Check Rae and Mo** (Bookings CRM or Day Board):
    - **Rae:**

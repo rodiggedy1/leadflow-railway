@@ -1,7 +1,7 @@
 #!/bin/bash
 # STAGING ONLY: creates (or, with --remove, deletes) fictional "(Blockers Test)" data in leadflow_staging, to test the
 # migration-blockers fix (Launch27 customers who moved single visits). Staging has no Launch27 connection, so this saves
-# SIMULATED Launch27 bookings (10 fictional customers: moved visits, hourly and legacy flat-rate services) in the setting the migration tool reads only when Launch27 is not
+# SIMULATED Launch27 bookings (14 fictional customers: moved and extra visits, hourly and flat-rate services, teams, every 4 weeks) in the setting the migration tool reads only when Launch27 is not
 # connected, plus 1 fictional team linked to a fictional Launch27 team.
 #
 #   bash staging-blockers-test-data.sh            create / re-create the test data
@@ -123,16 +123,20 @@ for s in "h1 2 10:00" "h2 16 10:00" "h3 30 10:00" "u1 3 13:00" "u2 10 13:00" "u3
 # weeks, Launch27 never asked for bathrooms. Ned: the same flat-rate service, but with a bathroom field and no count (review).
 for s in "y1 2 09:00" "y2 9 09:00" "y3 16 09:00" "f1 3 11:00" "f2 17 11:00" "f3 31 11:00" "e1 4 15:00" "e2 11 15:00"; do
   read -r k o t <<< "$s"; DQ="$DQ$(ROW "$k" "$(D "$o")" "$t") UNION ALL "; done
+# Final blockers. Kim: weekly; an extra visit 2 days after the first (2 PM, $90); Team B1 then Team B2; a forecast without an ID.
+# Dee: two visits at the same date and time (a duplicate). Fran: every 4 weeks, $180. Uma: her Launch27 team has no LeadFlow team.
+for s in "k1 1 09:00" "k2 3 14:00" "k3 8 09:00" "k4 15 09:00" "kf 22 09:00" "d1 2 10:00" "d2 9 10:00" "w1 2 11:00" "w2 30 11:00" "w3 58 11:00" "a1 4 13:00" "a2 18 13:00" "a3 32 13:00"; do
+  read -r k o t <<< "$s"; DQ="$DQ$(ROW "$k" "$(D "$o")" "$t") UNION ALL "; done
 DATES="$(query "${DQ% UNION ALL }")"
 get() { printf '%s\n' "$DATES" | awk -F'\t' -v k="$1" -v f="$2" '$1 == k { print $f }'; }
-[ "$(printf '%s\n' "$DATES" | wc -l | tr -d ' ')" = 33 ] || die "Could not compute the test dates."
+[ "$(printf '%s\n' "$DATES" | wc -l | tr -d ' ')" = 46 ] || die "Could not compute the test dates."
 TODAY_ET="$(query "SELECT DATE_FORMAT($ET, '%Y-%m-%d')")"
 ok "test dates counted from $TODAY_ET (New York)"
 
 # One simulated Launch27 booking (the fields LeadFlow's Launch27 reader returns), as JSON.
 L27() { # id key name phone4 email address frequency total bedrooms notes [service bathrooms pricingParameters]
-  printf '{"id":%s,"phone":"+1 202 555 %s","firstName":"%s","lastName":"Test","fullName":"%s","email":"%s","serviceDate":"%s","frequency":"%s","address":"%s","city":"Wilmington","state":"DE","zip":"19801","totalRevenue":%s,"baseRevenue":%s,"bookingStatus":"assigned","completed":false,"teams":[{"id":990261,"title":"Team B1 (Blockers Test)","share":50,"bgColor":"#888888"}],"serviceNames":["%s"],"bedrooms":%s,"bathrooms":%s,"extras":[],"customerNotes":"%s","staffNotes":"Gate code 0000 (test)","requestedTeam":null,"hasStripeCard":false,"stripeCustomerId":null,"paymentBrand":null,"paymentLast4":null,"chargesOnHoldCents":0,"chargesOutstandingCents":0,"pricingParameters":%s}' \
-    "$1" "$4" "${3%% *}" "$3" "$5" "$(get "$2" 3)" "$7" "$6" "$8" "$8" "${11:-2 bedrooms}" "$9" "${12:-1}" "${10}" "${13:-[]}"
+  printf '{"id":%s,"phone":"+1 202 555 %s","firstName":"%s","lastName":"Test","fullName":"%s","email":"%s","serviceDate":"%s","frequency":"%s","address":"%s","city":"Wilmington","state":"DE","zip":"19801","totalRevenue":%s,"baseRevenue":%s,"bookingStatus":"assigned","completed":false,"teams":[{"id":%s,"title":"%s","share":50,"bgColor":"#888888"}],"serviceNames":["%s"],"bedrooms":%s,"bathrooms":%s,"extras":[],"customerNotes":"%s","staffNotes":"Gate code 0000 (test)","requestedTeam":null,"hasStripeCard":false,"stripeCustomerId":null,"paymentBrand":null,"paymentLast4":null,"chargesOnHoldCents":0,"chargesOutstandingCents":0,"pricingParameters":%s}' \
+    "$1" "$4" "${3%% *}" "$3" "$5" "$(get "$2" 3)" "$7" "$6" "$8" "$8" "${14:-990261}" "${15:-Team B1 (Blockers Test)}" "${11:-2 bedrooms}" "$9" "${12:-1}" "${10}" "${13:-[]}"
 }
 J=""
 N=0
@@ -154,13 +158,23 @@ add y1 "Mia (Blockers Test)" 0189 blk-mia@example.com "189 Test Street, Wilmingt
 for k in y2 y3; do add $k "Mia (Blockers Test)" 0189 blk-mia@example.com "189 Test Street, Wilmington, DE 19801" "Weekly (10%OFF)" 108 null "Kitchen only (test)" "$CALL_OUT" null "$MIA_PARAMS"; done
 for k in f1 f2 f3; do add $k "Flo (Blockers Test)" 0190 blk-flo@example.com "190 Test Street, Wilmington, DE 19801" "Every 2 Weeks" 189 null "Use the back door (test)" "$FLAT" null '[]'; done
 for k in e1 e2; do add $k "Ned (Blockers Test)" 0191 blk-ned@example.com "191 Test Street, Wilmington, DE 19801" "Weekly" 189 null "" "$FLAT" null '[{"name":"Bathrooms","quantity":0}]'; done
+KIM_A="191 Test Street, Wilmington, DE 19801"
+add k1 "Kim (Blockers Test)" 0192 blk-kim@example.com "$KIM_A" "Weekly" 150 2 "Kim instructions (test)" "" 1 "[]" 990261 "Team B1 (Blockers Test)"
+add k2 "Kim (Blockers Test)" 0192 blk-kim@example.com "$KIM_A" "Weekly" 90 2 "Kim instructions (test)" "" 1 "[]" 990261 "Team B1 (Blockers Test)"
+for k in k3 k4; do add $k "Kim (Blockers Test)" 0192 blk-kim@example.com "$KIM_A" "Weekly" 150 2 "Kim instructions (test)" "" 1 "[]" 990262 "Team B2 (Blockers Test)"; done
+J="$J,$(L27 null kf "Kim (Blockers Test)" 0192 blk-kim@example.com "$KIM_A" "Weekly" 150 2 "Kim instructions (test)" "" 1 "[]" 990262 "Team B2 (Blockers Test)")"   # Launch27 forecast: no ID
+add d1 "Dee (Blockers Test)" 0193 blk-dee@example.com "193 Test Street, Wilmington, DE 19801" "Weekly" 150 2 ""
+add d1 "Dee (Blockers Test)" 0193 blk-dee@example.com "193 Test Street, Wilmington, DE 19801" "Weekly" 150 2 ""          # the same date and time again
+add d2 "Dee (Blockers Test)" 0193 blk-dee@example.com "193 Test Street, Wilmington, DE 19801" "Weekly" 150 2 ""
+for k in w1 w2 w3; do add $k "Fran (Blockers Test)" 0194 blk-fran@example.com "194 Test Street, Wilmington, DE 19801" "Every 4 Weeks" 180 2 "Fran instructions (test)" "" 1 "[]" 990262 "Team B2 (Blockers Test)"; done
+for k in a1 a2 a3; do add $k "Uma (Blockers Test)" 0195 blk-uma@example.com "195 Test Street, Wilmington, DE 19801" "Every 2 Weeks" 160 2 "" "" 1 "[]" 990269 "Team Gone (Blockers Test)"; done
 SIMULATED="[$J]"
-[ "$(printf '%s' "$SIMULATED" | grep -o '"id":990260[0-9][0-9],' | sort -u | wc -l | tr -d ' ')" = 31 ] || die "internal: the simulated Launch27 IDs are not unique"
+[ "$(printf '%s' "$SIMULATED" | grep -o '"id":990260[0-9][0-9],' | sort -u | wc -l | tr -d ' ')" = 44 ] || die "internal: the simulated Launch27 IDs are not unique"
 case "$SIMULATED" in *"'"*) die "internal: a quote in the simulated records";; esac
 
 TEST_BOOKINGS="SELECT id FROM (SELECT id FROM bookings WHERE customerName LIKE '% (Blockers Test)') AS t"
 OTHER_ROWS_SQL="SELECT CONCAT_WS(' / ',
-  (SELECT COUNT(*) FROM scheduling_teams WHERE name <> 'Team B1 (Blockers Test)'),
+  (SELECT COUNT(*) FROM scheduling_teams WHERE name NOT LIKE 'Team B_ (Blockers Test)'),
   (SELECT COUNT(*) FROM bookings WHERE customerName NOT LIKE '% (Blockers Test)'),
   (SELECT COUNT(*) FROM booking_series WHERE bookingId NOT IN ($TEST_BOOKINGS)),
   (SELECT COUNT(*) FROM booking_assignments WHERE bookingId NOT IN ($TEST_BOOKINGS)),
@@ -209,17 +223,17 @@ $(removed "Step R5: migration records of the test customers")
 DELETE FROM app_settings WHERE DATABASE() = 'leadflow_staging' AND \`key\` = 'launch27MigrationSimulatedSource' AND value LIKE '%(Blockers Test)%';
 $(removed "Step R6: simulated Launch27 records")
 -- Step R7: the test team
-DELETE FROM scheduling_teams WHERE DATABASE() = 'leadflow_staging' AND name = 'Team B1 (Blockers Test)';
-$(removed "Step R7: test team")
+DELETE FROM scheduling_teams WHERE DATABASE() = 'leadflow_staging' AND name LIKE 'Team B_ (Blockers Test)';
+$(removed "Step R7: test teams")
 SQL
 }
 
 create_sql() {
   cat <<SQL
--- Step 1: 1 fictional team linked to the fictional Launch27 team 990261
-INSERT INTO scheduling_teams (name, isActive, isArchived, launch27TeamId) SELECT 'Team B1 (Blockers Test)', 1, 0, 990261 FROM (SELECT 1) AS x WHERE DATABASE() = 'leadflow_staging';
-$(check "Step 1: 1 fictional team" 1)
--- Step 2: 31 simulated Launch27 bookings of 10 fictional customers (read only by the migration tool, only while Launch27 is not connected)
+-- Step 1: 2 fictional teams linked to the fictional Launch27 teams 990261 and 990262 (990269 is deliberately not linked)
+INSERT INTO scheduling_teams (name, isActive, isArchived, launch27TeamId) SELECT x.n, 1, 0, x.l FROM (SELECT 'Team B1 (Blockers Test)' AS n, 990261 AS l UNION ALL SELECT 'Team B2 (Blockers Test)', 990262) AS x WHERE DATABASE() = 'leadflow_staging';
+$(check "Step 1: 2 fictional teams" 2)
+-- Step 2: 45 simulated Launch27 bookings (1 a forecast without an ID) of 14 fictional customers (read only by the migration tool, only while Launch27 is not connected)
 INSERT INTO app_settings (\`key\`, value, label, description, fieldType) SELECT 'launch27MigrationSimulatedSource', '$SIMULATED', 'Simulated Launch27 bookings (staging test)', 'Staging only: read by the Launch27 migration tool when Launch27 is not connected.', 'textarea' FROM (SELECT 1) AS x WHERE DATABASE() = 'leadflow_staging';
 $(check "Step 2: simulated Launch27 bookings" 1)
 SQL
@@ -245,7 +259,7 @@ OTHER_AFTER="$(query "$OTHER_ROWS_SQL")"
 [ "$OTHER_AFTER" = "$OTHER_BEFORE" ] || die "Non-test row counts changed: before $OTHER_BEFORE, after $OTHER_AFTER"
 ok "existing (non-test) records unchanged: teams / bookings / series / assignments / visits / settings = $OTHER_AFTER"
 LEFT="$(query "SELECT CONCAT_WS(' ', (SELECT COUNT(*) FROM bookings WHERE customerName LIKE '% (Blockers Test)'), (SELECT COUNT(*) FROM leadflow_jobs WHERE customerName LIKE '% (Blockers Test)' OR launch27BookingId BETWEEN 99026001 AND 99026099),
-  (SELECT COUNT(*) FROM scheduling_teams WHERE name = 'Team B1 (Blockers Test)'), (SELECT COUNT(*) FROM app_settings WHERE \`key\` = 'launch27MigrationSimulatedSource' AND value LIKE '%(Blockers Test)%'),
+  (SELECT COUNT(*) FROM scheduling_teams WHERE name LIKE 'Team B_ (Blockers Test)'), (SELECT COUNT(*) FROM app_settings WHERE \`key\` = 'launch27MigrationSimulatedSource' AND value LIKE '%(Blockers Test)%'),
   (SELECT IFNULL(MAX(JSON_LENGTH(value)), 0) FROM app_settings WHERE \`key\` = 'launch27MigrationSimulatedSource' AND value LIKE '%(Blockers Test)%'))")"
 if [ "$MODE" = remove ]; then
   [ "$LEFT" = "0 0 0 0 0" ] || die "Test rows still present (bookings, visits, team, simulated source, records): $LEFT"
@@ -253,8 +267,8 @@ if [ "$MODE" = remove ]; then
   printf '\n\033[32mDONE: Blockers test data removed.\033[0m\n'
   exit 0
 fi
-[ "$LEFT" = "0 0 1 1 31" ] || die "The test data is not as expected: bookings / visits / team / simulated source / simulated bookings = $LEFT (expected 0 0 1 1 31). It was saved; run with --remove to delete it. Send this output to Claude."
-ok "1 team, 31 simulated Launch27 bookings of 10 customers"
+[ "$LEFT" = "0 0 2 1 45" ] || die "The test data is not as expected: bookings / visits / team / simulated source / simulated bookings = $LEFT (expected 0 0 2 1 45). It was saved; run with --remove to delete it. Send this output to Claude."
+ok "2 teams, 45 simulated Launch27 bookings of 14 customers"
 printf '  Rae (weekly):  Launch27 visits %s, %s, %s (moved), %s, %s (moved, 2 PM). LeadFlow continues on %s, then weekly.\n' "$(get r1 2)" "$(get r2 2)" "$(get r3 2)" "$(get r4 2)" "$(get r5 2)" "$(get rc 2)"
 printf '  Mo (monthly):  Launch27 visits %s, %s, %s (moved). LeadFlow continues on %s.\n' "$(get m1 2)" "$(get m2 2)" "$(get m3 2)" "$(get mc 2)"
 printf '  Tess: two visits in one week (%s and %s). Ivy: no bedroom count. Nate: regular weekly, from %s.\n' "$(get t1 2)" "$(get t2 2)" "$(get n1 2)"
@@ -262,5 +276,7 @@ printf '  Hana (hourly, every 2 weeks, 2 maids x 3 hours in Launch27): %s at $23
 printf '  Hugo (hourly, weekly, no hours or cleaners in Launch27): %s, %s, %s at $140.\n' "$(get u1 2)" "$(get u2 2)" "$(get u3 2)"
 printf '  Mia (2 Maids for 1 Hour - Minimum Call out, weekly 10%% off): %s at $125, then %s and %s at $108.\n' "$(get y1 2)" "$(get y2 2)" "$(get y3 2)"
 printf '  Flo (Four Bedroom Home: $189 Flat rate, every 2 weeks, no bathroom field): %s, %s, %s at $189. Ned (same service, bathroom field without a count): needs review.\n' "$(get f1 2)" "$(get f2 2)" "$(get f3 2)"
+printf '  Kim (weekly): %s (Team B1, 9 AM, $150), extra %s (Team B1, 2 PM, $90), %s and %s (Team B2); forecast %s ignored. Later visits: Team B1.\n' "$(get k1 2)" "$(get k2 2)" "$(get k3 2)" "$(get k4 2)" "$(get kf 2)"
+printf '  Dee: two visits on %s at 10 AM (duplicate: needs review). Fran (every 4 weeks, $180): %s, %s, %s, then every 28 days. Uma: Launch27 team not in LeadFlow (confirm).\n' "$(get d1 2)" "$(get w1 2)" "$(get w2 2)" "$(get w3 2)"
 printf '\n\033[32mDONE: Blockers test data created and verified.\033[0m Next: Settings > Launch27 migration, Preview window 90 days (see README).\n'
 printf 'To delete it later:  bash %s --remove\n' "$0"
