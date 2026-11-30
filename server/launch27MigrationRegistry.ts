@@ -67,8 +67,8 @@ export function launch27MigrationRecurrence(name: string | null | undefined): Mi
  * Migrated recurring schedules, as Launch27 knows them. Launch27 keeps creating visits of a migrated schedule (for billing
  * only); LeadFlow has its own visit for each, so the Day Board import, the Live Text Monitor, the operations sync and the
  * completed-jobs syncs must never use those Launch27 visits. A Launch27 visit belongs to a migrated schedule only when ALL
- * of these match: phone, address, service, Launch27 frequency, and a date on that schedule's own rhythm (counted from its
- * first migrated Launch27 visit). Another schedule of the same customer at the same address (another service, frequency,
+ * of these match: phone, address, service, Launch27 frequency, and a date on that schedule's own rhythm, on or after its
+ * first migrated Launch27 visit (earlier Launch27 visits, and so all history, are never touched). Another schedule of the same customer at the same address (another service, frequency,
  * weekday or day of the month), and every one-time Launch27 booking, is never matched.
  * A cancelled or ended migrated booking still matches for 90 days after its last change (Launch27 may still list visits it
  * keeps for billing); after that its Launch27 visits show up again instead of being hidden for ever.
@@ -127,7 +127,7 @@ export function migratedScheduleOf(registry: MigratedLaunch27Registry, visit: { 
   const phone = launch27PhoneKey(visit.phone), address = launch27AddressKey(visit.address), service = launch27ServiceKey(visit.service);
   if (!phone || !address) return null;
   const entry = registry.entries.find(candidate => candidate.phoneKey === phone && candidate.addressKey === address && candidate.serviceKey === service
-    && candidate.recurrence === recurrence && onLaunch27Cadence(recurrence, candidate.anchorDate, visit.date));
+    && candidate.recurrence === recurrence && visit.date >= candidate.anchorDate && onLaunch27Cadence(recurrence, candidate.anchorDate, visit.date));
   return entry?.bookingId ?? null;
 }
 

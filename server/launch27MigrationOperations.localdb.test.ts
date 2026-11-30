@@ -79,23 +79,18 @@ run("Release 2: operations use the LeadFlow visit of migrated bookings", { timeo
     const rows = await rowsOn(D);
     expect(rows.filter((row: any) => row.bookingId === A[0].id)).toEqual([]);                                    // Launch27 copy gone, never re-added
     const fed = rows.find((row: any) => row.bookingId === -visitD.id);
-    // Pay share and base pay exactly as the Launch27 sync computes them for a Launch27 row (same effective-pay formula).
-    const { calculateEffectivePayroll } = await import("./payrollCalculator");
-    const expectedBase = String(calculateEffectivePayroll({ jobDate: D, jobRevenue: 150, payPercent: 55, manualAdjustment: 0, legacyBasePay: 82.5 } as any).basePay);
-    expect(fed).toMatchObject({ teamName: "Team Mig (fictional)", bookingStatus: "assigned", serviceDateTime: visitD.serviceDateTime, jobRevenue: "150", payPercent: "55", basePay: expectedBase });
+    // Exactly like a native visit's row: no pay fields here (LeadFlow team pay pays the visit itself).
+    expect(fed).toMatchObject({ teamName: "Team Mig (fictional)", bookingStatus: "assigned", serviceDateTime: visitD.serviceDateTime, jobRevenue: "150", payPercent: null, basePay: null, finalPay: null });
     expect(rows.filter((row: any) => row.bookingId === separate.id || row.bookingId === other.id)).toHaveLength(2); // the separate schedule is kept
     expect(sent.lateAssignment.map(args => (args as unknown[])[0]).every(id => rows.some((row: any) => row.id === id && row.bookingId !== A[0].id))).toBe(true);
     // Running the sync again changes nothing.
     expect(await sync(D)).toMatchObject({ managedInLeadFlow: 1, nativeVisits: { created: 0, updated: 1 } });
     expect((await rowsOn(D)).filter((row: any) => row.bookingId === A[0].id || row.bookingId === -visitD.id)).toHaveLength(1);
-    // Classic payroll: the migrated visit is paid once, from LeadFlow's row; the Launch27 copy is not counted.
-    const { router } = await import("./_core/trpc");
-    const { legacyPayrollProcedures } = await import("./legacyPayrollProcedures");
-    const payroll = router(legacyPayrollProcedures as any).createCaller(ctx) as any;
-    const summary = await payroll.getLegacyPayrollSummary({ weekStart: D });
-    expect(summary.rows.find((row: any) => row.teamName === "Team Mig (fictional)")).toMatchObject({ jobs: 1 });
-    const detail = await payroll.getLegacyTeamDetail({ weekStart: D, teamName: "Team Mig (fictional)" });
-    expect(detail.jobs.map((job: any) => job.bookingId ?? job.id).length).toBe(1);
+    // LeadFlow payroll (team pay) pays the migrated visits like any native visit: once each, with the team's payout percentage.
+    const pay = (await import("./teamPayRouter")).teamPayRouter.createCaller(ctx) as any;
+    const week = await pay.getTeams({ weekStart: D });
+    const team = week.teams.find((row: any) => row.name === "Team Mig (fictional)");
+    expect(team).toMatchObject({ payPercent: 55, jobsThisWeek: (await visits()).filter((visit: any) => visit.jobDate >= D && visit.jobDate <= addDays(D, 6)).length });
     expect(sent.sms).toEqual([]); expect(sent.network).toEqual([]);
   });
 
