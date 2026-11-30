@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import mysql from "mysql2/promise";
 import { drizzle } from "drizzle-orm/mysql2";
 import { eq } from "drizzle-orm";
-import { bookingAssignments, bookings, leadflowJobs, schedulingTeams } from "../drizzle/schema";
+import { bookingAssignments, bookings, cleanerProfiles, leadflowJobs, schedulingTeams } from "../drizzle/schema";
 import type { Launch27Booking } from "./launch27";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 
@@ -143,5 +143,60 @@ run("Migration: the final Launch27 schedules", { timeout: 300_000 }, () => {
     await db.insert(leadflowJobs).values(values);
     await runEndOfDayLeadflowJobRecurrence();
     expect((await db.select().from(leadflowJobs).where(eq(leadflowJobs.customerPhone, "+1 302 555 7299")))).toHaveLength(1);
+  });
+
+  it("team portal (owner, 2026-11-30): each visit is shown to the team on that visit, with its instructions; the booking's team only for a visit without one", async () => {
+    await pool.query("DELETE FROM cleaner_profiles WHERE launch27TeamId IN (?, ?)", [TEAM_A.id, TEAM_B.id]);
+    const cleanerA = Number((await db.insert(cleanerProfiles).values({ name: "Team A cleaner (fictional)", launch27TeamId: TEAM_A.id, isActive: 1, payPercent: "50" } as any))[0].insertId);
+    const cleanerB = Number((await db.insert(cleanerProfiles).values({ name: "Team B cleaner (fictional)", launch27TeamId: TEAM_B.id, isActive: 1, payPercent: "45" } as any))[0].insertId);
+    const { listOwnedLeadflowJobs, resolveOwnedLeadflowJob } = await import("./cleanerPortalJobResolver");
+    const from = window.startDate, to = addDays(today, 120);
+    const seen = async (cleaner: number, bookingId: number) => (await listOwnedLeadflowJobs(cleaner, from, to, "unavailable")).jobs
+      .filter(row => row.job.bookingId === bookingId).map(row => row.job.id).sort((a, b) => a - b);
+    const ids = (rows: any[]) => rows.map(row => row.id).sort((a, b) => a - b);
+    const open = (rows: any[]) => rows.filter(row => !["cancelled", "rescheduled", "missing_from_launch27"].includes(row.bookingStatus) && row.jobDate >= from && row.jobDate <= to);
+
+    // Kim: booking team A; two visits kept on Team B. Each team sees exactly the visits on its team, never the other's.
+    const [kimBooking] = await db.select().from(bookings).where(eq(bookings.customerName, kim[0].fullName));
+    const kimVisits = open(await visitsOf(kimBooking.id));
+    const onB = kimVisits.filter((row: any) => row.teamId === teamB), onA = kimVisits.filter((row: any) => row.teamId === teamA);
+    expect(onB.map((row: any) => row.launch27BookingId)).toEqual([kim[2].id, kim[3].id]);
+    expect(onA.length + onB.length).toBe(kimVisits.length);
+    expect(await seen(cleanerB, kimBooking.id)).toEqual(ids(onB));
+    expect(await seen(cleanerA, kimBooking.id)).toEqual(ids(onA));
+    // Opening a Team B visit: Team B gets it with its instructions; Team A is refused (before this change it was the other way round).
+    const opened = await resolveOwnedLeadflowJob(cleanerB, `leadflow:${onB[0].id}`, "unavailable");
+    expect(opened.job.customerNotes).toContain("Side door (fictional).");
+    await expect(resolveOwnedLeadflowJob(cleanerA, `leadflow:${onB[0].id}`, "unavailable")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await listOwnedLeadflowJobs(cleanerB, from, to, "unavailable")).jobs.find(row => row.job.id === onB[0].id)!.payPercent).toBe("45"); // the visit team's pay (unchanged rule)
+
+    // A visit without a team falls back to the booking's team (the default), and only that team.
+    const spare = onA.at(-1);
+    await db.update(leadflowJobs).set({ teamId: null }).where(eq(leadflowJobs.id, spare.id));
+    expect(await seen(cleanerA, kimBooking.id)).toContain(spare.id);
+    expect(await seen(cleanerB, kimBooking.id)).not.toContain(spare.id);
+    await db.update(leadflowJobs).set({ teamId: teamA }).where(eq(leadflowJobs.id, spare.id));
+
+    // Uma: no team on the booking or its visits: no team sees them until one is assigned in LeadFlow.
+    const [umaBooking] = await db.select().from(bookings).where(eq(bookings.customerName, uma[0].fullName));
+    expect([...await seen(cleanerA, umaBooking.id), ...await seen(cleanerB, umaBooking.id)]).toEqual([]);
+
+    // Fran: the booking's team changed in the CRM from Team B to Team A (the same steps as bookings.assignTeam):
+    // her upcoming visits move to Team A, and the portal follows them.
+    const [franBooking] = await db.select().from(bookings).where(eq(bookings.customerName, fran[0].fullName));
+    expect(await seen(cleanerB, franBooking.id)).toEqual(ids(open(await visitsOf(franBooking.id))));
+    const { syncNativeBookingOperationalProjection } = await import("./bookingLifecycleService");
+    await db.transaction(async (tx: any) => {
+      const now = new Date();
+      await tx.update(bookingAssignments).set({ status: "unassigned", unassignedAt: now, updatedAt: now }).where(eq(bookingAssignments.bookingId, franBooking.id));
+      await tx.insert(bookingAssignments).values({ bookingId: franBooking.id, teamId: teamA, teamName: "Team A (fictional)", status: "assigned", assignedAt: now, createdAt: now, updatedAt: now });
+      await syncNativeBookingOperationalProjection(tx, franBooking, { teamId: teamA, teamName: "Team A (fictional)" });
+    });
+    const franUpcoming = open(await visitsOf(franBooking.id)).filter((row: any) => row.jobDate >= today);
+    expect(franUpcoming.length).toBeGreaterThan(2);
+    expect(franUpcoming.every((row: any) => row.teamId === teamA)).toBe(true);
+    expect(await seen(cleanerA, franBooking.id)).toEqual(expect.arrayContaining(ids(franUpcoming)));
+    expect((await seen(cleanerB, franBooking.id)).filter(id => franUpcoming.some((row: any) => row.id === id))).toEqual([]);
+    expect(sent.sms).toEqual([]); expect(sent.network).toEqual([]);
   });
 });

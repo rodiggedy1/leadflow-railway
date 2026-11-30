@@ -187,20 +187,40 @@ run("Release 1: native scheduling foundations", { timeout: 180_000 }, () => {
     await setSwitch(true);
     const b = await booking({ recurrence: "monthly", status: "completed", firstStatus: "completed", firstInDays: -7 });
     await extend([b.id]);
-    const [, next] = await visitsOf(b.id);
+    const before = await visitsOf(b.id);
+    const [completed, next] = before;
+    expect(before.length).toBeGreaterThan(2);                                                  // monthly visits already exist beyond the next one
     const { updateCanonicalBookingDetails } = await import("./bookingsRouter");
     await db.transaction((tx: any) => updateCanonicalBookingDetails(tx, { bookingId: b.id, recurrence: "fourweekly" } as any));
     const after = await visitsOf(b.id);
     const [saved] = await db.select().from(bookings).where(eq(bookings.id, b.id));
     expect(saved.recurrence).toBe("fourweekly");
-    expect(after.find((r: any) => r.id === next.id)).toMatchObject({ jobDate: next.jobDate, jobTotalCents: next.jobTotalCents });
+    expect(after[0]).toEqual(completed);                                                       // the completed visit: exactly as it was
+    expect(after.find((r: any) => r.id === next.id)).toMatchObject({ jobDate: next.jobDate, serviceDateTime: next.serviceDateTime, jobTotalCents: next.jobTotalCents,
+      teamId: next.teamId, teamName: next.teamName, customerNotes: next.customerNotes, bookingStatus: "assigned" }); // the next appointment is kept as it was
     const later = after.filter((r: any) => r.jobDate > next.jobDate);
     const expected: string[] = []; for (let d = addDays(next.jobDate, 28); d <= addDays(today, 90); d = addDays(d, 28)) expected.push(d);
-    expect(later.map((r: any) => r.jobDate)).toEqual(expected);
+    expect(later.map((r: any) => r.jobDate)).toEqual(expected);                                // every 28 days from the kept visit
+    expect(after.filter((r: any) => r.jobDate > next.jobDate && r.frequency === "Monthly")).toEqual([]);                     // no old monthly visit left over
+    const weekday = (d: string) => new Date(`${d}T12:00:00Z`).getUTCDay();
+    expect(later.every((r: any) => weekday(r.jobDate) === weekday(next.jobDate) && r.serviceDateTime === iso(r.jobDate))).toBe(true); // same weekday and time
     const { calculatePublicBookingPrice } = await import("../shared/publicBookingPricing");
     const monthlyPrice = calculatePublicBookingPrice({ ...(saved.priceSnapshot as any).input, recurrence: "monthly" }).futureVisitTotalCents;
     expect(saved.futureVisitTotalCents).toBe(monthlyPrice);
-    expect(later.every((r: any) => r.jobTotalCents === monthlyPrice && r.frequency === "Four-weekly")).toBe(true);
+    expect(later.every((r: any) => r.jobTotalCents === monthlyPrice && r.frequency === "Four-weekly" && r.teamId === next.teamId)).toBe(true);
+    const noDuplicates = (rows: any[]) => {
+      const active = rows.filter((r: any) => r.bookingStatus !== "cancelled");
+      expect(new Set(active.map((r: any) => r.jobDate)).size).toBe(active.length);           // never two visits on one day
+      expect(tails(rows).length).toBe(1);                                                       // exactly one last visit
+    };
+    noDuplicates(after);
+    // The nightly job afterwards: the same day adds nothing; a month later it continues every 28 days, still without duplicates.
+    expect((await extend([b.id])).visitsCreated).toBe(0);
+    await extend([b.id], addDays(today, 30));
+    const month = await visitsOf(b.id);
+    noDuplicates(month);
+    const all28: string[] = []; for (let d = next.jobDate; d <= addDays(today, 120); d = addDays(d, 28)) all28.push(d);
+    expect(month.filter((r: any) => r.jobDate >= next.jobDate).map((r: any) => r.jobDate)).toEqual(all28);
     await setSwitch(false);
   });
 
