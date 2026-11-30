@@ -2,7 +2,7 @@
 
 **STAGING ONLY.** Staging has no Launch27 connection. `staging-blockers-test-data.sh` therefore saves **simulated Launch27 bookings** for 14 fictional customers, in the setting the migration tool reads only while Launch27 is not connected. Production has Launch27 connected, so it never reads that setting.
 
-The script also creates 2 fictional teams (Team B1 and Team B2), linked to fictional Launch27 teams. A third Launch27 team is deliberately left unlinked.
+The script also creates 2 fictional teams (Team B1 and Team B2), linked to fictional Launch27 teams. A third Launch27 team is deliberately left unlinked. Each test team gets a **team portal test login** (fictional cleaner). The password is new each time the script runs and is printed once at the end; it isn't saved anywhere else. `--remove` deletes these logins.
 
 Nothing is sent or charged. All rows carry the marker `(Blockers Test)`.
 
@@ -73,6 +73,14 @@ Nothing is sent or charged. All rows carry the marker `(Blockers Test)`.
    - **Uma:** her booking has **no team**, and her visits show as unassigned. Assign a team from her booking as usual.
    - **Every 4 weeks for a new booking:** create a normal booking as **Monthly** (internal form), then in the Booking CRM change its frequency to **Every 4 weeks**. The next visit stays where it is, later visits come every 28 days on the same weekday, and the price is the same 10% recurring price as monthly.
    - Skip or reschedule one of Fran's visits: the schedule continues every 28 days.
+
+5c. **Check the team portal** (staging site address + `/portal-v2`, ideally in a private window so your staff login isn't affected):
+   - Sign in as **blk-team-b1@example.com** with the password printed at the end of step 2.
+   - Kim's first two visits (Team B1) appear, with "Kim instructions (test)". His two Team B2 visits do **not** appear. LeadFlow's later visits (Team B1) appear on their dates.
+   - Sign out, then sign in as **blk-team-b2@example.com** (same password): only Kim's two Team B2 visits appear, plus Fran's visits (Team B2).
+   - Uma's visits (no team) appear in neither portal.
+   - **Optional, unassigned appointment:** in the Day Board, unassign one of Kim's Team B1 visits (if your Day Board offers that for LeadFlow visits). It disappears from Team B1's portal and doesn't appear in Team B2's.
+   - Appointment-only instructions (added by staff for one appointment through a booking change) were tested automatically with the real change: staging has no customer texts to start that change for Kim.
 
 6. **Check Rae and Mo** (Bookings CRM or Day Board):
    - **Rae:**

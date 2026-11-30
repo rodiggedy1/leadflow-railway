@@ -2,7 +2,8 @@
 # STAGING ONLY: creates (or, with --remove, deletes) fictional "(Blockers Test)" data in leadflow_staging, to test the
 # migration-blockers fix (Launch27 customers who moved single visits). Staging has no Launch27 connection, so this saves
 # SIMULATED Launch27 bookings (14 fictional customers: moved and extra visits, hourly and flat-rate services, teams, every 4 weeks) in the setting the migration tool reads only when Launch27 is not
-# connected, plus 1 fictional team linked to a fictional Launch27 team.
+# connected, plus 2 fictional teams linked to fictional Launch27 teams, and a team portal test login for each of them
+# (fictional cleaners; a new random password each run, printed once at the end).
 #
 #   bash staging-blockers-test-data.sh            create / re-create the test data
 #   bash staging-blockers-test-data.sh --remove   delete it again, including everything the migration created for it
@@ -77,14 +78,14 @@ GOT_DB="$(query "SELECT DATABASE()")"
 ok "connected; current database is $GOT_DB"
 
 # Read-only: every column this script writes must exist, and every required column must be one it fills.
-COLS="scheduling_teams.name scheduling_teams.isActive scheduling_teams.isArchived scheduling_teams.launch27TeamId app_settings.key app_settings.value app_settings.label app_settings.description app_settings.fieldType"
+COLS="scheduling_teams.name scheduling_teams.isActive scheduling_teams.isArchived scheduling_teams.launch27TeamId app_settings.key app_settings.value app_settings.label app_settings.description app_settings.fieldType cleaner_profiles.name cleaner_profiles.email cleaner_profiles.isActive cleaner_profiles.payPercent cleaner_profiles.launch27TeamId cleaner_profiles.passwordHash"
 LIST="$(printf "'%s'," $COLS)"; LIST="${LIST%,}"
 UNION="$(printf "SELECT '%s' AS col UNION ALL " $COLS)"; UNION="${UNION% UNION ALL }"
 DIAG="$(query "SELECT DATABASE(),
   IFNULL((SELECT GROUP_CONCAT(x.col) FROM ($UNION) AS x
      WHERE NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS c WHERE c.TABLE_SCHEMA = DATABASE() AND CONCAT(c.TABLE_NAME, '.', c.COLUMN_NAME) = x.col)), 'NULL'),
   IFNULL((SELECT GROUP_CONCAT(CONCAT(c.TABLE_NAME, '.', c.COLUMN_NAME)) FROM information_schema.COLUMNS c
-     WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME IN ('scheduling_teams', 'app_settings')
+     WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME IN ('scheduling_teams', 'app_settings', 'cleaner_profiles')
        AND c.IS_NULLABLE = 'NO' AND c.COLUMN_DEFAULT IS NULL AND c.EXTRA NOT LIKE '%auto_increment%' AND CONCAT(c.TABLE_NAME, '.', c.COLUMN_NAME) NOT IN ($LIST)), 'NULL'),
   CONVERT_TZ('2026-12-01 10:00:00', 'America/New_York', '+00:00'),
   (SELECT COUNT(*) FROM bookings WHERE customerName LIKE '% (Release 2 Test)')" 2>/dev/null || true)"
@@ -173,8 +174,20 @@ SIMULATED="[$J]"
 case "$SIMULATED" in *"'"*) die "internal: a quote in the simulated records";; esac
 
 TEST_BOOKINGS="SELECT id FROM (SELECT id FROM bookings WHERE customerName LIKE '% (Blockers Test)') AS t"
+# Team portal test logins (staging only): one fictional cleaner account per test team, with a new random password each run,
+# shown once at the end of this run and never saved anywhere else. The hash is made by htpasswd (built into macOS).
+PORTAL_PW=""; PORTAL_HASH=""
+if [ "$MODE" = create ]; then
+  HTPASSWD="$(command -v htpasswd || true)"; [ -n "$HTPASSWD" ] || HTPASSWD=/usr/sbin/htpasswd
+  [ -x "$HTPASSWD" ] || die "htpasswd not found (it is part of macOS: /usr/sbin/htpasswd)."
+  PORTAL_PW="$(LC_ALL=C tr -dc 'A-HJ-NP-Za-km-z2-9' < /dev/urandom 2>/dev/null | head -c 12 || true)"
+  [ "${#PORTAL_PW}" = 12 ] || die "internal: could not make the test login password"
+  PORTAL_HASH="$("$HTPASSWD" -bnBC 10 "" "$PORTAL_PW" | tr -d ':\n')"
+  case "$PORTAL_HASH" in '$2'?'$10$'*) ;; *) die "internal: could not make the test login password";; esac
+fi
 OTHER_ROWS_SQL="SELECT CONCAT_WS(' / ',
   (SELECT COUNT(*) FROM scheduling_teams WHERE name NOT LIKE 'Team B_ (Blockers Test)'),
+  (SELECT COUNT(*) FROM cleaner_profiles WHERE name NOT LIKE 'Team B_ cleaner (Blockers Test)'),
   (SELECT COUNT(*) FROM bookings WHERE customerName NOT LIKE '% (Blockers Test)'),
   (SELECT COUNT(*) FROM booking_series WHERE bookingId NOT IN ($TEST_BOOKINGS)),
   (SELECT COUNT(*) FROM booking_assignments WHERE bookingId NOT IN ($TEST_BOOKINGS)),
@@ -225,6 +238,9 @@ $(removed "Step R6: simulated Launch27 records")
 -- Step R7: the test team
 DELETE FROM scheduling_teams WHERE DATABASE() = 'leadflow_staging' AND name LIKE 'Team B_ (Blockers Test)';
 $(removed "Step R7: test teams")
+-- Step R8: the team portal test logins
+DELETE FROM cleaner_profiles WHERE DATABASE() = 'leadflow_staging' AND name LIKE 'Team B_ cleaner (Blockers Test)';
+$(removed "Step R8: team portal test logins")
 SQL
 }
 
@@ -236,6 +252,9 @@ $(check "Step 1: 2 fictional teams" 2)
 -- Step 2: 45 simulated Launch27 bookings (1 a forecast without an ID) of 14 fictional customers (read only by the migration tool, only while Launch27 is not connected)
 INSERT INTO app_settings (\`key\`, value, label, description, fieldType) SELECT 'launch27MigrationSimulatedSource', '$SIMULATED', 'Simulated Launch27 bookings (staging test)', 'Staging only: read by the Launch27 migration tool when Launch27 is not connected.', 'textarea' FROM (SELECT 1) AS x WHERE DATABASE() = 'leadflow_staging';
 $(check "Step 2: simulated Launch27 bookings" 1)
+-- Step 3: 2 team portal test logins (fictional cleaners of Team B1 and Team B2)
+INSERT INTO cleaner_profiles (name, email, isActive, payPercent, launch27TeamId, passwordHash) SELECT x.n, x.e, 1, '50', x.l, '$PORTAL_HASH' FROM (SELECT 'Team B1 cleaner (Blockers Test)' AS n, 'blk-team-b1@example.com' AS e, 990261 AS l UNION ALL SELECT 'Team B2 cleaner (Blockers Test)', 'blk-team-b2@example.com', 990262) AS x WHERE DATABASE() = 'leadflow_staging';
+$(check "Step 3: 2 team portal test logins" 2)
 SQL
 }
 
@@ -257,18 +276,19 @@ fi
 echo; echo "Verification:"
 OTHER_AFTER="$(query "$OTHER_ROWS_SQL")"
 [ "$OTHER_AFTER" = "$OTHER_BEFORE" ] || die "Non-test row counts changed: before $OTHER_BEFORE, after $OTHER_AFTER"
-ok "existing (non-test) records unchanged: teams / bookings / series / assignments / visits / settings = $OTHER_AFTER"
+ok "existing (non-test) records unchanged: teams / cleaner logins / bookings / series / assignments / visits / settings = $OTHER_AFTER"
 LEFT="$(query "SELECT CONCAT_WS(' ', (SELECT COUNT(*) FROM bookings WHERE customerName LIKE '% (Blockers Test)'), (SELECT COUNT(*) FROM leadflow_jobs WHERE customerName LIKE '% (Blockers Test)' OR launch27BookingId BETWEEN 99026001 AND 99026099),
   (SELECT COUNT(*) FROM scheduling_teams WHERE name LIKE 'Team B_ (Blockers Test)'), (SELECT COUNT(*) FROM app_settings WHERE \`key\` = 'launch27MigrationSimulatedSource' AND value LIKE '%(Blockers Test)%'),
-  (SELECT IFNULL(MAX(JSON_LENGTH(value)), 0) FROM app_settings WHERE \`key\` = 'launch27MigrationSimulatedSource' AND value LIKE '%(Blockers Test)%'))")"
+  (SELECT IFNULL(MAX(JSON_LENGTH(value)), 0) FROM app_settings WHERE \`key\` = 'launch27MigrationSimulatedSource' AND value LIKE '%(Blockers Test)%'),
+  (SELECT COUNT(*) FROM cleaner_profiles WHERE name LIKE 'Team B_ cleaner (Blockers Test)'))")"
 if [ "$MODE" = remove ]; then
-  [ "$LEFT" = "0 0 0 0 0" ] || die "Test rows still present (bookings, visits, team, simulated source, records): $LEFT"
+  [ "$LEFT" = "0 0 0 0 0 0" ] || die "Test rows still present (bookings, visits, team, simulated source, records, portal logins): $LEFT"
   ok "no Blockers test data remains"
   printf '\n\033[32mDONE: Blockers test data removed.\033[0m\n'
   exit 0
 fi
-[ "$LEFT" = "0 0 2 1 45" ] || die "The test data is not as expected: bookings / visits / team / simulated source / simulated bookings = $LEFT (expected 0 0 2 1 45). It was saved; run with --remove to delete it. Send this output to Claude."
-ok "2 teams, 45 simulated Launch27 bookings of 14 customers"
+[ "$LEFT" = "0 0 2 1 45 2" ] || die "The test data is not as expected: bookings / visits / team / simulated source / simulated bookings / portal logins = $LEFT (expected 0 0 2 1 45 2). It was saved; run with --remove to delete it. Send this output to Claude."
+ok "2 teams, 2 team portal test logins, 45 simulated Launch27 bookings of 14 customers"
 printf '  Rae (weekly):  Launch27 visits %s, %s, %s (moved), %s, %s (moved, 2 PM). LeadFlow continues on %s, then weekly.\n' "$(get r1 2)" "$(get r2 2)" "$(get r3 2)" "$(get r4 2)" "$(get r5 2)" "$(get rc 2)"
 printf '  Mo (monthly):  Launch27 visits %s, %s, %s (moved). LeadFlow continues on %s.\n' "$(get m1 2)" "$(get m2 2)" "$(get m3 2)" "$(get mc 2)"
 printf '  Tess: two visits in one week (%s and %s). Ivy: no bedroom count. Nate: regular weekly, from %s.\n' "$(get t1 2)" "$(get t2 2)" "$(get n1 2)"
@@ -278,5 +298,7 @@ printf '  Mia (2 Maids for 1 Hour - Minimum Call out, weekly 10%% off): %s at $1
 printf '  Flo (Four Bedroom Home: $189 Flat rate, every 2 weeks, no bathroom field): %s, %s, %s at $189. Ned (same service, bathroom field without a count): needs review.\n' "$(get f1 2)" "$(get f2 2)" "$(get f3 2)"
 printf '  Kim (weekly): %s (Team B1, 9 AM, $150), extra %s (Team B1, 2 PM, $90), %s and %s (Team B2); forecast %s ignored. Later visits: Team B1.\n' "$(get k1 2)" "$(get k2 2)" "$(get k3 2)" "$(get k4 2)" "$(get kf 2)"
 printf '  Dee: two visits on %s at 10 AM (duplicate: needs review). Fran (every 4 weeks, $180): %s, %s, %s, then every 28 days. Uma: Launch27 team not in LeadFlow (confirm).\n' "$(get d1 2)" "$(get w1 2)" "$(get w2 2)" "$(get w3 2)"
+printf '\n  Team portal test logins (staging only, fictional; this password is new each run and shown only here):\n'
+printf '    Team B1: blk-team-b1@example.com   Team B2: blk-team-b2@example.com   password: %s\n' "$PORTAL_PW"
 printf '\n\033[32mDONE: Blockers test data created and verified.\033[0m Next: Settings > Launch27 migration, Preview window 90 days (see README).\n'
 printf 'To delete it later:  bash %s --remove\n' "$0"
