@@ -226,16 +226,20 @@ describe("native manual amount operational projection (synthetic transactions on
     await project();
     expect(db.jobs.map(row => row.jobTotalCents)).toEqual(before);
   });
-  it("keeps existing non-amount updates to a completed future row while freezing only its protected amount", async () => {
+  // Owner, 2026-11-30: whole-booking edits never write a completed visit (it keeps its team, notes, price and status).
+  it("leaves a completed future row exactly as it was, including its protected amount", async () => {
     seed(metadata({ visits: [{ jobId: 12, date: "2026-12-03", firstVisit: false, amountCents: 16500, protected: true }], seriesRules: [{ fromDate: CURRENT, amountCents: 22200 }] }));
     db.rows.leadflow_jobs[3].bookingStatus = "completed";
+    const before = structuredClone(db.jobs[3]);
     await project();
-    expect(db.jobs[3]).toMatchObject({ bookingStatus: "completed", jobTotalCents: 16500, teamId: 7, customerNotes: "original notes\ncompany notes" });
+    expect(db.jobs[3]).toEqual(before);
+    expect(db.jobs[4]).toMatchObject({ customerNotes: "original notes\ncompany notes" }); // the open future visits still change
   });
   it.each([null, metadata({ seriesRules: [{ fromDate: CURRENT, amountCents: 22200 }] })])("keeps null-assignment status-only payloads and all amounts unchanged (%j)", async amounts => {
     seed(amounts); const before = structuredClone(db.jobs);
     await db.transaction(tx => syncNativeBookingOperationalProjection(tx, db.rows.bookings[0] as any, null));
-    expect(db.writes).toEqual([{ kind: "update", table: "leadflow_jobs", transaction: true, ids: [9, 10, 11, 12, 13], values: { bookingStatus: "unassigned", updatedAt: NOW } }]);
+    // Owner, 2026-11-30: the completed visit (9) is left alone; each open visit is written on its own.
+    expect(db.writes).toEqual([10, 11, 12, 13].map(id => ({ kind: "update", table: "leadflow_jobs", transaction: true, ids: [id], values: { bookingStatus: "unassigned", updatedAt: NOW } })));
     expect(db.jobs.map(row => row.jobTotalCents)).toEqual(before.map(row => row.jobTotalCents));
   });
   it.each([null, metadata()])("retains one-time null-future cancellation behavior (%j)", async amounts => {

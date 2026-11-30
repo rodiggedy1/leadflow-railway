@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, gt, gte, inArray, notInArray } from "drizzle-orm";
+import { and, eq, gt, inArray, type SQL } from "drizzle-orm";
 import {
   bookings,
   leadflowJobs,
@@ -7,7 +7,6 @@ import {
 } from "../drizzle/schema";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { getDb } from "./db";
-import { getEasternBusinessDate } from "./leadflowJobsService";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type TransactionClient = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -19,11 +18,10 @@ type BookingRow = typeof bookings.$inferSelect;
  * active. Completed, cancelled/skipped, moved and earlier visits keep their team, notes, price and status (payroll,
  * leaderboards and history read them).
  */
-const FINISHED_VISIT_STATUSES = ["completed", "cancelled", "canceled", "rescheduled", "missing_from_launch27"];
-const isOpenVisit = (row: { jobDate: string; bookingStatus: string }, today: string) =>
-  row.jobDate >= today && !FINISHED_VISIT_STATUSES.includes(row.bookingStatus.trim().toLowerCase());
-const openVisitsOf = (bookingId: number, today: string) =>
-  and(eq(leadflowJobs.bookingId, bookingId), gte(leadflowJobs.jobDate, today), notInArray(leadflowJobs.bookingStatus, FINISHED_VISIT_STATUSES));
+const OPEN_VISIT_STATUSES = ["assigned", "unassigned"];
+const easternDate = (now: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+const isOpenVisit = (row: { jobDate: string; bookingStatus?: string | null }, today: string) =>
+  row.jobDate >= today && OPEN_VISIT_STATUSES.includes((row.bookingStatus ?? "assigned").trim().toLowerCase());
 
 type OperationalAssignment = {
   teamId: number;
@@ -105,7 +103,7 @@ export async function syncNativeBookingOperationalProjection(
   options?: { commercialOnly: boolean; selectedJobId: number | null; futureJobIds: number[] },
 ): Promise<void> {
   const now = new Date();
-  const today = getEasternBusinessDate(now);
+  const today = easternDate(now);
   const currentRows = await tx
     .select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, jobTotalCents: leadflowJobs.jobTotalCents, bookingStatus: leadflowJobs.bookingStatus })
     .from(leadflowJobs)
@@ -163,14 +161,21 @@ export async function syncNativeBookingOperationalProjection(
     return;
   }
 
+  // Writes only the open visits among `concerned` (the rows `where` selects). When all of them are open, the query is
+  // exactly the one used before; otherwise each open visit is written on its own and the others are left untouched.
+  const writeOpenVisits = async (values: Partial<typeof leadflowJobs.$inferInsert>, concerned: typeof currentRows, where: SQL | undefined) => {
+    const open = concerned.filter(row => isOpenVisit(row, today));
+    if (open.length === concerned.length) { await tx.update(leadflowJobs).set(values).where(where); return; }
+    for (const row of open) await tx.update(leadflowJobs).set(values).where(eq(leadflowJobs.id, row.id));
+  };
+  const laterRows = currentRows.filter(row => row.jobDate > booking.requestedLocalDate);
+  const laterWhere = and(eq(leadflowJobs.bookingId, booking.id), gt(leadflowJobs.jobDate, booking.requestedLocalDate));
+
   if (!assignment) {
-    await tx
-      .update(leadflowJobs)
-      .set({
-        bookingStatus: booking.status === "cancelled" ? "cancelled" : "unassigned",
-        updatedAt: now,
-      })
-      .where(openVisitsOf(booking.id, today));
+    await writeOpenVisits({
+      bookingStatus: booking.status === "cancelled" ? "cancelled" : "unassigned",
+      updatedAt: now,
+    }, currentRows, eq(leadflowJobs.bookingId, booking.id));
     return;
   }
 
@@ -216,9 +221,7 @@ export async function syncNativeBookingOperationalProjection(
   }
 
   if (booking.manualAmountOverrides == null) {
-  await tx
-    .update(leadflowJobs)
-    .set({
+    await writeOpenVisits({
       teamName: assignment.teamName,
       teamId: assignment.teamId,
       extras: operationalJob.extras,
@@ -227,37 +230,20 @@ export async function syncNativeBookingOperationalProjection(
       jobTotalCents: booking.futureVisitTotalCents ?? operationalJob.jobTotalCents,
       hasStripeCard: operationalJob.hasStripeCard,
       updatedAt: now,
-    })
-    .where(
-      and(
-        openVisitsOf(booking.id, today),
-        gt(leadflowJobs.jobDate, booking.requestedLocalDate),
-      ),
-    );
+    }, laterRows, laterWhere);
   } else {
-    await tx
-      .update(leadflowJobs)
-      .set({
-        teamName: assignment.teamName,
-        teamId: assignment.teamId,
-        extras: operationalJob.extras,
-        frequency: operationalJob.frequency,
-        customerNotes: operationalJob.customerNotes,
-        hasStripeCard: operationalJob.hasStripeCard,
-        updatedAt: now,
-      })
-      .where(and(openVisitsOf(booking.id, today), gt(leadflowJobs.jobDate, booking.requestedLocalDate)));
+    await writeOpenVisits({
+      teamName: assignment.teamName,
+      teamId: assignment.teamId,
+      extras: operationalJob.extras,
+      frequency: operationalJob.frequency,
+      customerNotes: operationalJob.customerNotes,
+      hasStripeCard: operationalJob.hasStripeCard,
+      updatedAt: now,
+    }, laterRows, laterWhere);
   }
 
   if (booking.futureVisitTotalCents === null) {
-    await tx
-      .update(leadflowJobs)
-      .set({ bookingStatus: "cancelled", updatedAt: now })
-      .where(
-        and(
-          openVisitsOf(booking.id, today),
-          gt(leadflowJobs.jobDate, booking.requestedLocalDate),
-        ),
-      );
+    await writeOpenVisits({ bookingStatus: "cancelled", updatedAt: now }, laterRows, laterWhere);
   }
 }

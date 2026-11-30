@@ -188,16 +188,16 @@ export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, 
         paymentBrand: visit.paymentBrand ?? null,
         paymentLast4: visit.paymentLast4 ?? null,
       };
-      const [existing] = await db.select({ id: cleanerJobs.id, bookingStatus: cleanerJobs.bookingStatus }).from(cleanerJobs)
+      const [fedRow] = await db.select({ id: cleanerJobs.id, bookingStatus: cleanerJobs.bookingStatus }).from(cleanerJobs)
         .where(and(eq(cleanerJobs.bookingId, -visit.id), eq(cleanerJobs.cleanerProfileId, profile.id))).limit(1);
-      if (existing) {
-        const terminal = existing.bookingStatus === "completed" || existing.bookingStatus === "cancelled";
-        await db.update(cleanerJobs).set(terminal ? (({ bookingStatus, ...rest }) => rest)(jobData) : jobData).where(eq(cleanerJobs.id, existing.id));
-        keep.add(existing.id);
+      if (fedRow !== undefined) {
+        const terminal = fedRow.bookingStatus === "completed" || fedRow.bookingStatus === "cancelled";
+        await db.update(cleanerJobs).set(terminal ? (({ bookingStatus, ...rest }) => rest)(jobData) : jobData).where(eq(cleanerJobs.id, fedRow.id));
+        keep.add(fedRow.id);
         result.updated++;
-        if (jobData.bookingStatus === "assigned" && !terminal && existing.bookingStatus !== "assigned" && existing.bookingStatus !== "rescheduled") {
+        if (jobData.bookingStatus === "assigned" && !terminal && fedRow.bookingStatus !== "assigned" && fedRow.bookingStatus !== "rescheduled") {
           const { maybeTriggerLateAssignmentSms } = await import("./fieldMgmtEngine");
-          maybeTriggerLateAssignmentSms(existing.id, existing.bookingStatus).catch(err => console.error(`[Sync] Late-assignment SMS error for job ${existing.id}:`, err));
+          maybeTriggerLateAssignmentSms(fedRow.id, fedRow.bookingStatus).catch(err => console.error(`[Sync] Late-assignment SMS error for job ${fedRow.id}:`, err));
         }
       } else {
         try {

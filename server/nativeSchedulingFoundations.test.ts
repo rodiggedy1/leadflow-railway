@@ -36,7 +36,9 @@ describe("Release 1 safety rules", () => {
 
   it("whole-booking edits only touch visits from today on that are still active", () => {
     const lifecycle = read("./bookingLifecycleService.ts");
-    expect(lifecycle).toContain("and(eq(leadflowJobs.bookingId, bookingId), gte(leadflowJobs.jobDate, today), notInArray(leadflowJobs.bookingStatus, FINISHED_VISIT_STATUSES))");
+    expect(lifecycle).toContain('const OPEN_VISIT_STATUSES = ["assigned", "unassigned"];');
+    expect(lifecycle).toContain("const open = concerned.filter(row => isOpenVisit(row, today));");
+    expect(lifecycle).toContain("for (const row of open) await tx.update(leadflowJobs).set(values).where(eq(leadflowJobs.id, row.id));");
     expect(lifecycle).not.toMatch(/\.where\(eq\(leadflowJobs\.bookingId, booking\.id\)\);\s+return;/);
   });
 });
