@@ -33,7 +33,8 @@ describe("native booking drawer commercial edits", () => {
     ])
       expect(implementation).toContain(marker);
     expect(implementation).toContain("bookingSeries");
-    expect(updateBlock).toContain("publishNativeBookingRefresh()");
+    // Release 2: the refresh also moves this booking's operations rows (reminders, ETA calls) straight away.
+    expect(updateBlock).toContain("await publishNativeBookingRefresh(input.bookingId)");
     expect(implementation).not.toContain("bookingPaymentProfiles");
     expect(implementation).not.toContain('paymentStatus === "authorized"');
     expect(implementation).not.toContain('paymentStatus === "captured"');

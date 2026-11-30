@@ -98,7 +98,7 @@ function fixture(options: { uniqueStableIds?: boolean } = {}) {
       return `\`${column.name}\` ${column.getSQLType().includes("int") ? "INTEGER" : "TEXT"}${defaults[column.name] ? ` DEFAULT ${defaults[column.name]}` : ""}`;
     })
     .join(", ")}, payrollLocked INTEGER DEFAULT 0, workflowState TEXT);
-  CREATE TABLE bookings (id INTEGER PRIMARY KEY, paymentStatus TEXT, firstCleaningTotalCents INTEGER, source TEXT, status TEXT, recurrence TEXT, priceSnapshot TEXT);
+  CREATE TABLE bookings (id INTEGER PRIMARY KEY, paymentStatus TEXT, firstCleaningTotalCents INTEGER, source TEXT, status TEXT, recurrence TEXT, priceSnapshot TEXT, serviceName TEXT, requestedLocalDate TEXT, updatedAt TEXT);
   CREATE TABLE booking_assignments (id INTEGER PRIMARY KEY, bookingId INTEGER, teamId INTEGER);
   CREATE TABLE leadflow_job_payroll_adjustments (id INTEGER PRIMARY KEY, leadflowJobId INTEGER, amountCents INTEGER);
   CREATE TABLE cleaner_portal_job_progress (id INTEGER PRIMARY KEY, leadflowJobId INTEGER, jobStatus TEXT);

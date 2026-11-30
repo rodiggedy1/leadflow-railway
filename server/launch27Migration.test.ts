@@ -1,7 +1,7 @@
 // Release 2: Launch27 → LeadFlow booking migration — offline unit and source checks (no database, no network).
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { getLaunch27MigrationMarker, isMigratedLaunch27Occurrence, launch27AddressKey, launch27MigrationRecurrence, launch27PhoneKey } from "./launch27MigrationRegistry";
+import { getLaunch27MigrationMarker, isMigratedBookingVisit, launch27AddressKey, launch27MigrationRecurrence, launch27PhoneKey, migratedScheduleOf, onLaunch27Cadence } from "./launch27MigrationRegistry";
 import { groupLaunch27Schedules, launch27DiscountLabel, migrationWindow } from "./launch27MigrationService";
 import type { Launch27Booking } from "./launch27";
 
@@ -25,14 +25,30 @@ describe("Launch27 migration: frequencies, discounts and identity", () => {
     expect(launch27DiscountLabel("Every 2 Weeks (15% off)")).toBe("15% off");
     expect(launch27DiscountLabel("Monthly")).toBeNull();
   });
-  it("matches a migrated customer's later Launch27 recurring visits by phone + address only; one-time bookings are never skipped", () => {
-    const identities = new Set([`${launch27PhoneKey("+13025550101")}|${launch27AddressKey("1 Test St, Testville")}`]);
-    expect(isMigratedLaunch27Occurrence(identities, { phone: "(302) 555-0101", address: "1 test st testville", frequency: "Weekly" })).toBe(true);
-    expect(isMigratedLaunch27Occurrence(identities, { phone: "(302) 555-0101", address: "1 test st testville", frequency: "One Time" })).toBe(false);
-    expect(isMigratedLaunch27Occurrence(identities, { phone: "(302) 555-0101", address: "2 Other St", frequency: "Weekly" })).toBe(false);
-    expect(isMigratedLaunch27Occurrence(identities, { phone: "(302) 555-0199", address: "1 Test St, Testville", frequency: "Weekly" })).toBe(false);
-    expect(isMigratedLaunch27Occurrence(new Set(), { phone: "(302) 555-0101", address: "1 Test St, Testville", frequency: "Weekly" })).toBe(false);
+  it("a Launch27 visit belongs to a migrated schedule only with the same phone, address, service, frequency AND rhythm", () => {
+    const registry = { bookingIds: new Set([41]), entries: [{ bookingId: 41, phoneKey: launch27PhoneKey("+13025550101"), addressKey: launch27AddressKey("1 Test St, Testville"),
+      serviceKey: "2 bedrooms", recurrence: "weekly" as const, anchorDate: "2026-12-07" }] };                 // a Monday, weekly
+    const visit = { phone: "(302) 555-0101", address: "1 test st testville", frequency: "Weekly (20%OFF)", service: "2 Bedrooms", date: "2026-12-21" };
+    expect(migratedScheduleOf(registry, visit)).toBe(41);                                                       // same schedule, two weeks later
+    expect(migratedScheduleOf(registry, { ...visit, date: "2026-11-30" })).toBe(41);                           // and before
+    // A separate schedule of the same customer at the same address is never matched:
+    expect(migratedScheduleOf(registry, { ...visit, date: "2026-12-24" })).toBeNull();                         // another weekday (Thursday weekly)
+    expect(migratedScheduleOf(registry, { ...visit, service: "Deep clean" })).toBeNull();                       // another service
+    expect(migratedScheduleOf(registry, { ...visit, frequency: "Monthly" })).toBeNull();                        // another frequency
+    expect(migratedScheduleOf(registry, { ...visit, frequency: "One Time" })).toBeNull();                       // a one-time booking
+    expect(migratedScheduleOf(registry, { ...visit, address: "2 Other St" })).toBeNull();
+    expect(migratedScheduleOf(registry, { ...visit, phone: "(302) 555-0199" })).toBeNull();
+    expect(migratedScheduleOf({ bookingIds: new Set(), entries: [] }, visit)).toBeNull();
+    expect(isMigratedBookingVisit(registry, 41)).toBe(true);
+    expect(isMigratedBookingVisit(registry, 42)).toBe(false);
   });
+  it.each([
+    ["weekly", "2026-12-07", "2026-12-28", true], ["weekly", "2026-12-07", "2026-12-29", false],
+    ["biweekly", "2026-12-07", "2026-12-21", true], ["biweekly", "2026-12-07", "2026-12-14", false],
+    ["triweekly", "2026-12-07", "2026-12-28", true], ["triweekly", "2026-12-07", "2026-12-21", false],
+    ["monthly", "2026-12-05", "2027-01-05", true], ["monthly", "2026-12-05", "2027-01-06", false],
+    ["monthly", "2027-01-31", "2027-02-28", true], ["monthly", "2027-01-31", "2027-02-27", false],
+  ] as const)("rhythm: %s from %s → %s is %s", (recurrence, anchor, date, expected) => expect(onLaunch27Cadence(recurrence, anchor, date)).toBe(expected));
   it("reads the migration marker only when it is complete", () => {
     expect(getLaunch27MigrationMarker({ launch27Migration: { version: 1, billedThrough: "launch27", launch27BookingIds: [1], phoneKey: "1", addressKey: "a" } })).toMatchObject({ billedThrough: "launch27" });
     expect(getLaunch27MigrationMarker({ launch27Migration: { version: 2 } })).toBeNull();
@@ -92,9 +108,25 @@ describe("Launch27 migration: safety (source checks)", () => {
     expect(service).toContain("extendBookingHorizon(tx, bookingId, today");
   });
   it("the importer and the Live Text Monitor skip new Launch27 visits of migrated schedules; the AI treats migrated visits as LeadFlow visits", () => {
-    expect(read("./leadflowJobsService.ts")).toContain("if (existing.length === 0 && isMigratedLaunch27Occurrence(migratedIdentities, booking)) { managedInLeadFlow++; continue; }");
+    expect(read("./leadflowJobsService.ts")).toContain("if (existing.length === 0 && migratedScheduleOf(migrated, { phone: booking.phone, address: booking.address, frequency: booking.frequency, service: booking.serviceNames.join(\", \"), date }) !== null) { managedInLeadFlow++; continue; }");
     expect(read("./liveTextMonitorSyncRepository.ts")).toContain("if (!existing && managedInLeadFlow({ staffNotes, ...values })) continue;");
     expect(read("./instinct/claudeBookingActions.ts")).toContain("AND (bookingId IS NULL OR bookingId NOT IN (SELECT id FROM bookings WHERE source = 'launch27_migration'))");
+  });
+  it("operations use the LeadFlow visit of migrated bookings; classic payroll reads only its own table; changes refresh operations at once", () => {
+    const quality = read("./qualityRouter.ts"), payroll = read("./legacyPayrollProcedures.ts"), bookingsRouter = read("./bookingsRouter.ts");
+    expect(quality).toContain("const bookings = result.bookings.filter((booking) => !managedInLeadFlow.has(booking.id));");
+    expect(quality).toContain("if (!migratedVisit && launch27Phones.has(phoneKey(visit.customerPhone))) { result.sameCustomerInLaunch27++; continue; }");
+    expect(payroll).toContain("const MIGRATED_VISIT_ROW = sql`(${cleanerJobs.bookingId} < 0 AND ${cleanerJobs.payPercent} IS NOT NULL)`;");
+    expect(payroll).not.toMatch(/leadflow_jobs|leadflowJobs|\bJOIN\b|\.innerJoin\(|\.leftJoin\(/);
+    expect(bookingsRouter.match(/await publishNativeBookingRefresh\((persisted\.booking\.id|input\.bookingId|input\.id)\);/g)).toHaveLength(6);
+    expect(read("./leadflowJobsRouter.ts").match(/await refreshNativeOperations\(\{ visitIds: \[(job|result)\.id\] \}/g)).toHaveLength(2);
+    expect(read("./instinct/claudeBookingActions.ts")).toContain('refreshNativeOperations({ visitIds: [input.jobId] }, "AI booking action")');
+    // The refresh itself sends nothing.
+    expect(read("./nativeOperationsRefresh.ts")).not.toMatch(/sendSms|openphone|twilio|vapi|notify/i);
+  });
+  it("completed-jobs syncs skip Launch27 copies of migrated visits (no second review request)", () => {
+    expect(read("./launch27Router.ts")).toContain("const validBookings = result.bookings.filter((b) => !managedInLeadFlow.has(b.id))");
+    expect(read("./cronSync.ts")).toContain("const allBookings = result.bookings.filter((b) => !managedInLeadFlow.has(b.id));");
   });
   it("the Booking CRM labels migrated bookings as billed through Launch27, and payment buttons are unchanged", () => {
     const crm = read("../client/src/pages/BookingsCRMExactLive.tsx");

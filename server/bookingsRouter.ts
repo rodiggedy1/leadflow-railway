@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { nextScheduledVisit, replaceFutureVisitsForNewFrequency } from "./nativeRecurrenceHorizon";
 import { getLaunch27MigrationMarker, LAUNCH27_MIGRATION_SOURCE } from "./launch27MigrationRegistry";
+import { refreshNativeOperations } from "./nativeOperationsRefresh";
 import { skipNativeVisit } from "./bookingSkipVisitService";
 import { and, asc, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -191,8 +192,10 @@ function nativeBookingFutureVisitTotalCents(
   return booking.futureVisitTotalCents;
 }
 
-function publishNativeBookingRefresh() {
+/** Portal refresh, and (Release 2) the operations rows of this booking's visits follow the change straight away. */
+async function publishNativeBookingRefresh(bookingId?: number) {
   broadcastCleanerPortalJobsChanged();
+  if (bookingId) await refreshNativeOperations({ bookingIds: [bookingId] }, "booking change");
 }
 
 function requestKey(req: {
@@ -789,7 +792,7 @@ export const bookingsRouter = router({
         void sendBookingCompletionNotifications(persisted.booking.id).catch(error =>
           console.error("[BookingsRouter] Booking notifications failed:", error)
         );
-        publishNativeBookingRefresh();
+        await publishNativeBookingRefresh(persisted.booking.id);
         return {
           bookingId: persisted.booking.id,
           publicBookingNumber: persisted.booking.publicBookingNumber,
@@ -1141,7 +1144,7 @@ export const bookingsRouter = router({
           assignmentStatus: "assigned" as const,
         };
       });
-      publishNativeBookingRefresh();
+      await publishNativeBookingRefresh(input.bookingId);
       return assignment;
     }),
   updateAdditionalServices: bookingsAgentProcedure
@@ -1190,7 +1193,7 @@ export const bookingsRouter = router({
           message: "Booking service unavailable.",
         });
       const updatedBooking = await db.transaction(tx => updateCanonicalBookingDetails(tx, input));
-      publishNativeBookingRefresh();
+      await publishNativeBookingRefresh(input.bookingId);
       return updatedBooking;
     }),
   updateManualAmount: bookingsAgentProcedure
@@ -1202,7 +1205,7 @@ export const bookingsRouter = router({
         id: String(ctx.agent.agentId),
         name: ctx.agent.agentName,
       }));
-      publishNativeBookingRefresh();
+      await publishNativeBookingRefresh(input.bookingId);
       return updated;
     }),
   cancel: bookingsAgentProcedure
@@ -1230,7 +1233,7 @@ export const bookingsRouter = router({
           code: "NOT_FOUND",
           message: "Booking not found.",
         });
-      publishNativeBookingRefresh();
+      await publishNativeBookingRefresh(input.id);
       return cancelled;
     }),
   /** Skip ONE visit of a recurring booking; the schedule continues (owner-approved 2026-11-30). */
@@ -1240,7 +1243,7 @@ export const bookingsRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
       const result = await skipNativeVisit(db, { bookingId: input.bookingId, jobId: input.jobId, actorAgentId: ctx.agent.agentId });
-      publishNativeBookingRefresh();
+      await publishNativeBookingRefresh(input.bookingId);
       return result;
     }),
   staffRequests: bookingsAgentProcedure

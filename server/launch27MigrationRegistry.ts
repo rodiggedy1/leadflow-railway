@@ -6,8 +6,8 @@
  * and whose price snapshot carries a `launch27Migration` record (Launch27 IDs, Stripe customer ID, billing note).
  * Payments stay in Launch27; nothing here reads or writes payments.
  */
-import { eq } from "drizzle-orm";
-import { bookings } from "../drizzle/schema";
+import { eq, inArray } from "drizzle-orm";
+import { bookings, leadflowJobs } from "../drizzle/schema";
 
 export const LAUNCH27_MIGRATION_SOURCE = "launch27_migration";
 export const LAUNCH27_MIGRATION_PRICING_VERSION = "launch27-migration-v1";
@@ -32,6 +32,9 @@ export type Launch27MigrationMarker = {
   addressKey: string;
   /** Launch27's staff notes for this customer (shown to staff and the team like before, never to the customer). */
   staffNotes: string | null;
+  /** The Launch27 service text and the date of the first migrated Launch27 visit: the schedule's rhythm, for matching. */
+  launch27Service?: string;
+  launch27AnchorDate?: string;
 };
 
 export const launch27PhoneKey = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "").slice(-10);
@@ -61,37 +64,93 @@ export function launch27MigrationRecurrence(name: string | null | undefined): Mi
 }
 
 /**
- * The identities (phone + address) of active migrated recurring bookings. A Launch27 recurring visit of one of these
- * customers at that address is managed in LeadFlow now (Launch27 keeps it only for billing), so the Day Board import and
- * the Live Text Monitor sync never add a second copy of it. Cancelled or ended migrated bookings are not included, so their
- * Launch27 visits show up again instead of silently disappearing.
+ * Migrated recurring schedules, as Launch27 knows them. Launch27 keeps creating visits of a migrated schedule (for billing
+ * only); LeadFlow has its own visit for each, so the Day Board import, the Live Text Monitor, the operations sync and the
+ * completed-jobs syncs must never use those Launch27 visits. A Launch27 visit belongs to a migrated schedule only when ALL
+ * of these match: phone, address, service, Launch27 frequency, and a date on that schedule's own rhythm (counted from its
+ * first migrated Launch27 visit). Another schedule of the same customer at the same address (another service, frequency,
+ * weekday or day of the month), and every one-time Launch27 booking, is never matched.
+ * A cancelled or ended migrated booking still matches for 90 days after its last change (Launch27 may still list visits it
+ * keeps for billing); after that its Launch27 visits show up again instead of being hidden for ever.
  */
-export type MigratedLaunch27Identities = ReadonlySet<string> & { bookingIds?: ReadonlySet<number> };
-export async function loadMigratedLaunch27Identities(db: { select: (...args: any[]) => any }): Promise<MigratedLaunch27Identities> {
-  const rows: Array<{ id: number; status: string | null; recurrence: string | null; priceSnapshot: unknown }> = await db
-    .select({ id: bookings.id, status: bookings.status, recurrence: bookings.recurrence, priceSnapshot: bookings.priceSnapshot }).from(bookings)
-    .where(eq(bookings.source, LAUNCH27_MIGRATION_SOURCE));
-  const keys = new Set<string>() as Set<string> & { bookingIds: Set<number> };
-  // Every migrated booking (any status): its visits keep their Launch27 IDs and belong to LeadFlow.
-  keys.bookingIds = new Set(rows.map(row => Number(row.id)));
-  for (const row of rows) {
-    if (["cancelled", "canceled", "expired"].includes(String(row.status ?? "").trim().toLowerCase()) || row.recurrence === "one-time") continue;
-    const marker = getLaunch27MigrationMarker(row.priceSnapshot);
-    if (marker?.phoneKey && marker.addressKey) keys.add(`${marker.phoneKey}|${marker.addressKey}`);
+export type MigratedScheduleEntry = { bookingId: number; phoneKey: string; addressKey: string; serviceKey: string; recurrence: MigrationRecurrence; anchorDate: string };
+export type MigratedLaunch27Registry = { entries: MigratedScheduleEntry[]; bookingIds: ReadonlySet<number> };
+const ENDED_GRACE_MS = 90 * 86_400_000;
+export const launch27ServiceKey = (value: string | null | undefined) => (value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+const dayGap = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
+const STEP: Record<string, number> = { weekly: 7, biweekly: 14, triweekly: 21 };
+
+/** Is `date` on the rhythm of a schedule that started on `anchorDate` (same weekday cycle, or same day of the month)? */
+export function onLaunch27Cadence(recurrence: MigrationRecurrence, anchorDate: string, date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(anchorDate) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  if (STEP[recurrence]) return dayGap(anchorDate, date) % STEP[recurrence] === 0;
+  if (recurrence === "monthly") {
+    const anchorDay = Number(anchorDate.slice(8, 10)), day = Number(date.slice(8, 10));
+    const [y, m] = date.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return day === anchorDay || (anchorDay > lastDay && day === lastDay);
   }
-  return keys;
+  return false;
+}
+
+export async function loadMigratedLaunch27Registry(db: { select: (...args: any[]) => any }, now = new Date()): Promise<MigratedLaunch27Registry> {
+  const rows: Array<{ id: number; status: string | null; recurrence: string | null; serviceName: string | null; requestedLocalDate: string | null; updatedAt: unknown; priceSnapshot: unknown }> = await db
+    .select({ id: bookings.id, status: bookings.status, recurrence: bookings.recurrence, serviceName: bookings.serviceName, requestedLocalDate: bookings.requestedLocalDate,
+      updatedAt: bookings.updatedAt, priceSnapshot: bookings.priceSnapshot }).from(bookings)
+    .where(eq(bookings.source, LAUNCH27_MIGRATION_SOURCE));
+  const entries: MigratedScheduleEntry[] = [];
+  for (const row of rows) {
+    const marker = getLaunch27MigrationMarker(row.priceSnapshot);
+    if (!marker?.phoneKey || !marker.addressKey) continue;
+    const recurrence = launch27MigrationRecurrence(marker.launch27Frequency);
+    if (!recurrence || recurrence === "one-time") continue;
+    const ended = ["cancelled", "canceled", "expired"].includes(String(row.status ?? "").trim().toLowerCase());
+    const changedAt = new Date(row.updatedAt as string | Date).getTime();
+    if (ended && !(Number.isFinite(changedAt) && now.getTime() - changedAt <= ENDED_GRACE_MS)) continue;
+    entries.push({ bookingId: Number(row.id), phoneKey: marker.phoneKey, addressKey: marker.addressKey, serviceKey: launch27ServiceKey(marker.launch27Service ?? row.serviceName),
+      recurrence, anchorDate: marker.launch27AnchorDate ?? String(row.requestedLocalDate ?? "") });
+  }
+  // Every migrated booking (any status): its visits keep their Launch27 IDs and belong to LeadFlow.
+  return { entries, bookingIds: new Set(rows.map(row => Number(row.id))) };
 }
 
 /** A Launch27 visit already converted into a visit of a migrated booking (it kept its Launch27 ID). */
-export function isMigratedBookingVisit(identities: MigratedLaunch27Identities, bookingId: number | null | undefined): boolean {
-  return bookingId !== null && bookingId !== undefined && identities.bookingIds?.has(bookingId) === true;
+export function isMigratedBookingVisit(registry: MigratedLaunch27Registry, bookingId: number | null | undefined): boolean {
+  return bookingId !== null && bookingId !== undefined && registry.bookingIds.has(bookingId);
 }
 
-/** True for a Launch27 recurring visit of a customer schedule that was migrated to LeadFlow (see above). */
-export function isMigratedLaunch27Occurrence(identities: ReadonlySet<string>, booking: { phone?: string | null; address?: string | null; frequency?: string | null }): boolean {
-  if (!identities.size) return false;
-  const recurrence = launch27MigrationRecurrence(booking.frequency);
-  if (recurrence === "one-time") return false;
-  const phone = launch27PhoneKey(booking.phone), address = launch27AddressKey(booking.address);
-  return !!phone && !!address && identities.has(`${phone}|${address}`);
+/** The migrated booking a NEW Launch27 visit belongs to (see above), or null when it is not one (then it is a normal Launch27 visit). */
+export function migratedScheduleOf(registry: MigratedLaunch27Registry, visit: { phone?: string | null; address?: string | null; frequency?: string | null; service?: string | null; date: string }): number | null {
+  if (!registry.entries.length) return null;
+  const recurrence = launch27MigrationRecurrence(visit.frequency);
+  if (!recurrence || recurrence === "one-time") return null;
+  const phone = launch27PhoneKey(visit.phone), address = launch27AddressKey(visit.address), service = launch27ServiceKey(visit.service);
+  if (!phone || !address) return null;
+  const entry = registry.entries.find(candidate => candidate.phoneKey === phone && candidate.addressKey === address && candidate.serviceKey === service
+    && candidate.recurrence === recurrence && onLaunch27Cadence(recurrence, candidate.anchorDate, visit.date));
+  return entry?.bookingId ?? null;
+}
+
+/**
+ * Release 2 (owner, 2026-11-30): for a booking migrated from Launch27, the LeadFlow visit is THE operational appointment
+ * (reminders, ETA calls, tracker texts, schedule confirmations) and its classic-payroll row; Launch27 keeps a copy of each
+ * visit only for billing. These are that copy's Launch27 booking IDs among `bookings`: a Launch27 visit already converted
+ * into a migrated visit (same Launch27 ID), or a later Launch27 visit of a migrated schedule (same phone, address, service,
+ * frequency and rhythm; see migratedScheduleOf). Another schedule of the same customer is never matched.
+ */
+export async function migratedLaunch27CopyIds(db: any, bookings: Array<{ id: number; phone: string; address: string; frequency: string; serviceNames: string[] }>,
+  dateStr: string, registry?: MigratedLaunch27Registry): Promise<Set<number>> {
+  const managed = new Set<number>();
+  if (!bookings.length) return managed;
+  const migrated = registry ?? await loadMigratedLaunch27Registry(db);
+  if (!migrated.bookingIds.size) return managed;
+  const bound = new Map<number, number | null>((await db.select({ id: leadflowJobs.launch27BookingId, bookingId: leadflowJobs.bookingId }).from(leadflowJobs)
+    .where(inArray(leadflowJobs.launch27BookingId, bookings.map(booking => booking.id)))).map((row: { id: number; bookingId: number | null }) => [row.id, row.bookingId]));
+  for (const booking of bookings) {
+    const owner = bound.get(booking.id);
+    if (owner !== undefined ? isMigratedBookingVisit(migrated, owner)
+      : migratedScheduleOf(migrated, { phone: booking.phone, address: booking.address, frequency: booking.frequency, service: booking.serviceNames.join(", "), date: dateStr }) !== null)
+      managed.add(booking.id);
+  }
+  return managed;
 }

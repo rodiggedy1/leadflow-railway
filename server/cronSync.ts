@@ -188,6 +188,12 @@ export async function runNightlySync(targetDate?: string): Promise<{
   const etNow = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" }));
   const todayET = `${etNow.getFullYear()}-${String(etNow.getMonth() + 1).padStart(2, "0")}-${String(etNow.getDate()).padStart(2, "0")}`;
   const isFutureOrToday = date >= todayET;
+  // Release 2: completed LeadFlow visits of past dates reach completed jobs every night too (stored as already sent: the
+  // team-portal sign-off texted the review link), so migrated customers never depend on Launch27 here.
+  if (!isFutureOrToday) {
+    try { await (await import("./nativeCompletedJobsFeed")).addNativeCompletedVisits(db, date); }
+    catch (error) { console.error("[NightlySync] Completed LeadFlow visits:", error); }
+  }
   const result = await getCompletedBookingsForDate(date, isFutureOrToday ? { includeAll: true } : undefined);
 
   if (result.error) {
@@ -217,7 +223,9 @@ export async function runNightlySync(targetDate?: string): Promise<{
   // Include ALL bookings — jobs with invalid phones are flagged (phoneInvalid=1) instead of dropped.
   // This ensures every job appears in field management and reports.
   // SMS flows (review, reactivation, always-on) skip phoneInvalid=1 rows.
-  const allBookings = result.bookings;
+  // Release 2: Launch27's copies of migrated LeadFlow visits (kept there only for billing) are skipped: LeadFlow's visit is the one.
+  const managedInLeadFlow = await (await import("./launch27MigrationRegistry")).migratedLaunch27CopyIds(db, result.bookings, date);
+  const allBookings = result.bookings.filter((b) => !managedInLeadFlow.has(b.id));
   let invalidCount = 0;
 
   // Create batch record
