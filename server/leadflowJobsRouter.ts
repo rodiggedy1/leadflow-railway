@@ -6,6 +6,7 @@ import { agentPageProcedure, agentProcedure, bookingsAgentProcedure, opsChatProc
 import { getDb } from "./db";
 import { importLaunch27JobsForDate, importNextThirtyDaysOfLaunch27Jobs, LEADFLOW_JOB_ORIGIN_LAUNCH27, refreshImportedLaunch27JobDetails } from "./leadflowJobsService";
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
+import { refreshNativeOperations } from "./nativeOperationsRefresh";
 import { leadflowCallMatrixRouter } from "./leadflowCallMatrixRouter";
 import { teamLeaderboardEvidenceRouter } from "./teamLeaderboardEvidenceRouter";
 import { teamLeaderboardPublicationRouter } from "./teamLeaderboardPublicationRouter";
@@ -1264,6 +1265,7 @@ export const leadflowJobsRouter = router({
       nextOccurrenceCreatedAt: new Date(),
     }).where(eq(leadflowJobs.id, job.id));
     broadcastCleanerPortalJobsChanged();
+    await refreshNativeOperations({ visitIds: [job.id] }, "Day Board cancel"); // a native visit's operations row leaves (Release 2)
     return { id: job.id, bookingStatus: "cancelled" };
   }),
 
@@ -1290,6 +1292,7 @@ export const leadflowJobsRouter = router({
       return { id: job.id, jobDate, jobTime, frequency: input.frequency ?? job.frequency };
     });
     broadcastCleanerPortalJobsChanged();
+    await refreshNativeOperations({ visitIds: [result.id] }, "Day Board change"); // a moved native visit's operations row moves (Release 2)
     return result;
   }),
 });

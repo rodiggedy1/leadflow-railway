@@ -46,10 +46,11 @@ import { logActivity } from "./activityLogger";
 import { invokeLLM } from "./_core/llm";
 import { getPayRules, DEFAULT_PAY_RULES, type PayRules } from "./settingsRouter";
 import { calculateCleanerJobPayroll, calculateEffectivePayroll, isNewPayrollPeriod } from "./payrollCalculator";
+import { isMigratedBookingVisit, loadMigratedLaunch27Registry, migratedLaunch27CopyIds } from "./launch27MigrationRegistry";
 
 type CleanerJobsAuditRun = {
   runId: string;
-  implementation: "runSyncTodayJobs" | "quality.syncTodayJobs";
+  implementation: "runSyncTodayJobs" | "quality.syncTodayJobs" | "nativeVisitChange";
   requestRouteOrRuntimeCaller: string;
   authenticatedActorId: string | null;
   targetDate: string;
@@ -141,7 +142,19 @@ async function deleteCleanerJobWithAudit(
  * - Visits no longer active on that date (skipped, cancelled, moved) leave, exactly like a stale Launch27 row.
  * - Pay fields stay empty: native visits are paid through team pay, and classic payroll reads Launch27 rows only.
  */
-export interface NativeFeedResult { visits: number; created: number; updated: number; removed: number; sameCustomerInLaunch27: number; teamNotLinked: number; errors: string[] }
+export interface NativeFeedResult { visits: number; created: number; updated: number; removed: number; sameCustomerInLaunch27: number; teamNotLinked: number; errors: string[];
+  /** Launch27 copies of migrated LeadFlow visits taken out of operations (Release 2). */
+  launch27CopiesRemoved?: number }
+
+/** Classic-payroll fields of a migrated visit's operational row: the same arithmetic the Launch27 sync uses for Launch27 rows. */
+function migratedVisitPayFields(profile: { payPercent: string | null }, visit: { jobDate: string; jobTotalCents: number | null }, manualAdjustment: unknown) {
+  const payPct = parseFloat(profile.payPercent ?? "0");
+  const revenue = (visit.jobTotalCents ?? 0) / 100;
+  // The pay share is always stored for these rows (even 0): classic payroll recognises a migrated visit's row by it.
+  if (!(payPct > 0)) return { payPercent: String(Number.isFinite(payPct) ? payPct : 0), basePay: null };
+  const payroll = calculateEffectivePayroll({ jobDate: visit.jobDate, jobRevenue: revenue, payPercent: payPct, manualAdjustment: manualAdjustment as any ?? 0, legacyBasePay: (revenue * payPct) / 100 });
+  return { payPercent: String(payPct), basePay: String(payroll.basePay), ...(isNewPayrollPeriod(visit.jobDate) ? { finalPay: String(payroll.finalPay) } : {}) };
+}
 const NATIVE_FEED_INACTIVE = ["cancelled", "canceled", "rescheduled", "missing_from_launch27"];
 const phoneKey = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "").slice(-10);
 
@@ -150,13 +163,17 @@ export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, 
   const visits = await db.select().from(leadflowJobs)
     .where(and(eq(leadflowJobs.jobDate, dateStr), isNotNull(leadflowJobs.bookingId), notInArray(leadflowJobs.bookingStatus, NATIVE_FEED_INACTIVE)));
   result.visits = visits.length;
+  const registry = await loadMigratedLaunch27Registry(db);
   const launch27Phones = new Set((await db.select({ phone: cleanerJobs.customerPhone }).from(cleanerJobs)
     .where(and(eq(cleanerJobs.jobDate, dateStr), sql`${cleanerJobs.bookingId} > 0`, ne(cleanerJobs.bookingStatus, "rescheduled"))))
     .map((row: { phone: string | null }) => phoneKey(row.phone)).filter(Boolean));
   const keep = new Set<number>(); // cleaner_jobs ids that stay
   for (const visit of visits) {
     try {
-      if (launch27Phones.has(phoneKey(visit.customerPhone))) { result.sameCustomerInLaunch27++; continue; }
+      // A migrated booking's visit is always the operational one (its Launch27 copy is taken out below); other native
+      // bookings keep the Release 1 rule (a customer with a Launch27 row that day keeps only the Launch27 row).
+      const migratedVisit = isMigratedBookingVisit(registry, visit.bookingId);
+      if (!migratedVisit && launch27Phones.has(phoneKey(visit.customerPhone))) { result.sameCustomerInLaunch27++; continue; }
       let team = { id: 0, title: "Unassigned", share: 0 };
       if (visit.teamId !== null) {
         const [scheduling] = await db.select({ launch27TeamId: schedulingTeams.launch27TeamId, name: schedulingTeams.name }).from(schedulingTeams)
@@ -188,8 +205,10 @@ export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, 
         paymentBrand: visit.paymentBrand ?? null,
         paymentLast4: visit.paymentLast4 ?? null,
       };
-      const [fedRow] = await db.select({ id: cleanerJobs.id, bookingStatus: cleanerJobs.bookingStatus }).from(cleanerJobs)
+      const [fedRow] = await db.select({ id: cleanerJobs.id, bookingStatus: cleanerJobs.bookingStatus, manualAdjustment: cleanerJobs.manualAdjustment }).from(cleanerJobs)
         .where(and(eq(cleanerJobs.bookingId, -visit.id), eq(cleanerJobs.cleanerProfileId, profile.id))).limit(1);
+      // Migrated visits are paid by classic payroll from this row (it replaces the Launch27 copy); other native visits are not.
+      if (migratedVisit) Object.assign(jobData, migratedVisitPayFields(profile, { jobDate: dateStr, jobTotalCents: visit.jobTotalCents }, fedRow?.manualAdjustment ?? 0));
       if (fedRow !== undefined) {
         const terminal = fedRow.bookingStatus === "completed" || fedRow.bookingStatus === "cancelled";
         await db.update(cleanerJobs).set(terminal ? (({ bookingStatus, ...rest }) => rest)(jobData) : jobData).where(eq(cleanerJobs.id, fedRow.id));
@@ -220,7 +239,18 @@ export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, 
   // Native-fed rows of this date that no longer match an active native visit (skipped, cancelled, moved, team changed,
   // or now covered by the customer's Launch27 row) leave, with the same confirmation-call rule as stale Launch27 rows.
   const fed = await db.select({ id: cleanerJobs.id }).from(cleanerJobs).where(and(eq(cleanerJobs.jobDate, dateStr), sql`${cleanerJobs.bookingId} < 0`));
-  for (const row of fed as Array<{ id: number }>) {
+  // Release 2: Launch27 copies of migrated visits leave operations the same way (LeadFlow's visit is the operational one).
+  let copies: Array<{ id: number }> = [];
+  if (registry.bookingIds.size) {
+    const launch27Rows = await db.select({ id: cleanerJobs.id, bookingId: cleanerJobs.bookingId, phone: cleanerJobs.customerPhone, address: cleanerJobs.jobAddress,
+      frequency: cleanerJobs.frequency, serviceType: cleanerJobs.serviceType, bookingStatus: cleanerJobs.bookingStatus }).from(cleanerJobs)
+      .where(and(eq(cleanerJobs.jobDate, dateStr), sql`${cleanerJobs.bookingId} > 0`, ne(cleanerJobs.bookingStatus, "rescheduled")));
+    const copyIds = await migratedLaunch27CopyIds(db, launch27Rows.map((row: any) => ({ id: row.bookingId, phone: row.phone ?? "", address: row.address ?? "",
+      frequency: row.frequency ?? "", serviceNames: row.serviceType ? [row.serviceType] : [] })), dateStr, registry);
+    copies = launch27Rows.filter((row: any) => copyIds.has(row.bookingId)).map((row: any) => ({ id: row.id }));
+    result.launch27CopiesRemoved = copies.length;
+  }
+  for (const row of [...fed, ...copies] as Array<{ id: number }>) {
     if (keep.has(row.id)) continue;
     const hasConfCalls = (await db.select({ id: confirmationCalls.id }).from(confirmationCalls)
       .where(and(eq(confirmationCalls.cleanerJobId, row.id), eq(confirmationCalls.jobDate, dateStr))).limit(1)).length > 0;
@@ -2125,11 +2155,13 @@ export const qualityRouter = router({
           message: `Launch27 sync failed: ${result.error}`,
         });
       }
-      const bookings = result.bookings;
-      const responseState = bookings.length === 0 ? "empty_success" : "nonempty_success";
+      // Release 2: Launch27's copies of migrated LeadFlow visits (kept there only for billing) never enter operations.
+      const managedInLeadFlow = await migratedLaunch27CopyIds(db, result.bookings, dateStr);
+      const bookings = result.bookings.filter((booking) => !managedInLeadFlow.has(booking.id));
+      const responseState = result.bookings.length === 0 ? "empty_success" : "nonempty_success";
       logCleanerJobsAudit(auditRun, {
         event: "sync_response",
-        launch27FetchedCount: bookings.length,
+        launch27FetchedCount: result.bookings.length,
         responseState,
       });
 
@@ -2376,6 +2408,12 @@ export const qualityRouter = router({
               .select({ id: cleanerJobs.id, customerName: cleanerJobs.customerName })
               .from(cleanerJobs)
               .where(and(eq(cleanerJobs.jobDate, dateStr), notInArray(cleanerJobs.bookingId, freshBookingIds), sql`${cleanerJobs.bookingId} > 0`))
+          // Launch27 listed only migrated visits: only Launch27 rows leave (as for any Launch27 row not listed), nothing else.
+          : managedInLeadFlow.size > 0
+          ? await db
+              .select({ id: cleanerJobs.id, customerName: cleanerJobs.customerName })
+              .from(cleanerJobs)
+              .where(and(eq(cleanerJobs.jobDate, dateStr), sql`${cleanerJobs.bookingId} > 0`))
           : await db
               .select({ id: cleanerJobs.id, customerName: cleanerJobs.customerName })
               .from(cleanerJobs)
@@ -2447,12 +2485,13 @@ export const qualityRouter = router({
       });
       return {
         date: dateStr,
-        bookingsFetched: bookings.length,
+        bookingsFetched: result.bookings.length,
         jobsCreated: created,
         jobsUpdated: updated,
         teamReassignRemoved,
         staleMarked,
         nativeVisits,
+        managedInLeadFlow: managedInLeadFlow.size,
         errors,
       };
     }),

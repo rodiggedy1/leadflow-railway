@@ -18,6 +18,7 @@ import {
 } from "../drizzle/schema";
 import { eq, and, ne, inArray } from "drizzle-orm";
 import { addNativeCompletedVisits } from "./nativeCompletedJobsFeed";
+import { migratedLaunch27CopyIds } from "./launch27MigrationRegistry";
 import { extractUSDigits, isValidUSPhone } from "./routers";
 
 export const launch27Router = router({
@@ -70,8 +71,11 @@ export const launch27Router = router({
         };
       }
 
+      // Release 2: Launch27's copies of migrated LeadFlow visits never reach completed jobs (no second review request);
+      // LeadFlow's own completed visit is added above.
+      const managedInLeadFlow = await migratedLaunch27CopyIds(db, result.bookings, targetDate);
       // Filter to valid US phones only
-      const validBookings = result.bookings.filter((b) => {
+      const validBookings = result.bookings.filter((b) => !managedInLeadFlow.has(b.id)).filter((b) => {
         const digits = extractUSDigits(b.phone);
         return digits !== null && isValidUSPhone(digits);
       });

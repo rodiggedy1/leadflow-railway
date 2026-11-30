@@ -32,7 +32,7 @@ import { saveLaunch27StaffNotes } from "./leadflowLaunch27VisitNotes";
 import { getConsecutiveBusinessDates, getEasternBusinessDate, isActiveLaunch27Booking, launch27BookingToLeadflowJob, launch27BookingTotalCents, LEADFLOW_JOB_ORIGIN_LAUNCH27, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "./leadflowJobsService";
 import {
   getLaunch27MigrationMarker, launch27AddressKey, launch27MigrationRecurrence, launch27PhoneKey, LAUNCH27_MIGRATION_PRICING_VERSION,
-  LAUNCH27_MIGRATION_SOURCE, type Launch27MigrationMarker, type MigrationRecurrence,
+  LAUNCH27_MIGRATION_SOURCE, loadMigratedLaunch27Registry, migratedScheduleOf, type Launch27MigrationMarker, type MigratedLaunch27Registry, type MigrationRecurrence,
 } from "./launch27MigrationRegistry";
 import { addBusinessDays, extendBookingHorizon, nativeRecurrenceEnabled, NATIVE_RECURRENCE_HORIZON_DAYS } from "./nativeRecurrenceHorizon";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
@@ -169,7 +169,7 @@ export type MigrationPreview = { source: Launch27MigrationReader["kind"]; window
 type Context = {
   bound: Map<number, Pick<LeadflowJob, "id" | "bookingId" | "origin" | "bookingStatus" | "jobDate">>;
   teamsByLaunch27Id: Map<number, Array<{ id: number; name: string }>>;
-  migratedIdentities: Map<string, number>;
+  migrated: MigratedLaunch27Registry;
   nativeByPhone: Map<string, Array<{ id: number; publicBookingNumber: string; recurrence: string; status: string; address: string }>>;
   importedBeyond: Set<string>;
 };
@@ -198,14 +198,7 @@ async function loadContext(db: Db | Tx, schedules: MigrationSchedule[], windowEn
     if (team.launch27TeamId === null || team.isActive !== 1 || team.isArchived === 1) continue;
     teamsByLaunch27Id.set(team.launch27TeamId, [...(teamsByLaunch27Id.get(team.launch27TeamId) ?? []), { id: team.id, name: team.name }]);
   }
-  const migratedIdentities = new Map<string, number>();
-  const migrated = await db.select({ id: bookings.id, priceSnapshot: bookings.priceSnapshot, status: bookings.status, recurrence: bookings.recurrence }).from(bookings)
-    .where(eq(bookings.source, LAUNCH27_MIGRATION_SOURCE));
-  for (const row of migrated) {
-    const marker = getLaunch27MigrationMarker(row.priceSnapshot);
-    if (marker && row.recurrence !== "one-time" && !["cancelled", "canceled", "expired"].includes(row.status.toLowerCase()))
-      migratedIdentities.set(`${marker.phoneKey}|${marker.addressKey}`, row.id);
-  }
+  const migrated = await loadMigratedLaunch27Registry(db);
   const phones = Array.from(new Set(schedules.map(schedule => normalizePhone(schedule.occurrences[0].booking.phone)).filter((phone): phone is string => !!phone)));
   const nativeByPhone = new Map<string, Array<{ id: number; publicBookingNumber: string; recurrence: string; status: string; address: string }>>();
   for (let index = 0; index < phones.length; index += 500) {
@@ -220,7 +213,7 @@ async function loadContext(db: Db | Tx, schedules: MigrationSchedule[], windowEn
   const beyond = await db.select({ customerPhone: leadflowJobs.customerPhone, jobAddress: leadflowJobs.jobAddress }).from(leadflowJobs)
     .where(and(eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_LAUNCH27), isNull(leadflowJobs.bookingId), gt(leadflowJobs.jobDate, windowEnd), inArray(leadflowJobs.bookingStatus, ACTIVE_VISIT)));
   const importedBeyond = new Set(beyond.map(row => `${launch27PhoneKey(row.customerPhone)}|${launch27AddressKey(row.jobAddress)}`));
-  return { bound, teamsByLaunch27Id, migratedIdentities, nativeByPhone, importedBeyond };
+  return { bound, teamsByLaunch27Id, migrated, nativeByPhone, importedBeyond };
 }
 
 function describe(schedule: MigrationSchedule, context: Context): MigrationPreviewSchedule {
@@ -286,10 +279,10 @@ function describe(schedule: MigrationSchedule, context: Context): MigrationPrevi
       state: existing ? (existing.bookingId !== null ? "already_native" : "imported") : "not_imported" };
   });
   const migratedBookingIds = Array.from(new Set(schedule.occurrences.map(occurrence => context.bound.get(occurrence.launch27BookingId)?.bookingId).filter((id): id is number => typeof id === "number")));
-  let migratedBookingId = migratedBookingIds[0] ?? null;
+  let migratedBookingId: number | null = migratedBookingIds[0] ?? null;
   if (migratedBookingIds.length) flag("blocking", "already_migrated", "Already a LeadFlow booking.");
-  else if (schedule.recurrence !== "one-time" && context.migratedIdentities.has(identity)) {
-    migratedBookingId = context.migratedIdentities.get(identity)!;
+  else if (schedule.recurrence !== "one-time" && migratedScheduleOf(context.migrated, { phone: source.phone, address: source.address, frequency: source.frequency, service: serviceName, date: first.date }) !== null) {
+    migratedBookingId = migratedScheduleOf(context.migrated, { phone: source.phone, address: source.address, frequency: source.frequency, service: serviceName, date: first.date });
     flag("blocking", "already_migrated", "This customer's recurring schedule at this address is already a LeadFlow booking.");
   }
   if (schedule.occurrences.some(occurrence => { const existing = context.bound.get(occurrence.launch27BookingId); return existing && existing.bookingId === null && existing.origin !== LEADFLOW_JOB_ORIGIN_LAUNCH27; }))
@@ -395,8 +388,8 @@ async function migrateSchedule(tx: Tx, schedule: MigrationSchedule, described: M
     if (row.origin !== LEADFLOW_JOB_ORIGIN_LAUNCH27) throw new Launch27MigrationConflict("A visit with this Launch27 ID isn't a normal imported visit.");
   }
   const recheck = await loadContext(tx, [schedule], addBusinessDays(occurrences[occurrences.length - 1].date, 0));
-  const identity = `${launch27PhoneKey(occurrences[0].booking.phone)}|${launch27AddressKey(occurrences[0].booking.address)}`;
-  if (schedule.recurrence !== "one-time" && recheck.migratedIdentities.has(identity)) throw new Launch27MigrationConflict("This customer's recurring schedule is already a LeadFlow booking.");
+  const head = occurrences[0].booking;
+  if (schedule.recurrence !== "one-time" && migratedScheduleOf(recheck.migrated, { phone: head.phone, address: head.address, frequency: head.frequency, service: serviceText(head), date: occurrences[0].date }) !== null) throw new Launch27MigrationConflict("This customer's recurring schedule is already a LeadFlow booking.");
 
   const team = described.leadflowTeam;
   const marker: Launch27MigrationMarker = {
@@ -404,6 +397,7 @@ async function migrateSchedule(tx: Tx, schedule: MigrationSchedule, described: M
     launch27TeamId: described.launch27Team?.id ?? null, launch27TeamTitle: described.launch27Team?.title ?? null, stripeCustomerId: described.stripeCustomerId,
     launch27Frequency: schedule.launch27Frequency, discountLabel: schedule.discountLabel, phoneKey: launch27PhoneKey(occurrences[0].booking.phone),
     addressKey: launch27AddressKey(occurrences[0].booking.address), staffNotes: described.staffNotes,
+    launch27Service: serviceText(occurrences[0].booking), launch27AnchorDate: occurrences[0].date,
   };
   const prepared = preparedBooking(described, occurrences, marker);
   // The existing native booking creation (booking, schedule, internal record, empty payment profile). It sends nothing.
@@ -542,7 +536,7 @@ export async function listMigrationRecords(db: Db | Tx, filter: { bookingIds?: n
   });
 }
 
-export type UndoOutcome = { bookingId: number; publicBookingNumber: string; customerName: string; result: "undone" | "blocked" | "already_undone"; reasons: string[] };
+export type UndoOutcome = { bookingId: number; publicBookingNumber: string; customerName: string; result: "undone" | "blocked" | "already_undone"; reasons: string[]; visitIds?: number[] };
 
 /** Everything that happened since migration. Any item blocks the undo (the booking is then listed for a person). */
 async function changesSinceMigration(tx: Tx, record: MigrationRecord): Promise<string[]> {
@@ -620,7 +614,7 @@ export async function undoLaunch27Migration(db: Db, filter: { bookingIds?: numbe
         const undone: MigrationRecord = { ...record, undoneAt: new Date().toISOString(), undoneBy: actor };
         await tx.update(opsChatMessages).set({ metadata: JSON.stringify(undone), body: `Launch27 migration of ${record.customerName} (${record.publicBookingNumber}) undone by ${actor.agentName}.` })
           .where(eq(opsChatMessages.id, id));
-        return { ...base, result: "undone" as const, reasons: [] };
+        return { ...base, result: "undone" as const, reasons: [], visitIds: visits.map(visit => visit.id) };
       });
       outcomes.push(outcome);
     } catch (error) {

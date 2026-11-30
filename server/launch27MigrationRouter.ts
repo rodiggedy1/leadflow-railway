@@ -12,6 +12,7 @@ import {
 } from "./launch27MigrationService";
 import { nativeRecurrenceEnabled } from "./nativeRecurrenceHorizon";
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
+import { refreshNativeOperations } from "./nativeOperationsRefresh";
 
 const windowInput = z.object({
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -57,7 +58,11 @@ export const launch27MigrationRouter = router({
     const { window, reader, entries } = await readWindow(db, input);
     try {
       const result = await migrateLaunch27Schedules(db, { entries, window, source: reader.kind, scheduleKeys: input.scheduleKeys, confirmDuplicates: input.confirmDuplicates, actor });
-      if (result.outcomes.some(outcome => outcome.result === "migrated")) broadcastCleanerPortalJobsChanged();
+      if (result.outcomes.some(outcome => outcome.result === "migrated")) {
+        broadcastCleanerPortalJobsChanged();
+        // Dates already synced: the migrated visits replace their Launch27 copies in operations straight away.
+        await refreshNativeOperations({ bookingIds: result.outcomes.flatMap(outcome => outcome.bookingId ? [outcome.bookingId] : []) }, "Launch27 migration");
+      }
       return result;
     } catch (error) {
       if (error instanceof Launch27MigrationConflict) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
@@ -70,7 +75,11 @@ export const launch27MigrationRouter = router({
   ])).mutation(async ({ input, ctx }) => {
     const db = await dbRequired();
     const outcomes = await undoLaunch27Migration(db, input, actorOf(ctx as never));
-    if (outcomes.some(outcome => outcome.result === "undone")) broadcastCleanerPortalJobsChanged();
+    if (outcomes.some(outcome => outcome.result === "undone")) {
+      broadcastCleanerPortalJobsChanged();
+      // The undone visits leave operations; their Launch27 visits come back with the next "Sync from Launch27".
+      await refreshNativeOperations({ visitIds: outcomes.flatMap(outcome => outcome.visitIds ?? []) }, "Launch27 migration undo");
+    }
     return outcomes;
   }),
 });

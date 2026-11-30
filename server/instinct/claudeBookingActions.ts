@@ -614,6 +614,8 @@ export async function executeBookingAction(db: Db, taskId: number,
   }
   if (result.executedNow) {
     try { (await import("../cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh only */ }
+    // Release 2: the visit's operations rows (reminders, ETA calls, tracker texts) follow the change straight away.
+    await (await import("../nativeOperationsRefresh")).refreshNativeOperations({ visitIds: [input.jobId] }, "AI booking action");
   }
   return result;
 }
