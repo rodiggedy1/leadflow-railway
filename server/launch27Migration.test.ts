@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { getLaunch27MigrationMarker, isMigratedBookingVisit, launch27AddressKey, launch27MigrationRecurrence, launch27PhoneKey, migratedScheduleOf, onLaunch27Cadence } from "./launch27MigrationRegistry";
-import { groupLaunch27Schedules, launch27DiscountLabel, launch27Rhythm, migrationWindow } from "./launch27MigrationService";
+import { groupLaunch27Schedules, isLaunch27BookingId, launch27DiscountLabel, launch27Rhythm, migrationWindow } from "./launch27MigrationService";
 import type { Launch27Booking } from "./launch27";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -80,6 +80,30 @@ describe("Launch27 migration: window and grouping", () => {
     expect(schedules[0].occurrences.map(occurrence => [occurrence.localTime, occurrence.amountCents])).toEqual([["09:00", 15000], ["09:00", 15000]]);
     expect(new Set(schedules.map(schedule => schedule.key)).size).toBe(3);
     expect(groupLaunch27Schedules(entries, window).map(schedule => schedule.key)).toEqual(schedules.map(schedule => schedule.key)); // stable keys
+  });
+});
+
+describe("Launch27 migration: forecast visits without a Launch27 ID (owner, 2026-11-30)", () => {
+  it("only visits with a real Launch27 ID become visits; forecasts are listed with their own schedule, never merged or copied", () => {
+    const window = { startDate: "2026-12-02", endDate: "2027-01-31" };
+    const weekly = (id: unknown, date: string, o: Partial<Launch27Booking> = {}) => ({ date, booking: { ...booking(0, `${date}T13:30:00Z`, o), id: id as number } });
+    const entries = [
+      weekly(11, "2026-12-07", { serviceNames: ["3 bedrooms"], totalRevenue: 230 }),                 // new booking: first visit only
+      weekly(null, "2026-12-14", { serviceNames: ["3 bedrooms"], totalRevenue: 230 }),               // forecasts (no ID)
+      weekly(undefined, "2026-12-21", { serviceNames: ["3 bedrooms"], totalRevenue: 230 }),
+      weekly(0, "2026-12-28", { serviceNames: ["3 bedrooms"], totalRevenue: 230 }),
+      weekly(21, "2026-12-03", { serviceNames: ["Office cleaning"], totalRevenue: 180 }),            // the customer's other booking
+      weekly(22, "2026-12-10", { serviceNames: ["Office cleaning"], totalRevenue: 180 }),
+      weekly(null, "2026-12-17", { serviceNames: ["Office cleaning"], totalRevenue: 180 }),
+      weekly(null, "2026-12-09", { serviceNames: ["Deep clean"] }),                                  // a forecast with no real visit: ignored
+    ];
+    const schedules = groupLaunch27Schedules(entries, window);
+    expect(schedules.map(s => [s.occurrences[0].booking.serviceNames[0], s.occurrences.map(o => o.launch27BookingId), s.forecasted.map(f => f.date)])).toEqual([
+      ["Office cleaning", [21, 22], ["2026-12-17"]],
+      ["3 bedrooms", [11], ["2026-12-14", "2026-12-21", "2026-12-28"]],
+    ]);
+    expect(schedules.every(s => s.occurrences.every(o => isLaunch27BookingId(o.launch27BookingId)))).toBe(true);
+    expect([1, 2147483647].every(isLaunch27BookingId) && [0, -1, 1.5, null, undefined, "12", Number.NaN].every(v => !isLaunch27BookingId(v))).toBe(true);
   });
 });
 
