@@ -825,10 +825,10 @@ function BookingNotesSection({ model, bookingId }: { model?: any; bookingId: num
       <div className="bcr-notes-head">
         <small>NOTES</small>
         <div className="bcr-notes-buttons" role="group" aria-label="Add a note">
-          <button type="button" aria-pressed={form === "general"} disabled={!notes} onClick={() => open("general")}><Plus size={12} />General note</button>
+          <button type="button" aria-pressed={form === "general"} disabled={!notes} onClick={() => open("general")}><Plus size={13} />General note</button>
           <button type="button" aria-pressed={form === "appointment"} disabled={!notes || upcoming.length === 0}
-            title={notes && upcoming.length === 0 ? "This booking has no upcoming appointments." : undefined} onClick={() => open("appointment")}><Plus size={12} />Appointment note</button>
-          <button type="button" aria-pressed={form === "staff"} disabled={!notes} onClick={() => open("staff")}><Lock size={11} />Staff note</button>
+            title={notes && upcoming.length === 0 ? "This booking has no upcoming appointments (today or later) to add a note to." : undefined} onClick={() => open("appointment")}><Plus size={13} />Appointment note{notes && upcoming.length === 0 ? <small> · none upcoming</small> : null}</button>
+          <button type="button" aria-pressed={form === "staff"} disabled={!notes} onClick={() => open("staff")}><Lock size={12} />Staff note</button>
         </div>
       </div>
       {form && notes && (
@@ -848,7 +848,7 @@ function BookingNotesSection({ model, bookingId }: { model?: any; bookingId: num
             </select>
           )}
           {form === "staff" && <span className="bcr-notes-private"><Lock size={10} />Private · staff only, never shown to cleaners or the customer</span>}
-          <textarea autoFocus rows={form === "general" && generalMode === "edit" ? 4 : 2} value={text} disabled={busy}
+          <textarea autoFocus rows={form === "general" && generalMode === "edit" ? 6 : 4} value={text} disabled={busy}
             maxLength={form === "general" ? 4000 : form === "appointment" ? 1000 : 2000}
             aria-label={form === "general" ? (generalMode === "edit" ? "Edit general instructions" : "New general instruction") : form === "appointment" ? "Note for this appointment" : "New staff note"}
             placeholder={form === "general" ? "e.g. Use the side door." : form === "appointment" ? "e.g. Please also clean inside the oven." : "e.g. Customer prefers a call, not a text."}

@@ -12,7 +12,7 @@
  */
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { bookings, cleanerPortalJobProgress, leadflowJobs, opsChatMessages } from "../drizzle/schema";
+import { bookings, leadflowJobs, opsChatMessages } from "../drizzle/schema";
 import { getLaunch27MigrationMarker } from "./launch27MigrationRegistry";
 import { nativeBookingCustomerNotes } from "./bookingLifecycleService";
 import { appendInstructions } from "./bookingVisitChangeService";
@@ -28,8 +28,8 @@ export const BOOKING_NOTES_CHANNEL = "booking_notes";
 export const BOOKING_NOTE_ACTION = "booking_note";
 export const GENERAL_INSTRUCTIONS_MAX = 4_000, APPOINTMENT_INSTRUCTIONS_MAX = 1_000, OFFICE_NOTE_MAX = 2_000;
 const OPEN = new Set(["assigned", "unassigned"]);
-const INACTIVE = new Set(["completed", "cancelled", "canceled", "rescheduled", "missing_from_launch27"]);
-const NOT_STARTED = new Set(["assigned", "new", "not_started"]);
+/** Appointments that no longer take place (cancelled, skipped, moved to another date): no note can be added to them. */
+const GONE = new Set(["cancelled", "canceled", "rescheduled", "missing_from_launch27"]);
 
 const actorSchema = z.object({ id: z.string(), name: z.string() }).strict();
 export const bookingNoteRecordSchema = z.object({
@@ -165,12 +165,9 @@ export async function addAppointmentInstructions(tx: Tx, input: { bookingId: num
   if (text.length > APPOINTMENT_INSTRUCTIONS_MAX) fail("BAD_REQUEST", "The instructions are too long.");
   const [job] = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.id, input.jobId)).limit(1).for("update");
   if (!job || job.bookingId !== input.bookingId) return fail("NOT_FOUND", "That appointment is not part of this booking.");
-  if (INACTIVE.has(job.bookingStatus.trim().toLowerCase())) fail("BAD_REQUEST", `That appointment is ${job.bookingStatus}.`);
+  // Any appointment today or later that still takes place, whatever its status (owner, 2026-11-30: same-day notes too).
+  if (GONE.has(job.bookingStatus.trim().toLowerCase())) fail("BAD_REQUEST", `That appointment is ${job.bookingStatus}.`);
   if (job.jobDate < input.today) fail("BAD_REQUEST", "That appointment is in the past.");
-  const [progress] = await tx.select({ jobStatus: cleanerPortalJobProgress.jobStatus, startedAt: cleanerPortalJobProgress.startedAt }).from(cleanerPortalJobProgress)
-    .where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
-  if (progress && (progress.startedAt !== null || !NOT_STARTED.has(progress.jobStatus))) fail("BAD_REQUEST", "The cleaners have already started this appointment.");
-  if ((job.customerNotes ?? "").includes(text)) fail("BAD_REQUEST", "This appointment's instructions already include this text.");
   await tx.update(leadflowJobs).set({ customerNotes: appendInstructions(job.customerNotes, text), updatedAt: now }).where(eq(leadflowJobs.id, job.id));
   await record(tx, { version: 1, kind: "appointment_instructions", bookingId: input.bookingId, jobId: job.id, jobDate: job.jobDate, text, by: input.actor, at: now.getTime() },
     `Instructions added for the ${job.jobDate} appointment: ${text}`);
@@ -207,7 +204,8 @@ export async function bookingNotes(q: Q, bookingId: number, today: string) {
     launch27StaffNotes: getLaunch27MigrationMarker(booking.priceSnapshot)?.staffNotes ?? null,
     appointments: Array.from(byJob.entries()).flatMap(([jobId, list]) => list.map(entry => ({ jobId, jobDate: visitOf.get(jobId)?.date ?? null, jobTime: visitOf.get(jobId)?.time ?? null, ...entry })))
       .sort((a, b) => b.at - a.at),
-    upcoming: visits.filter(visit => visit.state === "scheduled" && visit.date >= today)
+    // Today and later, any status, except appointments that no longer take place (owner, 2026-11-30: same-day notes too).
+    upcoming: visits.filter(visit => visit.date >= today && !["cancelled", "skipped", "rescheduled"].includes(visit.state))
       .map(visit => ({ jobId: visit.jobId, date: visit.date, time: visit.time, teamName: visit.teamName })),
     office: records.filter(note => note.kind === "office_note").map(note => ({ text: note.text ?? "", by: note.by.name, at: note.at })).sort((a, b) => b.at - a.at),
   };
