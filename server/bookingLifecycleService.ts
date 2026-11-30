@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, gt, inArray } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, notInArray } from "drizzle-orm";
 import {
   bookings,
   leadflowJobs,
@@ -7,11 +7,23 @@ import {
 } from "../drizzle/schema";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { getDb } from "./db";
+import { getEasternBusinessDate } from "./leadflowJobsService";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type TransactionClient = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 type BookingRow = typeof bookings.$inferSelect;
+
+/**
+ * Whole-booking edits change only visits that have not happened yet (owner, 2026-11-30): today or later and still
+ * active. Completed, cancelled/skipped, moved and earlier visits keep their team, notes, price and status (payroll,
+ * leaderboards and history read them).
+ */
+const FINISHED_VISIT_STATUSES = ["completed", "cancelled", "canceled", "rescheduled", "missing_from_launch27"];
+const isOpenVisit = (row: { jobDate: string; bookingStatus: string }, today: string) =>
+  row.jobDate >= today && !FINISHED_VISIT_STATUSES.includes(row.bookingStatus.trim().toLowerCase());
+const openVisitsOf = (bookingId: number, today: string) =>
+  and(eq(leadflowJobs.bookingId, bookingId), gte(leadflowJobs.jobDate, today), notInArray(leadflowJobs.bookingStatus, FINISHED_VISIT_STATUSES));
 
 type OperationalAssignment = {
   teamId: number;
@@ -23,6 +35,7 @@ export const NATIVE_BOOKING_OPERATIONAL_ORIGIN = "native_booking";
 export function nativeBookingFrequency(recurrence: string): string {
   if (recurrence === "weekly") return "Weekly";
   if (recurrence === "biweekly") return "Bi-weekly";
+  if (recurrence === "triweekly") return "Tri-weekly";
   if (recurrence === "monthly") return "Monthly";
   return "One time";
 }
@@ -92,8 +105,9 @@ export async function syncNativeBookingOperationalProjection(
   options?: { commercialOnly: boolean; selectedJobId: number | null; futureJobIds: number[] },
 ): Promise<void> {
   const now = new Date();
+  const today = getEasternBusinessDate(now);
   const currentRows = await tx
-    .select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, jobTotalCents: leadflowJobs.jobTotalCents })
+    .select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, jobTotalCents: leadflowJobs.jobTotalCents, bookingStatus: leadflowJobs.bookingStatus })
     .from(leadflowJobs)
     .where(eq(leadflowJobs.bookingId, booking.id));
 
@@ -156,7 +170,7 @@ export async function syncNativeBookingOperationalProjection(
         bookingStatus: booking.status === "cancelled" ? "cancelled" : "unassigned",
         updatedAt: now,
       })
-      .where(eq(leadflowJobs.bookingId, booking.id));
+      .where(openVisitsOf(booking.id, today));
     return;
   }
 
@@ -187,7 +201,7 @@ export async function syncNativeBookingOperationalProjection(
   }
 
   if (current) {
-    await tx
+    if (isOpenVisit(current, today)) await tx
       .update(leadflowJobs)
       .set({ ...operationalJob, bookingStatus: "assigned", updatedAt: now })
       .where(eq(leadflowJobs.id, current.id));
@@ -216,7 +230,7 @@ export async function syncNativeBookingOperationalProjection(
     })
     .where(
       and(
-        eq(leadflowJobs.bookingId, booking.id),
+        openVisitsOf(booking.id, today),
         gt(leadflowJobs.jobDate, booking.requestedLocalDate),
       ),
     );
@@ -232,7 +246,7 @@ export async function syncNativeBookingOperationalProjection(
         hasStripeCard: operationalJob.hasStripeCard,
         updatedAt: now,
       })
-      .where(and(eq(leadflowJobs.bookingId, booking.id), gt(leadflowJobs.jobDate, booking.requestedLocalDate)));
+      .where(and(openVisitsOf(booking.id, today), gt(leadflowJobs.jobDate, booking.requestedLocalDate)));
   }
 
   if (booking.futureVisitTotalCents === null) {
@@ -241,7 +255,7 @@ export async function syncNativeBookingOperationalProjection(
       .set({ bookingStatus: "cancelled", updatedAt: now })
       .where(
         and(
-          eq(leadflowJobs.bookingId, booking.id),
+          openVisitsOf(booking.id, today),
           gt(leadflowJobs.jobDate, booking.requestedLocalDate),
         ),
       );

@@ -59,7 +59,9 @@ describe("Launch27 cleaner-job sync safety", () => {
   it("temporarily audits both sync entries and all four cleaner-job delete sites without changing the cleanup branches", () => {
     expect(source).toContain('implementation: "runSyncTodayJobs"');
     expect(source).toContain('implementation: "quality.syncTodayJobs"');
-    expect(source.match(/deleteCleanerJobWithAudit\(db, auditRun/g)).toHaveLength(4);
+    // 4 Launch27 delete sites + 1 for rows fed from native LeadFlow visits (owner-approved 2026-11-30), all audited.
+    expect(source.match(/deleteCleanerJobWithAudit\(db, auditRun/g)).toHaveLength(5);
+    expect(source).toContain('deleteSiteName: "native_visit_feed"');
     expect(source).toContain('deletionReason: "team_cleanup"');
     expect(source).toContain('deletionReason: "stale_cleanup"');
     expect(source).toContain("[CleanerJobsAudit]");

@@ -5,7 +5,7 @@
  * current payout profiles. The effective-dated payroll rules remain unchanged.
  */
 import { z } from "zod";
-import { and, eq, gte, lte, ne, isNotNull } from "drizzle-orm";
+import { and, eq, gte, lte, ne, isNotNull, sql } from "drizzle-orm";
 import { agentProcedure } from "./_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
@@ -100,7 +100,9 @@ export const legacyPayrollProcedures = {
             lte(cleanerJobs.jobDate, weekEnd),
             ne(cleanerJobs.bookingStatus, "cancelled"),
             ne(cleanerJobs.bookingStatus, "rescheduled"),
-            isNotNull(cleanerJobs.teamName)
+            isNotNull(cleanerJobs.teamName),
+            // Classic payroll stays Launch27-only: native LeadFlow visits (negative bookingId) are paid through team pay.
+            sql`(${cleanerJobs.bookingId} IS NULL OR ${cleanerJobs.bookingId} > 0)`
           )
         )
         .orderBy(cleanerJobs.jobDate);
@@ -207,6 +209,7 @@ export const legacyPayrollProcedures = {
             lte(cleanerJobs.jobDate, weekEnd),
             ne(cleanerJobs.bookingStatus, "cancelled"),
             ne(cleanerJobs.bookingStatus, "rescheduled"),
+            sql`(${cleanerJobs.bookingId} IS NULL OR ${cleanerJobs.bookingId} > 0)`, // Launch27 rows only (see above)
           )
         )
         .orderBy(cleanerJobs.jobDate, cleanerJobs.serviceDateTime);

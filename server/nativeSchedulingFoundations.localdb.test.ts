@@ -1,0 +1,234 @@
+// Release 1 of the Launch27 migration (owner-approved 2026-11-30): native scheduling foundations.
+// Real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1), the real functions, invented data. Skipped otherwise.
+// Nothing here can send: the late-assignment text is replaced by a recorder, Launch27 by a fixed fake response.
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import mysql from "mysql2/promise";
+import { drizzle } from "drizzle-orm/mysql2";
+import { and, eq } from "drizzle-orm";
+import { appSettings, bookingAssignments, bookings, bookingSeries, cleanerJobs, cleanerPortalJobProgress, completedJobs, leadflowJobs, opsChatMessages } from "../drizzle/schema";
+import { createPublicBookingPriceSnapshot } from "../shared/publicBookingPricing";
+import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
+
+const lateAssignment = vi.hoisted(() => ({ calls: [] as Array<[number, string | null]> }));
+vi.mock("./fieldMgmtEngine", async importOriginal => ({ ...(await importOriginal<object>()),
+  maybeTriggerLateAssignmentSms: async (jobId: number, previous: string | null) => { lateAssignment.calls.push([jobId, previous]); return { triggered: false, reason: "test" }; } }));
+const fakeLaunch27 = vi.hoisted(() => ({ bookings: [] as unknown[] }));
+vi.mock("./launch27", async importOriginal => ({ ...(await importOriginal<object>()),
+  getCompletedBookingsForDate: async (date: string) => ({ date, fetched: fakeLaunch27.bookings.length, bookings: fakeLaunch27.bookings }) }));
+
+const url = process.env.BOOKING_ACTIONS_TEST_DB;
+const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
+const run = local ? describe : describe.skip;
+let pool: mysql.Pool, db: any, H: typeof import("./nativeRecurrenceHorizon"), today: string;
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const iso = (date: string, time = "10:00") => new Date(businessLocalDateTimeToUtcMs(date, time, "America/New_York")).toISOString();
+let seq = 0, teamA = 0;
+
+async function booking(opts: { recurrence?: string; status?: string; firstInDays?: number; team?: boolean; seriesStatus?: string; phone?: string; address?: string; firstStatus?: string } = {}) {
+  const n = ++seq, recurrence = opts.recurrence ?? "weekly", first = addDays(today, opts.firstInDays ?? -7), now = new Date();
+  const snapshot = createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 1, homeType: "House",
+    condition: 5, maidCount: 1, hourCount: 1, extras: [], recurrence: recurrence === "triweekly" ? "monthly" : recurrence } as any);
+  const phone = opts.phone ?? `+1302555${String(6000 + n)}`, address = opts.address ?? `${n} Schedule St`;
+  const [ins] = await db.insert(bookings).values({ publicBookingNumber: `B-NS${Date.now()}${n}`, idempotencyKey: `00000000-0000-4000-8000-${String(Date.now()).slice(-8)}${String(n).padStart(4, "0")}`,
+    commandHash: "a".repeat(64), source: "public", status: opts.status ?? "confirmed", availabilityStatus: "requested", assignmentStatus: opts.team === false ? "unassigned" : "assigned",
+    paymentStatus: "not_started", customerName: `Fictional Schedule ${n}`, customerPhone: phone, customerEmail: `s${n}@example.invalid`, serviceId: "standard",
+    serviceName: "Standard cleaning", bedrooms: 2, bathrooms: 1, extras: [], specialRequestNotes: [], address, companyNotes: "Gate code (test)",
+    requestedLocalDate: first, requestedLocalTime: "10:00", requestedTimeZone: "America/New_York", requestedStartAt: businessLocalDateTimeToUtcMs(first, "10:00", "America/New_York"),
+    recurrence, pricingVersion: "public-book-v2", firstCleaningTotalCents: 20000, futureVisitTotalCents: recurrence === "one-time" ? null : 18000, priceSnapshot: snapshot, createdAt: now, updatedAt: now });
+  const id = Number(ins.insertId);
+  if (recurrence !== "one-time") await db.insert(bookingSeries).values({ bookingId: id, status: opts.seriesStatus ?? "intent_pending", frequency: recurrence, anchorLocalDate: first,
+    anchorLocalTime: "10:00", timeZone: "America/New_York", firstCleaningTotalCents: 20000, futureVisitTotalCents: 18000, createdAt: now, updatedAt: now });
+  if (opts.team !== false) await db.insert(bookingAssignments).values({ bookingId: id, teamId: teamA, teamName: "Fictional Team A", status: "assigned", assignedAt: now, createdAt: now, updatedAt: now });
+  const frequency = { weekly: "Weekly", biweekly: "Bi-weekly", triweekly: "Tri-weekly", monthly: "Monthly", "one-time": "One time" }[recurrence]!;
+  const [visit] = await db.insert(leadflowJobs).values({ origin: "native_booking", bookingId: id, jobDate: first, serviceDateTime: iso(first), customerName: `Fictional Schedule ${n}`,
+    customerPhone: phone, customerEmail: `s${n}@example.invalid`, jobAddress: address, serviceName: "Standard cleaning", bedrooms: 2, bathrooms: 1, extras: "[]", frequency,
+    bookingStatus: opts.firstStatus ?? (opts.team === false ? "unassigned" : "assigned"), teamName: opts.team === false ? null : "Fictional Team A", teamId: opts.team === false ? null : teamA,
+    customerNotes: "Gate code (test)", jobTotalCents: 20000 });
+  return { id, first, firstVisitId: Number(visit.insertId), phone, address };
+}
+const visitsOf = async (bookingId: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId))).sort((a: any, b: any) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
+const extend = (ids: number[], at = today) => H.extendNativeRecurrenceHorizon(db, { bookingIds: ids, today: at });
+const setSwitch = (on: boolean) => db.update(appSettings).set({ value: on ? "true" : "false" }).where(eq(appSettings.key, "nativeRecurrenceHorizon"));
+const tails = (rows: any[]) => rows.filter(row => row.nextOccurrenceCreatedAt === null && !["cancelled", "canceled", "rescheduled", "missing_from_launch27"].includes(row.bookingStatus));
+
+run("Release 1: native scheduling foundations", { timeout: 180_000 }, () => {
+  beforeAll(async () => {
+    pool = mysql.createPool({ uri: url! }); db = drizzle(pool);
+    process.env.DATABASE_URL = url;
+    for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "scheduling_teams", "cleaner_profiles", "cleaner_jobs", "completed_jobs",
+      "completed_job_batches", "ops_chat_messages", "cleaner_portal_job_progress", "app_settings", "confirmation_calls", "schedule_assignments"]) await pool.query(`DELETE FROM \`${table}\``);
+    teamA = Number((await db.insert(await import("../drizzle/schema").then(m => m.schedulingTeams)).values({ name: "Fictional Team A", launch27TeamId: 777 } as any))[0].insertId);
+    await pool.query("INSERT INTO app_settings (`key`, value, label, fieldType) VALUES ('nativeRecurrenceHorizon', 'false', 'test', 'toggle'), ('nativeRecurrenceHorizonLastRun', '', 'test', 'text')");
+    H = await import("./nativeRecurrenceHorizon");
+    const { getEasternBusinessDate } = await import("./leadflowJobsService");
+    today = getEasternBusinessDate();
+  });
+  afterAll(async () => { await pool?.end(); });
+
+  it("fills a weekly booking exactly 90 days ahead, once, after a completed visit (booking status 'completed' between visits)", async () => {
+    const b = await booking({ status: "completed", firstStatus: "completed" });
+    const summary = await extend([b.id]);
+    const rows = await visitsOf(b.id);
+    const expected: string[] = []; for (let d = addDays(b.first, 7); d <= addDays(today, 90); d = addDays(d, 7)) expected.push(d);
+    expect(rows.slice(1).map((r: any) => r.jobDate)).toEqual(expected);
+    expect(summary.visitsCreated).toBe(expected.length);
+    expect(rows[0]).toMatchObject({ bookingStatus: "completed", jobTotalCents: 20000 });                 // history untouched
+    expect(rows.slice(1).every((r: any) => r.origin === "leadflow_recurrence" && r.teamId === teamA && r.customerNotes === "Gate code (test)"
+      && r.jobTotalCents === 18000 && r.bookingStatus === "assigned" && r.frequency === "Weekly")).toBe(true);
+    expect(rows.slice(1).every((r: any) => r.serviceDateTime === iso(r.jobDate))).toBe(true);           // same local time
+    expect(tails(rows).map((r: any) => r.jobDate)).toEqual([expected.at(-1)]);                         // exactly one last visit
+    expect((await extend([b.id])).visitsCreated).toBe(0);                                                // a second run adds nothing
+    expect((await visitsOf(b.id)).length).toBe(rows.length);
+  });
+
+  it("never brings back a skipped, cancelled or moved visit on its original date", async () => {
+    const b = await booking();
+    await extend([b.id]);
+    const before = await visitsOf(b.id);
+    const { skipNativeVisit } = await import("./bookingSkipVisitService");
+    const skip = before[2], move = before[4];
+    const skipped = await skipNativeVisit(db, { bookingId: b.id, jobId: skip.id, actorAgentId: 1 });
+    expect(skipped.nextVisitDate).toBe(before[3].jobDate);                                               // the schedule continues
+    await db.update(leadflowJobs).set({ jobDate: addDays(move.jobDate, 1), serviceDateTime: iso(addDays(move.jobDate, 1), "14:00") }).where(eq(leadflowJobs.id, move.id));
+    await db.update(leadflowJobs).set({ bookingStatus: "cancelled" }).where(eq(leadflowJobs.id, before[5].id)); // staff cancelled one visit
+    for (const at of [today, addDays(today, 7), addDays(today, 30)]) await extend([b.id], at);
+    const after = await visitsOf(b.id);
+    expect(after.filter((r: any) => r.jobDate === skip.jobDate).map((r: any) => r.bookingStatus)).toEqual(["cancelled"]);
+    expect(after.filter((r: any) => r.jobDate === move.jobDate)).toEqual([]);
+    expect(after.filter((r: any) => r.jobDate === before[5].jobDate).map((r: any) => r.bookingStatus)).toEqual(["cancelled"]);
+    expect(after.filter((r: any) => r.jobDate === addDays(move.jobDate, 1)).length).toBe(1);
+    const dates = after.map((r: any) => r.jobDate);
+    expect(new Set(dates).size).toBe(dates.length);                                                       // never two visits on one day
+    expect(dates.at(-1)! > addDays(today, 30 + 83)).toBe(true);                                          // the horizon moved forward
+    expect(tails(after).length).toBe(1);
+  });
+
+  it("stops for a cancelled booking, a one-time booking and an ended schedule; tri-weekly, monthly and unassigned follow their own rules", async () => {
+    const cancelled = await booking({ status: "cancelled" }), once = await booking({ recurrence: "one-time" }), ended = await booking({ seriesStatus: "cancelled" });
+    const tri = await booking({ recurrence: "triweekly", team: false }), monthly = await booking({ recurrence: "monthly", firstInDays: -10 });
+    const summary = await extend([cancelled.id, once.id, ended.id, tri.id, monthly.id]);
+    for (const b of [cancelled, once, ended]) expect((await visitsOf(b.id)).length).toBe(1);
+    expect(summary.stopped.find(s => s.bookingId === ended.id)?.reason).toBe("recurring schedule was ended");
+    const triRows = await visitsOf(tri.id);
+    expect(triRows.slice(1).map((r: any) => r.jobDate)).toEqual([21, 42, 63, 84].map(d => addDays(tri.first, d)).filter(d => d <= addDays(today, 90)));
+    expect(triRows.slice(1).every((r: any) => r.bookingStatus === "unassigned" && r.teamId === null && r.frequency === "Tri-weekly")).toBe(true);
+    const { nextRecurringBusinessDate } = await import("./leadflowJobsService");
+    expect((await visitsOf(monthly.id))[1].jobDate).toBe(nextRecurringBusinessDate(monthly.first, "Monthly"));
+  });
+
+  it("stops instead of creating a visit next to another booking's visit for the same customer and address", async () => {
+    const a = await booking();
+    const other = await booking({ phone: a.phone, address: a.address, firstInDays: 0 }); // same customer, same address, second booking
+    await db.update(leadflowJobs).set({ customerEmail: `s${seq - 1}@example.invalid` }).where(eq(leadflowJobs.bookingId, other.id));
+    const summary = await extend([a.id]);
+    expect(summary.stopped.find(s => s.bookingId === a.id)?.reason).toMatch(/another visit for this customer and address already exists on/);
+  });
+
+  it("is off by default; switched on, a run is recorded with exactly the visits it created", async () => {
+    const b = await booking();
+    expect(await H.runNativeRecurrenceIfEnabled(db, "test")).toBeNull();
+    expect((await visitsOf(b.id)).length).toBe(1);
+    await setSwitch(true);
+    const summary = (await H.runNativeRecurrenceIfEnabled(db, "test"))!;
+    const created = (await visitsOf(b.id)).slice(1).map((r: any) => r.id);
+    expect(created.every((id: number) => summary.createdJobIds.includes(id))).toBe(true);
+    const [record] = await db.select().from(opsChatMessages).where(eq(opsChatMessages.channel, "native_recurrence"));
+    expect(JSON.parse(record.metadata).createdJobIds).toEqual(summary.createdJobIds);
+    await setSwitch(false);
+  });
+
+  it("a frequency change replaces only not-yet-happened generated visits; skipped visits stay; team activity blocks it", async () => {
+    await setSwitch(true);
+    const b = await booking({ firstInDays: -14 });
+    await extend([b.id]);
+    const rows = await visitsOf(b.id);
+    const { skipNativeVisit } = await import("./bookingSkipVisitService");
+    await skipNativeVisit(db, { bookingId: b.id, jobId: rows[3].id, actorAgentId: 1 });
+    const { updateCanonicalBookingDetails } = await import("./bookingsRouter");
+    await db.transaction((tx: any) => updateCanonicalBookingDetails(tx, { bookingId: b.id, recurrence: "triweekly" } as any));
+    const after = await visitsOf(b.id);
+    const kept = after.filter((r: any) => r.jobDate <= today);
+    expect(kept.map((r: any) => r.id)).toEqual(rows.filter((r: any) => r.jobDate <= today).map((r: any) => r.id));
+    expect(after.some((r: any) => r.id === rows[3].id && r.bookingStatus === "cancelled")).toBe(true);
+    const lastKept = kept.filter((r: any) => !["cancelled"].includes(r.bookingStatus)).at(-1);
+    const fresh = after.filter((r: any) => r.jobDate > today && r.bookingStatus !== "cancelled");
+    expect(fresh[0].jobDate).toBe(addDays(lastKept.jobDate, 21));
+    expect(fresh.every((r: any, i: number) => i === 0 || r.jobDate === addDays(fresh[i - 1].jobDate, 21))).toBe(true);
+    expect(fresh.every((r: any) => r.frequency === "Tri-weekly")).toBe(true);
+    // A future visit with team-portal activity blocks the next frequency change; nothing changes.
+    await db.insert(cleanerPortalJobProgress).values({ leadflowJobId: fresh[1].id, cleanerProfileId: 1, teamId: 1, jobStatus: "on_the_way", createdAt: new Date(), updatedAt: new Date() } as any);
+    const snapshot = await visitsOf(b.id);
+    await expect(db.transaction((tx: any) => updateCanonicalBookingDetails(tx, { bookingId: b.id, recurrence: "weekly" } as any))).rejects.toThrow(/already has activity/);
+    expect(await visitsOf(b.id)).toEqual(snapshot);
+    await setSwitch(false);
+  });
+
+  it("Skip this visit refuses the booking's own first visit, past visits and one-time bookings", async () => {
+    const { skipNativeVisit } = await import("./bookingSkipVisitService");
+    const b = await booking({ firstInDays: 3 }), past = await booking(), once = await booking({ recurrence: "one-time", firstInDays: 2 });
+    await expect(skipNativeVisit(db, { bookingId: b.id, jobId: b.firstVisitId, actorAgentId: 1 })).rejects.toThrow(/booking's own date/);
+    await expect(skipNativeVisit(db, { bookingId: past.id, jobId: past.firstVisitId, actorAgentId: 1 })).rejects.toThrow(/in the past/);
+    await expect(skipNativeVisit(db, { bookingId: once.id, jobId: once.firstVisitId, actorAgentId: 1 })).rejects.toThrow(/recurring booking/);
+  });
+
+  it("Launch27 day sync never overwrites a visit that belongs to a native booking", async () => {
+    const b = await booking({ firstInDays: 2 });
+    await db.update(leadflowJobs).set({ launch27BookingId: 880555 }).where(eq(leadflowJobs.id, b.firstVisitId));
+    const before = (await visitsOf(b.id))[0];
+    fakeLaunch27.bookings = [{ id: 880555, phone: "+1 302 555 0000", firstName: "Changed", lastName: "InLaunch27", fullName: "Changed In Launch27", email: "x@example.invalid",
+      serviceDate: iso(addDays(today, 5), "15:00"), frequency: "Weekly", address: "Elsewhere", city: "", state: "", zip: "", totalRevenue: 99, baseRevenue: 99,
+      bookingStatus: "assigned", completed: false, teams: [], serviceNames: ["Deep"], bedrooms: 5, bathrooms: 4, extras: [], customerNotes: "overwrite", staffNotes: "",
+      requestedTeam: null, hasStripeCard: false, stripeCustomerId: null, paymentBrand: null, paymentLast4: null, chargesOnHoldCents: 0, chargesOutstandingCents: 0 }];
+    const { importLaunch27JobsForDate } = await import("./leadflowJobsService");
+    const day = await importLaunch27JobsForDate(before.jobDate, { markMissing: true, mergeExistingDuplicates: true });
+    expect(day).toMatchObject({ protectedNative: 1, created: 0, updated: 0, sourceMissing: 0 });
+    expect((await visitsOf(b.id))[0]).toEqual(before);
+    fakeLaunch27.bookings = [];
+  });
+
+  it("operations: native visits feed the Field Management table without duplicates, and leave when skipped", async () => {
+    const date = addDays(today, 200); // beyond every visit the earlier tests created
+    const { syncNativeVisitsIntoCleanerJobs } = await import("./qualityRouter");
+    const assigned = await booking({ firstInDays: 200 }), unassigned = await booking({ firstInDays: 200, team: false });
+    const unlinkedTeam = Number((await db.insert((await import("../drizzle/schema")).schedulingTeams).values({ name: "Fictional Team No L27" } as any))[0].insertId);
+    const unlinked = await booking({ firstInDays: 200 });
+    await db.update(leadflowJobs).set({ teamId: unlinkedTeam, teamName: "Fictional Team No L27" }).where(eq(leadflowJobs.id, unlinked.firstVisitId));
+    const both = await booking({ firstInDays: 200 });                                                     // also kept in Launch27 that day
+    await db.insert(cleanerJobs).values({ bookingId: 990001, cleanerProfileId: 1, cleanerName: "L27 team", jobDate: date, customerName: "Same customer",
+      customerPhone: `(302) 555-${both.phone.slice(-4)}`, completedJobId: 0, bookingStatus: "assigned" } as any);
+    const audit = { runId: "test", implementation: "test", requestRouteOrRuntimeCaller: "test", authenticatedActorId: "1", targetDate: date } as any;
+    lateAssignment.calls = [];
+    const first = await syncNativeVisitsIntoCleanerJobs(db, date, audit);
+    expect(first).toMatchObject({ created: 2, updated: 0, removed: 0, sameCustomerInLaunch27: 1, teamNotLinked: 1, errors: [] });
+    const fed = await db.select().from(cleanerJobs).where(eq(cleanerJobs.jobDate, date));
+    const mine = fed.filter((r: any) => r.bookingId < 0).sort((a: any, b: any) => b.bookingId - a.bookingId);
+    expect(mine.map((r: any) => r.bookingId).sort()).toEqual([-assigned.firstVisitId, -unassigned.firstVisitId].sort());
+    expect(mine.find((r: any) => r.bookingId === -assigned.firstVisitId)).toMatchObject({ teamName: "Fictional Team A", teamId: 777, bookingStatus: "assigned",
+      payPercent: null, basePay: null, finalPay: null });
+    expect(mine.find((r: any) => r.bookingId === -unassigned.firstVisitId)).toMatchObject({ teamName: "Unassigned", bookingStatus: "unassigned" });
+    expect(fed.filter((r: any) => r.bookingId === 990001).length).toBe(1);                              // the Launch27 row stays the only one
+    expect(lateAssignment.calls.length).toBe(1);
+    const again = await syncNativeVisitsIntoCleanerJobs(db, date, audit);
+    expect(again).toMatchObject({ created: 0, updated: 2, removed: 0 });
+    await db.update(leadflowJobs).set({ bookingStatus: "cancelled" }).where(eq(leadflowJobs.id, assigned.firstVisitId));
+    expect(await syncNativeVisitsIntoCleanerJobs(db, date, audit)).toMatchObject({ removed: 1, updated: 1 });
+    expect((await db.select().from(cleanerJobs).where(eq(cleanerJobs.bookingId, -assigned.firstVisitId))).length).toBe(0);
+  });
+
+  it("operations: completed native visits reach completed_jobs once, never as a second review request", async () => {
+    const date = addDays(today, -3);
+    const { addNativeCompletedVisits } = await import("./nativeCompletedJobsFeed");
+    const done = await booking({ firstInDays: -3, phone: "+13025557001" }), notDone = await booking({ firstInDays: -3, phone: "+13025557002" });
+    const alsoL27 = await booking({ firstInDays: -3, phone: "+13025557003" });
+    for (const b of [done, alsoL27]) await db.insert(cleanerPortalJobProgress).values({ leadflowJobId: b.firstVisitId, cleanerProfileId: 1, teamId: 1, jobStatus: "completed", createdAt: new Date(), updatedAt: new Date() } as any);
+    await db.insert(completedJobs).values({ batchId: 1, phone: "+13025557003", jobDate: date, status: "PENDING" } as any);
+    const result = await addNativeCompletedVisits(db, date);
+    expect(result).toEqual({ inserted: 1, skipped: 1 });
+    const [row] = await db.select().from(completedJobs).where(and(eq(completedJobs.phone, "+13025557001"), eq(completedJobs.jobDate, date)));
+    expect(row).toMatchObject({ status: "SENT", reviewSkipped: 1, launch27BookingId: null, lastBookingPrice: 200 });
+    expect(row.smsSentAt).not.toBeNull();
+    expect((await db.select().from(completedJobs).where(eq(completedJobs.phone, "+13025557002"))).length).toBe(0);
+    expect(await addNativeCompletedVisits(db, date)).toEqual({ inserted: 0, skipped: 2 });
+    expect(notDone).toBeTruthy();
+  });
+});

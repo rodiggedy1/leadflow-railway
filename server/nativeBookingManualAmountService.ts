@@ -52,7 +52,7 @@ export async function updateNativeBookingManualAmount(tx: NativeBookingManualAmo
   if (selected.amountCents !== input.expectedAmountCents) conflict("The current cleaning amount changed. Refresh before saving.");
   const affected = input.scope === "visit" ? [selected] : visits.filter(visit => visit.date >= input.expectedDate);
   const boundary = input.expectedDate;
-  const futureEligible = input.scope === "subsequent" && ["weekly", "biweekly", "monthly"].includes(booking.recurrence);
+  const futureEligible = input.scope === "subsequent" && ["weekly", "biweekly", "triweekly", "monthly"].includes(booking.recurrence);
   const futureRuleChanged = futureEligible && (effectiveNativeFutureAmount(booking, boundary) !== input.amountCents || metadata.seriesRules.some(rule => rule.fromDate >= boundary && effectiveNativeFutureAmount(booking, rule.fromDate) !== input.amountCents) || metadata.visits.some(visit => !visit.firstVisit && visit.date >= boundary && visit.amountCents !== input.amountCents));
   const changed = affected.filter(visit => visit.amountCents !== input.amountCents);
   if (futureEligible) {

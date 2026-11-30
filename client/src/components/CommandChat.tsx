@@ -7603,7 +7603,7 @@ function DebriefModal({ onClose, onCallBack, onTextBack }: { onClose: () => void
                       <div className="space-y-2">
                         {focusCleanerTodayJobs.map((job) => {
                           const time = job.serviceDateTime ? new Date(job.serviceDateTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—";
-                          const l27Url = job.bookingId ? `https://maidsinblack.launch27.com/admin/bookings/${job.bookingId}` : null;
+                          const l27Url = Number(job.bookingId) > 0 ? `https://maidsinblack.launch27.com/admin/bookings/${job.bookingId}` : null;
                           const cp10 = (job.customerPhone ?? "").replace(/[^\d]/g, "").slice(-10);
                           const callHref = cp10 ? `openphone://call?to=+1${cp10}` : null;
                           const statusStyle = (s: string | null | undefined) => {
@@ -7682,7 +7682,7 @@ function DebriefModal({ onClose, onCallBack, onTextBack }: { onClose: () => void
                 ) : focusClientProfile?.todayJob ? (() => {
                   /* ── CUSTOMER: show today's job (same as CsInbox client panel) ── */
                   const tj = focusClientProfile.todayJob;
-                  const tjUrl = tj.bookingId ? `https://maidsinblack.launch27.com/admin/bookings/${tj.bookingId}` : null;
+                  const tjUrl = Number(tj.bookingId) > 0 ? `https://maidsinblack.launch27.com/admin/bookings/${tj.bookingId}` : null;
                   const TjCard = tjUrl ? "a" : "div";
                   return (
                     <div>

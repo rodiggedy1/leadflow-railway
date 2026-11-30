@@ -1,7 +1,7 @@
-// PROOF (owner, 2026-11-29, Phase 2 / Phase A requirement 1): the EXISTING whole-booking edits rewrite visits that
-// already happened. This test documents the legacy behavior exactly as it is today; it does NOT fix it (the owner asked
-// not to change the legacy booking edit in this release). The new Phase A booking changes never use these paths for a
-// running recurring series (see claudeBookingActions.phaseA.localdb.test.ts, which checks completed visits stay untouched).
+// Whole-booking edits and history (owner, 2026-11-30). This test first PROVED (2026-11-29) that whole-booking edits
+// rewrote visits that had already happened. The owner then approved the fix with the rolling 90-day schedule: those edits
+// now change only visits from today on that are still active; completed and earlier visits keep their team, notes, price
+// and status (payroll, leaderboards and history read them).
 // Runs only against a REAL local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1); skipped otherwise. Invented data.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzle } from "drizzle-orm/mysql2";
@@ -48,34 +48,33 @@ async function runningWeeklySeries() {
 }
 const job = async (id: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.id, id)))[0];
 
-run("KNOWN LEGACY BEHAVIOR: whole-booking edits rewrite completed visits of a running recurring series", { timeout: 60_000 }, () => {
+run("whole-booking edits never rewrite completed or earlier visits of a running recurring series", { timeout: 60_000 }, () => {
   beforeAll(async () => {
     pool = mysql.createPool({ uri: url! }); db = drizzle(pool);
     for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments"]) await pool.query(`DELETE FROM \`${table}\``);
   });
   afterAll(async () => { await pool?.end(); });
 
-  it("team assignment (the steps of bookings.assignTeam) moves COMPLETED visits to the new team and re-opens the first one", async () => {
+  it("team assignment (the steps of bookings.assignTeam) moves only the upcoming visit to the new team", async () => {
     const s = await runningWeeklySeries();
     await db.transaction(async (tx: any) => {
       const [booking] = await tx.select().from(bookings).where(eq(bookings.id, s.bookingId));
       await syncNativeBookingOperationalProjection(tx, booking, { teamId: 2, teamName: "Team B" });
     });
     const first = await job(s.completedFirst), second = await job(s.completedSecond), next = await job(s.upcoming);
-    // The bug: history is rewritten (payroll and leaderboard read these rows).
-    expect(first).toMatchObject({ teamId: 2, teamName: "Team B", bookingStatus: "assigned" }); // completed -> "assigned"
-    expect(second).toMatchObject({ teamId: 2, teamName: "Team B", bookingStatus: "completed", jobTotalCents: 18000 }); // price 19500 -> 18000
-    expect(next).toMatchObject({ teamId: 2, teamName: "Team B" });
+    // History stays exactly as it was (payroll and leaderboard read these rows).
+    expect(first).toMatchObject({ teamId: 1, teamName: "Team A", bookingStatus: "completed", jobTotalCents: 20000 });
+    expect(second).toMatchObject({ teamId: 1, teamName: "Team A", bookingStatus: "completed", jobTotalCents: 19500 });
+    expect(next).toMatchObject({ teamId: 2, teamName: "Team B", bookingStatus: "assigned" });
   });
 
-  it("a notes-only booking edit (updateCanonicalBookingDetails) also rewrites the completed visits' notes, price and status", async () => {
+  it("a notes-only booking edit (updateCanonicalBookingDetails) changes only the upcoming visit's notes", async () => {
     const s = await runningWeeklySeries();
     const { updateCanonicalBookingDetails } = await import("./bookingsRouter");
     await db.transaction((tx: any) => updateCanonicalBookingDetails(tx, { bookingId: s.bookingId, companyNotes: "Use the side door" } as any));
-    const first = await job(s.completedFirst), second = await job(s.completedSecond);
-    expect(first.customerNotes).toBe("Use the side door");
-    expect(first.bookingStatus).toBe("assigned");
-    expect(second.customerNotes).toBe("Use the side door");
-    expect(second.jobTotalCents).not.toBe(19500); // the completed visit is re-priced (seen locally: 19500 -> 19100)
+    const first = await job(s.completedFirst), second = await job(s.completedSecond), next = await job(s.upcoming);
+    expect(first).toMatchObject({ customerNotes: "Original notes", bookingStatus: "completed", jobTotalCents: 20000 });
+    expect(second).toMatchObject({ customerNotes: "Original notes", bookingStatus: "completed", jobTotalCents: 19500 });
+    expect(next.customerNotes).toContain("Use the side door");
   });
 });

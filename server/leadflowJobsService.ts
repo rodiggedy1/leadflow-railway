@@ -23,6 +23,8 @@ export type LeadflowJobImportDay = {
   updated: number;
   alreadyPresent: number;
   sourceMissing: number;
+  /** Launch27 bookings whose visit is a native LeadFlow visit: never overwritten by the import (owner, 2026-11-30). */
+  protectedNative?: number;
   error: string | null;
 };
 
@@ -177,9 +179,12 @@ export async function importLaunch27JobsForDate(date: string, options: { markMis
   let alreadyPresent = 0;
   let active = 0;
   let sourceMissing = 0;
+  let protectedNative = 0;
+  // Placeholders are only LeadFlow-made rows of Launch27 customers; a native booking's visit is never one.
   const recurringPlaceholders = await db.select().from(leadflowJobs).where(and(
     eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_RECURRENCE),
     isNull(leadflowJobs.launch27BookingId),
+    isNull(leadflowJobs.bookingId),
     eq(leadflowJobs.jobDate, date),
   ));
   const consumedPlaceholderIds = new Set<number>();
@@ -189,7 +194,9 @@ export async function importLaunch27JobsForDate(date: string, options: { markMis
     seenBookingIds.add(booking.id);
     const sourceIsActive = isActiveLaunch27Booking(booking);
     if (sourceIsActive) active++;
-    const existing = await db.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, booking.id)).limit(1);
+    const existing = await db.select({ id: leadflowJobs.id, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, booking.id)).limit(1);
+    // A visit that belongs to a native LeadFlow booking (e.g. a migrated one) is managed in LeadFlow: never overwrite it.
+    if (existing.length > 0 && existing[0].bookingId !== null) { protectedNative++; continue; }
     const { staffNotes, ...jobValues } = launch27BookingToLeadflowJob(booking, date);
     const values = {
       ...jobValues,
@@ -223,8 +230,9 @@ export async function importLaunch27JobsForDate(date: string, options: { markMis
       created++;
     } catch (error) {
       if (!isDuplicateEntry(error)) throw error;
-      const raced = await db.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, booking.id)).limit(1);
+      const raced = await db.select({ id: leadflowJobs.id, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, booking.id)).limit(1);
       if (raced.length === 0) throw error;
+      if (raced[0].bookingId !== null) { protectedNative++; continue; }
       await db.update(leadflowJobs).set(values).where(eq(leadflowJobs.id, raced[0].id));
       if (placeholder && options.mergeExistingDuplicates) {
         consumedPlaceholderIds.add(placeholder.id);
@@ -238,14 +246,14 @@ export async function importLaunch27JobsForDate(date: string, options: { markMis
   if (options.markMissing) {
     const importedForDate = await db.select({ id: leadflowJobs.id, launch27BookingId: leadflowJobs.launch27BookingId, bookingStatus: leadflowJobs.bookingStatus })
       .from(leadflowJobs)
-      .where(and(eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_LAUNCH27), eq(leadflowJobs.jobDate, date)));
+      .where(and(eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_LAUNCH27), isNull(leadflowJobs.bookingId), eq(leadflowJobs.jobDate, date)));
     for (const job of importedForDate) {
       if (!shouldMarkImportedLaunch27JobMissing(job, returnedBookingIds)) continue;
       await db.update(leadflowJobs).set({ bookingStatus: "missing_from_launch27", missingFromLaunch27At: new Date() }).where(eq(leadflowJobs.id, job.id));
       sourceMissing++;
     }
   }
-  return { date, fetched: response.fetched, active, created, updated, alreadyPresent, sourceMissing, error: null };
+  return { date, fetched: response.fetched, active, created, updated, alreadyPresent, sourceMissing, protectedNative, error: null };
 }
 
 export async function importNextThirtyDaysOfLaunch27Jobs(now = new Date()): Promise<{
@@ -295,7 +303,7 @@ export async function importNextThirtyDaysOfLaunch27Jobs(now = new Date()): Prom
 export async function refreshImportedLaunch27JobDetails(): Promise<{ checked: number; refreshed: number; dateErrors: number }> {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
-  const imported = await db.select().from(leadflowJobs).where(eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_LAUNCH27));
+  const imported = await db.select().from(leadflowJobs).where(and(eq(leadflowJobs.origin, LEADFLOW_JOB_ORIGIN_LAUNCH27), isNull(leadflowJobs.bookingId)));
   const jobsByDate = new Map<string, LeadflowJob[]>();
   for (const job of imported) jobsByDate.set(job.jobDate, [...(jobsByDate.get(job.jobDate) ?? []), job]);
   let refreshed = 0;

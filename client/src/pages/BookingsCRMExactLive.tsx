@@ -125,6 +125,8 @@ const labelRecurrence = (value: string | null | undefined) => {
   const normalized = typeof value === "string" && value.trim() ? value : "one-time";
   return normalized === "biweekly"
     ? "Every 2 weeks"
+    : normalized === "triweekly"
+      ? "Every 3 weeks"
     : normalized === "one-time"
       ? "One-time"
       : normalized.charAt(0).toUpperCase() + normalized.slice(1);
@@ -989,7 +991,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
               </div>
             ) : active.source === "booking" ? (
               <div className="bcr-choice-grid">
-                {(["one-time", "weekly", "biweekly", "monthly"] as const).map(
+                {(["one-time", "weekly", "biweekly", "triweekly", "monthly"] as const).map(
                   frequency => (
                     <button
                       type="button"
@@ -1542,6 +1544,18 @@ function BookingDetailDrawer({ model }: { model: any }) {
               {model.updateBookingDetails.isPending || model.bookingSavePending
                 ? "Saving…"
                 : "Save booking updates"}
+            </button>
+          )}
+          {active.source === "booking" && active.recurrence !== "one-time" && model.activeAppointmentJobId != null
+            && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && appointment.state === "scheduled" && !appointment.bookingVisit) && (
+            <button
+              type="button"
+              className="bcr-cancel-booking bcr-skip-visit"
+              disabled={model.skipAppointmentPending}
+              onClick={model.skipActiveAppointment}
+              title="Skips only the selected appointment. The recurring schedule continues."
+            >
+              {model.skipAppointmentPending ? "Skipping…" : "Skip this visit"}
             </button>
           )}
           <button

@@ -3511,7 +3511,7 @@ export default function CsInbox({ onSwitchTab, activeFilter: filterProp, setActi
                           const time = job.serviceDateTime
                             ? new Date(job.serviceDateTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
                             : "—";
-                          const launch27Url = job.bookingId
+                          const launch27Url = Number(job.bookingId) > 0
                             ? `https://maidsinblack.launch27.com/admin/bookings/${job.bookingId}`
                             : null;
                           const clientPhone10 = (job.customerPhone ?? "").replace(/[^\d]/g, "").slice(-10);
@@ -3761,7 +3761,7 @@ export default function CsInbox({ onSwitchTab, activeFilter: filterProp, setActi
                       {/* Today's job if any */}
                       {clientProfile?.todayJob && (() => {
                         const tj = clientProfile.todayJob;
-                        const tjUrl = tj.bookingId ? `https://maidsinblack.launch27.com/admin/bookings/${tj.bookingId}` : null;
+                        const tjUrl = Number(tj.bookingId) > 0 ? `https://maidsinblack.launch27.com/admin/bookings/${tj.bookingId}` : null;
                         const TjCard = tjUrl ? "a" : "div";
                         return (
                           <div>
@@ -3798,7 +3798,7 @@ export default function CsInbox({ onSwitchTab, activeFilter: filterProp, setActi
                           <div className="text-xs uppercase tracking-[0.18em] text-slate-400 mt-8 pt-6 border-t border-slate-100 mb-3">Recent history</div>
                           <div className="space-y-2">
                             {clientProfile.recentJobs.map((job: { date: string | null; address: string | null; serviceType: string | null; status: string; price: number | null; bookingId: string | null }, i: number) => {
-                              const l27Url = job.bookingId
+                              const l27Url = Number(job.bookingId) > 0
                                 ? `https://maidsinblack.launch27.com/admin/bookings/${job.bookingId}`
                                 : null;
                               const CardEl = l27Url ? "a" : "div";
@@ -4238,7 +4238,7 @@ export default function CsInbox({ onSwitchTab, activeFilter: filterProp, setActi
           const time = job.serviceDateTime
             ? new Date(job.serviceDateTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
             : "—";
-          const launch27Url = job.bookingId
+          const launch27Url = Number(job.bookingId) > 0
             ? `https://maidsinblack.launch27.com/admin/bookings/${job.bookingId}`
             : null;
           const clientPhone10 = (job.customerPhone ?? "").replace(/[^\d]/g, "").slice(-10);

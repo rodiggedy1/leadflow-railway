@@ -36,6 +36,8 @@ import {
   customPayRules,
   confirmationCalls,
   scheduleAssignments,
+  leadflowJobs,
+  schedulingTeams,
 } from "../drizzle/schema";
 import { sendSms } from "./openphone";
 import { storagePut, generateThumbnail } from "./storage";
@@ -125,6 +127,110 @@ async function deleteCleanerJobWithAudit(
     });
     throw error;
   }
+}
+
+/**
+ * Native LeadFlow visits into the operations table (owner-approved 2026-11-30). Field Management (reminders, client
+ * pre-job texts, no-show alerts, check-in calls), ETA calls, tracker texts, schedule confirmations and the ops summary
+ * read cleaner_jobs, which only the "Sync from Launch27" button fills. The same button now also writes the date's native
+ * visits there, so those features work for every native booking, with no change to any of them.
+ * - Key: bookingId = -leadflow_jobs.id (never a Launch27 ID); the existing unique (bookingId, cleanerProfileId) index
+ *   prevents duplicates. Team: scheduling_teams.id -> its Launch27 team ID -> the cleaner profile, as the team portal does.
+ * - No duplicates with Launch27: when the same customer (phone) already has a Launch27 row that day, the Launch27 row
+ *   stays the only one (unchanged behavior for customers kept in both systems).
+ * - Visits no longer active on that date (skipped, cancelled, moved) leave, exactly like a stale Launch27 row.
+ * - Pay fields stay empty: native visits are paid through team pay, and classic payroll reads Launch27 rows only.
+ */
+export interface NativeFeedResult { visits: number; created: number; updated: number; removed: number; sameCustomerInLaunch27: number; teamNotLinked: number; errors: string[] }
+const NATIVE_FEED_INACTIVE = ["cancelled", "canceled", "rescheduled", "missing_from_launch27"];
+const phoneKey = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "").slice(-10);
+
+export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, auditRun: CleanerJobsAuditRun): Promise<NativeFeedResult> {
+  const result: NativeFeedResult = { visits: 0, created: 0, updated: 0, removed: 0, sameCustomerInLaunch27: 0, teamNotLinked: 0, errors: [] };
+  const visits = await db.select().from(leadflowJobs)
+    .where(and(eq(leadflowJobs.jobDate, dateStr), isNotNull(leadflowJobs.bookingId), notInArray(leadflowJobs.bookingStatus, NATIVE_FEED_INACTIVE)));
+  result.visits = visits.length;
+  const launch27Phones = new Set((await db.select({ phone: cleanerJobs.customerPhone }).from(cleanerJobs)
+    .where(and(eq(cleanerJobs.jobDate, dateStr), sql`${cleanerJobs.bookingId} > 0`, ne(cleanerJobs.bookingStatus, "rescheduled"))))
+    .map((row: { phone: string | null }) => phoneKey(row.phone)).filter(Boolean));
+  const keep = new Set<number>(); // cleaner_jobs ids that stay
+  for (const visit of visits) {
+    try {
+      if (launch27Phones.has(phoneKey(visit.customerPhone))) { result.sameCustomerInLaunch27++; continue; }
+      let team = { id: 0, title: "Unassigned", share: 0 };
+      if (visit.teamId !== null) {
+        const [scheduling] = await db.select({ launch27TeamId: schedulingTeams.launch27TeamId, name: schedulingTeams.name }).from(schedulingTeams)
+          .where(eq(schedulingTeams.id, visit.teamId)).limit(1);
+        if (!scheduling?.launch27TeamId) { result.teamNotLinked++; continue; }
+        team = { id: scheduling.launch27TeamId, title: visit.teamName ?? scheduling.name, share: 0 };
+      }
+      const profile = await resolveCleanerProfile(db, team);
+      const jobData = {
+        bookingId: -visit.id,
+        cleanerProfileId: profile.id,
+        cleanerName: team.title,
+        teamName: team.title,
+        teamId: team.id || null,
+        jobDate: dateStr,
+        serviceDateTime: visit.serviceDateTime,
+        customerName: visit.customerName,
+        customerPhone: visit.customerPhone ?? null,
+        jobAddress: visit.jobAddress ?? null,
+        serviceType: visit.serviceName ?? null,
+        bedrooms: visit.bedrooms ?? null,
+        bathrooms: visit.bathrooms ?? null,
+        frequency: visit.frequency ?? null,
+        bookingStatus: visit.teamId === null ? "unassigned" : visit.bookingStatus,
+        customerNotes: visit.customerNotes ?? null,
+        jobRevenue: String((visit.jobTotalCents ?? 0) / 100),
+        extras: visit.extras ?? null,
+        hasStripeCard: visit.hasStripeCard ? 1 : 0,
+        paymentBrand: visit.paymentBrand ?? null,
+        paymentLast4: visit.paymentLast4 ?? null,
+      };
+      const [existing] = await db.select({ id: cleanerJobs.id, bookingStatus: cleanerJobs.bookingStatus }).from(cleanerJobs)
+        .where(and(eq(cleanerJobs.bookingId, -visit.id), eq(cleanerJobs.cleanerProfileId, profile.id))).limit(1);
+      if (existing) {
+        const terminal = existing.bookingStatus === "completed" || existing.bookingStatus === "cancelled";
+        await db.update(cleanerJobs).set(terminal ? (({ bookingStatus, ...rest }) => rest)(jobData) : jobData).where(eq(cleanerJobs.id, existing.id));
+        keep.add(existing.id);
+        result.updated++;
+        if (jobData.bookingStatus === "assigned" && !terminal && existing.bookingStatus !== "assigned" && existing.bookingStatus !== "rescheduled") {
+          const { maybeTriggerLateAssignmentSms } = await import("./fieldMgmtEngine");
+          maybeTriggerLateAssignmentSms(existing.id, existing.bookingStatus).catch(err => console.error(`[Sync] Late-assignment SMS error for job ${existing.id}:`, err));
+        }
+      } else {
+        try {
+          const [ins] = await db.insert(cleanerJobs).values({ ...jobData, completedJobId: 0, photoSubmitted: 0, flagged: 0, trackerToken: generateTrackerToken() });
+          const newJobId = (ins as any).insertId as number;
+          keep.add(newJobId);
+          result.created++;
+          if (jobData.bookingStatus === "assigned") {
+            const { maybeTriggerLateAssignmentSms } = await import("./fieldMgmtEngine");
+            maybeTriggerLateAssignmentSms(newJobId, null).catch(err => console.error(`[Sync] New assignment SMS error for job ${newJobId}:`, err));
+          }
+        } catch (insertErr: any) {
+          if (insertErr?.code !== "ER_DUP_ENTRY") throw insertErr;
+        }
+      }
+    } catch (err) {
+      result.errors.push(`LeadFlow visit ${visit.id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  // Native-fed rows of this date that no longer match an active native visit (skipped, cancelled, moved, team changed,
+  // or now covered by the customer's Launch27 row) leave, with the same confirmation-call rule as stale Launch27 rows.
+  const fed = await db.select({ id: cleanerJobs.id }).from(cleanerJobs).where(and(eq(cleanerJobs.jobDate, dateStr), sql`${cleanerJobs.bookingId} < 0`));
+  for (const row of fed as Array<{ id: number }>) {
+    if (keep.has(row.id)) continue;
+    const hasConfCalls = (await db.select({ id: confirmationCalls.id }).from(confirmationCalls)
+      .where(and(eq(confirmationCalls.cleanerJobId, row.id), eq(confirmationCalls.jobDate, dateStr))).limit(1)).length > 0;
+    await db.delete(scheduleAssignments).where(eq(scheduleAssignments.cleanerJobId, row.id));
+    if (hasConfCalls) await db.update(cleanerJobs).set({ bookingStatus: "rescheduled" }).where(eq(cleanerJobs.id, row.id));
+    else await deleteCleanerJobWithAudit(db, auditRun, { launch27FetchedCount: null, responseState: "native_visits", deletionReason: "stale_cleanup",
+      deleteSiteName: "native_visit_feed", candidateCleanerJobIds: [row.id] } as any);
+    result.removed++;
+  }
+  return result;
 }
 
 /** Generate a URL-safe random tracker token (32 chars). */
@@ -2264,15 +2370,16 @@ export const qualityRouter = router({
       let staleMarked = 0;
       try {
         const freshBookingIds = bookings.map((b) => b.id);
+        // Rows fed from native LeadFlow visits (negative bookingId) are kept right by syncNativeVisitsIntoCleanerJobs below.
         const staleRows = freshBookingIds.length > 0
           ? await db
               .select({ id: cleanerJobs.id, customerName: cleanerJobs.customerName })
               .from(cleanerJobs)
-              .where(and(eq(cleanerJobs.jobDate, dateStr), notInArray(cleanerJobs.bookingId, freshBookingIds)))
+              .where(and(eq(cleanerJobs.jobDate, dateStr), notInArray(cleanerJobs.bookingId, freshBookingIds), sql`${cleanerJobs.bookingId} > 0`))
           : await db
               .select({ id: cleanerJobs.id, customerName: cleanerJobs.customerName })
               .from(cleanerJobs)
-              .where(eq(cleanerJobs.jobDate, dateStr));
+              .where(and(eq(cleanerJobs.jobDate, dateStr), sql`(${cleanerJobs.bookingId} IS NULL OR ${cleanerJobs.bookingId} > 0)`));
         for (const row of staleRows) {
           const hasConfCalls = (await db
             .select({ id: confirmationCalls.id })
@@ -2324,6 +2431,15 @@ export const qualityRouter = router({
         errors.push(`Stale cleanup error: ${staleErr instanceof Error ? staleErr.message : String(staleErr)}`);
       }
 
+      // Native LeadFlow visits of the same date feed the same operations (owner-approved 2026-11-30).
+      let nativeVisits: NativeFeedResult | null = null;
+      try {
+        nativeVisits = await syncNativeVisitsIntoCleanerJobs(db, dateStr, auditRun);
+        errors.push(...nativeVisits.errors);
+      } catch (nativeErr) {
+        errors.push(`LeadFlow visits: ${nativeErr instanceof Error ? nativeErr.message : String(nativeErr)}`);
+      }
+
       logCleanerJobsAudit(auditRun, {
         event: "sync_complete",
         launch27FetchedCount: bookings.length,
@@ -2336,6 +2452,7 @@ export const qualityRouter = router({
         jobsUpdated: updated,
         teamReassignRemoved,
         staleMarked,
+        nativeVisits,
         errors,
       };
     }),

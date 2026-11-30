@@ -158,7 +158,7 @@ export default function CsRightPanelTeam({ selected }: Props) {
                   const time = job.serviceDateTime
                     ? new Date(job.serviceDateTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
                     : "—";
-                  const launch27Url = job.bookingId
+                  const launch27Url = Number(job.bookingId) > 0
                     ? `https://maidsinblack.launch27.com/admin/bookings/${job.bookingId}`
                     : null;
                   const clientPhone10 = (job.customerPhone ?? "").replace(/[^\d]/g, "").slice(-10);

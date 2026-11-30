@@ -1,4 +1,6 @@
 import { TRPCError } from "@trpc/server";
+import { replaceFutureVisitsForNewFrequency } from "./nativeRecurrenceHorizon";
+import { skipNativeVisit } from "./bookingSkipVisitService";
 import { and, asc, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { internalExactBookingRouter } from "./internalExactBookingRouter";
@@ -89,6 +91,7 @@ const NATIVE_BOOKING_RECURRENCES = [
   "one-time",
   "weekly",
   "biweekly",
+  "triweekly", // native bookings only (staff/AI edits); the public /book options are unchanged (owner, 2026-11-30)
   "monthly",
 ] as const;
 
@@ -178,9 +181,10 @@ function nativeBookingFutureVisitTotalCents(
 ) {
   if (recurrence === "one-time") return null;
   if (isPublicBookingPriceSnapshot(booking.priceSnapshot)) {
+    // Tri-weekly has no public price: it gets the 10% recurring discount, the same as monthly (owner, 2026-11-30).
     return calculatePublicBookingPrice({
       ...booking.priceSnapshot.input,
-      recurrence,
+      recurrence: recurrence === "triweekly" ? "monthly" : recurrence,
     }).futureVisitTotalCents;
   }
   return booking.futureVisitTotalCents;
@@ -656,6 +660,10 @@ export async function updateCanonicalBookingDetails(
         : null,
       scheduleChanged ? { commercialOnly: true, selectedJobId, futureJobIds: commercialFutureJobIds } : undefined,
     );
+  // A new frequency on a recurring booking: its not-yet-happened future visits move to the new schedule (only while
+  // recurring visits are switched on; otherwise unchanged, as before). Owner, 2026-11-30.
+  if (recurrence !== booking.recurrence && recurrence !== "one-time" && booking.recurrence !== "one-time")
+    await replaceFutureVisitsForNewFrequency(tx as never, booking.id);
 
   return {
     bookingId: booking.id,
@@ -1218,6 +1226,16 @@ export const bookingsRouter = router({
         });
       publishNativeBookingRefresh();
       return cancelled;
+    }),
+  /** Skip ONE visit of a recurring booking; the schedule continues (owner-approved 2026-11-30). */
+  skipAppointment: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive(), jobId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const result = await skipNativeVisit(db, { bookingId: input.bookingId, jobId: input.jobId, actorAgentId: ctx.agent.agentId });
+      publishNativeBookingRefresh();
+      return result;
     }),
   staffRequests: bookingsAgentProcedure
     .input(z.object({ limit: z.number().int().min(1).max(200).default(200) }))
