@@ -10,9 +10,9 @@
  * Launch27 bookings and team changes always stay with staff. No extra AI call is made.
  */
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { cleanerProfiles, leadflowJobs, teamAvailabilityCheckins, teamDayConfig, teamDayUnavailability } from "../../drizzle/schema";
+import { cleanerProfiles, leadflowJobs, schedulingTeams, teamAvailabilityCheckins, teamDayConfig, teamDayUnavailability } from "../../drizzle/schema";
 import {
-  AUTOPILOT_ACTION_SETTINGS, AUTOPILOT_MASTER_SETTING, LEADFLOW_AI_ACTOR, formatArrivalWindow, formatBookingDate, formatBookingTime, teamNoticeDraft,
+  AUTOPILOT_MASTER_SETTING, LEADFLOW_AI_ACTOR, autopilotSettingFor, formatArrivalWindow, formatBookingDate, formatBookingTime, teamNoticeDraft,
   type Autopilot, type BookingActionAssessment, type BookingActionRecord,
 } from "../../shared/claudeBookingActions";
 import type { CustomerTask } from "../../shared/claudeCustomerTasks";
@@ -44,7 +44,8 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   const view = await actions.getBookingActionView(db, taskId);
   if (!view) return "off";
   const { record, assessment } = view;
-  const setting = AUTOPILOT_ACTION_SETTINGS[record.request.type];
+  // One appointment: the reschedule switch. The recurring schedule ("this and future"): its own switch (owner, 2026-11-30).
+  const setting = autopilotSettingFor(record.request);
   if (!setting || !await on(AUTOPILOT_MASTER_SETTING) || !await on(setting)) return "off";
   // Only Claude's own proposal, untouched by staff, and only once.
   if (record.source !== "claude" || record.status !== "proposed" || record.revision !== 1 || record.autopilot) return "off";
@@ -63,6 +64,9 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     : source.source === "both" ? "The customer has Launch27 and LeadFlow bookings: check which one they mean." : "LeadFlow couldn't confirm which booking system this is.");
   if (!assessment || !assessment.executable || !assessment.visit) reasons.push(...(assessment?.manualReasons.length ? assessment.manualReasons : ["LeadFlow couldn't match exactly one appointment."]));
   if (record.request.type === "reschedule_visit" && !record.request.newTime && !assessment?.visit?.arrivalWindow) reasons.push("The customer didn't give the new time.");
+  // Short gap (a clarification threshold): only once the customer has confirmed it is fine.
+  if (record.request.type === "reschedule_visit" && assessment?.shortGap && !record.request.shortGapConfirmed)
+    reasons.push(`The new date is only ${assessment.shortGap.days} day${assessment.shortGap.days === 1 ? "" : "s"} from the cleaning on ${formatBookingDate(assessment.shortGap.date)}, and the customer hasn't confirmed that's fine. Ask them whether to keep it or adjust the schedule.`);
   const latest = await latestCustomerMessage(db, task as SmsTask);
   if (latest === "newer") reasons.push("The customer sent another message after this request. Read it before changing the booking.");
   if (latest === "unknown") reasons.push("LeadFlow couldn't confirm this is the customer's latest message.");
@@ -92,7 +96,11 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // Flags for staff (nothing is charged): possible fees, and known conflicts from the existing scheduling information.
   for (const warning of assessment!.warnings) if (/^Within 24 hours/.test(warning)) remaining.push(`Fee check: ${warning}`);
   if (record.request.type === "reschedule_visit") {
-    for (const conflict of await knownScheduleConflicts(db, current.execution!.jobId)) remaining.push(`Possible schedule conflict: ${conflict}`);
+    // Flagged for staff; the customer's reschedule itself goes ahead. A schedule change checks every moved appointment.
+    const ids = current.execution!.series?.moved.map(move => move.jobId) ?? [current.execution!.jobId], conflicts: string[] = [];
+    for (const id of ids) for (const conflict of await knownScheduleConflicts(db, id)) if (!conflicts.includes(conflict)) conflicts.push(conflict);
+    for (const conflict of conflicts.slice(0, 5)) remaining.push(`Possible schedule conflict: ${conflict}`);
+    if (conflicts.length > 5) remaining.push(`Possible schedule conflict: ${conflicts.length - 5} more on later appointments. Check the Day Board.`);
   }
 
   // 4. Text the team (instructions; the existing team notice).
@@ -127,6 +135,8 @@ function approvedTeamNotice(record: BookingActionRecord, assessment: BookingActi
 }
 function changeLine(record: BookingActionRecord): string {
   const execution = record.execution!, change = execution.change, before = when(execution.previous.date, execution.previous.time);
+  if (record.request.type === "reschedule_visit" && execution.series) return `Changed the recurring schedule: ${before} → ${when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow)}`
+    + ` and every later appointment (${execution.series.moved.length} moved; ${execution.series.recurrence}, prices, team and instructions unchanged).`;
   if (record.request.type === "reschedule_visit") return `Rescheduled ${before} → ${when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow)}${execution.expected.arrivalWindow ? " (arrival window kept)" : ""}.`;
   if (record.request.type === "cancel_visit") return `Cancelled the one-time cleaning on ${before}.`;
   if (change?.kind === "skip_visit") return `Skipped ${before}${change.continuation ? `; next cleaning ${when(change.continuation.date, change.continuation.time)} (regular schedule)` : ""}.`;
@@ -145,7 +155,7 @@ async function latestCustomerMessage(db: BookingActionDb, task: SmsTask): Promis
 /** Known conflicts for the team on the new date, from the existing scheduling information only (read-only). */
 export async function knownScheduleConflicts(db: BookingActionDb, jobId: number): Promise<string[]> {
   const [job] = await db.select({ id: leadflowJobs.id, teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName, jobDate: leadflowJobs.jobDate,
-    serviceDateTime: leadflowJobs.serviceDateTime }).from(leadflowJobs).where(eq(leadflowJobs.id, jobId)).limit(1);
+    serviceDateTime: leadflowJobs.serviceDateTime, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.id, jobId)).limit(1);
   if (!job?.teamId) return [];
   const team = job.teamName ?? "The team", day = formatBookingDate(job.jobDate), found: string[] = [];
   const time = job.serviceDateTime ? new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(job.serviceDateTime)) : null;
@@ -165,7 +175,12 @@ export async function knownScheduleConflicts(db: BookingActionDb, jobId: number)
     if (config?.earliest && time && time < config.earliest) found.push(`${team} starts no earlier than ${formatBookingTime(config.earliest)} on ${day}.`);
   } catch { /* not available */ }
   try {
-    const profiles = await db.select({ id: cleanerProfiles.id }).from(cleanerProfiles).where(and(eq(cleanerProfiles.launch27TeamId, job.teamId), eq(cleanerProfiles.isActive, 1)));
+    // The team's cleaner profile is keyed by its Launch27 team ID; a LeadFlow visit stores the scheduling team ID (the
+    // same mapping the cleaner portal uses). An imported Launch27 visit already stores the Launch27 team ID.
+    const [mapped] = job.bookingId === null ? [{ launch27TeamId: job.teamId }]
+      : await db.select({ launch27TeamId: schedulingTeams.launch27TeamId }).from(schedulingTeams).where(eq(schedulingTeams.id, job.teamId)).limit(1);
+    const profileTeamId = mapped?.launch27TeamId ?? null;
+    const profiles = profileTeamId === null ? [] : await db.select({ id: cleanerProfiles.id }).from(cleanerProfiles).where(and(eq(cleanerProfiles.launch27TeamId, profileTeamId), eq(cleanerProfiles.isActive, 1)));
     if (profiles.length) {
       const [checkin] = await db.select({ isAvailable: teamAvailabilityCheckins.isAvailable, maxJobs: teamAvailabilityCheckins.maxJobs }).from(teamAvailabilityCheckins)
         .where(and(inArray(teamAvailabilityCheckins.cleanerProfileId, profiles.map(row => row.id)), eq(teamAvailabilityCheckins.availabilityDate, job.jobDate)))

@@ -35,6 +35,8 @@ export type Launch27MigrationMarker = {
   /** The Launch27 service text and the date of the first migrated Launch27 visit: the schedule's rhythm, for matching. */
   launch27Service?: string;
   launch27AnchorDate?: string;
+  /** Labelled "Monthly" in Launch27 but repeating every 28 days: migrated as every 4 weeks (owner, 2026-11-30). */
+  launch27Rhythm?: "fourweekly";
 };
 
 export const launch27PhoneKey = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "").slice(-10);
@@ -102,7 +104,9 @@ export function launch27MigrationRecurrence(name: string | null | undefined): Mi
  * A cancelled or ended migrated booking still matches for 90 days after its last change (Launch27 may still list visits it
  * keeps for billing); after that its Launch27 visits show up again instead of being hidden for ever.
  */
-export type MigratedScheduleEntry = { bookingId: number; phoneKey: string; addressKey: string; serviceKey: string; recurrence: MigrationRecurrence; anchorDate: string };
+export type MigratedScheduleEntry = { bookingId: number; phoneKey: string; addressKey: string; serviceKey: string; recurrence: MigrationRecurrence; anchorDate: string;
+  /** The recurrence Launch27's frequency label reads as, when it differs from the rhythm (a "Monthly" label repeating every 28 days). */
+  launch27Recurrence?: MigrationRecurrence };
 export type MigratedLaunch27Registry = { entries: MigratedScheduleEntry[]; bookingIds: ReadonlySet<number> };
 const ENDED_GRACE_MS = 90 * 86_400_000;
 export const launch27ServiceKey = (value: string | null | undefined) => (value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
@@ -136,8 +140,10 @@ export async function loadMigratedLaunch27Registry(db: { select: (...args: any[]
     const ended = ["cancelled", "canceled", "expired"].includes(String(row.status ?? "").trim().toLowerCase());
     const changedAt = new Date(row.updatedAt as string | Date).getTime();
     if (ended && !(Number.isFinite(changedAt) && now.getTime() - changedAt <= ENDED_GRACE_MS)) continue;
+    const everyFourWeeks = recurrence === "monthly" && marker.launch27Rhythm === "fourweekly";
     entries.push({ bookingId: Number(row.id), phoneKey: marker.phoneKey, addressKey: marker.addressKey, serviceKey: launch27ServiceKey(marker.launch27Service ?? row.serviceName),
-      recurrence, anchorDate: marker.launch27AnchorDate ?? String(row.requestedLocalDate ?? "") });
+      recurrence: everyFourWeeks ? "fourweekly" : recurrence, anchorDate: marker.launch27AnchorDate ?? String(row.requestedLocalDate ?? ""),
+      ...(everyFourWeeks ? { launch27Recurrence: recurrence } : {}) });
   }
   // Every migrated booking (any status): its visits keep their Launch27 IDs and belong to LeadFlow.
   return { entries, bookingIds: new Set(rows.map(row => Number(row.id))) };
@@ -156,7 +162,7 @@ export function migratedScheduleOf(registry: MigratedLaunch27Registry, visit: { 
   const phone = launch27PhoneKey(visit.phone), address = launch27AddressKey(visit.address), service = launch27ServiceKey(visit.service);
   if (!phone || !address) return null;
   const entry = registry.entries.find(candidate => candidate.phoneKey === phone && candidate.addressKey === address && candidate.serviceKey === service
-    && candidate.recurrence === recurrence && visit.date >= candidate.anchorDate && onLaunch27Cadence(recurrence, candidate.anchorDate, visit.date));
+    && (candidate.launch27Recurrence ?? candidate.recurrence) === recurrence && visit.date >= candidate.anchorDate && onLaunch27Cadence(candidate.recurrence, candidate.anchorDate, visit.date));
   return entry?.bookingId ?? null;
 }
 

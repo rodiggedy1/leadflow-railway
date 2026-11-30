@@ -24,7 +24,15 @@ describe("SMS instructions: one added paragraph, the rest byte-identical", () =>
     const existing = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(0, cut);
     expect(createHash("sha256").update(existing).digest("hex")).toBe("cee687aec044427a896956bee5ba12d4bff04fbbdb6b4a90d64702f1e593c0cc");
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.split(ADDED)).toHaveLength(2);
-    const added = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(cut);
+    // Recurring reschedule (owner-approved 2026-11-30): exactly one more paragraph, after this one; everything before is unchanged.
+    const RECURRING = "\nRECURRING RESCHEDULE (";
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.split(RECURRING)).toHaveLength(2);
+    const recurring = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.indexOf(RECURRING));
+    expect(recurring.length).toBeLessThan(1800);
+    for (const phrase of ['"scope":"future"', 'Use "visit" without asking when the customer names one appointment', "ask which in replyText and omit bookingAction",
+      "never change the whole schedule for a one-appointment request", "fewer than 4 (weekly), 7 (every 2 weeks), 10 (every 3 weeks) or 14 (every 4 weeks or monthly) days",
+      '"shortGapConfirmed":true', "bookingContext.scheduledVisits"]) expect(recurring).toContain(phrase);
+    const added = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(cut, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.indexOf(RECURRING));
     expect(added.length).toBeLessThan(1200);
     for (const phrase of ['{"type":"skip_visit"}', "never for stopping or cancelling all cleanings", '"type":"update_instructions"', '"type":"reassign_team"',
       'scope "future" (that visit and every later one) only when the customer clearly says so', "The same staff-approval rule applies."]) expect(added).toContain(phrase);

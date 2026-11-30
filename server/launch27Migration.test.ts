@@ -42,6 +42,23 @@ describe("Launch27 migration: frequencies, discounts and identity", () => {
     expect(isMigratedBookingVisit(registry, 41)).toBe(true);
     expect(isMigratedBookingVisit(registry, 42)).toBe(false);
   });
+  it("\"Monthly\" in Launch27 with every visit exactly 28 days apart migrates as every 4 weeks; a real monthly schedule stays monthly (owner, 2026-11-30)", () => {
+    const window = { startDate: "2026-12-01", endDate: "2027-03-31" };
+    const group = (dates: string[], frequency = "Monthly (10%OFF)") =>
+      groupLaunch27Schedules(dates.map((date, i) => ({ date, booking: booking(500 + i, `${date}T15:00:00.000Z`, { frequency }) })), window)[0];
+    expect(group(["2026-12-07", "2027-01-04", "2027-02-01"])).toMatchObject({ recurrence: "fourweekly", launch27Frequency: "Monthly (10%OFF)", discountLabel: "10% off" });
+    expect(group(["2026-12-07", "2027-01-07", "2027-02-07"]).recurrence).toBe("monthly");         // same date each month
+    expect(group(["2026-12-07", "2027-01-04", "2027-02-07"]).recurrence).toBe("monthly");         // not every gap is 28 days
+    expect(group(["2026-12-07"]).recurrence).toBe("monthly");                                     // one visit: nothing to tell
+    expect(group(["2026-12-07", "2026-12-21"], "Every 2 Weeks").recurrence).toBe("biweekly");     // other frequencies untouched
+    // Sync protection: Launch27 keeps labelling the later visits "Monthly"; they are recognised on the 28-day rhythm only.
+    const registry = { bookingIds: new Set([51]), entries: [{ bookingId: 51, phoneKey: launch27PhoneKey("+13025550101"), addressKey: launch27AddressKey("1 Test St, Testville"),
+      serviceKey: "2 bedrooms", recurrence: "fourweekly" as const, launch27Recurrence: "monthly" as const, anchorDate: "2026-12-07" }] };
+    const visit = { phone: "(302) 555-0101", address: "1 test st testville", frequency: "Monthly (10%OFF)", service: "2 Bedrooms", date: "2027-03-01" };
+    expect(migratedScheduleOf(registry, visit)).toBe(51);                                          // 12 weeks after the anchor
+    expect(migratedScheduleOf(registry, { ...visit, date: "2027-03-07" })).toBeNull();             // the same date next month is not this schedule
+    expect(migratedScheduleOf(registry, { ...visit, frequency: "Every 4 Weeks" })).toBeNull();     // another Launch27 frequency
+  });
   it.each([
     ["weekly", "2026-12-07", "2026-12-28", true], ["weekly", "2026-12-07", "2026-12-29", false],
     ["biweekly", "2026-12-07", "2026-12-21", true], ["biweekly", "2026-12-07", "2026-12-14", false],

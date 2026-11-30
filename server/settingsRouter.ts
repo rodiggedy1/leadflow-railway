@@ -315,6 +315,13 @@ const DEFAULT_SETTINGS = [
     fieldType: "toggle",
   },
   {
+    key: "autoBookingRescheduleSeries",
+    value: "false",
+    label: "AI: automatically reschedule recurring schedules",
+    description: "Only when the customer clearly asks to change their regular schedule (for example: from now on) or confirms it when asked. Moves that appointment and every later one to the new day and time; frequency, prices, team and instructions stay the same, and past appointments never change. Separate from rescheduling one appointment.",
+    fieldType: "toggle",
+  },
+  {
     key: "autoBookingCancel",
     value: "false",
     label: "AI: cancel one-time bookings",
