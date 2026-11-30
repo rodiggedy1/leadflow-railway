@@ -90,7 +90,7 @@ export default function Launch27MigrationPanel() {
             </div>
             {expanded && <div style={{ padding: "8px 0 4px 52px", fontSize: 13 }}>
               <p>{row.customerPhone} · {row.customerEmail} · {row.address}</p>
-              <p>{row.serviceName} · {row.hourly ? row.hourly.label : `${row.bedrooms ?? "?"} bed · ${row.bathrooms ?? "?"} bath`}{row.extras.length ? ` · Extras: ${row.extras.join(", ")}` : ""}</p>
+              <p>{row.serviceName} · {row.hourly ? row.hourly.label : row.homeLabel ?? `${row.bedrooms ?? "?"} bed · ${row.bathrooms ?? "?"} bath`}{row.extras.length ? ` · Extras: ${row.extras.join(", ")}` : ""}</p>
               {row.instructions && <p><b>Instructions:</b> {row.instructions}</p>}
               {row.staffNotes && <p><b>Staff notes:</b> {row.staffNotes}</p>}
               <p>Stripe customer (kept for the payment migration): {maskStripe(row.stripeCustomerId)}</p>
@@ -104,6 +104,13 @@ export default function Launch27MigrationPanel() {
         })}
         {!schedules.length && <div className="settings-live-empty">No schedules{filter === "all" ? " in this window" : " with this status"}.</div>}
       </div>
+      {data.services.length > 0 && <details style={{ paddingTop: 10 }} aria-label="Launch27 services in this window">
+        <summary><b>Launch27 services in this window ({data.services.length})</b> · how each one is migrated</summary>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}><thead><tr><th align="left">Launch27 service</th><th align="left">Schedules</th><th align="left">Migrated as</th><th align="left">Shown as</th><th align="left">Launch27 fields</th></tr></thead>
+          <tbody>{data.services.map(service => <tr key={service.name}><td>{service.name || "—"}</td><td>{service.schedules} ({service.visits} visits)</td>
+            <td style={{ color: service.treatedAs.includes("needs home details") ? "#b42318" : undefined }}>{service.treatedAs.join(" / ")}</td><td>{service.details.join(" / ")}</td>
+            <td>{service.launch27Parameters.join(", ") || "—"}</td></tr>)}</tbody></table>
+      </details>}
       {lastOutcomes.length > 0 && <div style={{ paddingTop: 10 }} aria-label="Last migration results">
         <b>Last migration</b>
         {lastOutcomes.map(outcome => <small key={outcome.key} style={{ display: "block", color: outcome.result === "migrated" ? "#0f7b3f" : "#b42318" }}>

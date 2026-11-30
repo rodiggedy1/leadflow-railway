@@ -62,13 +62,20 @@ export function launch27HourlyLabel(fields: { maidCount: number | null; hourCoun
   return ["Hourly", fields.maidCount !== null ? plural(fields.maidCount, "cleaner") : null, fields.hourCount !== null ? plural(fields.hourCount, "hour") : null]
     .filter(Boolean).join(" · ");
 }
-/** The label of a MIGRATED hourly booking; null for anything else (native bookings, including native hourly ones, are untouched). */
-export function migratedHourlyLabel(snapshot: unknown): string | null {
+/**
+ * The home line of a MIGRATED booking whose Launch27 service has no full home size: hourly ("Hourly · 2 cleaners · 1 hour")
+ * or flat rate without a bathroom count ("4 bed · bathrooms not recorded"). Null for anything else: native bookings
+ * (hourly or not) and migrated bookings with both counts keep their usual home line.
+ */
+export function migratedHomeLabel(snapshot: unknown): string | null {
   if (!getLaunch27MigrationMarker(snapshot)) return null;
-  const value = (typeof snapshot === "string" ? (() => { try { return JSON.parse(snapshot) as unknown; } catch { return null; } })() : snapshot) as Partial<MigratedHourlyFields> | null;
-  if (value?.pricingMode !== "hourly") return null;
+  const value = (typeof snapshot === "string" ? (() => { try { return JSON.parse(snapshot) as unknown; } catch { return null; } })() : snapshot) as
+    (Partial<MigratedHourlyFields> & { bathroomsRecorded?: unknown; bedrooms?: unknown }) | null;
   const count = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
-  return launch27HourlyLabel({ maidCount: count(value.maidCount), hourCount: count(value.hourCount) });
+  if (value?.pricingMode === "hourly") return launch27HourlyLabel({ maidCount: count(value.maidCount), hourCount: count(value.hourCount) });
+  if (value?.bathroomsRecorded === false && typeof value.bedrooms === "number" && value.bedrooms >= 0)
+    return `${value.bedrooms === 0 ? "Studio" : `${value.bedrooms} bed`} · bathrooms not recorded`;
+  return null;
 }
 
 /** Launch27 frequency names → LeadFlow recurrence. Anything not clearly one of these is "unusual" (null) and needs a person. */

@@ -87,7 +87,7 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
     G = series(addDays(start, 2), 7, end, date => l27(date, { phone: "+1 302 555 7007", fullName: "Gus Unlinked (fictional)", email: "gus@example.invalid", address: "7 Fictional Way",
       teams: [{ id: 889999, title: "L27 Team Unlinked", share: 50, bgColor: "#888" }] }));
     H = series(addDays(start, 2), 14, end, date => l27(date, { phone: "+1 302 555 7008", fullName: "Hal Hasnative (fictional)", email: "hal@example.invalid", address: "8 Fictional Way", frequency: "Bi-Weekly" }));
-    I = series(addDays(start, 2), 7, end, date => l27(date, { phone: "+1 302 555 7009", fullName: "Ida Nosize (fictional)", email: "ida@example.invalid", address: "9 Fictional Way", bedrooms: null }));
+    I = series(addDays(start, 2), 7, end, date => l27(date, { phone: "+1 302 555 7009", fullName: "Ida Nosize (fictional)", email: "ida@example.invalid", address: "9 Fictional Way", serviceNames: ["Standard cleaning"], bedrooms: null }));
     all = [...A, ...B, ...C, ...D, ...E, ...F, ...G, ...H, ...I];
     // The Day Board already imported A's visits of the next 30 days; one of them has earlier team-portal activity.
     for (const booking of A.filter(row => entriesOf([row])[0].date <= addDays(today, 30))) importedA.push(await importAsDayBoard(booking));
