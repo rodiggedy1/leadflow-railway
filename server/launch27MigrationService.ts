@@ -209,6 +209,11 @@ export function groupLaunch27Schedules(entries: Launch27MigrationEntry[], window
   }
   const schedules = Array.from(groups.values());
   for (const schedule of schedules) schedule.occurrences.sort((a, b) => a.date.localeCompare(b.date) || a.launch27BookingId - b.launch27BookingId);
+  // Labelled "Monthly" in Launch27 but every visit exactly 28 days apart: it repeats every 4 weeks (owner, 2026-11-30).
+  for (const schedule of schedules) {
+    const dates = schedule.occurrences.map(occurrence => occurrence.date);
+    if (schedule.recurrence === "monthly" && dates.length > 1 && dates.slice(1).every((date, index) => dayGap(dates[index], date) === 28)) schedule.recurrence = "fourweekly";
+  }
   return schedules.sort((a, b) => a.occurrences[0].date.localeCompare(b.occurrences[0].date) || a.key.localeCompare(b.key));
 }
 
@@ -609,6 +614,7 @@ async function migrateSchedule(tx: Tx, schedule: MigrationSchedule, described: M
     launch27Frequency: schedule.launch27Frequency, discountLabel: schedule.discountLabel, phoneKey: launch27PhoneKey(occurrences[0].booking.phone),
     addressKey: launch27AddressKey(occurrences[0].booking.address), staffNotes: described.staffNotes,
     launch27Service: serviceText(occurrences[0].booking), launch27AnchorDate: rhythm?.anchorDate ?? occurrences[0].date,
+    ...(schedule.recurrence === "fourweekly" && launch27MigrationRecurrence(schedule.launch27Frequency) === "monthly" ? { launch27Rhythm: "fourweekly" as const } : {}),
   };
   const prepared = preparedBooking(described, occurrences, marker);
   // The existing native booking creation (booking, schedule, internal record, empty payment profile). It sends nothing.

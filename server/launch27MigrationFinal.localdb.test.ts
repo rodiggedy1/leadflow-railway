@@ -145,6 +145,34 @@ run("Migration: the final Launch27 schedules", { timeout: 300_000 }, () => {
     expect((await db.select().from(leadflowJobs).where(eq(leadflowJobs.customerPhone, "+1 302 555 7299")))).toHaveLength(1);
   });
 
+  it("\"Monthly\" in Launch27 but every 28 days (like Rebecca): migrates as every 4 weeks, without a team after confirmation; Launch27's later \"Monthly\" visit is recognised", async () => {
+    const REB = { phone: "+1 302 555 7206", name: "Reb", frequency: "Monthly (10%OFF)" };
+    const s = window.startDate;
+    const reb = [3, 31, 59].map(offset => l27(REB, addDays(s, offset), "10:00", { totalRevenue: 170, teams: [TEAM_GONE] }));
+    const entries = entriesOf(reb);
+    const preview = await M.previewLaunch27Migration(db, entries, window, "launch27");
+    const row = preview.schedules.find((schedule: any) => schedule.customerName.startsWith("Reb"))!;
+    expect(row).toMatchObject({ status: "needs_confirmation", recurrence: "fourweekly", launch27Frequency: "Monthly (10%OFF)", leadflowTeam: null });
+    expect(row.flags.map((flag: any) => flag.code)).not.toContain("every_four_weeks");
+    const result = await M.migrateLaunch27Schedules(db, { entries, window, source: "launch27", actor, scheduleKeys: [row.key], confirmDuplicates: [row.key] });
+    expect(result.outcomes[0].result).toBe("migrated");
+    const [rebBooking] = await db.select().from(bookings).where(eq(bookings.id, result.outcomes[0].bookingId!));
+    expect(rebBooking).toMatchObject({ recurrence: "fourweekly", assignmentStatus: "unassigned", firstCleaningTotalCents: 17000 });
+    const visits = await visitsOf(rebBooking.id);
+    const launch27Dates = reb.map(row => entriesOf([row])[0].date);
+    expect(visits.slice(0, 3).map((v: any) => v.jobDate)).toEqual(launch27Dates);
+    const expected: string[] = []; for (let d = addDays(launch27Dates[2], 28); d <= addDays(today, 90); d = addDays(d, 28)) expected.push(d);
+    expect(visits.slice(3).map((v: any) => v.jobDate)).toEqual(expected);                          // then every 28 days
+    expect(visits.every((v: any) => v.frequency === "Four-weekly" && v.jobTotalCents === 17000 && v.teamId === null)).toBe(true);
+    // Launch27's next visit, still labelled "Monthly", 28 days on: recognised as this booking's (no second copy).
+    const { importLaunch27JobsForDate } = await import("./leadflowJobsService");
+    const next = addDays(launch27Dates[2], 28);
+    fakeLaunch27.byDate.set(next, [l27(REB, next, "10:00", { totalRevenue: 170, teams: [TEAM_GONE] })]);
+    expect(await importLaunch27JobsForDate(next, { markMissing: true })).toMatchObject({ managedInLeadFlow: 1, created: 0, error: null });
+    expect((await db.select().from(leadflowJobs).where(eq(leadflowJobs.jobDate, next))).filter((v: any) => v.customerPhone === "+13025557206")).toHaveLength(1);
+    expect(sent.sms).toEqual([]); expect(sent.network).toEqual([]);
+  });
+
   it("team portal (owner, 2026-11-30): each visit is shown to the team on that visit, with its instructions; the booking's team only for a visit without one", async () => {
     await pool.query("DELETE FROM cleaner_profiles WHERE launch27TeamId IN (?, ?)", [TEAM_A.id, TEAM_B.id]);
     const cleanerA = Number((await db.insert(cleanerProfiles).values({ name: "Team A cleaner (fictional)", launch27TeamId: TEAM_A.id, isActive: 1, payPercent: "50" } as any))[0].insertId);
