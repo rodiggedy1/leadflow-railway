@@ -136,6 +136,9 @@ function AutopilotSwitchesLive() {
   const utils = trpc.useUtils();
   const switches = trpc.settings.autopilotSwitches.useQuery(undefined, { retry: false });
   const save = trpc.settings.setAutopilotSwitch.useMutation({ onSettled: () => void utils.settings.autopilotSwitches.invalidate() });
+  // STAGING ONLY: no real customer texts reach staging, so this runs the AI for the Claude proposals still waiting.
+  const stagingTest = trpc.settings.runAutopilotStagingTest.useMutation();
+  const tally = stagingTest.data;
   return <section className="settings-card" aria-label="AI booking actions"><header><div><span>Automation</span><h2>AI booking actions</h2>
     <p>When switched on, LeadFlow AI completes these booking changes by itself and closes resolved tasks. Anything unclear or failed stays open for staff. Launch27 bookings and team changes always stay with staff.</p></div></header>
     <div className="settings-live-fields">{switches.isLoading ? <Loader2 className="settings-live-loader animate-spin" />
@@ -143,29 +146,11 @@ function AutopilotSwitchesLive() {
       : (switches.data?.switches ?? []).map(row => <article key={row.key} className="settings-live-field"><div><b>{row.label}</b>{row.description && <p>{row.description}</p>}</div>
         <button type="button" className={`settings-toggle ${row.enabled ? "is-on" : ""}`} disabled={save.isPending} aria-pressed={row.enabled}
           onClick={() => save.mutate({ key: row.key, enabled: !row.enabled })}>{row.enabled ? <ToggleRight size={29} /> : <ToggleLeft size={29} />}<span>{row.enabled ? "Enabled" : "Disabled"}</span></button></article>)}</div>
-  </section>;
-}
-
-/** Rolling native recurring visits (owner-approved 2026-11-30): off by default; "Run now" does the same as the nightly run. */
-function NativeRecurrenceLive() {
-  const utils = trpc.useUtils();
-  const state = trpc.settings.nativeRecurrence.useQuery(undefined, { retry: false });
-  const save = trpc.settings.setNativeRecurrence.useMutation({ onSettled: () => void utils.settings.nativeRecurrence.invalidate() });
-  const run = trpc.settings.runNativeRecurrenceNow.useMutation({ onSettled: () => void utils.settings.nativeRecurrence.invalidate() });
-  const enabled = state.data?.enabled ?? false;
-  const last = state.data?.lastRun as null | { at: number; by: string; horizonEnd: string; bookingsChecked: number; visitsCreated: number; stoppedCount?: number; errors: number;
-    stopped: Array<{ publicBookingNumber: string; reason: string }> };
-  return <section className="settings-card" aria-label="Recurring visits"><header><div><span>Scheduling</span><h2>Recurring visits</h2>
-    <p>Keeps every active recurring LeadFlow booking scheduled 90 days ahead, every night. Skipped, cancelled and moved visits are never brought back; completed visits, prices and payments are never changed; nothing is sent.</p></div></header>
-    <div className="settings-live-fields">{state.isLoading ? <Loader2 className="settings-live-loader animate-spin" />
-      : state.isError ? <div className="settings-live-empty">Only admin staff can view or change this setting.</div>
-      : <><article className="settings-live-field"><div><b>Keep 90 days scheduled</b><p>Off until you turn it on.</p></div>
-        <button type="button" className={`settings-toggle ${enabled ? "is-on" : ""}`} disabled={save.isPending} aria-pressed={enabled}
-          onClick={() => save.mutate({ enabled: !enabled })}>{enabled ? <ToggleRight size={29} /> : <ToggleLeft size={29} />}<span>{enabled ? "Enabled" : "Disabled"}</span></button></article>
-        <article className="settings-live-field"><div><b>Last run</b>{last ? <p>{new Date(last.at).toLocaleString()} ({last.by}): {last.bookingsChecked} bookings checked, {last.visitsCreated} visits added up to {last.horizonEnd}{(last.stoppedCount ?? last.stopped.length) ? `, ${last.stoppedCount ?? last.stopped.length} need staff` : ""}{last.errors ? `, ${last.errors} errors` : ""}.</p> : <p>Not run yet.</p>}
-          {last?.stopped?.length ? <ul>{last.stopped.slice(0, 10).map(row => <li key={`${row.publicBookingNumber}-${row.reason}`}>{row.publicBookingNumber}: {row.reason}</li>)}</ul> : null}</div>
-          <button type="button" className="settings-quiet" disabled={!enabled || run.isPending} onClick={() => run.mutate()}>{run.isPending ? <Loader2 size={14} className="animate-spin" /> : null}Run now</button></article>
-        {run.error && <small role="alert">{run.error.message}</small>}</>}</div>
+    {switches.data?.stagingTest && <footer className="settings-staging-test"><button type="button" className="settings-quiet" disabled={stagingTest.isPending} onClick={() => stagingTest.mutate()}>
+      {stagingTest.isPending ? <Loader2 size={14} className="animate-spin" /> : null}Staging test: let AI handle the waiting requests now</button>
+      <small>Staging only. Runs the AI for every Claude proposal still waiting, as if each request had just arrived. The switches above still apply.</small>
+      {tally && <small role="status">{tally.waiting} waiting · {tally.completed} completed by AI · {tally.partly} partly done · {tally.notDone} not done automatically · {tally.switchedOff} switched off</small>}
+      {stagingTest.error && <small role="alert">{stagingTest.error.message}</small>}</footer>}
   </section>;
 }
 
