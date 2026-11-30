@@ -163,14 +163,19 @@ run("AI SMS tasks: migrated bookings are handled exactly like original LeadFlow 
       expect(await dayBoard(newDate), c.kind).toContain(c.next);
       expect(await dayBoard(c.nextDate), c.kind).not.toContain(c.next);
       expect(await portalJobIds(newDate, newDate), c.kind).toContain(c.next);
-      // A later recurring appointment (LeadFlow-made): the same answer for both kinds.
+      // A later recurring appointment (LeadFlow-made): moved too (owner, 2026-11-30), only that one, for both kinds.
+      // (Different days for the two test customers: they share one test team, and the same slot would be a real clash.)
       const laterDate = addDays(c.nextDate, 7), quote2 = "move the cleaning after that one day later";
-      const later = await text(c, quote2, { type: "reschedule_visit", visitDate: laterDate, newDate: addDays(laterDate, 1), newTime: "10:00", evidenceQuote: quote2 });
+      const laterNew = addDays(laterDate, c.kind === "native" ? 1 : 2);
+      const later = await text(c, quote2, { type: "reschedule_visit", visitDate: laterDate, newDate: laterNew, newTime: "10:00", evidenceQuote: quote2 });
+      const laterJob = (await visitsOf(c.b)).find((row: any) => row.jobDate === laterDate)!;
       const g = fakes();
       const laterOutcome = await runBookingAutopilot(db, later, g.deps);
-      outcomes.push({ outcome, status: record.status, remaining: record.autopilot?.remaining, laterOutcome, laterRemaining: (await view(later)).record.autopilot?.remaining?.map(r => r.replace(/on .+ for this/, "on DATE for this")), laterTexts: g.texts.length });
+      expect((await jobOf(laterJob.id)).jobDate, c.kind).toBe(laterNew);
+      outcomes.push({ outcome, status: record.status, remaining: record.autopilot?.remaining, laterOutcome, laterRemaining: (await view(later)).record.autopilot?.remaining, laterTexts: g.texts.length });
     }
     console.log("[parity] reschedule outcome (native, migrated):", JSON.stringify(outcomes));
+    expect(outcomes[0]).toMatchObject({ outcome: "resolved", laterOutcome: "resolved", laterRemaining: [], laterTexts: 1 });
     expect(outcomes[1]).toEqual(outcomes[0]);                                                        // identical for both kinds
   });
 

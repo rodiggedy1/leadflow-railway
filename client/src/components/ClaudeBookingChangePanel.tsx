@@ -187,8 +187,8 @@ const ACTIONS: Array<{ type: ActionType; label: string; approve: string; done: s
 const actionOf = (type: ActionType | null) => ACTIONS.find(action => action.type === type) ?? null;
 const visitWhen = (date: string, time: string | null, window: { start: string; end: string } | null) =>
   `${shortDate(date)} · ${window ? formatArrivalWindow(window) : time ? formatBookingTime(time) : "time not set"}`;
-/** Reschedule and cancel work on a booking's own appointments; the other actions on any upcoming appointment. */
-const visitsFor = (type: ActionType | null, visits: BookingActionVisit[]) => type && !isVisitChangeType(type) ? visits.filter(visit => !visit.continuation) : visits;
+/** Cancel works on a booking's own appointment; reschedule (owner, 2026-11-30) and the other actions on any upcoming appointment. */
+const visitsFor = (type: ActionType | null, visits: BookingActionVisit[]) => type === "cancel_visit" ? visits.filter(visit => !visit.continuation) : visits;
 
 type Draft = { type: ActionType | null; jobId: number | null; visitDate: string; newDate: string; newTime: string;
   instructions: string; scope: "visit" | "future"; teamId: number | null; teamName: string | null; evidenceQuote: string | null;
@@ -200,7 +200,8 @@ const draftOf = (request: BookingActionRequest | null): Draft => ({ type: reques
 function requestOf(draft: Draft, visit: BookingActionVisit | undefined): BookingActionRequest {
   const type = draft.type!;
   const base = { type, visitDate: draft.visitDate, jobId: draft.jobId, newDate: null, newTime: null, evidenceQuote: draft.evidenceQuote };
-  if (type === "reschedule_visit") return { ...base, newDate: draft.newDate || null, newTime: visit?.arrivalWindow ? null : draft.newTime || null };
+  if (type === "reschedule_visit") return { ...base, newDate: draft.newDate || null, newTime: visit?.arrivalWindow ? null : draft.newTime || null,
+    ...(draft.scope === "future" ? { scope: "future" as const } : {}) };
   if (!isVisitChangeType(type)) return base;
   return { ...base, scope: draft.scope, instructions: type === "update_instructions" ? draft.instructions.trim() || null : null,
     teamId: type === "reassign_team" ? draft.teamId : null, teamName: type === "reassign_team" ? draft.teamName : null,
@@ -218,7 +219,7 @@ const plainReason = (reason: string) => /^Cancelling one visit of a recurring bo
   : /^The customer asked for /.test(reason) ? "Choose the new team." : reason;
 /** Only the notes that matter for this action; the fields already show kept times and windows. */
 function plainNotes(warnings: string[], teamName: string | null): string[] {
-  return warnings.flatMap(warning => /^Within 24 hours/.test(warning) ? [warning]
+  return warnings.flatMap(warning => /^Within 24 hours|^Short gap:/.test(warning) ? [warning]
     : /new team's schedule/.test(warning) ? [`Make sure ${teamName ?? "the new team"} is available.`] : []);
 }
 
@@ -483,7 +484,9 @@ function ProposedCard({ task, manual, data, record, fetching, busy, run, refresh
 
   const summary = !action || !visit ? null
     : draft.type === "reschedule_visit" ? (draft.newDate ? <Summary main={<><s>{visitWhen(visit.date, visit.time, visit.arrivalWindow)}</s> → {visitWhen(draft.newDate,
-        visit.arrivalWindow ? null : draft.newTime || currentTime, visit.arrivalWindow)}</>} sub={visit.arrivalWindow ? "Arrival window kept" : null} /> : null)
+        visit.arrivalWindow ? null : draft.newTime || currentTime, visit.arrivalWindow)}</>}
+        sub={[recurring && draft.scope === "future" ? `The recurring schedule changes: this and every later appointment move${!pending && assessment?.change ? ` (${assessment.change.laterVisitCount + 1} appointments)` : ""}`
+          : recurring ? "This appointment only; the others stay as they are" : null, visit.arrivalWindow ? "Arrival window kept" : null].filter(Boolean).join(" · ") || null} /> : null)
     : draft.type === "cancel_visit" ? <Summary main={<><s>{visitWhen(visit.date, visit.time, visit.arrivalWindow)}</s> → Cancelled</>} />
     : draft.type === "skip_visit" ? <Summary main={<><s>{visitWhen(visit.date, visit.time, visit.arrivalWindow)}</s> → Skipped</>}
         sub={assessment?.change?.nextVisit && !pending ? `Next cleaning: ${visitWhen(assessment.change.nextVisit.date, assessment.change.nextVisit.time, null)} (no change)` : null} />
@@ -523,7 +526,7 @@ function ProposedCard({ task, manual, data, record, fetching, busy, run, refresh
         onChange={event => update({ instructions: event.target.value }, true)} onBlur={() => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; save(); } }} />
     </Field>}
     {draft.type === "reassign_team" && <TeamField draft={draft} saved={record !== null} busy={busy} update={update} />}
-    {(draft.type === "update_instructions" || draft.type === "reassign_team") && recurring && <Field label="Applies to">
+    {(draft.type === "update_instructions" || draft.type === "reassign_team" || draft.type === "reschedule_visit") && recurring && <Field label="Applies to">
       <select value={draft.scope} disabled={busy} onChange={event => update({ scope: event.target.value as "visit" | "future" })}>
         <option value="visit">This appointment only</option><option value="future">This and future appointments</option>
       </select>

@@ -48,6 +48,8 @@ export const modelBookingActionSchema = z.object({
   instructions: instructionsText.nullable().optional(),
   /** The team or cleaner the customer names; staff always choose the actual team. */
   teamName: z.string().trim().min(1).max(120).nullable().optional(),
+  /** Reschedule (owner, 2026-11-30): the customer confirmed they are fine with a short gap to the next/previous cleaning. */
+  shortGapConfirmed: z.boolean().nullable().optional(),
 }).strict();
 export type ModelBookingAction = z.infer<typeof modelBookingActionSchema>;
 
@@ -70,8 +72,17 @@ export const bookingActionRequestSchema = z.object({
   teamTranslations: z.object({ source: instructionsText, es: teamText.nullable(), pt: teamText.nullable() }).strict().nullable().optional(),
   /** Team notice: the message as edited by staff, for these instructions and this language only. */
   teamMessage: z.object({ text: teamText, instructions: instructionsText, language: teamLanguageSchema }).strict().nullable().optional(),
+  /** Reschedule: the customer confirmed a short gap to the neighbouring cleaning is fine (owner, 2026-11-30). */
+  shortGapConfirmed: z.boolean().optional(),
 }).strict();
 export type BookingActionRequest = z.infer<typeof bookingActionRequestSchema>;
+
+/** Reschedule (owner, 2026-11-30): a gap to the neighbouring cleaning shorter than this many days is "unusually short" and
+ * the customer is asked first (a clarification threshold, not a restriction). */
+export const SHORT_GAP_DAYS: Record<string, number> = { weekly: 4, biweekly: 7, triweekly: 10, fourweekly: 14, monthly: 14 };
+/** "visit" when not set. A permanent change to the recurring schedule is "future". */
+export const rescheduleScopeOf = (request: Pick<BookingActionRequest, "type" | "scope">): "visit" | "future" =>
+  request.type === "reschedule_visit" && request.scope === "future" ? "future" : "visit";
 
 const arrivalWindowSchema = z.object({ start: localTime, end: localTime, label: z.string() }).strict();
 export type BookingActionArrivalWindow = z.infer<typeof arrivalWindowSchema>;
@@ -118,10 +129,14 @@ export const LEADFLOW_AI_ACTOR = { id: "leadflow-ai", name: "LeadFlow AI" } as c
 /** Switches in the existing Settings (app_settings), all off until the owner turns them on. Team changes stay staff-approved. */
 export const AUTOPILOT_MASTER_SETTING = "autoBookingActions";
 /** Every switch, master first (Settings → General → AI booking actions; admin staff). */
-export const AUTOPILOT_SWITCH_KEYS = ["autoBookingActions", "autoBookingReschedule", "autoBookingCancel", "autoBookingSkip", "autoBookingInstructions"] as const;
+export const AUTOPILOT_SWITCH_KEYS = ["autoBookingActions", "autoBookingReschedule", "autoBookingRescheduleSeries", "autoBookingCancel", "autoBookingSkip", "autoBookingInstructions"] as const;
 export const AUTOPILOT_ACTION_SETTINGS: Partial<Record<BookingActionType, string>> = {
   reschedule_visit: "autoBookingReschedule", cancel_visit: "autoBookingCancel", skip_visit: "autoBookingSkip", update_instructions: "autoBookingInstructions",
 };
+/** A permanent change to a recurring schedule has its own switch (owner, 2026-11-30), independent of one-appointment moves. */
+export const AUTOPILOT_SERIES_RESCHEDULE_SETTING = "autoBookingRescheduleSeries";
+export const autopilotSettingFor = (request: Pick<BookingActionRequest, "type" | "scope">): string | undefined =>
+  rescheduleScopeOf(request) === "future" ? AUTOPILOT_SERIES_RESCHEDULE_SETTING : AUTOPILOT_ACTION_SETTINGS[request.type];
 
 export const bookingActionStatusSchema = z.enum(["proposed", "executed", "verified", "verification_failed", "closed"]);
 export const bookingActionRecordSchema = z.object({
@@ -150,6 +165,12 @@ export const bookingActionRecordSchema = z.object({
       original: z.object({ teamId: z.number().int().nullable(), teamName: z.string().nullable(), notesSha: z.string() }).strict(),
       continuation: z.object({ jobId: z.number().int().positive(), date: localDate, time: localTime.nullable(), created: z.boolean() }).strict().nullable(),
       protectedJobIds: z.array(z.number().int().positive()), protectedFingerprint: z.string(),
+    }).strict().optional(),
+    /** Reschedule of the recurring schedule ("this and future"): every appointment moved and the schedule's new start. */
+    series: z.object({
+      recurrence: z.string(),
+      moved: z.array(z.object({ jobId: z.number().int().positive(), date: localDate, time: localTime }).strict()).min(1),
+      anchorDate: localDate, anchorTime: localTime,
     }).strict().optional(),
   }).strict().nullable(),
   verification: z.object({
@@ -214,6 +235,8 @@ export const bookingActionAssessmentSchema = z.object({
   }).strict().optional(),
   /** Instructions only: the appointment's assigned team, to be texted on approval. */
   teamRecipient: teamRecipientSchema.optional(),
+  /** Reschedule: the new date is unusually close to another cleaning of the same booking (ask the customer first). */
+  shortGap: z.object({ date: localDate, days: z.number().int().nonnegative(), limitDays: z.number().int().positive() }).strict().nullable().optional(),
 }).strict();
 export type BookingActionAssessment = z.infer<typeof bookingActionAssessmentSchema>;
 
@@ -238,10 +261,22 @@ export function formatArrivalWindow(window: { start: string; end: string }): str
 }
 /** Owner-approved confirmation wording, filled only from the verified booking values. Phase A wording (skip,
  * instructions, team) is a DRAFT for the owner's review on staging; staff can edit any text before sending. */
+const SERIES_EVERY: Record<string, string> = { weekly: "every week", biweekly: "every two weeks", triweekly: "every three weeks", fourweekly: "every four weeks" };
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+/** Owner-approved wording (2026-11-30) for a permanent change to the recurring schedule, with the frequency. */
+function seriesConfirmationText(first: string | undefined, date: string, time: string | null, window: { start: string; end: string } | null, recurrence: string): string {
+  const day = new Date(`${date}T12:00:00.000Z`);
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" }).format(day);
+  const when = window ? `with your arrival window of ${formatArrivalWindow(window)}` : time ? `at ${formatBookingTime(time)}` : "";
+  const rhythm = recurrence === "monthly" ? `every month on the ${ordinal(day.getUTCDate())}` : `${SERIES_EVERY[recurrence] ?? "on your regular schedule"} on ${weekday}s`;
+  return `You're all set${first ? `, ${first}` : ""}! Starting ${formatBookingDate(date)}, your cleanings will be ${rhythm}${when ? ` ${when}` : ""}. – Maids in Black`;
+}
 export function bookingConfirmationText(input: { customerName: string | null; type: BookingActionType; date: string;
   time: string | null; arrivalWindow: { start: string; end: string } | null;
-  scope?: "visit" | "future"; next?: { date: string; time: string | null; arrivalWindow: { start: string; end: string } | null } | null }): string {
+  scope?: "visit" | "future"; next?: { date: string; time: string | null; arrivalWindow: { start: string; end: string } | null } | null;
+  /** Reschedule of the recurring schedule: the booking's frequency. */ recurrence?: string }): string {
   const first = input.customerName?.trim().split(/\s+/)[0];
+  if (input.type === "reschedule_visit" && input.scope === "future" && input.recurrence) return seriesConfirmationText(first, input.date, input.time, input.arrivalWindow, input.recurrence);
   const greeting = first ? `Hi ${first},` : "Hi there,";
   const visits = input.scope === "future" ? `your cleaning on ${formatBookingDate(input.date)} and your future cleanings` : `your cleaning on ${formatBookingDate(input.date)}`;
   if (input.type === "skip_visit") {

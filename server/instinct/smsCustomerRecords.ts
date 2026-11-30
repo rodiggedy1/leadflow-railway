@@ -59,18 +59,38 @@ export function modelBookingContext(context: VoiceCustomerBookingContext): Recor
   };
 }
 
-/** Each lookup is independent: a failed one is reported as unavailable and never blocks the reply. */
-export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, phone: string) => Promise<VoiceCustomerBookingContext>) {
+type UpcomingVisit = { date: string; time: string | null; recurrence: string; arrivalWindow?: { start: string; end: string } | null };
+const MAX_SCHEDULED_VISITS = 6;
+/** The next LeadFlow appointments, plain (owner, 2026-11-30): lets a reschedule be checked against the next cleaning. */
+export function scheduledVisitsFor(visits: UpcomingVisit[]) {
+  return visits.slice(0, MAX_SCHEDULED_VISITS).map(visit => ({ date: visit.date, ...(visit.time ? { time: visit.time } : {}), frequency: visit.recurrence }));
+}
+
+/** The customer's upcoming LeadFlow appointments (read-only; the same lookup the booking-change card uses). */
+async function readUpcomingVisits(db: Db, phone: string): Promise<UpcomingVisit[]> {
+  const { normalizePhone } = await import("../utils/phone");
+  const normalized = normalizePhone(phone);
+  if (!normalized) return [];
+  const { upcomingVisits } = await import("./claudeBookingActions");
+  return upcomingVisits(db, normalized, undefined, { includeContinuations: true });
+}
+
+/** Each lookup is independent: a failed one is reported as unavailable and never blocks the reply. A failed appointment
+ * list is simply left out (the booking information above is unchanged). */
+export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, phone: string) => Promise<VoiceCustomerBookingContext>,
+  readVisits: (db: Db, phone: string) => Promise<UpcomingVisit[]> = readUpcomingVisits) {
   return async function readSmsCustomerRecords(binding: ClaudeCustomerSmsGenerationBinding): Promise<SmsCustomerRecords> {
-    const [tasks, bookings] = await Promise.allSettled([
+    const [tasks, bookings, visits] = await Promise.allSettled([
       db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}
         AND sessionId = ${binding.sessionId} ORDER BY id DESC LIMIT 200`).then(result => openStaffTasksFromRows((result as any)[0] ?? [])),
       readBookings(db, binding.fromPhone).then(modelBookingContext),
+      readVisits(db, binding.fromPhone),
     ]);
     const unavailableRecords: SmsCustomerRecords["unavailableRecords"] = [];
     if (tasks.status === "rejected") unavailableRecords.push("openStaffTasks");
     if (bookings.status === "rejected") unavailableRecords.push("bookings");
+    const scheduled = visits.status === "fulfilled" && visits.value.length ? scheduledVisitsFor(visits.value) : null;
     return { openStaffTasks: tasks.status === "fulfilled" ? tasks.value : null,
-      bookingContext: bookings.status === "fulfilled" ? bookings.value : null, unavailableRecords };
+      bookingContext: bookings.status === "fulfilled" ? { ...bookings.value, ...(scheduled ? { scheduledVisits: scheduled } : {}) } : null, unavailableRecords };
   };
 }

@@ -9,7 +9,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import {
-  bookingCashAppPayments, bookingPaymentProfiles, bookings, cleanerPortalJobProgress, cleanerProfiles, leadflowJobs,
+  bookingCashAppPayments, bookingPaymentProfiles, bookings, bookingSeries, cleanerPortalJobProgress, cleanerProfiles, leadflowJobs,
   opsChatMessages, paymentAuthorizations, schedulingTeams,
 } from "../../drizzle/schema";
 import {
@@ -27,7 +27,8 @@ import { authorizedScopeSchema, type ExtractionAction, type VerifiedIdentity } f
 import { cancelCanonicalBookingInTransaction } from "../bookingCancellationService";
 import { NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "../bookingLifecycleService";
 import { operationalBookingLocalTime, rescheduleOperationalBooking } from "../bookingRescheduleService";
-import { isRecurringBookingFrequency } from "../../shared/bookingReschedule";
+import { bookingDateShiftDays, isRecurringBookingFrequency, shiftBookingDate } from "../../shared/bookingReschedule";
+import { SHORT_GAP_DAYS, rescheduleScopeOf } from "../../shared/claudeBookingActions";
 import { applyVisitChange, notesSha, planVisitChange, protectedFingerprint, readBackVisitChange, type VisitChangeKind, type VisitChangePlan } from "../bookingVisitChangeService";
 import type { getDb } from "../db";
 import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "../leadflowJobsService";
@@ -154,6 +155,9 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
       version: 1, taskId: task.id, source: "claude", itemId: matching?.id ?? (task.items.length === 1 ? task.items[0].id : null),
       request: { type: p.type, visitDate: p.visitDate, jobId: null, newDate: p.type === "reschedule_visit" ? p.newDate : null,
         newTime: p.type === "reschedule_visit" ? p.newTime : null, evidenceQuote: p.evidenceQuote,
+        // Reschedule (owner, 2026-11-30): "future" only when the customer asked for a permanent change; one appointment otherwise.
+        ...(p.type === "reschedule_visit" && p.scope === "future" ? { scope: "future" as const } : {}),
+        ...(p.type === "reschedule_visit" && p.shortGapConfirmed === true ? { shortGapConfirmed: true } : {}),
         ...(isVisitChangeType(p.type) ? normalizeRequest({ type: p.type, visitDate: p.visitDate, jobId: null, newDate: null, newTime: null, evidenceQuote: p.evidenceQuote,
           scope: p.scope ?? "visit", instructions: p.instructions ?? null, teamId: null, teamName: p.teamName ?? null,
           ...(p.type === "update_instructions" && translations.success && (translations.data.es || translations.data.pt)
@@ -188,6 +192,7 @@ function visitOf(booking: BookingRow, job: JobRow): BookingActionVisit {
     ...(job.origin === LEADFLOW_JOB_ORIGIN_RECURRENCE ? { continuation: true } : {}) };
 }
 const jobActive = (job: JobRow) => !INACTIVE_JOB.has(job.bookingStatus.trim().toLowerCase());
+const dayGap = (from: string, to: string) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
 
 /** This customer's native bookings and their operational visits (Launch27 visits are excluded by bookingId/origin).
  * Phase A changes also see the later visits LeadFlow's recurrence created for these same native bookings (bookingId set);
@@ -300,18 +305,20 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   const manual: string[] = [], warnings: string[] = [];
   const phaseA = isVisitChangeType(request.type);
   let visitChange: AssessmentResult["visitChange"], change: BookingActionAssessment["change"], teamRecipient: TeamRecipient | undefined;
+  let shortGap: BookingActionAssessment["shortGap"];
   const done = (resolved: Resolved | null, newTime: string | null = null, paymentStatus: string | null = null): AssessmentResult => ({
     assessment: { executable: manual.length === 0, manualReasons: manual, warnings,
       visit: resolved ? visitOf(resolved.booking, resolved.job) : null, paymentStatus,
       effectiveNewTime: newTime, requiresAvailabilityConfirmation: request.type === "reschedule_visit" || request.type === "reassign_team",
-      ...(change ? { change } : {}), ...(teamRecipient ? { teamRecipient } : {}) },
+      ...(change ? { change } : {}), ...(teamRecipient ? { teamRecipient } : {}), ...(shortGap !== undefined ? { shortGap } : {}) },
     resolved, newTime, ...(visitChange ? { visitChange } : {}) });
   if (!CLAUDE_BOOKING_ACTIONS_ENABLED) manual.push("Booking changes are switched off. Handle this task manually.");
   if (!isSmsTask(task)) { manual.push("Booking changes are available on SMS tasks only."); return done(null); }
   if (task.status === "done") manual.push("This task is already done.");
   const phone = normalizePhone(task.customerPhone);
   if (!phone) { manual.push("This task has no usable customer phone number."); return done(null); }
-  const { bookings: bookingRows, jobs } = await customerRecords(q, phone, options.forUpdate === true, phaseA);
+  // Reschedule (owner, 2026-11-30) works on any upcoming appointment, like the Phase A changes.
+  const { bookings: bookingRows, jobs } = await customerRecords(q, phone, options.forUpdate === true, phaseA || request.type === "reschedule_visit");
   if (!bookingRows.length) { manual.push("No LeadFlow booking was found for this customer's phone number."); return done(null); }
   const byId = new Map(bookingRows.map(row => [row.id, row]));
   const candidates = request.jobId !== null ? jobs.filter(job => job.id === request.jobId)
@@ -363,6 +370,27 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
     if (request.newDate && newTime) {
       try { businessLocalDateTimeToUtcMs(request.newDate, newTime, booking.requestedTimeZone || TIME_ZONE); }
       catch { manual.push("The new date and time are not a valid local time."); }
+    }
+    // This appointment only, or the recurring schedule from this appointment on (owner, 2026-11-30). Never the whole series
+    // unless the request says so.
+    const scope = rescheduleScopeOf(request);
+    const recurringBooking = booking.recurrence !== "one-time" && isRecurringBookingFrequency(job.frequency);
+    if (scope === "future" && !recurringBooking) manual.push("This is a one-time booking: there is no recurring schedule to change.");
+    const own = jobs.filter(row => row.bookingId === booking.id);
+    const moving = scope === "future" ? own.filter(row => jobActive(row) && row.jobDate >= job.jobDate) : [job];
+    const movingIds = new Set(moving.map(row => row.id));
+    change = { scope, recurring: recurringBooking, laterVisitCount: Math.max(0, moving.length - 1), nextVisit: null, team: null, currentTeamName: job.teamName };
+    // Short gap: a clarification threshold, not a restriction. The customer is asked first; once they confirm, it goes ahead.
+    const limit = recurringBooking ? SHORT_GAP_DAYS[booking.recurrence] : undefined;
+    if (limit && request.newDate) {
+      shortGap = null;
+      for (const row of own) {
+        const status = row.bookingStatus.trim().toLowerCase();
+        if (movingIds.has(row.id) || ["cancelled", "canceled", "rescheduled", "missing_from_launch27"].includes(status)) continue;
+        const days = Math.abs(dayGap(row.jobDate, request.newDate));
+        if (days < limit && (!shortGap || days < shortGap.days)) shortGap = { date: row.jobDate, days, limitDays: limit };
+      }
+      if (shortGap && !request.shortGapConfirmed) warnings.push(`Short gap: the new date is ${shortGap.days} day${shortGap.days === 1 ? "" : "s"} from the cleaning on ${formatBookingDate(shortGap.date)}. Ask the customer whether to keep it or adjust the schedule.`);
     }
     if (late) warnings.push("Within 24 hours of the visit: the $70 late-reschedule fee may apply. Staff decide; nothing is charged.");
     warnings.push("LeadFlow can't check team availability. Confirm it before executing.");
@@ -473,6 +501,8 @@ export async function editBookingAction(db: Db, taskId: number, input: { revisio
 }
 function normalizeRequest(request: BookingActionRequest): BookingActionRequest {
   const base = { type: request.type, visitDate: request.visitDate, jobId: request.jobId, newDate: request.newDate, newTime: request.newTime, evidenceQuote: request.evidenceQuote };
+  if (request.type === "reschedule_visit") return { ...base, ...(request.scope === "future" ? { scope: "future" as const } : {}),
+    ...(request.shortGapConfirmed === true ? { shortGapConfirmed: true } : {}) };
   if (!isVisitChangeType(request.type)) return request.type === "cancel_visit" ? { ...base, newDate: null, newTime: null } : base;
   return { ...base, newDate: null, newTime: null, scope: request.type === "skip_visit" ? "visit" : request.scope ?? "visit",
     instructions: request.type === "update_instructions" ? request.instructions?.trim() || null : null,
@@ -487,7 +517,7 @@ function summary(request: BookingActionRequest): string {
   if (request.type === "skip_visit") return `Skip ${visit}`;
   if (request.type === "update_instructions") return `Add cleaning instructions to ${visit} (${scope})`;
   if (request.type === "reassign_team") return `Reassign the team for ${visit} to ${request.teamName ?? (request.teamId ? `team #${request.teamId}` : "?")} (${scope})`;
-  return request.type === "cancel_visit" ? `Cancel ${visit}` : `Reschedule ${visit} to ${request.newDate ?? "?"} ${request.newTime ?? "(current time)"}`;
+  return request.type === "cancel_visit" ? `Cancel ${visit}` : `Reschedule ${visit} to ${request.newDate ?? "?"} ${request.newTime ?? "(current time)"}${rescheduleScopeOf(request) === "future" ? " (this and later visits: the recurring schedule)" : ""}`;
 }
 
 /** Which tasks have a booking-change record, with a short fingerprint of each record (it changes on every write): ONE
@@ -557,14 +587,30 @@ export async function executeBookingAction(db: Db, taskId: number,
       const teamNotice = record.request.type === "update_instructions" ? await approvedTeamNotice(tx, record.request, task, job, previousTime, input.teamNotice, actor, now) : null;
       const phaseA = isVisitChangeType(record.request.type);
       let change: NonNullable<BookingActionRecord["execution"]>["change"];
+      let series: NonNullable<BookingActionRecord["execution"]>["series"];
       if (reschedule) {
         const newDate = record.request.newDate!, time = newTime!;
+        // The CRM's own two choices (owner, 2026-11-30): "Move only this visit", or "Shift subsequent visits" for a permanent
+        // change to the recurring schedule (this appointment and every later upcoming one; history is never touched).
+        const mode = rescheduleScopeOf(record.request) === "future" ? "subsequent" as const : "visit" as const;
+        if (mode === "subsequent") {
+          const days = bookingDateShiftDays(job.jobDate, newDate);
+          const own = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, booking.id));
+          const moved = own.filter(row => jobActive(row) && row.jobDate >= job.jobDate).sort((a, b) => a.jobDate.localeCompare(b.jobDate))
+            .map(row => ({ jobId: row.id, date: row.id === job.id ? newDate : shiftBookingDate(row.jobDate, days), time }));
+          const [current] = await tx.select().from(bookingSeries).where(eq(bookingSeries.bookingId, booking.id)).limit(1).for("update");
+          series = { recurrence: booking.recurrence, moved, anchorDate: shiftBookingDate(current?.anchorLocalDate ?? booking.requestedLocalDate, days), anchorTime: time };
+        }
         if (canonicalVisit) {
           const update = options.updateCanonicalBookingDetails ?? (await import("../bookingsRouter")).updateCanonicalBookingDetails;
-          await update(tx, { bookingId: booking.id, requestedLocalDate: newDate, requestedLocalTime: time, rescheduleMode: "visit" });
+          await update(tx, { bookingId: booking.id, requestedLocalDate: newDate, requestedLocalTime: time, rescheduleMode: mode });
         } else {
           await rescheduleOperationalBooking(tx, { jobId: job.id, previousLocalDate: job.jobDate, previousLocalTime: previousTime,
-            requestedLocalDate: newDate, requestedLocalTime: time, requestedTimeZone: booking.requestedTimeZone || TIME_ZONE, mode: "visit" });
+            requestedLocalDate: newDate, requestedLocalTime: time, requestedTimeZone: booking.requestedTimeZone || TIME_ZONE, mode });
+          // The recurring schedule itself follows, exactly as the CRM's "Shift subsequent visits" from the booking's own
+          // date does: its anchor moves by the same number of days and takes the new time (frequency and prices unchanged).
+          if (series) await tx.update(bookingSeries).set({ anchorLocalDate: series.anchorDate, anchorLocalTime: series.anchorTime, updatedAt: now })
+            .where(eq(bookingSeries.bookingId, booking.id));
         }
       } else if (phaseA) {
         const plan = visitChange?.plan ?? fail("PRECONDITION_FAILED", "This booking change can't be executed.");
@@ -592,10 +638,10 @@ export async function executeBookingAction(db: Db, taskId: number,
             : { date: null, time: null, arrivalWindow: null, cancelled: true },
           availabilityConfirmed: reschedule || record.request.type === "reassign_team" ? input.availabilityConfirmed : false,
           lateRescheduleWarning: assessment.warnings.some(warning => warning.startsWith("Within 24 hours")),
-          ...(change ? { change } : {}) },
+          ...(change ? { change } : {}), ...(series ? { series } : {}) },
         ...(teamNotice ? { teamNotice } : {}),
         history: [...record.history, { action: "executed", actor, at, note: reschedule
-          ? `Moved booking ${booking.publicBookingNumber} visit ${job.jobDate} ${previousTime} → ${record.request.newDate} ${newTime}`
+          ? `Moved booking ${booking.publicBookingNumber} visit ${job.jobDate} ${previousTime} → ${record.request.newDate} ${newTime}${series ? ` and the recurring schedule (${series.moved.length} appointment(s) moved; later visits follow the new schedule)` : " (this visit only)"}`
           : change ? visitChangeNote(booking.publicBookingNumber, job, change)
           : `Cancelled one-time booking ${booking.publicBookingNumber} (visit ${job.jobDate})` },
           ...(teamNotice?.status === "not_sent" ? [{ action: "team_notice_not_sent" as const, actor, at, note: teamNotice.error }] : [])] };
@@ -615,7 +661,7 @@ export async function executeBookingAction(db: Db, taskId: number,
   if (result.executedNow) {
     try { (await import("../cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh only */ }
     // Release 2: the visit's operations rows (reminders, ETA calls, tracker texts) follow the change straight away.
-    await (await import("../nativeOperationsRefresh")).refreshNativeOperations({ visitIds: [input.jobId] }, "AI booking action");
+    await (await import("../nativeOperationsRefresh")).refreshNativeOperations({ visitIds: result.record.execution?.series?.moved.map(move => move.jobId) ?? [input.jobId] }, "AI booking action");
   }
   return result;
 }
@@ -626,7 +672,7 @@ function visitChangeNote(number: string, job: JobRow, change: NonNullable<NonNul
   if (change.kind === "update_instructions") return `Added cleaning instructions to booking ${number} visit ${job.jobDate}${scope}${next}`;
   return `Reassigned booking ${number} visit ${job.jobDate} from ${job.teamName ?? "no team"} to ${change.team!.name}${scope}${next}`;
 }
-type UpdateCanonical = (tx: Tx, input: { bookingId: number; requestedLocalDate: string; requestedLocalTime: string; rescheduleMode: "visit" }) => Promise<unknown>;
+type UpdateCanonical = (tx: Tx, input: { bookingId: number; requestedLocalDate: string; requestedLocalTime: string; rescheduleMode: "visit" | "subsequent" }) => Promise<unknown>;
 async function recordFailure(db: Db, taskId: number, actor: TaskActor, error: unknown): Promise<void> {
   try {
     await db.transaction(async tx => {
@@ -666,6 +712,7 @@ export async function verifyBookingAction(db: Db, taskId: number, actor: TaskAct
     const change = execution.change;
     const confirmation = bookingConfirmationText({ customerName: lockedTask.customerName, type: record.request.type,
       date: execution.expected.date ?? execution.previous.date, time: execution.expected.time, arrivalWindow: execution.expected.arrivalWindow,
+      ...(execution.series ? { scope: "future" as const, recurrence: execution.series.recurrence } : {}),
       ...(change ? { scope: change.scope, next: change.kind === "skip_visit" && change.continuation
         ? { date: change.continuation.date, time: change.continuation.time, arrivalWindow: execution.expected.arrivalWindow } : null } : {}) });
     const item = record.itemId ? lockedTask.items.find(candidate => candidate.id === record.itemId) : undefined;
@@ -692,6 +739,8 @@ async function checkStoredState(db: Db, task: CustomerTask, record: BookingActio
     const result = await readBackVisitChange(db, record.execution!.bookingId, change);
     return { outcome: result.ok ? "verified" : "not_verified", method: "direct_readback", explanation: result.explanation };
   }
+  // A change to the recurring schedule: every moved appointment and the schedule itself are read back exactly.
+  if (record.execution?.series) return seriesReadback(db, record);
   let instinctNote = "";
   try {
     const result = await verifyWithInstinct(task, record, options);
@@ -734,6 +783,35 @@ async function verifyWithInstinct(task: CustomerTask, record: BookingActionRecor
   const verifier = createRequestVerifier({ nativeRecords: createNativeRecordReader({ db: readDb,
     authorizeScope: candidate => candidate.installationScope === scope.installationScope && candidate.sourceAccountKey === scope.sourceAccountKey }) });
   return verifier.verify(scope, identity, action);
+}
+/** Recurring schedule change: each moved appointment is on its new date and time and still active; no two active
+ * appointments of the booking share a day; nothing upcoming was left on the old schedule; the schedule itself (its anchor
+ * date and time, and the booking's own date when that visit moved) is updated, so later visits continue on the new dates. */
+async function seriesReadback(db: Db, record: BookingActionRecord): Promise<Check> {
+  const execution = record.execution!, series = execution.series!;
+  const [booking] = await db.select().from(bookings).where(eq(bookings.id, execution.bookingId)).limit(1);
+  const [schedule] = await db.select().from(bookingSeries).where(eq(bookingSeries.bookingId, execution.bookingId)).limit(1);
+  const jobs = await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, execution.bookingId));
+  if (!booking) return { outcome: "not_verified", method: "direct_readback", explanation: "The booking could not be read." };
+  const zone = booking.requestedTimeZone || TIME_ZONE, problems: string[] = [];
+  for (const move of series.moved) {
+    const row = jobs.find(job => job.id === move.jobId);
+    const time = row ? operationalBookingLocalTime(row.serviceDateTime, zone) : null;
+    if (!row || !jobActive(row) || row.jobDate !== move.date || time !== move.time) problems.push(`appointment #${move.jobId} is ${row ? `${row.jobDate} ${time ?? "?"} (${row.bookingStatus})` : "missing"}, expected ${move.date} ${move.time}`);
+  }
+  const active = jobs.filter(jobActive), first = series.moved[0].date, movedIds = new Set(series.moved.map(move => move.jobId));
+  const days = active.map(job => job.jobDate);
+  if (new Set(days).size !== days.length) problems.push("two active appointments are on the same day");
+  const left = active.filter(job => job.jobDate >= first && !movedIds.has(job.id) && operationalBookingLocalTime(job.serviceDateTime, zone) !== series.anchorTime);
+  if (left.length) problems.push(`${left.length} upcoming appointment(s) are still on the old schedule`);
+  if (!schedule || schedule.frequency !== series.recurrence || schedule.anchorLocalDate !== series.anchorDate || schedule.anchorLocalTime !== series.anchorTime)
+    problems.push(`the recurring schedule is ${schedule ? `${schedule.frequency} from ${schedule.anchorLocalDate} ${schedule.anchorLocalTime}` : "missing"}`);
+  if (execution.canonicalVisit && (booking.requestedLocalDate !== first || booking.requestedLocalTime !== series.anchorTime))
+    problems.push(`booking date/time ${booking.requestedLocalDate} ${booking.requestedLocalTime}`);
+  if (booking.recurrence !== series.recurrence) problems.push(`frequency ${booking.recurrence}`);
+  return problems.length
+    ? { outcome: "not_verified", method: "direct_readback", explanation: `Not as expected: ${problems.slice(0, 4).join("; ")}.` }
+    : { outcome: "verified", method: "direct_readback", explanation: `${series.moved.length} appointment(s) moved; the ${series.recurrence} schedule now runs from ${first} at ${series.anchorTime}.` };
 }
 async function directReadback(db: Db, record: BookingActionRecord): Promise<Check> {
   const execution = record.execution!, expected = execution.expected;
