@@ -12,6 +12,7 @@ import { appSettings, customPayRules } from "../drizzle/schema";
 import { eq, inArray } from "drizzle-orm";
 import { BOOKING_WIDGET_DRAFT_SETTING } from "../shared/bookingWidgetConfig";
 import { AUTOPILOT_SWITCH_KEYS } from "../shared/claudeBookingActions";
+import { NATIVE_RECURRENCE_LAST_RUN_SETTING, NATIVE_RECURRENCE_SETTING, runNativeRecurrenceIfEnabled } from "./nativeRecurrenceHorizon";
 
 // ── Default settings seeded on first access ──────────────────────────────────
 
@@ -334,6 +335,21 @@ const DEFAULT_SETTINGS = [
     description: "Saves the customer's instructions and texts the assigned team in its language.",
     fieldType: "toggle",
   },
+  // Rolling native recurring visits (owner-approved 2026-11-30): off until the owner turns it on.
+  {
+    key: "nativeRecurrenceHorizon",
+    value: "false",
+    label: "Recurring visits: keep 90 days scheduled",
+    description: "When on, every night LeadFlow adds the next visits of each active recurring LeadFlow booking, up to 90 days ahead. It never brings back a skipped, cancelled or moved visit and never changes completed visits, prices or payments. Nothing is sent.",
+    fieldType: "toggle",
+  },
+  {
+    key: "nativeRecurrenceHorizonLastRun",
+    value: "",
+    label: "Recurring visits: last run",
+    description: "Written by LeadFlow after each run.",
+    fieldType: "text",
+  },
   BOOKING_WIDGET_DRAFT_SETTING,
 ] as const;
 
@@ -480,6 +496,34 @@ export const settingsRouter = router({
       await db.update(appSettings).set({ value: input.enabled ? "true" : "false" }).where(eq(appSettings.key, input.key));
       return { key: input.key, enabled: input.enabled };
     }),
+
+  /** Rolling native recurring visits (owner-approved 2026-11-30): the switch (off by default), the last run, and "Run now"
+   * (same work as the nightly run; refused while switched off). Admin staff only. */
+  nativeRecurrence: adminAgentProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await seedDefaultSettings();
+    const rows = await db.select().from(appSettings).where(inArray(appSettings.key, [NATIVE_RECURRENCE_SETTING, NATIVE_RECURRENCE_LAST_RUN_SETTING]));
+    const lastRaw = rows.find(row => row.key === NATIVE_RECURRENCE_LAST_RUN_SETTING)?.value ?? "";
+    let lastRun: unknown = null;
+    try { lastRun = lastRaw ? JSON.parse(lastRaw) : null; } catch { lastRun = null; }
+    return { enabled: rows.find(row => row.key === NATIVE_RECURRENCE_SETTING)?.value === "true", lastRun };
+  }),
+  setNativeRecurrence: adminAgentProcedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await seedDefaultSettings();
+    await db.update(appSettings).set({ value: input.enabled ? "true" : "false" }).where(eq(appSettings.key, NATIVE_RECURRENCE_SETTING));
+    return { enabled: input.enabled };
+  }),
+  runNativeRecurrenceNow: adminAgentProcedure.mutation(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await seedDefaultSettings();
+    const summary = await runNativeRecurrenceIfEnabled(db, `run now by ${ctx.agent?.agentName ?? "admin"}`);
+    if (!summary) throw new Error("Recurring visits are switched off. Turn them on first.");
+    return summary;
+  }),
 
   /**
    * Book with AI draft access uses the same admin-agent session as the page guard.

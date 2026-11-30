@@ -181,6 +181,8 @@ const labelRecurrence = (value: string | null | undefined) => {
   const normalized = typeof value === "string" && value.trim() ? value : "one-time";
   return normalized === "biweekly"
     ? "Every 2 weeks"
+    : normalized === "triweekly"
+      ? "Every 3 weeks"
     : normalized === "one-time"
       ? "One-time"
       : normalized.charAt(0).toUpperCase() + normalized.slice(1);
@@ -677,6 +679,8 @@ export default function NativeBookingsWorkspace({
   });
   const cancelLeadflowJob = trpc.leadflowJobs.cancel.useMutation();
   const cancelBooking = trpc.bookings.cancel.useMutation();
+  // "Skip this visit" on a recurring booking's appointment: the schedule continues (owner-approved 2026-11-30).
+  const skipAppointment = trpc.bookings.skipAppointment.useMutation();
   const assignBookingTeam = trpc.bookings.assignTeam.useMutation();
   const updateBookingDetails = trpc.bookings.updateDetails.useMutation();
   const updateFunnelSchedule = trpc.bookingFunnel.updateSchedule.useMutation();
@@ -1300,7 +1304,7 @@ export default function NativeBookingsWorkspace({
   const updateActiveBookingSchedule = (input: {
     requestedLocalDate?: string;
     requestedLocalTime?: string;
-    recurrence?: "one-time" | "weekly" | "biweekly" | "monthly";
+    recurrence?: "one-time" | "weekly" | "biweekly" | "triweekly" | "monthly";
   }) => {
     if (!active || active.source !== "booking" || scheduleSavePending || pendingReschedule) return;
     const booking = active;
@@ -1349,6 +1353,18 @@ export default function NativeBookingsWorkspace({
     ));
   };
   const rescheduleChoice = <BookingRescheduleChoice open={pendingReschedule !== null} date={pendingReschedule?.date ?? ""} time={pendingReschedule?.time ?? ""} pending={scheduleSavePending} onCancel={() => setPendingReschedule(null)} onChoose={confirmScheduleSave} />;
+  const skipActiveAppointment = () => {
+    if (!active || active.source !== "booking" || activeAppointmentJobId === null || skipAppointment.isPending) return;
+    skipAppointment.mutate({ bookingId: active.id, jobId: activeAppointmentJobId }, {
+      onSuccess: result => {
+        setImportSummary(`${active.customerName}'s visit on ${result.skippedDate} was skipped.${result.nextVisitDate ? ` Next visit: ${result.nextVisitDate}.` : ""}`);
+        refreshBookingAndFunnelQueries();
+        void appointmentsQuery.refetch();
+        void dayAppointmentsQuery.refetch();
+      },
+      onError: error => setImportSummary(`Skip failed: ${error.message}`),
+    });
+  };
   const cancelActiveRecord = () => {
     if (!active || cancellationPending) return;
     const onSuccess = () => {
@@ -1394,6 +1410,8 @@ export default function NativeBookingsWorkspace({
           bookingTeamsQuery,
           cancellationPending,
           cancelActiveRecord,
+          skipActiveAppointment,
+          skipAppointmentPending: skipAppointment.isPending,
           cards,
           customerMagicLink,
           date,

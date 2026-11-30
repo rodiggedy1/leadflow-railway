@@ -331,6 +331,21 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] TrackerLinkSend: ENABLED (8 AM ET daily, CS number)");
 
+  // ── Native recurring visits, rolling 90 days (owner-approved 2026-11-30): 11:40 PM ET nightly. Does nothing unless the
+  // owner has switched it on (Settings → General, "nativeRecurrenceHorizon", off by default). Native bookings only.
+  cron.schedule("0 40 23 * * *", async () => {
+    try {
+      const db = await getDb();
+      if (!db) return;
+      const { runNativeRecurrenceIfEnabled } = await import("./nativeRecurrenceHorizon");
+      const summary = await runNativeRecurrenceIfEnabled(db, "nightly");
+      if (!summary) console.log("[InternalCron] NativeRecurrence: switched off, nothing done");
+    } catch (err) {
+      console.error("[InternalCron] NativeRecurrence failed:", err instanceof Error ? err.message : String(err));
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] NativeRecurrence: scheduled (11:40 PM ET nightly; runs only when switched on in Settings)");
+
   // ── AI Insights cache warm-up: DISABLED (AI Center page hidden, saving LLM tokens) ──
   // cron.schedule("0 0,30 * * * *", async () => { ... }, { timezone: "America/New_York" });
   console.log("[InternalCron] AiCacheWarmUp: DISABLED (AI Center hidden)");

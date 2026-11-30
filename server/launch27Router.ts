@@ -17,6 +17,7 @@ import {
   scheduleAssignments,
 } from "../drizzle/schema";
 import { eq, and, ne, inArray } from "drizzle-orm";
+import { addNativeCompletedVisits } from "./nativeCompletedJobsFeed";
 import { extractUSDigits, isValidUSPhone } from "./routers";
 
 export const launch27Router = router({
@@ -45,6 +46,8 @@ export const launch27Router = router({
 
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      // Completed native LeadFlow visits of the same date too (owner-approved 2026-11-30; no second review request).
+      const leadflowVisits = await addNativeCompletedVisits(db, targetDate);
 
       // Fetch from Launch27
       const result = await getCompletedBookingsForDate(targetDate);
@@ -59,6 +62,7 @@ export const launch27Router = router({
       if (result.bookings.length === 0) {
         return {
           date: targetDate,
+          leadflowVisits,
           inserted: 0,
           skipped: 0,
           batchId: null,
@@ -77,6 +81,7 @@ export const launch27Router = router({
       if (validBookings.length === 0) {
         return {
           date: targetDate,
+          leadflowVisits,
           inserted: 0,
           skipped: result.bookings.length,
           batchId: null,
@@ -155,6 +160,7 @@ export const launch27Router = router({
 
       return {
         date: targetDate,
+        leadflowVisits,
         inserted,
         skipped: skipped + invalidCount,
         batchId,
