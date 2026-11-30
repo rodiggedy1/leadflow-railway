@@ -119,6 +119,40 @@ async function adjustmentCentsByJob(db: NonNullable<Awaited<ReturnType<typeof ge
   return totals;
 }
 
+/**
+ * A native visit's instructions in the portal (owner, 2026-11-30): the booking's current general instructions, then the
+ * instructions staff added for this appointment (recorded booking changes), in the order they were added, each once —
+ * only while they are still on the visit and not already part of the general instructions. Nothing else from the visit's
+ * stored copy is shown, so edited or cleared general instructions never come back.
+ */
+export function nativeVisitInstructions(general: string | null, visitNotes: string | null, addedForVisit: string[] = []): string | null {
+  const shown = general?.trim() ?? "";
+  const extra: string[] = [];
+  for (const text of addedForVisit.map(value => value.trim()).filter(Boolean)) {
+    if ((visitNotes ?? "").includes(text) && !shown.includes(text) && !extra.includes(text)) extra.push(text);
+  }
+  const all = [shown, ...extra].filter(Boolean);
+  return all.length ? all.join("\n") : null;
+}
+
+/** Instructions added to single visits through recorded booking changes, by visit id. Read-only; empty if unavailable. */
+async function instructionsAddedByJob(db: unknown, bookingIds: number[]): Promise<Map<number, string[]>> {
+  const byJob = new Map<number, string[]>();
+  if (!bookingIds.length) return byJob;
+  try {
+    const { bookingChangeRecords } = await import("./bookingAppointmentsService");
+    const records = (await bookingChangeRecords(db as never, bookingIds)).sort((a, b) => a.execution!.at - b.execution!.at);
+    for (const record of records) {
+      const change = record.execution!.change;
+      if (!change || change.kind !== "update_instructions" || !change.instructions) continue;
+      for (const jobId of change.changedJobIds) byJob.set(jobId, [...(byJob.get(jobId) ?? []), change.instructions]);
+    }
+  } catch (error) {
+    console.warn("[CleanerPortal] appointment instructions unavailable; showing the booking's instructions only:", (error as Error)?.message);
+  }
+  return byJob;
+}
+
 async function listOwnedImportedJobs(cleanerId: number, startDate: string, endDate: string, includeStaffNotes = false) {
   const { db, team, jobs } = await listOwnedLeadflowJobs(cleanerId, startDate, endDate, "Cleaner Portal is temporarily unavailable.");
   const adjustmentCents = await adjustmentCentsByJob(db, jobs.map(({ job }) => job.id));
@@ -132,8 +166,10 @@ async function listOwnedImportedJobs(cleanerId: number, startDate: string, endDa
   const savedDetailsByBookingId = new Map(savedBookings.map(booking => [booking.id, {
     customerNotes: nativeBookingCustomerNotes(booking), extras: nativeBookingExtras(booking),
   }]));
+  const addedByJob = await instructionsAddedByJob(db, bookingIds);
   const jobsWithSavedNotes = jobs.map(row => row.job.bookingId !== null && savedDetailsByBookingId.has(row.job.bookingId)
-    ? { ...row, job: { ...row.job, ...savedDetailsByBookingId.get(row.job.bookingId)! } }
+    ? { ...row, job: { ...row.job, ...savedDetailsByBookingId.get(row.job.bookingId)!,
+      customerNotes: nativeVisitInstructions(savedDetailsByBookingId.get(row.job.bookingId)!.customerNotes, row.job.customerNotes, addedByJob.get(row.job.id)) } }
     : row);
   const enriched = includeStaffNotes ? await withLaunch27StaffNotes(db, jobsWithSavedNotes.map(row => row.job)) : null;
   return { cleaner: team, jobs: jobsWithSavedNotes.map((row, index) => ({ ...row, job: enriched?.[index] ?? { ...row.job, staffNotes: null } })), adjustmentCents };

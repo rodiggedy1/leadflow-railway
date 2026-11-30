@@ -117,6 +117,33 @@ run("Booking CRM appointments = the Day Board's visit records", { timeout: 120_0
     expect(completedAfter).toBe(completedBefore); // reading appointments never writes
   });
 
+  it("team portal (owner, 2026-11-30): an appointment shows the general instructions plus its own added instructions; other appointments only the general ones", async () => {
+    const { cleanerProfiles } = await import("../drizzle/schema");
+    const { signCleanerSession } = await import("./_core/cleanerAuth");
+    const { cleanerPortalReadOnlyRouter } = await import("./cleanerPortalReadOnlyRouter");
+    await db.update(schedulingTeams).set({ launch27TeamId: 880301 } as any).where(eq(schedulingTeams.id, teamA));
+    await pool.query("DELETE FROM cleaner_profiles WHERE launch27TeamId = 880301");
+    const cleanerId = Number(((await db.insert(cleanerProfiles).values({ name: "Fictional Team A cleaner", launch27TeamId: 880301, isActive: 1, payPercent: "50" } as any))[0] as any).insertId);
+    const token = await signCleanerSession({ cleanerId, cleanerName: "Fictional Team A cleaner", cleanerPhone: "" });
+    const week = async () => (await cleanerPortalReadOnlyRouter.createCaller({ req: { headers: { cookie: `cleaner_session_id=${token}` } }, res: {} } as any).getMyJobsWeek())
+      .filter(job => job.customerName === name);
+    const p = newPhone(), s = await series(p, 2, true), name = (await bookingOf(s.b)).customerName;
+    await db.update(leadflowJobs).set({ jobDate: addDays(s.nextDate, 1), serviceDateTime: iso(addDays(s.nextDate, 1), "10:00") }).where(eq(leadflowJobs.id, s.later!)); // both in this week
+    // Staff add instructions for this appointment only (the real booking change).
+    await proposeAndRun(p, { type: "update_instructions", visitDate: s.nextDate, scope: "visit", instructions: "Bring the ladder (this visit only)." });
+    let jobs = await week();
+    expect(jobs.find(job => job.portalJobKey === `leadflow:${s.next}`)!.customerNotes).toBe("Gate code (test)\nBring the ladder (this visit only).");
+    expect(jobs.find(job => job.portalJobKey === `leadflow:${s.later}`)!.customerNotes).toBe("Gate code (test)");
+    // The general instructions are edited later: the portal shows the new ones (never the old copy) plus the visit's own.
+    await db.update(bookings).set({ companyNotes: "New gate code 9999 (test)" }).where(eq(bookings.id, s.b));
+    jobs = await week();
+    expect(jobs.find(job => job.portalJobKey === `leadflow:${s.next}`)!.customerNotes).toBe("New gate code 9999 (test)\nBring the ladder (this visit only).");
+    expect(jobs.find(job => job.portalJobKey === `leadflow:${s.later}`)!.customerNotes).toBe("New gate code 9999 (test)");
+    // Instructions removed from the appointment are no longer shown.
+    await db.update(leadflowJobs).set({ customerNotes: "Gate code (test)" }).where(eq(leadflowJobs.id, s.next));
+    expect((await week()).find(job => job.portalJobKey === `leadflow:${s.next}`)!.customerNotes).toBe("New gate code 9999 (test)");
+  });
+
   it("a visit cancelled outside a booking change shows Cancelled, not Skipped", async () => {
     const p = newPhone(), s = await series(p, 6);
     await db.update(leadflowJobs).set({ bookingStatus: "cancelled" }).where(eq(leadflowJobs.id, s.next));
