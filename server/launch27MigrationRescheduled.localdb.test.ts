@@ -122,7 +122,7 @@ run("Migration: rescheduled Launch27 visits", { timeout: 300_000 }, () => {
       serviceNames: ["Hourly Service - $35 per hour per maid"], bedrooms: null, bathrooms: null, totalRevenue: i === 0 ? 230 : 210,
       customerNotes: "Focus on kitchen (fictional).", staffNotes: "Key in lockbox (fictional)", pricingParameters: params }));
     const NOEL = { phone: "+1 302 555 7105", name: "Noel", frequency: "Weekly" };
-    const noel = [2, 9].map(offset => l27(addDays(window.startDate, offset), NOEL, "10:00", { bedrooms: null }));     // "2 bedrooms" service, no counts
+    const noel = [2, 9].map(offset => l27(addDays(window.startDate, offset), NOEL, "10:00", { serviceNames: ["Standard cleaning"], bedrooms: null })); // no home size anywhere
     const entries = entriesOf([...hana, ...noel]);
     const preview = await M.previewLaunch27Migration(db, entries, window, "launch27");
     const by = (name: string) => preview.schedules.find(row => row.customerName.startsWith(name))!;
@@ -141,8 +141,8 @@ run("Migration: rescheduled Launch27 visits", { timeout: 300_000 }, () => {
     expect(booking).toMatchObject({ recurrence: "biweekly", serviceName: "Hourly Service - $35 per hour per maid", firstCleaningTotalCents: 23000, futureVisitTotalCents: 21000,
       pricingVersion: "launch27-migration-v1", specialRequestNotes: ["Focus on kitchen (fictional)."], assignmentStatus: "assigned" });
     expect(booking.priceSnapshot).toMatchObject({ pricingMode: "hourly", maidCount: 2, hourCount: 3 });
-    const { migratedHourlyLabel } = await import("./launch27MigrationRegistry");
-    expect(migratedHourlyLabel(booking.priceSnapshot)).toBe("Hourly · 2 cleaners · 3 hours");
+    const { migratedHomeLabel } = await import("./launch27MigrationRegistry");
+    expect(migratedHomeLabel(booking.priceSnapshot)).toBe("Hourly · 2 cleaners · 3 hours");
     const visits = await visitsOf(booking.id);
     const fromLaunch27 = visits.filter((row: any) => row.launch27BookingId !== null);
     expect(fromLaunch27.map((row: any) => row.jobTotalCents)).toEqual([23000, 21000, 21000]);                     // exact Launch27 prices
@@ -159,6 +159,55 @@ run("Migration: rescheduled Launch27 visits", { timeout: 300_000 }, () => {
     expect(after.filter((row: any) => row.jobDate > fromLaunch27[0].jobDate && row.bookingStatus !== "cancelled").every((row: any) => row.jobTotalCents === 21000)).toBe(true);
     const [changed] = await db.select().from(bookings).where(eq(bookings.id, booking.id));
     expect(changed.priceSnapshot).toMatchObject({ pricingMode: "hourly", maidCount: 2, hourCount: 3 });
+  });
+
+  it("legacy formats: '2 Maids for 1 Hour - (Minimum Call out)' migrates as hourly, 'Four Bedroom Home: $189 Flat rate' with bathrooms not recorded; nothing invented, exact prices", async () => {
+    const window = M.migrationWindow({ days: 45 }, today);
+    const MIA = { phone: "+1 302 555 7106", name: "Mia", frequency: "Weekly (10%OFF)" };
+    const mia = [3, 10, 17].map((offset, i) => l27(addDays(window.startDate, offset), MIA, "09:00", {
+      serviceNames: ["2 Maids for 1 Hour - (Minimum Call out)"], bedrooms: null, bathrooms: null, totalRevenue: i === 0 ? 125 : 108, extras: ["clean_inside_oven"],
+      customerNotes: "Kitchen only (fictional).", staffNotes: "Lockbox 0000 (fictional)", pricingParameters: [{ name: "2 Maids", quantity: 1 }, { name: "1 Hour", quantity: 1 }] }));
+    const FLO = { phone: "+1 302 555 7107", name: "Flo", frequency: "Every 2 Weeks" };
+    const flo = [4, 18, 32].map(offset => l27(addDays(window.startDate, offset), FLO, "11:00", {
+      serviceNames: ["Four Bedroom Home: $189 Flat rate"], bedrooms: null, bathrooms: null, totalRevenue: 189, customerNotes: "Use the back door (fictional).", pricingParameters: [] }));
+    const NED = { phone: "+1 302 555 7108", name: "Ned", frequency: "Weekly" };
+    const ned = [5, 12].map(offset => l27(addDays(window.startDate, offset), NED, "11:00", {
+      serviceNames: ["Four Bedroom Home: $189 Flat rate"], bedrooms: null, bathrooms: null, pricingParameters: [{ name: "Bathrooms", quantity: 0 }] }));   // asked, but no count
+    const entries = entriesOf([...mia, ...flo, ...ned]);
+    const preview = await M.previewLaunch27Migration(db, entries, window, "launch27");
+    const by = (name: string) => preview.schedules.find(row => row.customerName.startsWith(name))!;
+    expect(by("Mia")).toMatchObject({ status: "ready", recurrence: "weekly", discountLabel: "10% off", hourly: { hours: 1, cleaners: 2, label: "Hourly · 2 cleaners · 1 hour" },
+      firstVisit: { amountCents: 12500 }, laterVisitAmountCents: 10800, extras: ["Clean inside oven"], leadflowTeam: { id: team } });
+    expect(by("Flo")).toMatchObject({ status: "ready", recurrence: "biweekly", bedrooms: 4, bathrooms: null, bathroomsRecorded: false, homeLabel: "4 bed · bathrooms not recorded",
+      firstVisit: { amountCents: 18900 }, laterVisitAmountCents: 18900 });
+    expect(by("Flo").flags.map(item => item.code)).toEqual(expect.arrayContaining(["bedrooms_from_name", "bathrooms_not_recorded"]));
+    expect(by("Ned")).toMatchObject({ status: "blocked" });
+    expect(by("Ned").flags.map(item => item.code)).toContain("home_size_unknown");
+    expect(preview.services.map(service => [service.name, service.treatedAs, service.details])).toEqual(expect.arrayContaining([
+      ["2 Maids for 1 Hour - (Minimum Call out)", ["hourly"], ["Hourly · 2 cleaners · 1 hour"]],
+      ["Four Bedroom Home: $189 Flat rate", ["bedrooms only (no bathroom count)", "needs home details"], ["4 bed · bathrooms not recorded", "bedrooms or bathrooms missing"]],
+    ]));
+
+    const result = await M.migrateLaunch27Schedules(db, { entries, window, source: "launch27", actor, scheduleKeys: [by("Mia").key, by("Flo").key, by("Ned").key], confirmDuplicates: [] });
+    const outcome = (name: string) => result.outcomes.find(row => row.customerName.startsWith(name))!;
+    expect(outcome("Ned").result).toBe("skipped");
+    const [miaBooking] = await db.select().from(bookings).where(eq(bookings.id, outcome("Mia").bookingId!));
+    const [floBooking] = await db.select().from(bookings).where(eq(bookings.id, outcome("Flo").bookingId!));
+    const { migratedHomeLabel } = await import("./launch27MigrationRegistry");
+    expect(miaBooking).toMatchObject({ serviceName: "2 Maids for 1 Hour - (Minimum Call out)", recurrence: "weekly", firstCleaningTotalCents: 12500, futureVisitTotalCents: 10800,
+      specialRequestNotes: ["Kitchen only (fictional)."] });
+    expect(miaBooking.priceSnapshot).toMatchObject({ pricingMode: "hourly", maidCount: 2, hourCount: 1, launch27Migration: { discountLabel: "10% off", staffNotes: "Lockbox 0000 (fictional)" } });
+    expect(miaBooking.extras).toEqual([expect.objectContaining({ id: "clean_inside_oven" })]);
+    expect(migratedHomeLabel(miaBooking.priceSnapshot)).toBe("Hourly · 2 cleaners · 1 hour");
+    expect(floBooking).toMatchObject({ serviceName: "Four Bedroom Home: $189 Flat rate", recurrence: "biweekly", bedrooms: 4, firstCleaningTotalCents: 18900, futureVisitTotalCents: 18900 });
+    expect(floBooking.priceSnapshot).toMatchObject({ bedrooms: 4, bathroomsRecorded: false });
+    expect(migratedHomeLabel(floBooking.priceSnapshot)).toBe("4 bed · bathrooms not recorded");
+    const miaVisits = await visitsOf(miaBooking.id), floVisits = await visitsOf(floBooking.id);
+    expect(miaVisits.filter((row: any) => row.launch27BookingId !== null).map((row: any) => row.jobTotalCents)).toEqual([12500, 10800, 10800]);
+    expect(miaVisits.every((row: any) => row.bedrooms === null && row.bathrooms === null && row.extras === '["clean_inside_oven"]' && row.teamId === team)).toBe(true);
+    expect(floVisits.filter((row: any) => row.launch27BookingId !== null).map((row: any) => row.jobTotalCents)).toEqual([18900, 18900, 18900]);
+    expect(floVisits.every((row: any) => row.bedrooms === 4 && row.bathrooms === null && row.customerNotes === "Use the back door (fictional).")).toBe(true);
+    expect(floVisits.filter((row: any) => row.launch27BookingId === null).every((row: any) => row.jobTotalCents === 18900)).toBe(true);
   });
 
   it("monthly: a moved last visit is kept; LeadFlow continues on the regular day of the month", async () => {

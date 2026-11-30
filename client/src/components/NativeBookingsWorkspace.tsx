@@ -95,8 +95,9 @@ type WorkspaceRow = {
   companyNotes: string | null;
   /** Release 2: a booking migrated from Launch27, still billed in Launch27 until the payment migration. */
   billedThroughLaunch27?: boolean;
-  /** A booking migrated from a Launch27 HOURLY service: "Hourly · X cleaners · Y hours", shown instead of home details. */
-  migratedHourlyLabel?: string | null;
+  /** A booking migrated from a Launch27 hourly or flat-rate service: "Hourly · X cleaners · Y hours" or
+   * "4 bed · bathrooms not recorded", shown instead of home details. */
+  migratedHomeLabel?: string | null;
   /** Native booking rows in the day list: the actual appointment (Day Board visit) this row stands for. */
   appointment?: { jobId: number; state: string; bookingVisit: boolean; date: string; time: string | null } | null;
 };
@@ -471,8 +472,8 @@ function BookingListRow({
   const home =
     row.source === "portal"
       ? "Service request"
-      : row.migratedHourlyLabel
-      ? row.migratedHourlyLabel
+      : row.migratedHomeLabel
+      ? row.migratedHomeLabel
       : row.bedrooms === null || row.bathrooms === null
         ? "Details in progress"
         : row.bedrooms === 0
@@ -780,7 +781,7 @@ export default function NativeBookingsWorkspace({
         manualAmountRevision: booking.manualAmountRevision,
         companyNotes: booking.companyNotes,
         billedThroughLaunch27: booking.billedThroughLaunch27,
-        migratedHourlyLabel: booking.migratedHourlyLabel,
+        migratedHomeLabel: booking.migratedHomeLabel,
       });
     // A booking with appointment records is listed on its appointments' actual dates (below), not on the booking's
     // original date. Until that day's appointments load, native rows wait (no stale or duplicate row); if they cannot
@@ -1041,7 +1042,7 @@ export default function NativeBookingsWorkspace({
         manualAmountRevision: booking.manualAmountRevision,
         companyNotes: booking.companyNotes,
         billedThroughLaunch27: booking.billedThroughLaunch27,
-        migratedHourlyLabel: booking.migratedHourlyLabel,
+        migratedHomeLabel: booking.migratedHomeLabel,
       };
     }
     if (selectedFunnelId !== null && funnelDetailQuery.data) {
@@ -1882,8 +1883,8 @@ export default function NativeBookingsWorkspace({
                 </strong>
               </div>
               <p className="bookings-home-line">
-                {active.migratedHourlyLabel
-                  ? active.migratedHourlyLabel
+                {active.migratedHomeLabel
+                  ? active.migratedHomeLabel
                   : active.bedrooms === null || active.bathrooms === null
                   ? "Room details not entered yet"
                   : `${active.bedrooms === 0 ? "Studio" : `${active.bedrooms} bedrooms`} · ${active.bathrooms} bathrooms${active.homeType ? ` · ${active.homeType}` : ""}`}

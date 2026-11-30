@@ -107,23 +107,77 @@ const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const serviceText = (booking: Launch27Booking) => booking.serviceNames.join(", ");
 
 /**
- * Launch27 hourly service (e.g. "Hourly Service - $35 per hour per maid", owner 2026-11-30): it has no bedroom or
- * bathroom sizing, so missing home details don't block it. Hours and cleaners come from the booking's Launch27 pricing
- * parameters when Launch27 sends them (null otherwise; never guessed). Display only: the exact Launch27 price is kept
- * and nothing is recalculated.
+ * Launch27 hourly services (owner, 2026-11-30): any service sold by time and team size rather than home size, e.g.
+ * "Hourly Service - $35 per hour per maid" or "2 Maids for 1 Hour - (Minimum Call out)". They have no bedroom or
+ * bathroom sizing, so missing home details never block them. Hours and cleaners come from the booking's Launch27 pricing
+ * parameters (its dropdowns, e.g. "2 Maids" and "1 Hour", or "Hours" × 3), otherwise from the service name; anything
+ * not stated stays empty (never guessed). Display only: the exact Launch27 price is kept and nothing is recalculated.
  */
 export type Launch27HourlyDetails = { hours: number | null; cleaners: number | null };
-export function launch27HourlyDetails(booking: Launch27Booking): Launch27HourlyDetails | null {
-  if (!/\bhourly\b/i.test(serviceText(booking))) return null;
-  const total = (matches: (name: string) => boolean) => {
-    const found = (booking.pricingParameters ?? []).filter(item => matches(item.name) && item.quantity > 0);
-    return found.length ? found.reduce((sum, item) => sum + item.quantity, 0) : null;
-  };
-  return {
-    hours: total(name => /\b(hours?|hrs?)\b/i.test(name)),
-    cleaners: total(name => /\b(maids?|cleaners?|housekeepers?|people|persons?|staff)\b/i.test(name) && !/\b(hours?|hrs?)\b/i.test(name)),
-  };
+const HOUR_WORD = /\b(hours?|hrs?|hourly)\b/i;
+const CLEANER_WORD = /\b(maids?|cleaners?|housekeepers?|people|persons?|staff|team members?)\b/i;
+const HOME_SIZE_WORD = /\b(bedrooms?|bed|studio|bathrooms?|sq\.?\s*ft|square feet)\b/i;
+/** The number stated next to a word in a name ("2 Maids", "1.5 hours", "Maids: 2"); null when none is stated. */
+function statedCount(name: string, word: RegExp): number | null {
+  const unit = word.source.replace(/^\\b|\\b$/g, "").replace(/^\(/, "(?:");
+  const match = new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(?:x\\s*)?${unit}\\b`, "i").exec(name) ?? new RegExp(`\\b${unit}\\s*[:=]\\s*(\\d+(?:\\.\\d+)?)\\b`, "i").exec(name);
+  const value = match ? Number(match[1]) : NaN;
+  return Number.isFinite(value) && value > 0 ? value : null;
 }
+const EXTRA_WORD = /\b(extra|additional|add)\b/i;
+export function isLaunch27HourlyService(booking: Pick<Launch27Booking, "serviceNames" | "bedrooms">): boolean {
+  const name = booking.serviceNames.join(", ");
+  if (/\bhourly\b/i.test(name)) return true;
+  if (HOME_SIZE_WORD.test(name) || booking.bedrooms !== null) return false;                // home-size services keep needing their counts
+  // Recognised from the service's own name only ("2 Maids for 1 Hour", "Minimum Call out", "3 Maids"): an hours field on a
+  // home clean (e.g. "Extra hour") never turns it into an hourly booking.
+  return HOUR_WORD.test(name) || /\bcall[\s-]?out\b/i.test(name) || statedCount(name, CLEANER_WORD) !== null;
+}
+export function launch27HourlyDetails(booking: Launch27Booking): Launch27HourlyDetails | null {
+  if (!isLaunch27HourlyService(booking)) return null;
+  const name = serviceText(booking);
+  // A parameter's value: the number in its name × its quantity ("2 Maids" × 1 = 2, "Hours" × 3 = 3, "1 Hour" × 2 = 2).
+  // "Extra / additional" parameters add to the service's stated base; the others state the total themselves.
+  const fromParameters = (word: RegExp, exclude: RegExp | null) => {
+    let total: number | null = null, extra = 0;
+    for (const item of booking.pricingParameters ?? []) {
+      if (!word.test(item.name) || (exclude && exclude.test(item.name)) || !(item.quantity > 0)) continue;
+      const value = (statedCount(item.name, word) ?? 1) * item.quantity;
+      if (EXTRA_WORD.test(item.name)) extra += value; else total = (total ?? 0) + value;
+    }
+    return { total, extra };
+  };
+  const resolve = (word: RegExp, exclude: RegExp | null) => {
+    const { total, extra } = fromParameters(word, exclude);
+    const base = total ?? statedCount(name, word);
+    return base === null ? null : base + extra;                                             // extras without a stated base: unknown
+  };
+  return { hours: resolve(HOUR_WORD, null), cleaners: resolve(CLEANER_WORD, HOUR_WORD) };
+}
+
+/**
+ * Home-size services (owner, 2026-11-30), including legacy flat-rate ones such as "Four Bedroom Home: $189 Flat rate":
+ * - bedrooms: Launch27's own count, otherwise the number stated in the service name ("4 bedrooms", "Four Bedroom",
+ *   "Two-bedroom", "3BR"; "Studio" = 0, as LeadFlow shows it). Never guessed.
+ * - bathrooms: Launch27's own count. When the booking has no bathroom field at all, Launch27 never asked for one (a
+ *   flat-rate service): the booking migrates with "bathrooms not recorded" instead of an invented count. A booking that
+ *   has a bathroom field but no count still needs review.
+ */
+const NUMBER_WORDS: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+export function launch27BedroomsFromName(name: string): number | null {
+  const match = /\b(\d{1,2}|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*-?\s*(?:bed(?:room)?s?|br|bdr?m?s?)\b/i.exec(name);
+  if (match) return /^\d+$/.test(match[1]) ? Number(match[1]) : NUMBER_WORDS[match[1].toLowerCase()];
+  return /\bstudio\b/i.test(name) ? 0 : null;
+}
+export type Launch27HomeSize = { bedrooms: number | null; bathrooms: number | null; bathroomsRecorded: boolean };
+export function launch27HomeSize(booking: Launch27Booking): Launch27HomeSize {
+  const bedrooms = booking.bedrooms ?? launch27BedroomsFromName(serviceText(booking));
+  const neverAsked = booking.bathrooms === null && Array.isArray(booking.pricingParameters) && !booking.pricingParameters.some(item => /bath/i.test(item.name));
+  return { bedrooms, bathrooms: booking.bathrooms, bathroomsRecorded: !neverAsked };
+}
+const homeLabelOf = (size: { bedrooms: number | null; bathrooms: number | null; bathroomsRecorded: boolean }) =>
+  size.bedrooms === null || (size.bathrooms === null && size.bathroomsRecorded) ? null
+    : `${size.bedrooms === 0 ? "Studio" : `${size.bedrooms} bed`} · ${size.bathroomsRecorded ? `${size.bathrooms} bath` : "bathrooms not recorded"}`;
 
 export function launch27DiscountLabel(frequency: string): string | null {
   const match = /(\d+(?:\.\d+)?)\s*%\s*off/i.exec(frequency);
@@ -164,6 +218,8 @@ export type MigrationPreviewSchedule = {
   customerName: string; customerPhone: string; customerEmail: string; address: string; serviceName: string; bedrooms: number | null; bathrooms: number | null;
   /** Launch27 hourly service: hours and cleaners (null when Launch27 didn't list them) and the label staff will see. */
   hourly: (Launch27HourlyDetails & { label: string }) | null;
+  /** Home-size services: "4 bed · 2 bath", or "4 bed · bathrooms not recorded" (flat rate); null when details are missing. */
+  homeLabel: string | null; bathroomsRecorded: boolean;
   recurrence: MigrationRecurrence | null; launch27Frequency: string; discountLabel: string | null;
   firstVisit: { date: string; localTime: string | null; amountCents: number };
   laterVisitAmountCents: number | null; visits: MigrationPreviewVisit[];
@@ -172,8 +228,12 @@ export type MigrationPreviewSchedule = {
   stripeCustomerId: string | null; existingBookings: Array<{ id: number; publicBookingNumber: string; recurrence: string; status: string }>;
   migratedBookingId: number | null; flags: MigrationFlag[];
 };
+/** Every Launch27 service in the window and how the migration treats it (read only), so staff can check each service type. */
+export type MigrationServiceTreatment = "hourly" | "home size" | "bedrooms only (no bathroom count)" | "needs home details";
+export type MigrationServiceType = { name: string; schedules: number; visits: number; treatedAs: MigrationServiceTreatment[];
+  details: string[]; launch27Parameters: string[] };
 export type MigrationPreview = { source: Launch27MigrationReader["kind"]; window: { startDate: string; endDate: string; days: number }; recurringVisitsOn: boolean;
-  schedules: MigrationPreviewSchedule[]; totals: Record<MigrationPreviewSchedule["status"], number> };
+  schedules: MigrationPreviewSchedule[]; totals: Record<MigrationPreviewSchedule["status"], number>; services: MigrationServiceType[] };
 
 type Context = {
   bound: Map<number, Pick<LeadflowJob, "id" | "bookingId" | "origin" | "bookingStatus" | "jobDate">>;
@@ -302,9 +362,15 @@ function describe(schedule: MigrationSchedule, context: Context): MigrationPrevi
   if (address.length < 5) flag("blocking", "missing_address", "No service address in Launch27.");
   if (!serviceName) flag("blocking", "missing_service", "No service in Launch27.");
   if (serviceName.length > 120) flag("blocking", "long_service", "The Launch27 service name is longer than LeadFlow allows (120 characters).");
-  // Hourly services have no home sizing: they migrate as hourly bookings. Any other service still needs both counts.
+  // Hourly services have no home sizing: they migrate as hourly bookings. Any other service needs its bedrooms (from
+  // Launch27 or its service name) and its bathrooms, unless Launch27 never asked for bathrooms (flat rate).
   const hourly = launch27HourlyDetails(source);
-  if (!hourly && (source.bedrooms === null || source.bathrooms === null)) flag("blocking", "home_size_unknown", "Bedrooms or bathrooms are missing in Launch27, and LeadFlow needs both.");
+  const home = launch27HomeSize(source);
+  const homeLabel = hourly ? null : homeLabelOf(home);
+  if (!hourly && !homeLabel) flag("blocking", "home_size_unknown", "Bedrooms or bathrooms are missing in Launch27, and LeadFlow needs both.");
+  if (!hourly && homeLabel && source.bedrooms === null) flag("info", "bedrooms_from_name", `Bedrooms taken from the Launch27 service name ("${serviceName}").`);
+  if (!hourly && homeLabel && !home.bathroomsRecorded)
+    flag("info", "bathrooms_not_recorded", "Launch27 never asked for bathrooms for this service (flat rate). The booking keeps its service description and shows \"bathrooms not recorded\"; no count is invented.");
   if (hourly) {
     const label = launch27HourlyLabel({ maidCount: hourly.cleaners, hourCount: hourly.hours });
     flag("info", "hourly_service", hourly.hours !== null && hourly.cleaners !== null
@@ -377,7 +443,8 @@ function describe(schedule: MigrationSchedule, context: Context): MigrationPrevi
     : flags.some(item => item.severity === "blocking") ? "blocked" : flags.some(item => item.severity === "confirm") ? "needs_confirmation" : "ready";
   return {
     key: schedule.key, status, customerName: (source.fullName || "Customer").trim(), customerPhone: phone ?? source.phone, customerEmail: email, address, serviceName,
-    bedrooms: source.bedrooms, bathrooms: source.bathrooms, hourly: hourly ? { ...hourly, label: launch27HourlyLabel({ maidCount: hourly.cleaners, hourCount: hourly.hours }) } : null,
+    bedrooms: hourly ? source.bedrooms : home.bedrooms, bathrooms: source.bathrooms, hourly: hourly ? { ...hourly, label: launch27HourlyLabel({ maidCount: hourly.cleaners, hourCount: hourly.hours }) } : null,
+    homeLabel, bathroomsRecorded: hourly ? true : home.bathroomsRecorded,
     recurrence: schedule.recurrence, launch27Frequency: schedule.launch27Frequency, discountLabel: schedule.discountLabel,
     firstVisit: { date: first.date, localTime: first.localTime, amountCents: first.amountCents }, laterVisitAmountCents, visits,
     extras: source.extras.map(humanExtra), instructions: source.customerNotes?.trim() || null, staffNotes: source.staffNotes?.trim() || null,
@@ -391,7 +458,25 @@ export async function previewLaunch27Migration(db: Db, entries: Launch27Migratio
   const described = schedules.map(schedule => describe(schedule, context));
   const totals = { ready: 0, needs_confirmation: 0, blocked: 0, migrated: 0 };
   described.forEach(schedule => totals[schedule.status]++);
-  return { source, window, recurringVisitsOn: await nativeRecurrenceEnabled(db), schedules: described, totals };
+  return { source, window, recurringVisitsOn: await nativeRecurrenceEnabled(db), schedules: described, totals, services: serviceTypes(schedules, described) };
+}
+
+/** Read only: each distinct Launch27 service name in the window, how it is treated, and the Launch27 dropdown names seen. */
+function serviceTypes(schedules: MigrationSchedule[], described: MigrationPreviewSchedule[]): MigrationServiceType[] {
+  const byName = new Map<string, MigrationServiceType>();
+  schedules.forEach((schedule, index) => {
+    const row = described[index];
+    const entry = byName.get(row.serviceName) ?? { name: row.serviceName, schedules: 0, visits: 0, treatedAs: [], details: [], launch27Parameters: [] };
+    entry.schedules++; entry.visits += schedule.occurrences.length;
+    const treatedAs: MigrationServiceTreatment = row.hourly ? "hourly" : !row.homeLabel ? "needs home details" : row.bathroomsRecorded ? "home size" : "bedrooms only (no bathroom count)";
+    if (!entry.treatedAs.includes(treatedAs)) entry.treatedAs.push(treatedAs);
+    const detail = row.hourly ? row.hourly.label : row.homeLabel ?? "bedrooms or bathrooms missing";
+    if (!entry.details.includes(detail) && entry.details.length < 6) entry.details.push(detail);
+    for (const occurrence of schedule.occurrences) for (const item of occurrence.booking.pricingParameters ?? [])
+      if (!entry.launch27Parameters.includes(item.name) && entry.launch27Parameters.length < 12) entry.launch27Parameters.push(item.name);
+    byName.set(row.serviceName, entry);
+  });
+  return Array.from(byName.values()).sort((a, b) => b.visits - a.visits || a.name.localeCompare(b.name));
 }
 
 // ── Migrate ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -441,11 +526,14 @@ function preparedBooking(schedule: MigrationPreviewSchedule, occurrences: Migrat
   // Hourly: the booking record needs a bedroom and bathroom number (required columns). Like a native hourly booking, which
   // keeps the booking form's unseen 1 / 1, a count Launch27 doesn't have is stored as 1; staff see "Hourly · …" instead,
   // and the visits keep Launch27's own (empty) counts. Any other service always has both counts here (checked in preview).
+  // A flat-rate service whose bathrooms Launch27 never asked for works the same way: the required column holds the same
+  // unseen 1, and the snapshot says "bathroomsRecorded: false", so staff see "bathrooms not recorded".
   const bedrooms = schedule.bedrooms ?? (schedule.hourly ? 1 : schedule.bedrooms!);
-  const bathrooms = schedule.bathrooms ?? (schedule.hourly ? 1 : schedule.bathrooms!);
+  const bathrooms = schedule.bathrooms ?? (schedule.hourly || !schedule.bathroomsRecorded ? 1 : schedule.bathrooms!);
   const hourlyFields: MigratedHourlyFields | null = schedule.hourly ? { pricingMode: "hourly", maidCount: schedule.hourly.cleaners, hourCount: schedule.hourly.hours } : null;
   const priceSnapshot = {
     version: LAUNCH27_MIGRATION_PRICING_VERSION, serviceId, serviceName: schedule.serviceName, bedrooms, bathrooms, extras, ...(hourlyFields ?? {}),
+    ...(!schedule.hourly && !schedule.bathroomsRecorded ? { bathroomsRecorded: false } : {}),
     firstCleaningTotalCents: first.amountCents, recurringFrequency: recurrence, futureVisitTotalCents: schedule.laterVisitAmountCents, launch27Migration: marker,
   };
   const commandHash = sha(JSON.stringify({ ids, customer: [schedule.customerName, schedule.customerPhone, schedule.customerEmail], address: schedule.address, serviceName: schedule.serviceName,
@@ -458,7 +546,7 @@ function preparedBooking(schedule: MigrationPreviewSchedule, occurrences: Migrat
     recurrence: recurrence as PreparedNativeBooking["recurrence"], recurringIntentStatus: recurrence === "one-time" ? null : "intent_pending",
     pricingVersion: LAUNCH27_MIGRATION_PRICING_VERSION as PreparedNativeBooking["pricingVersion"], firstCleaningTotalCents: first.amountCents,
     futureVisitTotalCents: schedule.laterVisitAmountCents, priceSnapshot: priceSnapshot as unknown as PreparedNativeBooking["priceSnapshot"], expiresAt: null,
-    summary: { customerName: schedule.customerName, serviceName: schedule.serviceName, homeSummary: schedule.hourly ? schedule.hourly.label : `${schedule.bedrooms} bed · ${schedule.bathrooms} bath`, address: schedule.address,
+    summary: { customerName: schedule.customerName, serviceName: schedule.serviceName, homeSummary: schedule.hourly ? schedule.hourly.label : schedule.homeLabel ?? `${bedrooms} bed · ${bathrooms} bath`, address: schedule.address,
       requestedLocalDate: first.date, requestedLocalTime: localTime, requestedTimeZone: TIME_ZONE, totalCents: first.amountCents, recurrence: (recurrence === "triweekly" ? "monthly" : recurrence),
       futureVisitTotalCents: schedule.laterVisitAmountCents },
   };
@@ -512,7 +600,9 @@ async function migrateSchedule(tx: Tx, schedule: MigrationSchedule, described: M
     bookingId, bookingSeriesId: null, customerName: booking.customerName, customerPhone: booking.customerPhone, customerEmail: booking.customerEmail, jobAddress: booking.address,
     serviceName: booking.serviceName,
     // Hourly: the visits keep Launch27's own counts (usually empty), never the booking record's stand-in 1 / 1.
-    bedrooms: described.hourly ? head.bedrooms : booking.bedrooms, bathrooms: described.hourly ? head.bathrooms : booking.bathrooms, extras: nativeBookingExtras(booking), frequency: nativeBookingFrequency(booking.recurrence),
+    // Flat rate: bedrooms as stated in the service name, bathrooms as Launch27 has them (empty), never the stand-in.
+    bedrooms: described.hourly ? head.bedrooms : booking.bedrooms,
+    bathrooms: described.hourly || !described.bathroomsRecorded ? head.bathrooms : booking.bathrooms, extras: nativeBookingExtras(booking), frequency: nativeBookingFrequency(booking.recurrence),
     teamId: team?.id ?? null, teamName: team?.name ?? null, bookingStatus: team ? "assigned" : "unassigned", customerNotes: nativeBookingCustomerNotes(booking), missingFromLaunch27At: null,
   };
   const visits: MigrationVisitRecord[] = [];

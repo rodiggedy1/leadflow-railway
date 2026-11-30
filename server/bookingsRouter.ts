@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { nextScheduledVisit, replaceFutureVisitsForNewFrequency } from "./nativeRecurrenceHorizon";
-import { getLaunch27MigrationMarker, LAUNCH27_MIGRATION_SOURCE, migratedHourlyLabel } from "./launch27MigrationRegistry";
+import { getLaunch27MigrationMarker, LAUNCH27_MIGRATION_SOURCE, migratedHomeLabel } from "./launch27MigrationRegistry";
 import { refreshNativeOperations } from "./nativeOperationsRefresh";
 import { skipNativeVisit } from "./bookingSkipVisitService";
 import { and, asc, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
@@ -383,7 +383,7 @@ function mapAdminBooking(
     billedThroughLaunch27: row.source === LAUNCH27_MIGRATION_SOURCE,
     migratedFromLaunch27At: row.source === LAUNCH27_MIGRATION_SOURCE ? getLaunch27MigrationMarker(row.priceSnapshot)?.migratedAt ?? null : null,
     // Migrated hourly bookings show "Hourly · X cleaners · Y hours" instead of home details (native bookings: always null).
-    migratedHourlyLabel: row.source === LAUNCH27_MIGRATION_SOURCE ? migratedHourlyLabel(row.priceSnapshot) : null,
+    migratedHomeLabel: row.source === LAUNCH27_MIGRATION_SOURCE ? migratedHomeLabel(row.priceSnapshot) : null,
   };
 }
 

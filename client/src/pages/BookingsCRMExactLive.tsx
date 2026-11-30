@@ -178,8 +178,8 @@ function BookingListRow({
   const home =
     row.source === "portal"
       ? "Service request"
-      : row.migratedHourlyLabel
-      ? row.migratedHourlyLabel
+      : row.migratedHomeLabel
+      ? row.migratedHomeLabel
       : row.bedrooms === null || row.bathrooms === null
         ? "Details in progress"
         : row.bedrooms === 0
@@ -929,8 +929,8 @@ function BookingDetailDrawer({ model }: { model: any }) {
               </strong>
             </div>
             <p className="bcr-home-line">
-              {active.migratedHourlyLabel
-                ? active.migratedHourlyLabel
+              {active.migratedHomeLabel
+                ? active.migratedHomeLabel
                 : active.bedrooms === null || active.bathrooms === null
                 ? "Room details not entered yet"
                 : `${active.bedrooms === 0 ? "Studio" : `${active.bedrooms} bedrooms`} · ${active.bathrooms} bathrooms`}
