@@ -29,7 +29,8 @@ function assignment(db: any) {
   walk(file); if (!arrow) throw Error("Assignment handler missing");
   const output = ts.transpileModule("exports.run = " + arrow.getText(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports: any = {};
-  vm.runInNewContext(output, { exports, ...tables, ...operations, Date, TRPCError, getDb: async () => db, syncNativeBookingOperationalProjection: loadProjection(), publishNativeBookingRefresh: () => {} });
+  vm.runInNewContext(output, { exports, ...tables, ...operations, Date, TRPCError, getDb: async () => db, syncNativeBookingOperationalProjection: loadProjection(), publishNativeBookingRefresh: () => {},
+    keepingAppointmentInstructions: async (_tx: unknown, _bookingId: number, _today: string, change: () => Promise<unknown>) => change(), getEasternBusinessDate: () => "2030-01-01" });
   return exports.run;
 }
 function metadata(amounts: number[]) {

@@ -93,6 +93,9 @@ export async function bookingAppointments(db: Db, booking: { id: number; request
   const jobs = await db.select().from(leadflowJobs).where(and(eq(leadflowJobs.bookingId, booking.id), ne(leadflowJobs.bookingStatus, "missing_from_launch27")));
   if (!jobs.length) return [];
   const changes = changesByJob(await bookingChangeRecords(db, [booking.id]));
+  // Instructions staff added to one appointment in Booking CRM (owner, 2026-11-30) are part of its history too.
+  const { bookingNoteRecords, noteChangesByJob } = await import("./bookingNotesService");
+  noteChangesByJob(await bookingNoteRecords(db, [booking.id])).forEach((list, jobId) => changes.set(jobId, [...(changes.get(jobId) ?? []), ...list]));
   return jobs.map(job => appointmentOf(job, booking, changes.get(job.id) ?? [], today))
     .sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? "").localeCompare(b.time ?? "") || a.jobId - b.jobId);
 }

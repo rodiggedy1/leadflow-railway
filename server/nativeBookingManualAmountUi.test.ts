@@ -438,12 +438,11 @@ describe("native booking manual amount editor", () => {
 });
 
 describe("separate legacy commercial draft and native amount display", () => {
-  it("keeps notes-only and extras saves on original raw first cents, never effective manual first", () => {
+  it("keeps extras saves on original raw first cents, never effective manual first; notes are not part of this editor", () => {
     const h = commercialHarness(); const tree = h.render();
     expect(h.draft().firstCleaningTotalCents).toBe(22000); expect(text(tree)).toContain("$175.49 first visit");
-    const notes = elements(tree).find(node => node.type === "textarea")!;
-    notes.props.onChange({ target: { value: "Changed note" } }); h.render();
-    expect(h.draft().companyNotes).toBe("Changed note"); expect(h.draft().firstCleaningTotalCents).toBe(22000);
+    expect(elements(tree).filter(node => node.type === "textarea")).toEqual([]);   // notes are saved on their own (owner, 2026-11-30)
+    expect(h.draft()).not.toHaveProperty("companyNotes"); expect(h.draft().firstCleaningTotalCents).toBe(22000);
     expect(h.model.refreshBookingAndFunnelQueries).not.toHaveBeenCalled();
     const embedded = elements(h.render()).find(node => node.type === h.amountType)!;
     expect(embedded.props.active.firstCleaningTotalCents).toBe(17549);
@@ -477,7 +476,7 @@ describe("separate legacy commercial draft and native amount display", () => {
     const tree = h.render(); const serviceTitle = elements(tree).find(node => node.props.className === "bcr-section-title")!;
     expect(text(serviceTitle)).toContain("$175"); expect(text(serviceTitle)).not.toContain("$260");
     button(tree, "Save booking updates").props.onClick();
-    expect(h.model.updateActiveBookingDetails).toHaveBeenCalledWith({ extras: [], firstCleaningTotalCents: 26000, companyNotes: "Draft note" }, { detailsChanged: true, beforeSubmit: undefined });
+    expect(h.model.updateActiveBookingDetails).toHaveBeenCalledWith({ extras: [], firstCleaningTotalCents: 26000 }, { detailsChanged: true, beforeSubmit: undefined });
   });
 
   it.each([false, true])("coordinates amount and commercial drafts through the one footer, details changed = %s", async detailsChanged => {
@@ -492,7 +491,7 @@ describe("separate legacy commercial draft and native amount display", () => {
     expect(button(tree, "Save booking updates").props.disabled).toBe(false);
     button(tree, "Save booking updates").props.onClick();
     expect(h.model.updateActiveBookingDetails).toHaveBeenCalledTimes(1);
-    expect(h.model.updateActiveBookingDetails).toHaveBeenCalledWith({ extras: [], firstCleaningTotalCents: draft.firstCleaningTotalCents, companyNotes: draft.companyNotes }, { detailsChanged, beforeSubmit: expect.any(Function) });
+    expect(h.model.updateActiveBookingDetails).toHaveBeenCalledWith({ extras: [], firstCleaningTotalCents: draft.firstCleaningTotalCents }, { detailsChanged, beforeSubmit: expect.any(Function) });
     expect(control.save).not.toHaveBeenCalled();
     const options = h.model.updateActiveBookingDetails.mock.calls[0][1];
     expect(await options.beforeSubmit()).toBe(true);
@@ -510,12 +509,12 @@ describe("separate legacy commercial draft and native amount display", () => {
     expect(first.save).toHaveBeenCalledWith({ deferRefresh: true }); expect(next.save).not.toHaveBeenCalled();
   });
 
-  it("saves notes and canonical extras/raw cents without invoking a clean amount controller", () => {
+  it("saves canonical extras/raw cents (never notes) without invoking a clean amount controller", () => {
     const extras = [{ id: "synthetic-extra", label: "Synthetic extra", quantity: 2 }];
     const h = drawerHarness(drawerActive, { bookingKey: active.key, firstCleaningTotalCents: 26000, extras, companyNotes: "Draft note", isSaveable: true });
     const control = { identity: amountIdentity(drawerActive), dirty: false, canSave: true, save: vi.fn() };
     h.setAmountControl(control); button(h.render(), "Save booking updates").props.onClick();
-    expect(h.model.updateActiveBookingDetails).toHaveBeenCalledWith({ extras: [{ id: "synthetic-extra", quantity: 2 }], firstCleaningTotalCents: 26000, companyNotes: "Draft note" }, { detailsChanged: true, beforeSubmit: undefined });
+    expect(h.model.updateActiveBookingDetails).toHaveBeenCalledWith({ extras: [{ id: "synthetic-extra", quantity: 2 }], firstCleaningTotalCents: 26000 }, { detailsChanged: true, beforeSubmit: undefined });
     expect(control.save).not.toHaveBeenCalled();
   });
 

@@ -41,6 +41,7 @@ import "./bookings-customer-avatar-cohesion.css";
 import "./bookings-portraits.css";
 import "./bookings-crm-exact-live.css";
 import "./bookings-appointments.css";
+import "./bookings-notes.css";
 
 const NAV = [
   { label: "Home", icon: House },
@@ -598,13 +599,11 @@ function NativeBookingCommercialEditor({
     bookingKey: string;
     firstCleaningTotalCents: number | null;
     extras: Array<{ id: string; label: string; quantity: number }>;
-    companyNotes: string | null;
     isSaveable: boolean;
   }) => void;
 }) {
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [finalPrice, setFinalPrice] = useState("");
-  const [companyNotes, setCompanyNotes] = useState("");
   // The legacy extras/notes save must never write an effective manual override
   // into the original creation price. Extras retain their existing raw delta.
   const originalFirstCleaningTotalCents =
@@ -617,9 +616,7 @@ function NativeBookingCommercialEditor({
       )
     );
     setFinalPrice(((originalFirstCleaningTotalCents ?? 0) / 100).toFixed(2));
-    setCompanyNotes(active.companyNotes ?? "");
   }, [
-    active.companyNotes,
     active.extras,
     originalFirstCleaningTotalCents,
     active.key,
@@ -666,14 +663,12 @@ function NativeBookingCommercialEditor({
             ?.label ??
           extra.id,
       })),
-      companyNotes: companyNotes.trim() || null,
       isSaveable: finalPriceIsValid,
     });
   }, [
     active.extras,
     originalFirstCleaningTotalCents,
     active.key,
-    companyNotes,
     extrasKey,
     finalPriceIsValid,
     onDraftChange,
@@ -685,7 +680,7 @@ function NativeBookingCommercialEditor({
       <div className="bcr-section-title">
         <div>
           <small>BOOKING DETAILS</small>
-          <h3>Extras, price &amp; company notes</h3>
+          <h3>Extras &amp; price</h3>
         </div>
         <span>
           {hasManualAmount && active.firstCleaningTotalCents !== null
@@ -753,16 +748,141 @@ function NativeBookingCommercialEditor({
           model.refreshBookingAndFunnelQueries();
         }}
       />
-      <label className="bcr-booking-company-notes">
-        Company notes
-        <textarea
-          value={companyNotes}
-          maxLength={4000}
-          onChange={event => setCompanyNotes(event.target.value)}
-          disabled={isPending}
-          placeholder="Internal only — not shown to the customer"
-        />
-      </label>
+    </section>
+  );
+}
+
+// ───────────── Notes (owner, 2026-11-30): three kinds, each saved on its own, never with prices or extras ─────────────
+const noteTime = (at: number | null | undefined) => at
+  ? new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })
+  : "";
+const noteError = (error: unknown) => (error as { message?: string })?.message || "Please try again.";
+function BookingNotesSection({ model, bookingId }: { model: any; bookingId: number }) {
+  const notesQuery = trpc.bookings.notes.useQuery({ bookingId }, { staleTime: 10_000 });
+  const saveGeneral = trpc.bookings.saveGeneralInstructions.useMutation({ retry: false });
+  const addAppointment = trpc.bookings.addAppointmentInstructions.useMutation({ retry: false });
+  const addOffice = trpc.bookings.addOfficeNote.useMutation({ retry: false });
+  const notes = notesQuery.data;
+  const serverGeneral = notes?.general.text ?? "";
+  const [general, setGeneral] = useState<{ bookingId: number; base: string; text: string } | null>(null);
+  const generalDraft = general && general.bookingId === bookingId && general.base === serverGeneral ? general.text : serverGeneral;
+  const [appointmentJobId, setAppointmentJobId] = useState<number | null>(null);
+  const [appointmentText, setAppointmentText] = useState("");
+  const [officeText, setOfficeText] = useState("");
+  const [message, setMessage] = useState<{ bookingId: number; block: "general" | "appointment" | "office"; text: string; error: boolean } | null>(null);
+  useEffect(() => { setGeneral(null); setAppointmentJobId(null); setAppointmentText(""); setOfficeText(""); setMessage(null); }, [bookingId]);
+  const today: string = model.appointmentsQuery?.data?.today ?? "";
+  const upcoming: any[] = (model.appointmentsQuery?.data?.appointments ?? []).filter((appointment: any) => appointment.state === "scheduled" && appointment.date >= today);
+  const selectedJobId = upcoming.some(appointment => appointment.jobId === appointmentJobId) ? appointmentJobId
+    : upcoming.find(appointment => appointment.jobId === model.activeAppointmentJobId)?.jobId ?? upcoming[0]?.jobId ?? null;
+  const refresh = () => { void notesQuery.refetch(); model.refreshBookingAndFunnelQueries?.(); };
+  const shown = (block: "general" | "appointment" | "office") => message && message.bookingId === bookingId && message.block === block ? message : null;
+  const busy = saveGeneral.isPending || addAppointment.isPending || addOffice.isPending;
+  const generalChanged = generalDraft.trim() !== serverGeneral.trim();
+  const onSaveGeneral = async () => {
+    try {
+      const result = await saveGeneral.mutateAsync({ bookingId, text: generalDraft, expectedText: notes?.general.text ?? null });
+      setGeneral(null);
+      setMessage({ bookingId, block: "general", error: false, text: result.changed
+        ? `Saved. Cleaning instructions updated${result.updatedVisits ? ` on ${result.updatedVisits} upcoming appointment${result.updatedVisits === 1 ? "" : "s"}` : ""}.`
+        : "No changes to save." });
+    } catch (error) { setMessage({ bookingId, block: "general", error: true, text: `Not saved: ${noteError(error)}` }); }
+    refresh();
+  };
+  const onAddAppointment = async () => {
+    if (selectedJobId === null) return;
+    try {
+      const result = await addAppointment.mutateAsync({ bookingId, jobId: selectedJobId, text: appointmentText });
+      setAppointmentText("");
+      setMessage({ bookingId, block: "appointment", error: false, text: `Saved. Added to the ${displayDate(result.jobDate)} appointment only.` });
+    } catch (error) { setMessage({ bookingId, block: "appointment", error: true, text: `Not saved: ${noteError(error)}` }); }
+    refresh();
+  };
+  const onAddOffice = async () => {
+    try {
+      await addOffice.mutateAsync({ bookingId, text: officeText });
+      setOfficeText("");
+      setMessage({ bookingId, block: "office", error: false, text: "Saved. Office note added." });
+    } catch (error) { setMessage({ bookingId, block: "office", error: true, text: `Not saved: ${noteError(error)}` }); }
+    void notesQuery.refetch();
+  };
+  const status = (block: "general" | "appointment" | "office") => {
+    const current = shown(block);
+    return current ? <p className={current.error ? "bcr-notes-error" : "bcr-notes-saved"} role={current.error ? "alert" : "status"}>{current.text}</p> : null;
+  };
+  return (
+    <section className="bcr-editor-section bcr-notes" aria-label="Booking notes">
+      <div className="bcr-section-title"><div><small>NOTES</small><h3>Instructions &amp; office notes</h3></div></div>
+      {notesQuery.isLoading ? <p className="bcr-home-line">Loading notes…</p>
+        : notesQuery.isError || !notes ? <p className="bcr-notes-error">Notes could not be loaded. Close and reopen the booking.</p>
+        : <>
+          <div className="bcr-notes-block" aria-label="Cleaning instructions (every appointment)">
+            <h4>Cleaning instructions (every appointment)</h4>
+            <p className="bcr-notes-hint">Shown to the cleaning team on every upcoming appointment. Past and completed appointments are not changed.</p>
+            {notes.customerNotes.length > 0 && <>
+              <span className="bcr-notes-label">Customer's notes from booking</span>
+              <textarea value={notes.customerNotes.join("\n")} readOnly aria-label="Customer's notes from booking" />
+            </>}
+            <span className="bcr-notes-label">Instructions from the office</span>
+            <textarea value={generalDraft} maxLength={4000} disabled={busy} aria-label="Cleaning instructions for every appointment"
+              placeholder="e.g. Use the side door. No bleach in the bathrooms."
+              onChange={event => setGeneral({ bookingId, base: serverGeneral, text: event.target.value })} />
+            <div className="bcr-notes-actions">
+              <button type="button" disabled={busy || !generalChanged} onClick={onSaveGeneral}>{saveGeneral.isPending ? "Saving…" : "Save cleaning instructions"}</button>
+              {notes.general.updatedBy && <span className="bcr-notes-meta">Last updated by {notes.general.updatedBy}, {noteTime(notes.general.updatedAt)}</span>}
+            </div>
+            {status("general")}
+            {notes.launch27StaffNotes && <>
+              <span className="bcr-notes-label">Staff notes imported from Launch27</span>
+              <textarea value={notes.launch27StaffNotes} readOnly aria-label="Staff notes imported from Launch27" />
+            </>}
+          </div>
+          <div className="bcr-notes-block" aria-label="Instructions for one appointment">
+            <h4>Instructions for one appointment</h4>
+            <p className="bcr-notes-hint">Added to the chosen appointment only, after the cleaning instructions. The cleaning team sees them for that visit.</p>
+            {upcoming.length === 0 ? <span className="bcr-notes-empty">No upcoming appointments.</span> : <>
+              <select value={selectedJobId ?? ""} disabled={busy} aria-label="Appointment" onChange={event => setAppointmentJobId(Number(event.target.value))}>
+                {upcoming.map(appointment => (
+                  <option key={appointment.jobId} value={appointment.jobId}>
+                    {displayDate(appointment.date)}{appointment.time ? ` · ${displayTime(appointment.time)}` : ""}{appointment.teamName ? ` · ${appointment.teamName}` : ""}
+                  </option>
+                ))}
+              </select>
+              <textarea value={appointmentText} maxLength={1000} disabled={busy} aria-label="Instructions for this appointment"
+                placeholder="e.g. This time, please also clean inside the oven." onChange={event => setAppointmentText(event.target.value)} />
+              <div className="bcr-notes-actions">
+                <button type="button" disabled={busy || !appointmentText.trim() || selectedJobId === null} onClick={onAddAppointment}>{addAppointment.isPending ? "Saving…" : "Add to this appointment"}</button>
+              </div>
+            </>}
+            {status("appointment")}
+            {notes.appointments.length > 0 ? (
+              <ul className="bcr-notes-list" aria-label="Appointment instructions added">
+                {notes.appointments.map((entry: any, index: number) => (
+                  <li key={`${entry.jobId}-${entry.at}-${index}`}>
+                    <span>{entry.text}</span>
+                    <span className="bcr-notes-meta">{entry.jobDate ? `For ${displayDate(entry.jobDate)} · ` : ""}{entry.source === "ai" ? "booking change" : "added"} by {entry.by}, {noteTime(entry.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <span className="bcr-notes-empty">No appointment instructions added yet.</span>}
+          </div>
+          <div className="bcr-notes-block office" aria-label="Office notes (staff only)">
+            <h4>Office notes <small>Staff only · never shown to cleaners or the customer</small></h4>
+            <textarea value={officeText} maxLength={2000} disabled={busy} aria-label="New office note"
+              placeholder="e.g. Customer prefers a call, not a text." onChange={event => setOfficeText(event.target.value)} />
+            <div className="bcr-notes-actions">
+              <button type="button" disabled={busy || !officeText.trim()} onClick={onAddOffice}>{addOffice.isPending ? "Saving…" : "Add office note"}</button>
+            </div>
+            {status("office")}
+            {notes.office.length > 0 ? (
+              <ul className="bcr-notes-list" aria-label="Office notes">
+                {notes.office.map((entry: any, index: number) => (
+                  <li key={`${entry.at}-${index}`}><span>{entry.text}</span><span className="bcr-notes-meta">{entry.by}, {noteTime(entry.at)}</span></li>
+                ))}
+              </ul>
+            ) : <span className="bcr-notes-empty">No office notes yet.</span>}
+          </div>
+        </>}
     </section>
   );
 }
@@ -834,7 +954,6 @@ function BookingDetailDrawer({ model }: { model: any }) {
     bookingKey: string;
     firstCleaningTotalCents: number | null;
     extras: Array<{ id: string; label: string; quantity: number }>;
-    companyNotes: string | null;
     isSaveable: boolean;
   } | null>(null);
   const amountSaveControlRef = useRef<NativeBookingAmountSaveControl | null>(null);
@@ -850,7 +969,6 @@ function BookingDetailDrawer({ model }: { model: any }) {
           firstCleaningTotalCents:
             active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents,
           extras: active.extras,
-          companyNotes: active.companyNotes ?? null,
           isSaveable: true,
         }
       : null;
@@ -917,6 +1035,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
               </span>
             </div>
           </section>
+          {active.source === "booking" && model.appointmentsQuery && <BookingNotesSection model={model} bookingId={active.id} />}
           {active.source === "booking" && model.appointmentsQuery && <BookingAppointmentsSection model={model} />}
           <section className="bcr-editor-section">
             <div className="bcr-section-title">
@@ -1451,14 +1570,14 @@ function BookingDetailDrawer({ model }: { model: any }) {
             </div>
           </section>
           <section className="bcr-editor-section">
-            <small>NOTES &amp; SPECIAL REQUESTS</small>
-            {active.source === "booking" && <p className="bcr-defaults-note">Booking notes. Instructions for a specific visit are shown under Appointments.</p>}
+            <small>{active.source === "booking" ? "BOOKING DATE & TIME" : "NOTES & SPECIAL REQUESTS"}</small>
+            {active.source === "booking" && <p className="bcr-defaults-note">Notes and instructions are in the Notes section at the top.</p>}
             {active.source === "leadflow" && <p className="bcr-home-line">Customer notes</p>}
-            <textarea
+            {active.source !== "booking" && <textarea
               value={active.specialRequestNotes.join("\n")}
               readOnly
               placeholder="No special requests"
-            />
+            />}
             {active.source === "leadflow" && <>
               <p className="bcr-home-line">Staff notes</p>
               <textarea value={active.staffNotes ?? ""} readOnly placeholder="No staff notes" aria-label="Launch27 staff notes" />
@@ -1536,8 +1655,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
                 if (!amountControl || amountControl.identity !== amountIdentity || (amountControl.dirty && !amountControl.canSave)) return;
                 const extrasKey = (extras: Array<{ id: string; quantity: number }>) =>
                   JSON.stringify(extras.map(({ id, quantity }) => ({ id, quantity })).sort((a, b) => a.id.localeCompare(b.id)));
-                const detailsChanged = activeCommercialDraft.companyNotes !== (active.companyNotes?.trim() || null) ||
-                  activeCommercialDraft.firstCleaningTotalCents !== (active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents) ||
+                const detailsChanged = activeCommercialDraft.firstCleaningTotalCents !== (active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents) ||
                   extrasKey(activeCommercialDraft.extras) !== extrasKey(active.extras);
                 model.updateActiveBookingDetails({
                   extras: activeCommercialDraft.extras.map(extra => ({
@@ -1546,7 +1664,6 @@ function BookingDetailDrawer({ model }: { model: any }) {
                   })),
                   firstCleaningTotalCents:
                     activeCommercialDraft.firstCleaningTotalCents ?? 0,
-                  companyNotes: activeCommercialDraft.companyNotes,
                 }, {
                   detailsChanged,
                   beforeSubmit: amountControl.dirty
