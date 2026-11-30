@@ -1035,7 +1035,7 @@ function BookingDetailDrawer({ model }: { model: any }) {
               </span>
             </div>
           </section>
-          {active.source === "booking" && <BookingNotesSection model={model} bookingId={active.id} />}
+          {active.source === "booking" && model.appointmentsQuery && <BookingNotesSection model={model} bookingId={active.id} />}
           {active.source === "booking" && model.appointmentsQuery && <BookingAppointmentsSection model={model} />}
           <section className="bcr-editor-section">
             <div className="bcr-section-title">

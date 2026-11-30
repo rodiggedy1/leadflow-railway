@@ -199,14 +199,15 @@ function integrationHarness(selection = { ...active }, options: { amount?: (comm
   const editAmount = (value: string) => {
     render(); elements(amountTree).find(node => node.type === "input" && node.props.inputMode === "decimal")!.props.onChange({ target: { value } }); render();
   };
-  const editNotes = (value: string) => {
-    render(); elements(commercialTree).find(node => node.type === "textarea")!.props.onChange({ target: { value } }); render();
+  // A details change through the commercial editor (extras; notes are no longer part of this save, owner 2026-11-30).
+  const addExtra = () => {
+    render(); elements(commercialTree).find(node => node.props?.["aria-label"] === "Add Inside Cabinets")!.props.onClick(); render();
   };
   const chooseAmountScope = (scope: string) => {
     render(); elements(amountTree).find(node => node.type === "input" && node.props.value === scope)!.props.onChange(); render();
   };
   const click = () => button(render(), "Save booking updates").props.onClick();
-  return { workspace, model, amountMutation, useMutation, onEarlyRefresh, render, editAmount, editNotes, chooseAmountScope, click, components };
+  return { workspace, model, amountMutation, useMutation, onEarlyRefresh, render, editAmount, addExtra, chooseAmountScope, click, components };
 }
 
 describe("one footer save executes actual workspace source", () => {
@@ -304,14 +305,14 @@ describe("actual drawer + commercial editor + amount controller integration", ()
       amount: () => amountPending.promise,
       details: async () => { h.workspace.events.push("details"); return detailsPending.promise; },
     });
-    h.editAmount("180.01"); h.editNotes("Changed note");
+    h.editAmount("180.01"); h.addExtra();
     const click = button(h.render(), "Save booking updates").props.onClick;
     click(); click();
     expect(h.amountMutation.mutateAsync).toHaveBeenCalledOnce(); expect(h.workspace.details.mutateAsync).not.toHaveBeenCalled();
     expect(h.workspace.refresh).not.toHaveBeenCalled(); expect(h.onEarlyRefresh).not.toHaveBeenCalled();
     amountPending.resolve(amountResult(h.amountMutation.mutateAsync.mock.calls[0][0])); await flush();
     expect(h.workspace.details.mutateAsync).toHaveBeenCalledOnce();
-    expect(h.workspace.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, extras: [], firstCleaningTotalCents: 22000, companyNotes: "Changed note" });
+    expect(h.workspace.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, extras: [{ id: "inside-cabinets", quantity: 1 }], firstCleaningTotalCents: 27000 });
     expect(h.workspace.refresh).not.toHaveBeenCalled(); expect(h.onEarlyRefresh).not.toHaveBeenCalled();
     detailsPending.resolve({}); await flush();
     expect(h.workspace.events).toEqual(["amount", "details", "refresh"]); expect(h.workspace.refresh).toHaveBeenCalledOnce();
@@ -319,7 +320,7 @@ describe("actual drawer + commercial editor + amount controller integration", ()
 
   it("details failure after real amount success truthfully reports partial failure without retrying", async () => {
     const h = integrationHarness({ ...active }, { details: async () => { throw new Error("Synthetic details failure"); } });
-    h.editAmount("180.01"); h.editNotes("Changed note"); h.click(); await flush();
+    h.editAmount("180.01"); h.addExtra(); h.click(); await flush();
     expect(h.amountMutation.mutateAsync).toHaveBeenCalledOnce(); expect(h.workspace.details.mutateAsync).toHaveBeenCalledOnce();
     expect(h.workspace.summary).toHaveBeenLastCalledWith("Amount saved, but other booking updates could not be saved: Synthetic details failure");
     expect(h.workspace.summary.mock.calls.map(([message]) => message).join(" ")).not.toContain("were saved");
@@ -329,12 +330,12 @@ describe("actual drawer + commercial editor + amount controller integration", ()
   });
 
   it("actual recurring drawer writes neither draft until schedule approval, then amount before captured schedule", async () => {
-    const h = integrationHarness(); h.editAmount("180.01"); h.editNotes("Changed note");
+    const h = integrationHarness(); h.editAmount("180.01"); h.addExtra();
     h.workspace.setTarget("2026-11-23", "14:30"); h.click();
     expect(h.amountMutation.mutateAsync).not.toHaveBeenCalled(); expect(h.workspace.details.mutateAsync).not.toHaveBeenCalled();
     h.workspace.setTarget("2026-12-01", "18:00"); h.workspace.confirm("subsequent"); await flush();
     expect(h.amountMutation.mutateAsync.mock.calls[0][0]).toMatchObject({ expectedDate: "2026-11-20", amountCents: 18001, scope: "visit" });
-    expect(h.workspace.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, extras: [], firstCleaningTotalCents: 22000, companyNotes: "Changed note", requestedLocalDate: "2026-11-23", requestedLocalTime: "14:30", rescheduleMode: "subsequent" });
+    expect(h.workspace.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, extras: [{ id: "inside-cabinets", quantity: 1 }], firstCleaningTotalCents: 27000, requestedLocalDate: "2026-11-23", requestedLocalTime: "14:30", rescheduleMode: "subsequent" });
     expect(h.workspace.events).toEqual(["amount", "details", "refresh"]); expect(h.onEarlyRefresh).not.toHaveBeenCalled();
   });
 

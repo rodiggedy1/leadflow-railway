@@ -41,16 +41,16 @@ describe("native booking drawer commercial edits", () => {
     expect(implementation).not.toContain(prohibitedLegacySymbol);
   });
 
-  it("coordinates native amount scope with extras and notes through the existing single footer save", () => {
+  it("coordinates native amount scope with extras through the existing single footer save (notes are saved on their own)", () => {
     const page = read("client/src/pages/BookingsCRMExactLive.tsx");
     const workspace = read("client/src/components/NativeBookingsWorkspace.tsx");
     const amountEditor = read("client/src/components/NativeBookingAmountEditor.tsx");
 
     for (const marker of [
       "NativeBookingCommercialEditor",
-      "Extras, price &amp; company notes",
+      "Extras &amp; price",
       "Final price ($)",
-      "Company notes",
+      "Cleaning instructions (every appointment)",
       "Future visits remain",
       'active.source === "booking" && (',
       'active.source === "booking" ? (',

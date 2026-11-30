@@ -258,7 +258,7 @@ describe("canonical BookingCRM schedule saves through real routers (offline)", (
     );
     await native().updateDetails({ bookingId: 7, requestedLocalDate: target, requestedLocalTime: "12:00", rescheduleMode: "visit", companyNotes: "Updated" });
     expect(db.state.leadflowJobs.find(row => row.id === 69)).toMatchObject({ customerNotes: "Past note", jobTotalCents: 9000 });
-    expect(db.state.leadflowJobs.find(row => row.id === 71)).toMatchObject({ customerNotes: "Keep this customer note\nUpdated", jobTotalCents: 16000 });
+    expect(db.state.leadflowJobs.find(row => row.id === 71)).toMatchObject({ customerNotes: "Keep this customer note\nUpdated\nFuture note", jobTotalCents: 16000 });
   });
   it("unchanged footer fields do not reprice or commercially project during reschedule", async () => {
     db.state.bookings[0].futureVisitTotalCents = 12345;
