@@ -202,7 +202,8 @@ describe("Launch27 migration: safety (source checks)", () => {
     expect(quality).not.toMatch(/migratedVisitPayFields|calculateEffectivePayroll\(\{ jobDate: visit\./);
     expect(bookingsRouter.match(/await publishNativeBookingRefresh\((persisted\.booking\.id|input\.bookingId|input\.id)\);/g)).toHaveLength(6);
     expect(read("./leadflowJobsRouter.ts").match(/await refreshNativeOperations\(\{ visitIds: \[(job|result)\.id\] \}/g)).toHaveLength(2);
-    expect(read("./instinct/claudeBookingActions.ts")).toContain('refreshNativeOperations({ visitIds: [input.jobId] }, "AI booking action")');
+    // A recurring schedule change (owner, 2026-11-30) refreshes every appointment it moved; otherwise the one visit.
+    expect(read("./instinct/claudeBookingActions.ts")).toContain('refreshNativeOperations({ visitIds: result.record.execution?.series?.moved.map(move => move.jobId) ?? [input.jobId] }, "AI booking action")');
     // The refresh itself sends nothing.
     expect(read("./nativeOperationsRefresh.ts")).not.toMatch(/sendSms|openphone|twilio|vapi|notify/i);
   });
