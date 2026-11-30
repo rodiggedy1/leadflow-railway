@@ -119,9 +119,13 @@ for s in "t1 4 10:00" "t2 6 10:00" "t3 11 10:00" "i1 2 12:00" "i2 9 12:00" "i3 1
 # Hana, hourly every 2 weeks (Launch27 lists 3 hours and 2 maids). Hugo, hourly weekly (Launch27 lists no hours or cleaners).
 for s in "h1 2 10:00" "h2 16 10:00" "h3 30 10:00" "u1 3 13:00" "u2 10 13:00" "u3 17 13:00"; do
   read -r k o t <<< "$s"; DQ="$DQ$(ROW "$k" "$(D "$o")" "$t") UNION ALL "; done
+# Jan: two independent weekly bookings at one address. The office clean (1 PM, $180) exists in Launch27; the residence clean
+# (8:30 AM, $230) is NEW: only its first visit exists, the next four are Launch27 forecasts without a booking ID.
+for s in "ja1 4 13:00" "ja2 11 13:00" "ja3 18 13:00" "ja4 25 13:00" "jb1 6 08:30" "jf1 13 08:30" "jf2 20 08:30" "jf3 27 08:30" "jf4 34 08:30"; do
+  read -r k o t <<< "$s"; DQ="$DQ$(ROW "$k" "$(D "$o")" "$t") UNION ALL "; done
 DATES="$(query "${DQ% UNION ALL }")"
 get() { printf '%s\n' "$DATES" | awk -F'\t' -v k="$1" -v f="$2" '$1 == k { print $f }'; }
-[ "$(printf '%s\n' "$DATES" | wc -l | tr -d ' ')" = 25 ] || die "Could not compute the test dates."
+[ "$(printf '%s\n' "$DATES" | wc -l | tr -d ' ')" = 34 ] || die "Could not compute the test dates."
 TODAY_ET="$(query "SELECT DATE_FORMAT($ET, '%Y-%m-%d')")"
 ok "test dates counted from $TODAY_ET (New York)"
 
@@ -143,8 +147,14 @@ HANA_PARAMS='[{"name":"Hours","quantity":3},{"name":"Maids","quantity":2}]'
 add h1 "Hana (Blockers Test)" 0186 blk-hana@example.com "186 Test Street, Wilmington, DE 19801" "Every 2 Weeks (15%OFF)" 230 null "Focus on the kitchen (test)" "$HOURLY_SERVICE" null "$HANA_PARAMS"
 for k in h2 h3; do add $k "Hana (Blockers Test)" 0186 blk-hana@example.com "186 Test Street, Wilmington, DE 19801" "Every 2 Weeks (15%OFF)" 210 null "Focus on the kitchen (test)" "$HOURLY_SERVICE" null "$HANA_PARAMS"; done
 for k in u1 u2 u3; do add $k "Hugo (Blockers Test)" 0187 blk-hugo@example.com "187 Test Street, Wilmington, DE 19801" "Weekly" 140 null "Laundry and dishes (test)" "$HOURLY_SERVICE" null; done
+JAN_ADDR="188 Test Street, Wilmington, DE 19801"
+for k in ja1 ja2 ja3 ja4; do add $k "Jan (Blockers Test)" 0188 blk-jan@example.com "$JAN_ADDR" "Weekly" 180 2 "Office: keys at the front desk (test)" "Office cleaning"; done
+add jb1 "Jan (Blockers Test)" 0188 blk-jan@example.com "$JAN_ADDR" "Weekly" 230 3 "Residence: ring at the side gate (test)" "3 bedrooms" 2
+for k in jf1 jf2 jf3 jf4; do   # Launch27 forecasts: no booking ID yet
+  J="$J,$(L27 null $k "Jan (Blockers Test)" 0188 blk-jan@example.com "$JAN_ADDR" "Weekly" 230 3 "Residence: ring at the side gate (test)" "3 bedrooms" 2)"; done
 SIMULATED="[$J]"
-[ "$(printf '%s' "$SIMULATED" | grep -o '"id":990260[0-9][0-9],' | sort -u | wc -l | tr -d ' ')" = 23 ] || die "internal: the simulated Launch27 IDs are not unique"
+[ "$(printf '%s' "$SIMULATED" | grep -o '"id":990260[0-9][0-9],' | sort -u | wc -l | tr -d ' ')" = 28 ] || die "internal: the simulated Launch27 IDs are not unique"
+[ "$(printf '%s' "$SIMULATED" | grep -o '"id":null,' | wc -l | tr -d ' ')" = 4 ] || die "internal: expected 4 forecast visits"
 case "$SIMULATED" in *"'"*) die "internal: a quote in the simulated records";; esac
 
 TEST_BOOKINGS="SELECT id FROM (SELECT id FROM bookings WHERE customerName LIKE '% (Blockers Test)') AS t"
@@ -208,7 +218,7 @@ create_sql() {
 -- Step 1: 1 fictional team linked to the fictional Launch27 team 990261
 INSERT INTO scheduling_teams (name, isActive, isArchived, launch27TeamId) SELECT 'Team B1 (Blockers Test)', 1, 0, 990261 FROM (SELECT 1) AS x WHERE DATABASE() = 'leadflow_staging';
 $(check "Step 1: 1 fictional team" 1)
--- Step 2: 23 simulated Launch27 bookings of 7 fictional customers (read only by the migration tool, only while Launch27 is not connected)
+-- Step 2: 32 simulated Launch27 bookings (4 of them forecasts without an ID) of 8 fictional customers (read only by the migration tool, only while Launch27 is not connected)
 INSERT INTO app_settings (\`key\`, value, label, description, fieldType) SELECT 'launch27MigrationSimulatedSource', '$SIMULATED', 'Simulated Launch27 bookings (staging test)', 'Staging only: read by the Launch27 migration tool when Launch27 is not connected.', 'textarea' FROM (SELECT 1) AS x WHERE DATABASE() = 'leadflow_staging';
 $(check "Step 2: simulated Launch27 bookings" 1)
 SQL
@@ -242,12 +252,14 @@ if [ "$MODE" = remove ]; then
   printf '\n\033[32mDONE: Blockers test data removed.\033[0m\n'
   exit 0
 fi
-[ "$LEFT" = "0 0 1 1 23" ] || die "The test data is not as expected: bookings / visits / team / simulated source / simulated bookings = $LEFT (expected 0 0 1 1 23). It was saved; run with --remove to delete it. Send this output to Claude."
-ok "1 team, 23 simulated Launch27 bookings of 7 customers"
+[ "$LEFT" = "0 0 1 1 32" ] || die "The test data is not as expected: bookings / visits / team / simulated source / simulated bookings = $LEFT (expected 0 0 1 1 32). It was saved; run with --remove to delete it. Send this output to Claude."
+ok "1 team, 32 simulated Launch27 bookings of 8 customers (4 forecasts without an ID)"
 printf '  Rae (weekly):  Launch27 visits %s, %s, %s (moved), %s, %s (moved, 2 PM). LeadFlow continues on %s, then weekly.\n' "$(get r1 2)" "$(get r2 2)" "$(get r3 2)" "$(get r4 2)" "$(get r5 2)" "$(get rc 2)"
 printf '  Mo (monthly):  Launch27 visits %s, %s, %s (moved). LeadFlow continues on %s.\n' "$(get m1 2)" "$(get m2 2)" "$(get m3 2)" "$(get mc 2)"
 printf '  Tess: two visits in one week (%s and %s). Ivy: no bedroom count. Nate: regular weekly, from %s.\n' "$(get t1 2)" "$(get t2 2)" "$(get n1 2)"
 printf '  Hana (hourly, every 2 weeks, 2 maids x 3 hours in Launch27): %s at $230, then %s and %s at $210.\n' "$(get h1 2)" "$(get h2 2)" "$(get h3 2)"
 printf '  Hugo (hourly, weekly, no hours or cleaners in Launch27): %s, %s, %s at $140.\n' "$(get u1 2)" "$(get u2 2)" "$(get u3 2)"
+printf '  Jan, booking 1 (Office cleaning, weekly 1 PM, $180): %s, %s, %s, %s.\n' "$(get ja1 2)" "$(get ja2 2)" "$(get ja3 2)" "$(get ja4 2)"
+printf '  Jan, booking 2 (3 bedrooms, weekly 8:30 AM, $230, NEW): first visit %s; Launch27 forecasts %s, %s, %s, %s (no ID).\n' "$(get jb1 2)" "$(get jf1 2)" "$(get jf2 2)" "$(get jf3 2)" "$(get jf4 2)"
 printf '\n\033[32mDONE: Blockers test data created and verified.\033[0m Next: Settings > Launch27 migration, Preview window 90 days (see README).\n'
 printf 'To delete it later:  bash %s --remove\n' "$0"
