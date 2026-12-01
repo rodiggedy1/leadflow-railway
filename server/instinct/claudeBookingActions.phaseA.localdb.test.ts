@@ -144,13 +144,15 @@ run("Phase A booking changes on a real local TiDB", { timeout: 120_000 }, () => 
     expect((await verify(id)).status).toBe("verified");
   });
 
-  it("SKIP stays manual: first visit, one-time booking, a card hold, a Cash App payment in progress", async () => {
+  it("SKIP stays manual: one-time booking, a card hold, a Cash App payment in progress; the first visit is skipped like staff's 'this appointment only'", async () => {
     const reasons = async (id: number) => (await actions.getBookingActionView(db, id))!.assessment!.manualReasons.join(" ");
     const p1 = newPhone(), firstDate = addDays(today(), 5), b1 = await booking(p1, firstDate); const j1 = await visit(b1, firstDate);
     const t1 = await task(p1, "skip it", { type: "skip_visit", visitDate: firstDate, newDate: null, newTime: null, evidenceQuote: "skip it" });
-    expect(await reasons(t1)).toContain("booking's first visit");
-    await expect(execute(t1, j1)).rejects.toThrow();
-    expect((await jobOf(j1)).bookingStatus).toBe("assigned");
+    // Owner, 2026-12-01: the first appointment too, with the same step as staff's "Cancel this appointment only".
+    expect(await reasons(t1)).toBe("");
+    await execute(t1, j1);
+    expect((await jobOf(j1)).bookingStatus).toBe("cancelled");
+    expect((await verify(t1)).status).toBe("verified");
     const p2 = newPhone(), b2 = await booking(p2, firstDate, { recurrence: "one-time" }); await visit(b2, firstDate);
     expect(await reasons(await task(p2, "skip it", { type: "skip_visit", visitDate: firstDate, newDate: null, newTime: null, evidenceQuote: "skip it" }))).toContain("Use Cancel for a one-time booking");
     const p3 = newPhone(), s3 = await runningSeries(p3), now = new Date();

@@ -167,7 +167,12 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
       expect((await bookingOf(bookingId)).status).not.toBe("cancelled");
       return v!.assessment!.manualReasons.join(" ");
     };
-    expect(await reasons(async () => {}, { phone: newPhone(), date, time: "11:00", recurrence: "weekly" })).toContain("recurring booking isn't supported");
+    // Owner, 2026-12-01: cancelling one appointment of a recurring booking (its first one too) is that appointment's skip,
+    // the same step as staff's "Cancel this appointment only"; it is executable.
+    const weeklyPhone = newPhone(), weekly = await booking({ phone: weeklyPhone, date, time: "11:00", recurrence: "weekly" }); await visit(weekly, date, "11:00");
+    const asSkip = await actions.getBookingActionView(db, await task(weeklyPhone, "Please cancel my cleaning", { type: "cancel_visit", visitDate: date, newDate: null, newTime: null, evidenceQuote: "cancel my cleaning" }));
+    expect(asSkip!.record.request.type).toBe("skip_visit");
+    expect(asSkip!.assessment).toMatchObject({ executable: true, manualReasons: [] });
     expect(await reasons(async () => {}, { phone: newPhone(), date, time: "11:00", paymentStatus: "captured" })).toContain('Payment status is "captured"');
     expect(await reasons(async bookingId => {
       const now = new Date();
@@ -263,12 +268,16 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     // Imported recurrence row without a booking id (no Launch27 id stored) is still Launch27
     const recPhone = newPhone(); await l27Job(recPhone, addDays(today(), 3), null, "leadflow_recurrence");
     expect(await actions.taskBookingSource(db, await task(recPhone, ask, null))).toEqual({ source: "launch27", launch27BookingIds: [] });
-    // Both systems: LeadFlow first (owner, 2026-12-01, migration finished): handled in LeadFlow, no Launch27 notice
+    // Both systems, no appointment identified yet: by customer, as before (the appointment decides once it is known)
     const bothPhone = newPhone(), bothDate = addDays(today(), 6), bothL27 = 800000 + ++seq;
     const bb = await booking({ phone: bothPhone, date: bothDate, time: "10:00" }); await visit(bb, bothDate, "10:00");
     await l27Job(bothPhone, addDays(today(), 2), bothL27);
-    expect(await actions.taskBookingSource(db, await task(bothPhone, ask, null))).toEqual({ source: "native", launch27BookingIds: [] });
-    expect(bothL27).toBeGreaterThan(800000); // the Launch27 copy exists but is not used
+    expect(await actions.taskBookingSource(db, await task(bothPhone, ask, null))).toEqual({ source: "both", launch27BookingIds: [bothL27] });
+    // LeadFlow first at the appointment level (owner, 2026-12-01): the requested appointment decides.
+    expect(await actions.taskBookingSource(db, await task(bothPhone, "Please move my cleaning", { type: "reschedule_visit", visitDate: bothDate, newDate: addDays(bothDate, 1), newTime: null, evidenceQuote: "move my cleaning" })))
+      .toEqual({ source: "native", launch27BookingIds: [] });
+    expect(await actions.taskBookingSource(db, await task(bothPhone, "Please move my cleaning", { type: "reschedule_visit", visitDate: addDays(today(), 2), newDate: addDays(today(), 4), newTime: null, evidenceQuote: "move my cleaning" })))
+      .toEqual({ source: "launch27", launch27BookingIds: [bothL27] });
     // No bookings anywhere: unknown (manual)
     expect(await actions.taskBookingSource(db, await task(newPhone(), ask, null))).toEqual({ source: "unknown", launch27BookingIds: [] });
     // One shared answer for every card: same results as one-by-one; completed and non-booking tasks are never looked up.
