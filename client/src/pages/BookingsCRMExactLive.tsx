@@ -9,6 +9,7 @@ import { CancelBookingDialog, CancelledPanel, ReinstateDialog } from "@/componen
 import { BookingActivityPanel } from "@/components/BookingActivity";
 import { EditPriceDialog } from "@/components/EditPriceDialog";
 import { BookingCrmSearch } from "@/components/BookingCrmSearch";
+import { BookAgainDialog } from "@/components/BookAgainDialog";
 import { NativeBookingAmountEditor, type NativeBookingAmountSaveControl, type NativeBookingAmountSaveState } from "@/components/NativeBookingAmountEditor";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "@shared/publicBookingPricing";
 import { getBookingArrivalWindowLabel } from "@/lib/bookingArrivalDisplay";
@@ -1015,7 +1016,7 @@ function BookingAppointmentsSection({ model, onReinstate }: { model: any; onRein
   );
 }
 
-function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void }) {
+function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void }) {
   const { active } = model;
   const [commercialDraft, setCommercialDraft] = useState<{
     bookingKey: string;
@@ -1081,6 +1082,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onC
               {labelStatus(shownStatus)}
             </span>
           </div>
+          {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup. */}
+          {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
           <button
             type="button"
             aria-label="Close booking detail panel"
@@ -1837,6 +1840,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
   // Cancelled tab and the cancel / reinstate popups (owner, 2026-11-30).
   const [showCancelled, setShowCancelled] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [bookAgainFor, setBookAgainFor] = useState<number | null>(null);
   const [reinstateFor, setReinstateFor] = useState<{ bookingId: number; jobId: number | null } | null>(null);
   const {
     view,
@@ -2151,7 +2155,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
         </section>
         <section className="bcr-list-toolbar">
           {/* Search every booking on every date (owner, 2026-12-01); the box still filters this day's list as before. */}
-          <BookingCrmSearch model={model} />
+          <BookingCrmSearch model={model} onBookAgain={setBookAgainFor} />
           <div className="bcr-status-tabs">
             {view === "bookings" ? (
               (
@@ -2271,7 +2275,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
         </section>
         </>}
       </main>
-      <BookingDetailDrawer model={model} onCancel={() => setCancelOpen(true)} onReinstate={(bookingId, jobId) => setReinstateFor({ bookingId, jobId })} />
+      <BookingDetailDrawer model={model} onBookAgain={setBookAgainFor} onCancel={() => setCancelOpen(true)} onReinstate={(bookingId, jobId) => setReinstateFor({ bookingId, jobId })} />
       {cancelOpen && model.active && <CancelBookingDialog model={model} onClose={() => setCancelOpen(false)} />}
       {reinstateFor && (
         <ReinstateDialog
@@ -2284,6 +2288,8 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
       )}
       <PhotoLightbox model={model} />
       {newBookingOpen && <InternalBooking onClose={() => setNewBookingOpen(false)} />}
+      {bookAgainFor !== null && <BookAgainDialog bookingId={bookAgainFor} onClose={() => setBookAgainFor(null)}
+        onOpenBooking={(bookingId, date) => { model.setView("bookings"); model.setStatus("All"); model.setQuery(""); model.setDate(date); model.setActiveKey(`booking:${bookingId}`); }} />}
       {newQuoteOpen && (
         <div className="bcr-quote-modal-backdrop" role="dialog" aria-modal="true" aria-label="Create customer quote" onClick={() => setNewQuoteOpen(false)}>
           <section className="bcr-quote-modal" onClick={event => event.stopPropagation()}>

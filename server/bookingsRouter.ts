@@ -1,3 +1,4 @@
+import { bookingArrivalPreferenceSchema } from "../shared/bookingArrival";
 import { TRPCError } from "@trpc/server";
 import { nextScheduledVisit, replaceFutureVisitsForNewFrequency } from "./nativeRecurrenceHorizon";
 import { getLaunch27MigrationMarker, LAUNCH27_MIGRATION_SOURCE, migratedHomeLabel } from "./launch27MigrationRegistry";
@@ -893,6 +894,56 @@ export const bookingsRouter = router({
 
   /** Booking CRM search (owner-approved 2026-12-01, read-only): every booking on every date, LeadFlow and Launch27,
    * by name, phone in any format, email, address or booking number; at most 20 results, each with the appointment to open. */
+  /** Book again (owner-approved 2026-12-01): the popup's starting values (details, kept price, team, saved card). Read-only. */
+  bookAgainDraft: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive() }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const { bookAgainDraft } = await import("./bookAgainService");
+      return bookAgainDraft(db, input.bookingId, getEasternBusinessDate());
+    }),
+  /** Book again: one new booking from the confirmed popup, with the saved card attached (nothing charged), then the usual
+   * booking confirmation to the customer. The same request twice creates one booking. */
+  bookAgain: bookingsAgentProcedure
+    .input(z.object({
+      sourceBookingId: z.number().int().positive(),
+      idempotencyKey: z.string().uuid(),
+      requestedLocalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      details: z.object({
+        serviceId: z.enum(["standard", "deep", "moveout"]), pricingMode: z.enum(["home", "hourly"]),
+        bedrooms: z.number().int().min(0).max(7), bathrooms: z.number().int().min(1).max(7),
+        homeType: z.enum(["House", "Apartment", "Townhome", "Condo"]), condition: z.number().int().min(1).max(10),
+        maidCount: z.number().int().min(1).max(4), hourCount: z.number().int().min(1).max(8),
+        extras: z.record(z.string().max(80), z.number().int().min(0).max(50)),
+        frequency: z.enum(["one-time", "weekly", "biweekly", "monthly"]),
+        arrivalPreference: bookingArrivalPreferenceSchema.nullable(),
+        requestedLocalTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+        address: z.string().trim().min(1).max(500),
+        specialRequestNotes: z.array(z.string().max(1000)).max(20),
+      }).strict(),
+      priceCents: z.number().int().min(1).max(1_000_000).nullable(),
+      expectedTotalCents: z.number().int().min(0).max(10_000_000),
+    }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      if (input.requestedLocalDate < getEasternBusinessDate()) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose today or a later date." });
+      const { bookAgain } = await import("./bookAgainService");
+      let result;
+      try { result = await bookAgain(db, input, { agentId: ctx.agent.agentId, agentName: ctx.agent.agentName }); }
+      catch (error) {
+        if (error instanceof NativeBookingInputError || error instanceof RangeError) throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+        throw error;
+      }
+      if (result.created) {
+        broadcastCleanerPortalJobsChanged();
+        broadcastOpsUpdate("booking_funnel_update");
+        try { await publishNativeBookingRefresh(result.bookingId); } catch (error) { console.warn("[bookings] book again refresh failed", error); }
+        void sendBookingCompletionNotifications(result.bookingId).catch(error => console.error("[BookAgain] Booking completion notifications failed:", error));
+      }
+      return result;
+    }),
   search: bookingsAgentProcedure
     .input(z.object({ query: z.string().trim().min(2).max(100) }))
     .query(async ({ input }) => {
