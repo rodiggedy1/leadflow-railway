@@ -92,4 +92,15 @@ describe("records reader: read-only, scoped to this conversation, never blocking
     expect(records).toMatchObject({ bookingContext: null, unavailableRecords: ["bookings"] });
     expect(records.openStaffTasks).toHaveLength(1);
   });
+  it("returning customer (book again, owner 2026-12-01): set only when this number has an earlier LeadFlow booking; a failed read means no", async () => {
+    const reader = (returning: (db: never, phone: string) => Promise<boolean>) => createSmsCustomerRecordsReader({ execute: async () => [[]] } as never,
+      async () => projectVoiceCustomerBookingContext({ phone, bookings: [], contacts: [], now }), async () => [], returning)(binding);
+    const asked: string[] = [];
+    expect((await reader(async (_db, number) => { asked.push(number); return true; })).returningCustomer).toBe(true);
+    expect(asked).toEqual([phone]);
+    expect(await reader(async () => false)).not.toHaveProperty("returningCustomer");
+    const failed = await reader(async () => { throw new Error("lookup failed"); });
+    expect(failed).not.toHaveProperty("returningCustomer");
+    expect(failed.unavailableRecords).toEqual([]); // never blocks or changes the reply's records
+  });
 });
