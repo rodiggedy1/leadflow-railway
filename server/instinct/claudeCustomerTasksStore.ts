@@ -446,11 +446,13 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
       }
     },
     async list() {
-      return rows(await db.execute(sql`SELECT * FROM ops_chat_messages WHERE quickAction = ${action} AND channel = 'command' ORDER BY id DESC`)).map(parseTask);
+      const tasks = rows(await db.execute(sql`SELECT * FROM ops_chat_messages WHERE quickAction = ${action} AND channel = 'command' ORDER BY id DESC`)).map(parseTask);
+      // No saved name on the conversation: the name on the customer's LeadFlow booking (owner, 2026-12-01). Display only.
+      return (await import("./customerNameFromBooking")).withBookingNames(db, tasks);
     },
     async get(id) {
       const [row] = rows(await db.execute(sql`SELECT * FROM ops_chat_messages WHERE id = ${id} AND quickAction = ${action}`));
-      return row ? parseTask(row) : null;
+      return row ? (await import("./customerNameFromBooking")).withBookingName(db, parseTask(row)) : null;
     },
     claimTask: (id, actor, expectedOwnerId) => mutateTask(id, actor, (task, staff) => {
       // Only an explicit takeover may replace an owner; compare the rendered owner

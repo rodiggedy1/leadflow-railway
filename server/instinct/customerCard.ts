@@ -23,6 +23,8 @@ const FREQUENCY: Record<string, string> = { "one-time": "one-time", weekly: "eve
   fourweekly: "every 4 weeks", monthly: "every month" };
 
 export type CustomerCard = {
+  /** The name on their most recent LeadFlow booking (owner, 2026-12-01). */
+  name?: string;
   bookings: Array<Record<string, unknown>>;
   lastCleaning: { date: string; price: string | null; team: string | null } | null;
 };
@@ -78,5 +80,6 @@ export async function readCustomerCard(db: Db, phone: string, today = getEastern
     };
   });
   const last = jobs.filter(job => job.jobDate <= today && job.bookingStatus.trim().toLowerCase() === "completed").sort((a, b) => b.jobDate.localeCompare(a.jobDate))[0];
-  return { bookings: card, lastCleaning: last ? { date: last.jobDate, price: money(last.jobTotalCents), team: last.teamName ?? null } : null };
+  const name = [...rows].sort((x, y) => y.id - x.id).map(row => row.customerName?.trim()).find(Boolean);
+  return { ...(name ? { name } : {}), bookings: card, lastCleaning: last ? { date: last.jobDate, price: money(last.jobTotalCents), team: last.teamName ?? null } : null };
 }

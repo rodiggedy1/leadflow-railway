@@ -846,7 +846,9 @@ export async function verifyBookingAction(db: Db, taskId: number, actor: TaskAct
     }
     const lockedTask = await lockTask(tx, taskId);
     const change = execution.change;
-    const confirmation = bookingConfirmationText({ customerName: lockedTask.customerName, type: record.request.type,
+    // No saved name on the conversation: the name on the customer's LeadFlow booking (owner, 2026-12-01).
+    const { customerName } = await (await import("./customerNameFromBooking")).withBookingName(tx, lockedTask);
+    const confirmation = bookingConfirmationText({ customerName, type: record.request.type,
       date: execution.expected.date ?? execution.previous.date, time: execution.expected.time, arrivalWindow: execution.expected.arrivalWindow,
       ...(execution.series ? { scope: "future" as const, recurrence: execution.series.recurrence } : {}),
       ...(change ? { scope: change.scope, next: change.kind === "skip_visit" && change.continuation
@@ -1070,7 +1072,8 @@ async function approvedTeamNotice(tx: Tx, request: BookingActionRequest, task: C
   if (!job.teamId) return null;
   if (!approved) return fail("PRECONDITION_FAILED", "The team message is missing. Refresh the page and review the card.");
   const recipient = await teamRecipientFor(tx, job);
-  const text = recipient.problem ? null : teamNoticeDraft({ request, language: recipient.language, customerName: task.customerName ?? null, date: job.jobDate, time: previousTime }).text;
+  const customerName = (await (await import("./customerNameFromBooking")).withBookingName(tx, task)).customerName ?? null; // owner, 2026-12-01
+  const text = recipient.problem ? null : teamNoticeDraft({ request, language: recipient.language, customerName, date: job.jobDate, time: previousTime }).text;
   if (approved.cleanerProfileId !== (recipient.problem ? null : recipient.cleanerProfileId) || (approved.text ?? null) !== text)
     fail("CONFLICT", "The team or the team message changed. Review the card and approve again.");
   return { status: recipient.problem ? "not_sent" : "pending", jobId: job.id, teamId: recipient.teamId, teamName: recipient.teamName,

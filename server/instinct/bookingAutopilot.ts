@@ -70,7 +70,9 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
 
   // 2. Execute (exactly once, the existing function), as LeadFlow AI, without claiming the task. Book again: the booking copied.
   const visit = bookAgain ? { jobId: assessment!.bookAgain!.sourceBookingId } : assessment!.visit!;
-  const teamNotice = record.request.type === "update_instructions" ? approvedTeamNotice(record, assessment!, task.customerName) : undefined;
+  // The same name staff see on the card (owner, 2026-12-01: the booking's name when the conversation has none).
+  const teamNotice = record.request.type === "update_instructions"
+    ? approvedTeamNotice(record, assessment!, (await (await import("./customerNameFromBooking")).withBookingName(db, task)).customerName) : undefined;
   let executed: BookingActionRecord;
   try {
     const result = await actions.executeBookingAction(db, taskId, { revision: record.revision, jobId: visit.jobId, availabilityConfirmed: true,

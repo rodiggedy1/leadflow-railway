@@ -149,6 +149,43 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
 
   // Owner, 2026-12-01: money on the booking no longer stops a cancellation. The booking is cancelled, the money is left
   // exactly as it is (nothing refunded, released or charged) and noted for staff.
+  // Owner-approved 2026-12-01: a conversation with no saved name uses the name on the customer's LeadFlow booking.
+  it("no name on the conversation: the card, the confirmation text and Instinct's customer card use the booking's name", async () => {
+    const { createClaudeCustomerTasksStore } = await import("./claudeCustomerTasksStore");
+    const { readCustomerCard } = await import("./customerCard");
+    const phone = newPhone(), date = addDays(today(), 8);
+    const b = await booking({ phone, date, time: "11:00" }); const j = await visit(b, date, "11:00");
+    await db.update(bookings).set({ customerName: "Sarah Quinn" }).where(eq(bookings.id, b));
+    const persistence = createClaudeCustomerTaskPersistence(), n = ++seq, inbound = "Please cancel my cleaning";
+    const proposal = { type: "cancel_visit", visitDate: date, newDate: null, newTime: null, evidenceQuote: "cancel my cleaning" };
+    const unnamed = await db.transaction(async tx => {
+      const id = await persistence.createTask(tx, { sessionId: 950 + n, customerName: null, customerPhone: phone, sourceMessageId: `NM-msg-${Date.now()}-${n}`,
+        sourceText: inbound, receivedAt: Date.now(), receivingPhoneNumberId: "PN-test", receivingPhoneNumber: "+13025550100" },
+        { replyText: "We'll take care of it.", task: { title: "Cancel", items: [{ title: "Cancel", evidenceQuote: inbound }], bookingAction: proposal } }, `nm-task:${Date.now()}:${n}`);
+      await actions.attachProposedBookingAction(tx, { id: id!, items: [{ id: "item-1", evidenceQuote: inbound }] }, proposal, inbound);
+      return id!;
+    });
+    const named = await task(phone, inbound, null);                 // a conversation with its own saved name keeps it
+    const stranger = await db.transaction(async tx => (await persistence.createTask(tx, { sessionId: 990 + n, customerName: null, customerPhone: newPhone(),
+      sourceMessageId: `NM-msg2-${Date.now()}-${n}`, sourceText: "hi", receivedAt: Date.now(), receivingPhoneNumberId: "PN-test", receivingPhoneNumber: "+13025550100" },
+      { replyText: "Hi!", task: { title: "New lead", items: [{ title: "Reply", evidenceQuote: "hi" }] } }, `nm-task2:${Date.now()}:${n}`))!);
+    // 1. The cards: the list and a single task.
+    const store = createClaudeCustomerTasksStore(db as any), list = await store.list();
+    expect(list.find(row => row.id === unnamed)!.customerName).toBe("Sarah Quinn");
+    expect(list.find(row => row.id === named)!.customerName).toBe("Maya Lane");
+    expect(list.find(row => row.id === stranger)!.customerName).toBeNull();   // no booking: still "Customer" on the card
+    expect((await store.get(unnamed))!.customerName).toBe("Sarah Quinn");
+    // Display only: the stored task keeps no name.
+    const [stored] = await db.select().from(opsChatMessages).where(eq(opsChatMessages.id, unnamed));
+    expect(JSON.parse(String(stored.metadata)).customerName ?? null).toBeNull();
+    // 3. The confirmation text greets them by first name.
+    await actions.executeBookingAction(db, unnamed, { revision: 1, jobId: j, availabilityConfirmed: false }, ana);
+    const verified = await actions.verifyBookingAction(db, unnamed, ana, verifyOptions());
+    expect(verified.confirmation!.text).toMatch(/^Hi Sarah,/);
+    // 2. Instinct's customer card carries the name.
+    expect((await readCustomerCard(db as any, phone))!.name).toBe("Sarah Quinn");
+  });
+
   it("cancels a one-time booking; with a payment, a card hold or Cash App it still cancels and leaves the money untouched", async () => {
     const phone = newPhone(), date = addDays(today(), 9);
     const b = await booking({ phone, date, time: "11:00" }); const j = await visit(b, date, "11:00");
