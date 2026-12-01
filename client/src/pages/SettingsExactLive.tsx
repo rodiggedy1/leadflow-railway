@@ -131,6 +131,23 @@ function TemplateEditor({ rows, drafts, onDraft, onSave, savingKey }: { rows: Se
   })}</section>;
 }
 
+/** STAGING ONLY: play a fictional customer text "I'd like to book again" through the AI (no real texts reach staging). */
+function StagingBookAgainText() {
+  const [phone, setPhone] = useState(""), [date, setDate] = useState(""), [time, setTime] = useState("");
+  const play = trpc.settings.stagingBookAgainText.useMutation();
+  const field = { display: "grid", gap: 4, fontSize: 13 } as const, input = { padding: "6px 8px", borderRadius: 6, border: "1px solid #3a3a44", background: "transparent", color: "inherit" } as const;
+  return <div className="settings-staging-book-again" aria-label="Staging test: book again by text" style={{ display: "grid", gap: 10, marginTop: 14, paddingTop: 12, borderTop: "1px solid #2c2c34" }}>
+    <b>Staging test: a customer texts “I'd like to book again”</b>
+    <label style={field}>Customer phone (has a staging booking)<input style={input} value={phone} onChange={event => setPhone(event.target.value)} placeholder="302 555 0100" /></label>
+    <label style={field}>Date<input style={input} type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
+    <label style={field}>Time (optional)<input style={input} type="time" value={time} onChange={event => setTime(event.target.value)} /></label>
+    <button type="button" className="settings-quiet" disabled={play.isPending || !phone.trim() || !date} onClick={() => play.mutate({ phone, date, time: time || null })}>
+      {play.isPending ? <Loader2 size={14} className="animate-spin" /> : null}Play the text</button>
+    {play.data && <small role="status">Texted: “{play.data.text}” · Task #{play.data.taskId} · {play.data.outcome === "resolved" ? "Completed by AI" : play.data.outcome === "open" ? "Partly done: staff action needed" : play.data.outcome === "not_run" ? "Not done automatically (see the task card)" : "Switched off"}</small>}
+    {play.error && <small role="alert">{play.error.message}</small>}
+  </div>;
+}
+
 /** Autonomous booking actions (owner-approved 2026-11-29): one master switch and one per action, all off by default. */
 function AutopilotSwitchesLive() {
   const utils = trpc.useUtils();
@@ -150,7 +167,8 @@ function AutopilotSwitchesLive() {
       {stagingTest.isPending ? <Loader2 size={14} className="animate-spin" /> : null}Staging test: let AI handle the waiting requests now</button>
       <small>Staging only. Runs the AI for every Claude proposal still waiting, as if each request had just arrived. The switches above still apply.</small>
       {tally && <small role="status">{tally.waiting} waiting · {tally.completed} completed by AI · {tally.partly} partly done · {tally.notDone} not done automatically · {tally.switchedOff} switched off</small>}
-      {stagingTest.error && <small role="alert">{stagingTest.error.message}</small>}</footer>}
+      {stagingTest.error && <small role="alert">{stagingTest.error.message}</small>}
+      <StagingBookAgainText /></footer>}
   </section>;
 }
 

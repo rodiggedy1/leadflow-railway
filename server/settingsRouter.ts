@@ -502,6 +502,14 @@ export const settingsRouter = router({
     const { runAutopilotStagingTest } = await import("./instinct/bookingAutopilot");
     return runAutopilotStagingTest(db as any, { id: String(ctx.agent.agentId), name: ctx.agent.agentName });
   }),
+  /** STAGING ONLY: play a fictional "book again" text (see stagingBookAgainText). */
+  stagingBookAgainText: adminAgentProcedure.input(z.object({ phone: z.string().trim().min(7).max(30), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable() })).mutation(async ({ input, ctx }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { stagingBookAgainText } = await import("./instinct/bookingAutopilot");
+    return stagingBookAgainText(db as any, input, { id: String(ctx.agent.agentId), name: ctx.agent.agentName });
+  }),
   setAutopilotSwitch: adminAgentProcedure
     .input(z.object({ key: z.enum(AUTOPILOT_SWITCH_KEYS), enabled: z.boolean() }))
     .mutation(async ({ input }) => {

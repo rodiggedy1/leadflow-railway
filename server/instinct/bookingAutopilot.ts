@@ -280,6 +280,41 @@ export async function runAutopilotStagingTest(db: BookingActionDb, startedBy: { 
   return tally;
 }
 
+/** STAGING ONLY (owner-approved 2026-12-01): no real texts reach staging, so this plays a fictional "I'd like to book again"
+ * text from a phone that has a staging booking: the conversation turn, the task and the "book again" proposal exactly as
+ * Claude would make them, then the AI handles it as it would a real text (the switches apply). Refused off staging. */
+export async function stagingBookAgainText(db: BookingActionDb, input: { phone: string; date: string; time: string | null },
+  startedBy: { id: string; name: string }, environment = process.env.RAILWAY_ENVIRONMENT_NAME) {
+  if (environment !== "staging") throw new Error("This test runs on the staging site only.");
+  const { normalizePhone } = await import("../utils/phone");
+  const phone = normalizePhone(input.phone);
+  if (!phone) throw new Error("Enter a valid phone number.");
+  const [booking] = rowsOf(await db.execute(sql`SELECT customerName FROM bookings WHERE customerPhone = ${phone} ORDER BY id DESC LIMIT 1`));
+  const name = String(booking?.customerName ?? "Staging customer");
+  const when = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" }).format(new Date(`${input.date}T12:00:00Z`));
+  const inbound = `Hi! I'd like to book again for ${when}${input.time ? ` at ${input.time}` : ""}`;
+  const now = Date.now(), messageId = `staging-book-again-${now}`;
+  const inserted = await db.execute(sql`INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (${phone}, ${name},
+    ${JSON.stringify([{ role: "user", content: inbound, ts: now, opMsgId: messageId }])})`) as unknown as [{ insertId?: number }];
+  const sessionId = Number(inserted[0]?.insertId);
+  if (!Number.isSafeInteger(sessionId) || sessionId <= 0) throw new Error("The test conversation could not be created.");
+  const actions = await import("./claudeBookingActions");
+  const { createClaudeCustomerTaskPersistence } = await import("./claudeCustomerTasksStore");
+  const persistence = createClaudeCustomerTaskPersistence();
+  const proposal = { type: "book_again", visitDate: input.date, newDate: null, newTime: input.time, evidenceQuote: inbound };
+  const taskId = await db.transaction(async tx => {
+    const id = await persistence.createTask(tx as any, { sessionId, customerName: name, customerPhone: phone, sourceMessageId: messageId, sourceText: inbound,
+      receivedAt: now, receivingPhoneNumberId: "PN-staging", receivingPhoneNumber: "+10000000000" },
+      { replyText: "Of course! I'll get that set up and confirm shortly.", task: { title: `Book again for ${when}`, items: [{ title: "Book again", evidenceQuote: inbound }], bookingAction: proposal } },
+      `staging-book-again:${now}`);
+    await actions.attachProposedBookingAction(tx as any, { id: id!, items: [{ id: "item-1", evidenceQuote: inbound }] }, proposal, inbound);
+    return id!;
+  });
+  const outcome = await runBookingAutopilot(db, taskId, {}, startedBy);
+  await announce();
+  return { taskId, outcome, text: inbound };
+}
+
 /** After LeadFlow's reply to the customer is accepted: find the task for that message and run in the background.
  * Never throws and never delays the reply; everything it does is on the task card. */
 export function runBookingAutopilotInBackground(binding: { sessionId: number; providerMessageId: string }, deps: AutopilotDeps = {}): void {
