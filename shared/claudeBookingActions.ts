@@ -19,7 +19,9 @@ const localDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }, "Invalid calendar date");
 const localTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
-export const bookingActionTypeSchema = z.enum(["reschedule_visit", "cancel_visit", "skip_visit", "update_instructions", "reassign_team"]);
+/** book_again (owner-approved 2026-12-01): a returning customer texts to book the same cleaning again. visitDate is the date
+ * of the NEW cleaning and newTime the time the customer asked for (null = the same time as before); it is always one-time. */
+export const bookingActionTypeSchema = z.enum(["reschedule_visit", "cancel_visit", "skip_visit", "update_instructions", "reassign_team", "book_again"]);
 export type BookingActionType = z.infer<typeof bookingActionTypeSchema>;
 /** Phase 2 / Phase A (owner-approved 2026-11-29): changes to one native visit, or to it and the later visits. */
 export const VISIT_CHANGE_TYPES = ["skip_visit", "update_instructions", "reassign_team"] as const;
@@ -129,10 +131,14 @@ export const LEADFLOW_AI_ACTOR = { id: "leadflow-ai", name: "LeadFlow AI" } as c
 /** Switches in the existing Settings (app_settings), all off until the owner turns them on. Team changes stay staff-approved. */
 export const AUTOPILOT_MASTER_SETTING = "autoBookingActions";
 /** Every switch, master first (Settings → General → AI booking actions; admin staff). */
-export const AUTOPILOT_SWITCH_KEYS = ["autoBookingActions", "autoBookingReschedule", "autoBookingRescheduleSeries", "autoBookingCancel", "autoBookingSkip", "autoBookingInstructions"] as const;
+export const AUTOPILOT_SWITCH_KEYS = ["autoBookingActions", "autoBookingReschedule", "autoBookingRescheduleSeries", "autoBookingCancel", "autoBookingSkip", "autoBookingInstructions", "autoBookingBookAgain"] as const;
 export const AUTOPILOT_ACTION_SETTINGS: Partial<Record<BookingActionType, string>> = {
   reschedule_visit: "autoBookingReschedule", cancel_visit: "autoBookingCancel", skip_visit: "autoBookingSkip", update_instructions: "autoBookingInstructions",
+  book_again: "autoBookingBookAgain",
 };
+/** Book again by text is switched ON from the start (owner, 2026-12-01); every other switch starts off. */
+export const AUTOPILOT_BOOK_AGAIN_SETTING = "autoBookingBookAgain";
+export const autopilotSettingDefault = (key: string) => key === AUTOPILOT_BOOK_AGAIN_SETTING ? "true" : "false";
 /** A permanent change to a recurring schedule has its own switch (owner, 2026-11-30), independent of one-appointment moves. */
 export const AUTOPILOT_SERIES_RESCHEDULE_SETTING = "autoBookingRescheduleSeries";
 export const autopilotSettingFor = (request: Pick<BookingActionRequest, "type" | "scope">): string | undefined =>
@@ -165,6 +171,15 @@ export const bookingActionRecordSchema = z.object({
       original: z.object({ teamId: z.number().int().nullable(), teamName: z.string().nullable(), notesSha: z.string() }).strict(),
       continuation: z.object({ jobId: z.number().int().positive(), date: localDate, time: localTime.nullable(), created: z.boolean() }).strict().nullable(),
       protectedJobIds: z.array(z.number().int().positive()), protectedFingerprint: z.string(),
+    }).strict().optional(),
+    /** Book again by text: the booking copied and what the new one-time booking got (price kept, saved card, team). */
+    bookAgain: z.object({
+      sourceBookingId: z.number().int().positive(), sourcePublicBookingNumber: z.string(),
+      priceCents: z.number().int().nonnegative(),
+      card: z.object({ brand: z.string().nullable(), last4: z.string() }).strict().nullable(),
+      teamName: z.string().nullable(),
+      /** Why the same team was not assigned (null when it was, or there was none). */
+      teamNote: z.string().nullable(),
     }).strict().optional(),
     /** Reschedule of the recurring schedule ("this and future"): every appointment moved and the schedule's new start. */
     series: z.object({
@@ -235,6 +250,15 @@ export const bookingActionAssessmentSchema = z.object({
   }).strict().optional(),
   /** Instructions only: the appointment's assigned team, to be texted on approval. */
   teamRecipient: teamRecipientSchema.optional(),
+  /** Book again by text: the booking that would be made (copied from the customer's latest LeadFlow booking). */
+  bookAgain: z.object({
+    sourceBookingId: z.number().int().positive(), sourcePublicBookingNumber: z.string(),
+    date: localDate, time: localTime, arrivalWindow: arrivalWindowSchema.nullable(),
+    serviceName: z.string().nullable(), address: z.string(), bedrooms: z.number().int().nullable(), bathrooms: z.number().int().nullable(),
+    extras: z.array(z.string()), priceCents: z.number().int().nonnegative(),
+    card: z.object({ brand: z.string().nullable(), last4: z.string() }).strict().nullable(),
+    team: z.object({ id: z.number().int().positive(), name: z.string() }).strict().nullable(),
+  }).strict().optional(),
   /** Reschedule: the new date is unusually close to another cleaning of the same booking (ask the customer first). */
   shortGap: z.object({ date: localDate, days: z.number().int().nonnegative(), limitDays: z.number().int().positive() }).strict().nullable().optional(),
 }).strict();
@@ -286,6 +310,11 @@ export function bookingConfirmationText(input: { customerName: string | null; ty
   }
   if (input.type === "update_instructions") return `${greeting} thank you! We've added your instructions for ${visits}. – Maids in Black`;
   if (input.type === "reassign_team") return `${greeting} we've updated the cleaning team for ${visits}. – Maids in Black`;
+  if (input.type === "book_again") {
+    const when = input.arrivalWindow ? `${formatBookingDate(input.date)}, with your arrival window of ${formatArrivalWindow(input.arrivalWindow)}`
+      : input.time ? `${formatBookingDate(input.date)} at ${formatBookingTime(input.time)}` : formatBookingDate(input.date);
+    return `${greeting} you're all set! Your cleaning is booked for ${when}. – Maids in Black`;
+  }
   if (input.type === "cancel_visit")
     return `${greeting} your cleaning on ${formatBookingDate(input.date)} has been cancelled. If you'd like to book again, just reply here. – Maids in Black`;
   const when = input.arrivalWindow

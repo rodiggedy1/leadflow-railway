@@ -221,6 +221,10 @@ export async function bookingActivity(q: Q, bookingId: number) {
       lines.push(`${slot(execution.previous.date, execution.previous.time)} → ${slot(execution.expected.date, execution.expected.time)}`);
       scope = execution.series ? "Recurring schedule" : SCOPE.visit;
       if (execution.series) lines.push(`${execution.series.moved.length} appointment(s) moved; later ones follow the new schedule`);
+    } else if (type === "book_again") {
+      // Book again by text (owner, 2026-12-01): the new booking, copied from the customer's last one.
+      title = "Booked again by text"; scope = SCOPE.booking;
+      lines.push(`${slot(execution.expected.date, execution.expected.time)} · one-time · copied from ${execution.bookAgain?.sourcePublicBookingNumber ?? "an earlier booking"}`);
     } else if (type === "cancel_visit" && !change) { title = "Booking cancelled"; category = "cancel"; scope = SCOPE.booking; }
     else if (change?.kind === "skip_visit") { title = "Appointment skipped"; category = "cancel"; scope = SCOPE.visit; }
     else if (change?.kind === "update_instructions") { title = "Appointment instructions added"; category = "notes"; lines.push(change.instructions ?? ""); scope = change.scope === "future" ? "This and future appointments" : SCOPE.visit; }

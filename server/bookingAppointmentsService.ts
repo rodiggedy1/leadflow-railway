@@ -62,7 +62,8 @@ export function changesByJob(records: BookingActionRecord[]): Map<number, Appoin
     const change = execution.change;
     if (!change) {
       add(execution.jobId, { ...base, label: record.request.type === "reschedule_visit"
-        ? `Rescheduled from ${execution.previous.date} ${execution.previous.time}` : "Cancelled" });
+        ? `Rescheduled from ${execution.previous.date} ${execution.previous.time}`
+        : record.request.type === "book_again" ? `Booked again by text (copied from ${execution.bookAgain?.sourcePublicBookingNumber ?? "an earlier booking"})` : "Cancelled" });
       continue;
     }
     const scope = change.scope === "future" ? " (this and future appointments)" : "";

@@ -12,7 +12,7 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { cleanerProfiles, leadflowJobs, schedulingTeams, teamAvailabilityCheckins, teamDayConfig, teamDayUnavailability } from "../../drizzle/schema";
 import {
-  AUTOPILOT_MASTER_SETTING, LEADFLOW_AI_ACTOR, autopilotSettingFor, formatArrivalWindow, formatBookingDate, formatBookingTime, teamNoticeDraft,
+  AUTOPILOT_MASTER_SETTING, LEADFLOW_AI_ACTOR, autopilotSettingDefault, autopilotSettingFor, formatArrivalWindow, formatBookingDate, formatBookingTime, teamNoticeDraft,
   type Autopilot, type BookingActionAssessment, type BookingActionRecord,
 } from "../../shared/claudeBookingActions";
 import type { CustomerTask } from "../../shared/claudeCustomerTasks";
@@ -39,7 +39,8 @@ const when = (date: string, time: string | null, window: { start: string; end: s
 /** Run once for a task's booking change. Returns "off" when it is not switched on (or not Claude's untouched proposal). */
 export async function runBookingAutopilot(db: BookingActionDb, taskId: number, deps: AutopilotDeps = {}): Promise<AutopilotResult> {
   const actions = await import("./claudeBookingActions");
-  const read = deps.readSetting ?? (async (key: string) => (await import("../settingsRouter")).getSetting(key, "false"));
+  // A switch that was never saved reads as its default: off, except book again by text (on, owner 2026-12-01).
+  const read = deps.readSetting ?? (async (key: string) => (await import("../settingsRouter")).getSetting(key, autopilotSettingDefault(key)));
   const on = async (key: string) => (await read(key)).trim() === "true";
   const view = await actions.getBookingActionView(db, taskId);
   if (!view) return "off";
@@ -59,10 +60,12 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // 1. The same checks as for staff approval, plus: native booking, exactly one appointment, a clear request, latest message.
   const reasons: string[] = [];
   if ("email" in task || "call" in task || typeof task.sessionId !== "number") return "off";
-  const source = await actions.taskBookingSource(db, taskId);
+  const bookAgain = record.request.type === "book_again";
+  // Book again by text makes a new LeadFlow booking from the customer's LeadFlow booking: its own checks (assessment).
+  const source = bookAgain ? { source: "native" as const } : await actions.taskBookingSource(db, taskId);
   if (source.source !== "native") reasons.push(source.source === "launch27" ? "This is a Launch27 booking: make the change in Launch27."
     : source.source === "both" ? "The customer has Launch27 and LeadFlow bookings: check which one they mean." : "LeadFlow couldn't confirm which booking system this is.");
-  if (!assessment || !assessment.executable || !assessment.visit) reasons.push(...(assessment?.manualReasons.length ? assessment.manualReasons : ["LeadFlow couldn't match exactly one appointment."]));
+  if (!assessment || !assessment.executable || !(bookAgain ? assessment.bookAgain : assessment.visit)) reasons.push(...(assessment?.manualReasons.length ? assessment.manualReasons : ["LeadFlow couldn't match exactly one appointment."]));
   if (record.request.type === "reschedule_visit" && !record.request.newTime && !assessment?.visit?.arrivalWindow) reasons.push("The customer didn't give the new time.");
   // Short gap (a clarification threshold): only once the customer has confirmed it is fine.
   if (record.request.type === "reschedule_visit" && assessment?.shortGap && !record.request.shortGapConfirmed)
@@ -72,8 +75,8 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   if (latest === "unknown") reasons.push("LeadFlow couldn't confirm this is the customer's latest message.");
   if (reasons.length) return finish("not_run", [], Array.from(new Set(reasons)));
 
-  // 2. Execute (exactly once, the existing function), as LeadFlow AI, without claiming the task.
-  const visit = assessment!.visit!;
+  // 2. Execute (exactly once, the existing function), as LeadFlow AI, without claiming the task. Book again: the booking copied.
+  const visit = bookAgain ? { jobId: assessment!.bookAgain!.sourceBookingId } : assessment!.visit!;
   const teamNotice = record.request.type === "update_instructions" ? approvedTeamNotice(record, assessment!, task.customerName) : undefined;
   let executed: BookingActionRecord;
   try {
@@ -89,7 +92,8 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // 3. Verify the stored result (the existing check). Nothing else happens unless it is verified.
   let current = executed;
   try { current = await actions.verifyBookingAction(db, taskId, AI); } catch { /* shown as not verified */ }
-  if (current.status !== "verified") return finish("open", done, [`Not verified${current.verification ? `: ${current.verification.explanation}` : ""}. Use Check again on the card before confirming with the customer.`]);
+  // Book again is finished once verified (its confirmation is the usual booking text): "closed" is its verified state.
+  if (current.status !== "verified" && !(bookAgain && current.status === "closed" && current.verification?.outcome === "verified")) return finish("open", done, [`Not verified${current.verification ? `: ${current.verification.explanation}` : ""}. Use Check again on the card before confirming with the customer.`]);
   done.push(`Verified: ${current.verification!.explanation}`);
   const remaining: string[] = [];
   // Flags for staff (nothing is charged): possible fees, and known conflicts from the existing scheduling information.
@@ -100,6 +104,13 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     for (const id of ids) for (const conflict of await knownScheduleConflicts(db, id)) if (!conflicts.includes(conflict)) conflicts.push(conflict);
     for (const conflict of conflicts.slice(0, 5)) remaining.push(`Possible schedule conflict: ${conflict}`);
     if (conflicts.length > 5) remaining.push(`Possible schedule conflict: ${conflicts.length - 5} more on later appointments. Check the Day Board.`);
+  }
+
+  // Book again: what staff still need to do (choose a team, send the card link). Nothing is charged.
+  if (bookAgain) {
+    const made = current.execution!.bookAgain;
+    if (made?.teamNote) remaining.push(`Team: ${made.teamNote}`);
+    if (made && !made.card) remaining.push("No saved card: send the customer the card link.");
   }
 
   // 4. Text the team (instructions; the existing team notice).
@@ -114,11 +125,15 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     else remaining.push(`${team} was not texted: ${notice.error ?? "the text was not sent"} Contact the team or use Send again on the card.`);
   }
 
-  // 5. Confirm with the customer (the existing confirmation steps; approved wording).
-  const confirmation = await confirmCustomer(db, taskId, current, task as SmsTask, deps);
-  if (confirmation.state === "sent") done.push(`Confirmation sent to the customer: “${confirmation.text}”`);
-  else if (confirmation.state === "uncertain") remaining.push("The customer confirmation may have been sent: check the conversation, then record it on the card.");
-  else remaining.push("The customer confirmation was not sent: send it from the card.");
+  // 5. Confirm with the customer (the existing confirmation steps; approved wording). Book again: the usual booking
+  // confirmation text already goes to the customer when the booking is made (no second text).
+  if (bookAgain) done.push("The customer gets the usual booking confirmation text.");
+  else {
+    const confirmation = await confirmCustomer(db, taskId, current, task as SmsTask, deps);
+    if (confirmation.state === "sent") done.push(`Confirmation sent to the customer: “${confirmation.text}”`);
+    else if (confirmation.state === "uncertain") remaining.push("The customer confirmation may have been sent: check the conversation, then record it on the card.");
+    else remaining.push("The customer confirmation was not sent: send it from the card.");
+  }
 
   // 6. Anything else the customer asked for stays with staff. The task is never closed here: staff review it and use Mark done.
   const fresh = await actions.readBookingTask(db, taskId);
@@ -138,6 +153,11 @@ function changeLine(record: BookingActionRecord): string {
     + ` and every later appointment (${execution.series.moved.length} moved; ${execution.series.recurrence}, prices, team and instructions unchanged).`;
   if (record.request.type === "reschedule_visit") return `Rescheduled ${before} → ${when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow)}${execution.expected.arrivalWindow ? " (arrival window kept)" : ""}.`;
   if (record.request.type === "cancel_visit") return `Cancelled the one-time cleaning on ${before}.`;
+  if (record.request.type === "book_again" && execution.bookAgain) {
+    const made = execution.bookAgain;
+    return `Booked again: ${execution.publicBookingNumber}, a one-time cleaning on ${when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow)}, copied from ${made.sourcePublicBookingNumber}`
+      + ` · $${(made.priceCents / 100).toFixed(2)}${made.card ? ` · ${made.card.brand ?? "Card"} •••• ${made.card.last4} attached (nothing charged)` : ""} · ${made.teamName ?? "Unassigned"}.`;
+  }
   if (change?.kind === "skip_visit") return `Skipped ${before}${change.continuation ? `; next cleaning ${when(change.continuation.date, change.continuation.time)} (regular schedule)` : ""}.`;
   return `Added cleaning instructions to ${before}${change?.scope === "future" ? " and every later appointment" : ""}: “${change?.instructions ?? ""}”.`;
 }
@@ -156,11 +176,20 @@ export async function knownScheduleConflicts(db: BookingActionDb, jobId: number)
   const [job] = await db.select({ id: leadflowJobs.id, teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName, jobDate: leadflowJobs.jobDate,
     serviceDateTime: leadflowJobs.serviceDateTime, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.id, jobId)).limit(1);
   if (!job?.teamId) return [];
-  const team = job.teamName ?? "The team", day = formatBookingDate(job.jobDate), found: string[] = [];
+  return teamConflictsOn(db, { teamId: job.teamId, teamName: job.teamName, date: job.jobDate, serviceDateTime: job.serviceDateTime, leadflowTeam: job.bookingId !== null, jobId: job.id });
+}
+/** The same checks for a team on a day, for an appointment that exists (jobId) or is about to be added (jobId null: book
+ * again by text, owner 2026-12-01). leadflowTeam: the team ID is a LeadFlow scheduling team (else the other system's team ID). */
+export async function teamConflictsOn(db: BookingActionDb, input: { teamId: number; teamName: string | null; date: string; serviceDateTime: string | null;
+  leadflowTeam: boolean; jobId: number | null }): Promise<string[]> {
+  const job = { id: input.jobId, teamId: input.teamId, jobDate: input.date, serviceDateTime: input.serviceDateTime };
+  const team = input.teamName ?? "The team", day = formatBookingDate(job.jobDate), found: string[] = [];
   const time = job.serviceDateTime ? new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(job.serviceDateTime)) : null;
   const sameDay = await db.select({ id: leadflowJobs.id, status: leadflowJobs.bookingStatus, at: leadflowJobs.serviceDateTime }).from(leadflowJobs)
     .where(and(eq(leadflowJobs.teamId, job.teamId), eq(leadflowJobs.jobDate, job.jobDate)));
   const active = sameDay.filter(row => !["cancelled", "canceled", "rescheduled", "missing_from_launch27"].includes(row.status.trim().toLowerCase()));
+  // The appointment counts once: already among them when it exists, added when it is about to be made.
+  const count = active.length + (job.id === null ? 1 : 0);
   if (job.serviceDateTime && active.some(row => row.id !== job.id && row.at === job.serviceDateTime)) found.push(`${team} already has another appointment at ${formatBookingTime(time!)} on ${day}.`);
   // Each source is optional: a missing table or row never blocks and never invents a conflict.
   try {
@@ -170,13 +199,13 @@ export async function knownScheduleConflicts(db: BookingActionDb, jobId: number)
   try {
     const [config] = await db.select({ maxJobs: teamDayConfig.maxJobs, earliest: teamDayConfig.earliestStartTime }).from(teamDayConfig)
       .where(and(eq(teamDayConfig.teamId, job.teamId), eq(teamDayConfig.date, job.jobDate))).limit(1);
-    if (config?.maxJobs != null && active.length > config.maxJobs) found.push(`${team} now has ${active.length} appointments on ${day}, above its limit of ${config.maxJobs}.`);
+    if (config?.maxJobs != null && count > config.maxJobs) found.push(`${team} now has ${count} appointments on ${day}, above its limit of ${config.maxJobs}.`);
     if (config?.earliest && time && time < config.earliest) found.push(`${team} starts no earlier than ${formatBookingTime(config.earliest)} on ${day}.`);
   } catch { /* not available */ }
   try {
     // The team's cleaner profile is keyed by its Launch27 team ID; a LeadFlow visit stores the scheduling team ID (the
     // same mapping the cleaner portal uses). An imported Launch27 visit already stores the Launch27 team ID.
-    const [mapped] = job.bookingId === null ? [{ launch27TeamId: job.teamId }]
+    const [mapped] = !input.leadflowTeam ? [{ launch27TeamId: job.teamId }]
       : await db.select({ launch27TeamId: schedulingTeams.launch27TeamId }).from(schedulingTeams).where(eq(schedulingTeams.id, job.teamId)).limit(1);
     const profileTeamId = mapped?.launch27TeamId ?? null;
     const profiles = profileTeamId === null ? [] : await db.select({ id: cleanerProfiles.id }).from(cleanerProfiles).where(and(eq(cleanerProfiles.launch27TeamId, profileTeamId), eq(cleanerProfiles.isActive, 1)));
@@ -185,7 +214,7 @@ export async function knownScheduleConflicts(db: BookingActionDb, jobId: number)
         .where(and(inArray(teamAvailabilityCheckins.cleanerProfileId, profiles.map(row => row.id)), eq(teamAvailabilityCheckins.availabilityDate, job.jobDate)))
         .orderBy(desc(teamAvailabilityCheckins.submittedAt)).limit(1);
       if (checkin && !checkin.isAvailable) found.push(`${team} said they aren't available on ${day} (end-of-day check-in).`);
-      else if (checkin?.maxJobs != null && active.length > checkin.maxJobs) found.push(`${team} said they can take ${checkin.maxJobs} appointments on ${day}; they now have ${active.length}.`);
+      else if (checkin?.maxJobs != null && count > checkin.maxJobs) found.push(`${team} said they can take ${checkin.maxJobs} appointments on ${day}; they now have ${count}.`);
     }
   } catch { /* not available */ }
   return found;
