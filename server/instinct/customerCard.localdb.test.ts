@@ -49,6 +49,7 @@ run("Step 2: the customer card (local TiDB, read-only)", { timeout: 120_000 }, (
     await booking(phone, { visits: [{ in: -14, status: "completed", price: 24000, team: "Team Lark" }, { in: 0 - 0 + 3, status: "assigned", price: 17500 }] });
     const card = await readCustomerCard(db, phone);
     expect(card).toEqual({
+      name: "Card Fictional", // the name on their booking (owner, 2026-12-01)
       bookings: [{ booking: expect.stringMatching(/^MIB-CARD/), status: "active", service: "Deep Cleaning", home: "3 bed / 2 bath", extras: ["Inside Fridge"],
         address: expect.stringContaining("Card Test Ln"), howOften: "every 2 weeks", firstCleaningPrice: "$240.00", regularCleaningPrice: "$180.00",
         nextCleaning: { date: addDays(today(), 3), price: "$175.00" }, payment: "Visa ending 4242 on file (charged after the cleaning)" }],
