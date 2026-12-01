@@ -106,12 +106,12 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     if (conflicts.length > 5) remaining.push(`Possible schedule conflict: ${conflicts.length - 5} more on later appointments. Check the Day Board.`);
   }
 
-  // Book again: what staff still need to do (send the card link). Nothing is charged. No team is normal for a new booking
-  // (owner, 2026-12-01): it is on the schedule as Unassigned and the task is still handled.
+  // Book again: nothing is charged. No team and no saved card are normal for a new booking (owner, 2026-12-01): they are
+  // noted, and the task is still handled.
   if (bookAgain) {
     const made = current.execution!.bookAgain;
     if (made && !made.teamName) done.push(`On the schedule as Unassigned${made.teamNote ? ` (${made.teamNote.replace(/ The booking is Unassigned: choose a team\.$/, "")})` : ""}.`);
-    if (made && !made.card) remaining.push("No saved card: send the customer the card link.");
+    if (made && !made.card) done.push("Booked without a saved card (none on file).");
   }
 
   // 4. Text the team (instructions; the existing team notice).

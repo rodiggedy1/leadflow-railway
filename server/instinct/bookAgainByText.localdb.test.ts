@@ -148,14 +148,16 @@ run("Book again by text on a real local TiDB (fake AI texts; nothing charged)", 
     expect(run.done).toContainEqual(expect.stringMatching(/^On the schedule as Unassigned \(Fictional Team BA is marked unavailable on .+\)\.$/));
   });
 
-  it("no saved card: still booked (nothing to attach); staff are asked to send the card link", async () => {
+  it("no saved card: still booked (nothing to attach) and handled; the summary notes it (owner, 2026-12-01)", async () => {
     const c = await customer({ card: false }), date = addDays(today(), 6), quote = "I want to book again on Tuesday";
     const { id } = await text(c.phone, c.name, quote, ask(date, quote));
     expect((await view(id)).assessment!.warnings).toContain("No saved card: the booking is made without one. Send the card link.");
-    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("open");
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
     const made = (await bookingsOf(c.phone)).find((row: any) => row.id !== c.bookingId);
     expect(made.paymentStatus).not.toBe("card_on_file");
-    expect((await view(id)).record.autopilot!.remaining).toContain("No saved card: send the customer the card link.");
+    const run = (await view(id)).record.autopilot!;
+    expect(run.remaining).toEqual([]);
+    expect(run.done).toContain("Booked without a saved card (none on file).");
   });
 
   it("stays with staff, nothing booked: no LeadFlow booking under the number; a regular schedule; a cleaning already that day; today or a past date", async () => {
