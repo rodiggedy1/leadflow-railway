@@ -165,8 +165,13 @@ describe("the unverified-line marker is never used to send", () => {
   it("no server code reads a stored task's receiving number; sends use receiving-line IDs only", () => {
     const readers = sources("server").filter(file => /\.receivingPhoneNumber\b/.test(readFileSync(file, "utf8")));
     // Only the verified reply binding (claim) and the reply pipeline's own lookup read a receiving number.
-    expect(readers.sort()).toEqual(["server/instinct/claudeCustomerSmsGeneration.ts", "server/instinct/claudeCustomerTasksStore.ts",
+    expect(readers.sort()).toEqual(["server/instinct/claudeBookingActions.ts", "server/instinct/claudeCustomerSmsGeneration.ts", "server/instinct/claudeCustomerTasksStore.ts",
       "server/instinct/claudeSmsAlternative.ts", "server/instinct/customerSmsAttribution.ts"]);
+    // Owner, 2026-12-01 (#8): the only read in the booking-change module copies the task's details onto the separate task
+    // for the customer's other requests (no send uses it).
+    const actions = readFileSync("server/instinct/claudeBookingActions.ts", "utf8");
+    expect(actions.match(/\.receivingPhoneNumber\b/g)).toHaveLength(1);
+    expect(actions).toContain("receivingPhoneNumberId: task.receivingPhoneNumberId, receivingPhoneNumber: task.receivingPhoneNumber },");
     const store = readFileSync("server/instinct/claudeCustomerTasksStore.ts", "utf8");
     // The store reads a receiving number only from the verified reply binding, or from the verified number the pipeline
     // passes in after its own line lookup (identity.receivingPhoneNumber, otherwise "unverified") — never from a task.

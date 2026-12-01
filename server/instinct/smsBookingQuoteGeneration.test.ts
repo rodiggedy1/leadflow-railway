@@ -11,6 +11,7 @@ import type { InitialLeadDraftOptions } from "./claudeAgentClient";
 import { buildCallBookingQuoteSms, createSmsBookingQuotePresentation, renderSmsBookingQuoteText } from "./bookingQuotePresentation";
 import {
   CLAUDE_CUSTOMER_SMS_PLAN_INSTRUCTIONS,
+  CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS,
   CLAUDE_CUSTOMER_SMS_STYLE_INSTRUCTIONS,
   createClaudeCustomerReplyGenerator,
   createClaudeCustomerSmsGeneratorWithReply,
@@ -93,12 +94,14 @@ describe("SMS-only additive quote generation", () => {
     expect(h.readState).toHaveBeenCalledTimes(1);
     expect(h.readState).toHaveBeenCalledWith(input.context.binding);
     const baseRunner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify({ replyText: "Hello Maya!", task: null }) }));
-    await createClaudeCustomerReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner: baseRunner })(input);
+    await createClaudeCustomerReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner: baseRunner, planInstructions: CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS })(input); // texts (owner, 2026-12-01)
     const prompts = h.runner.mock.calls[0][0];
     // Book again by text (owner-approved 2026-12-01): a new lead (no earlier LeadFlow booking) never gets the book-again block.
     expect(prompts.systemPrompt).toBe(`=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${baseRunner.mock.calls[0][0].systemPrompt}`);
     expect(prompts.systemPrompt).toContain(SMS_BOOKING_QUOTE_INSTRUCTIONS);
-    expect(prompts.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_PLAN_INSTRUCTIONS);
+    expect(prompts.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS);
+    // Texts use their own acting instructions (owner, 2026-12-01); email keeps the original ones.
+    expect(prompts.systemPrompt).not.toContain("need staff review");
     expect(prompts.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_STYLE_INSTRUCTIONS);
     expect(prompts.systemPrompt.endsWith(buildSystemPrompt())).toBe(true);
     expect(prompts.systemPrompt).toContain(MAIDS_IN_BLACK_KNOWLEDGE_BASE);
@@ -541,12 +544,14 @@ describe("SMS-only additive quote generation", () => {
     expect(await harness({ replyText, task, bookingQuote: null }).generate(input)).toEqual({ replyText, task });
   });
 
-  it.each(["Historical customer quote", "Paraphrased current request"])("retains current-inbound task evidence validation: %s", async evidenceQuote => {
+  // Owner, 2026-12-01 (#14): a task item's quote no longer has to be word for word from the current text.
+  it.each(["Historical customer quote", "Paraphrased current request"])("accepts a task whose quote isn't word for word from the current text: %s", async evidenceQuote => {
     const input = fixture(), task = { title: "Review request", items: [{ title: "Review", evidenceQuote }] };
-    await expect(harness(active(input, { task })).generate(input)).rejects.toThrow("TASK_EVIDENCE_NOT_CURRENT_INBOUND");
+    expect((await harness(active(input, { task })).generate(input)).task).toEqual(task);
   });
 
-  it.each(["malformed JSON", "provider rejection", "bad quote evidence", "model-owned price"])("recovers %s once using the identical request, original signal and complete unchanged customer, history, knowledge and state", async failure => {
+  // Owner, 2026-12-01 (#12): a price in Instinct's own words is no longer a failure, so it is no longer recovered from.
+  it.each(["malformed JSON", "provider rejection", "bad quote evidence"])("recovers %s once using the identical request, original signal and complete unchanged customer, history, knowledge and state", async failure => {
     const history = Array.from({ length: 650 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", content: `Turn ${index} ${"z".repeat(600)}` }));
     const input = fixture(fullText, [...history, { role: "customer", content: fullText, opMsgId: "msg-current", direction: "incoming" }]);
     const previous = advanceSmsBookingQuote(null, update(input), { binding: input.context.binding as ClaudeCustomerSmsGenerationBinding,
@@ -636,12 +641,7 @@ describe("SMS-only additive quote generation", () => {
       bookingQuote.evidence.bedrooms = { turnIndex: 1, quote: "service and home details" };
       return active(input, { bookingQuote });
     }, error: "SMS_QUOTE_EVIDENCE_NOT_CUSTOMER" },
-    { name: "current-inbound task evidence", output: (input: ClaudeCustomerReplyInput) => active(input,
-      { task: { title: "Review request", items: [{ title: "Review", evidenceQuote: "Historical customer quote" }] } }), error: "TASK_EVIDENCE_NOT_CURRENT_INBOUND" },
-    { name: "model-owned price", output: (input: ClaudeCustomerReplyInput) => active(input,
-      { replyText: "It is $250." }), error: "SMS_QUOTE_MODEL_PRICE" },
-    { name: "model-owned URL", output: (input: ClaudeCustomerReplyInput) => active(input,
-      { quoteTextTemplate: `${linkTemplate} https://example.com/book/fake` }), error: "SMS_QUOTE_MODEL_URL" },
+    // Owner, 2026-12-01: a non-literal task quote, a price and a web address are no longer invalid (removed from this list).
     { name: "literal field evidence", output: (input: ClaudeCustomerReplyInput) => {
       const bookingQuote = update(input);
       bookingQuote.evidence.bedrooms = { turnIndex: 2, quote: "invented literal" };
@@ -706,15 +706,15 @@ describe("SMS-only additive quote generation", () => {
       h.runner.mockResolvedValueOnce({ finalSmsText: "Not JSON" });
       if (mode === "JSON then provider") { h.runner.mockRejectedValueOnce(providerError); expected = providerError.message; }
       else { h.runner.mockResolvedValueOnce({ finalSmsText: badQuoteText }); expected = "SMS_QUOTE_EVIDENCE_NOT_CUSTOMER"; }
-    } else if (mode === "provider then model price") {
-      h.runner.mockRejectedValueOnce(providerError).mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { replyText: "It is $250." })) });
-      expected = "SMS_QUOTE_MODEL_PRICE";
+    } else if (mode === "provider then model price") { // now: provider then a reply with a template in it (still invalid)
+      h.runner.mockRejectedValueOnce(providerError).mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { replyText: "Your price is {{firstCleaningPrice}}" })) });
+      expected = "SMS_QUOTE_TEMPLATE_IN_REPLY";
     } else {
       h.runner.mockResolvedValueOnce({ finalSmsText: badQuoteText });
       if (mode === "bad quote then JSON") { h.runner.mockResolvedValueOnce({ finalSmsText: "Not JSON" }); expected = SyntaxError; }
-      else {
-        h.runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { task: { title: "Review", items: [{ title: "Review", evidenceQuote: "Historical request" }] } })) });
-        expected = "TASK_EVIDENCE_NOT_CURRENT_INBOUND";
+      else { // now: a bad quote twice (a non-literal task quote is no longer invalid, owner 2026-12-01)
+        h.runner.mockResolvedValueOnce({ finalSmsText: badQuoteText });
+        expected = "SMS_QUOTE_EVIDENCE_NOT_CUSTOMER";
       }
     }
     await expect(h.generate(input)).rejects.toThrow(expected);
@@ -757,10 +757,10 @@ describe("SMS-only additive quote generation", () => {
   });
 
   it.each(["knowledge", "state"] as const)("does not bypass exhausted recovery after a %s read rejection and one bad quote", async failedRead => {
-    const input = fixture(), h = harness(active(input, { replyText: "It is $250." }));
+    const input = fixture(), h = harness(active(input, { replyText: "Your price is {{firstCleaningPrice}}" })); // still invalid (owner, 2026-12-01)
     if (failedRead === "knowledge") h.readKnowledge.mockRejectedValueOnce(new Error("KNOWLEDGE_READ_FAILURE"));
     else h.readState.mockRejectedValueOnce(new Error("STATE_READ_FAILURE"));
-    await expect(h.generate(input)).rejects.toThrow("SMS_QUOTE_MODEL_PRICE");
+    await expect(h.generate(input)).rejects.toThrow("SMS_QUOTE_TEMPLATE_IN_REPLY");
     expect(h.runner).toHaveBeenCalledTimes(1);
     expect(h.readKnowledge).toHaveBeenCalledTimes(failedRead === "knowledge" ? 2 : 1);
     expect(h.readState).toHaveBeenCalledTimes(failedRead === "state" ? 2 : 1);
@@ -815,9 +815,9 @@ describe("SMS-only additive quote generation", () => {
     const start = new Promise<void>(resolve => { started = resolve; });
     h.runner.mockResolvedValueOnce({ finalSmsText: "Not JSON" }).mockImplementationOnce(async request => {
       expect(request.signal).toBe(controller.signal); started(); await gate;
-      return { finalSmsText: JSON.stringify(active(input, { replyText: "It is $250." })) };
+      return { finalSmsText: "Still not JSON" }; // a late invalid reply (a price is no longer invalid, owner 2026-12-01)
     });
-    const pending = h.generate(input), rejected = expect(pending).rejects.toThrow("SMS_QUOTE_MODEL_PRICE");
+    const pending = h.generate(input), rejected = expect(pending).rejects.toThrow();
     await start; expect(h.runner).toHaveBeenCalledTimes(2); controller.abort(); release(); await rejected;
     expect(h.runner).toHaveBeenCalledTimes(2);
     expect(h.runner.mock.calls[1][0]).toBe(h.runner.mock.calls[0][0]);
@@ -877,15 +877,17 @@ describe("SMS-only additive quote generation", () => {
     expect(h.runner).not.toHaveBeenCalled(); expect(h.readKnowledge).not.toHaveBeenCalled();
   });
 
-  it.each(["It is $250.", "Your price is USD 250.", "Your price is 250.", "Your quote: 250", "El precio es 250.", "That is 250 dollars.", "The first visit will be 250 US dollars.", "The first visit will be dollars 250.", "The discount is 20%.", "The price is €200.", "First cleaning: 250.", "Future visits: 200.", "The price is two hundred.", "El precio es doscientos."])("rejects generated active-quote monetary literals in both output text locations: %s", async text => {
+  it.each(["It is $250.", "Your price is USD 250.", "Your price is 250.", "Your quote: 250", "El precio es 250.", "That is 250 dollars.", "The first visit will be 250 US dollars.", "The first visit will be dollars 250.", "The discount is 20%.", "The price is €200.", "First cleaning: 250.", "Future visits: 200.", "The price is two hundred.", "El precio es doscientos."])("accepts amounts in Instinct's own words in both output text locations (owner, 2026-12-01): %s", async text => {
+    // Owner, 2026-12-01 (#12): Instinct's own words may mention a price, % or amount; the reply is no longer rejected.
     const input = fixture();
-    await expect(harness(active(input, { replyText: text })).generate(input)).rejects.toThrow("SMS_QUOTE_MODEL_PRICE");
-    await expect(harness(active(input, { quoteTextTemplate: `${linkTemplate} ${text}` })).generate(input)).rejects.toThrow("SMS_QUOTE_MODEL_PRICE");
+    expect((await harness(active(input, { replyText: text })).generate(input)).replyText).toBe(text);
+    await expect(harness(active(input, { quoteTextTemplate: `${linkTemplate} ${text}` })).generate(input)).resolves.toBeDefined();
   });
-  it.each(["https://example.com/book/fake", "maidsinblack.com", "www.example.org", "/book/mib-fake"])("rejects actual URLs in active base and template: %s", async text => {
+  it.each(["https://example.com/book/fake", "maidsinblack.com", "www.example.org", "/book/mib-fake"])("accepts web addresses in Instinct's own words in base and template (owner, 2026-12-01): %s", async text => {
+    // Owner, 2026-12-01 (#12): a web address in Instinct's own words no longer rejects the reply.
     const input = fixture();
-    await expect(harness(active(input, { replyText: `Review ${text}` })).generate(input)).rejects.toThrow("SMS_QUOTE_MODEL_URL");
-    await expect(harness(active(input, { quoteTextTemplate: `${linkTemplate} ${text}` })).generate(input)).rejects.toThrow("SMS_QUOTE_MODEL_URL");
+    expect((await harness(active(input, { replyText: `Review ${text}` })).generate(input)).replyText).toBe(`Review ${text}`);
+    await expect(harness(active(input, { quoteTextTemplate: `${linkTemplate} ${text}` })).generate(input)).resolves.toBeDefined();
   });
   it.each([
     "I'll send your link.", "We've updated your notes.", "Your booking is confirmed.",

@@ -95,7 +95,7 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // Flags for staff (nothing is charged): possible fees, and known conflicts from the existing scheduling information.
   // Notes for staff, never a stop and never "partly handled" (owner, 2026-12-01): late fee, short gap, money, no time given.
   for (const warning of assessment!.warnings) if (/^Within 24 hours/.test(warning)) done.push(`Fee check: ${warning}`);
-  for (const warning of assessment!.warnings) if (/^(Short gap|The customer didn't state a time)/.test(warning)) done.push(`Note: ${warning}`);
+  for (const warning of assessment!.warnings) if (/^(Short gap|The customer didn't state a time|The customer asked for)/.test(warning)) done.push(`Note: ${warning}`);
   // Money on a cancelled or skipped booking is left as it is (owner, 2026-12-01): noted, and the task is still handled.
   for (const warning of assessment!.warnings) if (/^Money on this booking/.test(warning)) done.push(warning);
   if (record.request.type === "reschedule_visit") {
@@ -136,9 +136,16 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     else remaining.push("The customer confirmation was not sent: send it from the card.");
   }
 
-  // 6. Anything else the customer asked for stays with staff. The task is never closed here: staff review it and use Mark done.
-  const fresh = await actions.readBookingTask(db, taskId);
-  for (const item of fresh.items) if (!item.completedBy) remaining.push(`Still to do: ${item.title}`);
+  // 6. Anything else the customer asked for becomes its own staff task (owner, 2026-12-01: Instinct does its part, the rest is
+  // a separate task), so this card shows as handled. The task is never closed here: staff review it and use Mark done.
+  try {
+    const moved = await actions.moveLeftoverItemsToNewTask(db, taskId, AI);
+    if (moved) done.push(`The customer's other requests are in a separate task (#${moved.id}): ${moved.titles.join("; ")}`.slice(0, 300));
+  } catch (error) {
+    console.error("[BookingAutopilot] other requests not moved:", messageOf(error));
+    const fresh = await actions.readBookingTask(db, taskId);
+    for (const item of fresh.items) if (!item.completedBy) remaining.push(`Still to do: ${item.title}`);
+  }
   return finish(remaining.length ? "open" : "resolved", done, remaining, remaining.length ? null : Date.now());
 }
 

@@ -130,10 +130,11 @@ describe("customer task store — offline transactional SQL port", () => {
     await expect(h.store.prepare(c, plan)).rejects.toThrow(); expect(h.state().cards).toHaveLength(0);
     expect(h.state().drafts[0].status).toBe("TOOLS_RUNNING");
   });
-  it("grounding rejects invented checklist evidence without any task/send write", async () => {
+  // Owner, 2026-12-01 (#14): a checklist item's quote no longer has to be word for word from the customer's text.
+  it("a checklist item quote that isn't word for word no longer blocks saving the task", async () => {
     const h = port(), c = (await h.store.claim(h.binding))!;
-    await expect(h.store.prepare(c, { ...plan, task: { ...plan.task, items: [{ title: "Invented", evidenceQuote: "Tuesday" }] } })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-    expect(h.state().cards).toHaveLength(0); expect(h.state().drafts[0].status).toBe("TOOLS_RUNNING");
+    await expect(h.store.prepare(c, { ...plan, task: { ...plan.task, items: [{ title: "Invented", evidenceQuote: "Tuesday" }] } })).resolves.toBe(true);
+    expect(h.state().cards).toHaveLength(1);
   });
   it.each(["phone", "line", "session_optout", "global_optout", "source_content", "source_id", "new_inbound", "human_reply"])("fresh prepare rejects %s change", async change => {
     const h = port(), c = (await h.store.claim(h.binding))!, s = h.state().sessions[0];

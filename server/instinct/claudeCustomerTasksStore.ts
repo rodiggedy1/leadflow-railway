@@ -270,9 +270,7 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
       await saveFailure(tx, claim, failure);
       const preparedPlan = await options.preparePlan?.(tx, claim, rawPlan) ?? null;
       const plan = originalPlan ?? customerReplyPlanSchema.parse(preparedPlan ?? rawPlan);
-      if (plan.task?.items.some(item => !claim.binding.inboundText.includes(item.evidenceQuote))) {
-        return fail("PRECONDITION_FAILED", "The checklist is not grounded in the incoming customer message.");
-      }
+      // Owner, 2026-12-01: task item quotes no longer have to be word for word from the customer's text.
       const id = await createTask(tx, {
         sessionId: claim.binding.sessionId, customerName: claim.binding.customerName, customerPhone: claim.binding.fromPhone,
         sourceMessageId: claim.binding.providerMessageId, sourceText: claim.binding.inboundText,

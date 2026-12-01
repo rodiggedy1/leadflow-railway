@@ -219,10 +219,11 @@ function windowOf(booking: BookingRow): Resolved["arrivalWindow"] {
   return { start: preference.startLocalTime, end: preference.endLocalTime, label };
 }
 function visitOf(booking: BookingRow, job: JobRow): BookingActionVisit {
-  const window = windowOf(booking);
-  return { jobId: job.id, bookingId: booking.id, publicBookingNumber: booking.publicBookingNumber, date: job.jobDate,
-    time: operationalBookingLocalTime(job.serviceDateTime, booking.requestedTimeZone || TIME_ZONE),
-    arrivalWindow: window, serviceName: job.serviceName ?? booking.serviceName, address: job.jobAddress ?? booking.address,
+  const window = windowOf(booking), time = operationalBookingLocalTime(job.serviceDateTime, booking.requestedTimeZone || TIME_ZONE);
+  return { jobId: job.id, bookingId: booking.id, publicBookingNumber: booking.publicBookingNumber, date: job.jobDate, time,
+    // The booking's arrival window applies only while the appointment is at its start; an appointment moved to a customer's
+    // own time (owner, 2026-12-01) shows that exact time instead.
+    arrivalWindow: window && (!time || time === window.start) ? window : null, serviceName: job.serviceName ?? booking.serviceName, address: job.jobAddress ?? booking.address,
     teamName: job.teamName, recurrence: booking.recurrence, canonicalVisit: job.jobDate === booking.requestedLocalDate,
     ...(job.origin === LEADFLOW_JOB_ORIGIN_RECURRENCE ? { continuation: true } : {}) };
 }
@@ -429,13 +430,17 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
     let newTime: string | null = null;
     if (!request.newDate) manual.push("Choose the new date.");
     else if (request.newDate < today) manual.push("The new date is in the past.");
-    if (arrivalWindow) {
-      if (request.newTime && request.newTime !== arrivalWindow.start) manual.push("Changing the arrival window isn't supported yet. Handle it manually.");
+    // A different time than the arrival window is done (owner, 2026-12-01): the cleaning moves to exactly that time. The
+    // window is kept when the customer gives no time or the window's own start time.
+    const windowInEffect = arrivalWindow !== null && previousTime === arrivalWindow.start;
+    if (arrivalWindow && windowInEffect && (!request.newTime || request.newTime === arrivalWindow.start)) {
       newTime = arrivalWindow.start;
       warnings.push(`Keeps the booking's ${arrivalWindow.label} arrival window (${formatArrivalWindow(arrivalWindow)}).`);
     } else {
       newTime = request.newTime ?? previousTime;
       if (!request.newTime && previousTime) warnings.push(`The customer didn't state a time. Keeping ${formatBookingTime(previousTime)}.`);
+      if (arrivalWindow && windowInEffect && request.newTime)
+        warnings.push(`The customer asked for ${formatBookingTime(request.newTime)}: the cleaning moves to exactly that time instead of the ${arrivalWindow.label} arrival window (${formatArrivalWindow(arrivalWindow)}).`);
     }
     if (!newTime) manual.push("Choose the new time.");
     if (request.newDate && newTime && request.newDate === job.jobDate && newTime === previousTime) manual.push("The visit is already on that date and time.");
@@ -709,7 +714,7 @@ export async function executeBookingAction(db: Db, taskId: number,
       const next: BookingActionRecord = { ...record, status: "executed",
         execution: { by: actor, at, bookingId: booking.id, jobId: job.id, publicBookingNumber: booking.publicBookingNumber, canonicalVisit,
           previous: { date: job.jobDate, time: previousTime },
-          expected: reschedule ? { date: record.request.newDate!, time: newTime!, arrivalWindow: arrivalWindow ? { start: arrivalWindow.start, end: arrivalWindow.end, label: arrivalWindow.label } : null, cancelled: false }
+          expected: reschedule ? { date: record.request.newDate!, time: newTime!, arrivalWindow: arrivalWindow && newTime === arrivalWindow.start ? { start: arrivalWindow.start, end: arrivalWindow.end, label: arrivalWindow.label } : null, cancelled: false }
             : phaseA ? { date: job.jobDate, time: previousTime, cancelled: false,
               arrivalWindow: arrivalWindow && previousTime === arrivalWindow.start ? { start: arrivalWindow.start, end: arrivalWindow.end, label: arrivalWindow.label } : null }
             : { date: null, time: null, arrivalWindow: null, cancelled: true },
@@ -1153,6 +1158,35 @@ export async function markTeamNotice(db: Db, taskId: number, outcome: "mark_sent
 // ───────────────────────── autonomous run bookkeeping (owner-approved 2026-11-29) ─────────────────────────
 /** The task, read fresh (the autonomous run needs its customer, line, conversation and checklist). */
 export const readBookingTask = (q: Q, taskId: number) => readTask(q, taskId);
+
+/** Several requests in one text (owner, 2026-12-01): once Instinct has done its part, the customer's other requests move to
+ * a separate staff task (same customer, conversation and reply), marked on this task as moved by LeadFlow AI, so this card
+ * shows as handled. Once only per task (its own unique key); returns the new task's ID, or null when nothing is left. */
+export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: TaskActor): Promise<{ id: number; titles: string[] } | null> {
+  return db.transaction(async tx => {
+    const task = persistence().parseTask(await persistence().taskRow(tx, taskId));
+    if (!isSmsTask(task) || task.status === "done") return null;
+    const leftover = task.items.filter(item => !item.completedBy);
+    if (!leftover.length) return null;
+    const title = leftover.length === 1 ? leftover[0].title : `${leftover[0].title} (+${leftover.length - 1} more)`;
+    const id = await persistence().createTask(tx, { sessionId: task.sessionId, customerName: task.customerName, customerPhone: task.customerPhone,
+      sourceMessageId: task.sourceMessageId, sourceText: task.sourceText, receivedAt: task.receivedAt,
+      receivingPhoneNumberId: task.receivingPhoneNumberId, receivingPhoneNumber: task.receivingPhoneNumber },
+      { replyText: task.reply.text, task: { title, items: leftover.map(item => ({ title: item.title, evidenceQuote: item.evidenceQuote })) } },
+      `claude-task-secondary:${taskId}`);
+    if (!id) return null;
+    const now = Date.now();
+    const created = persistence().parseTask(await persistence().taskRow(tx, id));
+    if (!isSmsTask(created)) return fail("CONFLICT", "The separate task could not be created.");
+    await persistence().saveTask(tx, { ...created, reply: task.reply,
+      activity: [{ action: "created", actor: null, at: now, note: `The customer's other requests from task #${taskId}, where Instinct made the booking change.` }] } as CustomerTask);
+    const moved = new Set(leftover.map(item => item.id));
+    await persistence().saveTask(tx, { ...task,
+      items: task.items.map(item => moved.has(item.id) ? { ...item, completedBy: actor, completedAt: now } : item),
+      activity: [...task.activity, ...leftover.map(item => ({ action: "item_completed" as const, actor, at: now, note: `Moved to task #${id}: ${item.title}`.slice(0, 300) }))] } as CustomerTask);
+    return { id, titles: leftover.map(item => item.title) };
+  });
+}
 /** Record what LeadFlow AI did on its own and what staff still need to do (shown on the card and in the history). */
 export async function saveAutopilot(db: Db, taskId: number, autopilot: Autopilot, actor: TaskActor): Promise<BookingActionRecord> {
   return db.transaction(async tx => {

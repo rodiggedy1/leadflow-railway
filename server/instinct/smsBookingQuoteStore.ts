@@ -178,12 +178,10 @@ function decodeRow(row: Record<string, any>, identity: Identity): Envelope {
   } catch { return conflict(); }
 }
 
-const hasModelPriceOrUrl = (text: string) => {
-  try { assertSmsBookingQuoteModelText(text); return false; } catch { return true; }
-};
+// Owner, 2026-12-01: a price, %, "total", "fee" or web address in Instinct's own words is allowed (no longer rejected).
 function baseReply(text: string): string {
   const reply = claudeSmsAlternativeReplySchema.parse({ replyText: text }).replyText;
-  if (hasModelPriceOrUrl(reply) || /[{}]/.test(reply)) throw new Error("SMS_QUOTE_UNSAFE_BASE_REPLY");
+  if (/[{}]/.test(reply)) throw new Error("SMS_QUOTE_UNSAFE_BASE_REPLY");
   return reply;
 }
 function renderQuoteText(base: string, template: string | null | undefined, snapshot: PublicBookingPriceSnapshot,
@@ -203,14 +201,28 @@ export function createSmsBookingQuoteStore(db: Db): SmsBookingQuoteStore {
   async function locked(tx: Tx, identity: Identity): Promise<Envelope | null> {
     const found = rows(await tx.execute(sql`SELECT * FROM ops_chat_messages WHERE activeDedupKey = ${stateKey(identity)} FOR UPDATE`));
     if (found.length > 1) return conflict();
-    return found.length ? decodeRow(found[0], identity) : null;
+    if (!found.length) return null;
+    // Owner, 2026-12-01: a saved quote that no longer reads correctly (for example its price no longer matches today's
+    // prices) no longer blocks every later text. It is set aside (dismissed, the same way other cards are) and a fresh
+    // quote starts. The customer's existing booking link is not touched.
+    if (!readable(found[0], identity)) {
+      await tx.execute(sql`UPDATE ops_chat_messages SET cardStatus = 'dismissed', activeDedupKey = NULL WHERE id = ${Number(found[0].id)}
+        AND quickAction = ${SMS_BOOKING_QUOTE_ACTION} AND channel = ${SMS_BOOKING_QUOTE_CHANNEL}`);
+      console.warn("[SmsBookingQuote] unreadable saved quote set aside; a fresh quote starts", { id: Number(found[0].id) });
+      return null;
+    }
+    return decodeRow(found[0], identity);
+  }
+  function readable(row: Record<string, any>, identity: Identity): boolean {
+    try { decodeRow(row, identity); return true; } catch { return false; }
   }
   return {
     async read(binding) {
       const identity = identityFor(binding);
       const found = rows(await db.execute(sql`SELECT * FROM ops_chat_messages WHERE activeDedupKey = ${stateKey(identity)}`));
       if (found.length > 1) return conflict();
-      return found.length ? decodeRow(found[0], identity).state : null;
+      // An unreadable saved quote reads as none (owner, 2026-12-01); it is set aside when the reply is saved.
+      return found.length && readable(found[0], identity) ? decodeRow(found[0], identity).state : null;
     },
     async prepare(tx, options) {
       const identity = identityFor(options.binding), key = stateKey(identity);

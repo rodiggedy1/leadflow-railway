@@ -125,11 +125,21 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     const verified = await actions.verifyBookingAction(db, id, ana, verifyOptions());
     expect(verified.status).toBe("verified");
     expect(verified.confirmation!.text).toContain("with your arrival window of 8:00 AM–12:00 PM");
-    // A different time on a window booking stays manual (changing the window isn't supported).
+    // Owner, 2026-12-01 (#6): a different time than the arrival window is done. The cleaning moves to exactly that time,
+    // the confirmation states that time, and the booking's stored price record is left untouched.
     const id2 = await task(phone, "move it to 3pm", { type: "reschedule_visit", visitDate: newDate, newDate: addDays(newDate, 1), newTime: "15:00", evidenceQuote: "move it to 3pm" });
     const view2 = await actions.getBookingActionView(db, id2);
-    expect(view2!.assessment!.executable).toBe(false);
-    expect(view2!.assessment!.manualReasons.join(" ")).toContain("Changing the arrival window isn't supported");
+    expect(view2!.assessment).toMatchObject({ executable: true, manualReasons: [], effectiveNewTime: "15:00" });
+    expect(view2!.assessment!.warnings.join(" ")).toContain("The customer asked for 3:00 PM: the cleaning moves to exactly that time");
+    await actions.executeBookingAction(db, id2, { revision: 1, jobId: j, availabilityConfirmed: true }, ana);
+    expect(await bookingOf(b)).toMatchObject({ requestedLocalDate: addDays(newDate, 1), requestedLocalTime: "15:00" });
+    expect((await bookingOf(b)).priceSnapshot).toEqual(before.priceSnapshot);
+    const verified2 = await actions.verifyBookingAction(db, id2, ana, verifyOptions());
+    expect(verified2.status).toBe("verified");
+    expect(verified2.confirmation!.text).toContain("3:00 PM"); expect(verified2.confirmation!.text).not.toContain("arrival window");
+    // Wherever the appointment is shown (Instinct, task cards), it now shows the exact time, not the old window.
+    const visits = await actions.taskUpcomingVisits(db, id2);
+    expect(visits.find(row => row.jobId === j)).toMatchObject({ time: "15:00", arrivalWindow: null });
   });
 
   it("moves a later recurring visit with the existing visit-only path; the series continues", async () => {
