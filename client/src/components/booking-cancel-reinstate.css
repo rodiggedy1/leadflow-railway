@@ -63,6 +63,5 @@
 /* "Edit price" next to the booking's price (owner, 2026-12-01). */
 .bcr-edit-price { margin-left: 10px; height: 24px; padding: 0 10px; border: 1px solid #6c59fa; border-radius: 6px; background: rgba(108, 89, 250, .12); color: #d6d0ff; font-size: 12px; font-weight: 600; cursor: pointer; }
 .bcr-edit-price:hover { background: rgba(108, 89, 250, .22); }
-/* Book again (owner, 2026-12-01). */
-.bcr-book-again { align-self: flex-start; margin-left: auto; margin-right: 8px; height: 30px; padding: 0 12px; border: 1px solid #4a3fd1; border-radius: 7px; background: rgba(108, 89, 250, .14); color: #e4deff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.bcr-book-again:hover { background: rgba(108, 89, 250, .26); }
+/* Book again (owner, 2026-12-01): in the drawer's bottom row, the row's own button style. */
+.bcr-workspace-detail-footer .bcr-book-again:hover { border-color: #5a5a5a; background: #303030; }
