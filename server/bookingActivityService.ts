@@ -200,8 +200,7 @@ export async function bookingActivity(q: Q, bookingId: number) {
     importedBy: marker?.migratedBy?.agentName ?? null,
   };
   if (!migrated) add({ key: "created", at: booking.createdAt.getTime(), category: "booking", actorType: bookedBy ? "staff" : "customer", actor: bookedBy ?? "Customer",
-    title: "Booking created", source: sourceLabel,
-    lines: [`${booking.serviceName ?? "Cleaning"} · ${FREQUENCY[booking.recurrence] ?? booking.recurrence} · ${money(booking.firstCleaningTotalCents)}`, `First appointment: ${slot(booking.requestedLocalDate, booking.requestedLocalTime)}`] });
+    title: "Booking created", source: sourceLabel });   // today's values are not the original ones, so none are shown
   if (marker) add({ key: "imported", at: Date.parse(marker.migratedAt), category: "import", actorType: "launch27", actor: "Launch27 import", title: "Imported from Launch27",
     lines: [`Imported by ${marker.migratedBy?.agentName ?? "Not recorded"}`, `${marker.launch27BookingIds.length} Launch27 appointment(s) · ${marker.launch27Frequency}`] });
 
@@ -255,7 +254,7 @@ export async function bookingActivity(q: Q, bookingId: number) {
     if (partOfImport) importRowSeen = true;
     const byAi = aiTimes.some(time => Math.abs(time - at) < 10_000);
     if (!partOfImport && !byAi) add({ key: `assign:${row.id}`, at, category: "team", actorType: row.assignedByAgentId ? "staff" : "system",
-      actor: row.assignedByAgentId ? names.get(row.assignedByAgentId) ?? `Staff #${row.assignedByAgentId}` : "System",
+      actor: row.assignedByAgentId ? names.get(row.assignedByAgentId) ?? `Staff #${row.assignedByAgentId}` : "Not recorded",
       title: previousTeam ? "Team changed" : "Team assigned", lines: [previousTeam ? `${previousTeam} → ${row.teamName}` : row.teamName ?? "Team"], scope: "Booking's team" });
     previousTeam = row.teamName;
   }
