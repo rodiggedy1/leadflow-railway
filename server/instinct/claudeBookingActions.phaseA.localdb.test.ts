@@ -144,8 +144,10 @@ run("Phase A booking changes on a real local TiDB", { timeout: 120_000 }, () => 
     expect((await verify(id)).status).toBe("verified");
   });
 
-  it("SKIP stays manual: one-time booking, a card hold, a Cash App payment in progress; the first visit is skipped like staff's 'this appointment only'", async () => {
+  // Owner, 2026-12-01: a card hold or a Cash App payment no longer stops a skip; it is noted and the money left untouched.
+  it("SKIP: a one-time booking stays manual; with a card hold or a Cash App payment it still skips and leaves the money untouched", async () => {
     const reasons = async (id: number) => (await actions.getBookingActionView(db, id))!.assessment!.manualReasons.join(" ");
+    const notes = async (id: number) => (await actions.getBookingActionView(db, id))!.assessment!.warnings.join(" ");
     const p1 = newPhone(), firstDate = addDays(today(), 5), b1 = await booking(p1, firstDate); const j1 = await visit(b1, firstDate);
     const t1 = await task(p1, "skip it", { type: "skip_visit", visitDate: firstDate, newDate: null, newTime: null, evidenceQuote: "skip it" });
     // Owner, 2026-12-01: the first appointment too, with the same step as staff's "Cancel this appointment only".
@@ -160,13 +162,17 @@ run("Phase A booking changes on a real local TiDB", { timeout: 120_000 }, () => 
     await db.insert(paymentAuthorizations).values({ bookingPaymentProfileId: Number((profile as any).insertId), customerPhone: p3, stripeCustomerId: "cus_test",
       stripePaymentMethodId: "pm_test", stripePaymentIntentId: `pi_test_${seq}`, amountCents: 18000, status: "authorized", createdAt: now, updatedAt: now } as any);
     const t3 = await task(p3, "skip it", { type: "skip_visit", visitDate: s3.nextDate, newDate: null, newTime: null, evidenceQuote: "skip it" });
-    expect(await reasons(t3)).toContain("A card hold exists");
-    await expect(execute(t3, s3.next)).rejects.toThrow();
-    expect((await jobsOf(s3.b))).toHaveLength(4);
+    expect(await reasons(t3)).toBe("");
+    expect(await notes(t3)).toContain("Money on this booking: the card is pre-authorized (a card hold exists).");
+    await execute(t3, s3.next);
+    expect((await jobOf(s3.next)).bookingStatus).toBe("cancelled");
+    expect(((await pool.query("SELECT status FROM payment_authorizations WHERE bookingPaymentProfileId = ?", [Number((profile as any).insertId)])) as any)[0]).toEqual([{ status: "authorized" }]); // hold untouched
     const p4 = newPhone(), s4 = await runningSeries(p4);
     await pool.query(`INSERT INTO booking_cash_app_payments (bookingId, bookingPaymentProfileId, attempt, stripePaymentIntentId, idempotencyKey, returnToken, amountCents, currency, status, createdAt, updatedAt)
       VALUES (?, 1, 1, ?, ?, ?, 18000, 'usd', 'pending', NOW(), NOW())`, [s4.b, `pi_cash_${seq}`, `idem-${seq}-${Date.now()}`, `00000000-0000-4000-8000-${String(Date.now()).slice(-12)}`]);
-    expect(await reasons(await task(p4, "skip it", { type: "skip_visit", visitDate: s4.nextDate, newDate: null, newTime: null, evidenceQuote: "skip it" }))).toContain("Cash App payment is in progress");
+    const t4 = await task(p4, "skip it", { type: "skip_visit", visitDate: s4.nextDate, newDate: null, newTime: null, evidenceQuote: "skip it" });
+    expect(await reasons(t4)).toBe("");
+    expect(await notes(t4)).toContain("Money on this booking: a Cash App payment is in progress.");
     // A Cash App payment that is already paid (history) does not block a skip.
     await pool.query("UPDATE booking_cash_app_payments SET status = 'paid' WHERE bookingId = ?", [s4.b]);
     expect((await actions.getBookingActionView(db, (await task(p4, "skip it", { type: "skip_visit", visitDate: s4.nextDate, newDate: null, newTime: null, evidenceQuote: "skip it" }))))!.assessment!.executable).toBe(true);

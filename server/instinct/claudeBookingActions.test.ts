@@ -46,7 +46,9 @@ describe("Claude's proposal is optional and can never fail or change the reply",
     const inserted: unknown[] = [];
     const tx = { insert: () => ({ values: async (row: unknown) => { inserted.push(row); } }) } as any;
     const task = { id: 7, items: [{ id: "item-1", evidenceQuote: "move it to Friday" }] };
-    expect(await attachProposedBookingAction(tx, task, { ...valid, evidenceQuote: "not in the message" }, "Can you move it to Friday?")).toBe(false);
+    // Owner, 2026-12-01: a quote that isn't word for word in the message no longer drops Instinct's proposal.
+    expect(await attachProposedBookingAction(tx, task, { ...valid, evidenceQuote: "not in the message" }, "Can you move it to Friday?")).toBe(true);
+    inserted.length = 0;
     expect(await attachProposedBookingAction(tx, task, { type: "cancel_visit" }, "Can you move it to Friday?")).toBe(false);
     expect(await attachProposedBookingAction(tx, task, undefined, "Can you move it to Friday?")).toBe(false);
     // A reschedule without the customer's new date is not proposed (the task stays manual).

@@ -29,16 +29,18 @@ describe("SMS instructions: one added paragraph, the rest byte-identical", () =>
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.split(RECURRING)).toHaveLength(2);
     const recurring = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.indexOf(RECURRING));
     expect(recurring.length).toBeLessThan(1800);
-    for (const phrase of ['"scope":"future"', 'Use "visit" without asking when the customer names one appointment', "ask which in replyText and omit bookingAction",
-      "never change the whole schedule for a one-appointment request", "fewer than 4 (weekly), 7 (every 2 weeks), 10 (every 3 weeks) or 14 (every 4 weeks or monthly) days",
-      '"shortGapConfirmed":true', "bookingContext.scheduledVisits"]) expect(recurring).toContain(phrase);
+    // Owner, 2026-12-01: no question that holds the change back (unclear scope = one appointment; a short gap is fine).
+    for (const phrase of ['"scope":"future"', 'Use "visit" without asking when the customer names one appointment', 'If it is unclear whether they mean one appointment or their regular schedule, use "visit"',
+      "never change the whole schedule for a one-appointment request", "A new date close to another scheduled cleaning is fine: propose it", "bookingContext.scheduledVisits"]) expect(recurring).toContain(phrase);
+    for (const removed of ["ask which in replyText and omit bookingAction", "fewer than 4 (weekly)", '"shortGapConfirmed":true']) expect(recurring).not.toContain(removed);
     const added = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(cut, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.indexOf(RECURRING));
     expect(added.length).toBeLessThan(1200);
     for (const phrase of ['{"type":"skip_visit"}', "never for stopping or cancelling all cleanings", '"type":"update_instructions"', '"type":"reassign_team"',
       'scope "future" (that visit and every later one) only when the customer clearly says so', "The same staff-approval rule applies."]) expect(added).toContain(phrase);
     // Team notice (owner-approved 2026-11-29): exactly one sentence added, at the end of the paragraph.
-    expect(added.endsWith(' The same staff-approval rule applies. With update_instructions also add "teamTranslations":{"es":"…","pt":"…"}: faithful Spanish and Portuguese translations of instructions for the cleaning team, meaning unchanged, nothing added. If the customer asks to move a visit but the new date or time is missing or unclear, ask for it in replyText and omit bookingAction; when they want to keep the same time, newTime is that visit\'s current time.')).toBe(true);
-    // Autonomous booking actions (owner-approved 2026-11-29): one more sentence, asking for a missing new date or time.
+    expect(added.endsWith(' The same staff-approval rule applies. With update_instructions also add "teamTranslations":{"es":"…","pt":"…"}: faithful Spanish and Portuguese translations of instructions for the cleaning team, meaning unchanged, nothing added. If the customer asks to move a visit but gives no new date, ask for it in replyText and omit bookingAction; with a date but no time, propose it with newTime null (the visit keeps its current time).')).toBe(true);
+    // Autonomous booking actions (owner-approved 2026-11-29): one more sentence, asking for a missing new date; with a date but no
+    // time the visit keeps its current time (owner, 2026-12-01).
   });
   it("no other prompt, model, transport or cache setting is touched by the booking-change code", () => {
     const source = readFileSync("server/instinct/claudeBookingActions.ts", "utf8") + readFileSync("server/bookingVisitChangeService.ts", "utf8");
@@ -68,8 +70,9 @@ describe("Claude's proposals", () => {
     const team = await attach({ type: "reassign_team", ...base, teamName: "Team Blue" });
     expect(team.saved.request).toMatchObject({ scope: "visit", teamId: null, teamName: "Team Blue", instructions: null });
   });
-  it("the evidence must be the customer's own words in the current message", async () => {
-    expect((await attach({ type: "skip_visit", ...base, evidenceQuote: "skip all cleanings" })).ok).toBe(false);
+  // Owner, 2026-12-01: a proposal is never dropped because its quote isn't word for word in the message.
+  it("a quote that isn't word for word in the message no longer drops the proposal", async () => {
+    expect((await attach({ type: "skip_visit", ...base, evidenceQuote: "skip all cleanings" })).ok).toBe(true);
   });
   it("existing reschedule/cancel proposals are stored exactly as before (no new fields)", async () => {
     const { saved } = await attach({ type: "cancel_visit", ...base });

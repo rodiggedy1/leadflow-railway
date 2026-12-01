@@ -150,7 +150,10 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
     const { teamTranslations: rawTranslations, ...rest } = plain ? raw as Record<string, unknown> : { teamTranslations: undefined };
     const proposal = modelBookingActionSchema.safeParse(plain ? rest : raw);
     const translations = modelTeamTranslationsSchema.safeParse(rawTranslations);
-    if (!proposal.success || !inboundText.includes(proposal.data.evidenceQuote)) return false;
+    // The quote no longer has to match the text word for word (owner, 2026-12-01): a change Instinct proposes is never
+    // dropped because of punctuation or wording; the quote is kept as Instinct gave it.
+    void inboundText;
+    if (!proposal.success) return false;
     const p = proposal.data;
     // A reschedule is proposed only once the customer has given the new date; otherwise the task stays manual
     // (staff can still set one up by hand).
@@ -412,7 +415,7 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   const [progress] = await q.select({ jobStatus: cleanerPortalJobProgress.jobStatus, startedAt: cleanerPortalJobProgress.startedAt })
     .from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
   if (progress && (progress.startedAt !== null || !NOT_STARTED_PROGRESS.has(progress.jobStatus))) manual.push("The cleaners have already started this visit.");
-  if (!phaseA && arrivalWindow && previousTime && previousTime !== arrivalWindow.start) manual.push("The visit time and its arrival window disagree. Handle it manually.");
+  // A visit time that differs from the booking's arrival window no longer stops a change (owner, 2026-12-01).
   const late = isCustomerPortalRescheduleWithin24Hours({ scheduledAt: job.serviceDateTime, scheduledDate: job.jobDate, now });
   if (phaseA) {
     visitChange = await assessVisitChange(q, request, booking, job, jobs, previousTime, today, late, options.forUpdate === true, manual, warnings);
@@ -465,18 +468,19 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
     warnings.push("LeadFlow can't check team availability. Confirm it before executing.");
     return done(resolved, newTime, booking.paymentStatus);
   }
-  // Cancel: one-time bookings only (the visit is the whole booking), and only when no money has moved.
+  // Cancel: one-time bookings (the visit is the whole booking). Money on the booking no longer stops it (owner,
+  // 2026-12-01): the booking is cancelled and the money is left exactly as it is, noted for staff.
   if (booking.recurrence !== "one-time") manual.push("Cancelling one visit of a recurring booking isn't supported yet. Handle it manually.");
   if (jobs.some(other => other.bookingId === booking.id && other.id !== job.id && jobActive(other))) manual.push("This booking has more than one active visit. Handle it manually.");
-  if (!PAYMENT_SAFE_FOR_CANCEL.has(booking.paymentStatus)) manual.push(`Payment status is "${booking.paymentStatus}". Staff must handle the payment side, so cancel it manually.`);
+  if (!PAYMENT_SAFE_FOR_CANCEL.has(booking.paymentStatus)) warnings.push(`Money on this booking: payment status is "${booking.paymentStatus}". Nothing is refunded, released or charged: staff decide what to do with it.`);
   const [profile] = await q.select({ id: bookingPaymentProfiles.id }).from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1);
   if (profile) {
     const holds = await q.select({ id: paymentAuthorizations.id }).from(paymentAuthorizations)
       .where(and(eq(paymentAuthorizations.bookingPaymentProfileId, profile.id), inArray(paymentAuthorizations.status, ACTIVE_HOLD))).limit(1);
-    if (holds.length) manual.push("A card hold exists on this booking. Staff decide whether to release it, so cancel it manually.");
+    if (holds.length) warnings.push("Money on this booking: the card is pre-authorized (a card hold exists). Nothing is refunded, released or charged: staff decide what to do with it.");
   }
   const cashApp = await q.select({ status: bookingCashAppPayments.status }).from(bookingCashAppPayments).where(eq(bookingCashAppPayments.bookingId, booking.id));
-  if (cashApp.some(row => !INACTIVE_CASH_APP.has(row.status.toLowerCase()))) manual.push("A Cash App payment exists on this booking. Staff must handle it, so cancel it manually.");
+  if (cashApp.some(row => !INACTIVE_CASH_APP.has(row.status.toLowerCase()))) warnings.push("Money on this booking: a Cash App payment exists. Nothing is refunded, released or charged: staff decide what to do with it.");
   if (late) warnings.push("Within 24 hours of the visit: any late-cancellation fee is a staff decision. Nothing is charged.");
   return done(resolved, null, booking.paymentStatus);
 }
@@ -505,16 +509,16 @@ async function assessVisitChange(q: Q, request: BookingActionRequest, booking: B
     if (booking.recurrence === "one-time" || !isRecurringBookingFrequency(job.frequency)) manual.push("Skipping is for recurring bookings. Use Cancel for a one-time booking, or handle it manually.");
     // The first appointment too (owner, 2026-12-01): the same step as staff's "Cancel this appointment only", so the rest of
     // the schedule, its dates, prices and teams stay as they are.
-    // Payment safeguards: a card hold or a Cash App payment in progress is a staff decision, as for Cancel.
-    if (booking.paymentStatus === "authorized" || booking.paymentStatus === "pending_card") manual.push(`Payment status is "${booking.paymentStatus}". Staff must handle the payment side, so skip it manually.`);
+    // Money on the booking no longer stops it (owner, 2026-12-01), as for Cancel: left as it is and noted for staff.
+    if (booking.paymentStatus === "authorized" || booking.paymentStatus === "pending_card") warnings.push(`Money on this booking: payment status is "${booking.paymentStatus}". Nothing is refunded, released or charged: staff decide what to do with it.`);
     const [profile] = await q.select({ id: bookingPaymentProfiles.id }).from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1);
     if (profile) {
       const holds = await q.select({ id: paymentAuthorizations.id }).from(paymentAuthorizations)
         .where(and(eq(paymentAuthorizations.bookingPaymentProfileId, profile.id), inArray(paymentAuthorizations.status, ACTIVE_HOLD))).limit(1);
-      if (holds.length) manual.push("A card hold exists on this booking. Staff decide whether to release it, so skip it manually.");
+      if (holds.length) warnings.push("Money on this booking: the card is pre-authorized (a card hold exists). Nothing is refunded, released or charged: staff decide what to do with it.");
     }
     const cashApp = await q.select({ status: bookingCashAppPayments.status }).from(bookingCashAppPayments).where(eq(bookingCashAppPayments.bookingId, booking.id));
-    if (cashApp.some(row => PENDING_CASH_APP.has(row.status.toLowerCase()))) manual.push("A Cash App payment is in progress on this booking. Staff must handle it, so skip it manually.");
+    if (cashApp.some(row => PENDING_CASH_APP.has(row.status.toLowerCase()))) warnings.push("Money on this booking: a Cash App payment is in progress. Nothing is refunded, released or charged: staff decide what to do with it.");
     warnings.push("Nothing is charged or refunded. The skipped visit is simply not done.");
     if (late) warnings.push("Within 24 hours of the visit: any late-cancellation fee is a staff decision. Nothing is charged.");
   }

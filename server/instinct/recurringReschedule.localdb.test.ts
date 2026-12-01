@@ -266,7 +266,8 @@ run("AI rescheduling of recurring cleanings: original and migrated bookings alik
     }
   });
 
-  it("SHORT GAP: not done until the customer confirms (asked first, never escalated just for that); once confirmed it goes ahead automatically", async () => {
+  // Owner, 2026-12-01: a short gap no longer holds the change back; it is done and noted for staff.
+  it("SHORT GAP: done straight away and noted for staff (no question first); a confirmed one goes ahead the same way", async () => {
     for (const c of await both(6)) {
       const [, second] = active(await visitsOf(c.b));
       const newDate = addDays(second.jobDate, 5);                                  // 2 days before the following weekly cleaning (limit 4)
@@ -276,9 +277,12 @@ run("AI rescheduling of recurring cleanings: original and migrated bookings alik
       expect(v.assessment!.shortGap, c.kind).toEqual({ date: addDays(second.jobDate, 7), days: 2, limitDays: 4 });
       expect(v.assessment!.executable, c.kind).toBe(true);                         // a clarification, not a restriction: staff can still approve
       const f = fakes(ALL);
-      expect(await runBookingAutopilot(db, unconfirmed, f.deps), c.kind).toBe("not_run");
-      expect((await view(unconfirmed)).record.autopilot!.remaining.join(" "), c.kind).toMatch(/only 2 days from the cleaning on .+ ask them whether to keep it or adjust the schedule/i);
-      expect(f.texts).toEqual([]);
+      expect(await runBookingAutopilot(db, unconfirmed, f.deps), c.kind).toBe("resolved");
+      expect((await view(unconfirmed)).record.autopilot!.done.join(" "), c.kind).toMatch(/Note: Short gap: the new date is 2 days from the cleaning on /);
+      expect((await visitsOf(c.b)).find((row: any) => row.id === second.id)!.jobDate, c.kind).toBe(newDate);
+      expect(f.texts.map(t => t.to), c.kind).toEqual([c.phone]);
+      // Moved back by the staff-side tool is not needed: the confirmed request below asks for the same date (already there).
+      await pool.query("UPDATE leadflow_jobs SET jobDate = ? WHERE id = ?", [second.jobDate, second.id]);
       // The customer confirms the short gap is fine: proposed with shortGapConfirmed, done automatically.
       const quote2 = "Yes that's fine, keep the other one too";
       const confirmed = await text(c, quote2, reschedule(second.jobDate, newDate, "10:00", quote2, { shortGapConfirmed: true }));
@@ -290,7 +294,7 @@ run("AI rescheduling of recurring cleanings: original and migrated bookings alik
     }
   });
 
-  it("DUPLICATES and CONFLICTS: a move onto another appointment's day is refused with nothing changed; a team marked unavailable is flagged for staff, the move still made", async () => {
+  it("DUPLICATES and CONFLICTS: a move onto another appointment's day is refused with nothing changed; a team marked unavailable is noted for staff, the move made and handled", async () => {
     for (const c of await both(8)) {
       const before = await visitsOf(c.b), [first, second, third] = active(before);
       const quote = "move that one to the following week's day, same time";
@@ -306,8 +310,8 @@ run("AI rescheduling of recurring cleanings: original and migrated bookings alik
       const quote2 = "please move it one day later, same time";
       const moved = await text(c, quote2, reschedule(first.jobDate, newDate, "10:00", quote2, { shortGapConfirmed: true }));
       const g = fakes(ALL);
-      expect(await runBookingAutopilot(db, moved, g.deps), c.kind).toBe("open");
-      expect((await view(moved)).record.autopilot!.remaining.join(" "), c.kind).toMatch(/Possible schedule conflict: Team R\d+ \(fictional\) said they aren't available on .+ \(end-of-day check-in\)\./);
+      expect(await runBookingAutopilot(db, moved, g.deps), c.kind).toBe("resolved");
+      expect((await view(moved)).record.autopilot!.done.join(" "), c.kind).toMatch(/Possible schedule conflict: Team R\d+ \(fictional\) said they aren't available on .+ \(end-of-day check-in\)\./);
       expect((await visitsOf(c.b)).find((row: any) => row.id === first.id)!.jobDate, c.kind).toBe(newDate);
       expect(g.texts.map(t => t.to), c.kind).toEqual([c.phone]);
       await pool.query("DELETE FROM team_availability_checkins");

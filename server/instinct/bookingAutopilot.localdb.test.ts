@@ -144,32 +144,36 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
   });
 
-  it("RESCHEDULE with a known conflict (team marked unavailable that day): rescheduled and confirmed; the conflict is flagged and the task stays open", async () => {
+  // Owner, 2026-12-01: a known conflict is noted for staff; the reschedule is handled (never "partly handled" for it).
+  it("RESCHEDULE with a known conflict (team marked unavailable that day): rescheduled, confirmed and handled; the conflict is noted", async () => {
     const c = await customer({ recurrence: "one-time", nextInDays: 5 }), newDate = addDays(c.nextDate, 2), quote = "move it two days later, same time";
     await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
     const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
     const f = fakes();
-    expect(await runBookingAutopilot(db, id, f.deps)).toBe("open");
-    expect((await view(id)).record.autopilot!.remaining).toEqual([expect.stringMatching(/^Possible schedule conflict: Equipo Uno \(Fictional\) is marked unavailable on .+ \(Team availability\)\.$/)]);
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    expect((await view(id)).record.autopilot!.remaining).toEqual([]);
+    expect((await view(id)).record.autopilot!.done).toContainEqual(expect.stringMatching(/^Possible schedule conflict: Equipo Uno \(Fictional\) is marked unavailable on .+ \(Team availability\)\.$/));
     expect((await jobOf(c.next)).jobDate).toBe(newDate); expect(f.texts).toHaveLength(1);
     expect(await taskOf(id)).toMatchObject({ status: "unclaimed", owner: null }); // stays in the staff queue
   });
 
-  it("not done automatically (listed for staff): no new time, a newer customer message; nothing changed or sent", async () => {
+  // Owner, 2026-12-01: no new time keeps the current time, and a later text from the customer doesn't stop the change.
+  it("done anyway: no new time (current time kept), a newer customer message", async () => {
     const quote = "can we move it to next week";
     const c1 = await customer({ recurrence: "one-time", nextInDays: 5 });
     const a = await request(c1, quote, { type: "reschedule_visit", visitDate: c1.nextDate, newDate: addDays(c1.nextDate, 7), newTime: null, evidenceQuote: quote });
     const c2 = await customer({ nextInDays: 5 }), quote2 = "Can we skip that cleaning?";
     const b = await request(c2, quote2, { type: "skip_visit", ...base(c2.nextDate, quote2) }, [], true);
     const f = fakes();
-    for (const [task, reason] of [[a, "The customer didn't give the new time."], [b, "The customer sent another message after this request."]] as const) {
-      expect(await runBookingAutopilot(db, task.id, f.deps)).toBe("not_run");
-      const record = (await view(task.id)).record;
-      expect(record).toMatchObject({ status: "proposed", autopilot: { outcome: "not_run", done: [] } });
-      expect(record.autopilot!.remaining.join(" ")).toContain(reason);
+    for (const task of [a, b]) {
+      expect(await runBookingAutopilot(db, task.id, f.deps)).toBe("resolved");
+      expect((await view(task.id)).record.autopilot!.remaining).toEqual([]);
     }
-    expect(f.texts).toHaveLength(0);
-    expect((await jobOf(c1.next)).jobDate).toBe(c1.nextDate);
+    expect((await view(a.id)).record.autopilot!.done.join(" ")).toContain("Note: The customer didn't state a time. Keeping");
+    const moved = await jobOf(c1.next);
+    expect(moved.jobDate).toBe(addDays(c1.nextDate, 7));
+    expect((await jobOf(c2.next)).bookingStatus).toBe("cancelled");
+    expect(f.texts.map(t => t.to)).toEqual([c1.phone, c2.phone]); // each customer confirmed once
   });
 
   it("INSTRUCTIONS: saved, verified, team texted in Spanish, customer confirmed, closed; if the team can't be texted, everything else is done and the task stays open", async () => {
@@ -254,7 +258,8 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(await actions.taskBookingSource(db, id)).toEqual({ source: "launch27", launch27BookingIds: [88005] });
     const f = fakes();
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("not_run");
-    expect((await view(id)).record.autopilot!.remaining.join(" ")).toContain("This is a Launch27 booking");
+    // No separate booking-system check any more (owner, 2026-12-01): there is simply no LeadFlow appointment that day.
+    expect((await view(id)).record.autopilot!.remaining.join(" ")).toContain("No native booking visit was found on");
     expect(f.texts).toHaveLength(0);
     expect((await jobOf(c.next)).bookingStatus).toBe("assigned");
     const [l27After] = await db.select().from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, 88005));

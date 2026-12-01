@@ -24,11 +24,11 @@ vi.mock("@/lib/trpc", () => {
   } };
 });
 
-describe("switches: one master and one per action, all off; team changes have none", () => {
+describe("switches: one master and one per action, all ON from the start (owner, 2026-12-01); team changes have none", () => {
   it("existing Settings, General tab", () => {
     const settings = readFileSync("server/settingsRouter.ts", "utf8"), page = readFileSync("client/src/pages/SettingsExactLive.tsx", "utf8");
     for (const key of ["autoBookingActions", "autoBookingReschedule", "autoBookingRescheduleSeries", "autoBookingCancel", "autoBookingSkip", "autoBookingInstructions"]) {
-      expect(settings).toMatch(new RegExp(`key: "${key}",\\n    value: "false",\\n    label: "[^"]+",\\n    description: "[^"]+",\\n    fieldType: "toggle",`));
+      expect(settings).toMatch(new RegExp(`key: "${key}",\\n    value: "true",\\n    label: "[^"]+",\\n    description: "[^"]+",\\n    fieldType: "toggle",`));
     }
     // Admin staff (agent login), like the other admin-only settings; shown as its own card on the General tab.
     expect(settings).toContain("autopilotSwitches: adminAgentProcedure.query(");
