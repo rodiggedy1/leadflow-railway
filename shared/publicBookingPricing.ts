@@ -183,7 +183,8 @@ export function calculatePublicBookingPrice(
   assertHomeType(input.homeType);
   assertFrequency(input.recurrence);
   assertIntegerRange(input.bedrooms, "Bedrooms", 0, 7);
-  assertIntegerRange(input.bathrooms, "Bathrooms", 1, 5);
+  // Up to 7 bedrooms and 7 bathrooms (owner, 2026-12-01): each bathroom keeps the same $30.
+  assertIntegerRange(input.bathrooms, "Bathrooms", 1, 7);
   assertIntegerRange(input.condition, "Home condition", 1, 10);
   assertIntegerRange(input.maidCount, "Number of maids", 1, 4);
   assertIntegerRange(input.hourCount, "Number of hours", 1, 8);

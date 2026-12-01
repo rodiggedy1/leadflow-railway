@@ -352,7 +352,7 @@ export default function ApprovedBookPayment({
                     label="bathrooms"
                     value={flow.bathrooms}
                     min={1}
-                    max={5}
+                    max={7}
                     disabled={editLocked}
                     onChange={flow.setBathrooms}
                   />

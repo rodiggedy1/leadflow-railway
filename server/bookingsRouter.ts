@@ -152,7 +152,7 @@ const internalPublicBookingInputSchema = z.object({
       pricingMode: z.enum(["home", "hourly"]),
       serviceId: bookingServiceIdSchema,
       bedrooms: z.number().int().min(0).max(7),
-      bathrooms: z.number().int().min(1).max(5),
+      bathrooms: z.number().int().min(1).max(7),
       homeType: z.enum(["House", "Apartment", "Townhome", "Condo"]),
       condition: z.number().int().min(1).max(10),
       maidCount: z.number().int().min(1).max(4),

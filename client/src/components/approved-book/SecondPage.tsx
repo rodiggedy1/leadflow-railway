@@ -564,7 +564,7 @@ export default function SecondPage() {
                     label="bathrooms"
                     value={flow.bathrooms}
                     min={1}
-                    max={5}
+                    max={7}
                     onChange={flow.setBathrooms}
                   />
                 </div>
