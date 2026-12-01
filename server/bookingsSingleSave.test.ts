@@ -163,7 +163,7 @@ function integrationHarness(selection = { ...active }, options: { amount?: (comm
     NativeBookingAmountEditor: amountModule.exports.NativeBookingAmountEditor, PUBLIC_BOOKING_PRICED_EXTRAS, ...components,
     ...Object.fromEntries(["CalendarDays", "MapPin", "CreditCard", "ImageIcon", "Loader2", "Copy", "MessageCircle", "X"].map(name => [name, icon])),
     formatCents: (cents: number) => `$${(cents / 100).toFixed(2)}`,
-    labelStatus: (value: string) => value, labelRecurrence: (value: string) => value, labelPaymentMethod: (value: string) => value,
+    openedAppointment: () => null, labelStatus: (value: string) => value, labelRecurrence: (value: string) => value, labelPaymentMethod: (value: string) => value,
     displayDate: (value: string) => value, displayTime: (value: string) => value,
     avatarColorFor: () => "#353535", initialsFor: () => "ST", getBookingArrivalWindowLabel: () => "9:00 AM",
   }, { timeout: 1500 });
