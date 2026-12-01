@@ -1,0 +1,52 @@
+/* Book again popup (owner-approved 2026-12-01). `bka-` prefix only; the frame is the existing .bcx-modal. */
+.bcx-modal:has(.bka-body), .bcx-modal:has(.bka-done) { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow-y: auto; }
+.bka-body { display: grid; gap: 14px; }
+.bka-from { margin: 0; color: #b9b9c2; font-size: 12.5px; }
+.bka-from b { color: #f2f2f5; }
+.bka-section { display: grid; gap: 8px; padding: 12px; border: 1px solid #2f2f36; border-radius: 10px; background: #1c1c20; }
+.bka-section h4 { margin: 0; color: #8f8f99; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.bka-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bka-chips button { display: grid; gap: 1px; min-width: 92px; padding: 7px 10px; border: 1px solid #3a3a44; border-radius: 8px; background: #232329; color: #e8e8ee; font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
+.bka-chips button small { color: #9a9aa4; font-size: 11px; font-weight: 400; }
+.bka-chips button.is-on { border-color: #6c59fa; background: rgba(108, 89, 250, .16); }
+.bka-field { display: grid; gap: 4px; color: #a6a6b0; font-size: 11.5px; }
+.bka-field input, .bka-field select, .bka-field textarea { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid #3a3a44; border-radius: 7px; background: #141417; color: #f2f2f5; font: inherit; font-size: 13px; }
+.bka-field input:focus, .bka-field select:focus, .bka-field textarea:focus { outline: 2px solid #6c59fa; outline-offset: 0; }
+.bka-seg { display: flex; gap: 4px; }
+.bka-seg button { flex: 1; padding: 7px 8px; border: 1px solid #3a3a44; border-radius: 7px; background: #232329; color: #d6d6de; font: inherit; font-size: 12.5px; cursor: pointer; }
+.bka-seg button[aria-pressed="true"] { border-color: #6c59fa; background: rgba(108, 89, 250, .18); color: #fff; font-weight: 600; }
+.bka-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.bka-stepper { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid #33333b; border-radius: 8px; color: #d6d6de; font-size: 12.5px; }
+.bka-stepper > div, .bka-extra > div { display: flex; align-items: center; gap: 8px; }
+.bka-stepper button, .bka-extra button:not(.bka-remove) { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid #3a3a44; border-radius: 6px; background: #232329; color: #e8e8ee; cursor: pointer; }
+.bka-stepper button:disabled { opacity: .4; cursor: not-allowed; }
+.bka-stepper b, .bka-extra b { min-width: 16px; color: #fff; text-align: center; }
+.bka-extras { display: grid; gap: 6px; }
+.bka-extra { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid #33333b; border-radius: 8px; color: #e8e8ee; font-size: 12.5px; }
+.bka-remove { padding: 2px 6px; border: 0; background: transparent; color: #a9a9b3; font: inherit; font-size: 11.5px; text-decoration: underline; cursor: pointer; }
+.bka-link { justify-self: start; padding: 0; border: 0; background: transparent; color: #b4a8ff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.bka-link:hover { text-decoration: underline; }
+.bka-add { display: flex; flex-wrap: wrap; gap: 6px; }
+.bka-add button { display: grid; gap: 1px; padding: 6px 9px; border: 1px dashed #4a4a55; border-radius: 7px; background: transparent; color: #e2e2ea; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.bka-add button small { color: #9a9aa4; font-size: 10.5px; }
+.bka-add button:hover { border-color: #6c59fa; background: rgba(108, 89, 250, .08); }
+.bka-card { display: flex; align-items: center; gap: 6px; margin: 0; color: #cfe9dc; font-size: 12.5px; }
+.bka-check { display: flex; align-items: center; gap: 7px; color: #d6d6de; font-size: 12.5px; cursor: pointer; }
+.bka-muted { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; color: #9a9aa4; font-size: 11.5px; }
+.bka-note { margin: 0; color: #f0cf8a; font-size: 11.5px; }
+.bka-error { margin: 0; padding: 8px 10px; border-radius: 7px; background: rgba(248, 113, 113, .1); color: #fca5a5; font-size: 12px; }
+.bka-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.bka-primary, .bka-secondary { display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.bka-primary { border: 0; background: linear-gradient(135deg, #6253ff, #3c25ee); color: #fff; }
+.bka-primary:disabled { opacity: .45; cursor: not-allowed; }
+.bka-secondary { border: 1px solid #3a3a44; background: #232329; color: #e2e2ea; }
+.bka-hint { justify-content: flex-end; }
+.bka-ok { display: inline-flex; align-items: center; gap: 6px; color: #8fdcb7; font-size: 13px; font-weight: 600; }
+.bka-done { display: grid; justify-items: start; gap: 6px; padding: 4px 2px; }
+.bka-done-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: rgba(70, 185, 133, .16); color: #8fdcb7; }
+.bka-done h3 { margin: 4px 0 0; color: #fff; font-size: 17px; }
+.bka-done p { margin: 0; color: #d6d6de; font-size: 13px; }
+.bka-done .bka-actions { justify-self: stretch; margin-top: 8px; }
+.bka-spin { animation: bka-spin 1s linear infinite; }
+@keyframes bka-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .bka-spin { animation: none; } }

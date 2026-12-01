@@ -56,3 +56,6 @@
 .bcs-visit.is-inactive em { color: #9a9aa2; }
 .bcs-visit small { color: #9d8fff; font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .bcs-visits p { margin: 4px 8px 0; color: #75757e; font-size: 10px; }
+.bcs-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.bcs-links:empty { display: none; }
+.bcs-again { color: #e8c06e; }
