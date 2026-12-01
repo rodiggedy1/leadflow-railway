@@ -113,14 +113,16 @@ async function readReturningCustomer(db: Db, phone: string): Promise<boolean> {
  * list is simply left out (the booking information above is unchanged). */
 export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, phone: string) => Promise<VoiceCustomerBookingContext>,
   readVisits: (db: Db, phone: string) => Promise<UpcomingVisit[]> = readUpcomingVisits,
-  readReturning: (db: Db, phone: string) => Promise<boolean> = readReturningCustomer) {
+  readReturning: (db: Db, phone: string) => Promise<boolean> = readReturningCustomer,
+  readCard: (db: Db, phone: string) => Promise<Record<string, unknown> | null> = async (db, phone) => (await import("./customerCard")).readCustomerCard(db, phone)) {
   return async function readSmsCustomerRecords(binding: ClaudeCustomerSmsGenerationBinding): Promise<SmsCustomerRecords> {
-    const [tasks, bookings, visits, returning] = await Promise.allSettled([
+    const [tasks, bookings, visits, returning, card] = await Promise.allSettled([
       db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}
         AND sessionId = ${binding.sessionId} ORDER BY id DESC LIMIT 200`).then(result => openStaffTasksFromRows((result as any)[0] ?? [])),
       readBookings(db, binding.fromPhone).then(modelBookingContext),
       readVisits(db, binding.fromPhone),
       readReturning(db, binding.fromPhone),
+      readCard(db, binding.fromPhone),
     ]);
     const unavailableRecords: SmsCustomerRecords["unavailableRecords"] = [];
     if (tasks.status === "rejected") unavailableRecords.push("openStaffTasks");
@@ -128,7 +130,9 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
     const upcoming = visits.status === "fulfilled" ? visits.value : [];
     const scheduled = upcoming.length ? scheduledVisitsFor(upcoming) : null;
     return { openStaffTasks: tasks.status === "fulfilled" ? tasks.value : null,
-      bookingContext: bookings.status === "fulfilled" ? { ...withLeadflowUpcoming(bookings.value, upcoming), ...(scheduled ? { scheduledVisits: scheduled } : {}) } : null, unavailableRecords,
+      // Step 2 (owner, 2026-12-01): the customer card (bookings, prices, payment, last cleaning) when this number has one.
+      bookingContext: bookings.status === "fulfilled" ? { ...withLeadflowUpcoming(bookings.value, upcoming), ...(scheduled ? { scheduledVisits: scheduled } : {}),
+        ...(card.status === "fulfilled" && card.value ? { customerCard: card.value } : {}) } : null, unavailableRecords,
       ...(returning.status === "fulfilled" && returning.value ? { returningCustomer: true } : {}) };
   };
 }
