@@ -79,10 +79,10 @@ export async function updateNativeBookingManualAmount(tx: NativeBookingManualAmo
     afterEffective: affected.map(visit => observe(visit, input.amountCents)), result });
   nativeBookingManualAmountsSchema.parse(metadata);
   const affectedRows = (value: unknown) => Number((value as { affectedRows?: number })?.affectedRows ?? (value as Array<{ affectedRows?: number }>)?.[0]?.affectedRows ?? 0);
-  // The first cleaning's booking amount is saved in metadata only. Its original
-  // booking/job financial pair remains unchanged for existing payment readers.
-  for (const visit of changed) if (visit.jobId !== null && !visit.firstVisit) {
-    const written = await tx.update(leadflowJobs).set({ jobTotalCents: input.amountCents, updatedAt: now }).where(and(eq(leadflowJobs.id, visit.jobId), eq(leadflowJobs.bookingId, booking.id), eq(leadflowJobs.jobTotalCents, visit.amountCents)));
+  // The price for a date is that date's team pay base (owner, 2026-12-01): every affected appointment's own row gets the
+  // new price, the first appointment included.
+  for (const visit of affected) if (visit.job && visit.job.jobTotalCents !== input.amountCents) {
+    const written = await tx.update(leadflowJobs).set({ jobTotalCents: input.amountCents, updatedAt: now }).where(and(eq(leadflowJobs.id, visit.job.id), eq(leadflowJobs.bookingId, booking.id), eq(leadflowJobs.jobTotalCents, visit.job.jobTotalCents)));
     if (affectedRows(written) !== 1) conflict("The selected cleaning amount changed before it could be saved.");
   }
   const written = await tx.update(bookings).set({ manualAmountOverrides: metadata, updatedAt: now }).where(eq(bookings.id, booking.id));
