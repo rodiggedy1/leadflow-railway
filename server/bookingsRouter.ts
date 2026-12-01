@@ -1166,6 +1166,13 @@ export const bookingsRouter = router({
           teamId: team.id,
           teamName: team.name,
         }));
+        // Upcoming appointments that were waiting without a team (e.g. the next appointment after a cancelled first one,
+        // owner 2026-11-30) and now carry this team are assigned too, so the team sees them. Nothing else changes.
+        const waiting = (await tx.select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate }).from(leadflowJobs)
+          .where(and(eq(leadflowJobs.bookingId, booking.id), eq(leadflowJobs.bookingStatus, "unassigned"), eq(leadflowJobs.teamId, team.id))))
+          .filter(row => row.jobDate >= getEasternBusinessDate());
+        for (const row of waiting) await tx.update(leadflowJobs).set({ bookingStatus: "assigned", updatedAt: new Date() })
+          .where(and(eq(leadflowJobs.id, row.id), eq(leadflowJobs.bookingStatus, "unassigned")));
         return {
           bookingId: input.bookingId,
           teamId: team.id,

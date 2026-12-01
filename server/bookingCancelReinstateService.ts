@@ -27,7 +27,8 @@ import { bookingChangeRecords } from "./bookingAppointmentsService";
 import { operationalBookingLocalTime } from "./bookingRescheduleService";
 import { applyVisitChange, planVisitChange } from "./bookingVisitChangeService";
 import type { getDb } from "./db";
-import { buildRecurringLeadflowJobValues } from "./leadflowJobsService";
+import { buildRecurringLeadflowJobValues, LEADFLOW_JOB_ORIGIN_RECURRENCE, nextRecurringBusinessDate } from "./leadflowJobsService";
+import { NATIVE_BOOKING_OPERATIONAL_ORIGIN, nativeBookingCustomerNotes, nativeBookingExtras, nativeBookingFrequency, nativeBookingHasCard, nativeBookingServiceDateTime } from "./bookingLifecycleService";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -146,17 +147,26 @@ export async function cancellationPreview(q: Q, input: { bookingId: number; jobI
       .from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
     started = Boolean(progress && (progress.startedAt !== null || !["assigned", "new", "not_started"].includes(progress.jobStatus)));
   }
+  // A booking whose first appointment has no record yet (e.g. no team assigned): that first appointment is offered as is.
+  const notYetScheduled = !job && jobs.length === 0;
+  const scheduleNext = !recurring ? null
+    : job ? (later[0]?.jobDate ?? (job.nextOccurrenceCreatedAt === null ? nextRecurringBusinessDate(job.jobDate, job.frequency) : null))
+    : notYetScheduled ? nextRecurringBusinessDate(booking.requestedLocalDate, nativeBookingFrequency(booking.recurrence)) : null;
   return {
     bookingId: booking.id, customerName: booking.customerName, recurrence: booking.recurrence, recurring,
-    bookingStatus: booking.status,
+    bookingStatus: booking.status, notYetScheduled,
+    /** "This appointment only": the schedule continues; this is its next appointment's date. */
+    scheduleNext,
     appointments: choices.map(row => ({ jobId: row.id, date: row.jobDate, time: localTime(row, booking), amountCents: row.jobTotalCents ?? null, teamName: row.teamName ?? null,
       firstVisit: row.jobDate === booking.requestedLocalDate })),
-    appointment: job ? { jobId: job.id, date: job.jobDate, time: localTime(job, booking), amountCents: job.jobTotalCents ?? null, teamName: job.teamName ?? null, firstVisit } : null,
+    appointment: job ? { jobId: job.id, date: job.jobDate, time: localTime(job, booking), amountCents: job.jobTotalCents ?? null, teamName: job.teamName ?? null, firstVisit }
+      : notYetScheduled ? { jobId: null, date: booking.requestedLocalDate, time: booking.requestedLocalTime ?? null, amountCents: booking.firstCleaningTotalCents ?? null, teamName: null, firstVisit: true }
+      : null,
     noAppointments: !job,
     bookingDate: booking.requestedLocalDate, bookingTime: booking.requestedLocalTime, bookingAmountCents: booking.firstCleaningTotalCents,
     laterCount: later.length, started,
     paymentAttention: {
-      visit: job ? await paymentAttention(q, booking, [job.id], firstVisit) : [],
+      visit: job ? await paymentAttention(q, booking, [job.id], firstVisit) : await paymentAttention(q, booking, [], notYetScheduled),
       future: await paymentAttention(q, booking, job ? [job.id, ...later.map(row => row.id)] : [], firstVisit || !job),
     },
   };
@@ -179,6 +189,36 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
   const at = now.getTime();
   const firstVisit = job ? job.jobDate === booking.requestedLocalDate : true;
 
+  if (recurring && input.scope === "visit" && !job) {
+    // The first appointment has no record yet (owner, 2026-11-30): it is recorded as cancelled, and the schedule continues
+    // with the next regular appointment (unassigned until a team is assigned, like any appointment without a team). The
+    // booking's own date, price and payment are not changed. Assigning a team later keeps this (the cancelled first
+    // appointment is never re-opened) and puts the team on the next appointment.
+    if (jobs.length) fail("BAD_REQUEST", "Choose the appointment to cancel.");
+    if (input.skip) fail("BAD_REQUEST", "Choose the appointment to skip.");
+    const frequency = nativeBookingFrequency(booking.recurrence);
+    const next = nextRecurringBusinessDate(booking.requestedLocalDate, frequency) ?? fail("CONFLICT", "The next recurring date can't be worked out. Nothing was cancelled.");
+    const timeZone = booking.requestedTimeZone || TZ;
+    const [assignment] = await tx.select({ teamId: bookingAssignments.teamId, teamName: bookingAssignments.teamName }).from(bookingAssignments)
+      .where(and(eq(bookingAssignments.bookingId, booking.id), eq(bookingAssignments.status, "assigned"))).limit(1);
+    const common = { bookingId: booking.id, customerName: booking.customerName, customerPhone: booking.customerPhone, customerEmail: booking.customerEmail,
+      jobAddress: booking.address, serviceName: booking.serviceName, bedrooms: booking.bedrooms, bathrooms: booking.bathrooms, extras: nativeBookingExtras(booking),
+      frequency, teamId: assignment?.teamId ?? null, teamName: assignment?.teamName ?? null, customerNotes: nativeBookingCustomerNotes(booking),
+      hasStripeCard: nativeBookingHasCard(booking.paymentStatus), launch27BookingId: null, bookingSeriesId: null };
+    await tx.insert(leadflowJobs).values({ ...common, origin: NATIVE_BOOKING_OPERATIONAL_ORIGIN, jobDate: booking.requestedLocalDate, serviceDateTime: nativeBookingServiceDateTime(booking),
+      jobTotalCents: booking.firstCleaningTotalCents, bookingStatus: "cancelled", nextOccurrenceCreatedAt: now } as typeof leadflowJobs.$inferInsert);
+    await tx.insert(leadflowJobs).values({ ...common, origin: LEADFLOW_JOB_ORIGIN_RECURRENCE, jobDate: next,
+      serviceDateTime: new Date(businessLocalDateTimeToUtcMs(next, booking.requestedLocalTime, timeZone)).toISOString(),
+      jobTotalCents: booking.futureVisitTotalCents ?? booking.firstCleaningTotalCents, bookingStatus: assignment ? "assigned" : "unassigned" } as typeof leadflowJobs.$inferInsert);
+    const rows = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, booking.id));
+    const first = rows.find(row => row.jobDate === booking.requestedLocalDate), second = rows.find(row => row.jobDate === next);
+    if (rows.length !== 2 || !first || !second) throw new Error("The first appointment could not be cancelled exactly once.");
+    const record: ActivityRecord = { version: 1, kind: "cancel_appointment", bookingId: booking.id, jobId: first.id, reason, by: input.actor, at,
+      affected: [{ ...affectedOf(first, booking), previousStatus: "not yet scheduled" }], booking: null, series: null, created: [{ jobId: second.id, date: next }],
+      paymentAttention: await paymentAttention(tx, booking, [], true), reinstates: null };
+    await recordActivity(tx, record, `Cancelled the ${booking.requestedLocalDate} appointment (first, not yet scheduled); the schedule continues on ${next}${reason ? `: ${reason}` : ""}`);
+    return { record, nextVisit: { jobId: second.id, date: next } };
+  }
   if (recurring && input.scope === "visit" && job) {
     // The existing "skip one visit" step: only this appointment; the next regular one is kept (created only if it does
     // not exist yet). Later appointments are not written at all.

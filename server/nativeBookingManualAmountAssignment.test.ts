@@ -6,10 +6,11 @@ import { TRPCError } from "@trpc/server";
 import { describe, expect, it } from "vitest";
 import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";
 const root = resolve(import.meta.dirname, "..");
-const tables: any = Object.fromEntries(["bookings", "leadflowJobs", "bookingAssignments", "schedulingTeams"].map(name => [name, Object.assign({ name }, Object.fromEntries(["id", "bookingId", "jobDate", "status", "isActive", "isArchived", "assignedAt", "teamId", "teamName"].map(field => [field, name + "." + field])))]));
+const tables: any = Object.fromEntries(["bookings", "leadflowJobs", "bookingAssignments", "schedulingTeams"].map(name => [name, Object.assign({ name }, Object.fromEntries(["id", "bookingId", "jobDate", "status", "bookingStatus", "isActive", "isArchived", "assignedAt", "teamId", "teamName"].map(field => [field, name + "." + field])))]));
 const operations = {
   eq: (column: string, value: unknown) => (row: any) => row[column.split(".").at(-1)!] === value,
   gt: (column: string, value: any) => (row: any) => row[column.split(".").at(-1)!] > value,
+  gte: (column: string, value: any) => (row: any) => row[column.split(".").at(-1)!] >= value,
   inArray: (column: string, values: unknown[]) => (row: any) => values.includes(row[column.split(".").at(-1)!]),
   and: (...terms: Function[]) => (row: any) => terms.every(term => term(row)),
 };

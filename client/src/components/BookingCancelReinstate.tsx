@@ -44,7 +44,9 @@ export function CancelBookingDialog({ model, onClose }: { model: any; onClose: (
   const preview = trpc.bookings.cancellationPreview.useQuery({ bookingId: active?.id ?? 0, jobId }, { enabled: Boolean(native && active?.id), staleTime: 0 });
   const cancel = trpc.bookings.cancelByStaff.useMutation({ retry: false });
   const reschedule = trpc.leadflowJobs.update.useMutation({ retry: false });
-  const [choice, setChoice] = useState<CancelChoice>("visit");
+  const rescheduleBooking = trpc.bookings.updateDetails.useMutation({ retry: false });
+  // Nothing is preselected: staff always choose the scope themselves (owner, 2026-11-30).
+  const [choice, setChoice] = useState<CancelChoice | null>(null);
   const [reason, setReason] = useState("");
   const [moveDate, setMoveDate] = useState("");
   const [moveTime, setMoveTime] = useState("");
@@ -53,10 +55,10 @@ export function CancelBookingDialog({ model, onClose }: { model: any; onClose: (
   const appointment = data?.appointment ?? null;
   useEffect(() => {
     if (!data) return;
-    if (!data.recurring && choice === "visit") setChoice("future");
+    if (!data.recurring && choice === "visit") setChoice(null);
     if (appointment) { setMoveDate(appointment.date); setMoveTime(appointment.time ?? "09:00"); }
-    if (appointment && jobId === null) setJobId(appointment.jobId);
-  }, [data?.appointment?.jobId, data?.recurring]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (appointment?.jobId && jobId === null) setJobId(appointment.jobId);
+  }, [data?.appointment?.jobId, data?.appointment?.date, data?.recurring]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!active) return null;
   const done = (message: string) => {
     model.setImportSummary?.(message);
@@ -77,14 +79,17 @@ export function CancelBookingDialog({ model, onClose }: { model: any; onClose: (
       </Modal>
     );
   }
-  const busy = cancel.isPending || reschedule.isPending;
+  const busy = cancel.isPending || reschedule.isPending || rescheduleBooking.isPending;
   const attention = data ? (choice === "visit" ? data.paymentAttention.visit : choice === "future" ? data.paymentAttention.future : []) : [];
   const submit = async () => {
-    if (!data || busy) return;
+    if (!data || busy || !choice) return;
     setError(null);
     try {
       if (choice === "reschedule" && appointment) {
-        await reschedule.mutateAsync({ jobId: appointment.jobId, jobDate: moveDate, jobTime: moveTime, rescheduleMode: "visit" });
+        // An appointment with a record moves on its own (as on the Day Board); a first appointment without a record yet is
+        // the booking's own date and time (the booking's existing schedule save, this appointment only).
+        if (appointment.jobId) await reschedule.mutateAsync({ jobId: appointment.jobId, jobDate: moveDate, jobTime: moveTime, rescheduleMode: "visit" });
+        else await rescheduleBooking.mutateAsync({ bookingId: data.bookingId, requestedLocalDate: moveDate, requestedLocalTime: moveTime, rescheduleMode: "visit" });
         done(`${data.customerName}'s ${dateLabel(appointment.date)} appointment was moved to ${dateLabel(moveDate)} ${timeLabel(moveTime)}.`);
         return;
       }
@@ -92,7 +97,7 @@ export function CancelBookingDialog({ model, onClose }: { model: any; onClose: (
       const count = result.record.affected.length;
       const flagged = result.record.paymentAttention.length ? " Payment needs review (see the Cancelled tab)." : "";
       done(choice === "visit" && appointment
-        ? `${data.customerName}'s ${dateLabel(appointment.date)} appointment was cancelled. Other appointments are unchanged.${flagged}`
+        ? `${data.customerName}'s ${dateLabel(appointment.date)} appointment was cancelled. The recurring schedule continues${result.nextVisit?.date ? ` (next: ${dateLabel(result.nextVisit.date)})` : ""}.${flagged}`
         : `${data.customerName}'s ${data.recurring ? "recurring schedule" : "booking"} was cancelled (${count} appointment${count === 1 ? "" : "s"}).${flagged}`);
     } catch (failure) { setError(errorText(failure)); }
   };
@@ -102,7 +107,7 @@ export function CancelBookingDialog({ model, onClose }: { model: any; onClose: (
         <dl className="bcx-facts">
           <dt>Customer</dt><dd>{data.customerName}</dd>
           <dt>Appointment</dt><dd>{appointment ? `${dateLabel(appointment.date)}${appointment.time ? ` · ${timeLabel(appointment.time)}` : ""}${appointment.firstVisit ? " · first appointment" : ""}`
-            : `${dateLabel(data.bookingDate)}${data.bookingTime ? ` · ${timeLabel(data.bookingTime)}` : ""} · no appointment yet`}</dd>
+            : "No upcoming appointment"}</dd>
           <dt>Price</dt><dd>{money(appointment?.amountCents ?? data.bookingAmountCents)}</dd>
           <dt>Frequency</dt><dd>{frequencyLabel(data.recurrence)}</dd>
           {appointment?.teamName && <><dt>Team</dt><dd>{appointment.teamName}</dd></>}
@@ -114,17 +119,25 @@ export function CancelBookingDialog({ model, onClose }: { model: any; onClose: (
             </select>
           </label>
         )}
-        {appointment && (
+        {(appointment || data.recurring) && (
           <div className="bcx-choices" role="radiogroup" aria-label="What to do">
-            {data.recurring && <label className={choice === "visit" ? "selected" : ""}><input type="radio" name="bcx-choice" checked={choice === "visit"} onChange={() => setChoice("visit")} />
+            {data.recurring && appointment && <label className={choice === "visit" ? "selected" : ""}><input type="radio" name="bcx-choice" checked={choice === "visit"} onChange={() => setChoice("visit")} />
               <span><strong>Cancel this appointment only</strong><small>Other appointments keep their dates, prices, notes and team.</small></span></label>}
-            <label className={choice === "reschedule" ? "selected" : ""}><input type="radio" name="bcx-choice" checked={choice === "reschedule"} onChange={() => setChoice("reschedule")} />
-              <span><strong>Reschedule this appointment</strong><small>Move only this appointment to another date or time.</small></span></label>
+            {appointment && <label className={choice === "reschedule" ? "selected" : ""}><input type="radio" name="bcx-choice" checked={choice === "reschedule"} onChange={() => setChoice("reschedule")} />
+              <span><strong>Reschedule this appointment</strong><small>Move only this appointment to another date or time.</small></span></label>}
             <label className={choice === "future" ? "selected" : ""}><input type="radio" name="bcx-choice" checked={choice === "future"} onChange={() => setChoice("future")} />
               <span><strong>{data.recurring ? "Cancel this and all future appointments" : "Cancel this booking"}</strong>
-                <small>{data.recurring ? `This appointment and ${data.laterCount} later one${data.laterCount === 1 ? "" : "s"}; the schedule stops. Completed appointments are not affected.` : "Completed appointments are not affected."}</small></span></label>
+                <small>{data.recurring ? `${appointment ? `This appointment and ${data.laterCount} later one${data.laterCount === 1 ? "" : "s"}` : "Every upcoming appointment"}; the schedule stops. Completed appointments are not affected.` : "Completed appointments are not affected."}</small></span></label>
           </div>
         )}
+        {choice && (
+          <p className={`bcx-consequence ${choice === "future" && data.recurring ? "ends" : ""}`} role="note">
+            {choice === "visit" ? `The recurring schedule continues${data.scheduleNext ? `: next appointment ${dateLabel(data.scheduleNext)}` : ""}. Only this appointment is cancelled.`
+              : choice === "reschedule" ? (data.recurring ? "The recurring schedule continues unchanged. Only this appointment moves." : "Only this appointment moves.")
+              : data.recurring ? "The recurring schedule will be cancelled. No more appointments will be made for this customer." : "This one-time booking will be cancelled."}
+          </p>
+        )}
+        {!choice && <p className="bcx-muted">Choose what to do.</p>}
         {choice === "reschedule" && appointment ? (
           <div className="bcx-row">
             <label className="bcx-field">Date<input type="date" value={moveDate} disabled={busy} onChange={event => setMoveDate(event.target.value)} /></label>
@@ -143,7 +156,7 @@ export function CancelBookingDialog({ model, onClose }: { model: any; onClose: (
         <button type="button" disabled={busy} onClick={onClose}>Keep booking</button>
         {choice === "reschedule"
           ? <button type="button" className="primary" disabled={busy || !data || !moveDate || !moveTime} onClick={submit}>{busy ? "Saving…" : "Save new date"}</button>
-          : <button type="button" className="danger" disabled={busy || !data} onClick={submit}>{busy ? "Cancelling…" : "Confirm cancellation"}</button>}
+          : <button type="button" className="danger" disabled={busy || !data || !choice} onClick={submit}>{busy ? "Cancelling…" : "Confirm cancellation"}</button>}
       </footer>
     </Modal>
   );
