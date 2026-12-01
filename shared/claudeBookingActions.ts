@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { taskActorSchema } from "./claudeCustomerTasks";
+import { PUBLIC_BOOKING_PRICED_EXTRAS } from "./publicBookingPricing";
 
 /** Phase 1 booking changes on Claude customer SMS tasks (native bookings only).
  * ROLLBACK: set to false and release. Proposals then show as information only and every task is handled
@@ -38,6 +39,39 @@ const teamText = z.string().trim().min(1).max(1000);
 /** Claude's translations of the instructions, proposed with them (no separate AI call). Dropped alone if unusable. */
 export const modelTeamTranslationsSchema = z.object({ es: teamText.nullable().optional(), pt: teamText.nullable().optional() }).strict();
 
+/** Extras (owner-approved 2026-12-01): an extra the customer asks to add to, or remove from, a cleaning, in their words. */
+export const modelExtraChangeSchema = z.object({
+  name: z.string().trim().min(1).max(80), action: z.enum(["add", "remove"]), quantity: z.number().int().min(1).max(20).optional(),
+}).strict();
+/** The same extra matched to the price list (id null: not on the price list, so staff price it). */
+export const extraChangeSchema = z.object({
+  id: z.string().min(1).max(80).nullable(), label: z.string().min(1).max(80), action: z.enum(["add", "remove"]),
+  quantity: z.number().int().min(1).max(20), unitPriceCents: z.number().int().nonnegative().nullable(),
+}).strict();
+export type ExtraChange = z.infer<typeof extraChangeSchema>;
+const extraKey = (value: string) => value.toLowerCase().replace(/\b(?:the|my|a|an|of|please|clean|cleaning|too|also)\b/g, "").replace(/[^a-z]/g, "");
+/** Matches the customer's words to the booking price list (id or label; "fridge" finds Inside Fridge). */
+export function matchPricedExtra(name: string): { id: string; label: string; unitPriceCents: number } | null {
+  const wanted = extraKey(name);
+  if (!wanted) return null;
+  const entries = Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS).map(([id, extra]) => ({ id, label: extra.label, unitPriceCents: extra.unitPrice * 100, keys: [extraKey(id), extraKey(extra.label)] }));
+  const exact = entries.filter(entry => entry.keys.includes(wanted));
+  const partial = exact.length ? exact : entries.filter(entry => entry.keys.some(key => key.includes(wanted) || wanted.includes(key)));
+  return partial.length === 1 ? { id: partial[0].id, label: partial[0].label, unitPriceCents: partial[0].unitPriceCents } : null;
+}
+export function resolveExtraChanges(changes: Array<z.infer<typeof modelExtraChangeSchema>>): ExtraChange[] {
+  return changes.map(change => {
+    const match = matchPricedExtra(change.name);
+    return { id: match?.id ?? null, label: match?.label ?? change.name.trim().slice(0, 80), action: change.action, quantity: change.quantity ?? 1,
+      unitPriceCents: match?.unitPriceCents ?? null };
+  });
+}
+/** Plain words for the extras change, e.g. "add Inside Fridge; remove Inside Oven". */
+export const extrasWords = (extras: ExtraChange[]) =>
+  extras.map(extra => `${extra.action === "add" ? "add" : "remove"} ${extra.label}${extra.quantity > 1 ? ` ×${extra.quantity}` : ""}`).join("; ");
+export const extrasDeltaCents = (extras: ExtraChange[]) =>
+  extras.reduce((sum, extra) => sum + (extra.action === "add" ? 1 : -1) * (extra.unitPriceCents ?? 0) * extra.quantity, 0);
+
 /** What Claude may propose inside its task. Anything that does not match is dropped (the task stays manual). */
 export const modelBookingActionSchema = z.object({
   type: bookingActionTypeSchema,
@@ -52,6 +86,8 @@ export const modelBookingActionSchema = z.object({
   teamName: z.string().trim().min(1).max(120).nullable().optional(),
   /** Reschedule (owner, 2026-11-30): the customer confirmed they are fine with a short gap to the next/previous cleaning. */
   shortGapConfirmed: z.boolean().nullable().optional(),
+  /** update_instructions only (owner, 2026-12-01): extras to add or remove, priced from the booking price list. */
+  extras: z.array(modelExtraChangeSchema).min(1).max(10).nullable().optional(),
 }).strict();
 export type ModelBookingAction = z.infer<typeof modelBookingActionSchema>;
 
@@ -76,6 +112,8 @@ export const bookingActionRequestSchema = z.object({
   teamMessage: z.object({ text: teamText, instructions: instructionsText, language: teamLanguageSchema }).strict().nullable().optional(),
   /** Reschedule: the customer confirmed a short gap to the neighbouring cleaning is fine (owner, 2026-11-30). */
   shortGapConfirmed: z.boolean().optional(),
+  /** update_instructions only (owner, 2026-12-01): extras added or removed, with the price-list price of each. */
+  extras: z.array(extraChangeSchema).min(1).max(10).optional(),
 }).strict();
 export type BookingActionRequest = z.infer<typeof bookingActionRequestSchema>;
 
@@ -171,6 +209,10 @@ export const bookingActionRecordSchema = z.object({
       original: z.object({ teamId: z.number().int().nullable(), teamName: z.string().nullable(), notesSha: z.string() }).strict(),
       continuation: z.object({ jobId: z.number().int().positive(), date: localDate, time: localTime.nullable(), created: z.boolean() }).strict().nullable(),
       protectedJobIds: z.array(z.number().int().positive()), protectedFingerprint: z.string(),
+      /** Extras (owner, 2026-12-01): what was added/removed and that cleaning's price before and after. "booking" = the
+       * Booking CRM extras edit (one-time booking); "appointment" = the appointment price edit (Edit price). */
+      extras: z.object({ items: z.array(extraChangeSchema).min(1), jobId: z.number().int().positive(), date: localDate,
+        beforeCents: z.number().int().nonnegative(), afterCents: z.number().int().nonnegative(), method: z.enum(["booking", "appointment"]) }).strict().optional(),
     }).strict().optional(),
     /** Book again by text: the booking copied and what the new one-time booking got (price kept, saved card, team). */
     bookAgain: z.object({
@@ -298,7 +340,8 @@ function seriesConfirmationText(first: string | undefined, date: string, time: s
 export function bookingConfirmationText(input: { customerName: string | null; type: BookingActionType; date: string;
   time: string | null; arrivalWindow: { start: string; end: string } | null;
   scope?: "visit" | "future"; next?: { date: string; time: string | null; arrivalWindow: { start: string; end: string } | null } | null;
-  /** Reschedule of the recurring schedule: the booking's frequency. */ recurrence?: string }): string {
+  /** Reschedule of the recurring schedule: the booking's frequency. */ recurrence?: string;
+  /** Extras (owner, 2026-12-01): what changed and the new price of that cleaning. */ extras?: { items: ExtraChange[]; afterCents: number } }): string {
   const first = input.customerName?.trim().split(/\s+/)[0];
   if (input.type === "reschedule_visit" && input.scope === "future" && input.recurrence) return seriesConfirmationText(first, input.date, input.time, input.arrivalWindow, input.recurrence);
   const greeting = first ? `Hi ${first},` : "Hi there,";
@@ -307,6 +350,12 @@ export function bookingConfirmationText(input: { customerName: string | null; ty
     const next = input.next ? (input.next.arrivalWindow ? `${formatBookingDate(input.next.date)}, with your arrival window of ${formatArrivalWindow(input.next.arrivalWindow)}`
       : input.next.time ? `${formatBookingDate(input.next.date)} at ${formatBookingTime(input.next.time)}` : formatBookingDate(input.next.date)) : null;
     return `${greeting} your cleaning on ${formatBookingDate(input.date)} has been skipped.${next ? ` Your next cleaning is ${next}.` : ""} – Maids in Black`;
+  }
+  if (input.type === "update_instructions" && input.extras) {
+    const added = input.extras.items.filter(extra => extra.action === "add").map(extra => extra.label), removed = input.extras.items.filter(extra => extra.action === "remove").map(extra => extra.label);
+    const what = [added.length ? `added ${added.join(" and ")} to` : null, removed.length ? `removed ${removed.join(" and ")} from` : null].filter(Boolean).join(" and ");
+    const price = `$${(input.extras.afterCents / 100).toFixed(2)}`;
+    return `${greeting} done! We've ${what} ${visits}. The new price ${input.scope === "future" ? "for each of those cleanings" : "for that cleaning"} is ${price}. – Maids in Black`;
   }
   if (input.type === "update_instructions") return `${greeting} thank you! We've added your instructions for ${visits}. – Maids in Black`;
   if (input.type === "reassign_team") return `${greeting} we've updated the cleaning team for ${visits}. – Maids in Black`;

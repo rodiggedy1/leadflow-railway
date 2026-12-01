@@ -348,4 +348,64 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await actions.editBookingAction(db, c.id, { revision: 1, request: (await view(c.id)).record.request }, { id: "11", name: "Ana" });
     expect(await runBookingAutopilot(db, c.id, fakes().deps)).toBe("off");
   });
+
+  // ── Extras (owner-approved 2026-12-01): added or removed by Instinct, priced from the booking price list ──
+  const extrasRequest = (c: { phone: string; nextDate: string }, quote: string, extras: unknown[], scope: "visit" | "future" = "visit", instructions: string | null = null) =>
+    request(c, quote, { type: "update_instructions", ...base(c.nextDate, quote), scope, instructions, extras });
+  const bookingRow = async (id: number) => (await db.select().from(bookings).where(eq(bookings.id, id)))[0];
+
+  it("EXTRAS, one-time booking: added with the Booking CRM extras edit (extras list and price), team told, customer told the new price; then removed again", async () => {
+    const c = await customer({ recurrence: "one-time", nextInDays: 5 }), quote = "can you add inside the fridge?";
+    const { id } = await extrasRequest(c, quote, [{ name: "fridge", action: "add" }], "visit", "Please also clean inside the fridge.");
+    expect((await view(id)).assessment!.warnings.join(" ")).toContain("Extras: add Inside Fridge. Price for");
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    const after = await bookingRow(c.b);
+    expect(after.extras.map(extra => [extra.id, extra.quantity])).toEqual([["inside-fridge", 1]]);
+    expect(after.firstCleaningTotalCents).toBe(24500);                          // $200 + $45 (price list)
+    expect((await jobOf(c.next)).customerNotes).toContain("Please also clean inside the fridge.");
+    expect(f.texts.map(t => t.to)).toEqual(["+13025550901", c.phone]);           // team first, then the customer
+    expect(f.texts[1].content).toMatch(/^Hi Nora, done! We've added Inside Fridge to your cleaning on .+\. The new price for that cleaning is \$245\.00\. – Maids in Black$/);
+    const record = (await view(id)).record;
+    expect(record.execution!.change!.extras).toMatchObject({ method: "booking", beforeCents: 20000, afterCents: 24500 });
+    expect(record.autopilot!.done.join(" ")).toContain("price $200.00 → $245.00");
+    // Removing it again: back to the original price, extra gone.
+    const removal = await extrasRequest(c, "actually no fridge", [{ name: "inside fridge", action: "remove" }]);
+    expect(await runBookingAutopilot(db, removal.id, fakes().deps)).toBe("resolved");
+    expect((await bookingRow(c.b)).extras).toEqual([]); expect((await bookingRow(c.b)).firstCleaningTotalCents).toBe(20000);
+  });
+
+  it("EXTRAS, a later cleaning of a regular schedule: that cleaning only, with Edit price; later cleanings and the booking's own price untouched", async () => {
+    const c = await customer({ nextInDays: 6 }), quote = "add inside the oven this time please";
+    const before = await bookingRow(c.b);
+    const { id } = await extrasRequest(c, quote, [{ name: "oven", action: "add" }]);
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
+    expect((await jobOf(c.next)).jobTotalCents).toBe(22500);                    // $180 regular + $45
+    expect((await jobOf(c.next)).customerNotes).toContain("Extras: add Inside Oven");
+    const after = await bookingRow(c.b);
+    expect(after.firstCleaningTotalCents).toBe(before.firstCleaningTotalCents); expect(after.futureVisitTotalCents).toBe(before.futureVisitTotalCents);
+    expect(after.extras).toEqual(before.extras);
+    expect((await view(id)).record.execution!.change!.extras).toMatchObject({ method: "appointment", beforeCents: 18000, afterCents: 22500 });
+    expect((await view(id)).record.verification).toMatchObject({ outcome: "verified" });
+  });
+
+  it("EXTRAS, from now on: this and later cleanings get the extra and the new price", async () => {
+    const c = await customer({ nextInDays: 6 }), quote = "from now on add inside cabinets";
+    const { id } = await extrasRequest(c, quote, [{ name: "Inside Cabinets", action: "add" }], "future", "From now on please clean inside the cabinets.");
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
+    expect((await jobOf(c.next)).jobTotalCents).toBe(23000);                    // $180 + $50
+    expect((await view(id)).record.confirmation!.text).toContain("The new price for each of those cleanings is $230.00.");
+  });
+
+  it("EXTRAS left for staff: removing one they don't have; an extra that isn't on the price list (nothing changed or sent)", async () => {
+    const c = await customer({ nextInDays: 6 });
+    const remove = await extrasRequest(c, "no oven please", [{ name: "inside oven", action: "remove" }]);
+    const unknown = await extrasRequest(c, "add carpet shampoo", [{ name: "carpet shampoo", action: "add" }]);
+    const f = fakes();
+    expect(await runBookingAutopilot(db, remove.id, f.deps)).toBe("not_run");
+    expect((await view(remove.id)).record.autopilot!.remaining.join(" ")).toContain("They don't have Inside Oven on that cleaning.");
+    expect(await runBookingAutopilot(db, unknown.id, f.deps)).toBe("not_run");
+    expect((await view(unknown.id)).record.autopilot!.remaining.join(" ")).toContain("carpet shampoo isn't on the price list, so staff set the price.");
+    expect(f.texts).toHaveLength(0); expect((await jobOf(c.next)).jobTotalCents).toBe(18000);
+  });
 });
