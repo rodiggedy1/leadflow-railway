@@ -72,8 +72,11 @@ describe("Claude's proposal is optional and can never fail or change the reply",
 
 describe("minimal SMS-only prompt change", () => {
   it("adds one paragraph to the SMS-only records instructions and nothing to the shared plan instructions", () => {
-    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain('BOOKING ACTION (optional, inside task): when the CURRENT incomingMessage clearly asks to move or cancel ONE specific existing cleaning visit');
-    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain("the reply must still never say the change has been made.");
+    // Instinct acts (owner, 2026-12-01): LeadFlow makes the change itself right after the reply.
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain('BOOKING ACTION (inside task): when the CURRENT incomingMessage clearly asks to move or cancel ONE specific existing cleaning visit');
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain("LeadFlow makes the change automatically right after your reply and texts the customer the confirmation.");
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain("ask in replyText whether to skip just that cleaning or stop their regular cleanings");
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).not.toContain("the reply must still never say the change has been made.");
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.match(/BOOKING ACTION/g)).toHaveLength(1);
     expect(CLAUDE_CUSTOMER_SMS_PLAN_INSTRUCTIONS).not.toContain("bookingAction");
   });

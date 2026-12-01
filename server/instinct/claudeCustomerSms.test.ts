@@ -394,9 +394,10 @@ describe("one extra content attempt composed with the existing SMS coordinator",
     { name: "syntax", output: "Not JSON" },
     { name: "blank reply", output: JSON.stringify({ ...validPlan, replyText: " " }) },
     { name: "strict schema", output: JSON.stringify({ ...validPlan, unexpected: true }) },
-    { name: "task evidence", output: JSON.stringify({ ...validPlan, task: { title: "Invented work", items: [{ title: "Do work", evidenceQuote: "Not the current inbound" }] } }) },
     { name: "quote evidence", output: JSON.stringify({ ...validPlan, bookingQuote: { ...quoteUpdate, evidence: { bedrooms: { turnIndex: 1, quote: "Earlier staff reply" } } } }) },
-    { name: "model price", output: JSON.stringify({ ...validPlan, replyText: "The price is $100.", bookingQuote: quoteUpdate }) },
+    // Owner, 2026-12-01: a non-literal task quote and a price in Instinct's words are no longer invalid (#14, #12); a
+    // template in the reply still is.
+    { name: "template in reply", output: JSON.stringify({ ...validPlan, replyText: "The price is {{firstCleaningPrice}}.", bookingQuote: quoteUpdate }) },
   ];
   function recoveryFixture() {
     const f = fixture();

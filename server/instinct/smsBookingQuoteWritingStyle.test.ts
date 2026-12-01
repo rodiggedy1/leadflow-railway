@@ -11,6 +11,7 @@ import { renderSmsBookingQuoteText } from "./bookingQuotePresentation";
 import { previewCallBookingQuote } from "./callBookingQuote";
 import {
   CLAUDE_CUSTOMER_SMS_PLAN_INSTRUCTIONS,
+  CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS,
   CLAUDE_CUSTOMER_SMS_STYLE_INSTRUCTIONS,
   createClaudeCustomerReplyGenerator,
   type ClaudeCustomerReplyInput,
@@ -262,12 +263,14 @@ describe("ordinary SMS uses the same additive writing rules without changing sha
     const h = harness({ replyText: faq, task: null, bookingQuote: null });
     expect(await h.generate(input)).toEqual({ replyText: faq, task: null });
     const baseRunner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify({ replyText: faq, task: null }) }));
-    await createClaudeCustomerReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner: baseRunner })(input);
+    await createClaudeCustomerReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner: baseRunner, planInstructions: CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS })(input); // texts (owner, 2026-12-01)
     const sent = h.runner.mock.calls[0][0];
     // Book again by text (owner-approved 2026-12-01): a new lead (no earlier LeadFlow booking) never gets the book-again block.
     expect(sent.systemPrompt).toBe(`=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${baseRunner.mock.calls[0][0].systemPrompt}`);
     expect(sent.systemPrompt).toContain("replyText for quotes AND ordinary customer-service SMS");
-    expect(sent.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_PLAN_INSTRUCTIONS);
+    expect(sent.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS);
+    // Texts use their own acting instructions (owner, 2026-12-01); email keeps the original ones.
+    expect(sent.systemPrompt).not.toContain("need staff review");
     expect(sent.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_STYLE_INSTRUCTIONS);
     expect(sent.systemPrompt.endsWith(buildSystemPrompt())).toBe(true);
     expect(sent.systemPrompt).toContain(MAIDS_IN_BLACK_KNOWLEDGE_BASE);
@@ -285,16 +288,18 @@ describe("ordinary SMS uses the same additive writing rules without changing sha
     const replyText = "Thanks, Maya. We'll review your request and confirm once updated.";
     const h = harness({ replyText, task, bookingQuote: null });
     expect(await h.generate(input)).toEqual({ replyText, task }); expect(h.runner).toHaveBeenCalledTimes(1);
-    const invalid = structuredClone(task); invalid.items[0].evidenceQuote = "a paraphrased request";
-    await expect(harness({ replyText, task: invalid, bookingQuote: null }).generate(input)).rejects.toThrow("TASK_EVIDENCE_NOT_CURRENT_INBOUND");
+    // Owner, 2026-12-01 (#14): a paraphrased item quote is accepted too (no longer word for word).
+    const paraphrased = structuredClone(task); paraphrased.items[0].evidenceQuote = "a paraphrased request";
+    expect((await harness({ replyText, task: paraphrased, bookingQuote: null }).generate(input)).task).toEqual(paraphrased);
   });
+  // Owner, 2026-12-01 (#12): a price or web address in Instinct's own words no longer rejects the reply.
   it.each([
-    { replyText: "Your quote is $250.", error: "SMS_QUOTE_MODEL_PRICE" },
-    { replyText: "Review https://example.com/book/fake", error: "SMS_QUOTE_MODEL_URL" },
-  ])("retains quote safety for a brief but unsafe response: $error", async ({ replyText, error }) => {
+    { replyText: "Your quote is $250." },
+    { replyText: "Review https://example.com/book/fake" },
+  ])("accepts a price or web address in Instinct's own words: $replyText", async ({ replyText }) => {
     const input = fixture("Please prepare a NEW cleaning quote.");
     const h = harness({ replyText, task: null, bookingQuote: update(input, {}, "collect") });
-    await expect(h.generate(input)).rejects.toThrow(error); expect(h.runner).toHaveBeenCalledTimes(2);
+    expect((await h.generate(input)).replyText).toBe(replyText); expect(h.runner).toHaveBeenCalledTimes(1);
   });
   it("does not reject ordinary booking language while preserving qualification and the writing prompt", async () => {
     const input = fixture("Please prepare a NEW cleaning quote."), replyText = "Your booking is confirmed.";

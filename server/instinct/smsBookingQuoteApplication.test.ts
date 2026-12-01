@@ -135,6 +135,13 @@ function transactionalDb() {
       if (!row) return [{ affectedRows: 0 }];
       row.metadata = p[0]; row.lastActivityAt = p[1]; return [{ affectedRows: 1 }];
     }
+    // Owner, 2026-12-01 (#18): an unreadable saved quote is set aside (dismissed, which frees its key).
+    if (s === "UPDATE ops_chat_messages SET cardStatus = 'dismissed', activeDedupKey = NULL WHERE id = ? AND quickAction = ? AND channel = ?") {
+      writes.push({ table: "ops_chat_messages", kind: "quote-set-aside" });
+      const row = state.cards.find(row => row.id === p[0] && row.quickAction === p[1] && row.channel === p[2]);
+      if (!row) return [{ affectedRows: 0 }];
+      row.cardStatus = "dismissed"; row.activeDedupKey = null; return [{ affectedRows: 1 }];
+    }
     if (s === "UPDATE ops_chat_messages SET metadata = ?, lastActivityAt = ? WHERE id = ? AND quickAction = ?") {
       fail("task-save"); writes.push({ table: "ops_chat_messages", kind: "task-update" });
       const row = state.cards.find(row => row.id === p[2] && row.quickAction === p[3]);
@@ -365,7 +372,8 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     const h = harness(), collected = { ...pricing, extrasConfirmed: true };
     expect((await h.turn("Deep home cleaning, 3 bedrooms, 2 bathrooms, House, condition 5, biweekly; no extras confirmed.", collected, "collect")).result.outcome).toBe("accepted");
     const before = structuredClone(h.quote());
-    const bad = await h.turn("What is the price", {}, "quote", { replyText: "It costs $1." });
+    // A reply that is still invalid (a template in the reply; a price in Instinct's words is allowed since 2026-12-01).
+    const bad = await h.turn("What is the price", {}, "quote", { replyText: "It costs {{firstCleaningPrice}}." });
     expect(bad.result.outcome).toBe("failed"); expectInternalFailure(h, bad.input);
     expect(h.quote()).toEqual(before); expect(h.state().funnels).toEqual([]);
     const next = await h.turn("Please tell me the actual quote price.", {}, "quote", { replyText: "What is the address for your cleaning?" });
@@ -936,7 +944,7 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     expect(h.send.mock.calls[2][0].content).toContain(original.link!.token);
   });
 
-  it.each(["fingerprint", "input", "quote-id", "customer-phone", "url-path", "price"])("rejects a tampered historical %s quote and keeps the failure internal", async corruption => {
+  it.each(["fingerprint", "input", "quote-id", "customer-phone", "url-path", "price"])("sets aside a tampered historical %s quote, never sends it and carries on (owner, 2026-12-01)", async corruption => {
     const h = harness(); await h.turn();
     await h.turn("Use 4 bedrooms for this new quote and send the revised link.", { bedrooms: 4 });
     const card = h.quoteRows()[0], envelope = JSON.parse(card.metadata);
@@ -950,13 +958,15 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     if (corruption === "url-path") historical.link.urlPath = "https://attacker.example.test/book/untrusted";
     if (corruption === "price") historical.link.firstCleaningTotalCents += 1;
     card.metadata = JSON.stringify(envelope);
-    const before = structuredClone({ cards: h.state().cards, funnels: h.state().funnels }), input = h.append("Return to 3 bedrooms and send my new quote link.");
+    // Owner, 2026-12-01 (#18): the unreadable saved quote no longer fails this and every later text. It is set aside
+    // (dismissed), a fresh quote starts, and the tampered link is never sent.
+    const input = h.append("Return to 3 bedrooms and send my new quote link.");
     h.queue(h.output(input, { bedrooms: 3 }));
-    expect(await h.run(input)).toEqual({ outcome: "failed" });
-    expect(h.state().cards.filter(row => before.cards.some(old => old.id === row.id))).toEqual(before.cards);
-    expect(h.state().funnels).toEqual(before.funnels);
-    expect(h.runner).toHaveBeenCalledTimes(2); expect(h.send).toHaveBeenCalledTimes(2);
-    expectInternalFailure(h, input); expect(h.history().filter(turn => turn.role === "assistant")).toHaveLength(2);
+    expect(await h.run(input)).toEqual({ outcome: "accepted" });
+    const old = h.state().cards.find(row => row.id === card.id)!;
+    expect(old.cardStatus).toBe("dismissed"); expect(old.activeDedupKey ?? null).toBeNull();
+    expect(h.send).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(h.send.mock.calls[2][0])).not.toMatch(/attacker|untrusted/);
   });
 
   it("a simultaneous repeated provider delivery can generate, create a link and submit only once even across fresh factories", async () => {
@@ -1251,6 +1261,8 @@ describe("SMS booking quote original intake gates, atomic rollback and submissio
     expect(h.state()).toEqual(accepted); expect(h.runner).toHaveBeenCalledTimes(1); expect(h.send).toHaveBeenCalledTimes(1);
   });
 
+  // Owner, 2026-12-01 (#12): prices, amounts and web addresses in Instinct's own words are no longer rejected. The real
+  // quote price and the booking link are still always the server's own.
   it.each([
     ["generated price", { replyText: "Your quote is $1." }],
     ["numeric currency words", { replyText: "Your first cleaning costs 383 dollars." }],
@@ -1258,12 +1270,12 @@ describe("SMS booking quote original intake gates, atomic rollback and submissio
     ["qualified numeric currency words", { replyText: "The first visit will be 250 US dollars." }],
     ["currency before numeric amount", { replyText: "The first visit will be dollars 250." }],
     ["currency code", { replyText: "Your first cleaning costs USD 383." }],
-    ["generated URL", { replyText: "Review your quote at https://attacker.example.test/book/untrusted" }],
-    ["template price", { quoteTextTemplate: "Your quote is $1. {{firstCleaningPrice}} {{bookingLink}}" }],
-    ["template numeric currency words", { quoteTextTemplate: "Your first cleaning costs 383 dollars. {{firstCleaningPrice}} {{bookingLink}}" }],
-    ["template qualified numeric currency words", { quoteTextTemplate: "The first visit will be 250 US dollars. {{firstCleaningPrice}} {{bookingLink}}" }],
-    ["template currency before amount", { quoteTextTemplate: "The first visit will be dollars 250. {{firstCleaningPrice}} {{bookingLink}}" }],
-    ["template attacker URL", { quoteTextTemplate: "Your quote: {{firstCleaningPrice}} https://attacker.example.test {{bookingLink}}" }],
+    ["generated URL", { replyText: "Review your quote at https://example.test/book/x" }],
+  ])("accepts %s in Instinct's own words (owner, 2026-12-01)", async (_label, patch) => {
+    const h = harness(), input = h.append(FULL_TEXT); h.queue(h.output(input, fullFields, "link", patch as Row));
+    expect(await h.run(input)).toEqual({ outcome: "accepted" }); expect(h.send).toHaveBeenCalledTimes(1);
+  });
+  it.each([
     ["unknown template placeholder", { quoteTextTemplate: "{{firstCleaningPrice}} {{bookingLink}} {{customPrice}}" }],
   ])("rejects active %s rather than trusting model-owned prices, links or placeholders", async (_label, patch) => {
     const h = harness(), input = h.append(FULL_TEXT); h.queue(h.output(input, fullFields, "link", patch as Row));

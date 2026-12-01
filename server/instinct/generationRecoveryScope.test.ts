@@ -9,7 +9,9 @@ const before = (path: string) => execFileSync("git", ["show", `${baseline}:${pat
 const sha = (source: string) => createHash("sha256").update(source).digest("hex");
 const candidates: Record<string, string> = {
   // Token trim (2026-11-25): knowledge base kept only in the fixed instructions; email payload slimmed.
-  "server/instinct/claudeCustomerSmsGeneration.ts": "299a72a124ac653d489e70c724f414fbcc3972a79789678ff5e578a84d0ec932",
+  // + Instinct acts (owner, 2026-12-01): texts get their own reply instructions (no "need staff review" sentence; LeadFlow
+  // makes the change itself), email keeps its own unchanged; the "sounds done" and word-for-word task-quote checks are removed.
+  "server/instinct/claudeCustomerSmsGeneration.ts": "0db97dacf6a9c8366e60a2928d806efd009cd288ab9b526cdcf39d169ea30853",
   // + history window (2026-11-25); + quality complaint label (Phase 2, 2026-11-28): the same runner, wrapped to add one
   // prompt paragraph in front and to read the optional label from the same answer (no extra AI call; reply unchanged).
   "server/instinct/claudeCustomerEmailApplication.ts": "4aaa736f6cbd8eb8de9985e871dde6c49c0ab44ec8000c0e6624e14b468b7076",
@@ -67,7 +69,8 @@ describe("one-extra-generation recovery exact local scope", () => {
     // now owned by another phone (no longer for a newer text, a later reply or a changed line); skips return their reason.
     // Customer name from the LeadFlow booking (owner-approved 2026-12-01): list() and get() add the booking's name to a text
     // task whose conversation has no saved name (display only; nothing stored, nothing else changed).
-    "server/instinct/claudeCustomerTasksStore.ts": "1d79f67d2582a2c627a7c28c44b9dfcfdfcc6a1c0cd6415cc00a670f6cef17b3", // optional completion note (owner, 2026-11-28)
+    // Owner, 2026-12-01: a checklist item's quote no longer has to be word for word from the customer's text.
+    "server/instinct/claudeCustomerTasksStore.ts": "f86995460d13e315f574ef9979ef7bbb859fc57348d0b3b102f95fa40d3c4d5a", // optional completion note (owner, 2026-11-28)
     // Receiving-line reliability (2026-11-27): every exclusion logs its rule (decisions unchanged); an unverified line
     // creates the existing review task or keeps the existing owner alert. No generation or send on that path.
     // Failure visibility (2026-11-28): every failure-review outcome is logged (created / skipped with reason / failed, owner
@@ -80,7 +83,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // independently validated label in the background (never awaited, never changes the reply/task/booking/send).
     // Autonomous booking actions (2026-11-29): after a reply is accepted, the existing acceptance step is followed by the
     // background autonomous run (off unless switched on in Settings). The reply, its send and its acceptance are unchanged.
-    "server/instinct/claudeCustomerSmsApplication.ts": "9d698a4774e9173a433c62cb0eeef5dfa80b58d288fcf1f65d794f52145fd820",
+    // Owner, 2026-12-01: the background booking change starts once Instinct has finished with the text, whatever happened
+    // to the reply (sent, failed, unknown or held back); the reply, its send and its acceptance are unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "db1fac4cebda4e672446e7011dfb1497192fb8c838a7bebf28482edef21dc728",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.
@@ -97,6 +102,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     ["server/instinct/smsBookingQuoteGeneration.ts", "TEMPLATE_INSTRUCTIONS"],
     ["server/instinct/smsBookingQuoteGeneration.ts", "SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS"],
   ])("keeps the exact prompt initializer %s / %s", (path, name) => {
+    // (Owner, 2026-12-01: email's reply instructions are unchanged; texts use their own new constant.)
+    const approved: Record<string, string> = { "unused/none": "b0312fb33909a3477454c83cfd4fc0330d91a78aa35ab2ccdf71d492f60c2243" };
+    if (approved[`${path}/${name}`]) { expect(sha(initializer(readFileSync(path, "utf8"), path, name))).toBe(approved[`${path}/${name}`]); return; }
     expect(initializer(readFileSync(path, "utf8"), path, name)).toBe(initializer(before(path), path, name));
   });
   it("preserves the complete original SMS binding and saved-conversation validator", () => {

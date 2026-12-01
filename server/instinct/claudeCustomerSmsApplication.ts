@@ -71,12 +71,7 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
         } catch { /* Refresh failure never changes the durable reply/send outcome. */ }
       }
       return prepared;
-    }, recordAcceptance: async (claim, providerMessageId) => {
-      const accepted = await taskStore.recordAcceptance(claim, providerMessageId);
-      // Autonomous booking actions (owner-approved 2026-11-29): after the reply is accepted, in the background. Off unless switched on.
-      if (accepted) (await import("./bookingAutopilot")).runBookingAutopilotInBackground(claim.binding);
-      return accepted;
-    } },
+    }, recordAcceptance: (claim, providerMessageId) => taskStore.recordAcceptance(claim, providerMessageId) },
     send: sendSms,
     onFailure: notifyCustomerSmsFailure,
     onTaskChange: async () => {
@@ -84,7 +79,14 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       broadcastOpsUpdate("task_update", { channel: "command" });
     },
   });
-  return service(input);
+  try { return await service(input); }
+  finally {
+    // Autonomous booking actions (owner-approved 2026-11-29), in the background once Instinct has finished with this text.
+    // Owner, 2026-12-01: it runs whatever happened to the reply (sent, failed, unknown or held back for a newer text). It
+    // runs once per booking change; a text without one does nothing.
+    try { (await import("./bookingAutopilot")).runBookingAutopilotInBackground({ sessionId: input.sessionId, providerMessageId: input.providerMessageId }); }
+    catch (error) { console.error("[BookingAutopilot] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
+  }
 }
 
 // ── Receiving-line lookup: the same single OpenPhone request, bounded ───────

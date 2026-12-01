@@ -192,12 +192,12 @@ describe("content-only Claude customer SMS plan", () => {
     expect(h.readKnowledge).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["Your prior visit is booked.", "move your cleaning to Friday", "Friday at 10 am"])("requires literal CURRENT inbound evidence on both attempts, not historical/paraphrased/invented: %s", async evidenceQuote => {
-    const f = fixture(), h = harness({ replyText: pendingReply, task: { title: "Work", items: [{ title: "Work", evidenceQuote }] } });
-    await expect(h.generate(f.binding, f.session)).rejects.toThrow("TASK_EVIDENCE_NOT_CURRENT_INBOUND");
-    expect(h.runner).toHaveBeenCalledTimes(2);
-    expect(h.runner.mock.calls[1][0]).toBe(h.runner.mock.calls[0][0]);
-    expect(h.readKnowledge).toHaveBeenCalledTimes(1);
+  // Owner, 2026-12-01 (#14): a task item's quote no longer has to be word for word from the current text.
+  it.each(["Your prior visit is booked.", "move your cleaning to Friday", "Friday at 10 am"])("accepts a task item quote that isn't word for word: %s", async evidenceQuote => {
+    const plan = { replyText: pendingReply, task: { title: "Work", items: [{ title: "Work", evidenceQuote }] } };
+    const f = fixture(), h = harness(plan);
+    expect(await h.generate(f.binding, f.session)).toEqual(plan);
+    expect(h.runner).toHaveBeenCalledTimes(1);
   });
 
   it.each(["We updated your notes.", "I will contact the team.", "We notified staff.",
@@ -208,13 +208,12 @@ describe("content-only Claude customer SMS plan", () => {
     expect(await h.generate(f.binding, f.session)).toEqual(plan);
     expect(h.runner).toHaveBeenCalledTimes(1);
   });
-  // Owner rule (2026-11-28): when the customer asks for a booking change (here "move my cleaning to Friday"), a reply
-  // never says it is already done; staff make the change by hand (Launch27) or approve it. The existing one retry runs.
+  // Owner, 2026-12-01 (#11): Instinct makes the change itself, so a reply may say it is done; it is no longer rejected.
   it.each(["I've rescheduled your cleaning.", "Your cleaning has been changed.", "Your request is completed.", "We've taken care of the change.",
-    "We've updated your booking.", "Your booking is confirmed", "You're all set"])("rejects a claim that the requested booking change is done: %s", async replyText => {
+    "We've updated your booking.", "Your booking is confirmed", "You're all set"])("accepts a reply saying the requested change is done: %s", async replyText => {
     const f = fixture(), h = harness({ replyText, task });
-    await expect(h.generate(f.binding, f.session)).rejects.toThrow("REPLY_CLAIMS_BOOKING_CHANGE_DONE");
-    expect(h.runner).toHaveBeenCalledTimes(2);
+    expect(await h.generate(f.binding, f.session)).toEqual({ replyText, task });
+    expect(h.runner).toHaveBeenCalledTimes(1);
   });
 
   it("accepts the exact Spanish reply previously rejected for EST inside estés", async () => {
@@ -275,8 +274,7 @@ describe("content-only Claude customer SMS plan", () => {
     { name: "malformed JSON", output: "Not JSON" },
     { name: "strict schema violation", output: { replyText: "Hello", task: null, sendSms: true } },
     { name: "blank reply", output: { replyText: " \n\t", task: null } },
-    { name: "current-inbound task evidence", output: { replyText: pendingReply,
-      task: { title: "Review", items: [{ title: "Review", evidenceQuote: "Your prior visit is booked." }] } } },
+    // (Owner, 2026-12-01: a non-literal task quote is no longer invalid, so it is no longer recovered from.)
   ])("recovers $name once with the identical request, original signal and complete unchanged inputs", async row => {
     const history = Array.from({ length: 650 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", content: `Turn ${index} ${"z".repeat(600)}` }));
     const f = fixture([...history, { role: "user", content: inboundText, opMsgId: "msg-current" }]);
@@ -327,9 +325,9 @@ describe("content-only Claude customer SMS plan", () => {
   it.each(["JSON then provider", "provider then bad evidence"])("keeps mixed failures bounded to two runner calls: %s", async mode => {
     const f = fixture(), h = harness(), finalError = new Error("SECOND_PROVIDER_FAILURE");
     if (mode === "JSON then provider") h.runner.mockResolvedValueOnce({ finalSmsText: "Not JSON" }).mockRejectedValueOnce(finalError);
-    else h.runner.mockRejectedValueOnce(new Error("FIRST_PROVIDER_FAILURE")).mockResolvedValueOnce({ finalSmsText: JSON.stringify({ replyText: pendingReply,
-      task: { title: "Review", items: [{ title: "Review", evidenceQuote: "Historical request" }] } }) });
-    await expect(h.generate(f.binding, f.session)).rejects.toThrow(mode === "JSON then provider" ? finalError.message : "TASK_EVIDENCE_NOT_CURRENT_INBOUND");
+    // "bad evidence" is now a reply that is still invalid (a blank reply); a non-literal task quote is allowed (2026-12-01).
+    else h.runner.mockRejectedValueOnce(new Error("FIRST_PROVIDER_FAILURE")).mockResolvedValueOnce({ finalSmsText: JSON.stringify({ replyText: " ", task: null }) });
+    await expect(h.generate(f.binding, f.session)).rejects.toThrow(mode === "JSON then provider" ? finalError.message : undefined);
     expect(h.runner).toHaveBeenCalledTimes(2);
     expect(h.runner.mock.calls[1][0]).toBe(h.runner.mock.calls[0][0]);
     expect(h.readKnowledge).toHaveBeenCalledTimes(1);

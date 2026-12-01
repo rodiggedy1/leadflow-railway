@@ -141,7 +141,7 @@ describe("offline persisted SMS link validation", () => {
       for (const field of ["customerNameConfirmed", "city", "addressConfirmed"]) expect(saved.input).not.toHaveProperty(field);
     }
   });
-  it.each(["fingerprint", "input", "quoteId", "phone", "urlPath", "price", "duplicate", "unknown-input"])("still fails closed for a tampered historical %s", async corruption => {
+  it.each(["fingerprint", "input", "quoteId", "phone", "urlPath", "price", "duplicate", "unknown-input"])("never uses a tampered historical %s: it reads as no saved quote (set aside, owner 2026-12-01)", async corruption => {
     const row = fixture(true), quotes = row.metadata.quotes!, historical = quotes[1];
     if (corruption === "fingerprint") historical.link.fingerprint = "0".repeat(64);
     if (corruption === "input") historical.input.pricing.bedrooms = 4;
@@ -151,15 +151,16 @@ describe("offline persisted SMS link validation", () => {
     if (corruption === "price") historical.link.firstCleaningTotalCents++;
     if (corruption === "duplicate") quotes.push(structuredClone(historical));
     if (corruption === "unknown-input") Object.assign(historical.input, { customerNameConfirmed: true });
-    await expect(reader(row).store.read(binding)).rejects.toThrow("SMS_QUOTE_STATE_CONFLICT");
+    // Owner, 2026-12-01 (#18): no longer an error that blocks every later text; the broken quote is never used.
+    expect(await reader(row).store.read(binding)).toBeNull();
   });
-  it.each(["identity", "fingerprint", "input", "date", "extras-confirmation"])("still fails closed for corrupted current-state %s", async corruption => {
+  it.each(["identity", "fingerprint", "input", "date", "extras-confirmation"])("never uses a corrupted current-state %s: it reads as no saved quote (set aside, owner 2026-12-01)", async corruption => {
     const row = fixture(false), state = row.metadata.state;
     if (corruption === "identity") state.receivingPhoneNumberId = "PN-other";
     if (corruption === "fingerprint") state.link!.fingerprint = "0".repeat(64);
     if (corruption === "input") state.fields.bedrooms = 3;
     if (corruption === "date") state.fields.requestedLocalDate = "2026-02-30";
     if (corruption === "extras-confirmation") state.fields.extrasConfirmed = false;
-    await expect(reader(row).store.read(binding)).rejects.toThrow("SMS_QUOTE_STATE_CONFLICT");
+    expect(await reader(row).store.read(binding)).toBeNull();
   });
 });

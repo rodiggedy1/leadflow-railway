@@ -305,14 +305,29 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(f.texts).toHaveLength(1); // only the AI's one confirmation, never again
   });
 
-  it("partial request: the booking change is done and confirmed; the other item stays open for staff", async () => {
+  // Owner, 2026-12-01 (#8): Instinct does its part; the customer's other requests become a separate staff task, and this
+  // card shows as handled.
+  it("several requests: the booking change is done and confirmed; the other requests move to a separate staff task", async () => {
     const c = await customer(), quote = "Can we skip that cleaning?";
-    const { id } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) }, ["Add fridge cleaning next time"]);
+    const { id, sessionId } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) }, ["Add fridge cleaning next time", "Send me last month's receipt"]);
     const f = fakes();
-    expect(await runBookingAutopilot(db, id, f.deps)).toBe("open");
-    expect((await view(id)).record.autopilot).toMatchObject({ outcome: "open", remaining: ["Still to do: Add fridge cleaning next time"] });
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    const run = (await view(id)).record.autopilot!;
+    expect(run).toMatchObject({ outcome: "resolved", remaining: [] });
+    const [row] = ((await pool.query("SELECT id FROM ops_chat_messages WHERE activeDedupKey = ?", [`claude-task-secondary:${id}`])) as any)[0];
+    expect(row).toBeTruthy();
+    expect(run.done.join(" ")).toContain(`separate task (#${row.id}): Add fridge cleaning next time; Send me last month's receipt`);
+    const secondary = await taskOf(Number(row.id)), main = await taskOf(id);
+    expect(secondary).toMatchObject({ status: "unclaimed", sessionId, customerPhone: c.phone, sourceMessageId: main.sourceMessageId,
+      title: "Add fridge cleaning next time (+1 more)", reply: main.reply });
+    expect(secondary.items.map(item => [item.title, item.completedBy])).toEqual([["Add fridge cleaning next time", null], ["Send me last month's receipt", null]]);
+    expect(main.items.every(item => item.completedBy !== null)).toBe(true);
+    expect(main.items.slice(1).every(item => item.completedBy?.name === "LeadFlow AI")).toBe(true);
+    expect(main.status).toBe("unclaimed"); // still reviewed and marked done by staff
     expect(f.texts).toHaveLength(1);
-    expect((await taskOf(id)).status).toBe("unclaimed");
+    // Once only: running again creates nothing more.
+    expect(await actions.moveLeftoverItemsToNewTask(db as any, id, { id: "leadflow-ai", name: "LeadFlow AI" })).toBeNull();
+    expect(((await pool.query("SELECT COUNT(*) AS n FROM ops_chat_messages WHERE activeDedupKey LIKE 'claude-task-secondary:%'")) as any)[0][0].n).toBe(1);
   });
 
   it("failures stop and stay open: confirmation refused (staff can send it), confirmation uncertain (never resent), staff already edited it (AI stays out)", async () => {

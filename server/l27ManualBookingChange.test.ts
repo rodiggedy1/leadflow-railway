@@ -59,9 +59,10 @@ describe("AI replies never claim a requested booking change is done", () => {
 
   const plan = (replyText: string) => JSON.stringify({ replyText, task: { title: "Cancel the cleaning", items: [{ title: "Cancel Friday's cleaning", evidenceQuote: "cancel my cleaning" }] } });
   const input = (incomingMessage: string) => ({ incomingMessage, context: {}, protectedIds: [] });
-  it("rejects a reply that claims it was done (the existing one retry, then the existing review task, handle it)", () => {
-    expect(() => validateClaudeCustomerReplyPlan(plan("Hi Maya, I've cancelled your cleaning on Friday."), input("Please cancel my cleaning on Friday")))
-      .toThrow("REPLY_CLAIMS_BOOKING_CHANGE_DONE");
+  // Owner, 2026-12-01 (#11): Instinct makes the change itself, so a reply saying it is done is no longer rejected.
+  it("accepts a reply saying the change is done", () => {
+    expect(validateClaudeCustomerReplyPlan(plan("Hi Maya, I've cancelled your cleaning on Friday."), input("Please cancel my cleaning on Friday")).replyText)
+      .toContain("I've cancelled your cleaning");
   });
   it("keeps a reply that says the team will make the change", () => {
     expect(validateClaudeCustomerReplyPlan(plan("Hi Maya, thanks for letting us know! Our team will cancel Friday's cleaning and confirm with you shortly."),
