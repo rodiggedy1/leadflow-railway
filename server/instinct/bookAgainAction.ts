@@ -147,5 +147,5 @@ export async function makeBookAgain(db: Db, plan: BookAgainPlan, key: string, ac
   const [assignment] = await db.select({ teamName: bookingAssignments.teamName }).from(bookingAssignments)
     .where(and(eq(bookingAssignments.bookingId, made.bookingId), eq(bookingAssignments.status, "assigned"))).limit(1);
   return { bookingId: made.bookingId, publicBookingNumber: made.publicBookingNumber, created: made.created, visit: visit ?? null,
-    teamName: assignment?.teamName ?? null, teamNote: assignment ? null : teamNote ?? (plan.preview.team ? null : "No team: choose one.") };
+    teamName: assignment?.teamName ?? null, teamNote: assignment ? null : teamNote };
 }
