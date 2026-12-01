@@ -980,7 +980,7 @@ function BookingAppointmentsSection({ model, onReinstate }: { model: any; onRein
         : query.isError ? <p className="bcr-home-line">Appointments could not be loaded. Close and reopen the booking.</p>
         : list.length === 0 ? <p className="bcr-home-line">No appointments scheduled yet.</p>
         : <>
-          <small className="bcr-appointments-group">{showAllUpcoming || upcoming.length <= 1 ? "Upcoming" : focus?.jobId === highlighted ? "Selected appointment" : "Next appointment"}</small>
+          <small className="bcr-appointments-group">{showAllUpcoming || upcoming.length <= 1 || focus?.jobId === highlighted ? "Upcoming" : "Next appointment"}</small>
           {visibleUpcoming.length ? visibleUpcoming.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} general={general} />)
             : <p className="bcr-home-line">No upcoming appointments.</p>}
           {upcoming.length > 1 && (
