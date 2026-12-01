@@ -523,6 +523,20 @@ export const settingsRouter = router({
     if (!summary) throw new Error("Recurring visits are switched off. Turn them on first.");
     return summary;
   }),
+  /** One-time catch-up (owner-approved 2026-12-01): booked LeadFlow bookings with no appointment yet (read-only list), and
+   * putting the ones the owner confirms on the schedule. Admin staff only. Nothing is sent. */
+  unscheduledBookings: adminAgentProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { lastUnscheduledPlacement, listUnscheduledBookings } = await import("./unscheduledBookingsService");
+    return { bookings: await listUnscheduledBookings(db), lastRun: await lastUnscheduledPlacement(db) };
+  }),
+  placeUnscheduledBookings: adminAgentProcedure.input(z.object({ bookingIds: z.array(z.number().int().positive()).min(1).max(500) })).mutation(async ({ input, ctx }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { placeUnscheduledBookings } = await import("./unscheduledBookingsService");
+    return placeUnscheduledBookings(db, input.bookingIds, ctx.agent?.agentName ?? "admin");
+  }),
 
   /**
    * Book with AI draft access uses the same admin-agent session as the page guard.

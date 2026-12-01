@@ -84,6 +84,7 @@ import {
   keepingAppointmentInstructions, saveGeneralInstructions,
 } from "./bookingNotesService";
 import { sendBookingCompletionNotifications } from "./bookingCompletionNotifications";
+import { placeOnScheduleWhenBooked } from "./bookingSchedulePlacement";
 import {
   NATIVE_BOOKING_OPERATIONAL_ORIGIN,
   nativeBookingCustomerNotes,
@@ -822,6 +823,7 @@ export const bookingsRouter = router({
           persisted.booking.id,
           input.additionalServices
         );
+        placeOnScheduleWhenBooked(persisted.booking.id); // owner, 2026-12-01: booked = on the schedule
         void sendBookingCompletionNotifications(persisted.booking.id).catch(error =>
           console.error("[BookingsRouter] Booking notifications failed:", error)
         );
@@ -940,6 +942,7 @@ export const bookingsRouter = router({
         broadcastCleanerPortalJobsChanged();
         broadcastOpsUpdate("booking_funnel_update");
         try { await publishNativeBookingRefresh(result.bookingId); } catch (error) { console.warn("[bookings] book again refresh failed", error); }
+        placeOnScheduleWhenBooked(result.bookingId); // owner, 2026-12-01: booked = on the schedule
         void sendBookingCompletionNotifications(result.bookingId).catch(error => console.error("[BookAgain] Booking completion notifications failed:", error));
       }
       return result;

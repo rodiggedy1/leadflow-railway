@@ -165,8 +165,33 @@ function NativeRecurrenceLive() {
         <article className="settings-live-field"><div><b>Last run</b>{last ? <p>{new Date(last.at).toLocaleString()} ({last.by}): {last.bookingsChecked} bookings checked, {last.visitsCreated} visits added up to {last.horizonEnd}{(last.stoppedCount ?? last.stopped.length) ? `, ${last.stoppedCount ?? last.stopped.length} need staff` : ""}{last.errors ? `, ${last.errors} errors` : ""}.</p> : <p>Not run yet.</p>}
           {last?.stopped?.length ? <ul>{last.stopped.slice(0, 10).map(row => <li key={`${row.publicBookingNumber}-${row.reason}`}>{row.publicBookingNumber}: {row.reason}</li>)}</ul> : null}</div>
           <button type="button" className="settings-quiet" disabled={!enabled || run.isPending} onClick={() => run.mutate()}>{run.isPending ? <Loader2 size={14} className="animate-spin" /> : null}Run now</button></article>
-        {run.error && <small role="alert">{run.error.message}</small>}</>}</div>
+        {run.error && <small role="alert">{run.error.message}</small>}</>}
+      {!state.isError && <UnscheduledBookingsLive />}</div>
   </section>;
+}
+
+/** One-time catch-up (owner, 2026-12-01): booked bookings that have no appointment yet are listed; confirm to put them on the schedule. */
+function UnscheduledBookingsLive() {
+  const utils = trpc.useUtils();
+  const state = trpc.settings.unscheduledBookings.useQuery(undefined, { retry: false });
+  const place = trpc.settings.placeUnscheduledBookings.useMutation({ onSettled: () => void utils.settings.unscheduledBookings.invalidate() });
+  const rows = state.data?.bookings ?? [];
+  const last = state.data?.lastRun ?? null;
+  const day = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+  const confirm = () => {
+    if (window.confirm(`Put ${rows.length} booking${rows.length === 1 ? "" : "s"} on the schedule? Nothing is sent to customers or teams.`))
+      place.mutate({ bookingIds: rows.map(row => row.bookingId) });
+  };
+  return <article className="settings-live-field" aria-label="Bookings not on the schedule"><div><b>Bookings not on the schedule</b>
+    {state.isLoading ? <p>Checking…</p> : rows.length
+      ? <><p>{rows.length} booked booking{rows.length === 1 ? " has" : "s have"} no appointment yet (no team was assigned). They go on the schedule as Unassigned, or with their team.</p>
+        <ul>{rows.slice(0, 50).map(row => <li key={row.bookingId}>{row.customerName} · {row.publicBookingNumber} · {day(row.date)} {row.time}{row.teamName ? ` · ${row.teamName}` : ""}</li>)}</ul>
+        {rows.length > 50 && <p>…and {rows.length - 50} more.</p>}</>
+      : <p>Every booked booking is on the schedule.</p>}
+    {last && <p>Last done {new Date(last.at).toLocaleString()} ({last.by}): {last.placed.length} put on the schedule{last.skipped ? `, ${last.skipped} skipped` : ""}.</p>}
+    {place.error && <small role="alert">{place.error.message}</small>}</div>
+    {rows.length > 0 && <button type="button" className="settings-quiet" disabled={place.isPending} onClick={confirm}>{place.isPending ? <Loader2 size={14} className="animate-spin" /> : null}Put on the schedule</button>}
+  </article>;
 }
 
 function GeneralSettingField({ row, draft, onDraft, onSave, saving }: { row: SettingRow; draft: string; onDraft: (value: string) => void; onSave: (value: string) => void; saving: boolean }) {

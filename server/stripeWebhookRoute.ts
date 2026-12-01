@@ -7,6 +7,7 @@ import { ENV } from "./_core/env";
 import { getDb } from "./db";
 import { getStripeClient } from "./stripeClient";
 import { sendBookingCompletionNotifications } from "./bookingCompletionNotifications";
+import { placeOnScheduleWhenBooked } from "./bookingSchedulePlacement";
 import { markCashAppPaymentUnavailable, settleSucceededCashAppPayment } from "./bookingCashAppEngine";
 import { isPayableInvoiceEvent, reconcilePayableInvoiceEvent, registerPayableInvoiceRoutes } from "./payableInvoiceRoutes";
 import { hasInternalExactMarker, lockInternalExactBooking } from "./internalExactBookingMarker";
@@ -139,6 +140,8 @@ async function reconcileEvent(event: Stripe.Event, eventRecordId: number) {
     if (!db) throw new Error("Database unavailable");
     if (event.type === "payment_intent.succeeded") {
       await settleSucceededCashAppPayment(db, object);
+      const cashBookingId = Number(object.metadata?.bookingId);
+      if (Number.isSafeInteger(cashBookingId) && cashBookingId > 0) placeOnScheduleWhenBooked(cashBookingId); // owner, 2026-12-01
     } else if (event.type === "payment_intent.payment_failed") {
       await markCashAppPaymentUnavailable(db, object, "failed");
     } else if (event.type === "payment_intent.canceled") {
@@ -200,6 +203,7 @@ async function reconcileEvent(event: Stripe.Event, eventRecordId: number) {
         cardSavedAt: Date.now(),
       } });
     });
+    placeOnScheduleWhenBooked(bound.booking.id); // owner, 2026-12-01: booked = on the schedule
     void sendBookingCompletionNotifications(bound.booking.id).catch((error) =>
       console.error("[StripeWebhookRoute] Booking completion notifications failed:", error)
     );
