@@ -151,18 +151,14 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(await taskOf(id)).toMatchObject({ status: "unclaimed", owner: null }); // stays in the staff queue
   });
 
-  it("not done automatically (listed for staff): no new time, a newer customer message, Launch27 too; nothing changed or sent", async () => {
+  it("not done automatically (listed for staff): no new time, a newer customer message; nothing changed or sent", async () => {
     const quote = "can we move it to next week";
     const c1 = await customer({ recurrence: "one-time", nextInDays: 5 });
     const a = await request(c1, quote, { type: "reschedule_visit", visitDate: c1.nextDate, newDate: addDays(c1.nextDate, 7), newTime: null, evidenceQuote: quote });
     const c2 = await customer({ nextInDays: 5 }), quote2 = "Can we skip that cleaning?";
     const b = await request(c2, quote2, { type: "skip_visit", ...base(c2.nextDate, quote2) }, [], true);
-    const c3 = await customer({ nextInDays: 5 });
-    await db.insert(leadflowJobs).values({ origin: "launch27_import", launch27BookingId: 88001, bookingId: null, jobDate: c3.nextDate, serviceDateTime: iso(c3.nextDate, "12:00"),
-      customerName: "Nora Fictional", customerPhone: c3.phone, bookingStatus: "assigned" } as any);
-    const c = await request(c3, quote2, { type: "skip_visit", ...base(c3.nextDate, quote2) });
     const f = fakes();
-    for (const [task, reason] of [[a, "The customer didn't give the new time."], [b, "The customer sent another message after this request."], [c, "The customer has Launch27 and LeadFlow bookings"]] as const) {
+    for (const [task, reason] of [[a, "The customer didn't give the new time."], [b, "The customer sent another message after this request."]] as const) {
       expect(await runBookingAutopilot(db, task.id, f.deps)).toBe("not_run");
       const record = (await view(task.id)).record;
       expect(record).toMatchObject({ status: "proposed", autopilot: { outcome: "not_run", done: [] } });
@@ -189,6 +185,48 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(g.texts.map(t => t.to)).toEqual([c2.phone]);
     expect((await view(b.id)).record.autopilot!.remaining.join(" ")).toMatch(/Team Three \(Fictional\) was not texted: Team Three \(Fictional\) has no phone number on file/);
     expect((await jobOf(c2.next)).customerNotes).toContain("Please use the side door.");
+  });
+
+  // LeadFlow first (owner, 2026-12-01, migration finished): Launch27 still holds a copy, but a customer with a LeadFlow booking is
+  // handled in LeadFlow, for every kind of change; and cancelling one appointment of a recurring booking is a skip.
+  it("LeadFlow first: 'cancel my cleaning this week' from a customer also in Launch27 skips that appointment in LeadFlow; the Launch27 copy is untouched", async () => {
+    const c = await customer({ nextInDays: 5 }), quote = "Can I please cancel my cleaning appointment for this week as well? I am still out of town.";
+    await db.insert(leadflowJobs).values({ origin: "launch27_import", launch27BookingId: 88002, bookingId: null, jobDate: c.nextDate, serviceDateTime: iso(c.nextDate, "12:00"),
+      customerName: "Nora Fictional", customerPhone: c.phone, bookingStatus: "assigned" } as any);
+    const [l27Before] = await db.select().from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, 88002));
+    const { id } = await request(c, quote, { type: "cancel_visit", ...base(c.nextDate, quote) });
+    const proposed = (await view(id)).record;
+    expect(proposed.request.type).toBe("skip_visit");
+    expect(proposed.history[0].note).toBe("Proposed by Claude (cancel one appointment of a recurring booking = skip it)");
+    expect((await actions.taskBookingSource(db, id)).source).toBe("native");
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    expect((await jobOf(c.next)).bookingStatus).toBe("cancelled"); // that appointment only
+    expect((await db.select().from(bookings).where(eq(bookings.id, c.b)))[0].status).not.toBe("cancelled"); // the schedule continues
+    expect(f.texts).toHaveLength(1); // the customer's confirmation
+    const [l27After] = await db.select().from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, 88002));
+    expect(l27After).toEqual(l27Before);
+  });
+  it("LeadFlow first applies to every change: a reschedule and instructions for a customer also in Launch27 are handled in LeadFlow", async () => {
+    const c = await customer({ recurrence: "one-time", nextInDays: 6 }), quote = "move it two days later, same time";
+    await db.insert(leadflowJobs).values({ origin: "launch27_import", launch27BookingId: 88003, bookingId: null, jobDate: addDays(c.nextDate, 1), serviceDateTime: iso(addDays(c.nextDate, 1), "12:00"),
+      customerName: "Nora Fictional", customerPhone: c.phone, bookingStatus: "assigned" } as any);
+    const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate: addDays(c.nextDate, 2), newTime: "10:00", evidenceQuote: quote });
+    expect((await actions.taskBookingSource(db, id)).source).toBe("native");
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).not.toBe("not_run");
+    expect((await jobOf(c.next)).jobDate).toBe(addDays(c.nextDate, 2));
+    const c2 = await customer(), quote2 = "please use the side door";
+    await db.insert(leadflowJobs).values({ origin: "launch27_import", launch27BookingId: 88004, bookingId: null, jobDate: c2.nextDate, serviceDateTime: iso(c2.nextDate, "12:00"),
+      customerName: "Nora Fictional", customerPhone: c2.phone, bookingStatus: "assigned" } as any);
+    const ins = await request(c2, quote2, { type: "update_instructions", ...base(c2.nextDate, quote2), scope: "visit", instructions: "Please use the side door." });
+    expect((await actions.taskBookingSource(db, ins.id)).source).toBe("native");
+    expect(await runBookingAutopilot(db, ins.id, f.deps)).not.toBe("not_run");
+  });
+  it("a one-time booking's cancellation stays a cancellation", async () => {
+    const c = await customer({ recurrence: "one-time", nextInDays: 5 }), quote = "Please cancel my cleaning";
+    const { id } = await request(c, quote, { type: "cancel_visit", ...base(c.nextDate, quote) });
+    expect((await view(id)).record.request.type).toBe("cancel_visit");
   });
 
   it("SKIP and CANCEL resolved; a team change is never automatic", async () => {
