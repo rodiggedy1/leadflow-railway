@@ -2115,7 +2115,7 @@ function HomeDetails({
               label="Bathrooms"
               value={bathrooms}
               min={1}
-              max={5}
+              max={7}
               onChange={onBathrooms}
             />
           </div>

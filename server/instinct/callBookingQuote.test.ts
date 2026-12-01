@@ -45,7 +45,7 @@ const parityCases: { label: string; pricing: CallBookingQuotePricing }[] = [
   ...(["House", "Apartment", "Townhome", "Condo"] as const).map(homeType => ({
     label: `home-type/${homeType}`, pricing: { ...pricing, homeType, bedrooms: 0, bathrooms: 1, condition: 1 },
   })),
-  { label: "all-upper-bounds", pricing: { ...pricing, bedrooms: 7, bathrooms: 5, condition: 10, maidCount: 4, hourCount: 8 } },
+  { label: "all-upper-bounds", pricing: { ...pricing, bedrooms: 7, bathrooms: 7, condition: 10, maidCount: 4, hourCount: 8 } },
 ];
 
 describe("call-only canonical quote pricing", () => {
@@ -139,7 +139,7 @@ describe("call-only canonical quote pricing", () => {
   });
 
   it.each([
-    ["bedrooms", -1], ["bedrooms", 8], ["bathrooms", 0], ["bathrooms", 6],
+    ["bedrooms", -1], ["bedrooms", 8], ["bathrooms", 0], ["bathrooms", 8], // up to 7 bathrooms (owner, 2026-12-01)
     ["condition", 0], ["condition", 11], ["maidCount", 0], ["maidCount", 5],
     ["hourCount", 0], ["hourCount", 9], ["bathrooms", 1.5],
   ])("preserves canonical business bounds for %s=%s", (field, value) => {

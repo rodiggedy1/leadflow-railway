@@ -57,8 +57,10 @@ describe("staff exact-public presentation boundary", () => {
   });
 
   it("keeps the approved public screens byte-identical to the authorized HEAD", () => {
+    // Up to 7 bathrooms (owner, 2026-12-01): the bathroom counter's maximum (5 -> 7) is the only approved change.
+    const withoutSevenBaths = (source: string) => source.replace(/(value=\{(?:flow\.)?bathrooms\}[\s\S]{0,120}?)max=\{7\}/, "$1max={5}");
     for (const file of publicFiles) {
-      expect(read(file)).toBe(
+      expect(withoutSevenBaths(read(file))).toBe(
         execFileSync("git", ["show", `${head}:${file}`], {
           cwd: root,
           encoding: "utf8",

@@ -72,12 +72,15 @@ describe("internal staff thank-you source boundary", () => {
   it("keeps public booking, approved screens, checkout paths, wrapper and session byte-identical", () => {
     const paths = execFileSync("git", ["ls-tree", "-r", "--name-only", base, "client/src/components/approved-book"], { cwd: root, encoding: "utf8" }).trim().split("\n");
     paths.push("client/src/pages/Book.tsx", "client/src/App.tsx", "client/src/components/PublicBookingHeader.tsx", "client/src/pages/booking-flow-review.css", ...["InternalBookingWrapper.tsx", "InternalExactBookingApi.ts", "InternalExactBookingSession.ts", "InternalApprovedBookPayment.tsx", "BookingCheckoutTransport.tsx", "BookingPaymentCheckout.tsx", "BookingApplePayCheckout.tsx", "BookingCashAppCheckout.tsx", "internal-booking-shell.css"].map(file => internal + file));
-    for (const path of paths) expect(read(path), path).toBe(original(path));
+    // Up to 7 bathrooms (owner, 2026-12-01): the bathroom counter's maximum (5 -> 7) is the only approved change to these screens.
+    const withoutSevenBaths = (source: string) => source.replace(/(value=\{(?:flow\.)?bathrooms\}[\s\S]{0,120}?)max=\{7\}/, "$1max={5}");
+    for (const path of paths) expect(withoutSevenBaths(read(path)), path).toBe(original(path));
   });
   it("changes only the completion mount and one readonly native ID getter, not existing callbacks or return branches", () => {
     const file = internal + "InternalPublicBook.tsx";
     const strip = (source: string) => source.replace('import InternalBookingThankYou from "./InternalBookingThankYou";\n', "").replace(/  if \(complete\)\n    return \([\s\S]*?\n    \);/, "[completion branch]");
-    expect(strip(read(file))).toBe(strip(original(file)));
+    // Up to 7 bathrooms (owner, 2026-12-01): the bathroom counter's maximum (5 -> 7) is the only other approved change.
+    expect(strip(read(file).replace(/(value=\{(?:flow\.)?bathrooms\}[\s\S]{0,120}?)max=\{7\}/, "$1max={5}"))).toBe(strip(original(file)));
     expect(read(file)).toContain("bookingId={internalBooking.bookingId}");
     expect(read(internal + "InternalBookingAdapter.ts").replace("  readonly bookingId?: number;\n", "")).toBe(original(internal + "InternalBookingAdapter.ts"));
     expect(read(internal + "useInternalExactBooking.ts").replace("    get bookingId() { return session.prepared?.bookingId; },\n", "")).toBe(original(internal + "useInternalExactBooking.ts"));

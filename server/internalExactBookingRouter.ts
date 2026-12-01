@@ -24,7 +24,7 @@ export const internalExactPrepareInputSchema = z.object({
     acceptedPricing: z.object({ version: z.literal(PUBLIC_BOOKING_PRICING_VERSION), totalCents: z.number().int().min(0).max(10_000_000) }).strict(),
     pricing: z.object({
       pricingMode: z.enum(["home", "hourly"]), serviceId: bookingServiceIdSchema,
-      bedrooms: z.number().int().min(0).max(7), bathrooms: z.number().int().min(1).max(5),
+      bedrooms: z.number().int().min(0).max(7), bathrooms: z.number().int().min(1).max(7),
       homeType: z.enum(["House", "Apartment", "Townhome", "Condo"]), condition: z.number().int().min(1).max(10),
       maidCount: z.number().int().min(1).max(4), hourCount: z.number().int().min(1).max(8),
       customPriceCents: z.number().int().min(1).max(1_000_000).optional(), extras: z.array(extra(80)).max(50),

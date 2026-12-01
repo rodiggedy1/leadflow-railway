@@ -23,6 +23,8 @@ const baselineSource = execFileSync(
   { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH } }
 );
 const methods = ["card", "apple_pay", "cashapp", "google_pay"] as const;
+// Up to 7 bathrooms (owner, 2026-12-01): the bathroom counter's maximum (5 -> 7) is the only approved change to these screens.
+const withoutSevenBaths = (source: string) => source.replace(/(value=\{(?:flow\.)?bathrooms\}[\s\S]{0,120}?)max=\{7\}/, "$1max={5}");
 
 function safeModule(
   source: string,
@@ -219,7 +221,7 @@ function renderControl(Component: any, props: any) {
 
 describe("internal booking controls: public preservation and optional slots", () => {
   it("leaves public source untouched; internal adds only optional slots and visibility markers", () => {
-    expect(readFileSync(resolve(root, publicPaymentPath), "utf8")).toBe(baselineSource);
+    expect(withoutSevenBaths(readFileSync(resolve(root, publicPaymentPath), "utf8"))).toBe(baselineSource);
     const withoutAdditions = paymentSource
       .split("\n")
       .filter(
@@ -231,7 +233,7 @@ describe("internal booking controls: public preservation and optional slots", ()
       .join("\n")
       .replace('from "../approved-book/ApprovedBookContext"', 'from "./ApprovedBookContext"')
       .replace('import "../approved-book/approved-payment.css"', 'import "./approved-payment.css"');
-    expect(withoutAdditions).toBe(baselineSource);
+    expect(withoutSevenBaths(withoutAdditions)).toBe(baselineSource);
     expect(paymentSource).toContain("internalAmountControl?: ReactNode;");
     expect(paymentSource).toContain("internalNoPaymentControl?: ReactNode;");
   });

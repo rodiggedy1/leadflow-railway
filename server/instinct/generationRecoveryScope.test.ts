@@ -79,6 +79,10 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Autonomous booking actions (2026-11-29): after a reply is accepted, the existing acceptance step is followed by the
     // background autonomous run (off unless switched on in Settings). The reply, its send and its acceptance are unchanged.
     "server/instinct/claudeCustomerSmsApplication.ts": "9d698a4774e9173a433c62cb0eeef5dfa80b58d288fcf1f65d794f52145fd820",
+    // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
+    "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
+    // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.
+    "shared/publicBookingPricing.ts": "e7a033aa163dfcff369ad10080db49f069c6af5a1568246b4d20e0a8aef4a9c4",
   };
   it.each(protectedSources)("preserves delivery, authority, state, transport and prompts byte-for-byte: %s", path => {
     const source = readFileSync(path, "utf8");
