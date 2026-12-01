@@ -8,6 +8,7 @@ import { BookingTeamMagicLink } from "@/components/BookingTeamMagicLink";
 import { CancelBookingDialog, CancelledPanel, ReinstateDialog } from "@/components/BookingCancelReinstate";
 import { BookingActivityPanel } from "@/components/BookingActivity";
 import { EditPriceDialog } from "@/components/EditPriceDialog";
+import { BookingCrmSearch } from "@/components/BookingCrmSearch";
 import { NativeBookingAmountEditor, type NativeBookingAmountSaveControl, type NativeBookingAmountSaveState } from "@/components/NativeBookingAmountEditor";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "@shared/publicBookingPricing";
 import { getBookingArrivalWindowLabel } from "@/lib/bookingArrivalDisplay";
@@ -2149,14 +2150,8 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
           </article>
         </section>
         <section className="bcr-list-toolbar">
-          <label className="bcr-search-box">
-            <Search size={15} />
-            <input
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-              placeholder="Search customer, address, or request number"
-            />
-          </label>
+          {/* Search every booking on every date (owner, 2026-12-01); the box still filters this day's list as before. */}
+          <BookingCrmSearch model={model} />
           <div className="bcr-status-tabs">
             {view === "bookings" ? (
               (
