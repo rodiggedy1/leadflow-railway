@@ -891,6 +891,17 @@ export const bookingsRouter = router({
         .map(row => mapAdminBooking(row, assignments.get(row.id)));
     }),
 
+  /** Booking CRM search (owner-approved 2026-12-01, read-only): every booking on every date, LeadFlow and Launch27,
+   * by name, phone in any format, email, address or booking number; at most 20 results, each with the appointment to open. */
+  search: bookingsAgentProcedure
+    .input(z.object({ query: z.string().trim().min(2).max(100) }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const { searchBookings } = await import("./bookingSearchService");
+      return { results: await searchBookings(db, input.query, getEasternBusinessDate()) };
+    }),
+
   /** Booking CRM (read-only): this booking's appointments, i.e. its Day Board visit records, with the booking changes
    * that touched each one. Loaded only when a booking is opened. */
   appointments: bookingsAgentProcedure
