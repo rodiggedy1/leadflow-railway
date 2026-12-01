@@ -69,31 +69,46 @@ const done = ["Skipped Friday, December 4 at 9:00 AM; next cleaning Friday, Dece
   "Confirmation sent to the customer: “Hi Nora, your cleaning has been skipped.”"];
 
 describe("the existing task card shows everything AI did", () => {
-  it("Open: green 'Completed by AI — Awaiting review' with the request, the change, verification, confirmation and completion time; no buttons", async () => {
+  // Instinct completion experience (owner, 2026-12-01): the same records, shown as "Consider it handled." with a timeline.
+  it("Handled by Instinct: 'Consider it handled.' with the request, before/after, recorded steps and completion time; no buttons", async () => {
     const { bookingChangeStatus } = await import("../client/src/components/ClaudeBookingChangePanel");
     const data = { enabled: true, visits: [], assessment: null, record: record({ autopilot: { outcome: "resolved", at: 4, done, remaining: [], completedAt: Date.UTC(2026, 11, 1, 15, 5) } }) };
-    expect(bookingChangeStatus(data as any)).toEqual({ tone: "done", text: "Completed by AI — Awaiting review" });
-    expect(bookingChangeStatus(data as any, true)).toEqual({ tone: "done", text: "Completed by AI · Reviewed" });
+    expect(bookingChangeStatus(data as any)).toEqual({ tone: "done", text: "Handled by Instinct · Awaiting review" });
+    expect(bookingChangeStatus(data as any, true)).toEqual({ tone: "done", text: "Handled by Instinct · Reviewed" });
     const html = await render(data, { ...task, status: "unclaimed", completedBy: null, completedAt: null });
-    expect(html).toContain('class="cbc-ai cbc-ai-ok"'); expect(html).toContain("Completed by AI — Awaiting review");
-    expect(html).toContain("Everything below is already done. Review it, then use Mark done. Nothing is done or sent again.");
+    expect(html).toContain('class="ici-detail ici-handled"'); expect(html).toContain("Autonomous execution"); expect(html).toContain("Consider it handled.");
+    expect(html).toContain("Awaiting staff review · Everything above is already done. Review it, then use Mark done. Nothing is done or sent again.");
     expect(html).not.toMatch(/<button/); // reviewing can never execute or send anything
     const reviewed = await render(data, { ...task, status: "done", completedBy: { id: "11", name: "Ana" }, completedAt: Date.UTC(2026, 11, 1, 16, 0) });
-    expect(reviewed).toContain("Completed by AI · Reviewed"); expect(reviewed).toContain("Reviewed and marked done by Ana · Dec 1, 11:00 AM"); expect(reviewed).not.toContain("Awaiting review");
-    expect(html).toContain("Customer request: “Can we skip next week&#x27;s cleaning?”");
-    for (const line of done) expect(html).toContain(line.replace(/'/g, "&#x27;"));
-    expect(html).toContain("Completed Dec 1, 10:05 AM · LeadFlow AI");
-    expect(html).toContain("Skipped · Verified · Confirmation sent"); expect(html).toContain("approved by LeadFlow AI");
-    expect(html).not.toContain("Staff still need to");
+    expect(reviewed).toContain("Reviewed and marked done by Ana · Dec 1, 11:00 AM"); expect(reviewed).not.toContain("Awaiting staff review");
+    expect(html).toContain("“Can we skip next week&#x27;s cleaning?”");
+    // Before / after and one step per record entry, each from the record (never invented).
+    expect(html).toContain("Recurring cleaning skipped"); expect(html).toContain("Fri, Dec 4, 9 AM"); expect(html).toContain("Next cleaning · Fri, Dec 11, 9 AM");
+    for (const step of ["Customer request understood", "Booking independently verified", "Customer confirmation sent"]) expect(html).toContain(step);
+    expect(html).not.toContain("Cleaning team notified"); // no team text was recorded for this change
+    expect(html).toContain("Completed Dec 1, 10:05 AM · Instinct");
+    expect(html).toContain("Skipped · Verified · Confirmation sent"); expect(html).toContain("approved by LeadFlow AI"); // the existing card stays
+    expect(html).not.toContain("Still needs staff");
   });
   it("Open: what AI already did and what staff still need to do; the existing controls stay", async () => {
     const { bookingChangeStatus } = await import("../client/src/components/ClaudeBookingChangePanel");
     const data = { enabled: true, visits: [], assessment: null, record: record({ status: "verified", confirmation: { text: "Hi Nora", status: "ready", by: null, at: null },
       autopilot: { outcome: "open", at: 4, done: done.slice(0, 2), remaining: ["The customer confirmation was not sent: send it from the card.", "Still to do: Add fridge"], completedAt: null } }) };
-    expect(bookingChangeStatus(data as any)).toEqual({ tone: "warning", text: "AI did part of this · staff action needed" });
+    expect(bookingChangeStatus(data as any)).toEqual({ tone: "warning", text: "Partially handled by Instinct · staff action needed" });
     const html = await render(data, { ...task, status: "unclaimed" });
-    expect(html).toContain('class="cbc-ai cbc-ai-open"'); expect(html).toContain("Done by AI"); expect(html).toContain("Staff still need to");
+    expect(html).toContain('class="ici-detail ici-partial"'); expect(html).toContain("Partially handled by Instinct"); expect(html).not.toContain("Consider it handled.");
+    expect(html).toContain("Booking independently verified"); expect(html).toContain("Customer confirmation not sent"); expect(html).toContain("Still needs staff");
     expect(html).toContain("<li>Still to do: Add fridge</li>"); expect(html).toContain("Send confirmation"); // the existing next step
+  });
+  it("Not completed by Instinct: the failure, never a success", async () => {
+    const { bookingChangeStatus } = await import("../client/src/components/ClaudeBookingChangePanel");
+    const data = { enabled: true, visits: [], assessment: null, record: record({ status: "proposed", execution: null, verification: null, confirmation: null,
+      history: [{ action: "proposed", actor: null, at: 1, note: null }, { action: "execution_failed", actor: AI, at: 3, note: null }],
+      autopilot: { outcome: "open", at: 4, done: [], remaining: ["The change could not be made (conflict). Review it and approve it on the card."], completedAt: null } }) };
+    expect(bookingChangeStatus(data as any)).toEqual({ tone: "warning", text: "Instinct couldn't make this change · staff needed" });
+    const html = await render(data, { ...task, status: "unclaimed", items: [{ ...task.items[0], completedBy: null, completedAt: null }] });
+    expect(html).toContain('class="ici-detail ici-failed"'); expect(html).toContain("Instinct couldn&#x27;t complete this"); expect(html).toContain("The change could not be made");
+    expect(html).toContain("Why it stopped"); expect(html).not.toContain("Consider it handled."); expect(html).not.toContain("verified");
   });
   it("Not done automatically: the reasons, then the existing approval card; no 'Let AI handle it' anywhere", async () => {
     const proposal = (extra: any = {}, assessment: any = {}) => ({ enabled: true, visits: [{ jobId: 601, bookingId: 77, publicBookingNumber: "B-1", date: "2026-12-04", time: "09:00", arrivalWindow: null,

@@ -117,7 +117,33 @@ const approvedAutopilot: Record<string, Array<[string, string]>> = {
   ]
  ]
 };
+// Approved Instinct completion experience (owner, 2026-12-01; display only): exact hunks, removed first.
+const approvedInstinctCompletion: Record<string, Array<[string, string]>> = {
+ "client/src/components/ClaudeCustomerTasks.tsx": [
+  [
+   "import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from \"./ClaudeBookingChangePanel\";\n",
+   "import { ClaudeBookingChangePanel, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, manualBookingStatus, useBookingChange, useManualBookingChange } from \"./ClaudeBookingChangePanel\";\n"
+  ],
+  [
+   "  // Instinct handled it (fully or partly) or couldn't: its own compact card while collapsed (display only, same data).\n  const instinct = manual || !booking.data ? null : instinctOutcome(task, booking.data);\n  const compactInstinct = instinct && instinct.tone !== \"failed\" && !expanded;\n",
+   ""
+  ],
+  [
+   "  return <article className={`cct-card cct-card-${placement}${expanded ? \" cct-card-open\" : \"\"}${instinct && instinct.tone !== \"failed\" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : \"\"}`} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>\n    {compactInstinct ? <InstinctCompactCard task={task} state={instinct!} placement={placement} now={now} onReview={() => setExpanded(true)} /> : <>\n",
+   "  return <article className={`cct-card cct-card-${placement}${expanded ? \" cct-card-open\" : \"\"}`} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>\n"
+  ],
+  [
+   "Open full conversation</button>}\n    </>}\n",
+   "Open full conversation</button>}\n"
+  ]
+ ]
+};
 export function withoutApprovedBookingActions(path: string, source: string): string {
+  for (const [current, original] of approvedInstinctCompletion[path] ?? []) {
+    const count = source.split(current).length - 1;
+    if (count !== 0 && count !== 1) throw new Error(`Unexpected Instinct completion hunk: ${path}`);
+    if (count === 1) source = source.replace(current, original);
+  }
   for (const [current, original] of approvedAutopilot[path] ?? []) {
     const count = source.split(current).length - 1;
     if (count !== 0 && count !== 1) throw new Error(`Unexpected autonomous-action hunk: ${path}`);
