@@ -35,10 +35,10 @@ function fakes(settings: Record<string, string> = ALL_ON, answer: (to: string) =
   };
   return { texts, deps };
 }
-async function customer(options: { recurrence?: "weekly" | "one-time"; nextInDays?: number; time?: string; teamId?: number; teamName?: string } = {}) {
+async function customer(options: { recurrence?: "weekly" | "one-time"; nextInDays?: number; time?: string; teamId?: number; teamName?: string; firstUpcoming?: boolean } = {}) {
   const n = ++seq, phone = newPhone(), recurrence = options.recurrence ?? "weekly", nextInDays = options.nextInDays ?? 6, time = options.time ?? "10:00", now = new Date();
   const teamId = options.teamId ?? teamEs, teamName = options.teamName ?? "Equipo Uno (Fictional)";
-  const first = recurrence === "one-time" ? addDays(today(), nextInDays) : addDays(today(), nextInDays - 14);
+  const first = recurrence === "one-time" || options.firstUpcoming ? addDays(today(), nextInDays) : addDays(today(), nextInDays - 14);
   const snapshot = createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 1, homeType: "House",
     condition: 5, maidCount: 1, hourCount: 1, extras: [], recurrence } as any);
   const [inserted] = await db.insert(bookings).values({ publicBookingNumber: `B-AU${Date.now()}${n}`, idempotencyKey: `00000000-0000-4000-8000-${String(Date.now()).slice(-8)}${String(n).padStart(4, "0")}`,
@@ -56,6 +56,10 @@ async function customer(options: { recurrence?: "weekly" | "one-time"; nextInDay
     customerName: "Nora Fictional", customerPhone: phone, customerEmail: "nora@example.invalid", jobAddress: "9 Test St", serviceName: "Standard cleaning",
     bedrooms: 2, bathrooms: 1, extras: "[]", frequency: nativeBookingFrequency(recurrence), bookingStatus: "assigned", teamName, teamId,
     customerNotes: "Gate code on file", jobTotalCents: 18000, ...extra } as any))[0] as any).insertId);
+  if (options.firstUpcoming) { // the booking's own first appointment is the next one, with the schedule after it
+    const next = await visit(first, { nextOccurrenceCreatedAt: now }); await visit(addDays(first, 7), { nextOccurrenceCreatedAt: now }); await visit(addDays(first, 14));
+    return { phone, b, next, nextDate: first };
+  }
   if (recurrence !== "one-time") { await visit(first, { bookingStatus: "completed", nextOccurrenceCreatedAt: now }); await visit(addDays(first, 7), { bookingStatus: "completed", nextOccurrenceCreatedAt: now }); }
   const next = await visit(addDays(today(), nextInDays));
   return { phone, b, next, nextDate: addDays(today(), nextInDays) };
@@ -222,6 +226,39 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     const ins = await request(c2, quote2, { type: "update_instructions", ...base(c2.nextDate, quote2), scope: "visit", instructions: "Please use the side door." });
     expect((await actions.taskBookingSource(db, ins.id)).source).toBe("native");
     expect(await runBookingAutopilot(db, ins.id, f.deps)).not.toBe("not_run");
+  });
+  it("FIRST appointment of a recurring booking: cancelled the way staff's 'this appointment only' does; the rest of the schedule, dates, prices and teams unchanged", async () => {
+    const c = await customer({ nextInDays: 5, firstUpcoming: true }), quote = "Please cancel my first cleaning, something came up";
+    const pick = (row: any) => ({ id: row.id, jobDate: row.jobDate, serviceDateTime: row.serviceDateTime, jobTotalCents: row.jobTotalCents, teamId: row.teamId, teamName: row.teamName, bookingStatus: row.bookingStatus });
+    const others = async () => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, c.b))).filter(row => row.id !== c.next).map(pick);
+    const bookingFields = async () => { const [row] = await db.select().from(bookings).where(eq(bookings.id, c.b));
+      return { date: row.requestedLocalDate, time: row.requestedLocalTime, status: row.status, first: row.firstCleaningTotalCents, future: row.futureVisitTotalCents, payment: row.paymentStatus, recurrence: row.recurrence }; };
+    const series = async () => (await db.select().from(bookingSeries).where(eq(bookingSeries.bookingId, c.b))).map(row => ({ status: row.status, anchor: row.anchorLocalDate, time: row.anchorLocalTime, frequency: row.frequency }));
+    const [othersBefore, bookingBefore, seriesBefore] = [await others(), await bookingFields(), await series()];
+    const { id } = await request(c, quote, { type: "cancel_visit", ...base(c.nextDate, quote) });
+    expect((await view(id)).record.request.type).toBe("skip_visit");
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    expect((await jobOf(c.next)).bookingStatus).toBe("cancelled"); // the first appointment only
+    expect(await others()).toEqual(othersBefore); // every later appointment: same dates, times, prices, teams
+    expect(await bookingFields()).toEqual(bookingBefore); // booking date, prices, status and payment untouched
+    expect(await series()).toEqual(seriesBefore); // the recurring schedule untouched
+    expect(f.texts).toHaveLength(1);
+  });
+  it("an appointment only in Launch27 (the customer also has LeadFlow appointments): manual; nothing changed or sent", async () => {
+    const c = await customer({ nextInDays: 5 }), l27Date = addDays(c.nextDate, 2), quote = "Can we skip that cleaning?";
+    await db.insert(leadflowJobs).values({ origin: "launch27_import", launch27BookingId: 88005, bookingId: null, jobDate: l27Date, serviceDateTime: iso(l27Date, "12:00"),
+      customerName: "Nora Fictional", customerPhone: c.phone, bookingStatus: "assigned" } as any);
+    const [l27Before] = await db.select().from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, 88005));
+    const { id } = await request(c, quote, { type: "skip_visit", ...base(l27Date, quote) });
+    expect(await actions.taskBookingSource(db, id)).toEqual({ source: "launch27", launch27BookingIds: [88005] });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("not_run");
+    expect((await view(id)).record.autopilot!.remaining.join(" ")).toContain("This is a Launch27 booking");
+    expect(f.texts).toHaveLength(0);
+    expect((await jobOf(c.next)).bookingStatus).toBe("assigned");
+    const [l27After] = await db.select().from(leadflowJobs).where(eq(leadflowJobs.launch27BookingId, 88005));
+    expect(l27After).toEqual(l27Before);
   });
   it("a one-time booking's cancellation stays a cancellation", async () => {
     const c = await customer({ recurrence: "one-time", nextInDays: 5 }), quote = "Please cancel my cleaning";

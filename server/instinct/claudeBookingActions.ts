@@ -176,15 +176,14 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
   }
 }
 
-/** The customer's LeadFlow appointment(s) on this date are later visits of a recurring booking. Any failure: false (cancel kept). */
+/** The customer's LeadFlow appointment(s) on this date belong to a recurring booking. Any failure: false (cancel kept). */
 async function recurringVisitOn(q: Q, taskId: number, date: string): Promise<boolean> {
   try {
     const task = await readTask(q, taskId);
     const phone = task.customerPhone ? normalizePhone(task.customerPhone) : null;
     if (!phone) return false;
     const visits = (await upcomingVisits(q, phone, getEasternBusinessDate(), { includeContinuations: true })).filter(visit => visit.date === date);
-    // A booking's own first visit can't be skipped (it stays a cancellation request for staff, as before).
-    return visits.length > 0 && visits.every(visit => !visit.canonicalVisit && (visit.recurrence !== "one-time" || visit.continuation === true));
+    return visits.length > 0 && visits.every(visit => visit.recurrence !== "one-time" || visit.continuation === true);
   } catch { return false; }
 }
 
@@ -237,7 +236,20 @@ export async function taskBookingSource(db: Db, taskId: number, today = getEaste
   const task = await readTask(db, taskId);
   const phone = task.customerPhone ? normalizePhone(task.customerPhone) : null;
   if (!phone) return { source: "unknown", launch27BookingIds: [] };
-  return phoneBookingSource(db, phone, (await importedVisitsByPhone(db, today)).get(phone.replace(/\D/g, "").slice(-10)) ?? [], today);
+  return phoneBookingSource(db, phone, (await importedVisitsByPhone(db, today)).get(phone.replace(/\D/g, "").slice(-10)) ?? [], today,
+    (await requestedVisitDates(db, [taskId])).get(taskId) ?? null);
+}
+/** The appointment date each task's booking change asks about (its active record), for the appointment-level decision. */
+async function requestedVisitDates(db: Db, taskIds: number[]): Promise<Map<number, string>> {
+  const result = new Map<number, string>();
+  if (!taskIds.length) return result;
+  const rows = rowsOf(await db.execute(sql`SELECT activeDedupKey, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.request.visitDate')) AS visitDate FROM ops_chat_messages
+    WHERE activeDedupKey IN (${sql.join(taskIds.map(id => sql`${bookingActionKey(id)}`), sql`, `)})`));
+  for (const row of rows) {
+    const id = Number(String(row.activeDedupKey ?? "").split(":").pop()), date = String(row.visitDate ?? "");
+    if (Number.isSafeInteger(id) && /^\d{4}-\d{2}-\d{2}$/.test(date)) result.set(id, date);
+  }
+  return result;
 }
 /** The week-window of imported (Launch27) visits, grouped by the last 10 digits of the phone. One query for all
  * customers, so a screen full of task cards never runs one phone scan per card. */
@@ -245,7 +257,7 @@ async function importedVisitsByPhone(db: Db, today: string): Promise<Map<string,
   const since = new Date(Date.parse(`${today}T12:00:00Z`) - 14 * 86_400_000).toISOString().slice(0, 10);
   // Imported visits keep their Launch27 booking ID (the same rule the rest of LeadFlow uses for imported jobs). A visit of a
   // booking migrated from Launch27 keeps its Launch27 ID too, but it belongs to a LeadFlow booking: native, not Launch27 (Release 2).
-  const rows = rowsOf(await db.execute(sql`SELECT launch27BookingId, bookingStatus, customerPhone FROM leadflow_jobs
+  const rows = rowsOf(await db.execute(sql`SELECT launch27BookingId, bookingStatus, customerPhone, jobDate FROM leadflow_jobs
     WHERE jobDate >= ${since}
       AND (launch27BookingId IS NOT NULL OR origin = 'launch27_import' OR (bookingId IS NULL AND origin = 'leadflow_recurrence'))
       AND (bookingId IS NULL OR bookingId NOT IN (SELECT id FROM bookings WHERE source = 'launch27_migration'))
@@ -262,14 +274,23 @@ async function importedVisitsByPhone(db: Db, today: string): Promise<Map<string,
   }
   return byPhone;
 }
-async function phoneBookingSource(db: Db, phone: string, imported: Array<Record<string, unknown>>, today: string): Promise<TaskBookingSource> {
+async function phoneBookingSource(db: Db, phone: string, imported: Array<Record<string, unknown>>, today: string, visitDate: string | null = null): Promise<TaskBookingSource> {
   // Later visits of a native recurring booking are native LeadFlow visits too (never Launch27).
   const native = await upcomingVisits(db, phone, today, { includeContinuations: true });
   const ids = Array.from(new Set(imported.map(row => Number(row.launch27BookingId)).filter(id => Number.isSafeInteger(id) && id > 0))).slice(0, 3);
-  // LeadFlow first (owner, 2026-12-01, migration finished): a customer with a LeadFlow booking is handled in LeadFlow for
-  // every kind of change, even while Launch27 still holds a copy of the booking. Launch27-only customers stay manual.
-  if (native.length) return { source: "native", launch27BookingIds: [] };
-  if (imported.length) return { source: "launch27", launch27BookingIds: ids };
+  // LeadFlow first, at the appointment level (owner, 2026-12-01, migration finished): the requested appointment decides, for
+  // every kind of change. In LeadFlow: handled in LeadFlow, whether or not Launch27 holds a copy. Only in Launch27: manual.
+  if (visitDate) {
+    if (native.some(visit => visit.date === visitDate)) return { source: "native", launch27BookingIds: [] };
+    const there = imported.filter(row => String(row.jobDate ?? "") === visitDate);
+    if (there.length) return { source: "launch27", launch27BookingIds: Array.from(new Set(there.map(row => Number(row.launch27BookingId))
+      .filter(id => Number.isSafeInteger(id) && id > 0))).slice(0, 3) };
+  }
+  // No appointment identified yet: by customer, as before.
+  if (imported.length && !native.length) return { source: "launch27", launch27BookingIds: ids };
+  if (native.length && !imported.length) return { source: "native", launch27BookingIds: [] };
+  // Both systems: a native appointment chosen explicitly (or matched by Claude's proposal) still uses the native workflow.
+  if (native.length && imported.length) return { source: "both", launch27BookingIds: ids };
   return { source: "unknown", launch27BookingIds: ids };
 }
 /** Most open booking-change tasks looked up in one shared request. */
@@ -292,14 +313,17 @@ export async function taskBookingSources(db: Db, today = getEasternBusinessDate(
   const result: Record<string, TaskBookingSource> = {};
   if (!open.length) return result;
   const imported = await importedVisitsByPhone(db, today);
+  const dates = await requestedVisitDates(db, open.filter(task => withRecord.has(String(task.id))).map(task => task.id));
   const byPhone = new Map<string, TaskBookingSource>();
   for (const task of open) {
     const phone = task.customerPhone ? normalizePhone(task.customerPhone) : null;
     if (!phone) { result[String(task.id)] = { source: "unknown", launch27BookingIds: [] }; continue; }
-    let source = byPhone.get(phone);
+    // Keyed by phone and requested appointment: the same customer can ask about a LeadFlow and a Launch27 appointment.
+    const date = dates.get(task.id) ?? null, key = `${phone}|${date ?? ""}`;
+    let source = byPhone.get(key);
     if (!source) {
-      source = await phoneBookingSource(db, phone, imported.get(phone.replace(/\D/g, "").slice(-10)) ?? [], today);
-      byPhone.set(phone, source);
+      source = await phoneBookingSource(db, phone, imported.get(phone.replace(/\D/g, "").slice(-10)) ?? [], today, date);
+      byPhone.set(key, source);
     }
     result[String(task.id)] = source;
   }
@@ -450,7 +474,8 @@ async function assessVisitChange(q: Q, request: BookingActionRequest, booking: B
   }
   if (kind === "skip_visit") {
     if (booking.recurrence === "one-time" || !isRecurringBookingFrequency(job.frequency)) manual.push("Skipping is for recurring bookings. Use Cancel for a one-time booking, or handle it manually.");
-    else if (job.jobDate === booking.requestedLocalDate) manual.push("This is the booking's first visit. Reschedule it instead, or handle it manually.");
+    // The first appointment too (owner, 2026-12-01): the same step as staff's "Cancel this appointment only", so the rest of
+    // the schedule, its dates, prices and teams stay as they are.
     // Payment safeguards: a card hold or a Cash App payment in progress is a staff decision, as for Cancel.
     if (booking.paymentStatus === "authorized" || booking.paymentStatus === "pending_card") manual.push(`Payment status is "${booking.paymentStatus}". Staff must handle the payment side, so skip it manually.`);
     const [profile] = await q.select({ id: bookingPaymentProfiles.id }).from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1);
