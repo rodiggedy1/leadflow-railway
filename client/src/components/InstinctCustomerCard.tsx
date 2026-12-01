@@ -31,7 +31,8 @@ export function InstinctCustomerCard({ sessionId }: { sessionId: number }) {
     </button>
     {open && <div className="icc-body">
       <p className="icc-note">The same facts Instinct reads before it replies to this customer.</p>
-      {data.scheduledVisits.length > 0 && <div className="icc-block"><h4>Upcoming cleanings</h4><ul>{data.scheduledVisits.map((visit, index) =>
+      {/* The next two only (owner, 2026-12-01); Instinct itself still reads the longer list. */}
+      {data.scheduledVisits.length > 0 && <div className="icc-block"><h4>Next cleanings</h4><ul>{data.scheduledVisits.slice(0, 2).map((visit, index) =>
         <li key={index}><b>{when(visit)}</b><span>{[text(visit.service), text(visit.team) ? `Team: ${visit.team}` : null].filter(Boolean).join(" · ")}</span></li>)}</ul></div>}
       {bookings.map(row => <div className="icc-block" key={String(row.booking)}>
         <h4>{String(row.booking)} <em className={`icc-status icc-${String(row.status)}`}>{String(row.status)}</em></h4>
