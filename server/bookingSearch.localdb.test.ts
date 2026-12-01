@@ -97,6 +97,36 @@ run("searchBookings on a local database", () => {
     expect((await searchBookings(db, "100%", TODAY)).map(result => result.customerName)).toEqual(["Wild 100% _Card"]);
     expect((await searchBookings(db, "_c", TODAY)).map(result => result.customerName)).toEqual(["Wild 100% _Card"]);
   });
+  // Owner, 2026-12-01: past visits must be findable (Elizabeth Jones's October job was folded into her next visit).
+  it("every result shows its last and next visit and lists all visits, past and upcoming, each openable on its own day", async () => {
+    const liz = await booking({ name: "Elizabeth Jones", phone: "+12405550123", address: "4 Maple Ct, Bethesda, MD" });
+    const lizVisit = (date: string, status?: string) => visit({ bookingId: liz, date, status, name: "Elizabeth Jones", phone: "+12405550123", address: "4 Maple Ct, Bethesda, MD" });
+    await lizVisit("2026-10-14", "completed"); await lizVisit("2026-10-28", "cancelled"); await lizVisit(addDays(8)); await lizVisit(addDays(22));
+    const [result] = await searchBookings(db, "elizabeth jones", TODAY);
+    expect(result).toMatchObject({ key: `booking:${liz}`, date: addDays(8), upcoming: true,
+      last: { key: `booking:${liz}`, date: "2026-10-14", status: "completed", upcoming: false, inactive: false },
+      next: { key: `booking:${liz}`, date: addDays(8), upcoming: true, inactive: false }, visitCount: 4 });
+    expect(result.visits.map(v => `${v.date}:${v.status}`)).toEqual([`${addDays(22)}:assigned`, `${addDays(8)}:assigned`, "2026-10-28:cancelled", "2026-10-14:completed"]);
+    expect(result.visits.find(v => v.date === "2026-10-28")!.inactive).toBe(true);
+    // The same for a Launch27 customer's imported visits.
+    for (const [date, status, l27] of [["2026-10-09", "completed", 661001], [addDays(6), "assigned", 661002]] as const)
+      await visit({ bookingId: null, date, status, name: "Elizabeth Joneson", phone: "(301) 555-0177", address: "9 Oak St, Rockville, MD", l27 });
+    const [imported] = await searchBookings(db, "joneson", TODAY);
+    expect(imported).toMatchObject({ kind: "launch27", last: { date: "2026-10-09", status: "completed" }, next: { date: addDays(6) }, visitCount: 2 });
+    expect(imported.visits.map(v => v.key)).toHaveLength(2);
+    expect(imported.visits.every(v => /^leadflow:job:\d+$/.test(v.key))).toBe(true);
+  });
+  it("a booking is found by its visits' own name, phone or address too", async () => {
+    const b = await booking({ name: "Beth J.", phone: "+12025550999", address: "1 Elm St" });
+    await visit({ bookingId: b, date: "2026-10-20", status: "completed", name: "Bethany Jonesworth", phone: "+12025550888", address: "77 Willow Way, Silver Spring, MD" });
+    for (const query of ["jonesworth", "willow way", "(202) 555-0888"]) expect((await searchBookings(db, query, TODAY)).map(r => r.key)).toContain(`booking:${b}`);
+  });
+  it("a full name finds an old visit among hundreds of newer visits of customers with the same surname", async () => {
+    for (let index = 0; index < 400; index++) await visit({ bookingId: null, date: addDays(1 + (index % 80)), name: `Common Smithers ${index}`, phone: `+1410556${String(index).padStart(4, "0")}`, address: `${index} Busy Rd` });
+    await visit({ bookingId: null, date: "2026-10-03", status: "completed", name: "Old Smithers", phone: "+14105559999", address: "1 Quiet Ln" });
+    const names = (await searchBookings(db, "old smithers", TODAY)).map(r => r.customerName);
+    expect(names).toEqual(["Old Smithers"]);
+  });
   it("at most 20 results, and fast with thousands of bookings", async () => {
     const values = Array.from({ length: 3000 }, (_, index) => index);
     for (let start = 0; start < values.length; start += 500) {

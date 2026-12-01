@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CalendarDays, CornerDownLeft, Loader2, MapPin, Phone, Search, X } from "lucide-react";
+import { CalendarDays, ChevronDown, CornerDownLeft, Loader2, MapPin, Phone, Search, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import "./booking-crm-search.css";
 
@@ -7,9 +7,12 @@ import "./booking-crm-search.css";
  * any format, email, address or booking number. Read-only: one request per pause in typing, at most 20 results. Opening a
  * result moves the day list to that booking's appointment and opens it there. The box still filters the day list below
  * exactly as before. Shortcuts: "/" or Ctrl/⌘K. */
+type Visit = { key: string; date: string; status: string; upcoming: boolean; inactive: boolean };
 type Result = {
   kind: "booking" | "launch27"; key: string; customerName: string; customerPhone: string | null; customerEmail: string | null;
   address: string | null; number: string; status: string; frequency: string | null; date: string; upcoming: boolean; inactive: boolean;
+  /** Last and next visit, and every visit newest first (owner, 2026-12-01: past visits must be findable). */
+  last: Visit | null; next: Visit | null; visits: Visit[]; visitCount: number;
 };
 type Model = {
   query: string; setQuery: (value: string) => void; setDate: (value: string) => void; setStatus: (value: any) => void;
@@ -63,7 +66,9 @@ export function BookingCrmSearch({ model }: { model: Model }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const choose = (result: Result) => {
+  // A result opens its primary visit (next, else the latest); Last, Next and All visits open that visit's own day.
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const choose = (result: Pick<Result, "key" | "date" | "inactive">) => {
     model.setView("bookings");
     model.setStatus("All");
     if (result.inactive) model.setShowInactiveAppointments(true);
@@ -104,7 +109,10 @@ export function BookingCrmSearch({ model }: { model: Model }) {
         <span>Try part of the name, the last 4 digits of the phone, or the street.</span></div>}
       {results.map((result, index) => {
         const frequency = frequencyLabel(result.frequency);
-        return <button key={result.key} id={`bcs-result-${index}`} type="button" role="option" aria-selected={index === highlighted}
+        const showVisits = expanded === `${result.kind}:${result.key}`;
+        const visitButton = (visit: Visit, label: string, className: string) => <button type="button" className={className} title={`Open the ${dayLabel(visit.date)} visit`}
+          onClick={event => { event.stopPropagation(); choose(visit); }}><small>{label}</small><span><CalendarDays size={11} />{dayLabel(visit.date)}</span></button>;
+        return <Fragment key={`${result.kind}:${result.key}`}><div id={`bcs-result-${index}`} role="option" aria-selected={index === highlighted}
           className={`bcs-result${index === highlighted ? " is-active" : ""}`} onMouseEnter={() => setHighlighted(index)}
           onMouseDown={event => event.preventDefault()} onClick={() => choose(result)}>
           <span className="bcs-avatar" aria-hidden="true">{initials(result.customerName)}</span>
@@ -117,10 +125,22 @@ export function BookingCrmSearch({ model }: { model: Model }) {
               {result.customerPhone && <span className={phoneMatches(result.customerPhone, debounced) ? "bcs-hit" : undefined}><Phone size={10} />{phoneLabel(result.customerPhone)}</span>}
               {result.customerEmail && !result.customerPhone && <span><Highlight text={result.customerEmail} query={debounced} /></span>}</span>
             {result.address && <span className="bcs-line3"><MapPin size={10} /><Highlight text={result.address} query={debounced} /></span>}
+            {result.visitCount > 0 && <button type="button" className="bcs-all" aria-expanded={showVisits}
+              onClick={event => { event.stopPropagation(); setExpanded(showVisits ? null : `${result.kind}:${result.key}`); }}>
+              All visits ({result.visitCount})<ChevronDown size={11} /></button>}
           </span>
-          <span className={`bcs-when${result.upcoming ? " is-next" : ""}`}><small>{result.upcoming ? "Next" : "Last"}</small><span><CalendarDays size={11} />{dayLabel(result.date)}</span></span>
+          <span className="bcs-whens">
+            {result.last && visitButton(result.last, "Last", "bcs-when")}
+            {result.next && visitButton(result.next, "Next", "bcs-when is-next")}
+          </span>
           {index === highlighted && <CornerDownLeft className="bcs-enter" size={13} aria-hidden="true" />}
-        </button>;
+        </div>
+        {showVisits && <div className="bcs-visits" role="group" aria-label={`All visits: ${result.customerName}`} onMouseDown={event => event.preventDefault()}>
+          {result.visits.map(visit => <button key={`${visit.key}:${visit.date}`} type="button" className={`bcs-visit${visit.upcoming ? " is-upcoming" : ""}${visit.inactive ? " is-inactive" : ""}`}
+            onClick={() => choose(visit)}><span>{dayLabel(visit.date)}</span><em>{statusLabel(visit.status)}</em>{visit.upcoming && <small>Upcoming</small>}</button>)}
+          {result.visitCount > result.visits.length && <p>Showing the latest {result.visits.length} of {result.visitCount} visits.</p>}
+        </div>}
+        </Fragment>;
       })}
       {results.length > 0 && <div className="bcs-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>}
     </div>}
