@@ -1082,8 +1082,6 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               {labelStatus(shownStatus)}
             </span>
           </div>
-          {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup. */}
-          {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
           <button
             type="button"
             aria-label="Close booking detail panel"
@@ -1728,6 +1726,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
             onSaved={message => { setEditPriceFor(null); model.setImportSummary?.(`Price saved. ${message}`); model.refreshBookingAndFunnelQueries?.(); }} />
         )}
         <footer className="bcr-workspace-detail-footer">
+          {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup; with the other booking buttons. */}
+          {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
           {active.source === "booking" && activeCommercialDraft && (
             <button
               type="button"
