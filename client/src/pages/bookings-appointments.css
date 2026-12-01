@@ -25,16 +25,16 @@
 .booking-crm-review .bcr-filters-menu input { margin-top: 2px; accent-color: #6d5cff; }
 .booking-crm-review .bcr-filters-menu small { display: block; margin-top: 3px; color: #8d8d8d; font-size: 10px; line-height: 13px; }
 /* Compact appointment instructions (owner, 2026-12-01): one line + "See note"; the full text opens in place. */
-.bcr-appt-notes { display: flex; gap: 6px; font-size: 10px; line-height: 14px; }
+.bcr-appt-notes { display: flex; gap: 6px; font-size: 13px; line-height: 19.5px; color: #bdbdbd; }
 .bcr-appt-notes > span { flex: 0 0 82px; color: #7c7c7c; }
 .bcr-appt-notes > div { min-width: 0; flex: 1; display: grid; gap: 4px; }
 .bcr-appt-summary { display: flex; align-items: center; gap: 8px; }
-.bcr-appt-summary em { color: #a8a8a8; font-style: normal; }
-.bcr-appt-summary button { padding: 0; border: 0; background: transparent; color: #a99dff; font-size: 10px; font-weight: 600; cursor: pointer; }
+.bcr-appt-summary em { color: #9a9a9a; font-style: normal; }
+.bcr-appt-summary button { padding: 0; border: 0; background: transparent; color: #a99dff !important; font-size: 12px; font-weight: 600; text-decoration: none !important; cursor: pointer; }
 .bcr-appt-summary button:hover { text-decoration: underline; }
-.bcr-appt-own { margin: 0; padding: 3px 8px; border-left: 2px solid #8b7bff; border-radius: 0 5px 5px 0; background: rgba(108, 89, 250, .1); color: #ddd6ff !important;
+.bcr-appt-own { margin: 0; padding: 4px 9px; font-size: 12.5px; line-height: 18px; border-left: 2px solid #8b7bff; border-radius: 0 5px 5px 0; background: rgba(108, 89, 250, .1); color: #ddd6ff !important;
   display: -webkit-box !important; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal !important; }
-.bcr-appt-full { max-height: 220px; overflow: auto; padding: 8px 10px; display: grid; gap: 4px; border: 1px solid #333; border-radius: 6px; background: #161616; color: #c8c8c8; }
+.bcr-appt-full { max-height: 260px; overflow: auto; padding: 8px 10px; font-size: 12.5px; line-height: 18px; display: grid; gap: 4px; border: 1px solid #333; border-radius: 6px; background: #161616; color: #c8c8c8; }
 .bcr-appt-full span { white-space: pre-wrap; overflow-wrap: anywhere; }
 .bcr-appt-full span.own { color: #ddd6ff; }
 .bcr-appt-none { color: #7c7c7c; font-style: normal; }
