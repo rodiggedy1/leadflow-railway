@@ -414,6 +414,15 @@ function BookingPayrollPanel({ active, model }: { active: any; model: any }) {
     setFinalPayout("");
     setReason("");
   }, [active.id]);
+  // Reload the payout when the team, price or status changes while the booking is open (owner, 2026-12-01): before,
+  // a payout first loaded with no team kept showing "could not be loaded" after a team was assigned.
+  const payoutInputs = JSON.stringify([active.key, active.assignedTeamId, active.firstCleaningTotalCents, active.status]);
+  const lastPayoutInputs = useRef(payoutInputs);
+  useEffect(() => {
+    if (lastPayoutInputs.current === payoutInputs) return;
+    lastPayoutInputs.current = payoutInputs;
+    if (active.source === "leadflow" || active.source === "booking") void summaryQuery.refetch();
+  }, [payoutInputs]);
   if (active.source !== "leadflow" && active.source !== "booking") return null;
 
   const summary = summaryQuery.data;
