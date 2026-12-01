@@ -1,0 +1,29 @@
+/* Booking activity (owner, 2026-11-30): compact timeline inside the booking drawer, CRM dark style. */
+.bcr-drawer-tabs { display: flex; gap: 4px; padding: 8px 20px 0; border-bottom: 1px solid #2c2c2c; }
+.bcr-drawer-tabs button { height: 30px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #9a9a9a; font-size: 13px; font-weight: 600; cursor: pointer; }
+.bcr-drawer-tabs button[aria-selected="true"] { border-bottom-color: #6c59fa; color: #f0f0f0; }
+.ba-panel { display: grid; gap: 10px; padding: 4px 0; }
+.ba-muted { margin: 0; color: #8d8d8d; font-size: 12px; }
+.ba-error { margin: 0; color: #e99a9a; font-size: 12px; }
+.ba-origin { margin: 0; padding: 10px 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px 16px; border-radius: 8px; background: #141414; }
+.ba-origin dt { color: #8d8d8d; font-size: 11px; }
+.ba-origin dd { margin: 2px 0 0; color: #f0f0f0; font-size: 13px; font-weight: 600; }
+.ba-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.ba-filters button { height: 26px; padding: 0 10px; border: 1px solid #3a3a3a; border-radius: 999px; background: transparent; color: #bdbdbd; font-size: 12px; cursor: pointer; }
+.ba-filters button[aria-selected="true"] { border-color: #6c59fa; background: rgba(96, 75, 244, .15); color: #fff; }
+.ba-timeline { margin: 0; padding: 0; list-style: none; display: grid; }
+.ba-entry { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; padding: 0 0 12px; }
+.ba-entry::before { content: ""; position: absolute; left: 8px; top: 18px; bottom: 0; width: 1px; background: #2f2f2f; }
+.ba-entry:last-child::before { display: none; }
+.ba-icon { margin-top: 2px; color: #b5b5b5; }
+.ba-icon.ok { color: #7fd1a1; }
+.ba-icon.cancel { color: #ef8a8a; }
+.ba-icon.ai { color: #b9adff; }
+.ba-icon.private { color: #e4bd6a; }
+.ba-body { display: grid; gap: 2px; min-width: 0; }
+.ba-body strong { color: #f0f0f0; font-size: 13px; font-weight: 600; display: flex; gap: 6px; align-items: center; }
+.ba-private { padding: 0 5px; border-radius: 3px; background: rgba(196, 148, 38, .18); color: #e4bd6a; font-size: 10px; font-weight: 700; }
+.ba-meta { color: #8d8d8d; font-size: 11px; }
+.ba-line { color: #d6d6d6; font-size: 12px; line-height: 17px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ba-appointment { color: #c9c0ff; }
+.ba-scope { color: #9a9a9a; }

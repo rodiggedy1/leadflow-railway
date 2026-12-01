@@ -6,6 +6,7 @@ import { PortalRequestPaymentActions } from "@/components/PortalRequestPaymentAc
 import { trpc } from "@/lib/trpc";
 import { BookingTeamMagicLink } from "@/components/BookingTeamMagicLink";
 import { CancelBookingDialog, CancelledPanel, ReinstateDialog } from "@/components/BookingCancelReinstate";
+import { BookingActivityPanel } from "@/components/BookingActivity";
 import { NativeBookingAmountEditor, type NativeBookingAmountSaveControl, type NativeBookingAmountSaveState } from "@/components/NativeBookingAmountEditor";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "@shared/publicBookingPricing";
 import { getBookingArrivalWindowLabel } from "@/lib/bookingArrivalDisplay";
@@ -961,6 +962,9 @@ function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onC
   } | null>(null);
   const amountSaveControlRef = useRef<NativeBookingAmountSaveControl | null>(null);
   const [amountSaveState, setAmountSaveState] = useState<NativeBookingAmountSaveState | null>(null);
+  // Details / Activity (owner, 2026-11-30): each booking opens on its details.
+  const [drawerTab, setDrawerTab] = useState<{ key: string | null; tab: "details" | "activity" }>({ key: null, tab: "details" });
+  const activityShown = Boolean(active) && active.source === "booking" && drawerTab.key === active.key && drawerTab.tab === "activity";
   if (!active) return null;
   const draftMatchesActiveBooking =
     active.source === "booking" && commercialDraft?.bookingKey === active.key;
@@ -1017,7 +1021,14 @@ function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onC
             <X size={18} />
           </button>
         </header>
+        {active.source === "booking" && (
+          <div className="bcr-drawer-tabs" role="tablist" aria-label="Booking views">
+            <button type="button" role="tab" aria-selected={!activityShown} onClick={() => setDrawerTab({ key: active.key, tab: "details" })}>Details</button>
+            <button type="button" role="tab" aria-selected={activityShown} onClick={() => setDrawerTab({ key: active.key, tab: "activity" })}>Activity</button>
+          </div>
+        )}
         <div className="ocr-detail-drawer-scroll bcr-workspace-detail-scroll">
+          {activityShown ? <BookingActivityPanel bookingId={active.id} /> : <>
           <section className="bcr-detail-summary">
             <div>
               <CalendarDays />
@@ -1636,6 +1647,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onC
               </div>
             )}
           </section>
+          </>}
         </div>
         <footer className="bcr-workspace-detail-footer">
           {active.source === "booking" && activeCommercialDraft && (

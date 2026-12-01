@@ -67,6 +67,7 @@ import {
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
 import { persistCanonicalBooking } from "./canonicalBookingPersistence";
 import { cancelCanonicalBooking } from "./bookingCancellationService";
+import { recordBookingChangeSafely, snapshotBooking, type ChangeActor } from "./bookingActivityService";
 import { CancelReinstateError, cancelByStaff, cancellationPreview, cancelledItems, reinstateByStaff, reinstatePreview } from "./bookingCancelReinstateService";
 import {
   applyCanonicalAdditionalServices,
@@ -696,6 +697,8 @@ export async function updateCanonicalBookingDetails(
 }
 
 const notesActor = (ctx: { agent: { agentId: number; agentName: string } }) => ({ id: String(ctx.agent.agentId), name: ctx.agent.agentName });
+/** The signed-in staff member (from the server session), for the booking activity history. */
+const staffActor = (ctx: { agent: { agentId: number; agentName: string } }): ChangeActor => ({ type: "staff", id: String(ctx.agent.agentId), name: ctx.agent.agentName });
 async function cancelCall<T>(run: () => Promise<T>): Promise<T> {
   try { return await run(); }
   catch (error) {
@@ -1192,6 +1195,17 @@ export const bookingsRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
       return notesCall(() => bookingNotes(db, input.bookingId, getEasternBusinessDate()));
     }),
+  /** Booking activity history (owner, 2026-11-30): staff only, read-only. */
+  activity: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive() }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const { bookingActivity } = await import("./bookingActivityService");
+      const result = await bookingActivity(db, input.bookingId);
+      if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found." });
+      return result;
+    }),
   saveGeneralInstructions: bookingsAgentProcedure
     .input(z.object({ bookingId: z.number().int().positive(), text: z.string().max(GENERAL_INSTRUCTIONS_MAX), expectedText: z.string().max(GENERAL_INSTRUCTIONS_MAX).nullable(), append: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
@@ -1232,7 +1246,7 @@ export const bookingsRouter = router({
           .max(20),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db)
         throw new TRPCError({
@@ -1240,13 +1254,17 @@ export const bookingsRouter = router({
           message: "Booking service unavailable.",
         });
       try {
-        return (
+        const before = await snapshotBooking(db, input.bookingId);
+        const result = (
           (await applyInternalAdditionalServices(
             db,
             input.bookingId,
             input.additionalServices
           )) ?? { totalCents: 0, extras: [] }
         );
+        await recordBookingChangeSafely(db, { bookingId: input.bookingId, source: "booking_crm_extras", actor: staffActor(ctx), scope: "booking", jobId: null,
+          before, after: await snapshotBooking(db, input.bookingId) });
+        return result;
       } catch (error) {
         if (error instanceof NativeBookingInputError)
           throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
@@ -1256,14 +1274,24 @@ export const bookingsRouter = router({
 
   updateDetails: bookingsAgentProcedure
     .input(updateCanonicalBookingDetailsInputSchema)
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db)
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "Booking service unavailable.",
         });
-      const updatedBooking = await db.transaction(tx => updateCanonicalBookingDetails(tx, input));
+      const updatedBooking = await db.transaction(async tx => {
+        const before = await snapshotBooking(tx, input.bookingId);
+        const result = await updateCanonicalBookingDetails(tx, input);
+        // Activity history (owner, 2026-11-30): what changed, by the signed-in staff member, in the same transaction.
+        const scheduleChange = input.requestedLocalDate !== undefined || input.requestedLocalTime !== undefined;
+        const canonical = before ? Array.from(before.visits.entries()).find(([, visit]) => visit.date === before.booking.requestedLocalDate)?.[0] ?? null : null;
+        await recordBookingChangeSafely(tx, { bookingId: input.bookingId, source: "booking_crm", actor: staffActor(ctx),
+          scope: scheduleChange ? (input.rescheduleMode === "subsequent" ? "schedule" : "visit") : input.recurrence !== undefined ? "schedule" : "booking",
+          jobId: canonical, before, after: await snapshotBooking(tx, input.bookingId) });
+        return result;
+      });
       await publishNativeBookingRefresh(input.bookingId);
       return updatedBooking;
     }),
@@ -1281,7 +1309,7 @@ export const bookingsRouter = router({
     }),
   cancel: bookingsAgentProcedure
     .input(z.object({ id: z.number().int().positive() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db)
         throw new TRPCError({
@@ -1298,12 +1326,15 @@ export const bookingsRouter = router({
           code: "NOT_FOUND",
           message: "Booking not found.",
         });
+      const before = await snapshotBooking(db, input.id);
       const cancelled = await cancelCanonicalBooking(db, input.id);
       if (!cancelled)
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Booking not found.",
         });
+      await recordBookingChangeSafely(db, { bookingId: input.id, source: "booking_crm_cancel", actor: staffActor(ctx), scope: "booking", jobId: null,
+        before, after: await snapshotBooking(db, input.id) });
       await publishNativeBookingRefresh(input.id);
       return cancelled;
     }),

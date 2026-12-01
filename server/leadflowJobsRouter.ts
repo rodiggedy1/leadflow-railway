@@ -1276,29 +1276,36 @@ export const leadflowJobsRouter = router({
     return result;
   }),
 
-  cancel: bookingsAgentProcedure.input(z.object({ jobId: z.number().int().positive() })).mutation(async ({ input }) => {
+  cancel: bookingsAgentProcedure.input(z.object({ jobId: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    const existing = await db.select({ id: leadflowJobs.id, bookingStatus: leadflowJobs.bookingStatus }).from(leadflowJobs).where(eq(leadflowJobs.id, input.jobId)).limit(1);
+    const existing = await db.select({ id: leadflowJobs.id, bookingStatus: leadflowJobs.bookingStatus, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.id, input.jobId)).limit(1);
     const job = existing[0];
     if (!job) throw new Error("LeadFlow job not found.");
     if (job.bookingStatus.toLowerCase() === "cancelled") return { id: job.id, bookingStatus: "cancelled" };
+    const { recordBookingChangeSafely, snapshotBooking } = await import("./bookingActivityService");
+    const before = job.bookingId ? await snapshotBooking(db, job.bookingId) : null;
     await db.update(leadflowJobs).set({
       bookingStatus: "cancelled",
       nextOccurrenceCreatedAt: new Date(),
     }).where(eq(leadflowJobs.id, job.id));
+    // Activity history (owner, 2026-11-30): a LeadFlow booking's appointment cancelled on the Day Board, by whom.
+    if (job.bookingId) await recordBookingChangeSafely(db, { bookingId: job.bookingId, source: "day_board_cancel", scope: "visit", jobId: job.id,
+      actor: { type: "staff", id: String(ctx.agent.agentId), name: ctx.agent.agentName }, before, after: await snapshotBooking(db, job.bookingId) });
     broadcastCleanerPortalJobsChanged();
     await refreshNativeOperations({ visitIds: [job.id] }, "Day Board cancel"); // a native visit's operations row leaves (Release 2)
     return { id: job.id, bookingStatus: "cancelled" };
   }),
 
-  update: bookingsAgentProcedure.input(updateInput).mutation(async ({ input }) => {
+  update: bookingsAgentProcedure.input(updateInput).mutation(async ({ input, ctx }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
     const result = await db.transaction(async (tx) => {
       const existing = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.id, input.jobId)).limit(1).for("update");
       const job = existing[0];
       if (!job) throw new Error("LeadFlow job not found.");
+      const activity = job.bookingId ? await import("./bookingActivityService") : null;
+      const before = activity && job.bookingId ? await activity.snapshotBooking(tx, job.bookingId) : null;
       const jobDate = input.jobDate ?? job.jobDate;
       const oldTime = operationalBookingLocalTime(job.serviceDateTime);
       const jobTime = input.jobTime ?? oldTime;
@@ -1312,6 +1319,10 @@ export const leadflowJobsRouter = router({
         });
       }
       if (input.frequency) await tx.update(leadflowJobs).set({ frequency: input.frequency }).where(eq(leadflowJobs.id, job.id));
+      // Activity history (owner, 2026-11-30): a LeadFlow booking's appointment changed on the Day Board, in this transaction.
+      if (activity && job.bookingId) await activity.recordBookingChangeSafely(tx, { bookingId: job.bookingId, source: "day_board", jobId: job.id,
+        scope: input.rescheduleMode === "subsequent" ? "schedule" : "visit", actor: { type: "staff", id: String(ctx.agent.agentId), name: ctx.agent.agentName },
+        before, after: await activity.snapshotBooking(tx, job.bookingId) });
       return { id: job.id, jobDate, jobTime, frequency: input.frequency ?? job.frequency };
     });
     broadcastCleanerPortalJobsChanged();
