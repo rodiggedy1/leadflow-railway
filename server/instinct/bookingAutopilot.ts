@@ -18,7 +18,6 @@ import {
 import type { CustomerTask } from "../../shared/claudeCustomerTasks";
 import type { BookingActionDb } from "./claudeBookingActions";
 import { definitelyNotSent, sendTeamNotice, type TeamNoticeDeps } from "./bookingTeamNotice";
-import { customerSmsHistory, customerSmsIds, customerSmsTurnAfter } from "./customerSmsFreshness";
 
 type Send = (input: { to: string; content: string; fromNumberId?: string }) => Promise<{ success: boolean; messageId?: string; error?: string }>;
 export interface AutopilotDeps extends Partial<TeamNoticeDeps> {
@@ -61,18 +60,12 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   const reasons: string[] = [];
   if ("email" in task || "call" in task || typeof task.sessionId !== "number") return "off";
   const bookAgain = record.request.type === "book_again";
-  // Book again by text makes a new LeadFlow booking from the customer's LeadFlow booking: its own checks (assessment).
-  const source = bookAgain ? { source: "native" as const } : await actions.taskBookingSource(db, taskId);
-  if (source.source !== "native") reasons.push(source.source === "launch27" ? "This is a Launch27 booking: make the change in Launch27."
-    : source.source === "both" ? "The customer has Launch27 and LeadFlow bookings: check which one they mean." : "LeadFlow couldn't confirm which booking system this is.");
+  // No separate booking-system check (owner, 2026-12-01): the checks below only ever find the customer's LeadFlow
+  // appointment on that date, so the change goes ahead whenever that LeadFlow appointment is found.
   if (!assessment || !assessment.executable || !(bookAgain ? assessment.bookAgain : assessment.visit)) reasons.push(...(assessment?.manualReasons.length ? assessment.manualReasons : ["LeadFlow couldn't match exactly one appointment."]));
-  if (record.request.type === "reschedule_visit" && !record.request.newTime && !assessment?.visit?.arrivalWindow) reasons.push("The customer didn't give the new time.");
-  // Short gap (a clarification threshold): only once the customer has confirmed it is fine.
-  if (record.request.type === "reschedule_visit" && assessment?.shortGap && !record.request.shortGapConfirmed)
-    reasons.push(`The new date is only ${assessment.shortGap.days} day${assessment.shortGap.days === 1 ? "" : "s"} from the cleaning on ${formatBookingDate(assessment.shortGap.date)}, and the customer hasn't confirmed that's fine. Ask them whether to keep it or adjust the schedule.`);
-  const latest = await latestCustomerMessage(db, task as SmsTask);
-  if (latest === "newer") reasons.push("The customer sent another message after this request. Read it before changing the booking.");
-  if (latest === "unknown") reasons.push("LeadFlow couldn't confirm this is the customer's latest message.");
+  // No new time: the visit keeps its current time (or its arrival window). A short gap to the next cleaning is noted, not a
+  // stop (owner, 2026-12-01): the customer's request goes ahead.
+  // A later text from the customer no longer stops the change (owner, 2026-12-01).
   if (reasons.length) return finish("not_run", [], Array.from(new Set(reasons)));
 
   // 2. Execute (exactly once, the existing function), as LeadFlow AI, without claiming the task. Book again: the booking copied.
@@ -97,13 +90,17 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   done.push(`Verified: ${current.verification!.explanation}`);
   const remaining: string[] = [];
   // Flags for staff (nothing is charged): possible fees, and known conflicts from the existing scheduling information.
-  for (const warning of assessment!.warnings) if (/^Within 24 hours/.test(warning)) remaining.push(`Fee check: ${warning}`);
+  // Notes for staff, never a stop and never "partly handled" (owner, 2026-12-01): late fee, short gap, money, no time given.
+  for (const warning of assessment!.warnings) if (/^Within 24 hours/.test(warning)) done.push(`Fee check: ${warning}`);
+  for (const warning of assessment!.warnings) if (/^(Short gap|The customer didn't state a time)/.test(warning)) done.push(`Note: ${warning}`);
+  // Money on a cancelled or skipped booking is left as it is (owner, 2026-12-01): noted, and the task is still handled.
+  for (const warning of assessment!.warnings) if (/^Money on this booking/.test(warning)) done.push(warning);
   if (record.request.type === "reschedule_visit") {
     // Flagged for staff; the customer's reschedule itself goes ahead. A schedule change checks every moved appointment.
     const ids = current.execution!.series?.moved.map(move => move.jobId) ?? [current.execution!.jobId], conflicts: string[] = [];
     for (const id of ids) for (const conflict of await knownScheduleConflicts(db, id)) if (!conflicts.includes(conflict)) conflicts.push(conflict);
-    for (const conflict of conflicts.slice(0, 5)) remaining.push(`Possible schedule conflict: ${conflict}`);
-    if (conflicts.length > 5) remaining.push(`Possible schedule conflict: ${conflicts.length - 5} more on later appointments. Check the Day Board.`);
+    for (const conflict of conflicts.slice(0, 5)) done.push(`Possible schedule conflict: ${conflict}`);
+    if (conflicts.length > 5) done.push(`Possible schedule conflict: ${conflicts.length - 5} more on later appointments. Check the Day Board.`);
   }
 
   // Book again: nothing is charged. No team and no saved card are normal for a new booking (owner, 2026-12-01): they are
@@ -163,14 +160,6 @@ function changeLine(record: BookingActionRecord): string {
   return `Added cleaning instructions to ${before}${change?.scope === "future" ? " and every later appointment" : ""}: “${change?.instructions ?? ""}”.`;
 }
 
-/** "latest" when no customer message arrived after this request; "unknown" when the request can't be found in the conversation. */
-async function latestCustomerMessage(db: BookingActionDb, task: SmsTask): Promise<"latest" | "newer" | "unknown"> {
-  const [row] = rowsOf(await db.execute(sql`SELECT messageHistory FROM conversation_sessions WHERE id = ${task.sessionId}`));
-  const history = customerSmsHistory(row?.messageHistory);
-  const anchor = history?.find(turn => turn.role === "user" && customerSmsIds(turn).includes(task.sourceMessageId));
-  if (!history || !anchor) return "unknown";
-  return history.some(turn => turn !== anchor && turn.role === "user" && customerSmsTurnAfter(history, turn, anchor)) ? "newer" : "latest";
-}
 
 /** Known conflicts for the team on the new date, from the existing scheduling information only (read-only). */
 export async function knownScheduleConflicts(db: BookingActionDb, jobId: number): Promise<string[]> {

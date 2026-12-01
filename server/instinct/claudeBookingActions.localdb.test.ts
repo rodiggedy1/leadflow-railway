@@ -147,7 +147,9 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     expect((await actions.verifyBookingAction(db, id, ana, verifyOptions())).status).toBe("verified");
   });
 
-  it("cancels a one-time booking with no payment taken; blocks recurring, holds, payments and Cash App", async () => {
+  // Owner, 2026-12-01: money on the booking no longer stops a cancellation. The booking is cancelled, the money is left
+  // exactly as it is (nothing refunded, released or charged) and noted for staff.
+  it("cancels a one-time booking; with a payment, a card hold or Cash App it still cancels and leaves the money untouched", async () => {
     const phone = newPhone(), date = addDays(today(), 9);
     const b = await booking({ phone, date, time: "11:00" }); const j = await visit(b, date, "11:00");
     const id = await task(phone, "Please cancel my cleaning", { type: "cancel_visit", visitDate: date, newDate: null, newTime: null, evidenceQuote: "cancel my cleaning" });
@@ -158,14 +160,21 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     expect(verified.status).toBe("verified");
     expect(verified.confirmation!.text).toMatch(/has been cancelled\. If you'd like to book again, just reply here\. – Maids in Black$/);
 
+    const money = async () => ({
+      holds: ((await pool.query("SELECT id, status, amountCents FROM payment_authorizations ORDER BY id")) as any)[0],
+      cashApp: ((await pool.query("SELECT id, status, amountCents FROM booking_cash_app_payments ORDER BY id")) as any)[0] });
     const reasons = async (setup: (bookingId: number) => Promise<void>, options: Parameters<typeof booking>[0]) => {
       const bookingId = await booking(options); const jobId = await visit(bookingId, options.date, options.time);
       await setup(bookingId);
       const t = await task(options.phone, "Please cancel my cleaning", { type: "cancel_visit", visitDate: options.date, newDate: null, newTime: null, evidenceQuote: "cancel my cleaning" });
       const v = await actions.getBookingActionView(db, t);
-      await expect(actions.executeBookingAction(db, t, { revision: 1, jobId, availabilityConfirmed: false }, ana)).rejects.toThrow();
-      expect((await bookingOf(bookingId)).status).not.toBe("cancelled");
-      return v!.assessment!.manualReasons.join(" ");
+      expect(v!.assessment).toMatchObject({ executable: true, manualReasons: [] });
+      const paymentBefore = (await bookingOf(bookingId)).paymentStatus, moneyBefore = await money();
+      await actions.executeBookingAction(db, t, { revision: 1, jobId, availabilityConfirmed: false }, ana);
+      expect((await bookingOf(bookingId)).status).toBe("cancelled");
+      expect((await bookingOf(bookingId)).paymentStatus).toBe(paymentBefore); // nothing refunded, released or charged
+      expect(await money()).toEqual(moneyBefore);
+      return v!.assessment!.warnings.join(" ");
     };
     // Owner, 2026-12-01: cancelling one appointment of a recurring booking (its first one too) is that appointment's skip,
     // the same step as staff's "Cancel this appointment only"; it is executable.
@@ -173,18 +182,18 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     const asSkip = await actions.getBookingActionView(db, await task(weeklyPhone, "Please cancel my cleaning", { type: "cancel_visit", visitDate: date, newDate: null, newTime: null, evidenceQuote: "cancel my cleaning" }));
     expect(asSkip!.record.request.type).toBe("skip_visit");
     expect(asSkip!.assessment).toMatchObject({ executable: true, manualReasons: [] });
-    expect(await reasons(async () => {}, { phone: newPhone(), date, time: "11:00", paymentStatus: "captured" })).toContain('Payment status is "captured"');
+    expect(await reasons(async () => {}, { phone: newPhone(), date, time: "11:00", paymentStatus: "captured" })).toContain('Money on this booking: payment status is "captured"');
     expect(await reasons(async bookingId => {
       const now = new Date();
       const [profile] = await db.insert(bookingPaymentProfiles).values({ bookingId, funnelRecordId: 700000 + ++seq, paymentStatus: "card_on_file", createdAt: now, updatedAt: now });
       await db.insert(paymentAuthorizations).values({ bookingPaymentProfileId: Number((profile as any).insertId), customerPhone: "+13025550000", stripeCustomerId: "cus_test",
         stripePaymentMethodId: "pm_test", amountCents: 20000, status: "authorized" });
-    }, { phone: newPhone(), date, time: "11:00" })).toContain("A card hold exists");
+    }, { phone: newPhone(), date, time: "11:00" })).toContain("Money on this booking: the card is pre-authorized (a card hold exists).");
     expect(await reasons(async bookingId => {
       await db.execute(sql`INSERT INTO booking_cash_app_payments (bookingId, bookingPaymentProfileId, attempt, status, amountCents, idempotencyKey, returnToken, createdAt, updatedAt)
         VALUES (${bookingId}, 1, 1, 'paid', 20000, ${`idem-${bookingId}`}, ${`ret-${bookingId}`}, NOW(3), NOW(3))`).catch(() => undefined);
       await db.update(bookings).set({ paymentStatus: "paid" }).where(eq(bookings.id, bookingId));
-    }, { phone: newPhone(), date, time: "11:00" })).toMatch(/Payment status is "paid"|Cash App/);
+    }, { phone: newPhone(), date, time: "11:00" })).toMatch(/Money on this booking: (payment status is "paid"|a Cash App payment)/);
   });
 
   it("native bookings only: a Launch27 visit on the same phone and date is never selected", async () => {
@@ -457,11 +466,13 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
 
   it("invalid proposals are dropped silently and the task stays manual", async () => {
     const phone = newPhone();
-    for (const proposal of [{ type: "reschedule_visit" }, { type: "move", visitDate: "2026-12-01", newDate: null, newTime: null, evidenceQuote: "x" },
-      { type: "cancel_visit", visitDate: "2026-12-01", newDate: null, newTime: null, evidenceQuote: "not in the message" }, "garbage"]) {
+    for (const proposal of [{ type: "reschedule_visit" }, { type: "move", visitDate: "2026-12-01", newDate: null, newTime: null, evidenceQuote: "x" }, "garbage"]) {
       const id = await task(phone, "Please cancel", proposal);
       expect(await actions.getBookingActionView(db, id)).toBeNull();
       expect((await taskOf(id)).status).toBe("unclaimed");
     }
+    // Owner, 2026-12-01: a valid proposal whose quote isn't word for word in the message is kept, never dropped.
+    const kept = await task(phone, "Please cancel", { type: "cancel_visit", visitDate: "2026-12-01", newDate: null, newTime: null, evidenceQuote: "not in the message" });
+    expect((await actions.getBookingActionView(db, kept))!.record.request.type).toBe("cancel_visit");
   });
 });

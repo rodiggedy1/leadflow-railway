@@ -94,10 +94,10 @@ run("Book again by text on a real local TiDB (fake AI texts; nothing charged)", 
   afterAll(async () => { await pool?.end(); });
   beforeEach(() => { process.env.DATABASE_URL = url; });
 
-  it("the switch is on from the start; every other switch still starts off", () => {
+  // Owner, 2026-12-01: every switch is on unless staff turned it off.
+  it("the switch is on from the start, like every other switch", () => {
     expect(AUTOPILOT_SWITCH_KEYS).toContain("autoBookingBookAgain");
-    expect(autopilotSettingDefault("autoBookingBookAgain")).toBe("true");
-    for (const key of AUTOPILOT_SWITCH_KEYS.filter(key => key !== "autoBookingBookAgain")) expect(autopilotSettingDefault(key)).toBe("false");
+    for (const key of AUTOPILOT_SWITCH_KEYS) expect(autopilotSettingDefault(key)).toBe("true");
   });
 
   it("“I'd like to book again next Friday”: booked by itself as a one-time copy at their last price, card attached, same team, on the schedule; no second text", async () => {
@@ -197,9 +197,10 @@ run("Book again by text on a real local TiDB (fake AI texts; nothing charged)", 
     expect(made.bookedByAgentId).toBe(11);
   });
 
-  it("the proposal is only kept when the customer's words are quoted exactly; other proposals are unchanged", async () => {
+  // Owner, 2026-12-01: a quote that isn't word for word in the message no longer drops the proposal; an invalid one still is.
+  it("the proposal is kept even when its quote isn't word for word; an invalid proposal is still dropped", async () => {
     const c = await customer(), d = addDays(today(), 9);
-    expect((await text(c.phone, c.name, "book again Friday", ask(d, "something else"))).attached).toBe(false);
+    expect((await text(c.phone, c.name, "book again Friday", ask(d, "something else"))).attached).toBe(true);
     expect((await text(c.phone, c.name, "book again Friday", { type: "book_again", visitDate: "not-a-date", newDate: null, newTime: null, evidenceQuote: "book again Friday" })).attached).toBe(false);
   });
 

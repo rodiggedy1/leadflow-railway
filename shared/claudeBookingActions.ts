@@ -136,9 +136,9 @@ export const AUTOPILOT_ACTION_SETTINGS: Partial<Record<BookingActionType, string
   reschedule_visit: "autoBookingReschedule", cancel_visit: "autoBookingCancel", skip_visit: "autoBookingSkip", update_instructions: "autoBookingInstructions",
   book_again: "autoBookingBookAgain",
 };
-/** Book again by text is switched ON from the start (owner, 2026-12-01); every other switch starts off. */
+/** Every switch is ON unless staff turned it off in Settings (owner, 2026-12-01: Instinct does what the customer asks). */
 export const AUTOPILOT_BOOK_AGAIN_SETTING = "autoBookingBookAgain";
-export const autopilotSettingDefault = (key: string) => key === AUTOPILOT_BOOK_AGAIN_SETTING ? "true" : "false";
+export const autopilotSettingDefault = (_key: string) => "true";
 /** A permanent change to a recurring schedule has its own switch (owner, 2026-11-30), independent of one-appointment moves. */
 export const AUTOPILOT_SERIES_RESCHEDULE_SETTING = "autoBookingRescheduleSeries";
 export const autopilotSettingFor = (request: Pick<BookingActionRequest, "type" | "scope">): string | undefined =>
