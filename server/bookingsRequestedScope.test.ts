@@ -9,6 +9,8 @@ const read = (file: string) => readFileSync(new URL(file, root), "utf8");
 const original = (file: string) => execFileSync("git", ["show", `${baseline}:${file}`], { cwd: root, encoding: "utf8", maxBuffer: 5_000_000 });
 
 function withoutSavedHoldSupport(file: string, source: string): string {
+  // Up to 7 bathrooms (owner, 2026-12-01): the only change to the Cash App quote check.
+  if (file === "server/bookingCashAppRouter.ts") source = source.replace("    bathrooms: z.number().int().min(1).max(7),\n", "    bathrooms: z.number().int().min(1).max(5),\n");
   if (file === "server/bookingPaymentAdminRouter.ts") {
     source = source.replace('import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";\n', "");
     const start = source.indexOf("  placeHold: agentProcedure");
