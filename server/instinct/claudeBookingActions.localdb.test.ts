@@ -215,9 +215,9 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     await expect(actions.executeBookingAction(db, nativeTask, { revision: 1, jobId: l27, availabilityConfirmed: true }, ana)).rejects.toThrow(/visit for this booking change has changed/);
     expect(await jobOf(l27)).toEqual(l27Before);
     expect(await bookingOf(b)).toMatchObject({ requestedLocalDate: nativeDate, requestedLocalTime: "10:00" });
-    // Same customer (both systems): the native appointment, identified unambiguously, still executes and verifies
-    // automatically, and the Launch27 visit is untouched.
-    expect((await actions.taskBookingSource(db, nativeTask)).source).toBe("both");
+    // Same customer (both systems): LeadFlow first (owner, 2026-12-01); the native appointment, identified unambiguously,
+    // executes and verifies automatically, and the Launch27 visit is untouched.
+    expect((await actions.taskBookingSource(db, nativeTask)).source).toBe("native");
     expect((await actions.getBookingActionView(db, nativeTask))!.assessment).toMatchObject({ executable: true, visit: { jobId: j } });
     expect((await actions.executeBookingAction(db, nativeTask, { revision: 1, jobId: j, availabilityConfirmed: true }, ana)).executedNow).toBe(true);
     const mixedVerified = await actions.verifyBookingAction(db, nativeTask, ana, verifyOptions());
@@ -263,11 +263,12 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     // Imported recurrence row without a booking id (no Launch27 id stored) is still Launch27
     const recPhone = newPhone(); await l27Job(recPhone, addDays(today(), 3), null, "leadflow_recurrence");
     expect(await actions.taskBookingSource(db, await task(recPhone, ask, null))).toEqual({ source: "launch27", launch27BookingIds: [] });
-    // Both systems: "both" (notice shown with the L27 link; a native appointment keeps the native workflow)
+    // Both systems: LeadFlow first (owner, 2026-12-01, migration finished): handled in LeadFlow, no Launch27 notice
     const bothPhone = newPhone(), bothDate = addDays(today(), 6), bothL27 = 800000 + ++seq;
     const bb = await booking({ phone: bothPhone, date: bothDate, time: "10:00" }); await visit(bb, bothDate, "10:00");
     await l27Job(bothPhone, addDays(today(), 2), bothL27);
-    expect(await actions.taskBookingSource(db, await task(bothPhone, ask, null))).toEqual({ source: "both", launch27BookingIds: [bothL27] });
+    expect(await actions.taskBookingSource(db, await task(bothPhone, ask, null))).toEqual({ source: "native", launch27BookingIds: [] });
+    expect(bothL27).toBeGreaterThan(800000); // the Launch27 copy exists but is not used
     // No bookings anywhere: unknown (manual)
     expect(await actions.taskBookingSource(db, await task(newPhone(), ask, null))).toEqual({ source: "unknown", launch27BookingIds: [] });
     // One shared answer for every card: same results as one-by-one; completed and non-booking tasks are never looked up.

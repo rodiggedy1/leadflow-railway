@@ -150,26 +150,42 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
     // Instructions are proposed only with the customer's instructions; staff can still set one up by hand.
     if (p.type === "update_instructions" && !p.instructions?.trim()) return false;
     const matching = task.items.find(item => item.evidenceQuote === p.evidenceQuote);
+    // Cancelling one appointment of a recurring LeadFlow booking is a skip (owner, 2026-12-01): that visit is cancelled and
+    // the schedule continues. A one-time booking's cancellation stays a cancellation.
+    const asSkip = p.type === "cancel_visit" && await recurringVisitOn(tx, task.id, p.visitDate);
+    const type = asSkip ? "skip_visit" as const : p.type;
     const now = Date.now();
     await insertRecord(tx, {
       version: 1, taskId: task.id, source: "claude", itemId: matching?.id ?? (task.items.length === 1 ? task.items[0].id : null),
-      request: { type: p.type, visitDate: p.visitDate, jobId: null, newDate: p.type === "reschedule_visit" ? p.newDate : null,
+      request: { type, visitDate: p.visitDate, jobId: null, newDate: p.type === "reschedule_visit" ? p.newDate : null,
         newTime: p.type === "reschedule_visit" ? p.newTime : null, evidenceQuote: p.evidenceQuote,
         // Reschedule (owner, 2026-11-30): "future" only when the customer asked for a permanent change; one appointment otherwise.
         ...(p.type === "reschedule_visit" && p.scope === "future" ? { scope: "future" as const } : {}),
         ...(p.type === "reschedule_visit" && p.shortGapConfirmed === true ? { shortGapConfirmed: true } : {}),
-        ...(isVisitChangeType(p.type) ? normalizeRequest({ type: p.type, visitDate: p.visitDate, jobId: null, newDate: null, newTime: null, evidenceQuote: p.evidenceQuote,
+        ...(isVisitChangeType(type) ? normalizeRequest({ type, visitDate: p.visitDate, jobId: null, newDate: null, newTime: null, evidenceQuote: p.evidenceQuote,
           scope: p.scope ?? "visit", instructions: p.instructions ?? null, teamId: null, teamName: p.teamName ?? null,
           ...(p.type === "update_instructions" && translations.success && (translations.data.es || translations.data.pt)
             ? { teamTranslations: { source: p.instructions!.trim(), es: translations.data.es ?? null, pt: translations.data.pt ?? null } } : {}) }) : {}) },
       revision: 1, status: "proposed", execution: null, verification: null, confirmation: null,
-      history: [{ action: "proposed", actor: null, at: now, note: "Proposed by Claude" }],
+      history: [{ action: "proposed", actor: null, at: now, note: asSkip ? "Proposed by Claude (cancel one appointment of a recurring booking = skip it)" : "Proposed by Claude" }],
     });
     return true;
   } catch (error) {
     console.warn("[ClaudeBookingAction] proposal not attached:", error instanceof Error ? error.message : "unknown");
     return false;
   }
+}
+
+/** The customer's LeadFlow appointment(s) on this date are later visits of a recurring booking. Any failure: false (cancel kept). */
+async function recurringVisitOn(q: Q, taskId: number, date: string): Promise<boolean> {
+  try {
+    const task = await readTask(q, taskId);
+    const phone = task.customerPhone ? normalizePhone(task.customerPhone) : null;
+    if (!phone) return false;
+    const visits = (await upcomingVisits(q, phone, getEasternBusinessDate(), { includeContinuations: true })).filter(visit => visit.date === date);
+    // A booking's own first visit can't be skipped (it stays a cancellation request for staff, as before).
+    return visits.length > 0 && visits.every(visit => !visit.canonicalVisit && (visit.recurrence !== "one-time" || visit.continuation === true));
+  } catch { return false; }
 }
 
 // ───────────────────────── visits and the fresh assessment ─────────────────────────
@@ -250,10 +266,10 @@ async function phoneBookingSource(db: Db, phone: string, imported: Array<Record<
   // Later visits of a native recurring booking are native LeadFlow visits too (never Launch27).
   const native = await upcomingVisits(db, phone, today, { includeContinuations: true });
   const ids = Array.from(new Set(imported.map(row => Number(row.launch27BookingId)).filter(id => Number.isSafeInteger(id) && id > 0))).slice(0, 3);
-  if (imported.length && !native.length) return { source: "launch27", launch27BookingIds: ids };
-  if (native.length && !imported.length) return { source: "native", launch27BookingIds: [] };
-  // Both systems: a native appointment chosen explicitly (or matched by Claude's proposal) still uses the native workflow.
-  if (native.length && imported.length) return { source: "both", launch27BookingIds: ids };
+  // LeadFlow first (owner, 2026-12-01, migration finished): a customer with a LeadFlow booking is handled in LeadFlow for
+  // every kind of change, even while Launch27 still holds a copy of the booking. Launch27-only customers stay manual.
+  if (native.length) return { source: "native", launch27BookingIds: [] };
+  if (imported.length) return { source: "launch27", launch27BookingIds: ids };
   return { source: "unknown", launch27BookingIds: ids };
 }
 /** Most open booking-change tasks looked up in one shared request. */
