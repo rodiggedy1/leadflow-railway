@@ -892,7 +892,34 @@ const appointmentRowLabel = (appointment: { state: string; bookingVisit: boolean
   appointment.state === "scheduled" || appointment.state === "past"
     ? (appointment.bookingVisit ? "First visit" : "Recurring visit")
     : APPOINTMENT_STATE[appointment.state] ?? appointment.state;
-function AppointmentItem({ appointment, highlighted, onReinstate }: { appointment: any; highlighted: boolean; onReinstate?: (jobId: number) => void }) {
+// Appointment instructions, compact (owner, 2026-12-01): the booking's shared notes are shown once (Notes section); each
+// appointment shows one line and "See note" opens exactly what the team sees. Only what is special to this appointment is
+// previewed. Display only: the stored instructions and what the cleaners receive are unchanged.
+const instructionLines = (text: string | null | undefined) => (text ?? "").split("\n").map(line => line.trim()).filter(Boolean);
+function AppointmentInstructions({ text, general, recorded }: { text: string | null; general: string | null; recorded: string[] }) {
+  const [open, setOpen] = useState(false);
+  const all = instructionLines(text);
+  if (!all.length) return <p><span>Instructions</span><em className="bcr-appt-none">None</em></p>;
+  const shared = new Set(instructionLines(general));
+  const shown = new Set(recorded.flatMap(note => instructionLines(note)));
+  const own = all.filter(line => !shared.has(line) && !shown.has(line));
+  const sharedCount = all.filter(line => shared.has(line)).length;
+  const summary = sharedCount && own.length ? "Booking notes + appointment note" : sharedCount ? "Standard booking notes" : own.length ? "Appointment note" : "Appointment notes below";
+  return (
+    <div className="bcr-appt-notes">
+      <span>Instructions</span>
+      <div>
+        <div className="bcr-appt-summary">
+          <em>{summary}</em>
+          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide" : "See note"}</button>
+        </div>
+        {!open && own.length > 0 && <p className="bcr-appt-own" title={own.join("\n")}>{own.join(" · ")}</p>}
+        {open && <div className="bcr-appt-full" aria-label="Instructions the team sees">{all.map((line, index) => <span key={index} className={shared.has(line) ? "" : "own"}>{line}</span>)}</div>}
+      </div>
+    </div>
+  );
+}
+function AppointmentItem({ appointment, highlighted, onReinstate, general }: { appointment: any; highlighted: boolean; onReinstate?: (jobId: number) => void; general?: string | null }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => { if (highlighted) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [highlighted]);
   return (
@@ -906,7 +933,8 @@ function AppointmentItem({ appointment, highlighted, onReinstate }: { appointmen
       </header>
       {highlighted && <small className="bcr-appointment-selected">Selected appointment</small>}
       <p><span>Team</span>{appointment.teamName ?? "Unassigned"}{appointment.bookingVisit ? " · booking's first visit" : ""}</p>
-      <p><span>Instructions</span>{appointment.instructions?.trim() ? appointment.instructions : "None"}</p>
+      <AppointmentInstructions text={appointment.instructions} general={general ?? null}
+        recorded={appointment.changes.filter((change: any) => change.kind === "update_instructions").map((change: any) => String(change.label).replace(/^Instructions added: /, "").replace(/ \(this and future appointments\)$/, ""))} />
       {appointment.changes.filter((change: any) => change.kind === "update_instructions").map((change: any, index: number) => (
         <p key={`note-${change.at}-${index}`} className="bcr-appointment-note">
           <span>Note</span>{String(change.label).replace(/^Instructions added: /, "")} · {change.by}, {new Date(change.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
@@ -930,6 +958,8 @@ function BookingAppointmentsSection({ model, onReinstate }: { model: any; onRein
   const upcoming = list.filter(appointment => appointment.date >= today);
   const past = list.filter(appointment => appointment.date < today).reverse();
   const pastShown = showPast || past.some(appointment => appointment.jobId === highlighted);
+  // The booking's shared notes (customer's notes + general note), shown once in the Notes section.
+  const general = [...(Array.isArray(model.active?.specialRequestNotes) ? model.active.specialRequestNotes : []), model.active?.companyNotes ?? ""].filter(Boolean).join("\n") || null;
   return (
     <section className="bcr-editor-section bcr-appointments" aria-label="Appointments">
       <div className="bcr-section-title"><div><small>APPOINTMENTS</small><h3>Each visit, as on the Day Board</h3></div></div>
@@ -939,14 +969,14 @@ function BookingAppointmentsSection({ model, onReinstate }: { model: any; onRein
         : list.length === 0 ? <p className="bcr-home-line">No appointments scheduled yet.</p>
         : <>
           <small className="bcr-appointments-group">Upcoming</small>
-          {upcoming.length ? upcoming.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} />)
+          {upcoming.length ? upcoming.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} general={general} />)
             : <p className="bcr-home-line">No upcoming appointments.</p>}
           {past.length > 0 && (
             <button type="button" className="bcr-appointments-toggle" onClick={() => setShowPast(!pastShown)}>
               {pastShown ? "Hide past appointments" : `Show past appointments (${past.length})`}
             </button>
           )}
-          {pastShown && past.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} />)}
+          {pastShown && past.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} general={general} />)}
         </>}
     </section>
   );
