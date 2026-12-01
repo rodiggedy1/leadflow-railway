@@ -92,7 +92,7 @@ describe("strict flat SMS model contract", () => {
     expect(smsBookingQuoteFieldsSchema.safeParse({ [key]: "untrusted" }).success).toBe(false);
   });
   it.each([
-    { bedrooms: -1 }, { bedrooms: 8 }, { bathrooms: 0 }, { bathrooms: 6 },
+    { bedrooms: -1 }, { bedrooms: 8 }, { bathrooms: 0 }, { bathrooms: 8 }, /* up to 7 bathrooms (owner, 2026-12-01) */
     { condition: 0 }, { condition: 11 }, { condition: 1.5 }, { bedrooms: "2" },
     { maidCount: 0 }, { maidCount: 5 }, { hourCount: 0 }, { hourCount: 9 },
     { serviceId: "office" }, { pricingMode: "commercial" }, { recurrence: "fortnightly" },
