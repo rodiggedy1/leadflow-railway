@@ -39,6 +39,7 @@ import { createNativeRecordReader } from "./nativeRecords";
 import { createLazyReadDb, type ReadDb } from "./readDb";
 import { resolveInstinctInstallation } from "./service";
 import { createRequestVerifier } from "./verify";
+import { assessBookAgain, bookAgainKey, makeBookAgain } from "./bookAgainAction";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 export type BookingActionDb = Db;
@@ -149,6 +150,15 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
     if (p.type === "reschedule_visit" && !p.newDate) return false;
     // Instructions are proposed only with the customer's instructions; staff can still set one up by hand.
     if (p.type === "update_instructions" && !p.instructions?.trim()) return false;
+    // Book again by text (owner, 2026-12-01): visitDate is the new cleaning's date; newTime the customer's time, if given.
+    if (p.type === "book_again") {
+      await insertRecord(tx, { version: 1, taskId: task.id, source: "claude",
+        itemId: task.items.find(item => item.evidenceQuote === p.evidenceQuote)?.id ?? (task.items.length === 1 ? task.items[0].id : null),
+        request: { type: "book_again", visitDate: p.visitDate, jobId: null, newDate: null, newTime: p.newTime, evidenceQuote: p.evidenceQuote },
+        revision: 1, status: "proposed", execution: null, verification: null, confirmation: null,
+        history: [{ action: "proposed", actor: null, at: Date.now(), note: "Proposed by Claude (book again)" }] });
+      return true;
+    }
     const matching = task.items.find(item => item.evidenceQuote === p.evidenceQuote);
     // Cancelling one appointment of a recurring LeadFlow booking is a skip (owner, 2026-12-01): that visit is cancelled and
     // the schedule continues. A one-time booking's cancellation stays a cancellation.
@@ -349,17 +359,25 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   const phaseA = isVisitChangeType(request.type);
   let visitChange: AssessmentResult["visitChange"], change: BookingActionAssessment["change"], teamRecipient: TeamRecipient | undefined;
   let shortGap: BookingActionAssessment["shortGap"];
+  let bookAgain: BookingActionAssessment["bookAgain"];
   const done = (resolved: Resolved | null, newTime: string | null = null, paymentStatus: string | null = null): AssessmentResult => ({
     assessment: { executable: manual.length === 0, manualReasons: manual, warnings,
       visit: resolved ? visitOf(resolved.booking, resolved.job) : null, paymentStatus,
       effectiveNewTime: newTime, requiresAvailabilityConfirmation: request.type === "reschedule_visit" || request.type === "reassign_team",
-      ...(change ? { change } : {}), ...(teamRecipient ? { teamRecipient } : {}), ...(shortGap !== undefined ? { shortGap } : {}) },
+      ...(change ? { change } : {}), ...(teamRecipient ? { teamRecipient } : {}), ...(shortGap !== undefined ? { shortGap } : {}), ...(bookAgain ? { bookAgain } : {}) },
     resolved, newTime, ...(visitChange ? { visitChange } : {}) });
   if (!CLAUDE_BOOKING_ACTIONS_ENABLED) manual.push("Booking changes are switched off. Handle this task manually.");
   if (!isSmsTask(task)) { manual.push("Booking changes are available on SMS tasks only."); return done(null); }
   if (task.status === "done") manual.push("This task is already done.");
   const phone = normalizePhone(task.customerPhone);
   if (!phone) { manual.push("This task has no usable customer phone number."); return done(null); }
+  // Book again by text (owner, 2026-12-01): a new booking copied from the customer's latest one (its own checks).
+  if (request.type === "book_again") {
+    const checked = await assessBookAgain(q as Db, phone, request, now);
+    manual.push(...checked.manual); warnings.push(...checked.warnings); bookAgain = checked.plan?.preview;
+    if (!checked.plan && !manual.length) manual.push("The booking to copy could not be prepared.");
+    return done(null);
+  }
   // Reschedule (owner, 2026-11-30) works on any upcoming appointment, like the Phase A changes.
   const { bookings: bookingRows, jobs } = await customerRecords(q, phone, options.forUpdate === true, phaseA || request.type === "reschedule_visit");
   if (!bookingRows.length) { manual.push("No LeadFlow booking was found for this customer's phone number."); return done(null); }
@@ -546,6 +564,7 @@ export async function editBookingAction(db: Db, taskId: number, input: { revisio
 }
 function normalizeRequest(request: BookingActionRequest): BookingActionRequest {
   const base = { type: request.type, visitDate: request.visitDate, jobId: request.jobId, newDate: request.newDate, newTime: request.newTime, evidenceQuote: request.evidenceQuote };
+  if (request.type === "book_again") return { ...base, jobId: null, newDate: null };
   if (request.type === "reschedule_visit") return { ...base, ...(request.scope === "future" ? { scope: "future" as const } : {}),
     ...(request.shortGapConfirmed === true ? { shortGapConfirmed: true } : {}) };
   if (!isVisitChangeType(request.type)) return request.type === "cancel_visit" ? { ...base, newDate: null, newTime: null } : base;
@@ -559,6 +578,7 @@ function normalizeRequest(request: BookingActionRequest): BookingActionRequest {
 function summary(request: BookingActionRequest): string {
   const visit = `visit ${request.visitDate}${request.jobId ? ` (visit #${request.jobId})` : ""}`;
   const scope = request.scope === "future" ? "this and later visits" : "this visit only";
+  if (request.type === "book_again") return `Book again (one-time) on ${request.visitDate}${request.newTime ? ` at ${request.newTime}` : " (same time as before)"}`;
   if (request.type === "skip_visit") return `Skip ${visit}`;
   if (request.type === "update_instructions") return `Add cleaning instructions to ${visit} (${scope})`;
   if (request.type === "reassign_team") return `Reassign the team for ${visit} to ${request.teamName ?? (request.teamId ? `team #${request.teamId}` : "?")} (${scope})`;
@@ -614,6 +634,7 @@ export async function executeBookingAction(db: Db, taskId: number,
   input: { revision: number; jobId: number; availabilityConfirmed: boolean; teamNotice?: { cleanerProfileId: number | null; text: string | null } }, actor: TaskActor,
   options: { now?: Date; updateCanonicalBookingDetails?: UpdateCanonical; claimTask?: boolean } = {}): Promise<{ record: BookingActionRecord; executedNow: boolean }> {
   const now = options.now ?? new Date();
+  if ((await readRecord(db, taskId))?.record.request.type === "book_again") return executeBookAgain(db, taskId, input, actor, { now, claimTask: options.claimTask });
   let result: { record: BookingActionRecord; executedNow: boolean };
   try {
     result = await db.transaction(async tx => {
@@ -710,6 +731,65 @@ export async function executeBookingAction(db: Db, taskId: number,
   }
   return result;
 }
+/** Book again: the confirmation the customer gets (the usual booking confirmation text, sent when the booking is made). */
+export const BOOK_AGAIN_CONFIRMATION_NOTE = "The customer gets the usual booking confirmation text (sent when the booking was made).";
+/** Book again by text (owner, 2026-12-01): checks again, makes the booking with the existing Book again step (exactly once:
+ * a fixed key per task and revision), puts it on the schedule with the same team when that team is free that day, then
+ * records it as executed. jobId is the booking being copied, checked against the fresh assessment. After it is recorded,
+ * the usual booking confirmation goes out and the schedule views refresh. Nothing is charged or pre-authorized. */
+async function executeBookAgain(db: Db, taskId: number, input: { revision: number; jobId: number }, actor: TaskActor,
+  options: { now: Date; claimTask?: boolean }): Promise<{ record: BookingActionRecord; executedNow: boolean }> {
+  let result: { record: BookingActionRecord; executedNow: boolean };
+  let madeId: number | null = null;
+  try {
+    const found = await readRecord(db, taskId) ?? fail("NOT_FOUND", "Booking change not found.");
+    if (found.record.status !== "proposed") return { record: found.record, executedNow: false };
+    if (found.record.revision !== input.revision) fail("CONFLICT", "This booking change was edited. Refresh and review it before executing.");
+    const task = await readTask(db, taskId);
+    if (task.status === "done") fail("PRECONDITION_FAILED", "This task is already done.");
+    const { manual, plan } = await assessBookAgain(db, task.customerPhone, found.record.request, options.now);
+    if (manual.length || !plan) fail("PRECONDITION_FAILED", manual.join(" ") || "This booking can't be made.");
+    if (plan!.source.bookingId !== input.jobId) fail("CONFLICT", "The booking to copy has changed. Refresh and review it.");
+    const made = await makeBookAgain(db, plan!, bookAgainKey(taskId, found.record.revision), actor);
+    madeId = made.bookingId;
+    if (!made.visit) fail("CONFLICT", `Booked as ${made.publicBookingNumber}, but it could not be put on the schedule. Check it in the Booking CRM.`);
+    result = await db.transaction(async tx => {
+      const current = await lockRecord(tx, taskId) ?? fail("NOT_FOUND", "Booking change not found.");
+      const { rowId, record } = current;
+      if (record.status !== "proposed") return { record, executedNow: false };
+      const lockedTask = await lockTask(tx, taskId);
+      const at = options.now.getTime(), preview = plan!.preview;
+      const next: BookingActionRecord = { ...record, status: "executed",
+        execution: { by: actor, at, bookingId: made.bookingId, jobId: made.visit!.id, publicBookingNumber: made.publicBookingNumber, canonicalVisit: true,
+          previous: { date: plan!.source.date, time: plan!.source.time },
+          expected: { date: preview.date, time: preview.time, arrivalWindow: preview.arrivalWindow, cancelled: false },
+          availabilityConfirmed: false, lateRescheduleWarning: false,
+          bookAgain: { sourceBookingId: plan!.source.bookingId, sourcePublicBookingNumber: plan!.source.publicBookingNumber, priceCents: preview.priceCents,
+            card: preview.card, teamName: made.teamName, teamNote: made.teamNote } },
+        history: [...record.history, { action: "executed", actor, at,
+          note: `Booked again: ${made.publicBookingNumber} (one-time) on ${preview.date} ${preview.time}, copied from ${plan!.source.publicBookingNumber}` }] };
+      if (lockedTask.status === "unclaimed" && options.claimTask !== false) {
+        lockedTask.owner = actor; lockedTask.status = "claimed"; lockedTask.claimedAt = at;
+        lockedTask.activity.push({ action: "claimed", actor, at, note: "Claimed to execute the booking change." });
+        await persistence().saveTask(tx, lockedTask);
+      }
+      await saveRecord(tx, rowId, next);
+      return { record: next, executedNow: true };
+    });
+  } catch (error) {
+    await recordFailure(db, taskId, actor, error);
+    throw error;
+  }
+  if (result.executedNow && madeId !== null) {
+    const bookingId = madeId;
+    void (await import("../bookingCompletionNotifications")).sendBookingCompletionNotifications(bookingId)
+      .catch(error => console.error("[ClaudeBookingAction] book again: booking confirmation failed:", error instanceof Error ? error.message : "unknown"));
+    try { (await import("../cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh only */ }
+    try { (await import("../sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }
+    await (await import("../nativeOperationsRefresh")).refreshNativeOperations({ bookingIds: [bookingId] }, "AI book again");
+  }
+  return result;
+}
 function visitChangeNote(number: string, job: JobRow, change: NonNullable<NonNullable<BookingActionRecord["execution"]>["change"]>): string {
   const scope = change.scope === "future" ? ` and ${change.changedJobIds.length - 1} later visit(s); later new visits follow automatically` : " (this visit only)";
   const next = change.continuation ? `; next visit ${change.continuation.date} ${change.continuation.created ? "created" : "kept"} (original cadence)` : "";
@@ -767,9 +847,15 @@ export async function verifyBookingAction(db: Db, taskId: number, actor: TaskAct
       lockedTask.activity.push({ action: "item_completed", actor: execution.by, at, note: item.id });
       await persistence().saveTask(tx, lockedTask);
     }
-    const next: BookingActionRecord = { ...record, status: "verified", verification,
-      confirmation: { text: confirmation, status: "ready", by: null, at: null },
-      history: [...record.history, { action: "verified", actor, at, note: `${check.method === "instinct" ? "Instinct verifier" : "Exact re-read"}: ${check.explanation}`.slice(0, 300) }] };
+    const verifiedEntry = { action: "verified" as const, actor, at, note: `${check.method === "instinct" ? "Instinct verifier" : "Exact re-read"}: ${check.explanation}`.slice(0, 300) };
+    // Book again: the customer gets the usual booking confirmation when the booking is made, so there is no second text.
+    const next: BookingActionRecord = record.request.type === "book_again"
+      ? { ...record, status: "closed", verification, confirmation: { text: BOOK_AGAIN_CONFIRMATION_NOTE, status: "skipped", by: actor, at },
+        history: [...record.history, verifiedEntry, { action: "confirmation_skipped", actor, at, note: BOOK_AGAIN_CONFIRMATION_NOTE },
+          ...(lockedTask.status !== "done" ? [{ action: "closed" as const, actor, at, note: "Task left open for staff to mark done." }] : [])] }
+      : { ...record, status: "verified", verification,
+        confirmation: { text: confirmation, status: "ready", by: null, at: null },
+        history: [...record.history, verifiedEntry] };
     await saveRecord(tx, rowId, next);
     return next;
   });
@@ -786,6 +872,14 @@ async function checkStoredState(db: Db, task: CustomerTask, record: BookingActio
   }
   // A change to the recurring schedule: every moved appointment and the schedule itself are read back exactly.
   if (record.execution?.series) return seriesReadback(db, record);
+  // Book again: the new booking and its appointment are read back exactly (one-time, on the date and time made).
+  if (record.request.type === "book_again") {
+    const direct = await directReadback(db, record);
+    const [made] = await db.select({ recurrence: bookings.recurrence, status: bookings.status }).from(bookings).where(eq(bookings.id, record.execution!.bookingId)).limit(1);
+    if (direct.outcome === "verified" && (made?.recurrence !== "one-time" || made.status === "cancelled"))
+      return { outcome: "not_verified", method: "direct_readback", explanation: `The new booking is ${made?.status ?? "missing"} (${made?.recurrence ?? "?"}), expected an active one-time booking.` };
+    return direct.outcome === "verified" ? { ...direct, explanation: `${record.execution!.publicBookingNumber} is booked for ${record.execution!.expected.date} at ${record.execution!.expected.time} (one-time).` } : direct;
+  }
   let instinctNote = "";
   try {
     const result = await verifyWithInstinct(task, record, options);

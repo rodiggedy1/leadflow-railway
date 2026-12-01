@@ -41,6 +41,13 @@ export type InstinctChange = { action: string; before: string | null; after: str
 export function instinctChange(record: BookingActionRecord, weekday = false): InstinctChange {
   const execution = record.execution;
   const type = record.request.type;
+  // Book again by text (owner, 2026-12-01): a new one-time booking copied from the customer's last one.
+  if (type === "book_again") {
+    const after = execution ? when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow, weekday) : when(record.request.visitDate, record.request.newTime, null, weekday);
+    const from = execution?.bookAgain?.sourcePublicBookingNumber ?? null;
+    return { action: execution ? "Booked again" : "Book again requested", before: from ? `Copied from ${from}` : null, after,
+      line: <>{execution ? <b>{after}</b> : after}{execution ? ` · ${execution.publicBookingNumber}` : ""}</> };
+  }
   if (!execution) {
     const label = type === "reschedule_visit" ? "Reschedule requested" : type === "cancel_visit" ? "Cancellation requested" : type === "skip_visit" ? "Skip requested"
       : type === "update_instructions" ? "Instructions update requested" : "Team change requested";

@@ -342,6 +342,14 @@ const DEFAULT_SETTINGS = [
     description: "Saves the customer's instructions and texts the assigned team in its language.",
     fieldType: "toggle",
   },
+  // Book again by text (owner-approved 2026-12-01): ON from the start, at the owner's request.
+  {
+    key: "autoBookingBookAgain",
+    value: "true",
+    label: "AI: book again by text",
+    description: "When a returning customer texts to book again and gives a date, LeadFlow books the same cleaning as their last LeadFlow booking as a one-time cleaning: same details, the price of their last cleaning, their saved card attached (nothing charged), the same team when it is free that day (otherwise Unassigned). They get the usual booking confirmation text. Changes, a regular schedule or no earlier LeadFlow booking stay with staff.",
+    fieldType: "toggle",
+  },
   // Rolling native recurring visits (owner-approved 2026-11-30): off until the owner turns it on.
   {
     key: "nativeRecurrenceHorizon",

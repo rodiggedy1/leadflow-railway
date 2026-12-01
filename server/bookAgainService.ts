@@ -16,7 +16,8 @@ import { addOfficeNote } from "./bookingNotesService";
  * the customer's saved card attached so it can be pre-authorized with the existing step. Nothing is charged here. The
  * customer gets the usual booking confirmation (sent by the caller, as New booking does). */
 type Db = NonNullable<Awaited<ReturnType<typeof import("./db").getDb>>>;
-type Agent = { agentId: number; agentName: string };
+/** Staff, or LeadFlow AI (book again by text, owner 2026-12-01: no staff ID). */
+type Agent = { agentId: number | null; agentName: string };
 const SERVICES = ["standard", "deep", "moveout"] as const;
 const FREQUENCIES = ["one-time", "weekly", "biweekly", "monthly"] as const;
 const HOME_TYPES = ["House", "Apartment", "Townhome", "Condo"] as const;
@@ -131,7 +132,7 @@ export async function bookAgain(db: Db, input: BookAgainInput, agent: Agent) {
   const result = await db.transaction(async tx => {
     const persisted = await persistCanonicalBooking(tx as unknown as Db, built.prepared, {
       paymentMethod: card ? "card" : "invoice", funnelSource: "internal", bookingSource: "popup", funnelStage: "booked", initialBookingStatus: "needs_attention",
-      bookedByAgentId: agent.agentId, bookedByAgentName: agent.agentName, companyNotes: source.companyNotes,
+      bookedByAgentId: agent.agentId ?? undefined, bookedByAgentName: agent.agentName, companyNotes: source.companyNotes,
     });
     const bookingId = persisted.bookingId;
     if (!persisted.created) return { bookingId, created: false, card: null };
@@ -153,7 +154,7 @@ export async function bookAgain(db: Db, input: BookAgainInput, agent: Agent) {
     }
     // Both bookings say where the other came from (staff notes: Notes and Activity).
     const [created] = await tx.select({ publicBookingNumber: bookings.publicBookingNumber }).from(bookings).where(eq(bookings.id, bookingId)).limit(1);
-    const actor = { id: String(agent.agentId), name: agent.agentName };
+    const actor = { id: agent.agentId === null ? "leadflow-ai" : String(agent.agentId), name: agent.agentName };
     await addOfficeNote(tx as never, { bookingId, text: `Booked again from ${source.publicBookingNumber}.`, actor });
     await addOfficeNote(tx as never, { bookingId: source.id, text: `Booked again as ${created.publicBookingNumber} for ${input.requestedLocalDate}.`, actor });
     return { bookingId, created: true, card: card ? { brand: card.brand, last4: card.last4 } : null };

@@ -11,6 +11,7 @@ import {
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import "./claude-booking-change.css";
 import { InstinctCompletionDetail, instinctOutcome } from "./InstinctCompletion";
+import { BookAgainDialog } from "./BookAgainDialog";
 export { InstinctCompactCard, instinctOutcome } from "./InstinctCompletion";
 
 /** Booking changes on SMS customer task cards: ONE card for every action type (owner-approved unified design,
@@ -99,7 +100,7 @@ const nativeRecord = (view: BookingActionView | null) => Boolean(view && (view.r
 /** Pure decision, tested on its own. Anything other than a confirmed native booking is manual. */
 export function manualBookingChange(task: CustomerTask, view: BookingActionView | null,
   source: { source: "native" | "launch27" | "both" | "unknown"; launch27BookingIds: number[] } | null | undefined, sourceFailed: boolean): ManualBookingChange {
-  if (!needsBookingSource(task, view)) return null;
+  if (!needsBookingSource(task, view) || view?.record.request.type === "book_again") return null;
   if (sourceFailed) return { source: "unknown", launch27BookingIds: [] };
   if (!source || source.source === "native") return null;
   return { source: source.source, launch27BookingIds: source.launch27BookingIds };
@@ -358,6 +359,9 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
   const instinct = record ? instinctOutcome(task, data) : null;
   const aiSummary = instinct ? <InstinctCompletionDetail task={task} state={instinct} />
     : record?.autopilot ? <AutopilotSummary record={record} task={task} /> : null;
+  if (record?.request.type === "book_again") return <BookAgainChange task={task} data={data!} record={record} aiSummary={aiSummary} busy={busy} run={run}
+    approve={() => execute.mutateAsync({ id: task.id, revision: record.revision, jobId: data!.assessment!.bookAgain!.sourceBookingId, availabilityConfirmed: false })}
+    check={() => verify.mutateAsync({ id: task.id })} dismissIt={() => dismiss.mutateAsync({ id: task.id, revision: record.revision })} feedback={feedback} />;
   if (record && record.status !== "proposed") {
     const action = actionOf(record.request.type)!;
     const confirmation = record.confirmation;
@@ -417,6 +421,63 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
   }
   return <>{aiSummary}<ProposedCard task={task} manual={manual} data={data} record={record} fetching={fetching} busy={busy} run={run} refresh={refresh}
     setup={setup} edit={edit} dismiss={dismiss} execute={execute} onCancelSetup={onCancelSetup} error={error} setError={setError} /></>;
+}
+
+/** Book again by text (owner-approved 2026-12-01): the new one-time booking LeadFlow makes from the customer's last LeadFlow
+ * booking. Before approval: what will be booked, with Approve, Edit in Book again (the CRM popup, prefilled) and Dismiss.
+ * After: the booking made, checked, and that the customer gets the usual booking confirmation text. */
+const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+function BookAgainChange({ task, data, record, aiSummary, busy, run, approve, check, dismissIt, feedback }: {
+  task: CustomerTask; data: BookingActionView; record: BookingActionRecord; aiSummary: ReactNode; busy: boolean;
+  run: (request: () => Promise<unknown>) => Promise<void>; approve: () => Promise<unknown>; check: () => Promise<unknown>; dismissIt: () => Promise<unknown>; feedback: ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  const execution = record.execution, made = execution?.bookAgain;
+  if (record.status !== "proposed" && execution) {
+    const when = visitWhen(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow);
+    const lines = [made ? `One-time · copied from ${made.sourcePublicBookingNumber} · ${money(made.priceCents)}` : null,
+      made?.card ? `${made.card.brand ?? "Card"} •••• ${made.card.last4} attached · nothing charged` : made ? "No saved card: send the card link" : null,
+      made ? (made.teamName ? `Team: ${made.teamName}` : `Unassigned${made.teamNote ? ` · ${made.teamNote}` : ""}`) : null];
+    if (record.status === "executed" || record.status === "verification_failed") return <section className="cbc-card" aria-label="Booking change">
+      <CardTop pill="Booked · not verified" tone="warn" />
+      {aiSummary}
+      <Summary main={<>Booked {execution.publicBookingNumber} · {when}</>} sub={lines.filter(Boolean).join(" · ")} />
+      <p className="cbc-muted">The booking was made and will not be made again. Check it in the Booking CRM.</p>
+      {record.verification && <p className="cbc-muted">{record.verification.explanation}</p>}
+      <button type="button" className="cbc-secondary" disabled={busy} onClick={() => void run(check)}>
+        {busy ? <><Loader2 aria-hidden="true" />Checking…</> : <><RefreshCw aria-hidden="true" />Check again</>}</button>
+      {feedback}
+    </section>;
+    return <section className="cbc-card cbc-card-done" aria-label="Booking change">
+      {aiSummary}
+      <p className="cbc-done-line"><CheckCircle2 aria-hidden="true" />Booked again · {execution.publicBookingNumber} · Verified · Usual booking confirmation to the customer</p>
+      <p className="cbc-muted">{when} · {lines.filter(Boolean).join(" · ")} · by {execution.by.name}</p>
+    </section>;
+  }
+  const assessment = data.assessment, plan = assessment?.bookAgain;
+  const blocking = assessment?.manualReasons ?? [], notes = assessment?.warnings ?? [];
+  return <section className="cbc-card" aria-label="Booking change">
+    <CardTop pill={blocking.length ? "Needs attention" : "Book again"} tone={blocking.length ? "warn" : "claude"} />
+    {aiSummary}
+    {task.sourceText?.trim() && <p className="cbc-quote">“{task.sourceText}”</p>}
+    {plan ? <div className="cbc-summary"><b>Book again · {visitWhen(plan.date, plan.time, plan.arrivalWindow)}</b>
+      <span>One-time cleaning, copied from {plan.sourcePublicBookingNumber}</span>
+      <span>{[plan.serviceName, plan.bedrooms !== null ? `${plan.bedrooms} bed` : null, plan.bathrooms !== null ? `${plan.bathrooms} bath` : null].filter(Boolean).join(" · ")}{plan.extras.length ? ` · ${plan.extras.join(", ")}` : ""}</span>
+      <span>{plan.address}</span>
+      <span>{money(plan.priceCents)} · {plan.card ? `${plan.card.brand ?? "Card"} •••• ${plan.card.last4} attached (nothing charged)` : "No saved card"}</span>
+      <span>{plan.team ? `Team: ${plan.team.name} (if free that day)` : "Unassigned"}</span></div>
+      : <p className="cbc-muted">Book again for {visitWhen(record.request.visitDate, record.request.newTime, null)}.</p>}
+    {blocking.map(reason => <p key={reason} className="cbc-block-box">{reason}</p>)}
+    {notes.map(note => <p key={note} className="cbc-note-box">{note}</p>)}
+    {feedback}
+    <div className="cbc-actions">
+      <button type="button" className="cbc-primary" disabled={busy || !plan || blocking.length > 0} onClick={() => void run(approve)}>
+        {busy ? <><Loader2 aria-hidden="true" />Booking…</> : "Approve booking"}</button>
+      {plan && <button type="button" className="cbc-secondary" disabled={busy} onClick={() => setEditing(true)}>Edit in Book again</button>}
+      <button type="button" className="cbc-link cbc-link-muted" disabled={busy} onClick={() => void run(dismissIt)}>Dismiss</button>
+    </div>
+    {editing && plan && <BookAgainDialog bookingId={plan.sourceBookingId} onClose={() => setEditing(false)} onOpenBooking={() => setEditing(false)} />}
+  </section>;
 }
 
 /** Claude's proposal or a staff set-up, before approval: every field is edited here and saved automatically. */
