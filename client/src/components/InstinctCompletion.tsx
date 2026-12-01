@@ -107,8 +107,9 @@ export function instinctSteps(record: BookingActionRecord): InstinctStep[] {
   // Book again by text: the team it got (or why not), and the usual booking confirmation text instead of a separate one.
   const made = record.request.type === "book_again" ? record.execution?.bookAgain : undefined;
   if (made) {
+    // No team is normal for a new booking (owner, 2026-12-01): shown as a plain step, never as a problem.
     steps.push(made.teamName ? { key: "team", label: "Cleaning team assigned", detail: made.teamName, at: execution!.at, state: "ok" }
-      : { key: "team", label: "No team yet: choose one", detail: made.teamNote, at: execution!.at, state: "warn" });
+      : { key: "schedule", label: "On the schedule (Unassigned)", detail: null, at: execution!.at, state: "ok" });
     if (record.verification?.outcome === "verified") steps.push({ key: "customer", label: "Booking confirmation sent to the customer", detail: "The usual booking confirmation text",
       at: record.confirmation?.at ?? null, state: "ok" });
     return steps;

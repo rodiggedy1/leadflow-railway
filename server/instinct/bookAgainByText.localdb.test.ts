@@ -135,15 +135,17 @@ run("Book again by text on a real local TiDB (fake AI texts; nothing charged)", 
     expect((await bookingsOf(c.phone)).find((row: any) => row.id !== c.bookingId)).toMatchObject({ requestedLocalDate: date, requestedLocalTime: "14:00" });
   });
 
-  it("their team is off that day: booked as Unassigned, and the card asks staff to choose a team", async () => {
+  it("their team is off that day: booked as Unassigned, still handled (no team is normal for a new booking)", async () => {
     const c = await customer(), date = addDays(today(), 8), quote = "same as last time please, next Thursday";
     await db.insert(teamDayUnavailability).values({ teamId: team, date } as any);
     const { id } = await text(c.phone, c.name, quote, ask(date, quote));
-    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("open");
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
     const made = (await bookingsOf(c.phone)).find((row: any) => row.id !== c.bookingId);
     expect(made.assignmentStatus).toBe("unassigned");
     expect(await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, made.id))).toEqual([expect.objectContaining({ jobDate: date, bookingStatus: "unassigned", teamId: null })]);
-    expect((await view(id)).record.autopilot!.remaining).toEqual([expect.stringMatching(/^Team: Fictional Team BA is marked unavailable on .+ The booking is Unassigned: choose a team\.$/)]);
+    const run = (await view(id)).record.autopilot!;
+    expect(run.remaining).toEqual([]);
+    expect(run.done).toContainEqual(expect.stringMatching(/^On the schedule as Unassigned \(Fictional Team BA is marked unavailable on .+\)\.$/));
   });
 
   it("no saved card: still booked (nothing to attach); staff are asked to send the card link", async () => {
@@ -203,7 +205,8 @@ run("Book again by text on a real local TiDB (fake AI texts; nothing charged)", 
     const c = await customer({ team: false }), date = addDays(today(), 14), quote = "please book again on the 28th";
     const { id } = await text(c.phone, c.name, quote, ask(date, quote));
     expect((await view(id)).assessment!.warnings).toContain("The earlier booking had no team: the booking goes on as Unassigned. Choose a team.");
-    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("open");
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
+    expect((await view(id)).record.autopilot!.done).toContain("On the schedule as Unassigned.");
     const made = (await bookingsOf(c.phone)).find((row: any) => row.id !== c.bookingId);
     expect(await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, made.id))).toEqual([expect.objectContaining({ bookingStatus: "unassigned" })]);
     expect(await placeBookedBookingOnSchedule(made.id)).toBe(false); // already there, never twice
