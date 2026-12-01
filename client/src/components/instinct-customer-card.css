@@ -20,3 +20,4 @@
 .icc-block dl { margin: 0; display: grid; grid-template-columns: 84px 1fr; gap: 4px 10px; font-size: 12.5px; }
 .icc-block dt { color: #8fb3a5; }
 .icc-block dd { margin: 0; color: #e3f4ec; overflow-wrap: anywhere; }
+.icc-prices span { display: block; }

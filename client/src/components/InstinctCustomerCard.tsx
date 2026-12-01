@@ -40,8 +40,12 @@ export function InstinctCustomerCard({ sessionId }: { sessionId: number }) {
           <dt>Extras</dt><dd>{Array.isArray(row.extras) ? (row.extras as string[]).join(", ") : String(row.extras ?? "none")}</dd>
           {text(row.address) && <><dt>Address</dt><dd>{String(row.address)}</dd></>}
           <dt>How often</dt><dd>{String(row.howOften ?? "")}</dd>
-          <dt>Prices</dt><dd>{[text(row.firstCleaningPrice) ? `First ${row.firstCleaningPrice}` : null, text(row.regularCleaningPrice) ? `Regular ${row.regularCleaningPrice}` : null,
-            row.nextCleaning ? `Next (${day((row.nextCleaning as Row).date)}) ${(row.nextCleaning as Row).price ?? ""}` : null].filter(Boolean).join(" · ") || "—"}</dd>
+          <dt>Prices</dt><dd className="icc-prices">{(() => {
+            const next = row.nextCleaning as Row | undefined;
+            const lines = [text(row.firstCleaningPrice) ? `First cleaning ${row.firstCleaningPrice}` : null, text(row.regularCleaningPrice) ? `Regular ${row.regularCleaningPrice}` : null,
+              next && text(next.price) ? `Next (${day(next.date)}) ${next.price}` : null].filter(Boolean) as string[];
+            return lines.length ? lines.map(line => <span key={line}>{line}</span>) : "—";
+          })()}</dd>
           <dt>Payment</dt><dd>{String(row.payment ?? "")}</dd>
         </dl>
       </div>)}
