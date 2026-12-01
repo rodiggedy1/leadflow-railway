@@ -7,21 +7,23 @@ import { Modal } from "@/components/BookingCancelReinstate";
 
 const RECURRING = new Set(["weekly", "biweekly", "triweekly", "fourweekly", "monthly"]);
 
-export function EditPriceDialog({ active, onClose, onSaved }: { active: any; onClose: () => void; onSaved: (message: string) => void }) {
+export function EditPriceDialog({ active, appointment, onClose, onSaved }: { active: any; appointment?: { date: string; amountCents?: number | null } | null; onClose: () => void; onSaved: (message: string) => void }) {
   const mutation = trpc.bookings.updateManualAmount.useMutation({ retry: false });
-  const current: number | null = active.firstCleaningTotalCents ?? null;
+  // The appointment the drawer was opened from (its date and price); otherwise the booking's first visit.
+  const date: string | null = appointment?.date ?? active.requestedLocalDate ?? null;
+  const current: number | null = appointment ? appointment.amountCents ?? null : active.firstCleaningTotalCents ?? null;
   const [amount, setAmount] = useState(current === null ? "" : formatNativeBookingAmount(current));
   const [scope, setScope] = useState<"visit" | "subsequent">("visit");
   const [error, setError] = useState<string | null>(null);
   const recurring = RECURRING.has(active.recurrence);
   const cents = parseNativeBookingAmount(amount);
-  const unavailable = !active.requestedLocalDate || current === null;
+  const unavailable = !date || current === null;
   const unchanged = cents === current && scope === "visit";
   const save = async () => {
     if (cents === null || unavailable || mutation.isPending) return;
     setError(null);
     try {
-      const result = await mutation.mutateAsync({ bookingId: active.id, expectedDate: active.requestedLocalDate, expectedAmountCents: current!,
+      const result = await mutation.mutateAsync({ bookingId: active.id, expectedDate: date!, expectedAmountCents: current!,
         expectedRevision: active.manualAmountRevision ?? 0, amountCents: cents, scope, requestId: crypto.randomUUID() });
       onSaved(nativeBookingAmountSummary(result));
     } catch (failure) {
@@ -33,6 +35,7 @@ export function EditPriceDialog({ active, onClose, onSaved }: { active: any; onC
     <Modal label="Edit price" onClose={onClose}>
       <dl className="bcx-facts">
         <dt>Customer</dt><dd>{active.customerName}</dd>
+        {date && <><dt>Date</dt><dd>{new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" })}</dd></>}
         <dt>Current price</dt><dd>{current === null ? "—" : `$${formatNativeBookingAmount(current)}`}</dd>
         {recurring && active.futureVisitTotalCents != null && <><dt>Future visits</dt><dd>${formatNativeBookingAmount(active.futureVisitTotalCents)}</dd></>}
       </dl>

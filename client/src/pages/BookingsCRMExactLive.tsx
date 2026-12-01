@@ -126,6 +126,10 @@ const labelStatus = (value: string | null | undefined) => {
             ? "No longer in Launch27"
             : normalized.charAt(0).toUpperCase() + normalized.slice(1);
 };
+// The appointment the booking drawer was opened from (owner, 2026-12-01): its status, price and team payment are that
+// date's, not the booking's first visit's. Null when the booking was opened without one (then the booking's own values).
+const openedAppointment = (active: any, model: any): { jobId: number; state: string; date: string; amountCents?: number | null } | null =>
+  active?.source === "booking" && model?.activeAppointment?.date ? model.activeAppointment : null;
 const labelRecurrence = (value: string | null | undefined) => {
   const normalized = typeof value === "string" && value.trim() ? value : "one-time";
   return normalized === "biweekly"
@@ -376,12 +380,14 @@ function BookingPayrollPanel({ active, model }: { active: any; model: any }) {
   const [finalPayout, setFinalPayout] = useState("");
   const [reason, setReason] = useState("");
   const payrollSource = active.source === "booking" ? "booking" : "leadflow";
+  const appointment = openedAppointment(active, model);
+  const payrollDate: string | null = appointment?.date ?? active.requestedLocalDate ?? null;
   const summaryQuery = trpc.leadflowJobs.getPayrollPayoutSummary.useQuery(
     {
       jobId: active.id,
       source: payrollSource,
-      ...(payrollSource === "booking" && active.requestedLocalDate
-        ? { serviceDate: active.requestedLocalDate }
+      ...(payrollSource === "booking" && payrollDate
+        ? { serviceDate: payrollDate }
         : {}),
     },
     {
@@ -416,7 +422,7 @@ function BookingPayrollPanel({ active, model }: { active: any; model: any }) {
   }, [active.id]);
   // Reload the payout when the team, price or status changes while the booking is open (owner, 2026-12-01): before,
   // a payout first loaded with no team kept showing "could not be loaded" after a team was assigned.
-  const payoutInputs = JSON.stringify([active.key, active.assignedTeamId, active.firstCleaningTotalCents, active.status]);
+  const payoutInputs = JSON.stringify([active.key, payrollDate, active.assignedTeamId, active.firstCleaningTotalCents, appointment?.amountCents, appointment?.state, active.status]);
   const lastPayoutInputs = useRef(payoutInputs);
   useEffect(() => {
     if (lastPayoutInputs.current === payoutInputs) return;
@@ -456,8 +462,8 @@ function BookingPayrollPanel({ active, model }: { active: any; model: any }) {
     setFinalPayoutMutation.mutate({
       jobId: active.id,
       source: payrollSource,
-      ...(payrollSource === "booking" && active.requestedLocalDate
-        ? { serviceDate: active.requestedLocalDate }
+      ...(payrollSource === "booking" && payrollDate
+        ? { serviceDate: payrollDate }
         : {}),
       targetFinalPayCents,
       reason: reason.trim(),
@@ -1036,8 +1042,12 @@ function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onC
           isSaveable: true,
         }
       : null;
+  const opened = openedAppointment(active, model);
+  const shownStatus = opened && (["completed", "skipped", "cancelled", "rescheduled"].includes(opened.state) || active.status === "completed") ? opened.state : active.status;
   const displayedFirstCleaningTotalCents =
-    active.source === "booking" && (active.manualAmountRevision ?? 0) > 0
+    opened?.amountCents != null
+      ? opened.amountCents
+      : active.source === "booking" && (active.manualAmountRevision ?? 0) > 0
       ? active.firstCleaningTotalCents
       : draftMatchesActiveBooking
         ? commercialDraft.firstCleaningTotalCents
@@ -1065,9 +1075,9 @@ function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onC
             <small>{active.publicNumber}</small>
             <h2 id="bcr-detail-title">{active.customerName}</h2>
             <span
-              className={`bcr-detail-status ${active.status === "lead" || active.status === "needs_attention" || active.status === "missing_from_launch27" ? "attention" : active.status === "payment_incomplete" ? "payment" : ""}`}
+              className={`bcr-detail-status ${shownStatus === "lead" || shownStatus === "needs_attention" || shownStatus === "missing_from_launch27" ? "attention" : shownStatus === "payment_incomplete" ? "payment" : ""}`}
             >
-              {labelStatus(active.status)}
+              {labelStatus(shownStatus)}
             </span>
           </div>
           <button
@@ -1710,7 +1720,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onC
           </>}
         </div>
         {editPriceFor === active.key && active.source === "booking" && (
-          <EditPriceDialog active={active} onClose={() => setEditPriceFor(null)}
+          <EditPriceDialog active={active} appointment={openedAppointment(active, model)} onClose={() => setEditPriceFor(null)}
             onSaved={message => { setEditPriceFor(null); model.setImportSummary?.(`Price saved. ${message}`); model.refreshBookingAndFunnelQueries?.(); }} />
         )}
         <footer className="bcr-workspace-detail-footer">
