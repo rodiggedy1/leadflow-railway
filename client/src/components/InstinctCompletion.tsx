@@ -45,7 +45,8 @@ export function instinctChange(record: BookingActionRecord, weekday = false): In
   if (type === "book_again") {
     const after = execution ? when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow, weekday) : when(record.request.visitDate, record.request.newTime, null, weekday);
     const from = execution?.bookAgain?.sourcePublicBookingNumber ?? null;
-    return { action: execution ? "Booked again" : "Book again requested", before: from ? `Copied from ${from}` : null, after,
+    // A new booking: nothing was replaced, so there is no crossed-out "before"; the booking it copies is named in the title.
+    return { action: execution ? `Booked again${from ? ` (copy of ${from})` : ""}` : "Book again requested", before: null, after,
       line: <>{execution ? <b>{after}</b> : after}{execution ? ` · ${execution.publicBookingNumber}` : ""}</> };
   }
   if (!execution) {
@@ -103,6 +104,15 @@ export function instinctSteps(record: BookingActionRecord): InstinctStep[] {
     else if (notice.status === "uncertain" || notice.status === "sending") steps.push({ key: "team", label: "Team text may have been sent", detail: `Check with ${team}`, at: notice.at, state: "warn" });
     else if (notice.status === "failed" || notice.status === "not_sent") steps.push({ key: "team", label: "Cleaning team not notified", detail: notice.error, at: notice.at, state: "fail" });
   }
+  // Book again by text: the team it got (or why not), and the usual booking confirmation text instead of a separate one.
+  const made = record.request.type === "book_again" ? record.execution?.bookAgain : undefined;
+  if (made) {
+    steps.push(made.teamName ? { key: "team", label: "Cleaning team assigned", detail: made.teamName, at: execution!.at, state: "ok" }
+      : { key: "team", label: "No team yet: choose one", detail: made.teamNote, at: execution!.at, state: "warn" });
+    if (record.verification?.outcome === "verified") steps.push({ key: "customer", label: "Booking confirmation sent to the customer", detail: "The usual booking confirmation text",
+      at: record.confirmation?.at ?? null, state: "ok" });
+    return steps;
+  }
   const confirmation = record.confirmation;
   if (confirmation && record.status !== "proposed") {
     if (confirmation.status === "sent") steps.push({ key: "customer", label: "Customer confirmation sent", detail: confirmation.by && confirmation.by.id !== "leadflow-ai" ? `by ${confirmation.by.name}` : null, at: confirmation.at, state: "ok" });
@@ -157,7 +167,9 @@ export function InstinctCompactCard({ task, state, placement, now = Date.now(), 
   const chips = [
     verified && { key: "verified", state: verified.state, text: verified.state === "ok" ? "Verified" : "Not verified" },
     customer && { key: "customer", state: customer.state, text: customer.state === "ok" ? "Customer notified" : customer.state === "warn" ? "Customer may have been notified" : "Customer not notified" },
-    team && { key: "team", state: team.state, text: team.state === "ok" ? "Team notified" : team.state === "warn" ? "Team may have been notified" : "Team not notified" },
+    // Book again assigns a team (nobody is texted): "Team assigned", or "No team yet".
+    team && { key: "team", state: team.state, text: record.request.type === "book_again" ? (team.state === "ok" ? "Team assigned" : "No team yet")
+      : team.state === "ok" ? "Team notified" : team.state === "warn" ? "Team may have been notified" : "Team not notified" },
   ].filter(Boolean) as Array<{ key: string; state: InstinctStep["state"]; text: string }>;
   return <div className={`ici-chat ici-${tone}${reveal ? " ici-reveal" : ""}`}>
     <div className="ici-chat-top">
