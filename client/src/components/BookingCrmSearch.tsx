@@ -25,7 +25,7 @@ const phoneLabel = (phone: string | null) => {
 const statusLabel = (status: string) => status.replace(/_/g, " ").replace(/^\w/, letter => letter.toUpperCase());
 const frequencyLabel = (value: string | null) => !value ? null : ({ "one-time": "One time", weekly: "Weekly", biweekly: "Every 2 weeks", triweekly: "Every 3 weeks",
   fourweekly: "Every 4 weeks", monthly: "Monthly" } as Record<string, string>)[value.toLowerCase()] ?? value;
-const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]!.toUpperCase()).join("") || "?";
+const initials = (name: string) => name.split(/\s+/).filter(word => /^\p{L}/u.test(word)).slice(0, 2).map(word => word[0]!.toUpperCase()).join("") || "?";
 
 /** The parts of `text` that match the search (words, or the phone digits), highlighted. */
 function Highlight({ text, query }: { text: string; query: string }): ReactNode {
