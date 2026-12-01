@@ -1320,7 +1320,7 @@ export const leadflowJobsRouter = router({
       }
       if (input.frequency) await tx.update(leadflowJobs).set({ frequency: input.frequency }).where(eq(leadflowJobs.id, job.id));
       // Activity history (owner, 2026-11-30): a LeadFlow booking's appointment changed on the Day Board, in this transaction.
-      if (activity && job.bookingId) await activity.recordBookingChange(tx, { bookingId: job.bookingId, source: "day_board", jobId: job.id,
+      if (activity && job.bookingId) await activity.recordBookingChangeSafely(tx, { bookingId: job.bookingId, source: "day_board", jobId: job.id,
         scope: input.rescheduleMode === "subsequent" ? "schedule" : "visit", actor: { type: "staff", id: String(ctx.agent.agentId), name: ctx.agent.agentName },
         before, after: await activity.snapshotBooking(tx, job.bookingId) });
       return { id: job.id, jobDate, jobTime, frequency: input.frequency ?? job.frequency };

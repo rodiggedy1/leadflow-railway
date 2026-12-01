@@ -19,9 +19,17 @@ import { bookingChangeRecords } from "./bookingAppointmentsService";
 import { bookingActivityRecords } from "./bookingCancelReinstateService";
 import { bookingNoteRecords } from "./bookingNotesService";
 import { getLaunch27MigrationMarker } from "./launch27MigrationRegistry";
-import { operationalBookingLocalTime } from "./bookingRescheduleService";
 import type { getDb } from "./db";
 
+/** A visit's local start time ("HH:MM") in the booking's time zone, for display only. */
+const operationalBookingLocalTime = (serviceDateTime: string | null | undefined, timeZone: string): string | null => {
+  if (!serviceDateTime) return null;
+  const at = new Date(serviceDateTime);
+  if (Number.isNaN(at.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
+  const value = (type: string) => parts.find(part => part.type === type)?.value ?? "00";
+  return `${value("hour")}:${value("minute")}`;
+};
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Q = Db | Tx;
@@ -61,8 +69,12 @@ const extrasText = (value: unknown) => {
   return (Array.isArray(list) ? list : []).map((extra: any) => extra?.label ? `${extra.label}${extra.quantity > 1 ? ` × ${extra.quantity}` : ""}` : String(extra?.id ?? extra)).sort().join(", ") || null;
 };
 
-/** The booking and its appointments as they are now (read inside the change's transaction when there is one). */
+/** The booking and its appointments as they are now (read inside the change's transaction when there is one).
+ * Never throws: the history must never get in the way of a booking change. */
 export async function snapshotBooking(q: Q, bookingId: number): Promise<BookingSnapshot | null> {
+  try { return await readSnapshot(q, bookingId); } catch (error) { console.warn("[BookingActivity] snapshot failed", (error as Error).message); return null; }
+}
+async function readSnapshot(q: Q, bookingId: number): Promise<BookingSnapshot | null> {
   const [row] = await q.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
   if (!row) return null;
   const jobs = await q.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId));
@@ -89,7 +101,7 @@ export async function recordBookingChange(q: Q, input: { bookingId: number; sour
     if (before !== after) changes.push({ field, label: LABELS[field], before, after });
   }
   const moved: BookingChangeRecord["visits"]["moved"] = [], added: BookingChangeRecord["visits"]["added"] = [], removed: BookingChangeRecord["visits"]["removed"] = [];
-  const gone = (status: string) => ["cancelled", "canceled", "rescheduled", "missing_from_launch27"].includes(status.trim().toLowerCase());
+  const gone = (status: string | null | undefined) => ["cancelled", "canceled", "rescheduled", "missing_from_launch27"].includes(String(status ?? "").trim().toLowerCase());
   for (const [id, now] of Array.from(input.after.visits.entries())) {
     const was = input.before.visits.get(id);
     if (!was) { if (!gone(now.status)) added.push({ jobId: id, date: now.date }); continue; }
@@ -112,7 +124,8 @@ export async function recordBookingChange(q: Q, input: { bookingId: number; sour
   return record;
 }
 
-/** Best effort for paths that write outside a transaction: the change already succeeded; a failed record never undoes it. */
+/** Never throws: a history record that can't be written is logged and never blocks or undoes the change. Inside the
+ * change's transaction (MySQL keeps the transaction usable after a failed statement) the record commits with the change. */
 export async function recordBookingChangeSafely(q: Q, input: Parameters<typeof recordBookingChange>[1]) {
   try { return await recordBookingChange(q, input); } catch (error) { console.warn("[BookingActivity] record failed", (error as Error).message); return null; }
 }

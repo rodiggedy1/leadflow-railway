@@ -67,7 +67,7 @@ import {
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
 import { persistCanonicalBooking } from "./canonicalBookingPersistence";
 import { cancelCanonicalBooking } from "./bookingCancellationService";
-import { recordBookingChange, recordBookingChangeSafely, snapshotBooking, type ChangeActor } from "./bookingActivityService";
+import { recordBookingChangeSafely, snapshotBooking, type ChangeActor } from "./bookingActivityService";
 import { CancelReinstateError, cancelByStaff, cancellationPreview, cancelledItems, reinstateByStaff, reinstatePreview } from "./bookingCancelReinstateService";
 import {
   applyCanonicalAdditionalServices,
@@ -1287,7 +1287,7 @@ export const bookingsRouter = router({
         // Activity history (owner, 2026-11-30): what changed, by the signed-in staff member, in the same transaction.
         const scheduleChange = input.requestedLocalDate !== undefined || input.requestedLocalTime !== undefined;
         const canonical = before ? Array.from(before.visits.entries()).find(([, visit]) => visit.date === before.booking.requestedLocalDate)?.[0] ?? null : null;
-        await recordBookingChange(tx, { bookingId: input.bookingId, source: "booking_crm", actor: staffActor(ctx),
+        await recordBookingChangeSafely(tx, { bookingId: input.bookingId, source: "booking_crm", actor: staffActor(ctx),
           scope: scheduleChange ? (input.rescheduleMode === "subsequent" ? "schedule" : "visit") : input.recurrence !== undefined ? "schedule" : "booking",
           jobId: canonical, before, after: await snapshotBooking(tx, input.bookingId) });
         return result;
