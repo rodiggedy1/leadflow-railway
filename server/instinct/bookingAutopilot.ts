@@ -12,7 +12,7 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { cleanerProfiles, leadflowJobs, schedulingTeams, teamAvailabilityCheckins, teamDayConfig, teamDayUnavailability } from "../../drizzle/schema";
 import {
-  AUTOPILOT_MASTER_SETTING, LEADFLOW_AI_ACTOR, autopilotSettingDefault, autopilotSettingFor, formatArrivalWindow, formatBookingDate, formatBookingTime, teamNoticeDraft,
+  AUTOPILOT_MASTER_SETTING, LEADFLOW_AI_ACTOR, autopilotSettingDefault, autopilotSettingFor, extrasWords, formatArrivalWindow, formatBookingDate, formatBookingTime, teamNoticeDraft,
   type Autopilot, type BookingActionAssessment, type BookingActionRecord,
 } from "../../shared/claudeBookingActions";
 import type { CustomerTask } from "../../shared/claudeCustomerTasks";
@@ -167,6 +167,7 @@ function changeLine(record: BookingActionRecord): string {
       + ` · $${(made.priceCents / 100).toFixed(2)}${made.card ? ` · ${made.card.brand ?? "Card"} •••• ${made.card.last4} attached (nothing charged)` : ""} · ${made.teamName ?? "Unassigned"}.`;
   }
   if (change?.kind === "skip_visit") return `Skipped ${before}${change.continuation ? `; next cleaning ${when(change.continuation.date, change.continuation.time)} (regular schedule)` : ""}.`;
+  if (change?.extras) return `Extras on ${before}${change.scope === "future" ? " and every later appointment" : ""}: ${extrasWords(change.extras.items)}; price $${(change.extras.beforeCents / 100).toFixed(2)} → $${(change.extras.afterCents / 100).toFixed(2)} (team told: “${change.instructions ?? ""}”).`;
   return `Added cleaning instructions to ${before}${change?.scope === "future" ? " and every later appointment" : ""}: “${change?.instructions ?? ""}”.`;
 }
 

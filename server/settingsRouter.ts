@@ -340,7 +340,7 @@ const DEFAULT_SETTINGS = [
     key: "autoBookingInstructions",
     value: "true",
     label: "AI: update cleaning instructions",
-    description: "Saves the customer's instructions and texts the assigned team in its language.",
+    description: "Saves the customer's instructions and texts the assigned team in its language. Extras the customer adds or removes change that cleaning's price from the price list (nothing is charged).",
     fieldType: "toggle",
   },
   // Book again by text (owner-approved 2026-12-01): ON from the start, at the owner's request.

@@ -35,7 +35,8 @@ describe("SMS instructions: one added paragraph, the rest byte-identical", () =>
       "never change the whole schedule for a one-appointment request", "A new date close to another scheduled cleaning is fine: propose it", "bookingContext.scheduledVisits"]) expect(recurring).toContain(phrase);
     for (const removed of ["ask which in replyText and omit bookingAction", "fewer than 4 (weekly)", '"shortGapConfirmed":true']) expect(recurring).not.toContain(removed);
     const added = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(cut, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.indexOf(RECURRING));
-    expect(added.length).toBeLessThan(1400); // + the kinds of notes the customer may give (owner, 2026-12-01)
+    expect(added.length).toBeLessThan(1700); // + the kinds of notes the customer may give, + extras (owner, 2026-12-01)
+    expect(added).toContain('"extras":[{"name":"inside fridge","action":"add"|"remove","quantity":1}]');
     for (const phrase of ['{"type":"skip_visit"}', "never for stopping or cancelling all cleanings", '"type":"update_instructions"', '"type":"reassign_team"',
       'scope "future" (that visit and every later one) only when the customer clearly says so', "LeadFlow makes these automatically too, except a team change, which staff confirm.",
       "for ANY note the customer wants on their booking"]) expect(added).toContain(phrase);

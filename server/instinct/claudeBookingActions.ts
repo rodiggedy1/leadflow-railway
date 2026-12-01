@@ -28,7 +28,8 @@ import { cancelCanonicalBookingInTransaction } from "../bookingCancellationServi
 import { NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "../bookingLifecycleService";
 import { operationalBookingLocalTime, rescheduleOperationalBooking } from "../bookingRescheduleService";
 import { bookingDateShiftDays, isRecurringBookingFrequency, shiftBookingDate } from "../../shared/bookingReschedule";
-import { SHORT_GAP_DAYS, rescheduleScopeOf } from "../../shared/claudeBookingActions";
+import { SHORT_GAP_DAYS, extrasDeltaCents, extrasWords, rescheduleScopeOf, resolveExtraChanges, type ExtraChange } from "../../shared/claudeBookingActions";
+import { effectiveNativeVisitAmount, parseNativeBookingManualAmounts } from "../../shared/nativeBookingManualAmounts";
 import { applyVisitChange, notesSha, planVisitChange, protectedFingerprint, readBackVisitChange, type VisitChangeKind, type VisitChangePlan } from "../bookingVisitChangeService";
 import type { getDb } from "../db";
 import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "../leadflowJobsService";
@@ -158,8 +159,9 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
     // A reschedule is proposed only once the customer has given the new date; otherwise the task stays manual
     // (staff can still set one up by hand).
     if (p.type === "reschedule_visit" && !p.newDate) return false;
-    // Instructions are proposed only with the customer's instructions; staff can still set one up by hand.
-    if (p.type === "update_instructions" && !p.instructions?.trim()) return false;
+    // Instructions are proposed only with the customer's instructions (or, owner 2026-12-01, extras to add or remove).
+    const extras = p.type === "update_instructions" && p.extras?.length ? resolveExtraChanges(p.extras) : null;
+    if (p.type === "update_instructions" && !p.instructions?.trim() && !extras) return false;
     // Book again by text (owner, 2026-12-01): visitDate is the new cleaning's date; newTime the customer's time, if given.
     if (p.type === "book_again") {
       await insertRecord(tx, { version: 1, taskId: task.id, source: "claude",
@@ -183,7 +185,8 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
         ...(p.type === "reschedule_visit" && p.scope === "future" ? { scope: "future" as const } : {}),
         ...(p.type === "reschedule_visit" && p.shortGapConfirmed === true ? { shortGapConfirmed: true } : {}),
         ...(isVisitChangeType(type) ? normalizeRequest({ type, visitDate: p.visitDate, jobId: null, newDate: null, newTime: null, evidenceQuote: p.evidenceQuote,
-          scope: p.scope ?? "visit", instructions: p.instructions ?? null, teamId: null, teamName: p.teamName ?? null,
+          scope: p.scope ?? "visit", instructions: p.instructions?.trim() || (extras ? `Extras: ${extrasWords(extras)}` : null), teamId: null, teamName: p.teamName ?? null,
+          ...(extras ? { extras } : {}),
           ...(p.type === "update_instructions" && translations.success && (translations.data.es || translations.data.pt)
             ? { teamTranslations: { source: p.instructions!.trim(), es: translations.data.es ?? null, pt: translations.data.pt ?? null } } : {}) }) : {}) },
       revision: 1, status: "proposed", execution: null, verification: null, confirmation: null,
@@ -508,7 +511,8 @@ async function assessVisitChange(q: Q, request: BookingActionRequest, booking: B
   if (kind === "update_instructions") {
     const text = request.instructions?.trim();
     if (!text) manual.push("Enter the new cleaning instructions.");
-    else if ((job.customerNotes ?? "").includes(text)) manual.push("The visit's instructions already include this text.");
+    else if (!request.extras?.length && (job.customerNotes ?? "").includes(text)) manual.push("The visit's instructions already include this text.");
+    if (request.extras?.length) await assessExtras(q, request.extras, request.scope ?? "visit", booking, job, manual, warnings);
   }
   if (kind === "skip_visit") {
     if (booking.recurrence === "one-time" || !isRecurringBookingFrequency(job.frequency)) manual.push("Skipping is for recurring bookings. Use Cancel for a one-time booking, or handle it manually.");
@@ -589,7 +593,8 @@ function normalizeRequest(request: BookingActionRequest): BookingActionRequest {
     teamId: request.type === "reassign_team" ? request.teamId ?? null : null,
     teamName: request.type === "reassign_team" ? request.teamName?.trim() || null : null,
     ...(request.type === "update_instructions" && request.teamTranslations ? { teamTranslations: request.teamTranslations } : {}),
-    ...(request.type === "update_instructions" && request.teamMessage ? { teamMessage: request.teamMessage } : {}) };
+    ...(request.type === "update_instructions" && request.teamMessage ? { teamMessage: request.teamMessage } : {}),
+    ...(request.type === "update_instructions" && request.extras?.length ? { extras: request.extras } : {}) };
 }
 function summary(request: BookingActionRequest): string {
   const visit = `visit ${request.visitDate}${request.jobId ? ` (visit #${request.jobId})` : ""}`;
@@ -697,15 +702,25 @@ export async function executeBookingAction(db: Db, taskId: number,
       } else if (phaseA) {
         const plan = visitChange?.plan ?? fail("PRECONDITION_FAILED", "This booking change can't be executed.");
         // Fingerprint of everything that must stay unchanged, taken with the rows locked, before any write.
-        const fingerprint = await protectedFingerprint(tx, booking.id, plan.protectedIds);
+        let fingerprint = await protectedFingerprint(tx, booking.id, plan.protectedIds);
         const instructions = record.request.type === "update_instructions" ? record.request.instructions!.trim() : null;
+        const extrasRequest = record.request.type === "update_instructions" && record.request.extras?.length ? record.request.extras : null;
+        const protectedBefore = extrasRequest ? await protectedRows(tx, plan.protectedIds) : null;
         const applied = await applyVisitChange(tx, plan, { booking, instructions, team: visitChange!.team,
           actorAgentId: /^[1-9]\d*$/.test(actor.id) ? Number(actor.id) : null, now });
+        // Extras (owner, 2026-12-01): the cleaning's price changes with the same staff functions (Booking CRM extras edit for
+        // a one-time booking, Edit price otherwise). Everything that must not change is checked, then fingerprinted again.
+        const extrasChange = extrasRequest ? await applyExtrasChange(tx, { booking, job, items: extrasRequest, scope: plan.scope, actor,
+          updateDetails: options.updateCanonicalBookingDetails }) : undefined;
+        if (extrasRequest) {
+          if (JSON.stringify(await protectedRows(tx, plan.protectedIds)) !== JSON.stringify(protectedBefore)) fail("CONFLICT", "Another cleaning changed while the extras were being saved. Review the booking.");
+          fingerprint = await protectedFingerprint(tx, booking.id, plan.protectedIds);
+        }
         change = { kind: plan.kind, scope: plan.scope, wholeBooking: plan.wholeBooking, changedJobIds: plan.changed.map(row => row.id),
           instructions, team: visitChange!.team, original: { teamId: job.teamId, teamName: job.teamName, notesSha: notesSha(job.customerNotes) },
           continuation: plan.continuation && applied.continuationJobId ? { jobId: applied.continuationJobId, date: plan.continuation.date,
             time: plan.continuation.time, created: applied.continuationCreated } : null,
-          protectedJobIds: plan.protectedIds, protectedFingerprint: fingerprint };
+          protectedJobIds: plan.protectedIds, protectedFingerprint: fingerprint, ...(extrasChange ? { extras: extrasChange } : {}) };
       } else {
         const cancelled = await cancelCanonicalBookingInTransaction(tx, booking.id, now);
         if (!cancelled) fail("NOT_FOUND", "Booking not found.");
@@ -854,6 +869,7 @@ export async function verifyBookingAction(db: Db, taskId: number, actor: TaskAct
     // No saved name on the conversation: the name on the customer's LeadFlow booking (owner, 2026-12-01).
     const { customerName } = await (await import("./customerNameFromBooking")).withBookingName(tx, lockedTask);
     const confirmation = bookingConfirmationText({ customerName, type: record.request.type,
+      ...(change?.extras ? { extras: { items: change.extras.items, afterCents: change.extras.afterCents } } : {}),
       date: execution.expected.date ?? execution.previous.date, time: execution.expected.time, arrivalWindow: execution.expected.arrivalWindow,
       ...(execution.series ? { scope: "future" as const, recurrence: execution.series.recurrence } : {}),
       ...(change ? { scope: change.scope, next: change.kind === "skip_visit" && change.continuation
@@ -886,6 +902,13 @@ async function checkStoredState(db: Db, task: CustomerTask, record: BookingActio
   const change = record.execution?.change;
   if (change) {
     const result = await readBackVisitChange(db, record.execution!.bookingId, change);
+    if (result.ok && change.extras) { // extras (owner, 2026-12-01): that cleaning's price is the new price
+      const [stored] = await db.select().from(bookings).where(eq(bookings.id, record.execution!.bookingId)).limit(1);
+      let price: number | null = null;
+      try { price = stored ? effectiveNativeVisitAmount(stored, change.extras.date, { jobId: change.extras.jobId, firstVisit: change.extras.date === stored.requestedLocalDate }) : null; } catch { price = null; }
+      if (price !== change.extras.afterCents) return { outcome: "not_verified", method: "direct_readback", explanation: `The cleaning's price is ${price === null ? "unreadable" : money(price)}, expected ${money(change.extras.afterCents)}.` };
+      return { outcome: "verified", method: "direct_readback", explanation: `${result.explanation} Extras: ${extrasWords(change.extras.items)}; price ${money(change.extras.beforeCents)} → ${money(change.extras.afterCents)}.` };
+    }
     return { outcome: result.ok ? "verified" : "not_verified", method: "direct_readback", explanation: result.explanation };
   }
   // A change to the recurring schedule: every moved appointment and the schedule itself are read back exactly.
@@ -1158,6 +1181,71 @@ export async function markTeamNotice(db: Db, taskId: number, outcome: "mark_sent
 // ───────────────────────── autonomous run bookkeeping (owner-approved 2026-11-29) ─────────────────────────
 /** The task, read fresh (the autonomous run needs its customer, line, conversation and checklist). */
 export const readBookingTask = (q: Q, taskId: number) => readTask(q, taskId);
+
+// ───────────────────────── extras (owner-approved 2026-12-01) ─────────────────────────
+const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+/** The cleaning's current price, as staff see it (any price edit included). */
+function cleaningPrice(booking: BookingRow, job: JobRow): number {
+  return effectiveNativeVisitAmount(booking, job.jobDate, { jobId: job.id, firstVisit: job.jobDate === booking.requestedLocalDate });
+}
+function hasExtra(booking: BookingRow, job: JobRow, extra: ExtraChange): boolean {
+  if (booking.extras.some(row => row.id === extra.id)) return true;
+  try { if ((JSON.parse(job.extras ?? "[]") as Array<{ id?: string }>).some(row => row?.id === extra.id)) return true; } catch { /* free text */ }
+  return (job.customerNotes ?? "").toLowerCase().includes(extra.label.toLowerCase());
+}
+async function assessExtras(q: Q, items: ExtraChange[], scope: "visit" | "future", booking: BookingRow, job: JobRow, manual: string[], warnings: string[]) {
+  const unpriced = items.filter(extra => extra.id === null || extra.unitPriceCents === null);
+  if (unpriced.length) manual.push(`${unpriced.map(extra => extra.label).join(", ")} isn't on the price list, so staff set the price.`);
+  for (const extra of items) if (extra.action === "remove" && extra.id && !hasExtra(booking, job, extra)) manual.push(`They don't have ${extra.label} on that cleaning.`);
+  let before: number;
+  try { before = cleaningPrice(booking, job); } catch { manual.push("The cleaning's current price can't be read. Handle it in the Booking CRM."); return; }
+  const after = Math.max(0, before + extrasDeltaCents(items));
+  warnings.push(`Extras: ${extrasWords(items)}. Price for ${formatBookingDate(job.jobDate)}${scope === "future" ? " and later cleanings" : ""}: ${money(before)} → ${money(after)}.`);
+  const [profile] = await q.select({ id: bookingPaymentProfiles.id }).from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1);
+  const held = profile ? (await q.select({ id: paymentAuthorizations.id }).from(paymentAuthorizations)
+    .where(and(eq(paymentAuthorizations.bookingPaymentProfileId, profile.id), inArray(paymentAuthorizations.status, ACTIVE_HOLD))).limit(1)).length > 0 : false;
+  if (held || booking.paymentStatus === "authorized")
+    warnings.push(`Money on this booking: the card is pre-authorized for the old price. The new price is ${money(after)}: staff charge by hand as usual (nothing is charged now).`);
+}
+async function protectedRows(q: Q, ids: number[]) {
+  if (!ids.length) return [];
+  return (await q.select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, serviceDateTime: leadflowJobs.serviceDateTime, bookingStatus: leadflowJobs.bookingStatus,
+    teamId: leadflowJobs.teamId, customerNotes: leadflowJobs.customerNotes, jobTotalCents: leadflowJobs.jobTotalCents, extras: leadflowJobs.extras })
+    .from(leadflowJobs).where(inArray(leadflowJobs.id, ids))).sort((a, b) => a.id - b.id);
+}
+/** Changes the cleaning's price for the extras, with the same functions staff use: the Booking CRM extras edit for a one-time
+ * booking (its extras list and price), otherwise Edit price for this cleaning (or this and later ones). Inside the caller's
+ * transaction. Nothing is charged or refunded. */
+async function applyExtrasChange(tx: Tx, input: { booking: BookingRow; job: JobRow; items: ExtraChange[]; scope: "visit" | "future"; actor: TaskActor;
+  updateDetails?: UpdateCanonical }) {
+  const { job, items, scope, actor } = input;
+  const [booking] = await tx.select().from(bookings).where(eq(bookings.id, input.booking.id)).limit(1).for("update");
+  if (!booking) return fail("NOT_FOUND", "Booking not found.");
+  const delta = extrasDeltaCents(items), before = cleaningPrice(booking, job), after = Math.max(0, before + delta);
+  const firstVisit = job.jobDate === booking.requestedLocalDate;
+  let method: "booking" | "appointment" = "appointment";
+  if (booking.recurrence === "one-time" && firstVisit && scope === "visit") {
+    method = "booking";
+    const quantities = new Map(booking.extras.map(extra => [extra.id, extra.quantity]));
+    for (const extra of items) {
+      const next = (quantities.get(extra.id!) ?? 0) + (extra.action === "add" ? extra.quantity : -extra.quantity);
+      if (next > 0) quantities.set(extra.id!, Math.min(50, next)); else quantities.delete(extra.id!);
+    }
+    const update = input.updateDetails ?? (await import("../bookingsRouter")).updateCanonicalBookingDetails;
+    await update(tx, { bookingId: booking.id, extras: Array.from(quantities, ([id, quantity]) => ({ id, quantity })),
+      firstCleaningTotalCents: Math.max(0, booking.firstCleaningTotalCents + delta) } as never);
+  }
+  const [current] = await tx.select().from(bookings).where(eq(bookings.id, booking.id)).limit(1);
+  const [currentJob] = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.id, job.id)).limit(1);
+  const now = cleaningPrice(current, currentJob ?? job);
+  if (now !== after) { // a price edit on this cleaning (or the appointment path): the staff Edit price function
+    const revision = parseNativeBookingManualAmounts(current.manualAmountOverrides)?.revision ?? 0;
+    const { updateNativeBookingManualAmount } = await import("../nativeBookingManualAmountService");
+    await updateNativeBookingManualAmount(tx as never, { bookingId: booking.id, expectedDate: job.jobDate, expectedAmountCents: now, expectedRevision: revision,
+      amountCents: after, scope: scope === "future" && booking.recurrence !== "one-time" ? "subsequent" : "visit", requestId: crypto.randomUUID() }, { id: actor.id, name: actor.name });
+  }
+  return { items, jobId: job.id, date: job.jobDate, beforeCents: before, afterCents: after, method };
+}
 
 /** Several requests in one text (owner, 2026-12-01): once Instinct has done its part, the customer's other requests move to
  * a separate staff task (same customer, conversation and reply), marked on this task as moved by LeadFlow AI, so this card
