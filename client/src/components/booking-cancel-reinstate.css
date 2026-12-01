@@ -60,3 +60,6 @@
 /* What happens to the rest of the recurring schedule, stated before confirming (owner, 2026-11-30). */
 .bcx-consequence { margin: 0; padding: 7px 10px; border-radius: 6px; background: rgba(59, 139, 95, .14); color: #b9e2c8; font-size: 12px; font-weight: 600; line-height: 16px; }
 .bcx-consequence.ends { background: rgba(194, 72, 72, .18); color: #ffb3b3; }
+/* "Edit price" next to the booking's price (owner, 2026-12-01). */
+.bcr-edit-price { margin-left: 10px; height: 24px; padding: 0 10px; border: 1px solid #6c59fa; border-radius: 6px; background: rgba(108, 89, 250, .12); color: #d6d0ff; font-size: 12px; font-weight: 600; cursor: pointer; }
+.bcr-edit-price:hover { background: rgba(108, 89, 250, .22); }

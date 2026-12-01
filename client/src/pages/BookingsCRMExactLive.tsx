@@ -7,6 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { BookingTeamMagicLink } from "@/components/BookingTeamMagicLink";
 import { CancelBookingDialog, CancelledPanel, ReinstateDialog } from "@/components/BookingCancelReinstate";
 import { BookingActivityPanel } from "@/components/BookingActivity";
+import { EditPriceDialog } from "@/components/EditPriceDialog";
 import { NativeBookingAmountEditor, type NativeBookingAmountSaveControl, type NativeBookingAmountSaveState } from "@/components/NativeBookingAmountEditor";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "@shared/publicBookingPricing";
 import { getBookingArrivalWindowLabel } from "@/lib/bookingArrivalDisplay";
@@ -995,6 +996,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onC
   // Details / Activity (owner, 2026-11-30): each booking opens on its details.
   const [drawerTab, setDrawerTab] = useState<{ key: string | null; tab: "details" | "activity" }>({ key: null, tab: "details" });
   const activityShown = Boolean(active) && active.source === "booking" && drawerTab.key === active.key && drawerTab.tab === "activity";
+  const [editPriceFor, setEditPriceFor] = useState<string | null>(null);   // "Edit price" popup (owner, 2026-12-01)
   if (!active) return null;
   const draftMatchesActiveBooking =
     active.source === "booking" && commercialDraft?.bookingKey === active.key;
@@ -1092,6 +1094,9 @@ function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onC
                   ? "—"
                   : `$${(displayedFirstCleaningTotalCents / 100).toFixed(0)}`}
               </strong>
+              {active.source === "booking" && (
+                <button type="button" className="bcr-edit-price" onClick={() => setEditPriceFor(active.key)}>Edit price</button>
+              )}
             </div>
             <p className="bcr-home-line">
               {active.migratedHomeLabel
@@ -1679,6 +1684,10 @@ function BookingDetailDrawer({ model, onCancel, onReinstate }: { model: any; onC
           </section>
           </>}
         </div>
+        {editPriceFor === active.key && active.source === "booking" && (
+          <EditPriceDialog active={active} onClose={() => setEditPriceFor(null)}
+            onSaved={message => { setEditPriceFor(null); model.setImportSummary?.(`Price saved. ${message}`); model.refreshBookingAndFunnelQueries?.(); }} />
+        )}
         <footer className="bcr-workspace-detail-footer">
           {active.source === "booking" && activeCommercialDraft && (
             <button

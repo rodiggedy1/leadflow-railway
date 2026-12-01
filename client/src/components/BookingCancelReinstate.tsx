@@ -18,7 +18,7 @@ const money = (cents: number | null | undefined) => cents == null ? "—" : `$${
 const when = (at: number | null | undefined) => at ? new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 const errorText = (error: unknown) => (error as { message?: string })?.message || "Please try again.";
 
-function Modal({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
+export function Modal({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
