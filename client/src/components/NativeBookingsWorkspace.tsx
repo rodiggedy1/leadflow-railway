@@ -99,7 +99,7 @@ type WorkspaceRow = {
    * "4 bed · bathrooms not recorded", shown instead of home details. */
   migratedHomeLabel?: string | null;
   /** Native booking rows in the day list: the actual appointment (Day Board visit) this row stands for. */
-  appointment?: { jobId: number; state: string; bookingVisit: boolean; date: string; time: string | null } | null;
+  appointment?: { jobId: number; state: string; bookingVisit: boolean; date: string; time: string | null; amountCents?: number | null } | null;
 };
 
 const ACTIVE_BOOKING_SOURCES: WorkspaceRow["source"][] = [
@@ -805,7 +805,8 @@ export default function NativeBookingsWorkspace({
         const state = appointment.bookingCancelled && appointment.state !== "completed" && appointment.state !== "skipped" ? "cancelled" : appointment.state;
         return {
           ...row,
-          status: state === "completed" || state === "skipped" || state === "cancelled" || state === "rescheduled" ? state : row.status,
+          // A booking reads "completed" after any signed-off visit; an open appointment shows its own state (owner, 2026-12-01).
+          status: state === "completed" || state === "skipped" || state === "cancelled" || state === "rescheduled" || row.status === "completed" ? state : row.status,
           requestedLocalDate: appointment.date,
           requestedLocalTime: appointment.time ?? row.requestedLocalTime,
           arrivalPreference: appointment.time === row.requestedLocalTime ? row.arrivalPreference : null,
@@ -813,7 +814,7 @@ export default function NativeBookingsWorkspace({
           assignedTeamId: appointment.teamId,
           assignedTeamName: appointment.teamName,
           firstCleaningTotalCents: appointment.amountCents ?? row.firstCleaningTotalCents,
-          appointment: { jobId: appointment.jobId, state, bookingVisit: appointment.bookingVisit, date: appointment.date, time: appointment.time },
+          appointment: { jobId: appointment.jobId, state, bookingVisit: appointment.bookingVisit, date: appointment.date, time: appointment.time, amountCents: appointment.amountCents ?? null },
         };
       });
     const funnelRows = funnelLeads
@@ -1003,7 +1004,8 @@ export default function NativeBookingsWorkspace({
     view,
   ]);
   // The appointment the opened row stands for (highlighted in the booking's Appointments section).
-  const activeAppointmentJobId = (rows.find(row => row.key === activeKey) as WorkspaceRow | undefined)?.appointment?.jobId ?? null;
+  const activeAppointment = (rows.find(row => row.key === activeKey) as WorkspaceRow | undefined)?.appointment ?? null;
+  const activeAppointmentJobId = activeAppointment?.jobId ?? null;
 
   const active = useMemo<WorkspaceRow | null>(() => {
     if (selectedBookingId !== null && detailQuery.data) {
@@ -1411,6 +1413,7 @@ export default function NativeBookingsWorkspace({
           activePhoto,
           activePhotoBookingKey,
           activeAppointmentJobId,
+          activeAppointment,
           appointmentsQuery,
           dayAppointmentsQuery,
           assignActiveBookingTeam,
