@@ -10,6 +10,7 @@ import { finalizeCanonicalCardOnFile, finalizeCanonicalBooking, reuseCanonicalSa
 import { verifyCanonicalCardSetup } from "./bookingPaymentVerification";
 import { getStripeClient } from "./stripeClient";
 import { sendBookingCompletionNotifications } from "./bookingCompletionNotifications";
+import { placeOnScheduleWhenBooked } from "./bookingSchedulePlacement";
 import { createCanonicalBookingPortalHandoff, ensureCustomerPortalAccount } from "./customerPortalService";
 import { getCustomerPortalSavedCard } from "./customerPortalPaymentService";
 import { normalizePhone } from "./utils/phone";
@@ -109,6 +110,7 @@ export const bookingPaymentRouter = router({
       const savedCard = await getCustomerPortalSavedCard(db, session.customerPhone);
       if (!savedCard) throw new TRPCError({ code: "CONFLICT", message: "A saved card is not available. Please add a new card." });
       const reused = await reuseCanonicalSavedCard(db, { bookingId: target.bookingId, profile: target.profile, funnelId: record.id, customerName: record.customerName, customerPhone: record.customerPhone, savedCard, deferConfirmation: input.deferConfirmation });
+      if (!input.deferConfirmation) placeOnScheduleWhenBooked(target.bookingId); // owner, 2026-12-01: booked = on the schedule
       const directPortalSessionReady = await establishDirectPortalSession(ctx, db, record);
       return { ...reused, directPortalSessionReady };
     }),
@@ -148,6 +150,7 @@ export const bookingPaymentRouter = router({
         deferConfirmation: input.deferConfirmation,
       });
       broadcastOpsUpdate("booking_funnel_update");
+      if (!input.deferConfirmation) placeOnScheduleWhenBooked(record.bookingId); // owner, 2026-12-01: booked = on the schedule
       if (!input.deferConfirmation) void sendBookingCompletionNotifications(record.bookingId).catch((error) =>
         console.error("[BookingPaymentRouter] Booking completion notifications failed:", error)
       );
@@ -188,6 +191,7 @@ export const bookingPaymentRouter = router({
       const [profile] = await db.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, record.bookingId)).limit(1);
       if (!profile || profile.paymentStatus !== "card_on_file") throw new TRPCError({ code: "CONFLICT", message: "Add a card before confirming your booking." });
       await finalizeCanonicalBooking(db, { bookingId: record.bookingId!, funnelId: record.id });
+      placeOnScheduleWhenBooked(record.bookingId!); // owner, 2026-12-01: booked = on the schedule
       const directPortalSessionReady = await establishDirectPortalSession(ctx, db, record);
       return { bookingId: record.bookingId, paymentStatus: "card_on_file" as const, cardBrand: profile.cardBrand ?? "Card", cardLast4: profile.cardLast4 ?? "saved", directPortalSessionReady };
     }),

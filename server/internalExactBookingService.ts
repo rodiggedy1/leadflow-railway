@@ -11,6 +11,7 @@ import { getStripeClient } from "./stripeClient";
 import { broadcastOpsUpdate } from "./sseBroadcast";
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
 import { sendBookingCompletionNotifications } from "./bookingCompletionNotifications";
+import { placeOnScheduleWhenBooked } from "./bookingSchedulePlacement";
 import { exactConflict, lockInternalExactBooking, markInternalExactPrepared, type InternalExactMethod, type InternalExactOperation } from "./internalExactBookingMarker";
 
 type Db = NonNullable<Awaited<ReturnType<typeof import("./db").getDb>>>;
@@ -61,6 +62,8 @@ export async function prepareInternalExact(db: Db, input: PrepareInternalExactIn
     };
   });
   if (result.created) {
+    // A staff booking is on the schedule straight away, team or not, even while it waits for the customer's card (owner, 2026-12-01).
+    placeOnScheduleWhenBooked(result.bookingId);
     broadcastCleanerPortalJobsChanged();
     broadcastOpsUpdate("booking_funnel_update");
     if (result.unpaid) void sendBookingCompletionNotifications(result.bookingId).catch(error => console.error("[InternalExactBooking] Booking completion notifications failed:", error));

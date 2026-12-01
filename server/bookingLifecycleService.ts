@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, gt, inArray, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, type SQL } from "drizzle-orm";
 import {
+  bookingAssignments,
   bookings,
   leadflowJobs,
   type LeadflowJob,
@@ -97,6 +98,36 @@ export async function syncNativeBookingPaymentState(
     .where(eq(leadflowJobs.bookingId, input.bookingId));
 }
 
+/** A booking is "booked" (and belongs on the schedule without a team) once its booking step is done: payment step finished
+ * or not needed, or made by staff (a staff booking waiting for the customer's card is a real booking). A public booking
+ * still at the payment step, a Launch27 migration (which builds its own visits), a past date or a closed booking is not. */
+const BOOKED_STATUSES = new Set(["needs_attention", "confirmed"]);
+export function placeableWithoutTeam(booking: Pick<BookingRow, "status" | "source" | "bookedByAgentId" | "requestedLocalDate">, today: string): boolean {
+  if (booking.source === "launch27_migration" || booking.requestedLocalDate < today) return false;
+  return BOOKED_STATUSES.has(booking.status) || (booking.status === "pending_payment" && booking.bookedByAgentId != null);
+}
+function unassignedVisitDetails(booking: BookingRow) {
+  return {
+    customerName: booking.customerName, customerPhone: booking.customerPhone, customerEmail: booking.customerEmail, jobAddress: booking.address,
+    serviceName: booking.serviceName, bedrooms: booking.bedrooms, bathrooms: booking.bathrooms, extras: nativeBookingExtras(booking),
+    frequency: nativeBookingFrequency(booking.recurrence), customerNotes: nativeBookingCustomerNotes(booking), hasStripeCard: nativeBookingHasCard(booking.paymentStatus),
+  };
+}
+
+/** Puts a booked booking that has no visit yet on the schedule (owner, 2026-12-01): with its team when one is assigned,
+ * otherwise as Unassigned. Never touches a booking that already has any visit. Inside the caller's transaction. */
+export async function placeNativeBookingOnSchedule(tx: TransactionClient, bookingId: number, now = new Date()): Promise<boolean> {
+  const [booking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1).for("update");
+  if (!booking || !placeableWithoutTeam(booking, easternDate(now))) return false;
+  // A locking read: on TiDB a plain read inside the transaction would not see a visit another placement just committed.
+  const [existing] = await tx.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId)).limit(1).for("update");
+  if (existing) return false;
+  const [assignment] = await tx.select({ teamId: bookingAssignments.teamId, teamName: bookingAssignments.teamName }).from(bookingAssignments)
+    .where(and(eq(bookingAssignments.bookingId, bookingId), eq(bookingAssignments.status, "assigned"))).orderBy(desc(bookingAssignments.assignedAt), desc(bookingAssignments.id)).limit(1);
+  await syncNativeBookingOperationalProjection(tx, booking, assignment?.teamId != null && assignment.teamName ? { teamId: assignment.teamId, teamName: assignment.teamName } : null);
+  const [placed] = await tx.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId)).limit(1);
+  return Boolean(placed);
+}
 export async function syncNativeBookingOperationalProjection(
   tx: TransactionClient,
   booking: BookingRow,
@@ -177,6 +208,14 @@ export async function syncNativeBookingOperationalProjection(
       bookingStatus: booking.status === "cancelled" ? "cancelled" : "unassigned",
       updatedAt: now,
     }, currentRows, eq(leadflowJobs.bookingId, booking.id));
+    // Every booking is on the schedule from the moment it is booked, with or without a team (owner, 2026-12-01): a booked
+    // booking without any visit gets its appointment as Unassigned. Assigning a team later fills in the team (and the
+    // booking's current details) on this same visit. Visits that exist keep the status-only rule above.
+    if (!currentRows.length && booking.status !== "cancelled" && placeableWithoutTeam(booking, today)) await tx.insert(leadflowJobs).values({
+      origin: NATIVE_BOOKING_OPERATIONAL_ORIGIN, launch27BookingId: null, bookingSeriesId: null, bookingStatus: "unassigned",
+      bookingId: booking.id, jobDate: booking.requestedLocalDate, serviceDateTime: nativeBookingServiceDateTime(booking),
+      ...unassignedVisitDetails(booking), teamName: null, teamId: null, jobTotalCents: booking.firstCleaningTotalCents,
+    });
     return;
   }
 

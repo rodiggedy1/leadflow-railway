@@ -291,6 +291,9 @@ async function phoneBookingSource(db: Db, phone: string, imported: Array<Record<
   if (native.length && !imported.length) return { source: "native", launch27BookingIds: [] };
   // Both systems: a native appointment chosen explicitly (or matched by Claude's proposal) still uses the native workflow.
   if (native.length && imported.length) return { source: "both", launch27BookingIds: ids };
+  // The customer has an open LeadFlow booking (owner, 2026-12-01): the change belongs to LeadFlow, never "check Launch27".
+  if (!imported.length && (await customerRecords(db, phone, false)).bookings.some(row => !CLOSED_BOOKING.has(row.status.toLowerCase())))
+    return { source: "native", launch27BookingIds: [] };
   return { source: "unknown", launch27BookingIds: ids };
 }
 /** Most open booking-change tasks looked up in one shared request. */
@@ -364,10 +367,11 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   const candidates = request.jobId !== null ? jobs.filter(job => job.id === request.jobId)
     : jobs.filter(job => job.jobDate === request.visitDate && jobActive(job));
   if (candidates.length === 0) {
-    const unscheduled = bookingRows.some(row => row.requestedLocalDate === request.visitDate && !CLOSED_BOOKING.has(row.status.toLowerCase())
+    const unscheduled = bookingRows.find(row => row.requestedLocalDate === request.visitDate && !CLOSED_BOOKING.has(row.status.toLowerCase())
       && !jobs.some(job => job.bookingId === row.id));
     manual.push(unscheduled
-      ? "This booking has no scheduled visit record yet (no team assigned). Handle it manually."
+      ? unscheduled.status === "pending_payment" ? "This booking isn't on the schedule yet: the customer hasn't finished the payment step. Handle it manually."
+        : "This booking isn't on the schedule yet. Handle it manually."
       : `No native booking visit was found on ${formatBookingDate(request.visitDate)} for this customer. Choose the visit, or handle it manually.`);
     return done(null);
   }
@@ -955,7 +959,10 @@ function publicRecipient(contact: TeamContact): TeamRecipient {
   return recipient;
 }
 async function approvedTeamNotice(tx: Tx, request: BookingActionRequest, task: CustomerTask, job: JobRow, previousTime: string,
-  approved: { cleanerProfileId: number | null; text: string | null } | undefined, actor: TaskActor, now: Date): Promise<TeamNotice> {
+  approved: { cleanerProfileId: number | null; text: string | null } | undefined, actor: TaskActor, now: Date): Promise<TeamNotice | null> {
+  // No team on the appointment yet (owner, 2026-12-01): there is nobody to text, which is not a failure. The instructions
+  // are on the appointment, so the team sees them once assigned.
+  if (!job.teamId) return null;
   if (!approved) return fail("PRECONDITION_FAILED", "The team message is missing. Refresh the page and review the card.");
   const recipient = await teamRecipientFor(tx, job);
   const text = recipient.problem ? null : teamNoticeDraft({ request, language: recipient.language, customerName: task.customerName ?? null, date: job.jobDate, time: previousTime }).text;
