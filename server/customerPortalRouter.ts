@@ -300,13 +300,19 @@ export const customerPortalRouter = router({
     if (!account || account.customerPhone !== session.customerPhone) throw new Error("CUSTOMER_PORTAL_UNAUTHENTICATED");
     const phoneDigits = extractUSDigits(account.customerPhone);
     if (!phoneDigits) throw new Error("CUSTOMER_PORTAL_UNAUTHENTICATED");
-    const rows = await db.select({ id: leadflowJobs.id }).from(leadflowJobs).where(and(
+    const rows = await db.select({ id: leadflowJobs.id, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(and(
       eq(leadflowJobs.id, input.id),
       ne(leadflowJobs.bookingStatus, "missing_from_launch27"),
       sql`RIGHT(REGEXP_REPLACE(${leadflowJobs.customerPhone}, '[^0-9]', ''), 10) = ${phoneDigits}`,
     )).limit(1);
     if (!rows[0]) throw new Error("BOOKING_NOT_FOUND");
+    const bookingId = rows[0].bookingId;
+    const activity = bookingId ? await import("./bookingActivityService") : null;
+    const before = activity && bookingId ? await activity.snapshotBooking(db, bookingId) : null;
     await db.update(leadflowJobs).set({ customerNotes: input.note || null }).where(eq(leadflowJobs.id, input.id));
+    // Activity history (owner, 2026-11-30): the signed-in customer changed a LeadFlow booking's appointment notes. Record only.
+    if (activity && bookingId) await activity.recordBookingChangeSafely(db, { bookingId, source: "customer_portal_note", scope: "visit", jobId: input.id,
+      actor: { type: "customer", id: `portal:${account.id}`, name: account.customerName || "Customer" }, before, after: await activity.snapshotBooking(db, bookingId) });
     return { id: input.id, customerNotes: input.note || null };
   }),
   startNewCardSetup: publicProcedure.mutation(async ({ ctx }) => {

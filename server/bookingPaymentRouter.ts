@@ -202,7 +202,13 @@ export const bookingPaymentRouter = router({
       verifyPublicBookingFunnelToken(record, input.mutationToken);
       if (record.stage !== "booked" || !record.bookingId) throw new TRPCError({ code: "CONFLICT", message: "Confirm your booking before adding services." });
       try {
-        return await applyCanonicalAdditionalServices(db, record.bookingId, input.upsells);
+        const { recordBookingChangeSafely, snapshotBooking } = await import("./bookingActivityService");
+        const before = await snapshotBooking(db, record.bookingId);
+        const result = await applyCanonicalAdditionalServices(db, record.bookingId, input.upsells);
+        // Activity history (owner, 2026-11-30): the customer (verified booking token) added services. Record only.
+        await recordBookingChangeSafely(db, { bookingId: record.bookingId, source: "customer_upsell", scope: "booking", jobId: null,
+          actor: { type: "customer", id: `funnel:${record.publicFunnelNumber}`, name: record.customerName || "Customer" }, before, after: await snapshotBooking(db, record.bookingId) });
+        return result;
       } catch (error) {
         if (error instanceof BookingUpsellInputError) throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
         throw error;
