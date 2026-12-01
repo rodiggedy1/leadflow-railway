@@ -18,7 +18,7 @@ import {
   type ClaudeCustomerSmsGenerationBinding,
 } from "./claudeCustomerSmsGeneration";
 import { advanceSmsBookingQuote, SMS_BOOKING_QUOTE_INSTRUCTIONS, type SmsBookingQuoteFields, type SmsBookingQuoteState, type SmsBookingQuoteUpdate } from "./smsBookingQuote";
-import { createSmsBookingQuoteReplyGenerator, SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_QUALITY_COMPLAINT_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
+import { createSmsBookingQuoteReplyGenerator, SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS, SMS_CUSTOMER_CARD_INSTRUCTIONS, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_QUALITY_COMPLAINT_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
 
 const NOW = Date.parse("2026-11-17T17:00:00.000Z");
 const FUTURE_DATE = new Date(NOW + 86400000).toISOString().split("T")[0];
@@ -311,6 +311,22 @@ describe("SMS-only additive quote generation", () => {
     expect(SMS_BOOK_AGAIN_INSTRUCTIONS).toContain("handle it exactly as for any customer, including the quote");
     expect(SMS_BOOK_AGAIN_INSTRUCTIONS).toContain("Same cleaning as last time, or any changes?");
     expect(SMS_BOOK_AGAIN_INSTRUCTIONS).not.toMatch(/do not start a new quote|always a one-time|staff handle it/i);
+  });
+
+  it("customer card (step 2, owner 2026-12-01): the instruction comes only with a card; new leads never get it", async () => {
+    const promptFor = async (bookingContext: Record<string, unknown>) => {
+      const input = fixture("How much is my next cleaning?", [{ role: "user", content: "How much is my next cleaning?", opMsgId: "msg-current" }]);
+      const runner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify({ replyText: "Your next cleaning is $175.00.", task: null, bookingQuote: null }) }));
+      await createSmsBookingQuoteReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner, smsBookingQuote: { readState: async () => null },
+        readCustomerRecords: async () => ({ openStaffTasks: [], bookingContext, unavailableRecords: [] }) })(input);
+      return runner.mock.calls[0][0].systemPrompt;
+    };
+    const lead = await promptFor({ customerFound: false, upcomingBooking: null, mostRecentPastBooking: null });
+    expect(lead).not.toContain(SMS_CUSTOMER_CARD_INSTRUCTIONS);
+    expect(lead).not.toMatch(/CUSTOMER CARD/);
+    expect(await promptFor({ customerFound: true, upcomingBooking: null, mostRecentPastBooking: null, customerCard: { bookings: [], lastCleaning: null } })).toContain(SMS_CUSTOMER_CARD_INSTRUCTIONS);
+    for (const rule of ["exactly as shown", "never estimate a different price", "brand and last 4 digits", "is a new quote, handled as usual"])
+      expect(SMS_CUSTOMER_CARD_INSTRUCTIONS).toContain(rule);
   });
 
   it("history window: a failed bookings/tasks lookup does not block the reply and is reported as unavailable", async () => {
