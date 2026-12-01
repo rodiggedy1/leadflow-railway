@@ -6,7 +6,7 @@ import { proxyRecordingUrl } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import "./claude-customer-tasks.css";
-import { ClaudeBookingChangePanel, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
+import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
 
 export type CustomerTaskView = "open" | "mine" | "done";
 export type CustomerTaskActions = {
@@ -386,6 +386,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const manual = useManualBookingChange(task, booking.data);
   const status = manual ? manualBookingStatus(manual) : bookingChangeStatus(booking.data, task.status === "done");
   const record = booking.data?.record ?? null;
+  // Instinct handled it (fully or partly) or couldn't: its own compact card while collapsed (display only, same data).
+  const instinct = manual || !booking.data ? null : instinctOutcome(task, booking.data);
+  const compactInstinct = instinct && instinct.tone !== "failed" && !expanded;
   // Booking-related cards focus on the appointment once it has changed; others show the request and checklist.
   const showRequest = !call && !("email" in task) && !record;
   const showChecklist = !record || task.items.length > 1;
@@ -402,7 +405,8 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   ].sort((a, b) => a.at - b.at);
   const sourceLabel = call ? call.provider === "openphone" ? "Call evidence" : "Caller evidence" : "email" in task ? "Customer email" : "Customer text";
   const canOpenConversation = !call && Boolean(onOpenConversation) && ("email" in task ? Boolean(task.email.threadId) : typeof task.sessionId === "number" && Number.isSafeInteger(task.sessionId) && task.sessionId > 0);
-  return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}`} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
+  return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : ""}`} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
+    {compactInstinct ? <InstinctCompactCard task={task} state={instinct!} placement={placement} now={now} onReview={() => setExpanded(true)} /> : <>
     <header className="cct-card-heading">
       <span className="cct-task-icon" aria-hidden="true">{done ? <CheckCircle2 /> : <ClipboardList />}</span>
       <div className="cct-card-title">
@@ -426,6 +430,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     </div>
     {"call" in task ? <CustomerTaskCallEvidence task={task} /> : <button type="button" className="cct-conversation-link" disabled={!canOpenConversation}
       onClick={() => { if (canOpenConversation && onOpenConversation) onOpenConversation(task); }}>Open full conversation</button>}
+    </>}
     {expanded && <div className="cct-card-body">
       {showRequest && <section className="cct-block"><h5>Customer request</h5><p className="cct-verbatim cct-request">{task.sourceText}</p></section>}
       {manual && <ManualBookingNotice task={task} manual={manual} />}

@@ -10,6 +10,8 @@ import {
 } from "@shared/claudeBookingActions";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import "./claude-booking-change.css";
+import { InstinctCompletionDetail, instinctOutcome } from "./InstinctCompletion";
+export { InstinctCompactCard, instinctOutcome } from "./InstinctCompletion";
 
 /** Booking changes on SMS customer task cards: ONE card for every action type (owner-approved unified design,
  * 2026-11-29), for Claude's proposals and staff set-ups alike. Tasks without a booking change only show the optional
@@ -148,10 +150,11 @@ export function bookingChangeStatus(view: BookingActionView | null, taskDone = f
   if (!view) return null;
   const { record, assessment } = view;
   const confirmation = record.confirmation;
-  // Autonomous booking actions: what LeadFlow AI did is the first thing staff see.
-  // Completed by AI: green, and kept under Open until staff review it and use Mark done.
-  if (record.autopilot?.outcome === "resolved") return { tone: "done", text: taskDone ? "Completed by AI · Reviewed" : "Completed by AI — Awaiting review" };
-  if (record.autopilot?.outcome === "open") return { tone: "warning", text: "AI did part of this · staff action needed" };
+  // Autonomous booking actions: what Instinct did is the first thing staff see (wording: owner's visual upgrade, 2026-12-01).
+  // Handled by Instinct: green, and kept under Open until staff review it and use Mark done.
+  if (record.autopilot?.outcome === "resolved") return { tone: "done", text: taskDone ? "Handled by Instinct · Reviewed" : "Handled by Instinct · Awaiting review" };
+  if (record.autopilot?.outcome === "open") return record.execution ? { tone: "warning", text: "Partially handled by Instinct · staff action needed" }
+    : { tone: "warning", text: "Instinct couldn't make this change · staff needed" };
   if (record.autopilot?.outcome === "not_run" && record.status === "proposed") return { tone: "warning", text: "Not done automatically · needs staff" };
   if (record.status === "proposed") return assessment && !assessment.executable ? { tone: "warning", text: "Booking change needs review" } : { tone: "pending", text: "Awaiting approval" };
   if (record.status === "executed" || record.status === "verification_failed") return { tone: "warning", text: "Changed · not verified yet" };
@@ -350,7 +353,11 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
   const teamLine = record ? <TeamNoticeLine record={record} busy={busy} run={run} retry={() => retryTeam.mutateAsync({ id: task.id })}
     mark={outcome => markTeam.mutateAsync({ id: task.id, outcome })} /> : null;
 
-  const aiSummary = record?.autopilot ? <AutopilotSummary record={record} task={task} /> : null;
+  // Instinct ran on its own: the autonomous-execution view (handled, partially handled or not completed); "not done
+  // automatically" keeps the existing summary.
+  const instinct = record ? instinctOutcome(task, data) : null;
+  const aiSummary = instinct ? <InstinctCompletionDetail task={task} state={instinct} />
+    : record?.autopilot ? <AutopilotSummary record={record} task={task} /> : null;
   if (record && record.status !== "proposed") {
     const action = actionOf(record.request.type)!;
     const confirmation = record.confirmation;
