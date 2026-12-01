@@ -57,6 +57,13 @@ const fail = (code: BookingActionErrorCode, message: string): never => { throw n
 const TIME_ZONE = "America/New_York";
 const INACTIVE_JOB = new Set(["completed", "cancelled", "canceled", "rescheduled", "missing_from_launch27"]);
 const CLOSED_BOOKING = new Set(["cancelled", "canceled", "completed", "expired"]);
+/** Closed for good: cancelled or expired, or a ONE-TIME booking that is completed. A recurring booking reads "completed"
+ * between cleanings (the team portal marks the whole booking completed after each signed-off visit), so its later
+ * appointments are still real (owner, 2026-12-01): each appointment's own status decides. */
+const bookingClosed = (row: { status: string; recurrence: string }) => {
+  const status = row.status.toLowerCase();
+  return CLOSED_BOOKING.has(status) && !(status === "completed" && row.recurrence !== "one-time");
+};
 const NOT_STARTED_PROGRESS = new Set(["assigned", "new", "not_started"]);
 /** Cancellation only when no money has moved and no hold exists; everything else is a staff payment decision. */
 const PAYMENT_SAFE_FOR_CANCEL = new Set(["not_started", "card_on_file"]);
@@ -234,7 +241,7 @@ async function customerRecords(q: Q, phone: string, forUpdate: boolean, includeC
 export async function upcomingVisits(q: Q, phone: string, today = getEasternBusinessDate(), options: { includeContinuations?: boolean } = {}): Promise<BookingActionVisit[]> {
   const { bookings: bookingRows, jobs } = await customerRecords(q, phone, false, options.includeContinuations === true);
   const byId = new Map(bookingRows.map(row => [row.id, row]));
-  return jobs.filter(job => jobActive(job) && job.jobDate >= today && !CLOSED_BOOKING.has((byId.get(job.bookingId!)?.status ?? "").toLowerCase()))
+  return jobs.filter(job => jobActive(job) && job.jobDate >= today && byId.has(job.bookingId!) && !bookingClosed(byId.get(job.bookingId!)!))
     .sort((a, b) => a.jobDate.localeCompare(b.jobDate) || (a.serviceDateTime ?? "").localeCompare(b.serviceDateTime ?? "") || a.id - b.id)
     .slice(0, 20).map(job => visitOf(byId.get(job.bookingId!)!, job));
 }
@@ -302,7 +309,7 @@ async function phoneBookingSource(db: Db, phone: string, imported: Array<Record<
   // Both systems: a native appointment chosen explicitly (or matched by Claude's proposal) still uses the native workflow.
   if (native.length && imported.length) return { source: "both", launch27BookingIds: ids };
   // The customer has an open LeadFlow booking (owner, 2026-12-01): the change belongs to LeadFlow, never "check Launch27".
-  if (!imported.length && (await customerRecords(db, phone, false)).bookings.some(row => !CLOSED_BOOKING.has(row.status.toLowerCase())))
+  if (!imported.length && (await customerRecords(db, phone, false)).bookings.some(row => !bookingClosed(row)))
     return { source: "native", launch27BookingIds: [] };
   return { source: "unknown", launch27BookingIds: ids };
 }
@@ -385,7 +392,7 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   const candidates = request.jobId !== null ? jobs.filter(job => job.id === request.jobId)
     : jobs.filter(job => job.jobDate === request.visitDate && jobActive(job));
   if (candidates.length === 0) {
-    const unscheduled = bookingRows.find(row => row.requestedLocalDate === request.visitDate && !CLOSED_BOOKING.has(row.status.toLowerCase())
+    const unscheduled = bookingRows.find(row => row.requestedLocalDate === request.visitDate && !bookingClosed(row)
       && !jobs.some(job => job.bookingId === row.id));
     manual.push(unscheduled
       ? unscheduled.status === "pending_payment" ? "This booking isn't on the schedule yet: the customer hasn't finished the payment step. Handle it manually."
@@ -399,7 +406,7 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   const arrivalWindow = windowOf(booking);
   const resolved: Resolved | null = previousTime ? { booking, job, canonicalVisit: job.jobDate === booking.requestedLocalDate, previousTime, arrivalWindow } : null;
   if (!jobActive(job)) manual.push(`That visit is already ${job.bookingStatus}.`);
-  if (CLOSED_BOOKING.has(booking.status.toLowerCase())) manual.push(`The booking is ${booking.status}.`);
+  if (bookingClosed(booking)) manual.push(`The booking is ${booking.status}.`);
   if (job.jobDate < today) manual.push("That visit is in the past.");
   if (!previousTime) manual.push("The visit's current time is unavailable.");
   const [progress] = await q.select({ jobStatus: cleanerPortalJobProgress.jobStatus, startedAt: cleanerPortalJobProgress.startedAt })

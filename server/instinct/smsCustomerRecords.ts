@@ -62,11 +62,30 @@ export function modelBookingContext(context: VoiceCustomerBookingContext): Recor
   };
 }
 
-type UpcomingVisit = { date: string; time: string | null; recurrence: string; arrivalWindow?: { start: string; end: string } | null };
+type UpcomingVisit = { date: string; time: string | null; recurrence: string; arrivalWindow?: { start: string; end: string } | null;
+  serviceName?: string | null; address?: string | null; teamName?: string | null };
 const MAX_SCHEDULED_VISITS = 6;
-/** The next LeadFlow appointments, plain (owner, 2026-11-30): lets a reschedule be checked against the next cleaning. */
+/** The next LeadFlow appointments, plain (owner, 2026-11-30): lets a reschedule be checked against the next cleaning.
+ * Each one is a booked appointment on the schedule (owner, 2026-12-01: arrival window, team, address and service too). */
 export function scheduledVisitsFor(visits: UpcomingVisit[]) {
-  return visits.slice(0, MAX_SCHEDULED_VISITS).map(visit => ({ date: visit.date, ...(visit.time ? { time: visit.time } : {}), frequency: visit.recurrence }));
+  return visits.slice(0, MAX_SCHEDULED_VISITS).map(visit => ({ date: visit.date, ...(visit.time ? { time: visit.time } : {}), frequency: visit.recurrence,
+    ...(visit.arrivalWindow ? { arrivalWindow: `${visit.arrivalWindow.start}-${visit.arrivalWindow.end}` } : {}),
+    ...(visit.serviceName ? { service: visit.serviceName } : {}), ...(visit.address ? { address: visit.address } : {}),
+    team: visit.teamName ?? "not assigned yet" }));
+}
+/** The upcoming booking Claude is told about (owner, 2026-12-01): LeadFlow's own next appointment when it is the earliest.
+ * The older lookup counts a LeadFlow booking only when its status is "confirmed", which booked LeadFlow bookings never
+ * have ("needs attention" is their normal booked state), so without this the AI saw no upcoming booking for them. */
+export function withLeadflowUpcoming(context: Record<string, unknown>, visits: UpcomingVisit[]): Record<string, unknown> {
+  const next = visits[0];
+  if (!next) return context;
+  const current = context.upcomingBooking as { date?: string } | null | undefined;
+  if (current?.date && current.date <= next.date) return context;
+  const today = String(context.currentLocalDate ?? "");
+  return { ...context, customerFound: true, upcomingBooking: { status: "confirmed", timing: next.date === today ? "today" : "upcoming", date: next.date,
+    ...(next.time ? { time: next.time } : {}), ...(next.arrivalWindow ? { arrivalWindow: `${next.arrivalWindow.start}-${next.arrivalWindow.end}` } : {}),
+    ...(next.serviceName ? { service: next.serviceName } : {}), ...(next.address ? { address: next.address } : {}),
+    team: next.teamName ?? "not assigned yet", frequency: next.recurrence } };
 }
 
 /** The customer's upcoming LeadFlow appointments (read-only; the same lookup the booking-change card uses). */
@@ -106,9 +125,10 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
     const unavailableRecords: SmsCustomerRecords["unavailableRecords"] = [];
     if (tasks.status === "rejected") unavailableRecords.push("openStaffTasks");
     if (bookings.status === "rejected") unavailableRecords.push("bookings");
-    const scheduled = visits.status === "fulfilled" && visits.value.length ? scheduledVisitsFor(visits.value) : null;
+    const upcoming = visits.status === "fulfilled" ? visits.value : [];
+    const scheduled = upcoming.length ? scheduledVisitsFor(upcoming) : null;
     return { openStaffTasks: tasks.status === "fulfilled" ? tasks.value : null,
-      bookingContext: bookings.status === "fulfilled" ? { ...bookings.value, ...(scheduled ? { scheduledVisits: scheduled } : {}) } : null, unavailableRecords,
+      bookingContext: bookings.status === "fulfilled" ? { ...withLeadflowUpcoming(bookings.value, upcoming), ...(scheduled ? { scheduledVisits: scheduled } : {}) } : null, unavailableRecords,
       ...(returning.status === "fulfilled" && returning.value ? { returningCustomer: true } : {}) };
   };
 }
