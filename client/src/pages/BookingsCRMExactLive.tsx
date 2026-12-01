@@ -679,6 +679,10 @@ function NativeBookingCommercialEditor({
     parsedFinalPrice,
   ]);
   const isPending = model.updateBookingDetails.isPending || model.bookingSavePending;
+  // Shorter drawer (owner, 2026-12-01): only the booking's extras show; "Add extras" opens the full list.
+  const [extrasOpenFor, setExtrasOpenFor] = useState<string | null>(null);
+  const extrasOpen = extrasOpenFor === active.key;
+  const selectedExtraCount = Object.values(quantities).filter(quantity => quantity > 0).length;
   return (
     <section className="bcr-editor-section bcr-booking-commercial-editor">
       <div className="bcr-section-title">
@@ -694,11 +698,14 @@ function NativeBookingCommercialEditor({
             : "First visit"}
         </span>
       </div>
-      <div
+      <button type="button" className="bcr-extras-toggle" aria-expanded={extrasOpen} onClick={() => setExtrasOpenFor(extrasOpen ? null : active.key)}>
+        {extrasOpen ? "Done" : selectedExtraCount ? "Add or change extras" : "+ Add extras"}
+      </button>
+      {(extrasOpen || selectedExtraCount > 0) && <div
         className="bcr-extra-editor-grid"
         aria-label="Additional booking extras"
       >
-        {Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS).map(([id, extra]) => {
+        {Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS).filter(([id]) => extrasOpen || (quantities[id] ?? 0) > 0).map(([id, extra]) => {
           const quantity = quantities[id] ?? 0;
           return (
             <div
@@ -738,7 +745,7 @@ function NativeBookingCommercialEditor({
             </div>
           );
         })}
-      </div>
+      </div>}
       <NativeBookingAmountEditor
         key={active.key}
         active={active}
@@ -959,6 +966,10 @@ function BookingAppointmentsSection({ model, onReinstate }: { model: any; onRein
   const upcoming = list.filter(appointment => appointment.date >= today);
   const past = list.filter(appointment => appointment.date < today).reverse();
   const pastShown = showPast || past.some(appointment => appointment.jobId === highlighted);
+  // Shorter drawer (owner, 2026-12-01): the selected (or next) appointment; the others behind "Show all upcoming".
+  const [showAllUpcoming, setShowAllUpcoming] = useState(false);
+  const focus = upcoming.find(appointment => appointment.jobId === highlighted) ?? upcoming.find(appointment => appointment.state === "scheduled") ?? upcoming[0] ?? null;
+  const visibleUpcoming = showAllUpcoming || !focus ? upcoming : [focus];
   // The booking's shared notes (customer's notes + general note), shown once in the Notes section.
   const general = [...(Array.isArray(model.active?.specialRequestNotes) ? model.active.specialRequestNotes : []), model.active?.companyNotes ?? ""].filter(Boolean).join("\n") || null;
   return (
@@ -969,9 +980,14 @@ function BookingAppointmentsSection({ model, onReinstate }: { model: any; onRein
         : query.isError ? <p className="bcr-home-line">Appointments could not be loaded. Close and reopen the booking.</p>
         : list.length === 0 ? <p className="bcr-home-line">No appointments scheduled yet.</p>
         : <>
-          <small className="bcr-appointments-group">Upcoming</small>
-          {upcoming.length ? upcoming.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} general={general} />)
+          <small className="bcr-appointments-group">{showAllUpcoming || upcoming.length <= 1 || focus?.jobId === highlighted ? "Upcoming" : "Next appointment"}</small>
+          {visibleUpcoming.length ? visibleUpcoming.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} general={general} />)
             : <p className="bcr-home-line">No upcoming appointments.</p>}
+          {upcoming.length > 1 && (
+            <button type="button" className="bcr-appointments-toggle" aria-expanded={showAllUpcoming} onClick={() => setShowAllUpcoming(!showAllUpcoming)}>
+              {showAllUpcoming ? "Show only the next appointment" : `Show all upcoming appointments (${upcoming.length})`}
+            </button>
+          )}
           {past.length > 0 && (
             <button type="button" className="bcr-appointments-toggle" onClick={() => setShowPast(!pastShown)}>
               {pastShown ? "Hide past appointments" : `Show past appointments (${past.length})`}

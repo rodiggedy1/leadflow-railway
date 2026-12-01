@@ -201,7 +201,9 @@ function integrationHarness(selection = { ...active }, options: { amount?: (comm
   };
   // A details change through the commercial editor (extras; notes are no longer part of this save, owner 2026-11-30).
   const addExtra = () => {
-    render(); elements(commercialTree).find(node => node.props?.["aria-label"] === "Add Inside Cabinets")!.props.onClick(); render();
+    // Extras are behind "Add extras" (owner, 2026-12-01): open the list first.
+    render(); elements(commercialTree).find(node => node.props?.className === "bcr-extras-toggle")!.props.onClick(); render();
+    elements(commercialTree).find(node => node.props?.["aria-label"] === "Add Inside Cabinets")!.props.onClick(); render();
   };
   const chooseAmountScope = (scope: string) => {
     render(); elements(amountTree).find(node => node.type === "input" && node.props.value === scope)!.props.onChange(); render();
