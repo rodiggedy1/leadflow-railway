@@ -179,6 +179,8 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
   runInNewContext(compiled, { module, exports: module.exports, React, ...hooks, trpc,
     ...Object.fromEntries(iconNames.map((name) => [name, icon])), Avatar: icon,
     ClaudeSmsConversationTasks: timeline, customerSmsTaskMessageAnchors: actualSmsTaskMessageAnchors, Fragment: React.Fragment,
+    // "What Instinct knows" (owner, 2026-12-01): its own read-only panel, rendered as nothing in this drawer test.
+    InstinctCustomerCard: () => null,
     claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSchema, getCsInboxReplyPhoneNumberIdForSelectedConversation,
     claudeInitialLeadInputSchema, claudeInitialLeadResultSchema, normalizedLeadPhone,
     claudeDraftSourceSchema, reviewedClaudeSmsProvenance, smsSenderLabel, smsSenderProvenanceSchema,

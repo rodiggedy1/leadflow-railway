@@ -1,0 +1,23 @@
+/* "What Instinct knows" in the SMS conversation (owner-approved 2026-12-01). Matches the conversation drawer's dark style. */
+.icc { margin: 10px 14px 0; border: 1px solid rgba(117, 224, 181, .22); border-radius: 12px; background: rgba(20, 40, 34, .55); color: #d8eee5; }
+.icc-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.icc-toggle > svg:first-child { width: 17px; height: 17px; color: #75e0b5; flex: none; }
+.icc-toggle span { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.icc-toggle b { font-size: 12.5px; font-weight: 700; color: #c9f5e2; }
+.icc-toggle small { font-size: 12px; color: #9fbfb2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icc-chevron { width: 16px; height: 16px; color: #8fb3a5; transition: transform .15s ease; flex: none; }
+.icc-open .icc-chevron { transform: rotate(180deg); }
+.icc-body { padding: 2px 12px 12px; display: grid; gap: 10px; max-height: 340px; overflow-y: auto; }
+.icc-note { margin: 0; font-size: 11.5px; color: #8fb3a5; }
+.icc-block { border-top: 1px solid rgba(117, 224, 181, .14); padding-top: 9px; }
+.icc-block h4 { margin: 0 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #8fb3a5; display: flex; align-items: center; gap: 8px; }
+.icc-status { font-style: normal; text-transform: none; letter-spacing: 0; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, .08); color: #c8d6d0; }
+.icc-status.icc-active { background: rgba(117, 224, 181, .16); color: #9ff0cc; }
+.icc-block ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.icc-block li { display: grid; gap: 1px; font-size: 12.5px; }
+.icc-block li b { font-weight: 600; color: #e3f4ec; }
+.icc-block li span, .icc-block p { font-size: 12px; color: #a9c4b9; margin: 0; }
+.icc-block dl { margin: 0; display: grid; grid-template-columns: 84px 1fr; gap: 4px 10px; font-size: 12.5px; }
+.icc-block dt { color: #8fb3a5; }
+.icc-block dd { margin: 0; color: #e3f4ec; overflow-wrap: anywhere; }
+.icc-prices span { display: block; }
