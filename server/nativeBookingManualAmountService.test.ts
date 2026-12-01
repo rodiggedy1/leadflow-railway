@@ -140,15 +140,16 @@ describe("native manual amount transactions", () => {
     const before = structuredClone(f.state);
     const result = await f.run();
     expect(result).toMatchObject({ selectedChanged: true, changedJobCount: 0, manualAmountRevision: 1, futureRuleChanged: false });
-    expect(amounts()).toEqual([[50, 10000], [10, 12000], [60, 10000], [99, 8000]]);
+    expect(amounts()).toEqual([[50, 10000], [10, 15500], [60, 10000], [99, 8000]]);
     expect(f.state.bookings[0]).toMatchObject({ firstCleaningTotalCents: 12000, futureVisitTotalCents: 10000, priceSnapshot: before.bookings[0].priceSnapshot, commandHash: "immutable" });
     expect(f.state.bookings[1]).toEqual(before.bookings[1]);
     for (const key of ["booking_series", "booking_payment_profiles", "payment_authorizations", "card_auth_tokens"] as const) expect(f.state[key]).toEqual(before[key]);
     const changedJob = f.state.leadflow_jobs.find(row => row.id === 10)!;
     for (const key of ["teamId", "teamName", "nextOccurrenceCreatedAt", "customerNotes", "extras", "jobDate"]) expect(changedJob[key]).toEqual(before.leadflow_jobs.find(row => row.id === 10)![key]);
     expect(selectNativeDisplayAmounts(f.state.bookings[0] as any)).toEqual({ firstCleaningTotalCents: 15500, futureVisitTotalCents: 10000, manualAmountRevision: 1 });
-    expect(f.state.leadflow_jobs.find(row => row.id === 10)!.jobTotalCents).toBe(f.state.bookings[0].firstCleaningTotalCents);
-    expect(f.queries.filter(query => /^update /.test(query.sql))).toHaveLength(1);
+    // The date's price is that appointment's team pay base (owner, 2026-12-01).
+    expect(f.state.leadflow_jobs.find(row => row.id === 10)!.jobTotalCents).toBe(15500);
+    expect(f.queries.filter(query => /^update /.test(query.sql))).toHaveLength(2);
     expect(f.queries[0]).toMatchObject({ params: [7, 1] });
     expect(f.queries[0].sql).toContain("from `bookings`");
     expect(f.queries[1].sql).toContain("order by `leadflow_jobs`.`id` for update");
@@ -211,7 +212,7 @@ describe("native manual amount transactions", () => {
     f.state.leadflow_jobs[0].jobDate = "2030-01-10";
     expect(saved).toEqual({ ...beforeMoveBooking, requestedLocalDate: "2030-01-10" });
     expect(f.state.leadflow_jobs[0]).toEqual({ ...beforeMoveFirstJob, jobDate: "2030-01-10" });
-    expect([saved.firstCleaningTotalCents, f.state.leadflow_jobs[0].jobTotalCents]).toEqual([12000, 12000]);
+    expect([saved.firstCleaningTotalCents, f.state.leadflow_jobs[0].jobTotalCents]).toEqual([12000, 13900]);
     expect(selectNativeDisplayAmounts(saved)).toEqual({ firstCleaningTotalCents: 13900, futureVisitTotalCents: 15500, manualAmountRevision: 2 });
     expect(effectiveNativeVisitAmount(saved, saved.requestedLocalDate, { firstVisit: true })).toBe(13900);
     for (const [date, futureAmount] of [["2030-01-08", 10000], ["2030-01-09", 15500], ["2030-01-10", 15500]] as const) {
@@ -246,7 +247,7 @@ describe("native manual amount transactions", () => {
     expect(laterResult).toMatchObject({ selectedJobId: 60, selectedChanged: true, changedJobCount: 1, futureRuleChanged: true });
     expect(laterSaved.manualAmountOverrides.visits).toEqual(explicitFirst);
     expect(laterSaved.manualAmountOverrides.seriesRules).toEqual([{ fromDate: "2030-01-02", amountCents: 13900 }, { fromDate: "2030-01-16", amountCents: 15500 }]);
-    expect(amounts()).toEqual([[10, 12000], [50, 13900], [60, 15500]]);
+    expect(amounts()).toEqual([[10, 13900], [50, 13900], [60, 15500]]);
     expect(laterSaved.firstCleaningTotalCents).toBe(12000);
     expect(selectNativeDisplayAmounts(laterSaved)).toEqual({ firstCleaningTotalCents: 13900, futureVisitTotalCents: 15500, manualAmountRevision: 2 });
     expect(effectiveNativeVisitAmount(laterSaved, laterSaved.requestedLocalDate, { firstVisit: true })).toBe(13900);
@@ -272,7 +273,7 @@ describe("native manual amount transactions", () => {
   });
   it("saves current/future booking amounts without changing the original first-cleaning financial source or cadence", async () => {
     await f.run(command({ scope: "subsequent" }));
-    expect(amounts()).toEqual([[50, 15500], [10, 12000], [60, 15500], [99, 8000]]);
+    expect(amounts()).toEqual([[50, 15500], [10, 15500], [60, 15500], [99, 8000]]);
     expect(f.state.bookings[0].manualAmountOverrides.seriesRules).toEqual([{ fromDate: "2026-11-20", amountCents: 15500 }]);
     expect(f.state.booking_series[0].futureVisitTotalCents).toBe(10000);
   });
@@ -286,7 +287,7 @@ describe("native manual amount transactions", () => {
     expect(await f.run(command({ amountCents: 14900, expectedAmountCents: 13900, expectedRevision: 1, requestId: "afbe0054-a50d-4cdd-97b5-90579e34e102" }))).toMatchObject({ selectedChanged: true, selectedAmountCents: 14900, changedJobCount: 0, manualAmountRevision: 2, protectedVisitCount: 0, protectedVisits: [] });
     expect(selectNativeDisplayAmounts(f.state.bookings[0] as any)).toEqual({ firstCleaningTotalCents: 14900, futureVisitTotalCents: 10000, manualAmountRevision: 2 });
     expect(f.state.bookings[0]).toEqual({ ...before.bookings[0], manualAmountOverrides: f.state.bookings[0].manualAmountOverrides, updatedAt: bookings.updatedAt.mapToDriverValue(new Date()) });
-    expect(f.state.leadflow_jobs).toEqual(before.leadflow_jobs);
+    expect(f.state.leadflow_jobs).toEqual(before.leadflow_jobs.map(row => row.id === 10 ? { ...row, jobTotalCents: 14900, updatedAt: leadflowJobs.updatedAt.mapToDriverValue(new Date()) } : row));
     expect(untouchedRecords()).toEqual(records);
     expectOnlyNativeReads();
   });
@@ -339,7 +340,7 @@ describe("native manual amount transactions", () => {
     expect((await f.run(command({ expectedDate: "2026-11-27", expectedAmountCents: 10000, amountCents: 13900 }))).selectedChanged).toBe(true);
     const result = await f.run(command({ expectedRevision: 1, scope: "subsequent", requestId: "afbe0054-a50d-4cdd-97b5-90579e34e102" }));
     expect(result).toMatchObject({ selectedChanged: true, changedJobCount: 2, protectedVisitCount: 0, protectedVisits: [] });
-    expect(amounts()).toEqual([[50, 15500], [10, 12000], [60, 15500], [99, 8000]]);
+    expect(amounts()).toEqual([[50, 15500], [10, 15500], [60, 15500], [99, 8000]]);
     const b = f.state.bookings[0] as any;
     expect(effectiveNativeVisitAmount(b, "2026-11-27", { jobId: 50, firstVisit: false })).toBe(15500);
     expect(effectiveNativeVisitAmount(b, "2027-02-01", { jobId: 60, firstVisit: false })).toBe(15500);
@@ -355,10 +356,10 @@ describe("native manual amount transactions", () => {
     const before = structuredClone(f.state);
     expect(await f.run(command({ expectedDate: "2026-11-17", amountCents: 13900 }))).toMatchObject({ selectedChanged: true, selectedAmountCents: 13900, protectedVisitCount: 0, protectedVisits: [] });
     expect(f.state.bookings[0].status).toBe(status);
-    expect(f.state.leadflow_jobs).toEqual(before.leadflow_jobs);
+    expect(f.state.leadflow_jobs).toEqual(before.leadflow_jobs.map(row => row.id === 10 ? { ...row, jobTotalCents: 13900, updatedAt: leadflowJobs.updatedAt.mapToDriverValue(new Date()) } : row));
     expect(selectNativeDisplayAmounts(f.state.bookings[0] as any).firstCleaningTotalCents).toBe(13900);
     expect(await f.run(command({ expectedDate: "2026-11-18", expectedAmountCents: 10000, amountCents: 14900, expectedRevision: 1, requestId: "afbe0054-a50d-4cdd-97b5-90579e34e102" }))).toMatchObject({ selectedJobId: 50, selectedChanged: true, selectedAmountCents: 14900, changedJobCount: 1, protectedVisitCount: 0, protectedVisits: [] });
-    expect(f.state.leadflow_jobs).toEqual(before.leadflow_jobs.map(row => row.id === 50 ? { ...row, jobTotalCents: 14900, updatedAt: leadflowJobs.updatedAt.mapToDriverValue(new Date()) } : row));
+    expect(f.state.leadflow_jobs).toEqual(before.leadflow_jobs.map(row => row.id === 50 ? { ...row, jobTotalCents: 14900, updatedAt: leadflowJobs.updatedAt.mapToDriverValue(new Date()) } : row.id === 10 ? { ...row, jobTotalCents: 13900, updatedAt: leadflowJobs.updatedAt.mapToDriverValue(new Date()) } : row));
     expect(f.state.bookings[0].status).toBe(status);
     expectOnlyNativeReads();
   });
@@ -373,7 +374,7 @@ describe("native manual amount transactions", () => {
     expect(result).toMatchObject({ selectedChanged: true, selectedAmountCents: 15500, changedVisitCount: 6, changedJobCount: 5, protectedVisitCount: 0, protectedVisits: [], futureRuleChanged: true });
     for (const row of f.state.leadflow_jobs) {
       const original = before.find(prior => prior.id === row.id)!;
-      expect(row).toEqual(row.bookingId === 7 && row.id !== 10 ? { ...original, jobTotalCents: 15500, updatedAt: leadflowJobs.updatedAt.mapToDriverValue(new Date()) } : original);
+      expect(row).toEqual(row.bookingId === 7 ? { ...original, jobTotalCents: 15500, updatedAt: leadflowJobs.updatedAt.mapToDriverValue(new Date()) } : original);
     }
     expect(f.state.leadflow_jobs.find(row => row.id === 200)!.jobTotalCents).toBe(15500);
     expect(f.state.bookings[0].manualAmountOverrides.seriesRules).toEqual([{ fromDate: "2026-11-17", amountCents: 15500 }]);
@@ -408,7 +409,7 @@ describe("native manual amount transactions", () => {
       { jobId: 10, date: "2026-11-20", firstVisit: true, amountCents: 14900, protected: false },
       { jobId: 50, date: "2026-11-27", firstVisit: false, amountCents: 15500, protected: false },
     ]);
-    expect(f.state.leadflow_jobs.find(row => row.id === 10)!.jobTotalCents).toBe(12000);
+    expect(f.state.leadflow_jobs.find(row => row.id === 10)!.jobTotalCents).toBe(14900);
   });
   it("replaces selected-range frozen and editable exceptions while retaining prior-range exceptions and boundaries", async () => {
     const priorFirst = { jobId: 10, date: "2026-11-20", firstVisit: true, amountCents: 12000, protected: true };
@@ -504,7 +505,7 @@ describe("native manual amount transactions", () => {
     f.state.leadflow_jobs.push(job(61, "2026-12-04"));
     const before = structuredClone(f.state);
     expect(await f.run()).toMatchObject({ selectedJobId: 10, selectedChanged: true, changedJobCount: 0 });
-    expect(f.state.leadflow_jobs).toEqual(before.leadflow_jobs);
+    expect(f.state.leadflow_jobs).toEqual(before.leadflow_jobs.map(row => row.id === 10 ? { ...row, jobTotalCents: 15500, updatedAt: leadflowJobs.updatedAt.mapToDriverValue(new Date()) } : row));
     expect(f.state.bookings[1]).toEqual(before.bookings[1]);
     expectOnlyNativeReads();
   });
@@ -536,9 +537,9 @@ describe("native manual amount transactions", () => {
     if (failure === "job-zero-count") f.failWriteCount = "leadflow_jobs";
     await expect(f.run(command({ scope: "subsequent" }))).rejects.toThrow();
     expect(f.state).toEqual(before); expect(f.events.at(-1)).toBe("rollback");
-    if (failure.startsWith("booking-")) expect(f.events.filter(event => event === "write:leadflow_jobs")).toHaveLength(2);
+    if (failure.startsWith("booking-")) expect(f.events.filter(event => event === "write:leadflow_jobs")).toHaveLength(3);
   });
-  it("keeps each non-first write expected-amount guarded and rolls back a late row amount mismatch", async () => {
+  it("keeps each appointment write expected-amount guarded and rolls back a late row amount mismatch", async () => {
     const before = structuredClone(f.state);
     f.changeAmountBeforeWrite = true;
     await expect(f.run(command({ scope: "subsequent" }))).rejects.toMatchObject({ code: "CONFLICT" });
@@ -546,7 +547,7 @@ describe("native manual amount transactions", () => {
     expect(f.events.at(-1)).toBe("rollback");
     const write = f.queries.find(query => /^update `leadflow_jobs`/.test(query.sql))!;
     expect(write.sql).toMatch(/`leadflow_jobs`\.`id` = \?.*`leadflow_jobs`\.`bookingId` = \?.*`leadflow_jobs`\.`jobTotalCents` = \?/);
-    expect(write.params.slice(-3)).toEqual([50, 7, 10000]);
+    expect(write.params.slice(-3)).toEqual([10, 7, 12000]);
   });
   it("does not read any collection, capability, series, progress or signoff table even when populated", async () => {
     f.state.booking_payment_profiles.push({ id: 20, bookingId: 7, paymentStatus: "captured" });
