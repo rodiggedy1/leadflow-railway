@@ -11,6 +11,9 @@ export interface SmsCustomerRecords {
   bookingContext: Record<string, unknown> | null;
   /** Saved records that could not be read for this message. */
   unavailableRecords: Array<"openStaffTasks" | "bookings">;
+  /** This number has an earlier LeadFlow booking (book again by text, owner 2026-12-01): only then does the AI get the
+   * book-again instruction. Not sent to the AI as data. A failed or missing read means no. */
+  returningCustomer?: boolean;
 }
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -75,22 +78,37 @@ async function readUpcomingVisits(db: Db, phone: string): Promise<UpcomingVisit[
   return upcomingVisits(db, normalized, undefined, { includeContinuations: true });
 }
 
+/** An earlier LeadFlow booking under this phone (any booking that got past the payment step). Read-only. */
+async function readReturningCustomer(db: Db, phone: string): Promise<boolean> {
+  const { normalizePhone } = await import("../utils/phone");
+  const normalized = normalizePhone(phone);
+  if (!normalized) return false;
+  const { bookings } = await import("../../drizzle/schema");
+  const { and, eq, notInArray } = await import("drizzle-orm");
+  const [row] = await db.select({ id: bookings.id }).from(bookings)
+    .where(and(eq(bookings.customerPhone, normalized), notInArray(bookings.status, ["pending_payment", "expired"]))).limit(1);
+  return Boolean(row);
+}
+
 /** Each lookup is independent: a failed one is reported as unavailable and never blocks the reply. A failed appointment
  * list is simply left out (the booking information above is unchanged). */
 export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, phone: string) => Promise<VoiceCustomerBookingContext>,
-  readVisits: (db: Db, phone: string) => Promise<UpcomingVisit[]> = readUpcomingVisits) {
+  readVisits: (db: Db, phone: string) => Promise<UpcomingVisit[]> = readUpcomingVisits,
+  readReturning: (db: Db, phone: string) => Promise<boolean> = readReturningCustomer) {
   return async function readSmsCustomerRecords(binding: ClaudeCustomerSmsGenerationBinding): Promise<SmsCustomerRecords> {
-    const [tasks, bookings, visits] = await Promise.allSettled([
+    const [tasks, bookings, visits, returning] = await Promise.allSettled([
       db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}
         AND sessionId = ${binding.sessionId} ORDER BY id DESC LIMIT 200`).then(result => openStaffTasksFromRows((result as any)[0] ?? [])),
       readBookings(db, binding.fromPhone).then(modelBookingContext),
       readVisits(db, binding.fromPhone),
+      readReturning(db, binding.fromPhone),
     ]);
     const unavailableRecords: SmsCustomerRecords["unavailableRecords"] = [];
     if (tasks.status === "rejected") unavailableRecords.push("openStaffTasks");
     if (bookings.status === "rejected") unavailableRecords.push("bookings");
     const scheduled = visits.status === "fulfilled" && visits.value.length ? scheduledVisitsFor(visits.value) : null;
     return { openStaffTasks: tasks.status === "fulfilled" ? tasks.value : null,
-      bookingContext: bookings.status === "fulfilled" ? { ...bookings.value, ...(scheduled ? { scheduledVisits: scheduled } : {}) } : null, unavailableRecords };
+      bookingContext: bookings.status === "fulfilled" ? { ...bookings.value, ...(scheduled ? { scheduledVisits: scheduled } : {}) } : null, unavailableRecords,
+      ...(returning.status === "fulfilled" && returning.value ? { returningCustomer: true } : {}) };
   };
 }

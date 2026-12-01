@@ -95,8 +95,8 @@ describe("SMS-only additive quote generation", () => {
     const baseRunner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify({ replyText: "Hello Maya!", task: null }) }));
     await createClaudeCustomerReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner: baseRunner })(input);
     const prompts = h.runner.mock.calls[0][0];
-    // Book again by text (owner-approved 2026-12-01): its one block sits between the records and the quality label.
-    expect(prompts.systemPrompt).toBe(`=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${baseRunner.mock.calls[0][0].systemPrompt}`);
+    // Book again by text (owner-approved 2026-12-01): a new lead (no earlier LeadFlow booking) never gets the book-again block.
+    expect(prompts.systemPrompt).toBe(`=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${baseRunner.mock.calls[0][0].systemPrompt}`);
     expect(prompts.systemPrompt).toContain(SMS_BOOKING_QUOTE_INSTRUCTIONS);
     expect(prompts.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_PLAN_INSTRUCTIONS);
     expect(prompts.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_STYLE_INSTRUCTIONS);
@@ -291,6 +291,26 @@ describe("SMS-only additive quote generation", () => {
     for (const rule of ["upcomingBooking is the next CONFIRMED", "cancelled = it did not happen", "rescheduled = that date was moved",
       "completed = it happened", "you have NO booking information", "never say or imply they are completed", "never guess or claim what they said"])
       expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain(rule);
+  });
+
+  it("book again (owner, 2026-12-01): only a returning LeadFlow customer gets the instruction; a new lead never does; it never stops a quote", async () => {
+    const base = { openStaffTasks: [], bookingContext: { customerFound: false, upcomingBooking: null, mostRecentPastBooking: null }, unavailableRecords: [] as Array<"openStaffTasks" | "bookings"> };
+    const promptFor = async (records: typeof base & { returningCustomer?: boolean }) => {
+      const input = fixture("One time cleaning as a gift", [{ role: "user", content: "One time cleaning as a gift", opMsgId: "msg-current" }]);
+      const runner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify({ replyText: "Lovely! How many bedrooms and bathrooms?", task: null, bookingQuote: null }) }));
+      await createSmsBookingQuoteReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner,
+        smsBookingQuote: { readState: async () => null }, readCustomerRecords: async () => records })(input);
+      return runner.mock.calls[0][0].systemPrompt;
+    };
+    const newLead = await promptFor(base);
+    expect(newLead).not.toContain(SMS_BOOK_AGAIN_INSTRUCTIONS);
+    expect(newLead).not.toMatch(/book_again|BOOK AGAIN/);
+    expect(await promptFor({ ...base, returningCustomer: false })).not.toContain(SMS_BOOK_AGAIN_INSTRUCTIONS);
+    expect(await promptFor({ ...base, returningCustomer: true })).toContain(SMS_BOOK_AGAIN_INSTRUCTIONS);
+    // The AI decides: the same cleaning again, or something new that it handles and quotes as for any customer.
+    expect(SMS_BOOK_AGAIN_INSTRUCTIONS).toContain("handle it exactly as for any customer, including the quote");
+    expect(SMS_BOOK_AGAIN_INSTRUCTIONS).toContain("Same cleaning as last time, or any changes?");
+    expect(SMS_BOOK_AGAIN_INSTRUCTIONS).not.toMatch(/do not start a new quote|always a one-time|staff handle it/i);
   });
 
   it("history window: a failed bookings/tasks lookup does not block the reply and is reported as unavailable", async () => {
