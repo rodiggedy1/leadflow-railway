@@ -457,7 +457,9 @@ describe("separate legacy commercial draft and native amount display", () => {
     const selection = { ...active, firstCleaningTotalCents: manual ? 17549 : 22000, manualAmountRevision: manual ? 3 : 0 };
     const h = commercialHarness(selection); const tree = h.render();
     const [id, extra] = Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS)[0];
-    elements(tree).find(node => node.props["aria-label"] === `Add ${extra.label}`)!.props.onClick(); h.render();
+    // Extras are behind "Add extras" (owner, 2026-12-01): open the list first.
+    elements(tree).find(node => node.props?.className === "bcr-extras-toggle")!.props.onClick();
+    elements(h.render()).find(node => node.props["aria-label"] === `Add ${extra.label}`)!.props.onClick(); h.render();
     expect(h.draft().extras).toEqual([{ id, label: extra.label, quantity: 1 }]);
     expect(h.draft().firstCleaningTotalCents).toBe(22000 + extra.unitPrice * 100);
     expect(h.model.refreshBookingAndFunnelQueries).not.toHaveBeenCalled();
