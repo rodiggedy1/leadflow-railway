@@ -13,6 +13,10 @@ import {
 import { nativeRecurrenceEnabled } from "./nativeRecurrenceHorizon";
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
 import { refreshNativeOperations } from "./nativeOperationsRefresh";
+import { getStripeClient } from "./stripeClient";
+import {
+  bringOverLaunch27Cards, checkLaunch27Cards, launch27BillingSwitch, setLaunch27BillingSwitch, undoLaunch27CardLinks, type CardStripe,
+} from "./launch27CardMigration";
 
 const windowInput = z.object({
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -82,4 +86,18 @@ export const launch27MigrationRouter = router({
     }
     return outcomes;
   }),
+
+  // ── Cards (owner-approved 2026-12-02). Check reads Stripe only; nothing here charges or messages anyone. ──
+  /** Step 1: the card LeadFlow could use for each migrated customer. Reads LeadFlow and Stripe; writes nothing. */
+  checkCards: adminAgentProcedure.mutation(async () => checkLaunch27Cards(await dbRequired(), getStripeClient() as unknown as CardStripe)),
+  /** Step 2: the chosen customers' ready cards become their booking's card on file (re-checked in Stripe first). */
+  bringOverCards: adminAgentProcedure.input(z.object({ bookingIds: z.array(z.number().int().positive()).min(1).max(500), confirmed: z.literal(true) }).strict())
+    .mutation(async ({ input, ctx }) => bringOverLaunch27Cards(await dbRequired(), getStripeClient() as unknown as CardStripe, input.bookingIds, actorOf(ctx as never))),
+  /** Step 5: undo a brought-over card while it hasn't been used. Nothing in Stripe changes. */
+  undoCards: adminAgentProcedure.input(z.object({ bookingIds: z.array(z.number().int().positive()).min(1).max(500), confirmed: z.literal(true) }).strict())
+    .mutation(async ({ input, ctx }) => undoLaunch27CardLinks(await dbRequired(), input.bookingIds, actorOf(ctx as never))),
+  /** Step 3: who bills migrated customers. Off until an admin switches it. */
+  billing: adminAgentProcedure.query(async () => launch27BillingSwitch(await dbRequired())),
+  setBilling: adminAgentProcedure.input(z.object({ inLeadflow: z.boolean(), confirmed: z.literal(true) }).strict())
+    .mutation(async ({ input, ctx }) => setLaunch27BillingSwitch(await dbRequired(), input.inLeadflow, actorOf(ctx as never))),
 });

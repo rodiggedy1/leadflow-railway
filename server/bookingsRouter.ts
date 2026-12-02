@@ -2,6 +2,7 @@ import { bookingArrivalPreferenceSchema } from "../shared/bookingArrival";
 import { TRPCError } from "@trpc/server";
 import { nextScheduledVisit, replaceFutureVisitsForNewFrequency } from "./nativeRecurrenceHorizon";
 import { getLaunch27MigrationMarker, LAUNCH27_MIGRATION_SOURCE, migratedHomeLabel } from "./launch27MigrationRegistry";
+import { launch27BillingSwitch } from "./launch27CardMigration";
 import { refreshNativeOperations } from "./nativeOperationsRefresh";
 import { skipNativeVisit } from "./bookingSkipVisitService";
 import { and, asc, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
@@ -396,6 +397,12 @@ function mapAdminBooking(
   };
 }
 
+
+/** Once billing is switched to LeadFlow (Settings → Migration, owner 2026-12-02), migrated bookings no longer show "Billed through Launch27". */
+async function withLaunch27Billing<T extends { billedThroughLaunch27: boolean }>(db: Parameters<typeof launch27BillingSwitch>[0], mapped: T[]): Promise<T[]> {
+  if (!mapped.some(item => item.billedThroughLaunch27) || !(await launch27BillingSwitch(db)).on) return mapped;
+  return mapped.map(item => item.billedThroughLaunch27 ? { ...item, billedThroughLaunch27: false } : item);
+}
 
 const updateCanonicalBookingDetailsInputSchema = z
   .object({
@@ -883,7 +890,7 @@ export const bookingsRouter = router({
         db,
         rows.map(row => row.id)
       );
-      return rows
+      return withLaunch27Billing(db, rows
         .filter(
           row =>
             !search ||
@@ -891,7 +898,7 @@ export const bookingsRouter = router({
               .toLowerCase()
               .includes(search)
         )
-        .map(row => mapAdminBooking(row, assignments.get(row.id)));
+        .map(row => mapAdminBooking(row, assignments.get(row.id))));
     }),
 
   /** Booking CRM search (owner-approved 2026-12-01, read-only): every booking on every date, LeadFlow and Launch27,
@@ -997,7 +1004,8 @@ export const bookingsRouter = router({
         const bookingCancelled = ["cancelled", "canceled"].includes(row.status.toLowerCase());
         return [{ ...appointmentOf(job, row, changes.get(job.id) ?? [], today), bookingCancelled, booking: mapAdminBooking(row, assignments.get(row.id)) }];
       });
-      return { appointments, bookingIdsWithAppointments: withAppointments };
+      const billed = await withLaunch27Billing(db, appointments.map(item => item.booking));
+      return { appointments: appointments.map((item, index) => ({ ...item, booking: billed[index] })), bookingIdsWithAppointments: withAppointments };
     }),
 
   standardTimeCounts: bookingsAgentProcedure
@@ -1085,7 +1093,7 @@ export const bookingsRouter = router({
           message: "Booking not found.",
         });
       const assignments = await activeAssignmentsByBookingId(db, [rows[0].id]);
-      return mapAdminBooking(rows[0], assignments.get(rows[0].id));
+      return (await withLaunch27Billing(db, [mapAdminBooking(rows[0], assignments.get(rows[0].id))]))[0];
     }),
   teams: bookingsAgentProcedure.query(async () => {
     const db = await getDb();

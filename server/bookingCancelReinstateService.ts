@@ -30,6 +30,7 @@ import type { getDb } from "./db";
 import { buildRecurringLeadflowJobValues, LEADFLOW_JOB_ORIGIN_RECURRENCE, nextRecurringBusinessDate } from "./leadflowJobsService";
 import { NATIVE_BOOKING_OPERATIONAL_ORIGIN, nativeBookingCustomerNotes, nativeBookingExtras, nativeBookingFrequency, nativeBookingHasCard, nativeBookingServiceDateTime } from "./bookingLifecycleService";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
+import { parseVisitNotes, visitNotesPrefix } from "./visitPaymentNotes";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -117,6 +118,15 @@ async function paymentAttention(q: Q, booking: BookingRow, jobIds: number[], fir
       if (holds.some(hold => status(hold.status) === "authorized"))
         notes.push("A card hold exists for a cancelled appointment. Review it in Payments; nothing was released.");
     }
+    // Per-appointment card payments (owner-approved 2026-12-02), also when the appointment has no operations copy.
+    const visitRows = await q.select({ notes: paymentAuthorizations.notes, status: paymentAuthorizations.status }).from(paymentAuthorizations)
+      .where(sql`${paymentAuthorizations.notes} LIKE ${`${visitNotesPrefix(booking.id)}%`}`);
+    const wanted = new Set(jobIds);
+    const visitStatuses = visitRows.filter(row => wanted.has(parseVisitNotes(row.notes)?.jobId ?? -1)).map(row => status(row.status));
+    if (visitStatuses.includes("authorized") && !notes.some(note => note.startsWith("A card hold exists")))
+      notes.push("A card hold exists for a cancelled appointment. Release it in the booking's Appointments section; nothing was released.");
+    if (visitStatuses.includes("captured"))
+      notes.push("A cancelled appointment was already charged to the customer's card. Review it in Payments; nothing was refunded.");
   }
   return notes;
 }

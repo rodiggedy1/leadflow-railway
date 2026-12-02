@@ -7,6 +7,7 @@ import type { InvoiceIssueInput, InvoiceRepository } from "./payableInvoiceServi
 import { extractUSDigits, normalizePhone } from "./utils/phone";
 import { invoiceReviewHash } from "./payableInvoiceReview";
 import { invoiceOccurrence, observedCollectionReason, PRIOR_PAYMENT_REVIEW_REASON, validServiceStatus } from "./payableInvoiceCollectionPolicy";
+import { parseVisitNotes, VISIT_PAYMENT_NOTES_LIKE } from "./visitPaymentNotes";
 
 /** Billing contact snapshots and stable owned visit IDs identify new invoices.
  * Account zero is an invoice-owned snapshot, never a portal account identity.
@@ -194,6 +195,21 @@ export class MysqlInvoiceRepository implements InvoiceRepository {
         if (!nativeReasons.has(nativeId)) nativeReasons.set(nativeId, await this.nativeCollectionReason(db, nativeId, current));
         const reason = nativeReasons.get(nativeId);
         if (reason) { service.eligible = false; service.reason = reason; if (reason.startsWith("A captured")) { service.paidCents = service.amountCents; service.paymentSource = "stripe"; } }
+      }
+    }
+    // Per-appointment card payments (owner-approved 2026-12-02): an appointment with a card pre-authorization or charge is
+    // never invoiced. The card side checks invoices under the same booking → appointment locks.
+    const jobServices = result.filter(service => service.occurrenceKey.startsWith("job:"));
+    if (jobServices.length) {
+      const cardRows = await rows(db, `SELECT notes, status FROM payment_authorizations WHERE notes LIKE ? AND status IN ('pending_card', 'authorized', 'captured') ORDER BY id${current ? " FOR UPDATE" : ""}`, [VISIT_PAYMENT_NOTES_LIKE]);
+      const cardByJob = new Map<number, string>();
+      for (const row of cardRows) { const parsed = parseVisitNotes(text(row.notes)); if (parsed) cardByJob.set(parsed.jobId, text(row.status)); }
+      for (const service of jobServices) {
+        const status = cardByJob.get(invoiceOccurrence(service.occurrenceKey).id);
+        if (!status) continue;
+        service.eligible = false;
+        if (status === "captured") { service.paidCents = service.amountCents; service.paymentSource = "stripe"; service.reason = "Already charged to the customer's card for this appointment."; }
+        else service.reason = "A card pre-authorization exists for this appointment. Charge or release it in the booking first.";
       }
     }
     for (const service of result) {

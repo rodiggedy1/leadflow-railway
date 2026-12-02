@@ -76,6 +76,9 @@ function fakeSql() {
       result = state.profiles.filter(row => row.bookingId === values[0]);
     } else if (sql.startsWith("SELECT a.id, a.status,") && sql.includes("WHERE p.bookingId = ? ORDER BY a.id")) {
       result = state.authorizations.filter(row => state.profiles.some(p => p.id === row.bookingPaymentProfileId && p.bookingId === values[0]));
+    } else if (sql.startsWith("SELECT notes, status FROM payment_authorizations WHERE notes LIKE ?")) {
+      // Launch27 cards (owner-approved 2026-12-02): per-appointment card payments are read here; none in this fake.
+      result = [];
     } else if (sql.startsWith("SELECT id, status, stripePaymentIntentId, paidAt FROM booking_cash_app_payments WHERE bookingId = ? ORDER BY id")) {
       result = state.cashApp.filter(row => row.bookingId === values[0]);
     } else if (sql.startsWith("SELECT occurrenceKey, sourceServiceId,") && sql.includes("FROM payable_invoice_manual_payments WHERE occurrenceKey = ?")) {

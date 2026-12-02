@@ -174,6 +174,15 @@ function onlyReplaceOriginalHoldAmount(trace: any[], amountCents: number) {
 }
 afterEach(() => vi.useRealTimers());
 
+// Launch27 cards (owner-approved 2026-12-02): the only router changes are the "still billed through Launch27" refusal
+// before a new hold or charge, and the nested per-appointment payment router. Reversing exactly those gives the original.
+const launch27CardsRouterChange = (source: string) => source
+  .replace('import { billedThroughLaunch27, LAUNCH27_BILLED_MESSAGE } from "./launch27CardMigration";\nimport { visitPaymentRouter } from "./visitPaymentRouter";\n', "")
+  .replace("async function paymentTargetOrThrow(bookingId: number, collecting = false) {", "async function paymentTargetOrThrow(bookingId: number) {")
+  .replace('  // Owner rule (2026-12-02): no new hold or charge for a migrated Launch27 customer until billing is switched to LeadFlow.\n  if (collecting && await billedThroughLaunch27(db, booking))\n    throw new TRPCError({ code: "PRECONDITION_FAILED", message: LAUNCH27_BILLED_MESSAGE });\n', "")
+  .replaceAll("await paymentTargetOrThrow(input.bookingId, true);", "await paymentTargetOrThrow(input.bookingId);")
+  .replace("  // Per-appointment Pre-authorize → Charge / Release (owner-approved 2026-12-02).\n  visits: visitPaymentRouter,\n", "");
+
 describe("saved native first-visit amount uses the existing locked hold flow", () => {
   it("persists and actually passes 13900 to canonical authorization, preserving the original complete sequence", async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date(NOW));
@@ -277,6 +286,6 @@ describe("saved native first-visit amount uses the existing locked hold flow", (
     const addedImport = 'import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";\n';
     expect(normalized.split(addedImport)).toHaveLength(2);
     normalized = normalized.replace(addedImport, "");
-    expect(normalized).toBe(original());
+    expect(launch27CardsRouterChange(normalized)).toBe(original());
   });
 });

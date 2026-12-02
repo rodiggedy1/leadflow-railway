@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Loader2, RefreshCw, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import Launch27CardsSection from "./Launch27CardsSection";
 
 /**
  * Launch27 → LeadFlow booking migration (Release 2, admin only). Preview reads Launch27 and writes nothing; "Migrate"
@@ -117,6 +118,9 @@ export default function Launch27MigrationPanel() {
           {outcome.customerName || outcome.key}: {outcome.result === "migrated" ? `${outcome.publicBookingNumber} · ${outcome.visitsConverted} converted, ${outcome.visitsCreated} added, ${outcome.laterVisitsAdded} later visits` : outcome.reason}</small>)}
       </div>}
     </section>}
+
+    {/* Cards and billing (owner-approved 2026-12-02). */}
+    {status.isSuccess && <Launch27CardsSection />}
 
     <section className="settings-card" aria-label="Migration batches">
       <header><div><span>Undo</span><h2>Migrated batches</h2><p>Undo puts the Day Board visits back exactly as they were and removes the LeadFlow booking. It's refused for any booking with activity since migration (a change, an AI action, team-portal activity, a message or a payment record); those are listed for you.</p></div></header>

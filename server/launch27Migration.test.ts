@@ -167,7 +167,8 @@ describe("Launch27 migration: safety (source checks)", () => {
   const router = read("./launch27MigrationRouter.ts");
   const registry = read("./launch27MigrationRegistry.ts");
   it("every migration endpoint is admin-only", () => {
-    expect(router.match(/: (adminAgentProcedure|bookingsAgentProcedure|agentProcedure|publicProcedure|protectedProcedure)\b/g)).toEqual(Array(4).fill(": adminAgentProcedure"));
+    // 4 booking-migration endpoints + 5 card/billing endpoints (owner-approved 2026-12-02), all admin-only.
+    expect(router.match(/: (adminAgentProcedure|bookingsAgentProcedure|agentProcedure|publicProcedure|protectedProcedure)\b/g)).toEqual(Array(9).fill(": adminAgentProcedure"));
   });
   it("sends nothing and touches no payment code: no messaging, Stripe, charge, hold or invoice calls", () => {
     for (const text of [service, router, registry]) {

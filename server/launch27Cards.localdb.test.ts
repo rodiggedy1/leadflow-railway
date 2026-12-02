@@ -1,0 +1,305 @@
+// Launch27 cards → LeadFlow and per-appointment card payments (owner-approved 2026-12-02), through the real procedures.
+// Real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1), invented data, a FAKE Stripe (no network), nothing sent.
+// Skipped otherwise.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
+import { eq } from "drizzle-orm";
+import { bookingFunnelRecords, bookingPaymentProfiles, bookings, leadflowJobs, opsChatMessages, paymentAuthorizations, schedulingTeams, stripeCustomers } from "../drizzle/schema";
+import type { Launch27Booking } from "./launch27";
+import { getEasternBusinessDate } from "./leadflowJobsService";
+import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
+
+// ── Fake Stripe: records every call; the same idempotency key returns the same answer (as Stripe does). ──
+const fake = vi.hoisted(() => {
+  const state = {
+    calls: [] as Array<{ op: string; args: unknown[] }>,
+    customers: new Map<string, any>(),
+    methods: new Map<string, any>(),
+    intents: new Map<string, any>(),
+    byKey: new Map<string, { params: string; intent: any }>(),
+    nextCreate: null as null | ((params: any) => any),
+    seq: 0,
+  };
+  const missing = () => Object.assign(new Error("No such object"), { statusCode: 404, code: "resource_missing", type: "StripeInvalidRequestError" });
+  const stripe = {
+    customers: {
+      retrieve: async (id: string) => { state.calls.push({ op: "customers.retrieve", args: [id] }); const c = state.customers.get(id); if (!c) throw missing(); return c; },
+      listPaymentMethods: async (id: string, params: unknown) => { state.calls.push({ op: "customers.listPaymentMethods", args: [id, params] });
+        return { data: [...state.methods.values()].filter(m => m.customer === id) }; },
+      retrievePaymentMethod: async (customer: string, id: string) => { state.calls.push({ op: "customers.retrievePaymentMethod", args: [customer, id] });
+        const m = state.methods.get(id); if (!m || m.customer !== customer) throw missing(); return m; },
+    },
+    paymentMethods: { retrieve: async (id: string) => { state.calls.push({ op: "paymentMethods.retrieve", args: [id] }); const m = state.methods.get(id); if (!m) throw missing(); return m; } },
+    paymentIntents: {
+      create: async (params: any, options: { idempotencyKey: string }) => {
+        state.calls.push({ op: "paymentIntents.create", args: [params, options] });
+        const prior = state.byKey.get(options.idempotencyKey);
+        if (prior) { if (prior.params !== JSON.stringify(params)) throw Object.assign(new Error("Keys for idempotent requests can only be used with the same parameters"), { statusCode: 400, type: "StripeIdempotencyError" }); return prior.intent; }
+        const custom = state.nextCreate; state.nextCreate = null;
+        if (custom) { const out = custom(params); if (out instanceof Error) throw out; }
+        const intent = { id: `pi_fake_${++state.seq}`, status: "requires_capture", amount: params.amount, metadata: params.metadata, payment_method_options: { card: { capture_before: 1_900_000_000 } } };
+        state.intents.set(intent.id, intent); state.byKey.set(options.idempotencyKey, { params: JSON.stringify(params), intent });
+        return intent;
+      },
+      retrieve: async (id: string) => { state.calls.push({ op: "paymentIntents.retrieve", args: [id] }); const i = state.intents.get(id); if (!i) throw missing(); return i; },
+      capture: async (id: string, params: { amount_to_capture: number }) => { state.calls.push({ op: "paymentIntents.capture", args: [id, params] });
+        const i = state.intents.get(id); if (!i || i.status !== "requires_capture") throw Object.assign(new Error("Cannot capture"), { statusCode: 400 });
+        if (params.amount_to_capture > i.amount) throw Object.assign(new Error("Amount too large"), { statusCode: 400 }); i.status = "succeeded"; i.amount_received = params.amount_to_capture; return i; },
+      cancel: async (id: string) => { state.calls.push({ op: "paymentIntents.cancel", args: [id] }); const i = state.intents.get(id); if (!i) throw missing(); i.status = "canceled"; return i; },
+      search: async (params: unknown) => { state.calls.push({ op: "paymentIntents.search", args: [params] }); return { data: [] }; },
+    },
+  };
+  return { state, stripe };
+});
+vi.mock("./stripeClient", () => ({ getStripeClient: () => fake.stripe }));
+const network = vi.hoisted(() => ({ calls: [] as unknown[] }));
+vi.mock("./openphone", async importOriginal => ({ ...(await importOriginal<object>()), sendSms: async (...args: unknown[]) => { network.calls.push(args); return { success: false }; } }));
+vi.mock("./_core/agentAuth", async importOriginal => ({ ...(await importOriginal<object>()),
+  getAgentFromRequest: async () => ({ agentId: 7, agentName: "Jane Office (fictional)", agentEmail: "jane@example.invalid", isAdmin: true }) }));
+
+const url = process.env.BOOKING_ACTIONS_TEST_DB;
+const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
+const run = local ? describe : describe.skip;
+let pool: mysql.Pool, db: any, seq = 0, phoneSeq = 300;
+const L27_TEAM = { id: 880801, title: "L27 Card Team", share: 50, bgColor: "#888" };
+const ctx = { req: { headers: {}, originalUrl: "/test" }, res: {} } as any;
+const newPhone = () => `+1302559${String(++phoneSeq).padStart(4, "0")}`;
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const today = () => getEasternBusinessDate();
+const iso = (date: string, time: string) => new Date(businessLocalDateTimeToUtcMs(date, time, "America/New_York")).toISOString();
+const visitsOf = async (bookingId: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId))).sort((a: any, b: any) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
+const profileOf = async (bookingId: number) => (await db.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, bookingId)))[0];
+const bookingOf = async (id: number) => (await db.select().from(bookings).where(eq(bookings.id, id)))[0];
+const migration = async () => (await import("./launch27MigrationRouter")).launch27MigrationRouter.createCaller(ctx);
+const payments = async () => (await import("./bookingPaymentAdminRouter")).bookingPaymentAdminRouter.createCaller(ctx);
+const bookingsApi = async () => (await import("./bookingsRouter")).bookingsRouter.createCaller(ctx);
+const stripeWrites = () => fake.state.calls.filter(call => !/retrieve|list|search/.test(call.op));
+
+/** A customer migrated from Launch27 through the real migration: visits at +2, +9 and +16 days, $180 each. */
+async function migratedCustomer(stripeCustomerId: string | null) {
+  const n = ++seq, phone = newPhone(), name = `Carla Card${n}`;
+  const M = await import("./launch27MigrationService");
+  const window = M.migrationWindow({ days: 60 }, today());
+  const rows: Launch27Booking[] = [2, 9, 16].map(offset => ({ id: 9_800_000 + (++seq), phone, firstName: name, lastName: "Fictional", fullName: `${name} Fictional`, email: `carla${n}@example.invalid`,
+    serviceDate: iso(addDays(today(), offset), "10:00"), frequency: "Weekly", address: `${n} Card Ave, Testville, DE 19901`, city: "", state: "", zip: "",
+    totalRevenue: 180, baseRevenue: 180, bookingStatus: "assigned", completed: false, teams: [L27_TEAM], serviceNames: ["2 bedrooms"], bedrooms: 2, bathrooms: 1, extras: [],
+    customerNotes: "", staffNotes: "", requestedTeam: null, hasStripeCard: true, stripeCustomerId: stripeCustomerId as never,
+    paymentBrand: "visa", paymentLast4: "1111", chargesOnHoldCents: 0, chargesOutstandingCents: 0 }));
+  const entries = rows.map(booking => ({ date: new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(booking.serviceDate)), booking }));
+  const preview = await M.previewLaunch27Migration(db, entries, window, "launch27");
+  const schedule = preview.schedules.find((row: any) => row.customerName === `${name} Fictional`)!;
+  const out = await M.migrateLaunch27Schedules(db, { entries, window, source: "launch27", actor: { agentId: 7, agentName: "Jane Office (fictional)" }, scheduleKeys: [schedule.key], confirmDuplicates: [] });
+  expect(out.outcomes[0].result).toBe("migrated");
+  const b = out.outcomes[0].bookingId!;
+  return { b, phone, name: `${name} Fictional`, visits: (await visitsOf(b)).map((row: any) => row.id) as number[] };
+}
+const card = (id: string, customer: string, last4: string, exp: [number, number]) => fake.state.methods.set(id, { id, type: "card", customer, card: { brand: "visa", last4, exp_month: exp[0], exp_year: exp[1] } });
+const FUTURE: [number, number] = [12, new Date().getFullYear() + 3];
+const PAST: [number, number] = [1, new Date().getFullYear() - 1];
+
+run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_000 }, () => {
+  beforeAll(async () => {
+    pool = mysql.createPool({ uri: url! }); db = drizzle(pool); process.env.DATABASE_URL = url;
+    await pool.query("CREATE TABLE IF NOT EXISTS leadflow_launch27_visit_notes (launch27BookingId INT NOT NULL PRIMARY KEY, staffNotes TEXT NULL)");
+    await pool.query("CREATE TABLE IF NOT EXISTS payable_invoices (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, accountId INT NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL DEFAULT 'open')");
+    await pool.query(`CREATE TABLE IF NOT EXISTS payable_invoice_lines (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, invoiceId INT UNSIGNED NOT NULL, sourceServiceId VARCHAR(100) NOT NULL,
+      occurrenceKey VARCHAR(100) NOT NULL UNIQUE, serviceDate VARCHAR(10) NOT NULL, description VARCHAR(500) NOT NULL, address VARCHAR(500) NOT NULL, amountCents INT UNSIGNED NOT NULL,
+      paidCents INT UNSIGNED NOT NULL DEFAULT 0, manualPaidCents INT UNSIGNED NOT NULL DEFAULT 0)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS payable_invoice_manual_payments (occurrenceKey VARCHAR(100) NOT NULL PRIMARY KEY, sourceServiceId VARCHAR(100) NOT NULL, accountId INT NOT NULL,
+      serviceDate VARCHAR(10) NOT NULL, amountCents INT UNSIGNED NOT NULL, requestId CHAR(36) NOT NULL, payloadHash CHAR(64) NOT NULL, reviewHash CHAR(64) NOT NULL, recordedByAgentId INT NOT NULL, recordedAtMs BIGINT UNSIGNED NOT NULL)`);
+    for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "booking_funnel_records", "booking_payment_profiles", "booking_notification_deliveries",
+      "ops_chat_messages", "scheduling_teams", "cleaner_profiles", "app_settings", "leadflow_launch27_visit_notes", "payment_authorizations", "booking_cash_app_payments",
+      "stripe_customers", "agents", "cleaner_jobs", "payable_invoice_lines", "payable_invoice_manual_payments", "payable_invoices"]) await pool.query(`DELETE FROM \`${table}\``);
+    await pool.query("INSERT INTO agents (id, name, email, passwordHash, isActive, isAdmin) VALUES (7, 'Jane Office (fictional)', 'jane@example.invalid', 'x', 1, 1)");
+    await db.insert(schedulingTeams).values({ name: "Card Team (fictional)", launch27TeamId: L27_TEAM.id } as any);
+    await pool.query("INSERT INTO app_settings (`key`, value, label, fieldType) VALUES ('nativeRecurrenceHorizon', 'true', 't', 'toggle'), ('nativeRecurrenceHorizonLastRun', '', 't', 'text')");
+  });
+  afterAll(async () => { await pool?.end(); });
+  beforeEach(() => { process.env.DATABASE_URL = url; fake.state.calls.length = 0; });
+
+  it("Check cards reads only, and gives each customer the right status", async () => {
+    const ready = await migratedCustomer("cus_ready");           // Launch27 default card
+    fake.state.customers.set("cus_ready", { id: "cus_ready", invoice_settings: { default_payment_method: "pm_ready" } }); card("pm_ready", "cus_ready", "4242", FUTURE);
+    const legacy = await migratedCustomer("cus_legacy");         // old-style default source (card_…), no invoice default
+    fake.state.customers.set("cus_legacy", { id: "cus_legacy", default_source: "card_legacy", invoice_settings: { default_payment_method: null } }); card("card_legacy", "cus_legacy", "0005", FUTURE);
+    const expired = await migratedCustomer("cus_expired");
+    fake.state.customers.set("cus_expired", { id: "cus_expired", invoice_settings: { default_payment_method: "pm_expired" } }); card("pm_expired", "cus_expired", "0001", PAST);
+    const none = await migratedCustomer("cus_none");
+    fake.state.customers.set("cus_none", { id: "cus_none", invoice_settings: {} });
+    const gone = await migratedCustomer("cus_gone");             // not in Stripe
+    const two = await migratedCustomer("cus_two");               // two cards, no default
+    fake.state.customers.set("cus_two", { id: "cus_two", invoice_settings: {} }); card("pm_two_a", "cus_two", "1000", FUTURE); card("pm_two_b", "cus_two", "2000", FUTURE);
+    const own = await migratedCustomer("cus_own_l27");           // a card the customer saved in LeadFlow wins over Launch27's
+    fake.state.customers.set("cus_own_l27", { id: "cus_own_l27", invoice_settings: { default_payment_method: "pm_own_l27" } }); card("pm_own_l27", "cus_own_l27", "7777", FUTURE);
+    card("pm_own_lf", "cus_own_lf", "8888", FUTURE);
+    await db.insert(stripeCustomers).values({ phone: own.phone, name: "x", stripeCustomerId: "cus_own_lf", stripePaymentMethodId: "pm_own_lf", cardBrand: "visa", cardLast4: "8888", cardExpMonth: FUTURE[0], cardExpYear: FUTURE[1] } as any);
+    const stranger = await migratedCustomer("cus_stranger");     // default card belongs to another Stripe customer: never used
+    fake.state.customers.set("cus_stranger", { id: "cus_stranger", invoice_settings: { default_payment_method: "pm_elsewhere" } }); card("pm_elsewhere", "cus_other", "9999", FUTURE);
+
+    const before = JSON.stringify(await db.select().from(bookingPaymentProfiles));
+    const result = await (await migration()).checkCards();
+    const status = (b: number) => result.rows.find((row: any) => row.bookingId === b);
+    expect(status(ready.b)).toMatchObject({ status: "ready", card: { last4: "4242", from: "launch27" } });
+    expect(status(legacy.b)).toMatchObject({ status: "ready", card: { last4: "0005" } });
+    expect(status(expired.b)).toMatchObject({ status: "expired", card: { last4: "0001" } });
+    expect(status(none.b)?.status).toBe("no_card");
+    expect(status(gone.b)?.status).toBe("not_found");
+    expect(status(two.b)?.status).toBe("review");
+    expect(status(own.b)).toMatchObject({ status: "ready", card: { last4: "8888", from: "leadflow" } });
+    expect(status(stranger.b)?.status).toBe("no_card");
+    // Stripe ids never leave the server; nothing was written anywhere.
+    expect(JSON.stringify(result)).not.toMatch(/pm_|cus_/);
+    expect(stripeWrites()).toEqual([]);
+    expect(JSON.stringify(await db.select().from(bookingPaymentProfiles))).toBe(before);
+    expect(network.calls).toEqual([]);
+  });
+
+  it("Bring over: the ready card becomes the booking's card on file (nothing charged, nothing sent); undo puts everything back exactly", async () => {
+    const c = await migratedCustomer("cus_bring");
+    fake.state.customers.set("cus_bring", { id: "cus_bring", invoice_settings: { default_payment_method: "pm_bring" } }); card("pm_bring", "cus_bring", "4343", FUTURE);
+    const visitsBefore = await visitsOf(c.b), bookingBefore = await bookingOf(c.b), profileBefore = await profileOf(c.b);
+    const funnelBefore = (await db.select().from(bookingFunnelRecords).where(eq(bookingFunnelRecords.bookingId, c.b)))[0];
+    const api = await migration();
+    const [outcome] = await api.bringOverCards({ bookingIds: [c.b], confirmed: true });
+    expect(outcome).toMatchObject({ result: "brought_over", last4: "4343" });
+    expect(await profileOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", stripeCustomerId: "cus_bring", stripePaymentMethodId: "pm_bring", cardLast4: "4343", consentVersion: "launch27_existing_card" });
+    expect((await bookingOf(c.b)).paymentStatus).toBe("card_on_file");
+    for (const visit of await visitsOf(c.b)) expect(visit).toMatchObject({ hasStripeCard: 1, paymentLast4: "4343" });
+    expect(stripeWrites()).toEqual([]);
+    expect(network.calls).toEqual([]);
+    // A second press does nothing more (the booking already has a card).
+    expect((await api.bringOverCards({ bookingIds: [c.b], confirmed: true }))[0].result).toBe("skipped");
+    // Undo restores the booking, profile, funnel record and every visit's card fields exactly.
+    expect((await api.undoCards({ bookingIds: [c.b], confirmed: true }))[0].result).toBe("undone");
+    const strip = (row: any) => { const { updatedAt, version, ...rest } = row; return rest; };
+    expect(strip(await profileOf(c.b))).toEqual(strip(profileBefore));
+    expect(strip(await bookingOf(c.b))).toEqual(strip(bookingBefore));
+    expect(strip((await db.select().from(bookingFunnelRecords).where(eq(bookingFunnelRecords.bookingId, c.b)))[0])).toEqual(strip(funnelBefore));
+    expect((await visitsOf(c.b)).map(strip)).toEqual(visitsBefore.map(strip));
+    expect((await api.undoCards({ bookingIds: [c.b], confirmed: true }))[0].result).toBe("already_undone");
+    // ...so the booking migration's own undo still works afterwards.
+    const undone = await api.undo({ bookingIds: [c.b] });
+    expect(undone[0].result).toBe("undone");
+  });
+
+  it("While billed through Launch27, LeadFlow refuses every new hold or charge (booking and appointment); after the switch it allows them", async () => {
+    const c = await migratedCustomer("cus_switch");
+    fake.state.customers.set("cus_switch", { id: "cus_switch", invoice_settings: { default_payment_method: "pm_switch" } }); card("pm_switch", "cus_switch", "5555", FUTURE);
+    const api = await migration();
+    await api.bringOverCards({ bookingIds: [c.b], confirmed: true });
+    const pay = await payments();
+    const visit2 = (await visitsOf(c.b))[1];
+    await expect(pay.placeHold({ bookingId: c.b, confirmed: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(pay.chargeSavedCard({ bookingId: c.b, confirmed: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: visit2.id, expectedAmountCents: visit2.jobTotalCents, confirmed: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(stripeWrites()).toEqual([]);
+    expect((await (await bookingsApi()).get({ id: c.b } as any)).billedThroughLaunch27).toBe(true);
+    expect((await pay.visits.forBooking({ bookingId: c.b })).billedThroughLaunch27).toBe(true);
+
+    expect((await api.setBilling({ inLeadflow: true, confirmed: true })).on).toBe(true);
+    expect((await (await bookingsApi()).get({ id: c.b } as any)).billedThroughLaunch27).toBe(false);
+    const hold = await pay.placeHold({ bookingId: c.b, confirmed: true });
+    expect(hold.paymentStatus).toBe("authorized");
+    await pay.cancelHold({ bookingId: c.b, confirmed: true });
+    // Switching back refuses new holds again; nothing else changes.
+    expect((await api.setBilling({ inLeadflow: false, confirmed: true })).on).toBe(false);
+    await expect(pay.placeHold({ bookingId: c.b, confirmed: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await api.setBilling({ inLeadflow: true, confirmed: true });
+  });
+
+  it("Per appointment: pre-authorize at the appointment's price → charge; one at a time; first visit, invoices and the booking's status untouched", async () => {
+    const c = await migratedCustomer("cus_visit");
+    fake.state.customers.set("cus_visit", { id: "cus_visit", invoice_settings: { default_payment_method: "pm_visit" } }); card("pm_visit", "cus_visit", "6666", FUTURE);
+    const api = await migration();
+    await api.bringOverCards({ bookingIds: [c.b], confirmed: true });
+    await api.setBilling({ inLeadflow: true, confirmed: true });
+    const pay = await payments();
+    const [first, second, third] = await visitsOf(c.b);
+    const bookingBefore = await bookingOf(c.b), profileBefore = await profileOf(c.b);
+
+    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: first.id, expectedAmountCents: first.jobTotalCents, confirmed: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: second.jobTotalCents + 1, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+    const held = await pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: second.jobTotalCents, confirmed: true });
+    expect(held.status).toBe("authorized");
+    const [create] = fake.state.calls.filter(call => call.op === "paymentIntents.create");
+    const params = create.args[0] as any;
+    expect(params).toMatchObject({ amount: 18000, customer: "cus_visit", payment_method: "pm_visit", capture_method: "manual", off_session: true });
+    // Never the booking-payment metadata, so Stripe notifications can't touch the booking.
+    expect(params.metadata).not.toHaveProperty("bookingId");
+    expect(params.metadata).not.toHaveProperty("bookingPaymentProfileId");
+    expect(params.metadata).not.toHaveProperty("leadflowAuthorizationAttempt");
+    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: second.jobTotalCents, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // The invoice screen won't offer this appointment while it has a card hold.
+    const { MysqlInvoiceRepository } = await import("./payableInvoiceRepository");
+    const invoices = new MysqlInvoiceRepository(async () => pool as any);
+    const lookup = await invoices.contactServices(c.phone, "", addDays(today(), 1), addDays(today(), 20));
+    const serviceOf = (jobId: number) => lookup.services.find(service => service.occurrenceKey === `job:${jobId}`);
+    expect(serviceOf(second.id)).toMatchObject({ eligible: false });
+    expect(serviceOf(second.id)?.reason).toContain("pre-authorization");
+
+    // Charge at the appointment's price.
+    const charged = await pay.visits.charge({ bookingId: c.b, paymentId: held.id, expectedAmountCents: 18000, confirmed: true });
+    expect(charged.status).toBe("captured");
+    expect(fake.state.calls.filter(call => call.op === "paymentIntents.capture")).toHaveLength(1);
+    const afterCharge = await invoices.contactServices(c.phone, "", addDays(today(), 1), addDays(today(), 20));
+    expect(afterCharge.services.find(service => service.occurrenceKey === `job:${second.id}`)).toMatchObject({ eligible: false, paidCents: 18000, paymentSource: "stripe" });
+    // The booking and its card profile are exactly as before (per-appointment payments are separate).
+    expect((await bookingOf(c.b)).paymentStatus).toBe(bookingBefore.paymentStatus);
+    expect((await profileOf(c.b)).paymentStatus).toBe(profileBefore.paymentStatus);
+    const view = await pay.visits.forBooking({ bookingId: c.b });
+    expect(view.visits.find((v: any) => v.jobId === second.id)?.payment).toMatchObject({ status: "captured", amountCents: 18000 });
+    // A charged appointment's card can't be undone.
+    expect((await api.undoCards({ bookingIds: [c.b], confirmed: true }))[0].result).toBe("refused");
+
+    // Release a hold on another appointment.
+    const held3 = await pay.visits.preauthorize({ bookingId: c.b, jobId: third.id, expectedAmountCents: third.jobTotalCents, confirmed: true });
+    expect((await pay.visits.release({ bookingId: c.b, paymentId: held3.id, confirmed: true })).status).toBe("cancelled");
+    expect((await pay.visits.forBooking({ bookingId: c.b })).visits.find((v: any) => v.jobId === third.id)?.payment?.status).toBe("cancelled");
+    expect(network.calls).toEqual([]);
+  });
+
+  it("An appointment already on an invoice, or marked paid, is refused; an unclear Stripe answer stays pending and Check again never places a second hold", async () => {
+    const c = await migratedCustomer("cus_safe");
+    fake.state.customers.set("cus_safe", { id: "cus_safe", invoice_settings: { default_payment_method: "pm_safe" } }); card("pm_safe", "cus_safe", "7070", FUTURE);
+    await (await migration()).bringOverCards({ bookingIds: [c.b], confirmed: true });
+    await (await migration()).setBilling({ inLeadflow: true, confirmed: true });
+    const pay = await payments();
+    const [, second, third] = await visitsOf(c.b);
+    await pool.query("INSERT INTO payable_invoices (id, accountId, status) VALUES (9001, 0, 'open')");
+    await pool.query("INSERT INTO payable_invoice_lines (invoiceId, sourceServiceId, occurrenceKey, serviceDate, description, address, amountCents) VALUES (9001, ?, ?, ?, 'x', 'x', 18000)", [`job:${second.id}`, `job:${second.id}`, second.jobDate]);
+    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: 18000, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+    await pool.query("INSERT INTO payable_invoice_manual_payments VALUES (?, ?, 0, ?, 18000, '00000000-0000-4000-8000-000000000001', REPEAT('a',64), REPEAT('b',64), 7, 1)", [`job:${third.id}`, `job:${third.id}`, third.jobDate]);
+    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: third.id, expectedAmountCents: 18000, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+    await pool.query("DELETE FROM payable_invoice_manual_payments");
+
+    // Network drop after Stripe placed the hold: LeadFlow can't tell, keeps it pending.
+    fake.state.nextCreate = () => null;
+    const realCreate = fake.stripe.paymentIntents.create;
+    let dropped = false;
+    fake.stripe.paymentIntents.create = (async (params: any, options: any) => { const intent = await realCreate(params, options); if (!dropped) { dropped = true; throw Object.assign(new Error("socket hang up"), { type: "StripeConnectionError" }); } return intent; }) as never;
+    try {
+      const pending = await pay.visits.preauthorize({ bookingId: c.b, jobId: third.id, expectedAmountCents: 18000, confirmed: true });
+      expect(pending.status).toBe("pending_card");
+      await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: third.id, expectedAmountCents: 18000, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+      const checked = await pay.visits.checkAgain({ bookingId: c.b, paymentId: pending.id });
+      expect(checked.status).toBe("authorized");
+      // Exactly one hold exists in (fake) Stripe for this appointment.
+      expect([...fake.state.intents.values()].filter(intent => intent.metadata?.visitJobId === String(third.id))).toHaveLength(1);
+    } finally { fake.stripe.paymentIntents.create = realCreate; }
+
+    // A cancelled appointment with a hold is flagged to staff on cancellation; nothing is released automatically.
+    const preview = await (await bookingsApi()).cancellationPreview({ bookingId: c.b, jobId: third.id });
+    expect(JSON.stringify(preview)).toContain("A card hold exists for a cancelled appointment");
+    expect(fake.state.calls.filter(call => call.op === "paymentIntents.cancel")).toHaveLength(0);
+  });
+
+  it("Records who switched billing and every brought-over card (Settings history)", async () => {
+    const rows = await db.select().from(opsChatMessages).where(eq(opsChatMessages.channel, "launch27_migration"));
+    expect(rows.some((row: any) => row.quickAction === "launch27_billing_switch" && /switched to LeadFlow by Jane Office/.test(row.body))).toBe(true);
+    expect(rows.some((row: any) => row.quickAction === "launch27_card_link" && /Nothing was charged/.test(row.body))).toBe(true);
+    // No per-appointment record ever reached the booking-level hold lookups.
+    expect((await db.select().from(paymentAuthorizations)).filter((row: any) => row.notes?.startsWith('{"kind":"native_visit"')).every((row: any) => row.bookingPaymentProfileId === null)).toBe(true);
+  });
+});
