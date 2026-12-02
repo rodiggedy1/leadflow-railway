@@ -1,3 +1,4 @@
+import { SMS_ANSWER_SCHEMA } from "./structuredAnswer";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -105,7 +106,9 @@ describe("SMS-only additive quote generation", () => {
     expect(prompts.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_STYLE_INSTRUCTIONS);
     expect(prompts.systemPrompt.endsWith(buildSystemPrompt())).toBe(true);
     expect(prompts.systemPrompt).toContain(MAIDS_IN_BLACK_KNOWLEDGE_BASE);
-    expect(Object.keys(prompts).sort()).toEqual(["systemPrompt", "userPrompt"]);
+    // The answer's shape is enforced by the Claude API (owner, 2026-12-02): the same constant schema on every text.
+    expect(Object.keys(prompts).sort()).toEqual(["outputSchema", "systemPrompt", "userPrompt"]);
+    expect(prompts.outputSchema).toBe(SMS_ANSWER_SCHEMA);
     expect(JSON.parse(prompts.userPrompt)).toEqual(modelPayload(input, { state: null, currentLocalDate: "2026-11-17", currentLocalTime: "12:00" }));
     expect(prompts.systemPrompt.split(MAIDS_IN_BLACK_KNOWLEDGE_BASE)).toHaveLength(2); // knowledge exactly once, in the fixed instructions
     expect(JSON.stringify(input)).toBe(before);

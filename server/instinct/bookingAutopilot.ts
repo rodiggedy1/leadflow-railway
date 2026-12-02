@@ -259,8 +259,9 @@ async function announce(): Promise<void> {
   } catch { /* refresh only */ }
 }
 
-/** After LeadFlow's reply to the customer is accepted: find the task for that message and run in the background.
- * Never throws and never delays the reply; everything it does is on the task card. */
+/** After LeadFlow's reply to the customer is accepted: find the task(s) for that message and run in the background.
+ * Never throws and never delays the reply; everything it does is on the task card. Several booking changes from one message
+ * (owner, 2026-12-02) run one after another, a reschedule last, so a change to the same cleaning is made before it moves. */
 export function runBookingAutopilotInBackground(binding: { sessionId: number; providerMessageId: string }, deps: AutopilotDeps = {}): void {
   void (async () => {
     try {
@@ -269,10 +270,20 @@ export function runBookingAutopilotInBackground(binding: { sessionId: number; pr
       if (!db) return;
       const rows = rowsOf(await db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE sessionId = ${binding.sessionId}
         AND quickAction = 'claude_customer_task' ORDER BY id DESC LIMIT 20`));
-      const match = rows.find(row => { try { return JSON.parse(String(row.metadata))?.task?.sourceMessageId === binding.providerMessageId; } catch { return false; } });
-      if (!match) return;
-      const outcome = await runBookingAutopilot(db as BookingActionDb, Number(match.id), deps);
-      if (outcome !== "off") await announce();
+      const ids = rows.filter(row => { try { return JSON.parse(String(row.metadata))?.task?.sourceMessageId === binding.providerMessageId; } catch { return false; } })
+        .map(row => Number(row.id)).sort((a, b) => a - b);
+      if (!ids.length) return;
+      const actions = await import("./claudeBookingActions");
+      const last = new Set<number>();
+      for (const id of ids) {
+        try { if ((await actions.getBookingActionView(db as BookingActionDb, id))?.record.request.type === "reschedule_visit") last.add(id); } catch { /* order only */ }
+      }
+      let changed = false;
+      for (const id of [...ids.filter(id => !last.has(id)), ...ids.filter(id => last.has(id))]) {
+        try { if (await runBookingAutopilot(db as BookingActionDb, id, deps) !== "off") changed = true; }
+        catch (error) { console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error)); }
+      }
+      if (changed) await announce();
     } catch (error) {
       console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error));
     }

@@ -1,0 +1,159 @@
+/**
+ * Instinct's text answer in an API-enforced shape (owner-approved 2026-12-02). The Claude API only returns an answer that
+ * matches SMS_ANSWER_SCHEMA (Anthropic structured outputs), so the answer is always readable JSON with a reply text, and every
+ * booking change has every field. The schema describes structure only: what Instinct may do is unchanged (the instructions
+ * decide that). Several requests in one message: each task item can carry its own booking change.
+ *
+ * Kept within the API's limits (at most 24 optional fields and 16 either/or fields per request): every field is required,
+ * "" or [] stands for "not given", and the quote's fields come as a list of changes. fromStructuredAnswer turns the answer
+ * back into the shape the rest of LeadFlow already uses. When an answer can't be read this way (a refusal or a cut-off answer),
+ * the caller falls back to today's lenient reading.
+ */
+import { UnusableReplyError } from "./lenientReply";
+import { smsBookingQuoteUpdateSchema } from "./smsBookingQuote";
+
+const DATE_OR_EMPTY = "^(\\d{4}-\\d{2}-\\d{2})?$";
+const TIME_OR_EMPTY = "^(\\d{2}:\\d{2})?$";
+const QUOTE_FIELDS = ["customerName", "customerEmail", "address", "requestedLocalDate", "requestedLocalTime", "notes", "pricingMode",
+  "serviceId", "bedrooms", "bathrooms", "homeType", "condition", "maidCount", "hourCount", "extras", "recurrence", "extrasConfirmed"] as const;
+const NUMBER_FIELDS = new Set(["bedrooms", "bathrooms", "condition", "maidCount", "hourCount"]);
+
+const obj = (properties: Record<string, unknown>, description?: string) => ({ type: "object", ...(description ? { description } : {}),
+  properties, required: Object.keys(properties), additionalProperties: false });
+const str = (description?: string, pattern?: string) => ({ type: "string", ...(description ? { description } : {}), ...(pattern ? { pattern } : {}) });
+const list = (items: unknown, description?: string) => ({ type: "array", ...(description ? { description } : {}), items });
+const nullOr = (schema: unknown) => ({ anyOf: [{ type: "null" }, schema] });
+
+const bookingActionSchema = obj({
+  type: { type: "string", enum: ["reschedule_visit", "cancel_visit", "skip_visit", "update_instructions", "reassign_team", "book_again"] },
+  visitDate: str("YYYY-MM-DD, or \"\" if not known", DATE_OR_EMPTY),
+  newDate: str("YYYY-MM-DD, or \"\" if not given", DATE_OR_EMPTY),
+  newTime: str("HH:MM (24-hour), or \"\" if not given", TIME_OR_EMPTY),
+  evidenceQuote: str(),
+  scope: { type: "string", enum: ["visit", "future"] },
+  instructions: str("\"\" if none"),
+  teamName: str("\"\" if none"),
+  shortGapConfirmed: { type: "boolean" },
+  extras: list(obj({ name: str(), action: { type: "string", enum: ["add", "remove"] }, quantity: { type: "integer" } }), "[] if none"),
+  teamTranslations: obj({ es: str("\"\" if none"), pt: str("\"\" if none") }),
+}, "A booking change LeadFlow makes automatically, as described in the instructions.");
+
+/** The JSON schema sent with every Instinct text request (structure only; constant, so prompt caching is unaffected). */
+export const SMS_ANSWER_SCHEMA = obj({
+  replyText: str("The SMS reply."),
+  task: nullOr(obj({
+    title: str(),
+    items: list(obj({
+      title: str(),
+      evidenceQuote: str(),
+      bookingAction: nullOr(bookingActionSchema),
+    }), "One item per requested action. A request LeadFlow can make itself carries its bookingAction on its item (one per change; several changes = several items)."),
+  })),
+  bookingQuote: nullOr(obj({
+    action: { type: "string", enum: ["collect", "quote", "link"] },
+    restart: { type: "boolean" },
+    intentEvidenceQuote: str(),
+    changes: list(obj({
+      field: { type: "string", enum: [...QUOTE_FIELDS] },
+      value: { anyOf: [{ type: "string" }, { type: "integer" }, { type: "boolean" }, { type: "null" }, list({ type: "string" }),
+        list(obj({ id: str(), quantity: { type: "integer" } }))] },
+      turnIndex: { type: "integer" },
+      quote: str(),
+    }), "The quote update's fields and their evidence: one entry per supplied or corrected field."),
+  }, "The NEW-quote update described in the instructions, or null.")),
+  quotePresentationLanguage: { type: "string", enum: ["en", "es", "none"] },
+  qualityComplaint: nullOr(obj({
+    category: { type: "string", enum: ["cleaning_quality", "team_service", "office_service", "pricing_billing", "scheduling", "other"] },
+    severity: { type: "string", enum: ["low", "medium", "high"] },
+    evidenceQuotes: list({ type: "string" }),
+    serviceDate: str("YYYY-MM-DD, or \"\" if not stated", DATE_OR_EMPTY),
+    recleanRequested: { type: "boolean" },
+    refundRequested: { type: "boolean" },
+  })),
+});
+
+type Json = Record<string, unknown>;
+const isObj = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
+const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+const orNull = (value: unknown) => text(value) || null;
+
+/** One booking change, back in today's proposal shape ("" = not given). */
+function bookingAction(raw: Json): Json {
+  const translations = isObj(raw.teamTranslations) ? { es: orNull(raw.teamTranslations.es), pt: orNull(raw.teamTranslations.pt) } : null;
+  const extras = Array.isArray(raw.extras) ? raw.extras.filter(isObj).filter(extra => text(extra.name)).map(extra => ({ name: text(extra.name),
+    action: extra.action === "remove" ? "remove" : "add", quantity: Number.isInteger(extra.quantity) && Number(extra.quantity) >= 1 ? extra.quantity : 1 })) : [];
+  return { type: raw.type, visitDate: orNull(raw.visitDate), newDate: orNull(raw.newDate), newTime: orNull(raw.newTime),
+    evidenceQuote: text(raw.evidenceQuote), ...(raw.scope === "future" || raw.scope === "visit" ? { scope: raw.scope } : {}),
+    ...(orNull(raw.instructions) ? { instructions: text(raw.instructions) } : {}),
+    ...(orNull(raw.teamName) ? { teamName: text(raw.teamName) } : {}),
+    ...(raw.shortGapConfirmed === true ? { shortGapConfirmed: true } : {}),
+    ...(extras.length ? { extras } : {}),
+    ...(translations && (translations.es || translations.pt) ? { teamTranslations: translations } : {}) };
+}
+
+function quoteValue(field: string, value: unknown): unknown {
+  if (NUMBER_FIELDS.has(field) && typeof value === "string" && /^\d+$/.test(value.trim())) return Number(value.trim());
+  if (field === "extrasConfirmed" && typeof value === "string") return value.trim().toLowerCase() === "true";
+  return value;
+}
+
+/**
+ * The structured answer in today's internal shape, or null when the text isn't a structured answer (then the caller reads
+ * it leniently, as before). Several booking changes: task.bookingAction is a list of { itemIndex, action }.
+ */
+export function fromStructuredAnswer(raw: string, inboundText: string): { value: Json; dropped: string[] } | null {
+  let answer: unknown;
+  try { answer = JSON.parse(raw.trim()); } catch { return null; }
+  // Only an answer in exactly the enforced shape is read here; anything else (today's shape) goes to the lenient reader.
+  const keys = Object.keys(SMS_ANSWER_SCHEMA.properties);
+  if (!isObj(answer) || Object.keys(answer).length !== keys.length || !keys.every(key => key in answer)) return null;
+  if (isObj(answer.bookingQuote) && !Array.isArray(answer.bookingQuote.changes)) return null;
+  if (isObj(answer.task) && ("bookingAction" in answer.task || !Array.isArray(answer.task.items))) return null;
+  const replyText = text(answer.replyText);
+  if (!replyText) throw new UnusableReplyError(raw.slice(0, 300));
+  const dropped: string[] = [];
+
+  let task: Json | null = null;
+  if (isObj(answer.task)) {
+    const rawItems = Array.isArray(answer.task.items) ? answer.task.items.filter(isObj) : [];
+    const items: Array<{ title: string; evidenceQuote: string }> = [];
+    const actions: Array<{ itemIndex: number; action: Json }> = [];
+    for (const item of rawItems) {
+      const title = text(item.title) || (isObj(item.bookingAction) ? "Booking change" : "");
+      if (!title) continue;
+      if (isObj(item.bookingAction)) actions.push({ itemIndex: items.length, action: bookingAction(item.bookingAction) });
+      items.push({ title, evidenceQuote: text(item.evidenceQuote) || inboundText });
+    }
+    // A change to the same cleaning dated with that cleaning's NEW date in the same message means the cleaning as it is now
+    // (the other changes run before the move).
+    for (const { action } of actions) {
+      const move = actions.find(other => other.action.type === "reschedule_visit" && other.action.newDate && other.action !== action);
+      if (move && action.type !== "reschedule_visit" && action.visitDate === move.action.newDate) action.visitDate = move.action.visitDate;
+    }
+    const title = text(answer.task.title) || items[0]?.title || "";
+    if (title && items.length) task = { title, items, ...(actions.length ? { bookingAction: actions } : {}) };
+    else if (title) task = { title, items: [{ title, evidenceQuote: inboundText }] };
+    else dropped.push("the staff task (it had no title)");
+  }
+
+  let bookingQuote: unknown = null;
+  if (isObj(answer.bookingQuote)) {
+    const fields: Json = {}, evidence: Json = {};
+    for (const change of Array.isArray(answer.bookingQuote.changes) ? answer.bookingQuote.changes.filter(isObj) : []) {
+      const field = String(change.field);
+      if (!(QUOTE_FIELDS as readonly string[]).includes(field)) continue;
+      fields[field] = quoteValue(field, change.value);
+      evidence[field] = { turnIndex: change.turnIndex, quote: change.quote };
+    }
+    const update = { action: answer.bookingQuote.action, ...(answer.bookingQuote.restart === true ? { restart: true } : {}),
+      intentEvidenceQuote: answer.bookingQuote.intentEvidenceQuote, fields, evidence };
+    const parsed = smsBookingQuoteUpdateSchema.safeParse(update);
+    if (parsed.success) bookingQuote = parsed.data;
+    else dropped.push("the quote update (it couldn't be read)");
+  }
+
+  const language = answer.quotePresentationLanguage === "en" || answer.quotePresentationLanguage === "es" ? answer.quotePresentationLanguage : null;
+  const complaint = isObj(answer.qualityComplaint) ? { ...answer.qualityComplaint, serviceDate: orNull(answer.qualityComplaint.serviceDate) } : null;
+  return { value: { replyText, task, bookingQuote, quoteTextTemplate: null, quotePresentationLanguage: language,
+    ...(complaint ? { qualityComplaint: complaint } : {}) }, dropped };
+}

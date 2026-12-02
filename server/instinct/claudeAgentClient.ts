@@ -536,6 +536,9 @@ export interface InitialLeadDraftOptions {
   readonly onTrace?: RunOptions["onTrace"];
   /** How long the shared instructions stay cached on the direct connection (default 5 minutes). */
   readonly cacheTtl?: "5m" | "1h";
+  /** Texts (owner-approved 2026-12-02): the answer's JSON shape, enforced by the Claude API (structured outputs). Direct
+   * connection only. If the API ever rejects the schema itself, the same request runs once without it (read leniently). */
+  readonly outputSchema?: Record<string, unknown>;
 }
 
 /** Which connection runInitialLeadDraft uses. ROLLBACK: set to "managed_agents" and release;
@@ -577,16 +580,24 @@ async function runMessagesApiDraft(options: InitialLeadDraftOptions): Promise<Ru
   let messageId: string | undefined;
   try {
     let message: Anthropic.Message;
+    // Same fixed address as the session path; no environment setting can redirect it.
+    const create = (schema: Record<string, unknown> | undefined) => new Anthropic({ apiKey: key, baseURL: ORIGIN, maxRetries: 0 }).messages.create({
+      model: SESSION_MODEL_ID,
+      max_tokens: MESSAGES_API_MAX_TOKENS,
+      output_config: { effort: MESSAGES_API_EFFORT, ...(schema ? { format: { type: "json_schema" as const, schema } } : {}) },
+      ...(options.systemPrompt ? { system: [{ type: "text" as const, text: options.systemPrompt,
+        cache_control: { type: "ephemeral" as const, ttl: cacheTtl } }] } : {}),
+      messages: [{ role: "user", content: options.userPrompt }],
+    }, options.signal ? { signal: options.signal } : undefined);
     try {
-      // Same fixed address as the session path; no environment setting can redirect it.
-      message = await new Anthropic({ apiKey: key, baseURL: ORIGIN, maxRetries: 0 }).messages.create({
-        model: SESSION_MODEL_ID,
-        max_tokens: MESSAGES_API_MAX_TOKENS,
-        output_config: { effort: MESSAGES_API_EFFORT },
-        ...(options.systemPrompt ? { system: [{ type: "text" as const, text: options.systemPrompt,
-          cache_control: { type: "ephemeral" as const, ttl: cacheTtl } }] } : {}),
-        messages: [{ role: "user", content: options.userPrompt }],
-      }, options.signal ? { signal: options.signal } : undefined);
+      try {
+        message = await create(options.outputSchema);
+      } catch (error) {
+        // A rejected answer format (400) never stops the reply: the same request once more without it.
+        if (!options.outputSchema || !(error instanceof Anthropic.APIError) || error.status !== 400 || options.signal?.aborted) throw error;
+        console.warn("[claude-usage] answer format not accepted (400); sent once without it");
+        message = await create(undefined);
+      }
     } catch (error) {
       // Never keep or log the provider error body.
       if (error instanceof Anthropic.APIUserAbortError || options.signal?.aborted) throw new ManagedAgentDemoError("CANCELLED");

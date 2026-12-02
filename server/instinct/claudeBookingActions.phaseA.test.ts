@@ -23,7 +23,7 @@ describe("SMS instructions: one added paragraph, the rest byte-identical", () =>
     expect(cut).toBeGreaterThan(0);
     const existing = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(0, cut);
     // Instinct acts (owner, 2026-12-01): the booking-action paragraph says LeadFlow makes the change and covers recurring "cancel".
-    expect(createHash("sha256").update(existing).digest("hex")).toBe("2be1f0f9150801df731525c1164ffb45901334be9ab207dc21a6516ae9bb80fb");
+    expect(createHash("sha256").update(existing).digest("hex")).toBe("fe47440364a9ca63c459ee5c9049e96ac759a91677e0d1724404614d69e80d9b"); // several requests in one message, each on its own task item (owner, 2026-12-02)
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.split(ADDED)).toHaveLength(2);
     // Recurring reschedule (owner-approved 2026-11-30): exactly one more paragraph, after this one; everything before is unchanged.
     const RECURRING = "\nRECURRING RESCHEDULE (";
