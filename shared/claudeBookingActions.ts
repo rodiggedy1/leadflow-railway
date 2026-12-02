@@ -152,6 +152,10 @@ export const teamRecipientSchema = z.object({
   problem: z.string().nullable(),
 }).strict();
 export type TeamRecipient = z.infer<typeof teamRecipientSchema>;
+/** Team texts about instructions go out only when the cleaning is today, Eastern time (owner, 2026-12-02). For any other
+ * day the instructions are saved on the appointment, where the team sees them in the cleaner portal. A staff note, not a
+ * failure: shown on the card and in the AI summary. */
+export const TEAM_TEXT_NOT_TODAY_NOTE = "Team not texted: team texts go out only for same-day cleanings. The instructions are saved on the appointment, and the team sees them in their portal.";
 
 /** Autonomous booking actions (owner-approved 2026-11-29): what LeadFlow AI did on its own and what staff still need to
  * do. "resolved" = everything done, awaiting staff review (the task stays open until staff use Mark done; completedAt

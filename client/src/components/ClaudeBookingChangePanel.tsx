@@ -4,7 +4,7 @@ import { AlertTriangle, Bot, CalendarClock, CheckCircle2, ExternalLink, Loader2,
 import { trpc } from "@/lib/trpc";
 import { looksLikeBookingChange } from "@shared/bookingChangeClaims";
 import {
-  formatArrivalWindow, formatBookingTime, isVisitChangeType, TEAM_LANGUAGE_NAMES, teamNoticeDraft,
+  formatArrivalWindow, formatBookingTime, isVisitChangeType, TEAM_LANGUAGE_NAMES, TEAM_TEXT_NOT_TODAY_NOTE, teamNoticeDraft,
   type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView, type BookingActionVisit,
   type TeamLanguage,
 } from "@shared/claudeBookingActions";
@@ -223,7 +223,7 @@ const plainReason = (reason: string) => /^Cancelling one visit of a recurring bo
   : /^The customer asked for /.test(reason) ? "Choose the new team." : reason;
 /** Only the notes that matter for this action; the fields already show kept times and windows. */
 function plainNotes(warnings: string[], teamName: string | null): string[] {
-  return warnings.flatMap(warning => /^Within 24 hours|^Short gap:/.test(warning) ? [warning]
+  return warnings.flatMap(warning => /^Within 24 hours|^Short gap:/.test(warning) || warning === TEAM_TEXT_NOT_TODAY_NOTE ? [warning]
     : /new team's schedule/.test(warning) ? [`Make sure ${teamName ?? "the new team"} is available.`] : []);
 }
 

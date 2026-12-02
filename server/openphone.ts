@@ -6,6 +6,7 @@
 
 import { ENV } from "./_core/env";
 import { normalizePhone } from "./routers";
+import { quoFetch } from "./quoGate";
 
 const OPENPHONE_API_URL = "https://api.openphone.com/v1/messages";
 
@@ -55,7 +56,9 @@ export async function sendSms({ to, content, mediaUrl, fromNumberId: fromNumberI
   }
 
   try {
-    const response = await fetch(OPENPHONE_API_URL, {
+    // Through the shared Quo gate: paced, texts first, and a "too many requests" answer (nothing sent)
+    // is retried after the wait Quo asks for. Any final failure is returned below exactly as before.
+    const response = await quoFetch(OPENPHONE_API_URL, {
       method: "POST",
       headers: {
         "Authorization": apiKey,
@@ -67,7 +70,7 @@ export async function sendSms({ to, content, mediaUrl, fromNumberId: fromNumberI
         to: [normalizedTo],
         ...(mediaUrl ? { media: [mediaUrl] } : {}),
       }),
-    });
+    }, { priority: "text", label: "send text" });
 
     if (!response.ok) {
       const errorBody = await response.text();
@@ -227,9 +230,9 @@ export async function fetchCallRecordings(callId: string): Promise<OpenPhoneReco
   }
   try {
     const url = `https://api.openphone.com/v1/call-recordings/${encodeURIComponent(callId)}`;
-    const res = await fetch(url, {
+    const res = await quoFetch(url, {
       headers: { Authorization: apiKey, "Content-Type": "application/json" },
-    });
+    }, { priority: "background", label: "call recordings" });
     if (!res.ok) {
       console.error(`[OpenPhone] fetchCallRecordings HTTP ${res.status} for callId=${callId}`);
       return [];

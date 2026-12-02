@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { AUDIT_COLLECTION_FAILURES, type AuditCollectionFailure, type AuditDayCollection, type AuditDaySms, type AuditMessage, type AuditThread } from "../shared/dailyActionAudit";
 import { ENV } from "./_core/env";
 import { normalizePhone } from "./utils/phone";
+import { quoGatedFetch } from "./quoGate";
 
 const API = "https://api.quo.com/messages";
 const VERSION = "2026-03-30";
@@ -126,7 +127,7 @@ async function page(url: string, deps: AuditCollectionDependencies, budget: { by
  * Completeness means a valid explicit null cursor, never eligibility or AI success.
  * Transient GET-only evidence; no SQL, line configuration, persistence or sends.
  */
-export async function collectAuditDaySms(input: { start: Date; end: Date }, deps: AuditCollectionDependencies = { apiKey: ENV.openPhoneApiKey, request: fetch }): Promise<AuditDayCollection> {
+export async function collectAuditDaySms(input: { start: Date; end: Date }, deps: AuditCollectionDependencies = { apiKey: ENV.openPhoneApiKey, request: quoGatedFetch("live", "daily review: messages") }): Promise<AuditDayCollection> {
   const start = input.start.getTime();
   const end = input.end.getTime();
   const result: AuditDayCollection = {

@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { eq, sql } from "drizzle-orm";
 import { bookingAssignments, bookings, bookingSeries, cleanerProfiles, leadflowJobs, schedulingTeams } from "../../drizzle/schema";
-import { formatBookingDate } from "../../shared/claudeBookingActions";
+import { formatBookingDate, TEAM_TEXT_NOT_TODAY_NOTE } from "../../shared/claudeBookingActions";
 import { createPublicBookingPriceSnapshot } from "../../shared/publicBookingPricing";
 import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "../leadflowJobsService";
 import { NATIVE_BOOKING_OPERATIONAL_ORIGIN, nativeBookingFrequency } from "../bookingLifecycleService";
@@ -130,14 +130,15 @@ run("several booking changes in one text, on a real local TiDB", { timeout: 180_
     expect(customerTexts[0]).toMatch(/Inside Fridge/);
     expect(customerTexts[0]).toMatch(/\$245/);
     expect(customerTexts[1]).toMatch(/moved/);
-    // Owner, 2026-12-02: the texts go out once both changes are made, so the extra's confirmation and the team text name the
-    // cleaning's FINAL date, never the old one.
+    // Owner, 2026-12-02: the texts go out once both changes are made, so the extra's confirmation names the cleaning's FINAL
+    // date, never the old one.
     expect(customerTexts[0]).toContain(`Inside Fridge to your cleaning on ${formatBookingDate(newDate)}`);
     expect(customerTexts.join(" ")).not.toContain(formatBookingDate(c.date));
-    const teamTexts = texts.filter(t => t.to === "+13025550911").map(t => t.content);
-    expect(teamTexts).toHaveLength(1);
-    expect(teamTexts[0]).toContain(shortDate(newDate, "es"));
-    expect(teamTexts[0]).not.toContain(shortDate(c.date, "es"));
+    // The cleaning isn't today, so the team is not texted (owner, 2026-12-02): the change is on the appointment for their
+    // portal, and the AI summary says so.
+    expect(texts.filter(t => t.to === "+13025550911")).toEqual([]);
+    expect(records[1].teamNotice ?? null).toBeNull();
+    expect(records[1].autopilot!.done).toContain(TEAM_TEXT_NOT_TODAY_NOTE);
   });
 
   it("\"Skip the next one and move the one after\" (weekly): the skip confirmation's next cleaning is the MOVED date", async () => {
@@ -187,12 +188,6 @@ run("several booking changes in one text, on a real local TiDB", { timeout: 180_
     expect(customerTexts[1]).toContain(`moved to ${formatBookingDate(moveTo)}`);
   });
 });
-
-/** A date as the Spanish team texts write it ("mié 9 dic"). */
-function shortDate(date: string, _language: "es") {
-  const d = new Date(`${date}T12:00:00Z`);
-  return `${["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][d.getUTCDay()]} ${d.getUTCDate()} ${["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][d.getUTCMonth()]}`;
-}
 
 /** A weekly LeadFlow booking: two past visits, then visits 5, 12 and 19 days from now at 10:00. */
 async function weeklyCustomer() {

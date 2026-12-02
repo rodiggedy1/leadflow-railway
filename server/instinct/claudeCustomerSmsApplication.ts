@@ -110,7 +110,9 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | n
 type LineReaderFactory = (options: { request: typeof fetch }) => (phoneNumberId: string) => Promise<string>;
 export async function readReceivingLineWithRetry(input: CustomerSmsInput, phoneNumberId: string, createReader: LineReaderFactory,
   deps: { fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; apiKeyPresent?: () => boolean } = {}): Promise<string> {
-  const doFetch = deps.fetch ?? globalThis.fetch;
+  // Default: through the shared Quo gate with text priority (this check comes right before a customer reply).
+  const doFetch: typeof fetch = deps.fetch ?? (async (url, init) =>
+    (await import("../quoGate")).quoFetch(String(url), init, { priority: "text", label: "line check before reply" }));
   const sleep = deps.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
   for (let attempt = 1; ; attempt++) {
     let failure = "LOOKUP_REJECTED";   // OpenPhone answered, but not with exactly one valid number for this line

@@ -4,6 +4,7 @@
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { buildQuoteSmsMessage } from "./openphone";
+import { resetQuoGateForTests } from "./quoGate";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
@@ -161,6 +162,7 @@ describe("buildQuoteSmsMessage", () => {
 describe("quotes.submit", () => {
   beforeEach(() => {
     mockFetch.mockReset();
+    resetQuoGateForTests(); // each case starts with a free Quo gate (earlier cases send several texts within a second)
   });
 
   const validInput = {
