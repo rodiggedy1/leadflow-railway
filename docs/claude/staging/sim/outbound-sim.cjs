@@ -130,6 +130,11 @@ function simulate(service, method, host, fullPath, body, contentType) {
         }
         summary = `SMS to ${one(to)} from ${one(b.from)}: "${one(b.content ?? b.text)}"`;
         reply = [202, { data: { id: rid("AC"), object: "message", from: b.from, to: b.to, text: b.content ?? b.text, direction: "outgoing", status: "queued", createdAt: now } }];
+      } else if (!write && /\/phone-numbers$/.test(p)) {
+        // The AI text replies check which business line a text arrived on. Staging's own (fictional) line IDs answer with
+        // fictional numbers, so that check can pass on staging. Nothing real is looked up.
+        const lines = [[process.env.OPENPHONE_PHONE_NUMBER_ID, "+19992000001"], [process.env.OPENPHONE_CS_PHONE_NUMBER_ID, "+19992000002"]];
+        reply = [200, { data: lines.filter(([id]) => id).map(([id, number]) => ({ id, number, name: "Staging line (simulated)" })) }];
       }
       break;
     case "Twilio":
