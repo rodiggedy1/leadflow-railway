@@ -13,6 +13,7 @@ import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
 import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } from "./claudeCustomerTasksStore";
 import * as actions from "./claudeBookingActions";
 import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
+import { TEAM_TEXT_NOT_TODAY_NOTE } from "../../shared/claudeBookingActions";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -178,7 +179,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
 
   it("INSTRUCTIONS: saved, verified, team texted in Spanish, customer confirmed, closed; if the team can't be texted, everything else is done and the task stays open", async () => {
     const quote = "please use the side door";
-    const c1 = await customer();
+    const c1 = await customer({ nextInDays: 0 }); // team texts go out only for a cleaning today (owner, 2026-12-02)
     const a = await request(c1, `From now on ${quote}.`, { type: "update_instructions", ...base(c1.nextDate, quote), scope: "visit", instructions: "Please use the side door.",
       teamTranslations: { es: "Por favor usen la puerta lateral.", pt: "Por favor usem a porta lateral." } });
     const f = fakes();
@@ -186,13 +187,21 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(f.texts.map(t => t.to)).toEqual(["+13025550901", c1.phone]); // team first, then the customer
     expect(f.texts[0].content).toMatch(/^Maids in Black: nuevas instrucciones de Nora para el .+: Por favor usen la puerta lateral\.\nDetalles: https:\/\/portal\.example\.invalid/);
     expect((await view(a.id)).record.autopilot!.done.join(" ")).toContain("Texted Equipo Uno (Fictional) (phone ending 0901) with the cleaner portal link.");
-    const c2 = await customer({ teamId: teamNoPhone, teamName: "Team Three (Fictional)" });
+    const c2 = await customer({ nextInDays: 0, teamId: teamNoPhone, teamName: "Team Three (Fictional)" });
     const b = await request(c2, `From now on ${quote}.`, { type: "update_instructions", ...base(c2.nextDate, quote), scope: "visit", instructions: "Please use the side door." });
     const g = fakes();
     expect(await runBookingAutopilot(db, b.id, g.deps)).toBe("open");
     expect(g.texts.map(t => t.to)).toEqual([c2.phone]);
     expect((await view(b.id)).record.autopilot!.remaining.join(" ")).toMatch(/Team Three \(Fictional\) was not texted: Team Three \(Fictional\) has no phone number on file/);
     expect((await jobOf(c2.next)).customerNotes).toContain("Please use the side door.");
+    // A cleaning on a later day: saved and confirmed to the customer, the team is not texted, and the card says why.
+    const c3 = await customer();
+    const d = await request(c3, `From now on ${quote}.`, { type: "update_instructions", ...base(c3.nextDate, quote), scope: "visit", instructions: "Please use the side door." });
+    const h = fakes();
+    expect(await runBookingAutopilot(db, d.id, h.deps)).toBe("resolved");
+    expect(h.texts.map(t => t.to)).toEqual([c3.phone]);
+    expect((await view(d.id)).record.autopilot!.done).toContain(TEAM_TEXT_NOT_TODAY_NOTE);
+    expect((await jobOf(c3.next)).customerNotes).toContain("Please use the side door.");
   });
 
   // LeadFlow first (owner, 2026-12-01, migration finished): Launch27 still holds a copy, but a customer with a LeadFlow booking is
@@ -355,7 +364,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
   const bookingRow = async (id: number) => (await db.select().from(bookings).where(eq(bookings.id, id)))[0];
 
   it("EXTRAS, one-time booking: added with the Booking CRM extras edit (extras list and price), team told, customer told the new price; then removed again", async () => {
-    const c = await customer({ recurrence: "one-time", nextInDays: 5 }), quote = "can you add inside the fridge?";
+    const c = await customer({ recurrence: "one-time", nextInDays: 0 }), quote = "can you add inside the fridge?"; // today: the team is texted
     const { id } = await extrasRequest(c, quote, [{ name: "fridge", action: "add" }], "visit", "Please also clean inside the fridge.");
     expect((await view(id)).assessment!.warnings.join(" ")).toContain("Extras: add Inside Fridge. Price for");
     const f = fakes();

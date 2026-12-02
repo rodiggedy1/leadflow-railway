@@ -17,6 +17,7 @@ import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
 import { createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
 import * as actions from "./claudeBookingActions";
 import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
+import { TEAM_TEXT_NOT_TODAY_NOTE } from "../../shared/claudeBookingActions";
 
 const network = vi.hoisted(() => ({ calls: [] as unknown[] }));
 vi.mock("../openphone", async importOriginal => ({ ...(await importOriginal<object>()), sendSms: async (...args: unknown[]) => { network.calls.push(args); return { success: false }; } }));
@@ -319,15 +320,25 @@ run("AI rescheduling of recurring cleanings: original and migrated bookings alik
   });
 
   it("TEAM TEXTS: new instructions reach the appointment's own team (through the team mapping) for both kinds; reschedules text only the customer", async () => {
-    for (const c of await both(9)) {
+    // Team texts go out only for a cleaning today (owner, 2026-12-02). The original booking's first cleaning is today and its
+    // team is texted; migration only brings over later cleanings, so the migrated booking's team is not texted and the card says why.
+    for (const c of await both(0)) {
       const [first] = active(await visitsOf(c.b));
+      const isToday = first.jobDate === today();
+      if (c.kind === "native") expect(isToday, c.kind).toBe(true);
+      else expect(isToday, c.kind).toBe(false);
       const quote = "please use the side door";
       const id = await text(c, `Next time ${quote}.`, { type: "update_instructions", visitDate: first.jobDate, newDate: null, newTime: null, evidenceQuote: quote, scope: "visit",
         instructions: "Please use the side door.", teamTranslations: { es: "Por favor usen la puerta lateral.", pt: "Por favor usem a porta lateral." } });
       const f = fakes(ALL);
       expect(await runBookingAutopilot(db, id, f.deps), c.kind).toBe("resolved");
-      expect(f.texts.map(t => t.to), c.kind).toEqual([c.team.phone, c.phone]);
-      expect(f.texts[0].content, c.kind).toMatch(/^Maids in Black: nuevas instrucciones de .+: Por favor usen la puerta lateral\./);
+      if (isToday) {
+        expect(f.texts.map(t => t.to), c.kind).toEqual([c.team.phone, c.phone]);
+        expect(f.texts[0].content, c.kind).toMatch(/^Maids in Black: nuevas instrucciones de .+: Por favor usen la puerta lateral\./);
+      } else {
+        expect(f.texts.map(t => t.to), c.kind).toEqual([c.phone]);
+        expect((await view(id)).record.autopilot!.done, c.kind).toContain(TEAM_TEXT_NOT_TODAY_NOTE);
+      }
     }
     expect(network.calls).toEqual([]);                                             // nothing ever reached the real text service
   });

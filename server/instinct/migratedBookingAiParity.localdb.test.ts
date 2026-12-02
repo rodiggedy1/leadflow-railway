@@ -15,6 +15,7 @@ import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
 import { createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
 import * as actions from "./claudeBookingActions";
 import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
+import { TEAM_TEXT_NOT_TODAY_NOTE } from "../../shared/claudeBookingActions";
 
 const network = vi.hoisted(() => ({ calls: [] as unknown[] }));
 vi.mock("../openphone", async importOriginal => ({ ...(await importOriginal<object>()), sendSms: async (...args: unknown[]) => { network.calls.push(args); return { success: false }; } }));
@@ -217,8 +218,10 @@ run("AI SMS tasks: migrated bookings are handled exactly like original LeadFlow 
     expect(outcomes[1]).toEqual(outcomes[0]);
   });
 
-  it("INSTRUCTIONS for one appointment: saved, verified, customer confirmed; CRM and portal show them (team texted through the team ID mapping)", async () => {
+  it("INSTRUCTIONS for one appointment: saved, verified, customer confirmed; CRM and portal show them (team not texted for a later day, for both kinds)", async () => {
     const outcomes: unknown[] = [];
+    // A cleaning in 3 days (migration only brings over later visits): team texts go out only for same-day cleanings
+    // (owner, 2026-12-02), so neither team is texted and both cards say why — the same for both kinds.
     for (const c of await both("weekly", 3)) {
       const quote = "please use the side door";
       const id = await text(c, `Next time ${quote}.`, { type: "update_instructions", visitDate: c.nextDate, newDate: null, newTime: null, evidenceQuote: quote, scope: "visit",
@@ -236,10 +239,11 @@ run("AI SMS tasks: migrated bookings are handled exactly like original LeadFlow 
       const week = await cleanerPortalReadOnlyRouter.createCaller({ req: { headers: { cookie: `cleaner_session_id=${token}` } }, res: {} } as any).getMyJobsWeek();
       expect(week.find(job => job.portalJobKey === `leadflow:${c.next}`)?.customerNotes, c.kind).toContain("Please use the side door.");
       expect((await taskOf(id)).status, c.kind).not.toBe("done");
-      outcomes.push({ outcome, teamTexted: f.texts.some(t => t.to === "+13025550931"), remaining: record.autopilot?.remaining });
+      outcomes.push({ outcome, teamTexted: f.texts.some(t => t.to === "+13025550931"), remaining: record.autopilot?.remaining,
+        notTodayNote: record.autopilot?.done.includes(TEAM_TEXT_NOT_TODAY_NOTE) });
     }
     console.log("[parity] instructions outcome (native, migrated):", JSON.stringify(outcomes));
-    expect(outcomes[0]).toEqual({ outcome: "resolved", teamTexted: true, remaining: [] });
+    expect(outcomes[0]).toEqual({ outcome: "resolved", teamTexted: false, remaining: [], notTodayNote: true });
     expect(outcomes[1]).toEqual(outcomes[0]);
     expect(network.calls).toEqual([]);
   });
