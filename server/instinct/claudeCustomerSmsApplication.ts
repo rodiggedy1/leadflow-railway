@@ -147,7 +147,8 @@ export async function withHoldingReply<T>(inboundText: string, signal: AbortSign
     if (signal?.aborted || KEEP_FAILING.has(code)) throw error;
     console.warn("[ClaudeCustomerSMS] no usable reply after the retry; holding text sent", { code: code.slice(0, 80) });
     const { holdingPlan } = await import("./lenientReply");
-    return holdingPlan(inboundText, code) as T;
+    const rawAnswer = (error as { rawAnswer?: unknown })?.rawAnswer;
+    return holdingPlan(inboundText, code, typeof rawAnswer === "string" ? rawAnswer : undefined) as T;
   }
 }
 

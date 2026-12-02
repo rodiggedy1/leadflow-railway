@@ -9,17 +9,53 @@ import { proposedCustomerTaskSchema, type CustomerReplyPlan, type ProposedCustom
 import { smsBookingQuoteUpdateSchema } from "./smsBookingQuote";
 
 export const NO_USABLE_REPLY = "NO_USABLE_REPLY";
+/** No reply could be found; keeps the start of what Instinct sent so staff (and we) can see why. */
+export class UnusableReplyError extends Error {
+  constructor(readonly rawAnswer: string) { super(NO_USABLE_REPLY); }
+}
 const object = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const text = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim() : null;
 
-/** The JSON object in the answer, with or without code fences or words around it. */
-function answerObject(raw: string): Record<string, unknown> {
-  const unfenced = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
-  for (const candidate of [unfenced, unfenced.slice(unfenced.indexOf("{"), unfenced.lastIndexOf("}") + 1)]) {
-    if (!candidate.startsWith("{")) continue;
-    try { const parsed = object(JSON.parse(candidate)); if (parsed) return parsed; } catch { /* try the next form */ }
+/** Every balanced {...} in the text (braces inside strings ignored), outermost first. */
+function objectsIn(text: string): string[] {
+  const found: string[] = [];
+  for (let start = text.indexOf("{"); start !== -1 && found.length < 20; start = text.indexOf("{", start + 1)) {
+    let depth = 0, inString = false, escaped = false;
+    for (let i = start; i < text.length; i++) {
+      const c = text[i];
+      if (inString) { if (escaped) escaped = false; else if (c === "\\") escaped = true; else if (c === '"') inString = false; continue; }
+      if (c === '"') inString = true;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) { found.push(text.slice(start, i + 1)); break; }
+    }
   }
-  throw new Error(NO_USABLE_REPLY);
+  return found;
+}
+/** Small slips fixed: curly quotes, "a"|"b" written as a choice, trailing commas. */
+const repaired = (candidate: string) => candidate.replace(/[\u201C\u201D]/g, '"')
+  .replace(/("(?:[^"\\]|\\.)*")(?:\s*\|\s*"(?:[^"\\]|\\.)*")+/g, "$1").replace(/,(\s*[}\]])/g, "$1");
+const hasReply = (value: Record<string, unknown>) => Boolean(text(value.replyText) ?? text(value.reply) ?? text(value.message) ?? text(value.text));
+/** The answer object, with or without code fences, words around it, or small JSON slips. */
+function answerObject(raw: string, dropped: string[]): Record<string, unknown> {
+  const unfenced = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  const parsedObjects: Array<Record<string, unknown>> = [];
+  for (const candidate of [unfenced, ...objectsIn(unfenced)]) {
+    if (!candidate.startsWith("{")) continue;
+    for (const form of [candidate, repaired(candidate)]) {
+      try { const parsed = object(JSON.parse(form)); if (parsed) parsedObjects.push(parsed); break; } catch { /* try the repaired form */ }
+    }
+    if (parsedObjects.length && hasReply(parsedObjects[parsedObjects.length - 1])) return parsedObjects[parsedObjects.length - 1];
+  }
+  if (parsedObjects.length) return parsedObjects[0];
+  // Last resort: the reply text alone (the rest of the answer can't be read).
+  const match = unfenced.match(/"(?:replyText|reply|message)"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (match) {
+    try {
+      const replyText = JSON.parse(`"${match[1]}"`) as string;
+      if (replyText.trim()) { dropped.push("the rest of Instinct's answer (it couldn't be read)"); return { replyText }; }
+    } catch { /* not usable */ }
+  }
+  throw new UnusableReplyError(raw.slice(0, 300));
 }
 
 /** A task in any near-correct shape, repaired; null when nothing usable is left. */
@@ -41,9 +77,9 @@ function repairTask(raw: unknown, inboundText: string): ProposedCustomerTask | n
 }
 
 export function readInstinctAnswer(raw: string, inboundText: string): { value: Record<string, unknown>; dropped: string[] } {
-  const answer = answerObject(raw), dropped: string[] = [];
+  const dropped: string[] = [], answer = answerObject(raw, dropped);
   const replyText = text(answer.replyText) ?? text(answer.reply) ?? text(answer.message) ?? text(answer.text);
-  if (!replyText) throw new Error(NO_USABLE_REPLY);
+  if (!replyText) throw new UnusableReplyError(raw.slice(0, 300));
   // A booking change put next to the task (or with no task) belongs inside the task.
   let rawTask: unknown = answer.task ?? null;
   if (answer.bookingAction !== undefined && answer.bookingAction !== null) {
@@ -73,7 +109,8 @@ export function withDroppedNote<T extends Pick<CustomerReplyPlan, "task">>(plan:
 
 /** Holding text (owner-approved wording, 2026-12-02) when nothing usable came back after the retry. */
 export const HOLDING_REPLY_TEXT = "Thanks! Got your message, we'll get right back to you.";
-export function holdingPlan(inboundText: string, code: string): CustomerReplyPlan {
+export function holdingPlan(inboundText: string, code: string, rawAnswer?: string): CustomerReplyPlan {
+  const sent = rawAnswer?.trim() ? ` What Instinct sent: "${rawAnswer.trim().replace(/\s+/g, " ").slice(0, 200)}"` : "";
   return { replyText: HOLDING_REPLY_TEXT, task: { title: "Reply to the customer (Instinct couldn't write a reply)",
-    items: [{ title: `Reply to the customer's message (Instinct's reply failed: ${code.slice(0, 80)}). They got the holding text.`, evidenceQuote: inboundText }] } };
+    items: [{ title: `Reply to the customer's message (Instinct's reply failed: ${code.slice(0, 80)}). They got the holding text.${sent}`, evidenceQuote: inboundText }] } };
 }
