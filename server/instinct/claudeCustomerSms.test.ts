@@ -549,3 +549,45 @@ describe("one extra content attempt composed with the existing SMS coordinator",
     expect(f.store.markUncertain).toHaveBeenCalledTimes(1);
   });
 });
+
+// Owner-approved 2026-12-02: staff take over a customer's texts.
+describe("staff handling the conversation (typing or a pause) stops Instinct before anything is saved or sent", () => {
+  const withStaff = (f: ReturnType<typeof fixture>, staffHandling: NonNullable<CustomerSmsOptions["staffHandling"]>) =>
+    createClaudeCustomerSmsService({ config: f.config, readSession: f.readSession, readReceivingLine: f.readReceivingLine, generate: f.generate, store: f.store, send: f.send, onFailure: f.onFailure, staffHandling });
+  it("a pause that starts while Instinct is writing: no send, no task, no failure alert; the draft is dismissed", async () => {
+    const f = fixture(), waitWhileTyping = vi.fn(async () => ({ stillTyping: false })), isPaused = vi.fn(async () => true);
+    expect(await withStaff(f, { waitWhileTyping, isPaused })(input)).toEqual({ outcome: "paused" });
+    expect(waitWhileTyping).toHaveBeenCalledWith(input.fromPhone); expect(isPaused).toHaveBeenCalledWith(input.fromPhone);
+    expect(f.store.suppress).toHaveBeenCalledWith(expect.objectContaining({ draftId: 5 }), "STAFF_HANDLING");
+    expect(f.store.prepare).not.toHaveBeenCalled(); expect(f.send).not.toHaveBeenCalled();
+    expect(f.store.reportFailure).not.toHaveBeenCalled(); expect(f.onFailure).not.toHaveBeenCalled();
+  });
+  it("staff still typing after the wait: Instinct stands down without asking the pause", async () => {
+    const f = fixture(), isPaused = vi.fn(async () => false);
+    expect(await withStaff(f, { waitWhileTyping: async () => ({ stillTyping: true }), isPaused })(input)).toEqual({ outcome: "paused" });
+    expect(isPaused).not.toHaveBeenCalled(); expect(f.store.suppress).toHaveBeenCalledWith(expect.anything(), "STAFF_HANDLING");
+    expect(f.send).not.toHaveBeenCalled(); expect(f.store.prepare).not.toHaveBeenCalled();
+  });
+  it("not paused and no one typing: the reply goes out exactly as before, checked after writing and before saving", async () => {
+    const f = fixture();
+    const run = withStaff(f, { waitWhileTyping: async () => { f.order.push("typing-check"); return { stillTyping: false }; }, isPaused: async () => { f.order.push("pause-check"); return false; } });
+    expect(await run(input)).toEqual({ outcome: "accepted" });
+    expect(f.order).toEqual(["claim", "generate", "typing-check", "pause-check", "task-and-text-durable", "send", "acceptance"]);
+    expect(f.store.suppress).not.toHaveBeenCalled();
+  });
+  it("without the option (other callers) nothing changes", async () => {
+    const f = fixture(); expect(await f.run(input)).toEqual({ outcome: "accepted" });
+    expect(f.order).toEqual(["claim", "generate", "task-and-text-durable", "send", "acceptance"]);
+  });
+});
+describe("application entry when staff are handling the customer", () => {
+  it("returns paused before reading the conversation, claiming, writing or sending", async () => {
+    for (const [key, value] of Object.entries({ ...pilotEnv, CLAUDE_CUSTOMER_SMS_SCOPE: "all_customers" })) vi.stubEnv(key, value);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const execute = vi.fn(async () => [[{ pausedAtMs: Date.now() - 60_000, pausedUntilMs: Date.now() + 60_000, source: "leadflow", byName: "Maria" }], []]);
+    database.getDb.mockResolvedValueOnce({ execute } as never);
+    expect(await dispatchClaudeCustomerSms(input)).toEqual({ outcome: "paused" });
+    expect(execute).toHaveBeenCalledTimes(1); // the pause read only
+    expect(log.mock.calls.some(c => String(c[0]).includes("[InstinctPause] Staff are handling …0123"))).toBe(true);
+  });
+});

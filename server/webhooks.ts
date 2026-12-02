@@ -26,6 +26,7 @@ import { getDb } from "./db";
 import { conversationSessions, alwaysOnEnrollments, smsOptOuts, jobSmsReplies, cleanerJobs, cleanerProfiles, cleanerRatingSmsLog, openphoneCallRecordings, opsChatMessages, completedJobs, quoteLeads, agents, candidates, nurtureEnrollments, missedCalls, confirmationCalls, smsCampaignRecipients, csMissions, madisonSmsDrafts } from "../drizzle/schema";
 import { sendSms, fetchCallRecordings } from "./openphone";
 import { quoFetch, type QuoPriority } from "./quoGate";
+import { isStaffTextFromQuoApp, recordStaffText } from "./instinct/conversationPause";
 import { createQuoteLink, updateQuoteAddress } from "./quoteLink";
 import { transcribeAudio } from "./_core/voiceTranscription";
 import { processLeadReply } from "./conversationEngine";
@@ -2968,6 +2969,10 @@ async function handleCsOutboundMessage(msg: any) {
       }
     } catch { /* ignore */ }
   }
+  // Owner, 2026-12-02: a text staff typed in the Quo app pauses Instinct for this customer for 3 hours. Decided before this
+  // text is added, against what LeadFlow itself already sent (its own texts never pause Instinct).
+  const quoAppSentAt = (() => { const at = msg.createdAt ? new Date(msg.createdAt).getTime() : NaN; return Number.isFinite(at) ? at : now; })();
+  const quoAppStaffText = isStaffTextFromQuoApp({ phone: leadPhone, text: outboundText, sentAtMs: quoAppSentAt, staffUser: !!outboundUserId, history });
   history.push({ role: "assistant", content: outboundText, ts: now, senderName: outboundSenderName, opMsgId: messageId });
 
   // ── Step 1: Persist session with full summary fields + lastReadAt ─────────
@@ -2982,6 +2987,9 @@ async function handleCsOutboundMessage(msg: any) {
     .where(eq(conversationSessions.id, session.id));
 
   console.log(`[CS Outbound] Mirrored OpenPhone reply to session ${session.id} for ${leadPhone}: "${outboundText.slice(0, 60)}"`);
+  if (quoAppStaffText) {
+    await recordStaffText(db, { phone: leadPhone, source: "quo_app", byName: outboundSenderName !== "OpenPhone" ? outboundSenderName : null, at: quoAppSentAt });
+  }
 
   // ── Step 2: Dismiss the active Madison SMS card + draft ───────────────────
   // Look up by activeDedupKey (safest — sessionId column may be null on older cards).
@@ -3242,6 +3250,8 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
   // reading stale history between our SELECT and UPDATE.
   let added = 0;
   let newestOutboundTs: number | null = null; // max ts among newly-added outbound messages only
+  // Owner, 2026-12-02: the newest text staff typed in the Quo app (never LeadFlow's own), to pause Instinct for 3 hours.
+  let quoAppStaffText: { at: number; byName: string } | null = null;
   let finalHistory: Array<{ role: string; content: string; ts?: number; senderName?: string; opMsgId?: string }> = [];
   await (db as any).transaction(async (tx: typeof db) => {
     const [session] = await (tx as any)
@@ -3295,6 +3305,10 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
 
       const entry: any = { role, content: text, ts: msgTs, opMsgId: msgId };
       if (senderName) entry.senderName = senderName;
+      if (!isInbound && m.userId && opUserMap[m.userId] && msgTs > (quoAppStaffText?.at ?? 0)
+        && isStaffTextFromQuoApp({ phone: leadPhone, text, sentAtMs: msgTs, staffUser: true, history })) {
+        quoAppStaffText = { at: msgTs, byName: opUserMap[m.userId] };
+      }
       history.push(entry);
       syncedIds.add(msgId);
       added++;
@@ -3317,6 +3331,8 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
   if (added === 0) return { added: 0, newestOutboundTs: null };
 
   console.log(`[Sync] Synced ${added} message(s) from OpenPhone for session ${sessionId} (${leadPhone})`);
+  const staffText = quoAppStaffText as { at: number; byName: string } | null;
+  if (staffText) await recordStaffText(db, { phone: leadPhone, source: "quo_app", byName: staffText.byName, at: staffText.at });
 
   // If any newly-synced messages were outbound (agent replies), run the full
   // "conversation answered" cleanup: persist session summary, dismiss cards, broadcast.
