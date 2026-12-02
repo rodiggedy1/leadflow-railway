@@ -261,7 +261,7 @@ describe("all-role SMS keeps existing intake and operational handling", () => {
     expect(h.madison).not.toHaveBeenCalled();
     expect(h.sandbox.tryHandleConfirmationSmsReply).toHaveBeenCalledOnce();
     expect(h.sandbox.enqueueScoring).toHaveBeenCalledWith(42, false);
-    expect(h.sandbox.syncAllOutboundMessages).toHaveBeenCalledWith(customer, 42);
+    expect(h.sandbox.syncAllOutboundMessages).toHaveBeenCalledWith(customer, 42, "live");
   });
   it("keeps the exact new inserted row as the all-customer dispatch identity", async () => {
     const h = fixture({ allCustomers: true, existing: null }); await h.runCs(message({ from: customer }));
@@ -328,7 +328,7 @@ describe("customer history sync precedes the exact Instinct snapshot", () => {
     release(); await result;
     const sessionId = isNew ? 77 : 42;
     expect(h.sandbox.syncAllOutboundMessages).toHaveBeenCalledOnce();
-    expect(h.sandbox.syncAllOutboundMessages).toHaveBeenCalledWith(fromPhone, sessionId);
+    expect(h.sandbox.syncAllOutboundMessages).toHaveBeenCalledWith(fromPhone, sessionId, "live");
     expect(h.dispatchSnapshots).toEqual([{ sessionId, history: [confirmation,
       expect.objectContaining({ role: "user", content: "Yes", opMsgId: "provider-original" })] }]);
     expect(h.operations.findIndex(op => op.operation === "dispatch")).toBeGreaterThan(h.operations.findIndex(op => op.operation === "sync-complete"));
@@ -383,7 +383,7 @@ describe("customer history sync precedes the exact Instinct snapshot", () => {
   it("preserves the existing single sync on the separate Bark inbound path", async () => {
     const h = fixture({ allCustomers: true }, true); await h.runWebhook(message({ phoneNumberId: "PN-bark" }));
     expect(h.dispatch).toHaveBeenCalledOnce(); expect(h.sandbox.syncAllOutboundMessages).toHaveBeenCalledOnce();
-    expect(h.sandbox.syncAllOutboundMessages).toHaveBeenCalledWith("+12025550123", 42);
+    expect(h.sandbox.syncAllOutboundMessages).toHaveBeenCalledWith("+12025550123", 42, "live");
   });
 });
 

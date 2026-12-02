@@ -32,6 +32,8 @@ const handoff = compile("internalBookingHandoffRouter.ts", {
 const provider = compile("openphone.ts", {
   "./_core/env": { ENV: env },
   "./routers": { normalizePhone: (phone: string) => phone },
+  // The shared Quo gate (owner, 2026-12-02), compiled the same way so its requests reach the same fetch boundary.
+  "./quoGate": compile("quoGate.ts", {}),
 });
 const canonicalTemplate = () => {
   const found = read("aiConciergeRouter.ts").match(/const PAYMENT_LINK_SMS_TEMPLATE = `([\s\S]*?)`;/);

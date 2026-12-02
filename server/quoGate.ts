@@ -87,19 +87,26 @@ export function createQuoGate(clock: Clock) {
     }
   }
 
+  // Never leaves a caller waiting: any unexpected error is handed back to the caller as the request's failure.
   async function run(item: Pending, startedAt: number) {
+    try { await attempt(item, startedAt); }
+    catch (error) { item.reject(error); }
+  }
+
+  async function attempt(item: Pending, startedAt: number) {
     const waited = startedAt - item.enqueuedAt;
     if (item.options.priority === "text" && item.attempt === 1 && waited >= TEXT_WAIT_LOG_MS) {
       console.log(`[QuoGate] ${item.options.label}: waited ${waited} ms for a free slot (texts go first)`);
     }
     let response: Response;
     try {
-      response = await (item.options.fetchImpl ?? globalThis.fetch)(item.url, item.init);
+      response = await (item.options.fetchImpl ?? fetch)(item.url, item.init);
     } catch (error) {
       item.reject(error);
       return;
     }
-    if (response.status !== 429) { item.resolve(response); return; }
+    // Anything but a 429 (even an odd answer) goes back to the caller exactly as fetch gave it, as before the gate.
+    if (response?.status !== 429) { item.resolve(response); return; }
 
     const asked = quoRetryAfterMs(response.headers?.get?.("retry-after") ?? null, Date.now());
     const waitMs = Math.min(Math.max(asked ?? QUO_DEFAULT_RETRY_MS, 250), QUO_MAX_RETRY_WAIT_MS);
@@ -108,8 +115,8 @@ export function createQuoGate(clock: Clock) {
       item.resolve(response);
       return;
     }
+    pausedUntil = Math.max(pausedUntil, clock.now() + waitMs); // first, so nothing else starts meanwhile
     try { await response.body?.cancel(); } catch { /* already consumed or not a stream */ }
-    pausedUntil = Math.max(pausedUntil, clock.now() + waitMs);
     console.warn(`[QuoGate] ${item.options.label}: Quo said "too many requests" (nothing was sent) — waiting ${waitMs} ms, then try ${item.attempt + 1} of ${QUO_MAX_RETRIES + 1}`);
     queue.push({ ...item, attempt: item.attempt + 1, enqueuedAt: clock.now() });
     pump();

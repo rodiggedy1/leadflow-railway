@@ -25,7 +25,7 @@ import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { conversationSessions, alwaysOnEnrollments, smsOptOuts, jobSmsReplies, cleanerJobs, cleanerProfiles, cleanerRatingSmsLog, openphoneCallRecordings, opsChatMessages, completedJobs, quoteLeads, agents, candidates, nurtureEnrollments, missedCalls, confirmationCalls, smsCampaignRecipients, csMissions, madisonSmsDrafts } from "../drizzle/schema";
 import { sendSms, fetchCallRecordings } from "./openphone";
-import { quoFetch } from "./quoGate";
+import { quoFetch, type QuoPriority } from "./quoGate";
 import { createQuoteLink, updateQuoteAddress } from "./quoteLink";
 import { transcribeAudio } from "./_core/voiceTranscription";
 import { processLeadReply } from "./conversationEngine";
@@ -920,7 +920,7 @@ export function registerWebhookRoutes(app: Express) {
 
       // Sync any outbound messages sent from any company OpenPhone number directly
       // from the app (OpenPhone doesn't fire webhooks for outbound messages).
-      syncAllOutboundMessages(fromPhone, session.id).catch(err =>
+      syncAllOutboundMessages(fromPhone, session.id, "live").catch(err =>
         console.warn("[Webhook] syncAllOutboundMessages error:", err)
       );
 
@@ -2600,7 +2600,7 @@ async function handleCsInboundMessage(msg: any) {
     if (Number.isSafeInteger(persistedCustomerSessionId) && persistedCustomerSessionId > 0
       && isClaudeCustomerSmsPhoneEligible(normalizePhone(fromPhone))) {
       // Finish the existing history sync before Instinct snapshots this exact row.
-      await syncAllOutboundMessages(fromPhone, persistedCustomerSessionId).catch(err =>
+      await syncAllOutboundMessages(fromPhone, persistedCustomerSessionId, "live").catch(err =>
         console.warn("[CS] syncAllOutboundMessages error:", err)
       );
       syncedCustomerSessionId = persistedCustomerSessionId;
@@ -2634,7 +2634,7 @@ async function handleCsInboundMessage(msg: any) {
     // Fire LLM status scoring async (non-blocking) — updates csStatusTier in real-time on new message
     enqueueScoring(resolvedSessionId, isCleaner); // concurrency-limited, deduped, fire-and-forget
     if (resolvedSessionId !== syncedCustomerSessionId) {
-      syncAllOutboundMessages(fromPhone, resolvedSessionId).catch(err =>
+      syncAllOutboundMessages(fromPhone, resolvedSessionId, "live").catch(err =>
         console.warn("[CS] syncAllOutboundMessages error:", err)
       );
     }
@@ -3149,7 +3149,9 @@ let _outboundSyncUsersCache: { at: number; map: Record<string, string> } | null 
 /** Tests only. */
 export function resetOutboundSyncUsersCacheForTests(): void { _outboundSyncUsersCache = null; }
 
-export async function syncAllOutboundMessages(leadPhone: string, sessionId: number): Promise<{ added: number; newestOutboundTs: number | null }> {
+/** priority: "live" when an incoming text is waiting on this check (it runs before the AI reply); "background" for the
+ * scheduled reply check and other catch-ups, which queue behind texts and staff actions in the shared Quo gate. */
+export async function syncAllOutboundMessages(leadPhone: string, sessionId: number, priority: QuoPriority = "background"): Promise<{ added: number; newestOutboundTs: number | null }> {
   const db = await getDb();
   if (!db) return;
   const apiKey = ENV.openPhoneApiKey;
@@ -3181,7 +3183,7 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
     try {
       const usersRes = await quoFetch("https://api.openphone.com/v1/users", {
         headers: { Authorization: apiKey },
-      }, { priority: "background", label: "reply check: staff list" });
+      }, { priority, label: "reply check: staff list" });
       if (usersRes.ok) {
         const usersJson = await usersRes.json() as any;
         for (const u of (usersJson?.data ?? [])) {
@@ -3200,7 +3202,7 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
         const url = `https://api.openphone.com/v1/messages?phoneNumberId=${encodeURIComponent(phoneNumberId)}&participants=${encodeURIComponent(leadPhone)}&maxResults=50`;
         const res = await quoFetch(url, {
           headers: { Authorization: apiKey, "Content-Type": "application/json" },
-        }, { priority: "background", label: "reply check: messages" });
+        }, { priority, label: "reply check: messages" });
         if (!res.ok) {
           if (attempt < 2) {
             console.warn(`[Sync] OpenPhone API ${res.status} for ${leadPhone} / ${phoneNumberId} — retrying in 2s`);

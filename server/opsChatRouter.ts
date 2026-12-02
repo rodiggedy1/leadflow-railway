@@ -3460,10 +3460,9 @@ Now respond to the customer objection the agent provides. Give the agent the exa
       if (!apiKey) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "OPENPHONE_API_KEY not configured" });
 
       // Fetch all OpenPhone users
-      const { quoFetch } = await import("./quoGate");
-      const res = await quoFetch("https://api.openphone.com/v1/users", {
+      const res = await fetch("https://api.openphone.com/v1/users", {
         headers: { Authorization: apiKey },
-      }, { priority: "live", label: "staff user sync" });
+      });
       if (!res.ok) {
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `OpenPhone API error: ${res.status}` });
       }

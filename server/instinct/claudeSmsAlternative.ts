@@ -221,11 +221,9 @@ export function createReceivingLineReader(options: ReceivingLineReaderOptions = 
     const apiKey = (options.apiKey ?? (() => process.env.OPENPHONE_API_KEY))();
     if (!apiKey?.trim()) return fail("RECEIVING_LINE_UNAVAILABLE");
     try {
-      const lineUrl = "https://api.openphone.com/v1/phone-numbers";
-      const init: RequestInit = { method: "GET", redirect: "error", headers: { Authorization: apiKey, accept: "application/json" } };
-      // Default: through the shared Quo gate (paced, retried on "too many requests").
-      const response = options.request ? await options.request(lineUrl, init)
-        : await (await import("../quoGate")).quoFetch(lineUrl, init, { priority: "live", label: "line check" });
+      const response = await (options.request ?? globalThis.fetch)("https://api.openphone.com/v1/phone-numbers", {
+        method: "GET", redirect: "error", headers: { Authorization: apiKey, accept: "application/json" },
+      });
       if (!response.ok) { void response.body?.cancel().catch(() => undefined); return fail("RECEIVING_LINE_UNAVAILABLE"); }
       const json = object(await response.json());
       if (!json || !Array.isArray(json.data)) return fail("RECEIVING_LINE_UNAVAILABLE");
