@@ -56,6 +56,7 @@ import AllThreadsPanel from "@/components/AllThreadsPanel";
 import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
+import { InstinctPauseBar } from "@/components/InstinctPauseBar";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -2447,6 +2448,8 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
   const isTeamConversation = conversation.personType === "team";
   const contextPhone = conversation.leadPhone || "0000000";
   const [draft, setDraft] = useState("");
+  // Owner, 2026-12-02: the AI switch beside the typing box.
+  const instinctPausePhone = isTeamConversation ? null : (leadCardPhone || conversation.leadPhone || null);
   const smsDraftAttributionRef = useRef<ReturnType<typeof createSmsDraftAttributionController> | null>(null);
   if (!smsDraftAttributionRef.current) smsDraftAttributionRef.current = createSmsDraftAttributionController();
   const smsDraftAttribution = smsDraftAttributionRef.current;
@@ -2869,6 +2872,7 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
         <div><button type="button" className="ccc-live-sms-ai-draft-insert" disabled={!claudeDraftEligible || claudeDraftPending} onClick={() => void generateClaudeDraft()}>{claudeDraftPending ? <Loader2 className="animate-spin" /> : <Sparkles />}{claudeDraftPending ? "Getting Claude draft…" : "Get Claude draft"}</button>
           {currentClaudeDraft && <><button type="button" className="ccc-live-sms-ai-draft-insert" disabled={!allowClaudeUse} onClick={useClaudeReply}><Pencil />Use reply</button><button type="button" className="ccc-live-sms-ai-draft-regenerate" onClick={() => setClaudeDraft(null)}>Discard</button></>}
         </div></article>}
+      {instinctPausePhone && <InstinctPauseBar phone={instinctPausePhone} hasDraft={draft.trim().length > 0} />}
       <div className="ccc-live-sms-composer"><textarea ref={smsComposerRef} value={draft} onBeforeInput={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onPaste={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onCut={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onChange={(event) => { smsDraftAttribution.edit(event.target.value); setDraft(event.target.value); }} onInput={(event) => resizeSmsComposer(event.currentTarget)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } else if (event.key === "Backspace" || event.key === "Delete" || (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)) { smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd); } }} placeholder="Write a text reply…" /><button type="button" disabled={!draft.trim() || sendReply.isPending || sendWorkspaceMessage.isPending} aria-label="Send text reply" onClick={submit}>{sendReply.isPending || sendWorkspaceMessage.isPending ? <Loader2 className="animate-spin" /> : <Send />}</button></div>
     </footer>
     {quoteAssistantOpen && quoteAssistantFields && <QuoteAssistantModal

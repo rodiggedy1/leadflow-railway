@@ -111,9 +111,9 @@ const customerReplyManualSendMiddleware = t.middleware(async opts => {
   const schema = thumbtackManualSendInputs[opts.path as keyof typeof thumbtackManualSendInputs];
   const parsed = schema.safeParse(await opts.getRawInput());
   if (!parsed.success) return opts.next();
-  let staff = Boolean(opts.ctx.user);
+  let staff = Boolean(opts.ctx.user), agent: Awaited<ReturnType<typeof getAgentFromRequest>> = null;
   if (!staff) {
-    try { staff = Boolean(await getAgentFromRequest(opts.ctx.req)); }
+    try { agent = await getAgentFromRequest(opts.ctx.req); staff = Boolean(agent); }
     catch { return opts.next(); }
   }
   if (!staff) return opts.next();
@@ -127,6 +127,13 @@ const customerReplyManualSendMiddleware = t.middleware(async opts => {
       message: uncertain ? "The automatic customer reply is sending or its outcome needs review. No additional SMS was sent."
         : "The automatic customer reply status could not be checked. No SMS was sent." });
   }
+  // Owner, 2026-12-02: a staff text pauses Instinct for this customer for 3 hours. Recorded before the send so a customer
+  // text arriving meanwhile already sees it; it never blocks or changes the send.
+  try {
+    const { recordStaffSendSafely } = await import("../instinct/conversationPause");
+    await recordStaffSendSafely({ sessionId: input.sessionId, phone: input.phone,
+      byName: agent?.agentName ?? (opts.ctx.user as { name?: string | null } | null)?.name ?? null, byAgentId: agent?.agentId ?? null });
+  } catch { /* never affects the send */ }
   return opts.next();
 });
 

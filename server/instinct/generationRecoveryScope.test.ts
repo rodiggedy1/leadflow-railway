@@ -64,7 +64,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // get the task (the checks that keep the reply with the right customer and conversation still stop it).
     // Quo gate (owner, 2026-12-02): every Quo request goes through the shared gate (paced, texts first, retried only on
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. Nothing else changed.
-    "server/instinct/claudeCustomerSmsApplication.ts": "ef46e46ef407ec3f724a0e1d02c31e2b8a768f2de9a235403bcb8d0b624d4ded",
+    // AI pause (owner-approved 2026-12-02): Instinct does not answer a customer staff are handling (a staff text from LeadFlow in the last
+    // 3 hours or "Pause AI") and makes no booking change then. The reply, its send and its acceptance are otherwise unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "8c7fa1eb05855294ecd5c167ac0aea1ba78623f2ffdaefe8199d74963275cfe6",
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
     "server/instinct/smsBookingQuoteApplication.ts": "e8e3fa676eac962fe2cc2053b4e473e52e177d76aabf6ec2f1f33495135aab50",
     // Phase 1 booking changes (2026-11-26): optional bookingAction on the reply plan (never stored in the task) and
@@ -81,7 +83,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // creates the existing review task or keeps the existing owner alert. No generation or send on that path.
     // Failure visibility (2026-11-28): every failure-review outcome is logged (created / skipped with reason / failed, owner
     // alert kept); a claim that fails after the line lookup gets the existing review task on the verified line.
-    "server/instinct/claudeCustomerSms.ts": "83ebec215fa74d3ccbbe0ef5b3aa9e6f2b4e33a912d1c8918ce7439b80300d34",
+    // AI pause (owner-approved 2026-12-02): an optional pause check right before the reply is saved (stand down if staff took over
+    // while Instinct was writing). Without the option nothing changes.
+    "server/instinct/claudeCustomerSms.ts": "47cdd5f18cc322f4e83dc8c2dac8e000ba7424b51c2dba3009f488a8da7e3f42",
     // Receiving-line reliability (2026-11-27): the guard-decline log line names the declining rule; the guard is unchanged.
     // Quo gate (owner, 2026-12-02): every Quo request goes through the shared gate (paced, texts first, retried only on
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. The reply check asks for the staff list once per 5
@@ -99,7 +103,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // to the reply (sent, failed, unknown or held back); the reply, its send and its acceptance are unchanged.
     // Quo gate (owner, 2026-12-02): every Quo request goes through the shared gate (paced, texts first, retried only on
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. Nothing else changed.
-    "server/instinct/claudeCustomerSmsApplication.ts": "ef46e46ef407ec3f724a0e1d02c31e2b8a768f2de9a235403bcb8d0b624d4ded",
+    // AI pause (owner-approved 2026-12-02): Instinct does not answer a customer staff are handling (a staff text from LeadFlow in the last
+    // 3 hours or "Pause AI") and makes no booking change then. The reply, its send and its acceptance are otherwise unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "8c7fa1eb05855294ecd5c167ac0aea1ba78623f2ffdaefe8199d74963275cfe6",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.

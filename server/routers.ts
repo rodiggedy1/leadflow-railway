@@ -90,6 +90,7 @@ import { madisonSmsDrafts, madisonEmailDrafts } from '../drizzle/schema';
 import { normalizePhoneLegacy as normalizePhone, isValidUSPhone, extractUSDigits } from './utils/phone';
 import { claudeDraftSourceSchema, reviewedClaudeSmsProvenance, type SmsSenderProvenance } from '../shared/smsSenderProvenance';
 import { projectAcceptedCustomerSmsSenders } from './instinct/customerSmsAttribution';
+import { instinctPauseRouter } from './instinctPauseRouter';
 // CS_SUPPORT_NUMBER: customer service line that receives new lead alerts
 const CS_SUPPORT_NUMBER = "+12028885362";
 
@@ -155,6 +156,7 @@ export const appRouter = router({
   cleanerPortalMessages: cleanerPortalMessagesRouter,
   teamAvailability: teamAvailabilityRouter,
   responseTemplates: responseTemplatesRouter,
+  instinctPause: instinctPauseRouter,
 
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),

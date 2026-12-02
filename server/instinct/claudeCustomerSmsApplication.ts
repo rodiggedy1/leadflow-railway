@@ -23,6 +23,15 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
     await notifyCustomerSmsFailure({ taskId: null, code: "CUSTOMER_REPLY_DATABASE_UNAVAILABLE", sessionId: input.sessionId });
     return { outcome: "failed" as const };
   }
+  // Owner, 2026-12-02: staff are handling this customer (a staff text in the last 3 hours, or "Pause AI"). Instinct does not
+  // answer and makes no booking change; the text stays unread in Command chat for staff. It still counts as handled here, so
+  // no other automatic responder starts.
+  const pauseModule = await import("./conversationPause");
+  if (await pauseModule.isInstinctPausedSafely(db, input.fromPhone)) {
+    logClaudeCustomerSmsDiagnostic(input, { stage: "dispatch", reason: "STAFF_HANDLING" });
+    console.log(`[InstinctPause] Staff are handling ${pauseModule.maskPhone(input.fromPhone)} — Instinct did not answer this text (session ${input.sessionId})`);
+    return { outcome: "paused" as const };
+  }
   const { createAlternativeSessionReader } = await import("./claudeSmsAlternativeSessionRead");
   const { createReceivingLineReader } = await import("./claudeSmsAlternative");
   const { createClaudeCustomerTasksStore } = await import("./claudeCustomerTasksStore");
@@ -81,14 +90,24 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       const { broadcastOpsUpdate } = await import("../sseBroadcast");
       broadcastOpsUpdate("task_update", { channel: "command" });
     },
+    staffHandling: {
+      isPaused: async phone => {
+        const paused = await pauseModule.isInstinctPausedSafely(db, phone);
+        if (paused) console.log(`[InstinctPause] Staff took over ${pauseModule.maskPhone(phone)} while Instinct was writing — its reply was not sent (session ${input.sessionId})`);
+        return paused;
+      },
+    },
   });
-  try { return await service(input); }
+  let result: Awaited<ReturnType<typeof service>> | undefined;
+  try { result = await service(input); return result; }
   finally {
     // Autonomous booking actions (owner-approved 2026-11-29), in the background once Instinct has finished with this text.
     // Owner, 2026-12-01: it runs whatever happened to the reply (sent, failed, unknown or held back for a newer text). It
-    // runs once per booking change; a text without one does nothing.
-    try { (await import("./bookingAutopilot")).runBookingAutopilotInBackground({ sessionId: input.sessionId, providerMessageId: input.providerMessageId }); }
-    catch (error) { console.error("[BookingAutopilot] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
+    // runs once per booking change; a text without one does nothing. Owner, 2026-12-02: never while staff are handling it.
+    if (result?.outcome !== "paused") {
+      try { (await import("./bookingAutopilot")).runBookingAutopilotInBackground({ sessionId: input.sessionId, providerMessageId: input.providerMessageId }); }
+      catch (error) { console.error("[BookingAutopilot] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
+    }
   }
 }
 

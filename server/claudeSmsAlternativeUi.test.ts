@@ -181,6 +181,8 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
     ClaudeSmsConversationTasks: timeline, customerSmsTaskMessageAnchors: actualSmsTaskMessageAnchors, Fragment: React.Fragment,
     // "What Instinct knows" (owner, 2026-12-01): its own read-only panel, rendered as nothing in this drawer test.
     InstinctCustomerCard: () => null,
+    // Command chat's AI switch (owner, 2026-12-02): its own bar, rendered as nothing in this drawer test.
+    InstinctPauseBar: () => null,
     claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSchema, getCsInboxReplyPhoneNumberIdForSelectedConversation,
     claudeInitialLeadInputSchema, claudeInitialLeadResultSchema, normalizedLeadPhone,
     claudeDraftSourceSchema, reviewedClaudeSmsProvenance, smsSenderLabel, smsSenderProvenanceSchema,
