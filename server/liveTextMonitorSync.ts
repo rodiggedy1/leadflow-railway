@@ -76,6 +76,10 @@ export async function syncAndCheckLiveText(input: LiveTextSyncInput, dependencie
     let persisted: Awaited<ReturnType<typeof persistLiveTextSyncDate>>;
     try { persisted = await deps.persist(input.serviceDate, source.bookings); }
     catch { return failure(initial, summary, "SYNC_UNAVAILABLE", "Service-date job refresh could not be committed. No fresh verification is available.", deps.now().toISOString()); }
+    // Team portals (owner, 2026-12-02): jobs this sync added or changed show up at once, like every other job change.
+    if (persisted.created + persisted.updated > 0) {
+      try { (await import("./cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh hint only */ }
+    }
     summary = { ...summary, complete: persisted.complete, created: persisted.created, updated: persisted.updated,
       protectedRecords: persisted.protectedRecords, checkedAt: deps.now().toISOString() };
     if (!persisted.complete || persisted.protectedRecords > 0) {
