@@ -435,3 +435,49 @@ describe("dispatch boundary diagnostic observations", () => {
     expect(h.sandbox.tryHandleConfirmationSmsReply).toHaveBeenCalledOnce();
   });
 });
+
+describe("Thumbtack 'couldn't connect' notice never gets an AI reply (owner rule 2026-12-02)", () => {
+  const notice = "We couldn't connect you yet. To contact this customer, accept the lead on Thumbtack.";
+  const savedTexts = (h: ReturnType<typeof fixture>) => h.operations
+    .filter(op => ["insert", "update"].includes(op.operation) && op.payload?.messageHistory)
+    .flatMap(op => JSON.parse(op.payload.messageHistory).map((turn: any) => turn.content));
+  it.each(["PN-cs", "PN-leads"])("on %s: saved and shown to staff, but no Instinct reply and no Madison draft", async phoneNumberId => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const h = fixture({ allCustomers: true }); await h.runWebhook(message({ phoneNumberId, text: notice }));
+    expect(h.dispatch).not.toHaveBeenCalled(); expect(h.madison).not.toHaveBeenCalled();
+    expect(savedTexts(h)).toContain(notice);
+    expect(h.testImport.mock.calls.flat()).toContain("./sseBroadcast");
+    expect(log.mock.calls.flat().join("\n")).toContain('"reason":"THUMBTACK_RELAY_NOTICE"');
+  });
+  it("also stays quiet when the AI is switched off (no Madison draft either)", async () => {
+    const h = fixture({ disabled: true }); await h.runCs(message({ text: notice }));
+    expect(h.dispatch).not.toHaveBeenCalled(); expect(h.madison).not.toHaveBeenCalled(); expect(savedTexts(h)).toContain(notice);
+  });
+  it.each(["new", "existing"])("on the Bark line (%s conversation): saved, no Instinct reply", async kind => {
+    const h = fixture({ allCustomers: true, existing: kind === "new" ? null : undefined }, true);
+    await h.runWebhook(message({ phoneNumberId: "PN-bark", text: notice }));
+    expect(h.dispatch).not.toHaveBeenCalled(); expect(savedTexts(h)).toContain(notice);
+  });
+  it.each([
+    "We couldn’t connect you yet. To contact this customer, accept the lead on Thumbtack.",
+    "  we couldn't connect you yet.\nTo contact this customer,  accept the lead on Thumbtack.  ",
+    "WE COULDN'T CONNECT YOU YET. TO CONTACT THIS CUSTOMER, ACCEPT THE LEAD ON THUMBTACK.",
+  ])("treats harmless spacing/apostrophe/case differences as the same notice: %j", async text => {
+    const h = fixture({ allCustomers: true }); await h.runCs(message({ text }));
+    expect(h.dispatch).not.toHaveBeenCalled(); expect(h.madison).not.toHaveBeenCalled();
+  });
+  it.each([
+    "We couldn't connect you yet. To contact this customer, accept the lead on Thumbtack. Also can you come Friday?",
+    "We couldn't connect you yet.",
+    "I saw on Thumbtack you couldn't connect - accept the lead on Thumbtack please",
+    "Please change my cleaning to Friday",
+  ])("any other text is answered exactly as before: %j", async text => {
+    const h = fixture({ allCustomers: true }); await h.runCs(message({ text }));
+    expect(h.dispatch).toHaveBeenCalledOnce(); expect(h.dispatch).toHaveBeenCalledWith(expect.objectContaining({ inboundText: text }));
+    expect(h.madison).not.toHaveBeenCalled();
+  });
+  it("other text still gets the Madison draft when the AI is off, exactly as before", async () => {
+    const h = fixture({ disabled: true }); await h.runCs(message({ text: "We couldn't connect you yet." }));
+    expect(h.dispatch).not.toHaveBeenCalled(); expect(h.madison).toHaveBeenCalledTimes(1);
+  });
+});

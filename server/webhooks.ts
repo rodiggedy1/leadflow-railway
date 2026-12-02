@@ -75,6 +75,15 @@ async function dispatchPersistedClaudeCustomerSms(input: {
   sessionId: number; providerMessageId: unknown; fromPhone: string; receivingPhoneNumberId: unknown;
   inboundText: string; createdAt: unknown; receivedAt: number; isCleaner?: boolean; direction?: string;
 }): Promise<boolean> {
+  // Owner rule (2026-12-02): Thumbtack's automatic notice after our first outreach is not a
+  // customer reply. Exact sentence only (spacing, apostrophe style and case ignored). The message
+  // stays saved and visible to staff; returning true means no AI reply and no Madison draft.
+  if (input.direction === "incoming" && input.inboundText.replace(/[‘’ʼ]/g, "'").replace(/\s+/g, " ").trim().toLowerCase()
+    === "we couldn't connect you yet. to contact this customer, accept the lead on thumbtack.") {
+    logClaudeCustomerSmsDiagnostic(input, { stage: "dispatch", reason: "THUMBTACK_RELAY_NOTICE",
+      replyOwned: false, receiptClaimAttempted: false, generationReached: false });
+    return true;
+  }
   const config = claudeCustomerSmsConfig(), createdAt = customerSmsInstant(input.createdAt);
   if (!config || !isClaudeCustomerSmsPhoneEligible(input.fromPhone) || input.direction !== "incoming"
     || !Number.isSafeInteger(input.sessionId) || input.sessionId <= 0
