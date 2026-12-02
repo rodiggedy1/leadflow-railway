@@ -107,6 +107,18 @@ function emailSummary(raw) {
   } catch { return "EMAIL"; }
 }
 
+// Staging AI rehearsal (owner, 2026-12-02): the full text of every simulated SMS (memory only), and a running total of
+// Claude API usage with an optional stop, so a rehearsal can check outgoing texts and keep to its spending cap.
+const OUTBOX = (globalThis.__stagingSimOutbox = globalThis.__stagingSimOutbox || []);
+const CLAUDE = (globalThis.__stagingSimClaude = globalThis.__stagingSimClaude || { calls: 0, costUsd: 0, stopReason: null });
+const CLAUDE_PRICE = { in: 2, out: 10, read: 0.1, write1h: 4, write5m: 2.5 }; // Claude Sonnet 5.5, $ per million tokens
+function claudeCost(u) {
+  if (!u || typeof u !== "object") return 0;
+  const w = u.cache_creation || {}, w1h = Number(w.ephemeral_1h_input_tokens || 0), w5m = Number(w.ephemeral_5m_input_tokens || 0);
+  const wRest = Math.max(0, Number(u.cache_creation_input_tokens || 0) - w1h - w5m);
+  return (Number(u.input_tokens || 0) * CLAUDE_PRICE.in + Number(u.output_tokens || 0) * CLAUDE_PRICE.out + Number(u.cache_read_input_tokens || 0) * CLAUDE_PRICE.read
+    + w1h * CLAUDE_PRICE.write1h + (w5m + wRest) * CLAUDE_PRICE.write5m) / 1e6;
+}
 const FAIL_ONCE_NUMBER = "+12025550199"; // fictional; see the OpenPhone case below
 const failedOnce = new Set();
 function simulate(service, method, host, fullPath, body, contentType) {
@@ -129,6 +141,8 @@ function simulate(service, method, host, fullPath, body, contentType) {
           break;
         }
         summary = `SMS to ${one(to)} from ${one(b.from)}: "${one(b.content ?? b.text)}"`;
+        OUTBOX.push({ at: Date.now(), to: [].concat(b.to || []).map(String), content: String(b.content ?? b.text ?? "") });
+        if (OUTBOX.length > 1000) OUTBOX.splice(0, OUTBOX.length - 1000);
         reply = [202, { data: { id: rid("AC"), object: "message", from: b.from, to: b.to, text: b.content ?? b.text, direction: "outgoing", status: "queued", createdAt: now } }];
       } else if (!write && /\/phone-numbers$/.test(p)) {
         // The AI text replies check which business line a text arrived on. Staging's own (fictional) line IDs answer with
@@ -246,6 +260,14 @@ if (typeof origFetch === "function") {
     let url;
     try { url = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url); } catch { return origFetch(input, init); }
     const service = simulatedService(url.hostname);
+    if (!service && ANTHROPIC_ALLOWED && cleanHost(url.hostname) === "api.anthropic.com") {
+      if (CLAUDE.stopReason) return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: CLAUDE.stopReason } }),
+        { status: 400, headers: { "content-type": "application/json" } });
+      const response = await origFetch(input, init);
+      CLAUDE.calls++;
+      response.clone().json().then(json => { CLAUDE.costUsd += claudeCost(json && json.usage); }, () => {});
+      return response;
+    }
     if (!service) return origFetch(input, init);
     const req = new Request(input, init ? { ...init, duplex: init.duplex || "half" } : undefined);
     const body = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();

@@ -511,6 +511,32 @@ export const settingsRouter = router({
     const { stagingBookAgainText } = await import("./instinct/bookingAutopilot");
     return stagingBookAgainText(db as any, input, { id: String(ctx.agent.agentId), name: ctx.agent.agentName });
   }),
+  /** STAGING ONLY (refused elsewhere): the AI rehearsal of the real text pipeline (server/stagingRehearsal.ts). */
+  rehearsalStatus: adminAgentProcedure.query(async () => {
+    const rehearsal = await import("./stagingRehearsal");
+    try { rehearsal.assertStagingRehearsalAllowed(); } catch { return { available: false as const }; }
+    const { SCENARIOS } = await import("./stagingRehearsalScenarios");
+    return { available: true as const, scenarios: rehearsal.rehearsalScenarioList(SCENARIOS), ...rehearsal.rehearsalStatus(),
+      setup: { claudeAllowed: process.env.STAGING_ALLOW_ANTHROPIC === "true", aiTexts: process.env.CLAUDE_CUSTOMER_SMS_ENABLED === "true" } };
+  }),
+  rehearsalStart: adminAgentProcedure.input(z.object({ mode: z.enum(["quick", "full"]), scenarioIds: z.array(z.string().max(80)).max(100) }))
+    .mutation(async ({ input, ctx }) => {
+      const rehearsal = await import("./stagingRehearsal");
+      rehearsal.assertStagingRehearsalAllowed();
+      const db = await getDb();
+      if (!db) throw new Error("DB unavailable");
+      const { SCENARIOS } = await import("./stagingRehearsalScenarios");
+      const port = Number(ctx.req.socket.localPort);
+      if (!port) throw new Error("Could not find this server's port.");
+      return rehearsal.startRehearsal(db as any, SCENARIOS, input, ctx.agent.agentName, port);
+    }),
+  rehearsalCleanup: adminAgentProcedure.mutation(async () => {
+    const rehearsal = await import("./stagingRehearsal");
+    rehearsal.assertStagingRehearsalAllowed();
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    return rehearsal.cleanupRehearsal(db as any);
+  }),
   setAutopilotSwitch: adminAgentProcedure
     .input(z.object({ key: z.enum(AUTOPILOT_SWITCH_KEYS), enabled: z.boolean() }))
     .mutation(async ({ input }) => {
