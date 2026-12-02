@@ -74,8 +74,8 @@ describe("the owner's reschedule text gets a reply whatever shape Instinct's ans
     await expect(g.run()).rejects.toThrow("NO_USABLE_REPLY");
     expect(g.runner).toHaveBeenCalledTimes(2);                    // the existing one retry
     const plan = await withHoldingReply(inbound, undefined, () => g.run());
-    expect(plan).toEqual({ replyText: HOLDING_REPLY_TEXT, task: { title: "Reply to the customer (Instinct couldn't write a reply)",
-      items: [{ title: "Reply to the customer's message (Instinct's reply failed: NO_USABLE_REPLY). They got the holding text.", evidenceQuote: inbound }] } });
+    expect(plan).toMatchObject({ replyText: HOLDING_REPLY_TEXT, task: { title: "Reply to the customer (Instinct couldn't write a reply)" } });
+    expect(plan.task!.items).toEqual([{ title: "Reply to the customer's message (Instinct's reply failed: NO_USABLE_REPLY). They got the holding text. What Instinct sent: \"Sorry, I can't help with that.\"", evidenceQuote: inbound }]);
     expect(HOLDING_REPLY_TEXT).toBe("Thanks! Got your message, we'll get right back to you.");
   });
   it("the checks that keep the reply with the right customer and conversation still stop it (no holding text)", async () => {
@@ -118,5 +118,33 @@ describe("saving: a quote that can't be saved is left out, the reply still goes 
     const store = { prepare: vi.fn(async () => { throw new Error("SMS_QUOTE_STATE_CONFLICT"); }), read: vi.fn() } as any;
     await expect(createSmsBookingQuotePlanPreparer(store, () => NOW)({} as any, { binding } as any, { replyText: reply, task: null,
       smsBookingQuote: { previous: null, update, originalConversation: input.context.originalConversation, quoteTextTemplate: null } } as any)).rejects.toThrow("SMS_QUOTE_STATE_CONFLICT");
+  });
+});
+
+// Follow-up (owner, 2026-12-02): the fridge text failed with NO_USABLE_REPLY: Instinct's answer wasn't readable JSON.
+describe("answers that aren't valid JSON still get the reply out", () => {
+  const fridge = { replyText: "Done! Adding inside the fridge to Friday's cleaning.", task: { title: "Add fridge", items: [{ title: "Add inside fridge", evidenceQuote: "add inside the fridge" }] }, bookingQuote: null };
+  const json = JSON.stringify(fridge);
+  it.each([
+    ["the extras example copied literally (\"add\"|\"remove\")", json.replace('"title":"Add fridge"', '"title":"Add fridge","bookingAction":{"type":"update_instructions","extras":[{"name":"inside fridge","action":"add"|"remove","quantity":1}]}')],
+    ["a trailing comma", json.replace('"bookingQuote":null}', '"bookingQuote":null,}')],
+    ["words with braces after the answer", `${json}\n\n(Note: I used {"extras"} for the fridge.)`],
+    ["curly quotes", json.replace(/"replyText"/, "“replyText”")],
+  ])("%s", async (_label, answer) => {
+    const g = generate([answer]);
+    const plan = await g.run();
+    expect(plan.replyText).toBe(fridge.replyText); expect(g.runner).toHaveBeenCalledTimes(1);
+  });
+  it("broken beyond repair: the reply text alone is used, and staff are told the rest couldn't be read", async () => {
+    const g = generate(['{"replyText":"Done! Adding inside the fridge.","task":{"title": oops not json at all']);
+    const plan = await g.run();
+    expect(plan.replyText).toBe("Done! Adding inside the fridge.");
+    expect(plan.task!.items[0].title).toContain("the rest of Instinct's answer (it couldn't be read) was left out");
+  });
+  it("no reply anywhere: holding text, and the task shows what Instinct sent", async () => {
+    const g = generate(["I'm sorry, I can't do that."]);
+    const plan = await withHoldingReply(inbound, undefined, () => g.run());
+    expect(plan.replyText).toBe(HOLDING_REPLY_TEXT);
+    expect(plan.task!.items[0].title).toContain('What Instinct sent: "I\'m sorry, I can\'t do that."');
   });
 });

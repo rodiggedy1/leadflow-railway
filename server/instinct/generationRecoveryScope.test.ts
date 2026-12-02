@@ -62,7 +62,7 @@ describe("one-extra-generation recovery exact local scope", () => {
     // for temporary failures (Retry-After respected within 5 s) and the real failure logged; an excluded number logs why.
     // Owner, 2026-12-02: when no usable reply came back even after the retry, the customer gets the holding text and staff
     // get the task (the checks that keep the reply with the right customer and conversation still stop it).
-    "server/instinct/claudeCustomerSmsApplication.ts": "05967514a3a1068c13b5eb255448aaeaf1bf0f14c1478b89083317c79462c503",
+    "server/instinct/claudeCustomerSmsApplication.ts": "28cf5025bbd1e197daadf48f906c64105f8db08dcecd668c4838eeaf3726a46d",
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
     "server/instinct/smsBookingQuoteApplication.ts": "e8e3fa676eac962fe2cc2053b4e473e52e177d76aabf6ec2f1f33495135aab50",
     // Phase 1 booking changes (2026-11-26): optional bookingAction on the reply plan (never stored in the task) and
@@ -89,7 +89,7 @@ describe("one-extra-generation recovery exact local scope", () => {
     // background autonomous run (off unless switched on in Settings). The reply, its send and its acceptance are unchanged.
     // Owner, 2026-12-01: the background booking change starts once Instinct has finished with the text, whatever happened
     // to the reply (sent, failed, unknown or held back); the reply, its send and its acceptance are unchanged.
-    "server/instinct/claudeCustomerSmsApplication.ts": "05967514a3a1068c13b5eb255448aaeaf1bf0f14c1478b89083317c79462c503",
+    "server/instinct/claudeCustomerSmsApplication.ts": "28cf5025bbd1e197daadf48f906c64105f8db08dcecd668c4838eeaf3726a46d",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.
