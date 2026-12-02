@@ -15,7 +15,7 @@ import {
 import {
   BOOKING_ACTION_CHANNEL, BOOKING_ACTION_QUICK_ACTION, CLAUDE_BOOKING_ACTIONS_ENABLED, bookingActionKey, dismissedBookingActionKey,
   bookingActionRecordSchema, bookingActionRequestSchema, bookingConfirmationText, formatArrivalWindow, formatBookingDate,
-  formatBookingTime, isVisitChangeType, modelBookingActionSchema, modelTeamTranslationsSchema, teamLanguageOf, teamNoticeDraft,
+  bookingActionTypeSchema, formatBookingTime, isVisitChangeType, modelBookingActionSchema, modelTeamTranslationsSchema, teamLanguageOf, teamNoticeDraft,
   type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView,
   type Autopilot, type BookingActionVisit, type TeamLanguage, type TeamNotice, type TeamRecipient,
 } from "../../shared/claudeBookingActions";
@@ -141,7 +141,50 @@ async function readTask(q: Q, taskId: number): Promise<CustomerTask> {
   return persistence().parseTask(row);
 }
 
-/** Called inside the task-creation transaction. Never throws: an unusable proposal simply leaves a manual task. */
+// ── A booking change Instinct proposes is repaired, never silently dropped (owner, 2026-12-02) ──
+const TYPE_NAMES: Record<string, string> = { reschedule: "reschedule_visit", move: "reschedule_visit", cancel: "cancel_visit", skip: "skip_visit",
+  instructions: "update_instructions", note: "update_instructions", notes: "update_instructions", add_note: "update_instructions",
+  extras: "update_instructions", extra: "update_instructions", add_extra: "update_instructions", add_extras: "update_instructions",
+  update_extras: "update_instructions", remove_extra: "update_instructions", remove_extras: "update_instructions",
+  team: "reassign_team", change_team: "reassign_team", rebook: "book_again" };
+const dateOrNull = (value: unknown) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? value.trim() : null;
+const timeOrNull = (value: unknown) => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim()) ? value.trim() : null;
+const textOr = (value: unknown, limit: number) => typeof value === "string" && value.trim() ? value.trim().slice(0, limit) : null;
+/** Repairs the near-misses: other names for the type, missing date/time fields, unknown fields, extras given as plain words
+ * or with other field names, no visit date (= the customer's next cleaning). */
+async function repairProposal(tx: Tx, taskId: number, raw: Record<string, unknown>, inboundText: string): Promise<Record<string, unknown>> {
+  const rawType = String(raw.type ?? raw.action ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const type = bookingActionTypeSchema.safeParse(rawType).success ? rawType : TYPE_NAMES[rawType] ?? rawType;
+  const rawExtras = Array.isArray(raw.extras) ? raw.extras : Array.isArray(raw.addExtras) ? raw.addExtras : null;
+  const extras = rawExtras?.map(value => {
+    const item: Record<string, unknown> = value !== null && typeof value === "object" ? value as Record<string, unknown> : { name: value };
+    const name = textOr(item.name ?? item.label ?? item.extra ?? item.id, 80);
+    const action = String(item.action ?? (/remove/.test(rawType) ? "remove" : "add")).toLowerCase().startsWith("rem") ? "remove" : "add";
+    const quantity = Math.max(1, Math.min(20, Math.round(Number(item.quantity ?? 1)) || 1));
+    return name ? { name, action, quantity } : null;
+  }).filter(Boolean) ?? [];
+  let visitDate = dateOrNull(raw.visitDate ?? raw.date);
+  if (!visitDate && type !== "book_again") visitDate = (await taskUpcomingVisits(tx as never, taskId).catch(() => []))[0]?.date ?? null;
+  const scope = raw.scope === "future" || raw.scope === "visit" ? raw.scope : undefined;
+  return { type, visitDate, newDate: dateOrNull(raw.newDate), newTime: timeOrNull(raw.newTime),
+    evidenceQuote: textOr(raw.evidenceQuote, 2000) ?? inboundText.trim(),
+    ...(scope ? { scope } : {}),
+    ...(textOr(raw.instructions, 1000) ? { instructions: textOr(raw.instructions, 1000) } : {}),
+    ...(textOr(raw.teamName, 120) ? { teamName: textOr(raw.teamName, 120) } : {}),
+    ...(raw.shortGapConfirmed === true ? { shortGapConfirmed: true } : {}),
+    ...(extras.length ? { extras: extras.slice(0, 10) } : {}) };
+}
+/** Staff see on the task why Instinct's booking change wasn't used (never a silent drop). */
+async function noteUnusedProposal(tx: Tx, taskId: number, reason: string, inboundText: string): Promise<void> {
+  try {
+    const current = persistence().parseTask(await persistence().taskRow(tx, taskId));
+    if (current.items.some(item => item.id === "booking-change-unused")) return;
+    await persistence().saveTask(tx, { ...current, items: [...current.items, { id: "booking-change-unused",
+      title: `Instinct's booking change couldn't be used (${reason}). Make the change by hand.`.slice(0, 300), evidenceQuote: inboundText, completedBy: null, completedAt: null }] } as CustomerTask);
+  } catch (error) { console.warn("[ClaudeBookingAction] note not saved:", error instanceof Error ? error.message.slice(0, 120) : "unknown"); }
+}
+
+/** Called inside the task-creation transaction. Never throws. An unusable proposal leaves a manual task that says why. */
 export async function attachProposedBookingAction(tx: Tx, task: { id: number; items: Array<{ id: string; evidenceQuote: string }> },
   raw: unknown, inboundText: string): Promise<boolean> {
   if (raw === undefined || raw === null) return false;
@@ -149,19 +192,20 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
     // Team notice: Claude's translations are optional; unusable ones are dropped without losing the proposal.
     const plain = typeof raw === "object" && !Array.isArray(raw);
     const { teamTranslations: rawTranslations, ...rest } = plain ? raw as Record<string, unknown> : { teamTranslations: undefined };
-    const proposal = modelBookingActionSchema.safeParse(plain ? rest : raw);
+    let proposal = modelBookingActionSchema.safeParse(plain ? rest : raw);
+    if (!proposal.success && plain) proposal = modelBookingActionSchema.safeParse(await repairProposal(tx, task.id, rest, inboundText));
     const translations = modelTeamTranslationsSchema.safeParse(rawTranslations);
-    // The quote no longer has to match the text word for word (owner, 2026-12-01): a change Instinct proposes is never
-    // dropped because of punctuation or wording; the quote is kept as Instinct gave it.
-    void inboundText;
-    if (!proposal.success) return false;
+    // The quote no longer has to match the text word for word (owner, 2026-12-01).
+    if (!proposal.success) {
+      await noteUnusedProposal(tx, task.id, proposal.error.issues.slice(0, 2).map(issue => `${issue.path.join(".") || "change"}: ${issue.message}`).join("; "), inboundText);
+      return false;
+    }
     const p = proposal.data;
-    // A reschedule is proposed only once the customer has given the new date; otherwise the task stays manual
-    // (staff can still set one up by hand).
-    if (p.type === "reschedule_visit" && !p.newDate) return false;
+    // A reschedule needs the customer's new date (Instinct asks for it); staff can still set one up by hand.
+    if (p.type === "reschedule_visit" && !p.newDate) { await noteUnusedProposal(tx, task.id, "no new date", inboundText); return false; }
     // Instructions are proposed only with the customer's instructions (or, owner 2026-12-01, extras to add or remove).
     const extras = p.type === "update_instructions" && p.extras?.length ? resolveExtraChanges(p.extras) : null;
-    if (p.type === "update_instructions" && !p.instructions?.trim() && !extras) return false;
+    if (p.type === "update_instructions" && !p.instructions?.trim() && !extras) { await noteUnusedProposal(tx, task.id, "no instructions or extras", inboundText); return false; }
     // Book again by text (owner, 2026-12-01): visitDate is the new cleaning's date; newTime the customer's time, if given.
     if (p.type === "book_again") {
       await insertRecord(tx, { version: 1, taskId: task.id, source: "claude",
