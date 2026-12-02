@@ -24,6 +24,7 @@ const childModules: Record<string, unknown> = {
   "@/components/EditPriceDialog": { EditPriceDialog: noop },
   "@/components/BookingCrmSearch": { BookingCrmSearch: noop },
   "@/components/BookAgainDialog": { BookAgainDialog: noop },
+  "@/components/VisitPaymentActions": { VisitPaymentActions: noop },
   "@shared/publicBookingPricing": { PUBLIC_BOOKING_PRICED_EXTRAS: {} },
   "@/lib/bookingArrivalDisplay": { getBookingArrivalWindowLabel: () => null },
   "@/lib/trpc": { trpc: new Proxy({}, { get() { throw new Error("Offline CRM must not call a backend"); } }) },

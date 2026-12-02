@@ -2,6 +2,7 @@ import NativeBookingsWorkspace from "@/components/NativeBookingsWorkspace";
 import { InternalBooking } from "@/pages/InternalBooking";
 import CustomerBookingLinksAdmin from "@/pages/CustomerBookingLinksAdmin";
 import { BookingPaymentActions } from "@/components/BookingPaymentActions";
+import { VisitPaymentActions } from "@/components/VisitPaymentActions";
 import { PortalRequestPaymentActions } from "@/components/PortalRequestPaymentActions";
 import { trpc } from "@/lib/trpc";
 import { BookingTeamMagicLink } from "@/components/BookingTeamMagicLink";
@@ -944,7 +945,7 @@ function AppointmentInstructions({ text, general, recorded }: { text: string | n
     </div>
   );
 }
-function AppointmentItem({ appointment, highlighted, onReinstate, general }: { appointment: any; highlighted: boolean; onReinstate?: (jobId: number) => void; general?: string | null }) {
+function AppointmentItem({ appointment, highlighted, onReinstate, general, bookingId }: { appointment: any; highlighted: boolean; onReinstate?: (jobId: number) => void; general?: string | null; bookingId?: number }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => { if (highlighted) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [highlighted]);
   return (
@@ -958,6 +959,7 @@ function AppointmentItem({ appointment, highlighted, onReinstate, general }: { a
       </header>
       {highlighted && <small className="bcr-appointment-selected">Selected appointment</small>}
       <p><span>Team</span>{appointment.teamName ?? "Unassigned"}{appointment.bookingVisit ? " · booking's first visit" : ""}</p>
+      {bookingId ? <VisitPaymentActions bookingId={bookingId} jobId={appointment.jobId} /> : null}
       <AppointmentInstructions text={appointment.instructions} general={general ?? null}
         recorded={appointment.changes.filter((change: any) => change.kind === "update_instructions").map((change: any) => String(change.label).replace(/^Instructions added: /, "").replace(/ \(this and future appointments\)$/, ""))} />
       {appointment.changes.filter((change: any) => change.kind === "update_instructions").map((change: any, index: number) => (
@@ -998,7 +1000,7 @@ function BookingAppointmentsSection({ model, onReinstate }: { model: any; onRein
         : list.length === 0 ? <p className="bcr-home-line">No appointments scheduled yet.</p>
         : <>
           <small className="bcr-appointments-group">{showAllUpcoming || upcoming.length <= 1 || focus?.jobId === highlighted ? "Upcoming" : "Next appointment"}</small>
-          {visibleUpcoming.length ? visibleUpcoming.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} general={general} />)
+          {visibleUpcoming.length ? visibleUpcoming.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} general={general} bookingId={model.active?.id} />)
             : <p className="bcr-home-line">No upcoming appointments.</p>}
           {upcoming.length > 1 && (
             <button type="button" className="bcr-appointments-toggle" aria-expanded={showAllUpcoming} onClick={() => setShowAllUpcoming(!showAllUpcoming)}>
@@ -1010,7 +1012,7 @@ function BookingAppointmentsSection({ model, onReinstate }: { model: any; onRein
               {pastShown ? "Hide past appointments" : `Show past appointments (${past.length})`}
             </button>
           )}
-          {pastShown && past.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} general={general} />)}
+          {pastShown && past.map(appointment => <AppointmentItem key={appointment.jobId} appointment={appointment} highlighted={appointment.jobId === highlighted} onReinstate={onReinstate} general={general} bookingId={model.active?.id} />)}
         </>}
     </section>
   );

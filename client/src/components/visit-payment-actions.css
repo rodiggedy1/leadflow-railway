@@ -1,0 +1,7 @@
+/* Per-appointment card payment row (owner-approved 2026-12-02). Matches the appointment rows' small buttons. */
+.bcr-visit-payment { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bcr-visit-payment em { font-style: normal; opacity: 0.85; }
+.bcr-visit-payment em.paid { color: #3ccf8e; }
+.bcr-visit-payment em.failed { color: #f97066; }
+.bcr-visit-payment button { height: 22px; padding: 0 8px; border: 1px solid #6c59fa; border-radius: 4px; background: transparent; color: #c9c0ff; font-size: 11px; cursor: pointer; }
+.bcr-visit-payment button:disabled { opacity: 0.45; cursor: not-allowed; }

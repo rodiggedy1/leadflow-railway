@@ -30,6 +30,8 @@ import { authorizeCanonicalBookingHold, captureCanonicalPaymentIntent, cancelCan
 import { withUnclaimedNativeFirstVisit } from "./payableInvoiceBookingGuard";
 import { internalBookingHandoffRouter } from "./internalBookingHandoffRouter";
 import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";
+import { billedThroughLaunch27, LAUNCH27_BILLED_MESSAGE } from "./launch27CardMigration";
+import { visitPaymentRouter } from "./visitPaymentRouter";
 
 const confirmedBookingInput = z.object({
   bookingId: z.number().int().positive(),
@@ -41,7 +43,7 @@ const confirmedPortalRequestInput = z.object({
 });
 type PortalRequest = typeof customerPortalServiceRequests.$inferSelect;
 
-async function paymentTargetOrThrow(bookingId: number) {
+async function paymentTargetOrThrow(bookingId: number, collecting = false) {
   const db = await getDb();
   if (!db)
     throw new TRPCError({
@@ -55,6 +57,9 @@ async function paymentTargetOrThrow(bookingId: number) {
     .limit(1);
   if (!booking)
     throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found" });
+  // Owner rule (2026-12-02): no new hold or charge for a migrated Launch27 customer until billing is switched to LeadFlow.
+  if (collecting && await billedThroughLaunch27(db, booking))
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: LAUNCH27_BILLED_MESSAGE });
   const [profile] = await db
     .select()
     .from(bookingPaymentProfiles)
@@ -154,6 +159,8 @@ async function activePortalRequestHold(
 
 export const bookingPaymentAdminRouter = router({
   handoff: internalBookingHandoffRouter,
+  // Per-appointment Pre-authorize → Charge / Release (owner-approved 2026-12-02).
+  visits: visitPaymentRouter,
   startInternalCardSetup: agentProcedure
     .input(z.object({ bookingId: z.number().int().positive() }))
     .mutation(async ({ input }) => {
@@ -461,7 +468,7 @@ export const bookingPaymentAdminRouter = router({
   placeHold: agentProcedure
     .input(confirmedBookingInput.extend({ expectedAmountCents: z.number().int().nonnegative().safe().optional() }))
     .mutation(async ({ input, ctx }) => {
-      const { db } = await paymentTargetOrThrow(input.bookingId);
+      const { db } = await paymentTargetOrThrow(input.bookingId, true);
       const agentName = ctx.agent?.agentName ?? "admin";
       const { booking, profile, pending, amountCents } = await withUnclaimedNativeFirstVisit(db, input.bookingId, async (tx, { booking, profile }) => {
         if (profile.paymentStatus !== "card_on_file")
@@ -724,7 +731,7 @@ export const bookingPaymentAdminRouter = router({
   chargeSavedCard: agentProcedure
     .input(confirmedBookingInput)
     .mutation(async ({ input, ctx }) => {
-      const { db } = await paymentTargetOrThrow(input.bookingId);
+      const { db } = await paymentTargetOrThrow(input.bookingId, true);
       const agentName = ctx.agent?.agentName ?? "admin";
       const { booking, profile, pending } = await withUnclaimedNativeFirstVisit(db, input.bookingId, async (tx, { booking, profile }) => {
         if (profile.paymentStatus !== "card_on_file")

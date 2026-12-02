@@ -63,6 +63,7 @@ function fixture() {
     } else if (sql.startsWith("SELECT id, paymentStatus FROM bookings")) result = state.bookings.filter(b => b.id === values[0]);
     else if (sql.includes("FROM booking_payment_profiles WHERE bookingId = ?")) result = state.profiles.filter(p => p.bookingId === values[0]);
     else if (sql.includes("FROM payment_authorizations a INNER JOIN booking_payment_profiles")) result = state.authorizations;
+    else if (sql.startsWith("SELECT notes, status FROM payment_authorizations WHERE notes LIKE ?")) result = []; // Launch27 cards (owner-approved 2026-12-02): none in this fake.
     else if (sql.includes("FROM booking_cash_app_payments WHERE bookingId = ?")) result = state.cash.filter(p => p.bookingId === values[0]);
     else if (sql.includes("FROM payable_invoice_manual_payments WHERE occurrenceKey = ?")) result = state.manual.filter(m => m.occurrenceKey === values[0]);
     else if (sql.includes("FROM payable_invoice_manual_payments WHERE requestId = ?")) result = state.manual.filter(m => m.requestId === values[0]).sort((a, b) => String(a.occurrenceKey).localeCompare(String(b.occurrenceKey)));

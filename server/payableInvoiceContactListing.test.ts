@@ -92,6 +92,9 @@ function fixture() {
       result = state.profiles.filter(p => p.bookingId === values[0]);
     } else if (sql.includes("FROM payment_authorizations a INNER JOIN booking_payment_profiles p ON p.id = a.bookingPaymentProfileId")) {
       result = state.authorizations.filter(a => state.profiles.some(p => p.id === a.bookingPaymentProfileId && p.bookingId === values[0]));
+    } else if (sql.startsWith("SELECT notes, status FROM payment_authorizations WHERE notes LIKE ?")) {
+      // Launch27 cards (owner-approved 2026-12-02): per-appointment card payments are read here; none in this fake.
+      result = [];
     } else if (sql.includes("FROM booking_cash_app_payments WHERE bookingId = ?")) {
       result = state.cashApp.filter(p => p.bookingId === values[0]);
     } else if (sql.includes("FROM payable_invoice_manual_payments WHERE occurrenceKey = ?")) {

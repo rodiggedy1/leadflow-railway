@@ -8,10 +8,20 @@ const root = new URL("../", import.meta.url);
 const read = (file: string) => readFileSync(new URL(file, root), "utf8");
 const original = (file: string) => execFileSync("git", ["show", `${baseline}:${file}`], { cwd: root, encoding: "utf8", maxBuffer: 5_000_000 });
 
+// Launch27 cards (owner-approved 2026-12-02): the only router changes are the "still billed through Launch27" refusal
+// before a new hold or charge, and the nested per-appointment payment router. Reversing exactly those gives the original.
+const launch27CardsRouterChange = (source: string) => source
+  .replace('import { billedThroughLaunch27, LAUNCH27_BILLED_MESSAGE } from "./launch27CardMigration";\nimport { visitPaymentRouter } from "./visitPaymentRouter";\n', "")
+  .replace("async function paymentTargetOrThrow(bookingId: number, collecting = false) {", "async function paymentTargetOrThrow(bookingId: number) {")
+  .replace('  // Owner rule (2026-12-02): no new hold or charge for a migrated Launch27 customer until billing is switched to LeadFlow.\n  if (collecting && await billedThroughLaunch27(db, booking))\n    throw new TRPCError({ code: "PRECONDITION_FAILED", message: LAUNCH27_BILLED_MESSAGE });\n', "")
+  .replaceAll("await paymentTargetOrThrow(input.bookingId, true);", "await paymentTargetOrThrow(input.bookingId);")
+  .replace("  // Per-appointment Pre-authorize → Charge / Release (owner-approved 2026-12-02).\n  visits: visitPaymentRouter,\n", "");
+
 function withoutSavedHoldSupport(file: string, source: string): string {
   // Up to 7 bathrooms (owner, 2026-12-01): the only change to the Cash App quote check.
   if (file === "server/bookingCashAppRouter.ts") source = source.replace("    bathrooms: z.number().int().min(1).max(7),\n", "    bathrooms: z.number().int().min(1).max(5),\n");
   if (file === "server/bookingPaymentAdminRouter.ts") {
+    source = launch27CardsRouterChange(source);
     source = source.replace('import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";\n', "");
     const start = source.indexOf("  placeHold: agentProcedure");
     const end = source.indexOf("  captureHold: agentProcedure", start);

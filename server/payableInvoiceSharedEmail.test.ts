@@ -73,6 +73,7 @@ function fixture(lookupEmail = EMAIL) {
       result = [...state.bookingsByPhone.values()].flat().filter(row => row.id === values[0]);
     } else if (sql.includes("FROM booking_payment_profiles WHERE bookingId = ?") ||
                sql.includes("FROM payment_authorizations a INNER JOIN booking_payment_profiles") ||
+               sql.startsWith("SELECT notes, status FROM payment_authorizations WHERE notes LIKE ?") || // Launch27 cards (owner-approved 2026-12-02)
                sql.includes("FROM booking_cash_app_payments WHERE bookingId = ?") ||
                sql.includes("FROM payable_invoice_manual_payments WHERE occurrenceKey = ?") ||
                sql.includes("FROM payable_invoice_lines l INNER JOIN payable_invoices")) {

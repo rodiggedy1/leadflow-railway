@@ -31,7 +31,7 @@ function fixture() {
     CREATE TABLE leadflow_jobs (id INTEGER PRIMARY KEY, bookingId INTEGER, jobDate TEXT, customerPhone TEXT, customerEmail TEXT, customerName TEXT, serviceName TEXT, jobAddress TEXT, jobTotalCents INTEGER, bookingStatus TEXT, missingFromLaunch27At INTEGER);
     CREATE TABLE bookings (id INTEGER PRIMARY KEY, requestedLocalDate TEXT, customerPhone TEXT, customerEmail TEXT, customerName TEXT, serviceName TEXT, address TEXT, firstCleaningTotalCents INTEGER, status TEXT, paymentStatus TEXT);
     CREATE TABLE booking_payment_profiles (id INTEGER PRIMARY KEY, bookingId INTEGER, paymentStatus TEXT, stripePaymentIntentId TEXT, authorizedAt INTEGER, capturedAt INTEGER);
-    CREATE TABLE payment_authorizations (id INTEGER PRIMARY KEY, bookingPaymentProfileId INTEGER, status TEXT, stripePaymentIntentId TEXT, authorizedAt INTEGER, capturedAt INTEGER, cancelledAt INTEGER);
+    CREATE TABLE payment_authorizations (id INTEGER PRIMARY KEY, bookingPaymentProfileId INTEGER, status TEXT, stripePaymentIntentId TEXT, authorizedAt INTEGER, capturedAt INTEGER, cancelledAt INTEGER, notes TEXT);
     CREATE TABLE booking_cash_app_payments (id INTEGER PRIMARY KEY, bookingId INTEGER, status TEXT, stripePaymentIntentId TEXT, paidAt INTEGER);
   `);
   const insert = (table: string, row: Row) => db.prepare(`INSERT INTO ${table} (${Object.keys(row).join(",")}) VALUES (${Object.keys(row).map(() => "?").join(",")})`).run(...Object.values(row) as Values);
