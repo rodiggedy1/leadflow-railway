@@ -218,6 +218,7 @@ function transactionalDb() {
   return { db, queries, writes, events, unhandled, state: () => state, transactions: () => depth, setFault: (value: Fault) => { fault = value; } };
 }
 const memories: ReturnType<typeof transactionalDb>[] = [];
+const leftOut = (h: { tasks: () => Array<{ items: Array<{ title: string }> }> }) => h.tasks().some(task => task.items.some(item => item.title.includes("was left out")));
 function harness(reuseFactories = false) {
   const memory = transactionalDb(); memories.push(memory);
   let sequence = 0, queued: any = null, afterModel: (() => void) | undefined;
@@ -372,8 +373,8 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     const h = harness(), collected = { ...pricing, extrasConfirmed: true };
     expect((await h.turn("Deep home cleaning, 3 bedrooms, 2 bathrooms, House, condition 5, biweekly; no extras confirmed.", collected, "collect")).result.outcome).toBe("accepted");
     const before = structuredClone(h.quote());
-    // A reply that is still invalid (a template in the reply; a price in Instinct's words is allowed since 2026-12-01).
-    const bad = await h.turn("What is the price", {}, "quote", { replyText: "It costs {{firstCleaningPrice}}." });
+    // A reply that is still unusable (no reply text). Owner, 2026-12-02: a template or price in the reply no longer is.
+    const bad = await h.turn("What is the price", {}, "quote", { replyText: " " });
     expect(bad.result.outcome).toBe("failed"); expectInternalFailure(h, bad.input);
     expect(h.quote()).toEqual(before); expect(h.state().funnels).toEqual([]);
     const next = await h.turn("Please tell me the actual quote price.", {}, "quote", { replyText: "What is the address for your cleaning?" });
@@ -1110,14 +1111,16 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     expectAcceptedHistory(h, value.input);
   });
 
-  it("rejects a duplicate link placeholder before attempting quote-state or funnel persistence", async () => {
+  // Owner, 2026-12-02: the old template is only a language hint; a duplicate link placeholder no longer fails the reply.
+  // The text sent is the server's own summary, with the one canonical link.
+  it("ignores a duplicate link placeholder in the old template: the server's summary carries the one canonical link", async () => {
     const h = harness();
     const value = await h.turn(FULL_TEXT, fullFields, "link", {
       quoteTextTemplate: "First cleaning: {{firstCleaningPrice}}. Review: {{bookingLink}}. Again: {{bookingLink}}.",
     });
-    expect(value.result).toEqual({ outcome: "failed" }); expectInternalFailure(h, value.input);
-    expect(h.writes.some(write => write.table === "booking_funnel_records" || write.kind === SMS_BOOKING_QUOTE_ACTION)).toBe(false);
-    expect(h.quoteRows()).toEqual([]); expect(h.send).not.toHaveBeenCalled();
+    expect(value.result).toEqual({ outcome: "accepted" });
+    const sent = h.send.mock.calls[0][0].content as string;
+    expect(sent.match(/\/book\//g)).toHaveLength(1); expect(sent).not.toContain("{{");
   });
 
   it("uses a Spanish server-owned summary with complete canonical facts instead of the model acknowledgement without a legacy template", async () => {
@@ -1195,10 +1198,13 @@ describe("SMS booking quote original intake gates, atomic rollback and submissio
     expect(await h.run(input)).toEqual({ outcome: "failed" }); expect(h.state().drafts).toEqual([]); expect(h.runner).not.toHaveBeenCalled(); expect(h.send).not.toHaveBeenCalled(); expect(h.quoteRows()).toEqual([]);
   });
 
-  it.each(["customerPhone", "fromNumberId", "url", "price", "customPriceCents"])("rejects model-owned %s and keeps the failure internal", async key => {
+  // Owner, 2026-12-02: a quote update carrying a model-owned value is left out (never used, no link made); the reply still
+  // goes out and staff see on a task that the quote was left out.
+  it.each(["customerPhone", "fromNumberId", "url", "price", "customPriceCents"])("never uses model-owned %s: the quote is left out, the reply goes out", async key => {
     const h = harness(), input = h.append(FULL_TEXT), output = h.output(input, fullFields); (output.bookingQuote.fields as Row)[key] = "untrusted"; h.queue(output);
-    expect(await h.run(input)).toEqual({ outcome: "failed" }); expectInternalFailure(h, input);
-    expect(h.quoteRows()).toEqual([]); expect(h.state().funnels).toEqual([]); expect(h.send).not.toHaveBeenCalled();
+    expect(await h.run(input)).toEqual({ outcome: "accepted" });
+    expect(h.quoteRows()).toEqual([]); expect(h.state().funnels).toEqual([]); expect(h.send).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(h.send.mock.calls[0][0])).not.toContain("untrusted"); expect(leftOut(h)).toBe(true);
   });
 
   it.each([
@@ -1275,12 +1281,15 @@ describe("SMS booking quote original intake gates, atomic rollback and submissio
     const h = harness(), input = h.append(FULL_TEXT); h.queue(h.output(input, fullFields, "link", patch as Row));
     expect(await h.run(input)).toEqual({ outcome: "accepted" }); expect(h.send).toHaveBeenCalledTimes(1);
   });
+  // Owner, 2026-12-02: an unknown placeholder in the old template no longer fails the reply; it is never rendered (the text
+  // sent is the server's own summary).
   it.each([
     ["unknown template placeholder", { quoteTextTemplate: "{{firstCleaningPrice}} {{bookingLink}} {{customPrice}}" }],
-  ])("rejects active %s rather than trusting model-owned prices, links or placeholders", async (_label, patch) => {
+  ])("never renders an active %s: the server's summary is sent", async (_label, patch) => {
     const h = harness(), input = h.append(FULL_TEXT); h.queue(h.output(input, fullFields, "link", patch as Row));
-    expect(await h.run(input)).toEqual({ outcome: "failed" }); expectInternalFailure(h, input);
-    expect(h.quoteRows()).toEqual([]); expect(h.state().funnels).toEqual([]); expect(h.send).not.toHaveBeenCalled();
+    expect(await h.run(input)).toEqual({ outcome: "accepted" });
+    const sent = h.send.mock.calls[0][0].content as string;
+    expect(sent).not.toContain("customPrice"); expect(sent).not.toContain("{{");
   });
 
   it("does not make an incomplete link request bookable or invent extras while their selection is still unknown", async () => {
@@ -1291,7 +1300,7 @@ describe("SMS booking quote original intake gates, atomic rollback and submissio
     expect(h.state().funnels).toEqual([]); expect(h.send.mock.calls[0][0].content).not.toMatch(/\$|\/book\//);
   });
 
-  it.each(["assistant-evidence", "nonliteral-evidence", "wrong-turn-phone", "wrong-turn-session", "wrong-turn-line", "historical-intent"])("rejects %s in the actual generator/qualification chain", async corruption => {
+  it.each(["assistant-evidence", "nonliteral-evidence", "wrong-turn-phone", "wrong-turn-session", "wrong-turn-line", "historical-intent"])("%s in the actual generator/qualification chain: the reply goes out; untrusted evidence is never used", async corruption => {
     const h = harness();
     h.row().messageHistory = JSON.stringify([{ role: "assistant", content: FULL_TEXT, opMsgId: "historical-assistant" }]);
     const input = h.append(FULL_TEXT), output = h.output(input, fullFields);
@@ -1307,8 +1316,11 @@ describe("SMS booking quote original intake gates, atomic rollback and submissio
       for (const evidence of Object.values(output.bookingQuote.evidence)) evidence.turnIndex = 2;
       output.bookingQuote.evidence.bedrooms = { turnIndex: 0, quote: "3 bedrooms" };
     }
-    h.queue(output); expect(await h.run(input)).toEqual({ outcome: "failed" }); expectInternalFailure(h, input);
-    expect(h.state().funnels).toEqual([]); expect(h.quoteRows()).toEqual([]); expect(h.send).not.toHaveBeenCalled();
+    // Owner, 2026-12-02: the reply always goes out. A quote isn't word for word (#16) is accepted; evidence from
+    // Instinct itself or from another customer, phone, conversation or line is still never used (the quote is left out).
+    h.queue(output); expect(await h.run(input)).toEqual({ outcome: "accepted" }); expect(h.send).toHaveBeenCalledTimes(1);
+    if (corruption === "nonliteral-evidence" || corruption === "historical-intent") { expect(h.state().funnels).toHaveLength(1); return; }
+    expect(h.state().funnels).toEqual([]); expect(h.quoteRows()).toEqual([]); expect(leftOut(h)).toBe(true);
   });
 
   it.each(["funnel", "state-insert", "state-save", "task-insert", "task-save", "receipt-prepare", "receipt-insert"] as Fault[])("rolls back all quote/link/task effects when %s persistence fails before submission", async fault => {

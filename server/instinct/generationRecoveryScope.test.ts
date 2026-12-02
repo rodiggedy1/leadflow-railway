@@ -60,7 +60,11 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Messages API (2026-11-26): automatic SMS replies ask for the 1-hour cache (cacheTtl: "1h"); nothing else changed.
     // Receiving-line reliability (2026-11-27): the same single line lookup, time-limited, with one bounded retry
     // for temporary failures (Retry-After respected within 5 s) and the real failure logged; an excluded number logs why.
-    "server/instinct/claudeCustomerSmsApplication.ts": "5f79cf866268db8f0bb9687889fd9f28012264c166f3bbd07f2f5f38be8d9e4b",
+    // Owner, 2026-12-02: when no usable reply came back even after the retry, the customer gets the holding text and staff
+    // get the task (the checks that keep the reply with the right customer and conversation still stop it).
+    "server/instinct/claudeCustomerSmsApplication.ts": "05967514a3a1068c13b5eb255448aaeaf1bf0f14c1478b89083317c79462c503",
+    // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
+    "server/instinct/smsBookingQuoteApplication.ts": "e8e3fa676eac962fe2cc2053b4e473e52e177d76aabf6ec2f1f33495135aab50",
     // Phase 1 booking changes (2026-11-26): optional bookingAction on the reply plan (never stored in the task) and
     // attaching a proposal to its own private record when the task is created. Nothing else changed.
     // Receiving-line reliability (2026-11-27): reportUnverifiedLineFailure creates the existing failure-review task when
@@ -85,7 +89,7 @@ describe("one-extra-generation recovery exact local scope", () => {
     // background autonomous run (off unless switched on in Settings). The reply, its send and its acceptance are unchanged.
     // Owner, 2026-12-01: the background booking change starts once Instinct has finished with the text, whatever happened
     // to the reply (sent, failed, unknown or held back); the reply, its send and its acceptance are unchanged.
-    "server/instinct/claudeCustomerSmsApplication.ts": "db1fac4cebda4e672446e7011dfb1497192fb8c838a7bebf28482edef21dc728",
+    "server/instinct/claudeCustomerSmsApplication.ts": "05967514a3a1068c13b5eb255448aaeaf1bf0f14c1478b89083317c79462c503",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.

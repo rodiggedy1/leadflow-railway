@@ -393,12 +393,12 @@ describe("one extra content attempt composed with the existing SMS coordinator",
   const invalidFirstOutputs = [
     { name: "syntax", output: "Not JSON" },
     { name: "blank reply", output: JSON.stringify({ ...validPlan, replyText: " " }) },
-    { name: "strict schema", output: JSON.stringify({ ...validPlan, unexpected: true }) },
-    { name: "quote evidence", output: JSON.stringify({ ...validPlan, bookingQuote: { ...quoteUpdate, evidence: { bedrooms: { turnIndex: 1, quote: "Earlier staff reply" } } } }) },
-    // Owner, 2026-12-01: a non-literal task quote and a price in Instinct's words are no longer invalid (#14, #12); a
-    // template in the reply still is.
-    { name: "template in reply", output: JSON.stringify({ ...validPlan, replyText: "The price is {{firstCleaningPrice}}.", bookingQuote: quoteUpdate }) },
+    // Owner, 2026-12-02: an extra field, a bad quote update or a template in the reply no longer make the answer unusable
+    // (repaired or left out); only an answer without any reply text is, so these are the still-unusable examples.
+    { name: "no reply text", output: JSON.stringify({ task: null, bookingQuote: null }) },
+    { name: "prose without an answer object", output: "Sure, I can help with that!" },
   ];
+  void quoteUpdate;
   function recoveryFixture() {
     const f = fixture();
     const readKnowledge = vi.fn(async () => "Synthetic approved customer-service knowledge.");
@@ -477,7 +477,8 @@ describe("one extra content attempt composed with the existing SMS coordinator",
       const pending = f.run(input); await vi.advanceTimersByTimeAsync(120_000);
       expect(await pending).toEqual({ outcome: "failed" });
       expect(f.runner.mock.calls[0][0].signal?.aborted).toBe(true);
-      const late = expect(f.generate.mock.results[0].value).rejects.toBeInstanceOf(SyntaxError);
+      // Owner, 2026-12-02: an answer without a usable reply is NO_USABLE_REPLY (no longer a raw SyntaxError).
+      const late = expect(f.generate.mock.results[0].value).rejects.toThrow("NO_USABLE_REPLY");
       done({ finalSmsText: "Not JSON" }); await late;
       expect(f.runner).toHaveBeenCalledTimes(1); expect(f.store.prepare).not.toHaveBeenCalled();
       expect(f.send).not.toHaveBeenCalled(); expect(f.store.reportFailure).toHaveBeenCalledTimes(1);

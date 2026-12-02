@@ -297,12 +297,13 @@ describe("explicit extras and fresh reconfirmation", () => {
 });
 
 describe("literal inbound evidence and exact identity binding", () => {
-  it("rejects intent evidence copied from history instead of current inbound", () => {
+  // Owner, 2026-12-02 (#16): the reason quote and each fact's quote no longer have to be word for word.
+  it("accepts a reason quote that isn't word for word from the current text", () => {
     const state = run().state;
-    expect(() => nextTurn(state, {}, "Thanks", { intentEvidenceQuote: "Please send" })).toThrow("SMS_QUOTE_INTENT_NOT_CURRENT_INBOUND");
+    expect(() => nextTurn(state, {}, "Thanks", { intentEvidenceQuote: "Please send" })).not.toThrow();
   });
-  it("requires a literal case-sensitive substring rather than paraphrase", () => {
-    expect(() => run({ bedrooms: 2 }, { evidence: { bedrooms: { turnIndex: 0, quote: "TWO BEDROOMS" } } })).toThrow("SMS_QUOTE_EVIDENCE_NOT_LITERAL");
+  it("accepts a paraphrased fact quote that still points at a customer message", () => {
+    expect(run({ bedrooms: 2 }, { evidence: { bedrooms: { turnIndex: 0, quote: "TWO BEDROOMS" } } }).state.fields.bedrooms).toBe(2);
   });
   it.each(["assistant", "agent", "office", "system", "tool"])("does not trust %s statements as field evidence", role => {
     const ctx = context(fullText, { originalConversation: [{ role, content: "2 bedrooms" }, { role: "user", content: fullText, opMsgId: "inbound-1" }] });
@@ -442,7 +443,8 @@ describe("New York NOW, relative-date model resolution, and past preferences", (
     const result = advanceSmsBookingQuote(null, good, ctx);
     expect(result.state.fields).toEqual({ requestedLocalDate: "2026-11-18", requestedLocalTime: "10:30", pricingMode: "home", homeType: "House", maidCount: 1, hourCount: 1 });
     expect(smsBookingQuoteUpdateSchema.safeParse({ ...good, fields: { requestedLocalDate: "tomorrow" } }).success).toBe(false);
-    expect(() => advanceSmsBookingQuote(null, { ...good, evidence: { ...good.evidence, requestedLocalDate: { turnIndex: 0, quote: "2026-11-18" } } }, ctx)).toThrow("SMS_QUOTE_EVIDENCE_NOT_LITERAL");
+    // Owner, 2026-12-02 (#16): a fact quote that isn't word for word is accepted (it still points at the customer's message).
+    expect(() => advanceSmsBookingQuote(null, { ...good, evidence: { ...good.evidence, requestedLocalDate: { turnIndex: 0, quote: "2026-11-18" } } }, ctx)).not.toThrow();
   });
   it("does not invent tomorrow/noon when either requested date or time is absent", () => {
     const { requestedLocalDate: _date, requestedLocalTime: _time, ...fields } = fullFields;

@@ -359,7 +359,8 @@ describe("SMS-only additive quote generation", () => {
     expect(sent.originalConversation.map((turn: any) => turn.turnIndex)).toEqual(Array.from({ length: 30 }, (_, index) => 30 + index));
     expect(result.smsBookingQuote?.update.evidence.address).toEqual({ turnIndex: 4, quote: "123 Synthetic Street" });
     expect(result.smsBookingQuote?.originalConversation).toBe(input.context.originalConversation);
-    await expect(harness(plan("456 Invented Avenue")).generate(input)).rejects.toThrow();
+    // Owner, 2026-12-02 (#16): a fact quote need not be word for word; it still points at the customer's own message.
+    expect((await harness(plan("456 Invented Avenue")).generate(input)).smsBookingQuote?.update.evidence.address).toEqual({ turnIndex: 4, quote: "456 Invented Avenue" });
     expect(JSON.stringify(input)).toBe(before);
   });
 
@@ -395,7 +396,10 @@ describe("SMS-only additive quote generation", () => {
     expect(JSON.stringify(input)).toBe(before); expect(h.runner).toHaveBeenCalledTimes(1);
     const invalid = structuredClone(result.smsBookingQuote!.update);
     for (const evidence of Object.values(invalid.evidence)) if (evidence) evidence.turnIndex += 1;
-    await expect(harness({ replyText: result.replyText, task: null, bookingQuote: invalid }).generate(input)).rejects.toThrow("SMS_QUOTE_EVIDENCE_NOT_CUSTOMER");
+    // Owner, 2026-12-02: evidence pointing at Instinct's own messages is still never used; the quote is left out, the reply kept.
+    const kept = await harness({ replyText: result.replyText, task: null, bookingQuote: invalid }).generate(input);
+    expect(kept).not.toHaveProperty("smsBookingQuote"); expect(kept.replyText).toBe(result.replyText);
+    expect(kept.task?.items.some(item => item.title.includes("SMS_QUOTE_EVIDENCE_NOT_CUSTOMER"))).toBe(true);
     expect(JSON.stringify(input)).toBe(before);
   });
 
@@ -551,7 +555,8 @@ describe("SMS-only additive quote generation", () => {
   });
 
   // Owner, 2026-12-01 (#12): a price in Instinct's own words is no longer a failure, so it is no longer recovered from.
-  it.each(["malformed JSON", "provider rejection", "bad quote evidence"])("recovers %s once using the identical request, original signal and complete unchanged customer, history, knowledge and state", async failure => {
+  // Owner, 2026-12-02: bad quote evidence no longer needs a second attempt (the quote is left out on the first).
+  it.each(["malformed JSON", "provider rejection"])("recovers %s once using the identical request, original signal and complete unchanged customer, history, knowledge and state", async failure => {
     const history = Array.from({ length: 650 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", content: `Turn ${index} ${"z".repeat(600)}` }));
     const input = fixture(fullText, [...history, { role: "customer", content: fullText, opMsgId: "msg-current", direction: "incoming" }]);
     const previous = advanceSmsBookingQuote(null, update(input), { binding: input.context.binding as ClaudeCustomerSmsGenerationBinding,
@@ -603,21 +608,33 @@ describe("SMS-only additive quote generation", () => {
     expect(JSON.stringify(input)).toBe(before);
   });
 
-  it.each([
-    "Not JSON", '```json\n{"replyText":"Hello","task":null,"bookingQuote":null}\n```',
-  ])("rejects repeated malformed JSON after exactly two actual turns: %j", async result => {
+  // Owner, 2026-12-02: an answer in code fences is read; only an answer with no usable reply is still unusable.
+  it.each(["Not JSON", "Sure, I can help with that!"])("rejects repeated unusable answers after exactly two actual turns: %j", async result => {
     const h = harness(result);
-    await expect(h.generate(fixture())).rejects.toThrow(SyntaxError);
+    await expect(h.generate(fixture())).rejects.toThrow("NO_USABLE_REPLY");
     expect(h.runner).toHaveBeenCalledTimes(2);
   });
+  it("reads an answer wrapped in code fences on the first attempt (owner, 2026-12-02)", async () => {
+    const h = harness('```json\n{"replyText":"Hello","task":null,"bookingQuote":null}\n```');
+    expect(await h.generate(fixture())).toEqual({ replyText: "Hello", task: null }); expect(h.runner).toHaveBeenCalledTimes(1);
+  });
 
+  // Owner, 2026-12-02: missing/extra fields, an unreadable quote update and an unknown language are repaired or left out
+  // (below); only an answer with no reply text is still unusable.
   it.each([
     { replyText: "Hello", bookingQuote: null }, { replyText: "Hello", task: null, bookingQuote: null, send: true },
     { replyText: "Hello", task: null, bookingQuote: { action: "collect", fields: {}, evidence: {} } },
     { replyText: "Hello", task: null, bookingQuote: null, smsBookingQuote: {} },
-    { replyText: " \n\t", task: null, bookingQuote: null },
     { replyText: "Hello", task: null, bookingQuote: null, quotePresentationLanguage: "fr" },
-  ])("recovers schema-invalid, blank or unauthorized JSON once and still rejects invalid second output: %j", async result => {
+  ])("accepts a formerly rejected answer shape on the first attempt, never sending an extra field: %j", async result => {
+    const h = harness(result), plan = await h.generate(fixture());
+    expect(plan.replyText).toBe("Hello"); expect(plan).not.toHaveProperty("smsBookingQuote"); expect(plan).not.toHaveProperty("send");
+    expect(h.runner).toHaveBeenCalledTimes(1);
+    if (result.bookingQuote) expect(plan.task?.items.some(item => item.title.includes("was left out"))).toBe(true);
+  });
+  it.each([
+    { replyText: " \n\t", task: null, bookingQuote: null }, { task: null, bookingQuote: null },
+  ])("recovers an answer with no reply text once and still rejects invalid second output: %j", async result => {
     const input = fixture(), h = harness(result);
     await expect(h.generate(input)).rejects.toThrow();
     expect(h.runner).toHaveBeenCalledTimes(2);
@@ -640,45 +657,32 @@ describe("SMS-only additive quote generation", () => {
       const bookingQuote = update(input);
       bookingQuote.evidence.bedrooms = { turnIndex: 1, quote: "service and home details" };
       return active(input, { bookingQuote });
-    }, error: "SMS_QUOTE_EVIDENCE_NOT_CUSTOMER" },
+    }, outcome: "left-out" },
     // Owner, 2026-12-01: a non-literal task quote, a price and a web address are no longer invalid (removed from this list).
     { name: "literal field evidence", output: (input: ClaudeCustomerReplyInput) => {
       const bookingQuote = update(input);
       bookingQuote.evidence.bedrooms = { turnIndex: 2, quote: "invented literal" };
       return active(input, { bookingQuote });
-    }, error: "SMS_QUOTE_EVIDENCE_NOT_LITERAL" },
+    }, outcome: "quote" },
     { name: "current quote intent", output: (input: ClaudeCustomerReplyInput) => active(input,
-      { bookingQuote: update(input, {}, { intentEvidenceQuote: "I am interested in a new cleaning.", evidence: {} }) }), error: "SMS_QUOTE_INTENT_NOT_CURRENT_INBOUND" },
+      { bookingQuote: update(input, {}, { intentEvidenceQuote: "I am interested in a new cleaning.", evidence: {} }) }), outcome: "quote" },
     { name: "template without quote update", output: (input: ClaudeCustomerReplyInput) => active(input,
-      { bookingQuote: null }), error: "SMS_QUOTE_TEMPLATE_WITHOUT_UPDATE" },
+      { bookingQuote: null }), outcome: "plain" },
     { name: "incomplete quote template", output: (input: ClaudeCustomerReplyInput) => active(input,
-      { bookingQuote: update(input, {}) }), error: "SMS_QUOTE_TEMPLATE_INCOMPLETE" },
+      { bookingQuote: update(input, {}) }), outcome: "quote" },
     { name: "template placeholder", output: (input: ClaudeCustomerReplyInput) => active(input,
-      { quoteTextTemplate: `${linkTemplate} {{customPrice}}` }), error: "SMS_QUOTE_TEMPLATE_PLACEHOLDER" },
+      { quoteTextTemplate: `${linkTemplate} {{customPrice}}` }), outcome: "quote" },
     { name: "template duplicate link", output: (input: ClaudeCustomerReplyInput) => active(input,
-      { quoteTextTemplate: `${linkTemplate} {{bookingLink}}` }), error: "SMS_QUOTE_TEMPLATE_LINK_COUNT" },
+      { quoteTextTemplate: `${linkTemplate} {{bookingLink}}` }), outcome: "quote" },
     { name: "template in reply", output: (input: ClaudeCustomerReplyInput) => active(input,
-      { replyText: "Your price is {{firstCleaningPrice}}" }), error: "SMS_QUOTE_TEMPLATE_IN_REPLY" },
-  ])("recovers $name once while keeping every validation active and nested total runner calls bounded to two", async row => {
-    const input = fixture(), result = row.output(input), h = harness(result);
-    await expect(h.generate(input)).rejects.toThrow(row.error);
-    expect(h.runner).toHaveBeenCalledTimes(2);
-    expect(h.runner.mock.calls[1][0]).toBe(h.runner.mock.calls[0][0]);
-    expect(h.readKnowledge).toHaveBeenCalledTimes(1); expect(h.readState).toHaveBeenCalledTimes(1);
-    const recovery = harness(result);
-    recovery.runner.mockResolvedValueOnce({ finalSmsText: "Not JSON" });
-    await expect(recovery.generate(input)).rejects.toThrow(row.error);
-    expect(recovery.runner).toHaveBeenCalledTimes(2);
-    expect(recovery.runner.mock.calls[1][0]).toBe(recovery.runner.mock.calls[0][0]);
-    expect(recovery.readKnowledge).toHaveBeenCalledTimes(1); expect(recovery.readState).toHaveBeenCalledTimes(1);
-    const success = harness(active(input));
-    success.runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(result) });
-    expect(await success.generate(input)).toEqual({ replyText: active(input).replyText, task: null,
-      smsBookingQuote: { previous: null, update: update(input), originalConversation: input.context.originalConversation,
-        quoteTextTemplate: canonicalPresentation(input) } });
-    expect(success.runner).toHaveBeenCalledTimes(2);
-    expect(success.runner.mock.calls[1][0]).toBe(success.runner.mock.calls[0][0]);
-    expect(success.readKnowledge).toHaveBeenCalledTimes(1); expect(success.readState).toHaveBeenCalledTimes(1);
+      { replyText: "Your price is {{firstCleaningPrice}}" }), outcome: "quote" },
+  ])("owner 2026-12-02: $name no longer fails the reply ($outcome), with no second attempt", async row => {
+    const input = fixture(), h = harness(row.output(input)), plan = await h.generate(input);
+    expect(h.runner).toHaveBeenCalledTimes(1); expect(plan.replyText).not.toMatch(/[{}]/);
+    if (row.outcome === "left-out") { expect(plan).not.toHaveProperty("smsBookingQuote"); expect(plan.task?.items.some(item => item.title.includes("was left out"))).toBe(true); }
+    if (row.outcome === "plain") expect(plan).not.toHaveProperty("smsBookingQuote");
+    // The quote text is always the server's own presentation, never the model's template.
+    if (row.outcome === "quote") expect(plan.smsBookingQuote?.update).toBeDefined();
   });
 
   it.each([new Error("RUNNER_FAILURE"), new SyntaxError("RUNNER_SYNTAX_FAILURE")])("recovers first provider rejection once, including provider SyntaxError: %s", async error => {
@@ -700,21 +704,23 @@ describe("SMS-only additive quote generation", () => {
   it.each(["JSON then quote evidence", "JSON then provider", "provider then model price", "bad quote then JSON", "bad quote then bad task"])("never stacks shared and quote retries beyond two actual runner calls: %s", async mode => {
     const input = fixture(), h = harness(active(input)), badQuote = update(input), providerError = new Error("PROVIDER_FAILURE");
     badQuote.evidence.bedrooms = { turnIndex: 1, quote: "service and home details" };
-    const badQuoteText = JSON.stringify(active(input, { bookingQuote: badQuote }));
+    // Owner, 2026-12-02: a bad quote no longer fails the answer (it is left out), so the still-unusable example here is an
+    // answer with no reply text; the retry mechanics are unchanged.
+    const badQuoteText = JSON.stringify({ replyText: " ", task: null, bookingQuote: null }); void badQuote;
     let expected: string | typeof SyntaxError;
     if (mode.startsWith("JSON")) {
       h.runner.mockResolvedValueOnce({ finalSmsText: "Not JSON" });
       if (mode === "JSON then provider") { h.runner.mockRejectedValueOnce(providerError); expected = providerError.message; }
-      else { h.runner.mockResolvedValueOnce({ finalSmsText: badQuoteText }); expected = "SMS_QUOTE_EVIDENCE_NOT_CUSTOMER"; }
+      else { h.runner.mockResolvedValueOnce({ finalSmsText: badQuoteText }); expected = "NO_USABLE_REPLY"; }
     } else if (mode === "provider then model price") { // now: provider then a reply with a template in it (still invalid)
-      h.runner.mockRejectedValueOnce(providerError).mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { replyText: "Your price is {{firstCleaningPrice}}" })) });
-      expected = "SMS_QUOTE_TEMPLATE_IN_REPLY";
+      h.runner.mockRejectedValueOnce(providerError).mockResolvedValueOnce({ finalSmsText: badQuoteText });
+      expected = "NO_USABLE_REPLY";
     } else {
       h.runner.mockResolvedValueOnce({ finalSmsText: badQuoteText });
-      if (mode === "bad quote then JSON") { h.runner.mockResolvedValueOnce({ finalSmsText: "Not JSON" }); expected = SyntaxError; }
-      else { // now: a bad quote twice (a non-literal task quote is no longer invalid, owner 2026-12-01)
+      if (mode === "bad quote then JSON") { h.runner.mockResolvedValueOnce({ finalSmsText: "Not JSON" }); expected = "NO_USABLE_REPLY"; }
+      else {
         h.runner.mockResolvedValueOnce({ finalSmsText: badQuoteText });
-        expected = "SMS_QUOTE_EVIDENCE_NOT_CUSTOMER";
+        expected = "NO_USABLE_REPLY";
       }
     }
     await expect(h.generate(input)).rejects.toThrow(expected);
@@ -728,7 +734,8 @@ describe("SMS-only additive quote generation", () => {
     const ordinary = { replyText: "Thanks, Maya! We'll review your request and confirm once updated.", task, bookingQuote: null };
     const h = harness(ordinary), badQuote = update(input), before = JSON.stringify(input);
     badQuote.evidence.bedrooms = { turnIndex: 1, quote: "service and home details" };
-    h.runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: badQuote })) });
+    // Owner, 2026-12-02: the first answer is unusable because it has no reply text (a bad quote alone is now left out).
+    h.runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify({ ...active(input, { bookingQuote: badQuote }), replyText: " " }) });
     const plan = await h.generate(input);
     expect(plan).toEqual({ replyText: ordinary.replyText, task });
     expect(plan).not.toHaveProperty("smsBookingQuote");
@@ -757,10 +764,10 @@ describe("SMS-only additive quote generation", () => {
   });
 
   it.each(["knowledge", "state"] as const)("does not bypass exhausted recovery after a %s read rejection and one bad quote", async failedRead => {
-    const input = fixture(), h = harness(active(input, { replyText: "Your price is {{firstCleaningPrice}}" })); // still invalid (owner, 2026-12-01)
+    const input = fixture(), h = harness(active(input, { replyText: " " })); // no reply text: still unusable (owner, 2026-12-02)
     if (failedRead === "knowledge") h.readKnowledge.mockRejectedValueOnce(new Error("KNOWLEDGE_READ_FAILURE"));
     else h.readState.mockRejectedValueOnce(new Error("STATE_READ_FAILURE"));
-    await expect(h.generate(input)).rejects.toThrow("SMS_QUOTE_TEMPLATE_IN_REPLY");
+    await expect(h.generate(input)).rejects.toThrow("NO_USABLE_REPLY");
     expect(h.runner).toHaveBeenCalledTimes(1);
     expect(h.readKnowledge).toHaveBeenCalledTimes(failedRead === "knowledge" ? 2 : 1);
     expect(h.readState).toHaveBeenCalledTimes(failedRead === "state" ? 2 : 1);
@@ -844,29 +851,36 @@ describe("SMS-only additive quote generation", () => {
     expect(h.readState).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["customerPhone", "price", "customPriceCents", "url", "token", "sender", "smsNumberConfirmed"])("rejects model-owned %s even if supplied with evidence", async key => {
+  // Owner, 2026-12-02: a quote update with a model-owned value is never used (left out, noted for staff); the reply goes out.
+  it.each(["customerPhone", "price", "customPriceCents", "url", "token", "sender", "smsNumberConfirmed"])("never uses model-owned %s even if supplied with evidence", async key => {
     const input = fixture(), bookingQuote = update(input);
     Object.assign(bookingQuote.fields, { [key]: "untrusted" });
     Object.assign(bookingQuote.evidence, { [key]: { turnIndex: 2, quote: input.incomingMessage } });
-    await expect(harness(active(input, { bookingQuote })).generate(input)).rejects.toThrow();
+    const plan = await harness(active(input, { bookingQuote })).generate(input);
+    expect(plan).not.toHaveProperty("smsBookingQuote"); expect(JSON.stringify(plan)).not.toContain("untrusted"); expect(plan.task?.items.some(item => item.title.includes("was left out"))).toBe(true);
   });
 
-  it("rejects assistant-origin field evidence even when the quote is literal", async () => {
+  // Owner, 2026-12-02: Instinct's own messages are still never quote evidence; the quote is left out and the reply kept.
+  it("never uses assistant-origin field evidence even when the quote is literal", async () => {
     const input = fixture(), bookingQuote = update(input);
     bookingQuote.evidence.bedrooms = { turnIndex: 1, quote: "service and home details" };
-    await expect(harness(active(input, { bookingQuote })).generate(input)).rejects.toThrow("SMS_QUOTE_EVIDENCE_NOT_CUSTOMER");
+    const plan = await harness(active(input, { bookingQuote })).generate(input);
+    expect(plan).not.toHaveProperty("smsBookingQuote"); expect(plan.task?.items.some(item => item.title.includes("SMS_QUOTE_EVIDENCE_NOT_CUSTOMER"))).toBe(true);
   });
-  it("rejects invented field evidence and old intent evidence", async () => {
+  // Owner, 2026-12-02 (#16): the reason quote and each fact's quote no longer have to be word for word.
+  it("accepts a fact quote and a reason quote that aren't word for word", async () => {
     const input = fixture(), bookingQuote = update(input);
     bookingQuote.evidence.bedrooms = { turnIndex: 2, quote: "invented literal" };
-    await expect(harness(active(input, { bookingQuote })).generate(input)).rejects.toThrow("SMS_QUOTE_EVIDENCE_NOT_LITERAL");
+    expect((await harness(active(input, { bookingQuote })).generate(input)).smsBookingQuote?.update).toEqual(bookingQuote);
     const oldIntent = update(input, {}, { intentEvidenceQuote: "I am interested in a new cleaning.", evidence: {} });
-    await expect(harness(active(input, { bookingQuote: oldIntent })).generate(input)).rejects.toThrow("SMS_QUOTE_INTENT_NOT_CURRENT_INBOUND");
+    expect((await harness(active(input, { bookingQuote: oldIntent })).generate(input)).smsBookingQuote?.update).toEqual(oldIntent);
   });
-  it("rejects evidence from another customer envelope", async () => {
+  // Owner, 2026-12-02: a message from another customer's number is still never quote evidence; the quote is left out.
+  it("never uses evidence from another customer envelope", async () => {
     const input = fixture();
     (input.context.originalConversation as any[])[2].fromPhone = "+12025550124";
-    await expect(harness(active(input)).generate(input)).rejects.toThrow("SMS_QUOTE_TURN_IDENTITY_MISMATCH");
+    const plan = await harness(active(input)).generate(input);
+    expect(plan).not.toHaveProperty("smsBookingQuote"); expect(plan.task?.items.some(item => item.title.includes("SMS_QUOTE_TURN_IDENTITY_MISMATCH"))).toBe(true);
   });
   it("rejects mismatched saved-state identity before knowledge or runner invocation", async () => {
     const input = fixture(), state = advanceSmsBookingQuote(null, update(input), { binding: input.context.binding as ClaudeCustomerSmsGenerationBinding,
@@ -906,16 +920,18 @@ describe("SMS-only additive quote generation", () => {
       expect(h.runner).toHaveBeenCalledTimes(1);
     }
   });
-  it.each(["{{customPrice}}", "{{ firstCleaningPrice }}", "{{bookingLink", "{price}"])("rejects unapproved or malformed template placeholder %s", async token => {
-    const input = fixture();
-    await expect(harness(active(input, { quoteTextTemplate: `${linkTemplate} ${token}` })).generate(input)).rejects.toThrow("SMS_QUOTE_TEMPLATE_PLACEHOLDER");
+  // Owner, 2026-12-02: the old template is only a language hint; an unknown or broken placeholder is never rendered (the
+  // quote text is the server's own presentation) and no longer fails the reply.
+  it.each(["{{customPrice}}", "{{ firstCleaningPrice }}", "{{bookingLink", "{price}"])("never renders an unapproved or malformed template placeholder %s", async token => {
+    const input = fixture(), plan = await harness(active(input, { quoteTextTemplate: `${linkTemplate} ${token}` })).generate(input);
+    expect(plan.smsBookingQuote?.quoteTextTemplate).toBe(canonicalPresentation(input));
   });
-  it("rejects template misuse, incomplete facts and raw placeholders in base replies", async () => {
+  it("template misuse and raw placeholders no longer fail the reply: the template is ignored and leftover placeholders removed", async () => {
     const input = fixture();
-    await expect(harness(active(input, { bookingQuote: null })).generate(input)).rejects.toThrow("SMS_QUOTE_TEMPLATE_WITHOUT_UPDATE");
-    await expect(harness(active(input, { bookingQuote: update(input, {}) })).generate(input)).rejects.toThrow("SMS_QUOTE_TEMPLATE_INCOMPLETE");
-    await expect(harness(active(input, { bookingQuote: update(input, fields, { action: "collect" }) })).generate(input)).rejects.toThrow("SMS_QUOTE_TEMPLATE_INCOMPLETE");
-    await expect(harness(active(input, { replyText: "Your price is {{firstCleaningPrice}}" })).generate(input)).rejects.toThrow("SMS_QUOTE_TEMPLATE_IN_REPLY");
+    expect(await harness(active(input, { bookingQuote: null })).generate(input)).not.toHaveProperty("smsBookingQuote");
+    expect((await harness(active(input, { bookingQuote: update(input, {}) })).generate(input)).smsBookingQuote?.update).toEqual(update(input, {}));
+    expect((await harness(active(input, { bookingQuote: update(input, fields, { action: "collect" }) })).generate(input)).smsBookingQuote).toBeDefined();
+    expect((await harness(active(input, { replyText: "Your price is {{firstCleaningPrice}}" })).generate(input)).replyText).toBe("Your price is");
   });
   it.each([
     "Booking code MIB-123, confirmation number ABC-456, msg-current, PN-actual. Requested time: 10:30 EST.",
@@ -973,8 +989,10 @@ describe("SMS-only additive quote generation", () => {
     expect(source).toContain("options.runner ?? runInitialLeadDraft");
     expect(source).toContain("advanceSmsBookingQuote(previous, update");
     expect(source).not.toMatch(/invokeLLM|runGeneralSmsDraft|sendSms|fetch\(|getDb|maxTokens|max_tokens|setInterval|setTimeout/);
-    // The only approved cap: the owner-approved 30-message history window (model payload only).
-    expect(source.match(/\.slice\(/g)).toEqual([".slice("]);
+    // The only approved cap: the owner-approved 30-message history window (model payload only). Owner, 2026-12-02: plus the
+    // length of the error code noted when a quote update is left out.
+    expect(source.match(/\.slice\(/g)).toEqual([".slice(", ".slice("]);
+    expect(source).toContain("error.message.slice(0, 60)");
     expect(source).toContain("originalConversation.slice(windowStart)");
     for (const instruction of ["CURRENT incomingMessage", "zero-based", "restart:true ONLY", "phone is ALWAYS", "never a phone-confirmation question", "COMPLETE customer-facing quote", "quotePresentationLanguage", "its layout is never rendered"]) {
       expect(SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).toContain(instruction);
@@ -1040,9 +1058,10 @@ describe("server-owned booking quote presentation", () => {
     expect(h.runner).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps duplicate-link validation before preparing the canonical presentation", async () => {
+  // Owner, 2026-12-02: a duplicate link in the old template no longer fails the reply; the canonical presentation is used.
+  it("ignores a duplicate link in the old template and prepares the canonical presentation", async () => {
     const input = fixture(), quoteTextTemplate = "First cleaning: {{firstCleaningPrice}}. {{bookingLink}} {{bookingLink}}";
-    await expect(harness(active(input, { quoteTextTemplate })).generate(input)).rejects.toThrow("SMS_QUOTE_TEMPLATE_LINK_COUNT");
+    expect((await harness(active(input, { quoteTextTemplate })).generate(input)).smsBookingQuote?.quoteTextTemplate).toBe(canonicalPresentation(input));
   });
 
   it("preserves personalized Spanish acknowledgement and complete localized facts using one structured language hint", async () => {
