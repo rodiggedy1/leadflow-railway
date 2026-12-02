@@ -1,13 +1,13 @@
 /**
- * Command chat's AI switch (owner-approved 2026-12-02): whether Instinct is answering a customer's texts, "Pause AI",
- * "Turn AI back on", and the typing signal. Signed-in staff only. Nothing here sends a text.
+ * Command chat's AI switch (owner-approved 2026-12-02): whether Instinct is answering a customer's texts, "Pause AI" and
+ * "Turn AI back on". Signed-in staff only. Nothing here sends a text.
  */
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { agentProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { claudeCustomerSmsConfig } from "./instinct/claudeCustomerSms";
-import { INSTINCT_PAUSE_MS, maskPhone, noteStaffTyping, pausePhoneKey, pauseInstinct, readInstinctPause, resumeInstinct, staffTypingNow } from "./instinct/conversationPause";
+import { INSTINCT_PAUSE_MS, maskPhone, pausePhoneKey, pauseInstinct, readInstinctPause, resumeInstinct } from "./instinct/conversationPause";
 
 const phoneInput = z.object({ phone: z.string().min(7).max(40) });
 
@@ -42,12 +42,5 @@ export const instinctPauseRouter = router({
     await resumeInstinct(await database(), { phone, byName: ctx.agent.agentName });
     console.log(`[InstinctPause] ${ctx.agent.agentName} turned Instinct back on for ${maskPhone(phone)}`);
     return status(phone);
-  }),
-
-  /** Sent by the Command chat composer every few seconds while staff type to this customer, and once when they stop. */
-  typing: agentProcedure.input(phoneInput.extend({ typing: z.boolean() })).mutation(({ input, ctx }) => {
-    const phone = pausePhoneKey(input.phone);
-    if (phone) noteStaffTyping(phone, ctx.agent.agentName, input.typing);
-    return { ok: true, typing: phone ? staffTypingNow(phone) !== null : false };
   }),
 });

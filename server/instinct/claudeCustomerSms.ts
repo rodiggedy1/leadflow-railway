@@ -81,10 +81,7 @@ export interface CustomerSmsOptions {
   submissionTimeoutMs?: number;
   onTaskChange?: () => void | Promise<void>;
   /** Staff take over a customer's texts (owner, 2026-12-02): checked right before Instinct's reply is saved and sent. */
-  staffHandling?: {
-    waitWhileTyping(phone: string): Promise<{ stillTyping: boolean }>;
-    isPaused(phone: string): Promise<boolean>;
-  };
+  staffHandling?: { isPaused(phone: string): Promise<boolean> };
 }
 const excludedSenders = new Set(["+16505164957", "+16506469270", "+17259009272"]);
 const stopped = (text: string) => /^\s*(stop|unsubscribe|quit|end|remove me|opt.?out)\s*$/i.test(text);
@@ -316,10 +313,9 @@ export function createClaudeCustomerSmsService(options: CustomerSmsOptions) {
         await options.store.suppress(claim, "CONFIG_CHANGED"); await reportFailure("CONFIG_CHANGED"); return { outcome: "suppressed" };
       }
       if (options.staffHandling) {
-        // Staff typing to this customer: the ready reply waits. Staff still typing after the wait, or a staff text / "Pause AI"
-        // meanwhile: Instinct stands down. Nothing is sent and no task is made; the customer's text stays unread for staff.
-        const typingWait = await options.staffHandling.waitWhileTyping(phone);
-        if (typingWait.stillTyping || await options.staffHandling.isPaused(phone)) {
+        // A staff text or "Pause AI" while Instinct was writing: it stands down. Nothing is sent and no task is made; the
+        // customer's text stays unread for staff.
+        if (await options.staffHandling.isPaused(phone)) {
           await options.store.suppress(claim, "STAFF_HANDLING");
           logClaudeCustomerSmsDiagnostic(input, { stage: "preparation", outcome: "suppressed", reason: "STAFF_HANDLING", receiptClaimAttempted, generationReached });
           return { outcome: "paused" };
