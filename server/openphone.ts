@@ -7,7 +7,6 @@
 import { ENV } from "./_core/env";
 import { normalizePhone } from "./routers";
 import { quoFetch } from "./quoGate";
-import { rememberLeadflowText } from "./leadflowSentTexts";
 
 const OPENPHONE_API_URL = "https://api.openphone.com/v1/messages";
 
@@ -55,10 +54,6 @@ export async function sendSms({ to, content, mediaUrl, fromNumberId: fromNumberI
   if (normalizedTo !== to) {
     console.log(`[OpenPhone] Normalized phone: "${to}" → "${normalizedTo}"`);
   }
-
-  // Owner, 2026-12-02: remembered (in memory only) so Quo's report of this text is never mistaken for a staff text from the
-  // Quo app. Never changes or blocks the send.
-  rememberLeadflowText(normalizedTo || to, content);
 
   try {
     // Through the shared Quo gate: paced, texts first, and a "too many requests" answer (nothing sent)

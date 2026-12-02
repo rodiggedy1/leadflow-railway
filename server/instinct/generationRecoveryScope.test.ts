@@ -64,9 +64,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // get the task (the checks that keep the reply with the right customer and conversation still stop it).
     // Quo gate (owner, 2026-12-02): every Quo request goes through the shared gate (paced, texts first, retried only on
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. Nothing else changed.
-    // AI pause (owner-approved 2026-12-02): Instinct does not answer a customer staff are handling (a staff text in the last 3 hours or "Pause AI")
-    // and makes no booking change then; it waits while staff type. The reply, its send and its acceptance are otherwise unchanged.
-    "server/instinct/claudeCustomerSmsApplication.ts": "f915bcdbb1076ac5e677b7fc9d72a117124319d179dd081f5d1187e284ea6f29",
+    // AI pause (owner-approved 2026-12-02): Instinct does not answer a customer staff are handling (a staff text from LeadFlow in the last
+    // 3 hours or "Pause AI") and makes no booking change then. The reply, its send and its acceptance are otherwise unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "8c7fa1eb05855294ecd5c167ac0aea1ba78623f2ffdaefe8199d74963275cfe6",
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
     "server/instinct/smsBookingQuoteApplication.ts": "e8e3fa676eac962fe2cc2053b4e473e52e177d76aabf6ec2f1f33495135aab50",
     // Phase 1 booking changes (2026-11-26): optional bookingAction on the reply plan (never stored in the task) and
@@ -83,21 +83,17 @@ describe("one-extra-generation recovery exact local scope", () => {
     // creates the existing review task or keeps the existing owner alert. No generation or send on that path.
     // Failure visibility (2026-11-28): every failure-review outcome is logged (created / skipped with reason / failed, owner
     // alert kept); a claim that fails after the line lookup gets the existing review task on the verified line.
-    // AI pause (owner-approved 2026-12-02): an optional staff-handling check right before the reply is saved (wait while staff type; stand down if
-    // staff took over). Without the option nothing changes.
-    "server/instinct/claudeCustomerSms.ts": "7b8ca775b534c746c90e7bb8c7cfc325940133fb51fff424c947dabe3332f67d",
+    // AI pause (owner-approved 2026-12-02): an optional pause check right before the reply is saved (stand down if staff took over
+    // while Instinct was writing). Without the option nothing changes.
+    "server/instinct/claudeCustomerSms.ts": "47cdd5f18cc322f4e83dc8c2dac8e000ba7424b51c2dba3009f488a8da7e3f42",
     // Receiving-line reliability (2026-11-27): the guard-decline log line names the declining rule; the guard is unchanged.
     // Quo gate (owner, 2026-12-02): every Quo request goes through the shared gate (paced, texts first, retried only on
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. The reply check asks for the staff list once per 5
     // minutes, and an incoming text's own check is marked "live" so it never waits behind the 2-minute job.
-    // AI pause (owner-approved 2026-12-02): a staff text typed in the Quo app (live webhook or the sync job) pauses Instinct for that customer;
-    // nothing is sent and the mirroring is unchanged.
-    "server/webhooks.ts": "fd32d8b8ffda416e7b5a8f50887269d99bfff848f0c4de406965e69b390669bf",
+    "server/webhooks.ts": "7547457e6b833fdd68e5dad8381d1f418a79b99cf31b893a3ec88d20d6bd816e",
     // Quo gate (owner, 2026-12-02): every Quo request goes through the shared gate (paced, texts first, retried only on
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. Nothing else changed.
-    // AI pause (owner-approved 2026-12-02): LeadFlow notes its own texts in memory before asking Quo (so they are not mistaken for staff texts);
-    // the send itself is unchanged.
-    "server/openphone.ts": "61865e42fb0c8664513665f7b63e1f593c09bab7a550b289245d0f02f4df03aa",
+    "server/openphone.ts": "6649800688f7f2d87899f2c211850a17a12cc6cd7aaef26ed4fa0739bad17b8f",
     "shared/claudeCustomerTasks.ts": "57ce1ad7fefe44da89a92986fdb0fd951029263794a705a383c408ff31972e10",
     // Quality complaint label (Phase 2, 2026-11-28): the SMS generator is given onQualityComplaint, which saves an
     // independently validated label in the background (never awaited, never changes the reply/task/booking/send).
@@ -107,9 +103,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // to the reply (sent, failed, unknown or held back); the reply, its send and its acceptance are unchanged.
     // Quo gate (owner, 2026-12-02): every Quo request goes through the shared gate (paced, texts first, retried only on
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. Nothing else changed.
-    // AI pause (owner-approved 2026-12-02): Instinct does not answer a customer staff are handling (a staff text in the last 3 hours or "Pause AI")
-    // and makes no booking change then; it waits while staff type. The reply, its send and its acceptance are otherwise unchanged.
-    "server/instinct/claudeCustomerSmsApplication.ts": "f915bcdbb1076ac5e677b7fc9d72a117124319d179dd081f5d1187e284ea6f29",
+    // AI pause (owner-approved 2026-12-02): Instinct does not answer a customer staff are handling (a staff text from LeadFlow in the last
+    // 3 hours or "Pause AI") and makes no booking change then. The reply, its send and its acceptance are otherwise unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "8c7fa1eb05855294ecd5c167ac0aea1ba78623f2ffdaefe8199d74963275cfe6",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.

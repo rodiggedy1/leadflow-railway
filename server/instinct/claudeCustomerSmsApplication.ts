@@ -91,11 +91,6 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       broadcastOpsUpdate("task_update", { channel: "command" });
     },
     staffHandling: {
-      waitWhileTyping: async phone => {
-        const wait = await pauseModule.waitWhileStaffTyping(phone);
-        if (wait.typist) console.log(`[InstinctPause] ${wait.typist} was typing to ${pauseModule.maskPhone(phone)} — Instinct waited ${Math.round(wait.waitedMs / 1000)} s${wait.stillTyping ? " and stood down" : ""}`);
-        return wait;
-      },
       isPaused: async phone => {
         const paused = await pauseModule.isInstinctPausedSafely(db, phone);
         if (paused) console.log(`[InstinctPause] Staff took over ${pauseModule.maskPhone(phone)} while Instinct was writing — its reply was not sent (session ${input.sessionId})`);

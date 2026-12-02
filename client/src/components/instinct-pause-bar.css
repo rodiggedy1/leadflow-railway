@@ -15,10 +15,6 @@
 .ipb-live::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1px solid rgba(52,195,143,.55);animation:ipb-ping 2.4s ease-out infinite}
 .ipb-pause{border:1px solid #45454c;background:transparent;color:#d9d7e0}
 .ipb-pause:hover:not(:disabled){border-color:#f0b65a;background:rgba(240,182,90,.1);color:#ffd79a}
-.ipb-typing{border-color:#3c5a4e;background:linear-gradient(90deg,rgba(52,195,143,.08),#222226 70%)}
-.ipb-ellipsis{display:inline-flex;gap:2px;margin-left:3px}
-.ipb-ellipsis i{width:3px;height:3px;border-radius:50%;background:#7fd8b5;animation:ipb-blink 1.2s infinite both}
-.ipb-ellipsis i:nth-child(2){animation-delay:.2s}.ipb-ellipsis i:nth-child(3){animation-delay:.4s}
 
 /* Paused */
 .ipb-paused{padding-bottom:10px;border-color:rgba(240,182,90,.45);background:linear-gradient(135deg,rgba(240,182,90,.13),rgba(34,34,38,.96) 75%)}
@@ -33,7 +29,6 @@
 .ipb-progress{position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,#f0b65a,#ffd79a);transform-origin:left center;transition:transform .6s ease}
 
 @keyframes ipb-ping{0%{transform:scale(.6);opacity:.9}80%,100%{transform:scale(1.9);opacity:0}}
-@keyframes ipb-blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
 @keyframes ipb-spin{to{transform:rotate(360deg)}}
 
 /* Phones: "AI on" stays one compact row (the keyboard needs the room); when paused, "Turn AI back on" gets the full width. */
@@ -46,4 +41,4 @@
   .ipb-paused .ipb-dot{display:none}
   .ipb-paused .ipb-why{flex-basis:100%}
 }
-@media (prefers-reduced-motion:reduce){.ipb-live::after,.ipb-ellipsis i,.ipb-spin{animation:none}.ipb-progress,.ipb{transition:none}}
+@media (prefers-reduced-motion:reduce){.ipb-live::after,.ipb-spin{animation:none}.ipb-progress,.ipb{transition:none}}

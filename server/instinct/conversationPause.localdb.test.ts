@@ -29,12 +29,12 @@ run("instinct_conversation_pauses on a real local TiDB", () => {
     expect(await pauseInstinct(db, { phone, source: "leadflow", byName: "Maria", byAgentId: 3, at: T }, T)).toBe(true);
     let s = await readInstinctPause(db, "(302) 555-0101", T + 1);
     expect(s).toMatchObject({ paused: true, pausedAtMs: T, pausedUntilMs: T + INSTINCT_PAUSE_MS, source: "leadflow", byName: "Maria" });
-    await pauseInstinct(db, { phone, source: "quo_app", byName: "Ana", at: T + H }, T + H);
+    await pauseInstinct(db, { phone, source: "leadflow", byName: "Ana", at: T + H }, T + H);
     s = await readInstinctPause(db, phone, T + H);
-    expect(s).toMatchObject({ pausedAtMs: T + H, pausedUntilMs: T + H + INSTINCT_PAUSE_MS, source: "quo_app", byName: "Ana" });
+    expect(s).toMatchObject({ pausedAtMs: T + H, pausedUntilMs: T + H + INSTINCT_PAUSE_MS, source: "leadflow", byName: "Ana" });
     await pauseInstinct(db, { phone, source: "leadflow", byName: "Late sync", at: T + 30 * 60_000 }, T + H + 1); // older text arrives late
     s = await readInstinctPause(db, phone, T + H + 1);
-    expect(s).toMatchObject({ pausedAtMs: T + H, pausedUntilMs: T + H + INSTINCT_PAUSE_MS, source: "quo_app", byName: "Ana" });
+    expect(s).toMatchObject({ pausedAtMs: T + H, pausedUntilMs: T + H + INSTINCT_PAUSE_MS, source: "leadflow", byName: "Ana" });
     expect((await readInstinctPause(db, phone, T + H + INSTINCT_PAUSE_MS)).paused).toBe(false); // ends by itself
   });
 
@@ -44,7 +44,7 @@ run("instinct_conversation_pauses on a real local TiDB", () => {
     await resumeInstinct(db, { phone, byName: "Rohan" }, T + 10 * 60_000);
     let s = await readInstinctPause(db, phone, T + 10 * 60_000);
     expect(s).toMatchObject({ paused: false, pausedUntilMs: T + 10 * 60_000, resumedAtMs: T + 10 * 60_000, resumedByName: "Rohan" });
-    await pauseInstinct(db, { phone, source: "quo_app", byName: "Ana", at: T + 5 * 60_000 }, T + 11 * 60_000); // sent before the hand-back
+    await pauseInstinct(db, { phone, source: "leadflow", byName: "Ana", at: T + 5 * 60_000 }, T + 11 * 60_000); // sent before the hand-back
     expect((await readInstinctPause(db, phone, T + 11 * 60_000)).paused).toBe(false);
     await pauseInstinct(db, { phone, source: "leadflow", byName: "Ana", at: T + 20 * 60_000 }, T + 20 * 60_000); // sent after it
     s = await readInstinctPause(db, phone, T + 20 * 60_000);

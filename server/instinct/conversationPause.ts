@@ -1,27 +1,18 @@
 /**
- * Staff take over a customer's texts (owner-approved 2026-12-02).
+ * Staff take over a customer's texts (owner-approved 2026-12-02, simplified the same day).
  *
- *  - When staff text a customer (Command chat, any LeadFlow page, or the Quo app), Instinct stops answering that customer for
+ *  - When staff send a text from LeadFlow (Command chat or any LeadFlow page), Instinct stops answering that customer for
  *    3 hours. Every further staff text starts the 3 hours again. "Pause AI" does the same; "Turn AI back on" ends it at once.
  *  - The pause belongs to the customer's phone number, so it holds in every conversation with that customer.
- *  - While staff are typing to the customer, a reply Instinct has ready waits (up to 2 minutes). If they keep typing past that,
- *    Instinct stands down; if they stop without sending, it continues after one more pause check.
  *  - If the pause cannot be read (for example the database is briefly unavailable), Instinct behaves exactly as before and the
  *    problem is logged. Nothing here sends a text or changes a booking.
  */
 import { sql } from "drizzle-orm";
 import { normalizePhone } from "../utils/phone";
-import { wasSentByLeadflow } from "../leadflowSentTexts";
 
 export const INSTINCT_PAUSE_MS = 3 * 60 * 60 * 1000;
-/** How long one "typing" signal from Command chat counts; the composer repeats it while staff keep typing. */
-export const STAFF_TYPING_SIGNAL_MS = 6_000;
-export const STAFF_TYPING_MAX_WAIT_MS = 120_000;
-const STAFF_TYPING_POLL_MS = 1_000;
-/** A Quo-app text matching something already in the conversation within this window is LeadFlow's own text, not staff's. */
-const SAME_TEXT_WINDOW_MS = 30 * 60 * 1000;
 
-export type InstinctPauseSource = "leadflow" | "quo_app" | "button";
+export type InstinctPauseSource = "leadflow" | "button";
 export interface InstinctPauseState {
   paused: boolean;
   pausedUntilMs: number | null;
@@ -53,7 +44,7 @@ export async function readInstinctPause(db: Executor, phone: string, now = Date.
     FROM instinct_conversation_pauses WHERE phone = ${key} LIMIT 1`));
   if (!row) return NOT_PAUSED;
   const pausedUntilMs = num(row.pausedUntilMs);
-  const source = ["leadflow", "quo_app", "button"].includes(row.source) ? row.source as InstinctPauseSource : null;
+  const source = ["leadflow", "button"].includes(row.source) ? row.source as InstinctPauseSource : null;
   return { paused: pausedUntilMs !== null && pausedUntilMs > now, pausedUntilMs, pausedAtMs: num(row.pausedAtMs), source,
     byName: name(row.byName), resumedAtMs: num(row.resumedAtMs), resumedByName: name(row.resumedByName) };
 }
@@ -133,55 +124,3 @@ export async function isInstinctPausedSafely(db: Executor, phone: string, now = 
     return false;
   }
 }
-
-/**
- * Is this outgoing text (reported by Quo) one that staff typed in the Quo app? Only when Quo names a staff user, LeadFlow did
- * not send it itself, and the same words are not already in the conversation from LeadFlow. When unsure it says no, so
- * Instinct is never paused by LeadFlow's own texts.
- */
-export function isStaffTextFromQuoApp(input: { phone: string; text: string; sentAtMs: number; staffUser: boolean;
-  history: Array<{ role?: unknown; content?: unknown; ts?: unknown }>; now?: number }): boolean {
-  const text = typeof input.text === "string" ? input.text.trim() : "";
-  if (!input.staffUser || !text) return false;
-  if (wasSentByLeadflow(input.phone, text, input.now ?? Date.now())) return false;
-  return !input.history.some(turn => !!turn && turn.role !== "user" && turn.role !== "customer"
-    && typeof turn.content === "string" && turn.content.trim() === text
-    && Math.abs(Number(turn.ts ?? 0) - input.sentAtMs) <= SAME_TEXT_WINDOW_MS);
-}
-
-// ── Typing (in memory; LeadFlow runs as one server) ──────────────────────────
-const typing = new Map<string, { name: string; until: number }>();
-
-export function noteStaffTyping(phone: string, staffName: string | null, isTyping: boolean, now = Date.now()): void {
-  const key = pausePhoneKey(phone);
-  if (!key) return;
-  if (isTyping) typing.set(key, { name: name(staffName) ?? "Staff", until: now + STAFF_TYPING_SIGNAL_MS });
-  else typing.delete(key);
-}
-
-/** The name of whoever is typing to this customer right now, or null. */
-export function staffTypingNow(phone: string, now = Date.now()): string | null {
-  const key = pausePhoneKey(phone);
-  if (!key) return null;
-  const entry = typing.get(key);
-  if (!entry) return null;
-  if (entry.until <= now) { typing.delete(key); return null; }
-  return entry.name;
-}
-
-/** Waits while staff are typing to this customer. `stillTyping` = they were still typing when the 2 minutes ran out. */
-export async function waitWhileStaffTyping(phone: string, options: { maxMs?: number; pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> } = {}): Promise<{ waitedMs: number; stillTyping: boolean; typist: string | null }> {
-  const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const start = now(), maxMs = options.maxMs ?? STAFF_TYPING_MAX_WAIT_MS;
-  let typist = staffTypingNow(phone, start), first: string | null = typist;
-  while (typist) {
-    if (now() - start >= maxMs) return { waitedMs: now() - start, stillTyping: true, typist };
-    await sleep(options.pollMs ?? STAFF_TYPING_POLL_MS);
-    typist = staffTypingNow(phone, now());
-  }
-  return { waitedMs: now() - start, stillTyping: false, typist: first };
-}
-
-/** Tests only. */
-export function resetStaffTypingForTests(): void { typing.clear(); }
