@@ -5,7 +5,8 @@
  * (https://www.quo.com/docs/mdx/api-reference/rate-limits). Before this gate, ~10 places called Quo
  * directly and a burst from the 2-minute reply check could make a customer or team text fail with 429.
  *
- *  1. Pacing    — at most MAX_STARTS requests start in any rolling 1-second window (safely under 10).
+ *  1. Pacing    — at most MAX_STARTS requests start in any rolling 1-second window (safely under 10), spread evenly
+ *                 (one every 125 ms), so network timing can never bunch two seconds' requests into one of Quo's windows.
  *  2. Priority  — "text" (sends, and the line check right before a customer reply) goes first, then
  *                 "live" (staff clicks, incoming-message processing), then "background" (scheduled checks).
  *  3. Retry     — a 429 means Quo did NOT process the request (nothing was sent), so it is safe to wait the
@@ -31,6 +32,9 @@ export interface QuoRequestOptions {
 
 export const QUO_MAX_STARTS_PER_SECOND = 8;
 export const QUO_WINDOW_MS = 1_000;
+/** Requests are spread evenly (one every 125 ms) rather than sent as a burst at the start of each second: a burst plus the
+ * next second's burst can land inside one of Quo's 1-second windows once network timing shifts them (seen on staging). */
+export const QUO_MIN_SPACING_MS = QUO_WINDOW_MS / QUO_MAX_STARTS_PER_SECOND;
 export const QUO_MAX_RETRIES = 2;
 export const QUO_DEFAULT_RETRY_MS = 1_000;
 export const QUO_MAX_RETRY_WAIT_MS = 10_000;
@@ -76,6 +80,8 @@ export function createQuoGate(clock: Clock) {
       while (starts.length && starts[0] <= now - QUO_WINDOW_MS) starts.shift();
       if (pausedUntil > now) return schedule(pausedUntil);
       if (starts.length >= QUO_MAX_STARTS_PER_SECOND) return schedule(starts[0] + QUO_WINDOW_MS);
+      const lastStart = starts[starts.length - 1];
+      if (lastStart !== undefined && now - lastStart < QUO_MIN_SPACING_MS) return schedule(lastStart + QUO_MIN_SPACING_MS);
       let best = 0;
       for (let i = 1; i < queue.length; i++) {
         const a = queue[i], b = queue[best];

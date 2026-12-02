@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Offline placeholders only (read once when the text-sending module loads); no real key exists in tests.
 vi.hoisted(() => { process.env.OPENPHONE_API_KEY = "offline-test-key"; process.env.OPENPHONE_PHONE_NUMBER_ID = "PN-offline"; });
-import { createQuoGate, quoRetryAfterMs, QUO_MAX_STARTS_PER_SECOND, resetQuoGateForTests } from "./quoGate";
+import { createQuoGate, quoRetryAfterMs, QUO_MAX_STARTS_PER_SECOND, QUO_MIN_SPACING_MS, resetQuoGateForTests } from "./quoGate";
 import { sendSms } from "./openphone";
 
 /** A manual clock: time moves only when the test says so. */
@@ -45,12 +45,31 @@ describe("Quo gate", () => {
     const fetchImpl = vi.fn(async (url: string) => { started.push({ url, at: t.clock.now() }); return ok(); }) as unknown as typeof fetch;
     const all = Array.from({ length: 30 }, (_, i) => gate.request(`https://quo.example.invalid/${i}`, undefined, { priority: "background", label: "test", fetchImpl }));
     await t.advance(0);
-    expect(started).toHaveLength(QUO_MAX_STARTS_PER_SECOND);
+    expect(started).toHaveLength(1); // spread evenly, not a burst
     await t.advance(5_000);
     expect((await Promise.all(all)).every(r => r.status === 200)).toBe(true);
     expect(started.map(s => s.url)).toEqual(Array.from({ length: 30 }, (_, i) => `https://quo.example.invalid/${i}`));
     for (const s of started) expect(started.filter(o => o.at > s.at - 1_000 && o.at <= s.at).length).toBeLessThanOrEqual(QUO_MAX_STARTS_PER_SECOND);
+    for (let i = 1; i < started.length; i++) expect(started[i].at - started[i - 1].at).toBeGreaterThanOrEqual(QUO_MIN_SPACING_MS);
+    expect(started[29].at).toBe(29 * QUO_MIN_SPACING_MS); // 30 requests in about 3.6 seconds
     expect(gate.waiting()).toBe(0);
+  });
+
+  it("with uneven network delays, Quo never sees more than 10 in any second (a Quo-like limit answers 429 above that)", async () => {
+    // Seen on the staging check (owner, 2026-12-02): bursts of 8 at the start of each second could land in one of Quo's windows.
+    const t = manualClock(), gate = createQuoGate(t.clock), arrivals: number[] = [];
+    let refused = 0, n = 0;
+    const fetchImpl = (async () => {
+      const delay = [0, 90, 10, 60, 120, 5, 40][n++ % 7]; // uneven travel time to Quo, up to 120 ms
+      await t.advance(delay);
+      const at = t.clock.now();
+      if (arrivals.filter(a => a > at - 1_000).length >= 10) { refused++; return tooMany(); }
+      arrivals.push(at); return ok();
+    }) as unknown as typeof fetch;
+    const all = Array.from({ length: 120 }, (_, i) => gate.request(`q-${i}`, undefined, { priority: i % 5 ? "background" : "text", label: "test", fetchImpl }));
+    await t.advance(30_000);
+    expect((await Promise.all(all)).every(r => r.status === 200)).toBe(true);
+    expect(refused).toBe(0);
   });
 
   it("a text queued behind background checks goes first", async () => {
@@ -60,9 +79,9 @@ describe("Quo gate", () => {
     const live = gate.request("live-1", undefined, { priority: "live", label: "staff", fetchImpl });
     const text = gate.request("text-1", undefined, { priority: "text", label: "send text", fetchImpl });
     await t.advance(0);
-    expect(order).toEqual(Array.from({ length: 8 }, (_, i) => `bg-${i}`)); // the first second was already taken
-    await t.advance(1_000);
-    expect(order.slice(8, 10)).toEqual(["text-1", "live-1"]); // then the text, then the staff request, before the remaining checks
+    expect(order).toEqual(["bg-0"]); // the first check had already started
+    await t.advance(2 * QUO_MIN_SPACING_MS);
+    expect(order).toEqual(["bg-0", "text-1", "live-1"]); // then the text, then the staff request, before the remaining checks
     await t.advance(5_000);
     await Promise.all([...background, live, text]);
     expect(order).toHaveLength(22);
@@ -80,9 +99,11 @@ describe("Quo gate", () => {
     expect(calls.map(c => c.url)).toEqual(["send"]); // paused for Quo's 2 seconds: nothing else goes out either
     await t.advance(1);
     expect((await send).status).toBe(200);
+    await t.advance(QUO_MIN_SPACING_MS);
     expect((await other).status).toBe(200);
     expect(calls.map(c => c.url)).toEqual(["send", "send", "other"]);
     expect(calls[1].at).toBe(2_000);
+    expect(calls[2].at).toBe(2_000 + QUO_MIN_SPACING_MS);
     expect(logs.warn).toHaveBeenCalledWith(expect.stringContaining('send text: Quo said "too many requests" (nothing was sent) — waiting 2000 ms, then try 2 of 3'));
   });
 
