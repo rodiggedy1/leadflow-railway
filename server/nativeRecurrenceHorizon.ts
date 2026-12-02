@@ -153,6 +153,10 @@ export async function extendNativeRecurrenceHorizon(db: Db, options: { today?: s
 export async function runNativeRecurrenceIfEnabled(db: Db, by: string): Promise<HorizonRunSummary | null> {
   if (!await nativeRecurrenceEnabled(db)) return null;
   const summary = await extendNativeRecurrenceHorizon(db, { by });
+  // Team portals (owner, 2026-12-02): new visits show up at once, like every other job change.
+  if (summary.visitsCreated > 0) {
+    try { (await import("./cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh hint only */ }
+  }
   await db.insert(opsChatMessages).values({ channel: NATIVE_RECURRENCE_CHANNEL, quickAction: "native_recurrence_run", authorName: "LeadFlow", authorRole: "system",
     body: `Recurring visits created: ${summary.visitsCreated}`, cardStatus: "resolved", metadata: JSON.stringify(summary), lastActivityAt: Date.now() });
   const last = JSON.stringify({ ...summary, createdJobIds: undefined, stopped: summary.stopped.slice(0, 50), stoppedCount: summary.stopped.length });

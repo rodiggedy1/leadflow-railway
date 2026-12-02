@@ -16,6 +16,9 @@ const fakeLaunch27 = vi.hoisted(() => ({ bookings: [] as unknown[] }));
 vi.mock("./launch27", async importOriginal => ({ ...(await importOriginal<object>()),
   getCompletedBookingsForDate: async (date: string) => ({ date, fetched: fakeLaunch27.bookings.length, bookings: fakeLaunch27.bookings }) }));
 
+// Team portal refresh hint (owner, 2026-12-02): counted here instead of sent.
+const portalHint = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("./cleanerPortalUpdates", () => ({ broadcastCleanerPortalJobsChanged: () => { portalHint.calls++; } }));
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
 const run = local ? describe : describe.skip;
@@ -126,10 +129,14 @@ run("Release 1: native scheduling foundations", { timeout: 180_000 }, () => {
 
   it("is off by default; switched on, a run is recorded with exactly the visits it created", async () => {
     const b = await booking();
+    portalHint.calls = 0;
     expect(await H.runNativeRecurrenceIfEnabled(db, "test")).toBeNull();
     expect((await visitsOf(b.id)).length).toBe(1);
+    expect(portalHint.calls).toBe(0); // switched off: nothing created, no portal refresh
     await setSwitch(true);
     const summary = (await H.runNativeRecurrenceIfEnabled(db, "test"))!;
+    expect(summary.visitsCreated).toBeGreaterThan(0);
+    expect(portalHint.calls).toBe(1); // the new visits reach open team portals at once
     const created = (await visitsOf(b.id)).slice(1).map((r: any) => r.id);
     expect(created.every((id: number) => summary.createdJobIds.includes(id))).toBe(true);
     const [record] = await db.select().from(opsChatMessages).where(eq(opsChatMessages.channel, "native_recurrence"));
