@@ -90,7 +90,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Quo gate (owner, 2026-12-02): every Quo request goes through the shared gate (paced, texts first, retried only on
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. The reply check asks for the staff list once per 5
     // minutes, and an incoming text's own check is marked "live" so it never waits behind the 2-minute job.
-    "server/webhooks.ts": "7547457e6b833fdd68e5dad8381d1f418a79b99cf31b893a3ec88d20d6bd816e",
+    // Thumbtack notice (owner-approved 2026-12-02): Thumbtack's exact "We couldn't connect you yet..." notice gets no AI
+    // reply and no Madison draft; it is still saved and shown to staff. Nothing else changed.
+    "server/webhooks.ts": "ba625d0669ae8ea3f840ea5d59a461e17f8f69487760d83a4c0f91e75655e6f6",
     // Quo gate (owner, 2026-12-02): every Quo request goes through the shared gate (paced, texts first, retried only on
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. Nothing else changed.
     "server/openphone.ts": "6649800688f7f2d87899f2c211850a17a12cc6cd7aaef26ed4fa0739bad17b8f",
