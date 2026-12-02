@@ -80,9 +80,25 @@ describe("Command Chat SMS booking context", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
     expect(page).not.toContain("ccc-live-sms-booking-context");
     expect(page).not.toContain('aria-label="Client\'s next booking"');
-    expect(page).not.toContain("clientProfile");
-    expect(page).not.toContain("leadflowJobs.customerProfile");
+    expect(page).not.toContain("clientProfile.upcoming.teamName");
     expect(page).toContain("{!isTeamConversation && conversation.id > 0 && <InstinctCustomerCard sessionId={conversation.id} />}");
+  });
+
+  it("on the day of the cleaning only, the header shows the team's live status, the ETA while on the way, and the cleaning time", () => {
+    const page = read("client/src/pages/CommandChatExactLive.tsx");
+    const styles = read("client/src/pages/command-chat-exact-live.css");
+    expect(page).toContain("trpc.leadflowJobs.customerProfile.useQuery");
+    expect(page).toContain("enabled: !isTeamConversation && Boolean(conversation.leadPhone), staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 60_000");
+    expect(page).toContain("const todayVisit = !isTeamConversation && clientProfile?.upcoming?.date === businessDate ? clientProfile.upcoming : null;");
+    expect(page).toContain("teamRouteStatusLabel(todayVisit.jobStatus)");
+    expect(page).toContain("teamRouteEtaLabel(todayVisit.jobStatus, todayVisit.etaTimestamp)");
+    expect(page).toContain("scheduleTimeLabel(todayVisit.serviceDateTime)");
+    const header = page.slice(page.indexOf('<header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team">'), page.indexOf('<div className="ccc-live-sms-drawer-header-actions">'));
+    expect(header).toContain("{todayVisit && todayLine && <small className={`ccc-live-sms-drawer-today ${teamRouteStatusClass(todayVisit.jobStatus)}`}");
+    expect(header).toContain("<TeamRouteStatusIcon status={todayVisit.jobStatus} />{todayLine}");
+    expect(page).toContain('case "on_the_way": return <CarFront aria-hidden="true" />;');
+    expect(styles).toContain(".ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today{");
+    expect(styles).toContain(".ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-on-the-way{color:#9ed8fa}");
   });
 
   it("Create quote with AI is a dollar icon in the conversation header that opens the same quote assistant", () => {
