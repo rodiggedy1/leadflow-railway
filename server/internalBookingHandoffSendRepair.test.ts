@@ -34,6 +34,8 @@ const provider = compile("openphone.ts", {
   "./routers": { normalizePhone: (phone: string) => phone },
   // The shared Quo gate (owner, 2026-12-02), compiled the same way so its requests reach the same fetch boundary.
   "./quoGate": compile("quoGate.ts", {}),
+  // LeadFlow's note of its own texts (owner, 2026-12-02, AI pause); memory only, never changes a send.
+  "./leadflowSentTexts": compile("leadflowSentTexts.ts", { "node:crypto": requireReal("node:crypto") }),
 });
 const canonicalTemplate = () => {
   const found = read("aiConciergeRouter.ts").match(/const PAYMENT_LINK_SMS_TEMPLATE = `([\s\S]*?)`;/);

@@ -248,10 +248,10 @@ describe("scope", () => {
     expect(router).toContain("await service().publishFromRecords(agentId, { requestId: randomUUID(), weekStart: week, expectedPublicationId });");
     expect(readFileSync("server/internalCron.ts", "utf8")).not.toMatch(/teamWeeklyReports|sendTeamReports/);
   });
-  it("migration 0084 is unchanged and still the last one (no new migration)", async () => {
+  it("migration 0084 is unchanged", async () => {
     const { createHash } = await import("node:crypto");
     const manifest = JSON.parse(readFileSync("server/versioned-migrations/manifest.json", "utf8"));
-    const entry = manifest.migrations.at(-1);
+    const entry = manifest.migrations.find((m: { id: string }) => m.id === "0084_create_team_weekly_reports");
     expect(entry.id).toBe("0084_create_team_weekly_reports");
     expect(entry.sha256).toBe(createHash("sha256").update(readFileSync(`server/versioned-migrations/${entry.sqlFile}`, "utf8")).digest("hex"));
   });

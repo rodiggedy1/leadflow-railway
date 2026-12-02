@@ -80,13 +80,18 @@ export interface CustomerSmsOptions {
   generationTimeoutMs?: number;
   submissionTimeoutMs?: number;
   onTaskChange?: () => void | Promise<void>;
+  /** Staff take over a customer's texts (owner, 2026-12-02): checked right before Instinct's reply is saved and sent. */
+  staffHandling?: {
+    waitWhileTyping(phone: string): Promise<{ stillTyping: boolean }>;
+    isPaused(phone: string): Promise<boolean>;
+  };
 }
 const excludedSenders = new Set(["+16505164957", "+16506469270", "+17259009272"]);
 const stopped = (text: string) => /^\s*(stop|unsubscribe|quit|end|remove me|opt.?out)\s*$/i.test(text);
 type DiagnosticStage = "dispatch" | "database_acquisition" | "session_read" | "receiving_line_read"
   | "receipt_claim" | "generation" | "preparation" | "pre_send";
 interface SmsDiagnostic {
-  stage: DiagnosticStage; outcome?: "disabled" | "excluded" | "duplicate" | "suppressed" | "accepted" | "uncertain" | "failed";
+  stage: DiagnosticStage; outcome?: "disabled" | "excluded" | "duplicate" | "suppressed" | "accepted" | "uncertain" | "failed" | "paused";
   reason?: string; exclusion?: string; receiptClaimAttempted?: boolean; generationReached?: boolean; replyOwned?: boolean; error?: unknown;
 }
 const preClaimDiagnosticCodes = new Set(["INVALID_SESSION", "DATABASE_UNAVAILABLE", "INVALID_SESSION_ROWS",
@@ -183,7 +188,7 @@ export function customerSmsSessionExclusion(session: CustomerSmsSession | null, 
  * inbound event can claim one existing-table receipt. An uncertain send stays
  * blocked; human task completion is a separate service and never reaches send. */
 export function createClaudeCustomerSmsService(options: CustomerSmsOptions) {
-  return async (input: CustomerSmsInput): Promise<{ outcome: "disabled" | "excluded" | "duplicate" | "suppressed" | "accepted" | "uncertain" | "failed" }> => {
+  return async (input: CustomerSmsInput): Promise<{ outcome: "disabled" | "excluded" | "duplicate" | "suppressed" | "accepted" | "uncertain" | "failed" | "paused" }> => {
     const initialConfig = options.config();
     if (!initialConfig) return { outcome: "disabled" };
     const config = { ...initialConfig };
@@ -309,6 +314,16 @@ export function createClaudeCustomerSmsService(options: CustomerSmsOptions) {
       const currentConfig = options.config();
       if (!currentConfig || currentConfig.startAt !== config.startAt) {
         await options.store.suppress(claim, "CONFIG_CHANGED"); await reportFailure("CONFIG_CHANGED"); return { outcome: "suppressed" };
+      }
+      if (options.staffHandling) {
+        // Staff typing to this customer: the ready reply waits. Staff still typing after the wait, or a staff text / "Pause AI"
+        // meanwhile: Instinct stands down. Nothing is sent and no task is made; the customer's text stays unread for staff.
+        const typingWait = await options.staffHandling.waitWhileTyping(phone);
+        if (typingWait.stillTyping || await options.staffHandling.isPaused(phone)) {
+          await options.store.suppress(claim, "STAFF_HANDLING");
+          logClaudeCustomerSmsDiagnostic(input, { stage: "preparation", outcome: "suppressed", reason: "STAFF_HANDLING", receiptClaimAttempted, generationReached });
+          return { outcome: "paused" };
+        }
       }
       failurePhase = "preparation";
       // Internal failures are staff-only. Never generate or submit a canned error SMS.

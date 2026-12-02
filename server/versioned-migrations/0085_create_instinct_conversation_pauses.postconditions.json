@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "table": "instinct_conversation_pauses",
+  "columns": [
+    { "name": "phone", "columnType": "varchar(32)", "nullable": false },
+    { "name": "pausedAtMs", "columnType": "bigint unsigned", "nullable": false },
+    { "name": "pausedUntilMs", "columnType": "bigint unsigned", "nullable": false },
+    { "name": "source", "columnType": "varchar(16)", "nullable": false },
+    { "name": "byName", "columnType": "varchar(255)", "nullable": true },
+    { "name": "byAgentId", "columnType": "int", "nullable": true },
+    { "name": "resumedAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "resumedByName", "columnType": "varchar(255)", "nullable": true },
+    { "name": "updatedAtMs", "columnType": "bigint unsigned", "nullable": false }
+  ],
+  "indexes": [
+    { "name": "PRIMARY", "columns": ["phone"], "unique": true }
+  ]
+}
