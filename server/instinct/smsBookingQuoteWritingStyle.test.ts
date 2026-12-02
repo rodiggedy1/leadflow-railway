@@ -310,12 +310,18 @@ describe("ordinary SMS uses the same additive writing rules without changing sha
     expect(h.runner).toHaveBeenCalledTimes(1);
     expect(h.runner.mock.calls[0][0].systemPrompt).toContain(SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS);
   });
-  it("still rejects assistant field evidence instead of treating a formatted question as authority", async () => {
+  // Owner, 2026-12-02: assistant field evidence still never becomes quote facts; the quote update is left out (noted for
+  // staff) and the reply still goes out, with no second attempt.
+  it("still never treats a formatted assistant question as quote authority (quote left out, reply kept)", async () => {
     const input = fixture("Please prepare a NEW standard home quote.");
     const bookingQuote = update(input, { serviceId: "standard" }, "collect");
     bookingQuote.evidence.serviceId = { turnIndex: 1, quote: "service" };
     const h = harness({ replyText: questionReply("en"), task: null, bookingQuote });
-    await expect(h.generate(input)).rejects.toThrow("SMS_QUOTE_EVIDENCE_NOT_CUSTOMER"); expect(h.runner).toHaveBeenCalledTimes(2);
+    const plan = await h.generate(input);
+    expect(plan).not.toHaveProperty("smsBookingQuote");
+    expect(plan.replyText).toBe(questionReply("en"));
+    expect(plan.task?.items.map(item => item.title).join(" ")).toContain("the quote update (SMS_QUOTE_EVIDENCE_NOT_CUSTOMER) was left out");
+    expect(h.runner).toHaveBeenCalledTimes(1);
   });
 });
 

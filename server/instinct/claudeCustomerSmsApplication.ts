@@ -52,14 +52,17 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       return { ...context, leadSource: rows[0].leadSource, smsOptOut: rows[0].smsOptOut, csQueue: rows[0].csQueue };
     },
     readReceivingLine: id => readReceivingLineWithRetry(input, id, createReceivingLineReader),
-    generate: (binding, session, signal) => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
+    // Owner, 2026-12-02: when nothing usable came back even after the retry (for example the AI service is down), the
+    // customer gets the holding text and staff get the task, instead of silence. The checks that keep the reply with the
+    // right customer and conversation, and a cancelled run, still stop it.
+    generate: (binding, session, signal) => withHoldingReply(binding.inboundText, signal, () => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
       signal,
       smsBookingQuote: { readState: quoteStore.read },
       readCustomerRecords: readCustomerRecords,
       runner: options => runInitialLeadDraft({ ...options, cacheTtl: "1h", signal }),
       // Phase 2: save the optional complaint label in the background; never awaited by the reply.
       onQualityComplaint: (complaint, generated) => recordSmsQualityComplaintInBackground(complaint, generated),
-    }))(binding, session),
+    }))(binding, session)),
     store: { ...taskStore, prepare: async (claim, plan, failure) => {
       linkPrepared = false;
       const prepared = await taskStore.prepare(claim, plan, failure);
@@ -132,6 +135,19 @@ export async function readReceivingLineWithRetry(input: CustomerSmsInput, phoneN
       if (!retry) throw error;
       await sleep(delay);
     }
+  }
+}
+
+const KEEP_FAILING = new Set(["CUSTOMER_PLAN_BINDING_MISMATCH", "CUSTOMER_PLAN_HISTORY_MISMATCH", "INVALID_STORED_HISTORY", "CUSTOMER_PLAN_INBOUND_MISMATCH",
+  "SMS_QUOTE_GENERATION_CONTEXT", "SMS_QUOTE_BINDING_MISMATCH", "SMS_QUOTE_STATE_IDENTITY_MISMATCH", "CANCELLED"]);
+export async function withHoldingReply<T>(inboundText: string, signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+  try { return await run(); }
+  catch (error) {
+    const code = error instanceof Error ? error.message : "unknown";
+    if (signal?.aborted || KEEP_FAILING.has(code)) throw error;
+    console.warn("[ClaudeCustomerSMS] no usable reply after the retry; holding text sent", { code: code.slice(0, 80) });
+    const { holdingPlan } = await import("./lenientReply");
+    return holdingPlan(inboundText, code) as T;
   }
 }
 

@@ -186,12 +186,12 @@ export function advanceSmsBookingQuote(
   const patch = smsBookingQuoteUpdateSchema.parse(update);
   validateConversation(context);
   const { binding, originalConversation } = context;
-  if (!binding.inboundText.includes(patch.intentEvidenceQuote)) return fail("SMS_QUOTE_INTENT_NOT_CURRENT_INBOUND");
+  // Owner, 2026-12-02 (#16): the quotes no longer have to be word for word (the reason quote and each fact's quote). Each
+  // fact must still point at a message from this customer in this conversation.
   for (const source of Object.values(patch.evidence)) {
     if (!source) return fail("SMS_QUOTE_INVALID_EVIDENCE");
     const turn = originalConversation[source.turnIndex];
     validateCustomerTurn(turn, binding);
-    if (!turn.content.includes(source.quote)) return fail("SMS_QUOTE_EVIDENCE_NOT_LITERAL");
   }
   const previous = state === null ? null : smsBookingQuoteStateSchema.parse(state);
   if (previous && (previous.sessionId !== binding.sessionId || previous.customerPhone !== binding.fromPhone

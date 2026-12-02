@@ -15,6 +15,7 @@ import { createGenerationRecovery } from "./generationRecovery";
 import { createSmsBookingQuotePresentation } from "./bookingQuotePresentation";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import { historyWindowStart } from "./claudeHistoryWindow";
+import { readInstinctAnswer, withDroppedNote } from "./lenientReply";
 import type { SmsCustomerRecords } from "./smsCustomerRecords";
 import {
   advanceSmsBookingQuote,
@@ -150,6 +151,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     }
     const { previous, nowMs, baseInput } = setup;
     const capture: { output: ExtendedReply | null } = { output: null };
+    // Parts of Instinct's answer left out because they couldn't be used (owner, 2026-12-02): noted for staff, never a failure.
+    let dropped: string[] = [];
     const generateBase = createClaudeCustomerReplyGenerator({
       ...options,
       planInstructions: CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS, // texts: Instinct acts (owner, 2026-12-01)
@@ -183,37 +186,35 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
         options.signal?.throwIfAborted();
         const runner = options.runner ?? runInitialLeadDraft;
         const output = await runner(request);
-        const parsed = extendedReplySchema.parse(JSON.parse(output.finalSmsText));
+        // Read loosely (owner, 2026-12-02): text around the answer, unknown fields, a booking change outside the task or a
+        // half-filled task are repaired; an unusable task or quote update is left out. Only a missing reply is unusable.
+        const read = readInstinctAnswer(output.finalSmsText, binding.inboundText);
+        dropped = read.dropped;
+        const parsed = extendedReplySchema.parse(read.value);
         capture.output = parsed;
         return { finalSmsText: JSON.stringify({ replyText: parsed.replyText, task: parsed.task }) };
       },
     }, invocation);
-    const plan = await generateBase(baseInput);
+    const generated = await generateBase(baseInput);
     const output = capture.output;
     if (output === null) return fail("SMS_QUOTE_GENERATION_OUTPUT");
+    // Leftover template placeholders are removed from the reply instead of failing it (owner, 2026-12-02).
+    const plan = /[{}]/.test(generated.replyText)
+      ? { ...generated, replyText: generated.replyText.replace(/\{\{[^{}]*\}\}/g, "").replace(/[{}]/g, "").replace(/[ \t]{2,}/g, " ").trim() || generated.replyText.replace(/[{}]/g, "") }
+      : generated;
     if (output.bookingQuote === null) {
-      if (output.quoteTextTemplate !== null) return fail("SMS_QUOTE_TEMPLATE_WITHOUT_UPDATE");
       qualityLabel = output.qualityComplaint;
-      return plan;
+      return withDroppedNote(plan, dropped, binding.inboundText);
     }
     const update = output.bookingQuote;
+    try {
     // Pure validation now; the durable preparation transaction repeats it later.
     const advanced = advanceSmsBookingQuote(previous, update, { binding, originalConversation, nowMs });
     // Owner, 2026-12-01: a price, %, "total", "fee" or web address in Instinct's own words no longer rejects the reply.
-    if (/[{}]/.test(plan.replyText)) return fail("SMS_QUOTE_TEMPLATE_IN_REPLY");
+    // Owner, 2026-12-02: the old template is only a language hint now; its shape never fails the reply (the quote text
+    // itself is always the server's own).
     const template = output.quoteTextTemplate;
     const complete = advanced.input !== null && advanced.preview?.success === true;
-    if (template !== null) {
-      // Preserve the old legacy-template validation boundary. A safe price-ready
-      // quote template is validated but discarded until the link details exist.
-      const templateReady = update.action === "quote" ? advanced.preview?.success === true : complete;
-      if (!templateReady) return fail("SMS_QUOTE_TEMPLATE_INCOMPLETE");
-      const neutral = templateNeutralText(template);
-      if (template.split("{{bookingLink}}").length - 1 > 1) return fail("SMS_QUOTE_TEMPLATE_LINK_COUNT");
-      validateClaudeReviewReply(JSON.stringify({ replyText: neutral }), input.protectedIds);
-      // Pure shared validation, not another generation or recovery budget.
-      validateClaudeCustomerReplyPlan(JSON.stringify({ replyText: neutral, task: plan.task }), input);
-    }
     // New output uses only the structured locale hint. Recognize the two existing
     // Spanish legacy quote forms without a classifier or another model turn;
     // their text and placeholder placement are still discarded, never rendered.
@@ -223,9 +224,17 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       ? createSmsBookingQuotePresentation(advanced.preview.priceSnapshot, true, language) : null;
     const missingQuestion = createSmsBookingQuoteMissingQuestion(advanced, update.action, language);
     qualityLabel = output.qualityComplaint;
-    return { ...plan, replyText: missingQuestion ?? plan.replyText,
+    return withDroppedNote({ ...plan, replyText: missingQuestion ?? plan.replyText,
       smsBookingQuote: { previous, update, originalConversation, quoteTextTemplate: presentation,
-        ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } };
+        ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } }, dropped, binding.inboundText);
+    } catch (error) {
+      // A quote update that can't be used is left out; the reply still goes out (owner, 2026-12-02).
+      if (options.signal?.aborted) throw error;
+      qualityLabel = output.qualityComplaint;
+      const code = error instanceof Error ? error.message.slice(0, 60) : "unknown";
+      console.warn("[SmsBookingQuote] quote update left out; reply kept", { code });
+      return withDroppedNote(plan, [...dropped, `the quote update (${code})`], binding.inboundText);
+    }
     });
     reportQualityComplaint(qualityLabel, binding, options.onQualityComplaint);
     return result;
