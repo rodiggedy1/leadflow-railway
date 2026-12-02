@@ -18,6 +18,7 @@ loaded outside the Railway environment named `staging`, it does nothing.
 |---|---|
 | **Firewall** | Every outgoing connection is checked before it opens, whatever library makes it (fetch, axios, Twilio SDK, Google SDK, Stripe SDK, websockets, email/SMTP, raw connections). Allowed: the staging database (exact host and port), the machine itself, and Stripe **only** with a test key. Everything else fails immediately and is logged as `[staging-sim] BLOCKED …`. |
 | **Simulator** | OpenPhone/Quo (texts), Twilio (calls), Vapi (AI calls), Gmail (emails), Google Business (review replies) and ntfy (owner notifications) get a realistic success reply. Nothing leaves staging. Each one is logged, e.g. `[staging-sim] SIMULATED OpenPhone POST … \| SMS to +19992000123: "Hi Alex, …"` |
+| **Quo's limit** | Like the real Quo, OpenPhone/Quo answers "too many requests" (429, Retry-After: 1) once 10 requests were accepted in the last second. The staging-only "Quo and team-text check" (Settings) can also make it refuse the next texts to one fictional number, to test the retry and a final failure. |
 | **Refuses to start** | If staging ever holds a LIVE Stripe key (in any variable), points at a database other than `leadflow_staging`, or has scheduled jobs on (`CRON_DISABLED`/`PREVIEW_MODE` not `true`). |
 | **Self-test** | At every start it proves outside connections are blocked and simulated services answer, then logs `[staging-sim] ACTIVE: self-test passed (6/6)`. If not, staging stops. |
 
