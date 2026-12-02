@@ -33,10 +33,11 @@ export const systemRouter = router({
         return { ok: false, status: "disabled", url: null, error: "OPENPHONE_API_KEY not set", checkedAt: new Date() };
       }
       try {
-        const res = await fetch("https://api.openphone.com/v1/webhooks", {
+        const { quoFetch } = await import("../quoGate");
+        const res = await quoFetch("https://api.openphone.com/v1/webhooks", {
           headers: { "Authorization": apiKey },
           signal: AbortSignal.timeout(8000),
-        });
+        }, { priority: "live", label: "webhook health check" });
         if (!res.ok) {
           return { ok: false, status: "error", url: null, error: `OpenPhone API ${res.status}`, checkedAt: new Date() };
         }

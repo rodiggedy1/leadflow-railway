@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { AuditCursor, AuditMessage, AuditThread } from "../shared/dailyActionAudit";
 import { ENV } from "./_core/env";
 import { normalizePhone } from "./utils/phone";
+import { quoGatedFetch } from "./quoGate";
 import { auditBusinessDate, isValidAuditDate } from "./dailyActionAuditEngine";
 
 const API = "https://api.quo.com/messages";
@@ -12,7 +13,7 @@ const messageId = /^AC[A-Za-z0-9_-]{1,126}$/;
 type ProviderMessage = { id: string; from: string; to: string[]; text: string; phoneNumberId: string | null; direction: "incoming" | "outgoing"; status: string; createdAt: string };
 type EvidenceConfig = { apiKey: string; lineIds: string[]; request: typeof fetch; pause?: (milliseconds: number) => Promise<void> };
 function config(): EvidenceConfig {
-  return { apiKey: ENV.openPhoneApiKey, lineIds: Array.from(new Set([ENV.openPhoneNumberId, ENV.openPhoneCsNumberId, ENV.openPhoneBarkNumberId].filter(Boolean))), request: fetch };
+  return { apiKey: ENV.openPhoneApiKey, lineIds: Array.from(new Set([ENV.openPhoneNumberId, ENV.openPhoneCsNumberId, ENV.openPhoneBarkNumberId].filter(Boolean))), request: quoGatedFetch("live", "daily review: evidence") };
 }
 function validInstant(value: unknown): value is string {
   if (typeof value !== "string") return false;

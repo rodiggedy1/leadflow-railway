@@ -4462,9 +4462,10 @@ If fewer than 3 conversations need attention, return fewer. Return [] if none ar
           while (true) {
             const params = new URLSearchParams({ phoneNumberId: pnId, participants: input.phone, maxResults: '100' });
             if (pageToken) params.set('pageToken', pageToken);
-            const res = await fetch(`https://api.openphone.com/v1/messages?${params}`, {
+            const { quoFetch } = await import('./quoGate');
+            const res = await quoFetch(`https://api.openphone.com/v1/messages?${params}`, {
               headers: { Authorization: apiKey },
-            });
+            }, { priority: "live", label: "reconcile conversation" });
             if (!res.ok) break;
             const json = await res.json() as { data?: any[]; nextPageToken?: string };
             opMessages.push(...(json.data ?? []));

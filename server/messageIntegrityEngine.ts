@@ -19,6 +19,7 @@ import { getDb } from "./db";
 import { conversationSessions, messageIntegrityChecks } from "../drizzle/schema";
 import { and, gte, notLike, sql, eq } from "drizzle-orm";
 import { ENV } from "./_core/env";
+import { quoFetch } from "./quoGate";
 
 const OPENPHONE_API_URL = "https://api.openphone.com/v1/messages";
 const PHONE_NUMBER_IDS = [
@@ -53,9 +54,9 @@ async function fetchOpenPhoneRecentCount(
       if (pageToken) params.set("pageToken", pageToken);
 
       try {
-        const resp = await fetch(`${OPENPHONE_API_URL}?${params}`, {
+        const resp = await quoFetch(`${OPENPHONE_API_URL}?${params}`, {
           headers: { Authorization: apiKey },
-        });
+        }, { priority: "background", label: "nightly message check" });
         if (!resp.ok) break;
         const json = (await resp.json()) as {
           data?: unknown[];

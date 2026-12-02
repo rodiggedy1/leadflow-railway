@@ -144,7 +144,9 @@ export async function handleClaudeStaffCall(callId: string): Promise<void> {
   const db = await getDb();
   if (!db) throw new Error("STAFF_CALL_DATABASE_UNAVAILABLE");
   const readSource = createStaffCallSourceReader({ db, readProvider: async path => {
-    const response = await fetch(`https://api.openphone.com${path}`, { headers: { Authorization: key, Accept: "application/json" } });
+    const { quoFetch } = await import("../quoGate");
+    const response = await quoFetch(`https://api.openphone.com${path}`, { headers: { Authorization: key, Accept: "application/json" } },
+      { priority: "background", label: "staff call details" });
     if (response.status === 404) return null;
     if (!response.ok) throw new Error("STAFF_CALL_SOURCE_UNAVAILABLE");
     return response.json();

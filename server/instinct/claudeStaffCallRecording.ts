@@ -1,9 +1,10 @@
 export function createStaffCallRecordingReader(options: { key: string; fetch?: typeof fetch }) {
   return async (providerCallId: string): Promise<string | null> => {
     if (!options.key || !/^AC.+$/.test(providerCallId)) return null;
-    const response = await (options.fetch ?? fetch)(`https://api.openphone.com/v1/call-recordings/${encodeURIComponent(providerCallId)}`, {
-      headers: { Authorization: options.key, Accept: "application/json" }, redirect: "error",
-    });
+    const url = `https://api.openphone.com/v1/call-recordings/${encodeURIComponent(providerCallId)}`;
+    const init: RequestInit = { headers: { Authorization: options.key, Accept: "application/json" }, redirect: "error" };
+    const response = options.fetch ? await options.fetch(url, init)
+      : await (await import("../quoGate")).quoFetch(url, init, { priority: "live", label: "call recording" });
     if (response.status === 404) return null;
     if (!response.ok) throw new Error("STAFF_CALL_RECORDING_UNAVAILABLE");
     const result = await response.json();

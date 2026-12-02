@@ -16,7 +16,7 @@ import {
   BOOKING_ACTION_CHANNEL, BOOKING_ACTION_QUICK_ACTION, CLAUDE_BOOKING_ACTIONS_ENABLED, bookingActionKey, dismissedBookingActionKey,
   bookingActionRecordSchema, bookingActionRequestSchema, bookingConfirmationText, formatArrivalWindow, formatBookingDate,
   bookingActionTypeSchema, formatBookingTime, isVisitChangeType, modelBookingActionSchema, modelTeamTranslationsSchema, teamLanguageOf, teamNoticeDraft,
-  type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView,
+  TEAM_TEXT_NOT_TODAY_NOTE, type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView,
   type Autopilot, type BookingActionVisit, type TeamLanguage, type TeamNotice, type TeamRecipient,
 } from "../../shared/claudeBookingActions";
 import { getPublicBookingArrivalPreference } from "../../shared/publicBookingPricing";
@@ -470,7 +470,11 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
     const plan = visitChange.plan;
     change = { scope: plan?.scope ?? request.scope ?? "visit", recurring: plan?.recurring ?? false, laterVisitCount: plan ? plan.changed.length - 1 : 0,
       nextVisit: plan?.continuation ? { date: plan.continuation.date, time: plan.continuation.time } : null, team: visitChange.team, currentTeamName: job.teamName };
-    if (request.type === "update_instructions") teamRecipient = publicRecipient(await teamRecipientFor(q, job));
+    // Team text only for a cleaning today (owner, 2026-12-02); otherwise the instructions are saved for the portal.
+    if (request.type === "update_instructions") {
+      if (job.teamId && job.jobDate !== today) warnings.push(TEAM_TEXT_NOT_TODAY_NOTE);
+      else teamRecipient = publicRecipient(await teamRecipientFor(q, job));
+    }
     return done(resolved, null, booking.paymentStatus);
   }
   if (request.type === "reschedule_visit") {
@@ -1189,6 +1193,8 @@ async function approvedTeamNotice(tx: Tx, request: BookingActionRequest, task: C
   // No team on the appointment yet (owner, 2026-12-01): there is nobody to text, which is not a failure. The instructions
   // are on the appointment, so the team sees them once assigned.
   if (!job.teamId) return null;
+  // Not today (Eastern): no team text; the instructions are on the appointment for the team's portal (owner, 2026-12-02).
+  if (job.jobDate !== getEasternBusinessDate(now)) return null;
   if (!approved) return fail("PRECONDITION_FAILED", "The team message is missing. Refresh the page and review the card.");
   const recipient = await teamRecipientFor(tx, job);
   const customerName = (await (await import("./customerNameFromBooking")).withBookingName(tx, task)).customerName ?? null; // owner, 2026-12-01

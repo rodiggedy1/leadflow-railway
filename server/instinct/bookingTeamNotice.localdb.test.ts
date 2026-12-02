@@ -7,7 +7,7 @@ import mysql from "mysql2/promise";
 import { eq } from "drizzle-orm";
 import { bookingAssignments, bookings, bookingSeries, cleanerProfiles, leadflowJobs, schedulingTeams } from "../../drizzle/schema";
 import { createPublicBookingPriceSnapshot } from "../../shared/publicBookingPricing";
-import { teamNoticeDraft } from "../../shared/claudeBookingActions";
+import { TEAM_TEXT_NOT_TODAY_NOTE, teamNoticeDraft } from "../../shared/claudeBookingActions";
 import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "../leadflowJobsService";
 import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "../bookingLifecycleService";
 import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
@@ -37,8 +37,10 @@ function fakeTexts(answer: () => Promise<{ success: boolean; messageId?: string;
   };
   return { sent, deps };
 }
-async function series(phone: string, teamId: number, teamName: string) {
-  const n = ++seq, first = addDays(today(), -11), now = new Date();
+/** A weekly series whose next appointment is `nextIn` days from today (default: today — team texts go out only for a
+ * same-day cleaning, owner 2026-12-02). */
+async function series(phone: string, teamId: number, teamName: string, nextIn = 0) {
+  const n = ++seq, first = addDays(today(), nextIn - 14), now = new Date();
   const snapshot = createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 1, homeType: "House",
     condition: 5, maidCount: 1, hourCount: 1, extras: [], recurrence: "weekly" } as any);
   const [inserted] = await db.insert(bookings).values({ publicBookingNumber: `B-TN${Date.now()}${n}`, idempotencyKey: `00000000-0000-4000-8000-${String(Date.now()).slice(-8)}${String(n).padStart(4, "0")}`,
@@ -58,8 +60,8 @@ async function series(phone: string, teamId: number, teamName: string) {
     customerNotes: "Gate code on file", jobTotalCents: 18000, ...extra } as any))[0] as any).insertId);
   await visit(first, { bookingStatus: "completed", nextOccurrenceCreatedAt: now });
   await visit(addDays(first, 7), { bookingStatus: "completed", nextOccurrenceCreatedAt: now });
-  const next = await visit(addDays(today(), 3));
-  return { b, next, nextDate: addDays(today(), 3) };
+  const next = await visit(addDays(today(), nextIn));
+  return { b, next, nextDate: addDays(today(), nextIn) };
 }
 async function task(phone: string, proposal: unknown) {
   const persistence = createClaudeCustomerTaskPersistence(), inbound = `Hi! ${INSTRUCTIONS} Thanks`;
@@ -78,8 +80,8 @@ const proposal = (visitDate: string, translations: unknown = { es: SPANISH, pt: 
 /** What the card sends on Approve: the team and the exact message it shows (built from the saved change and LeadFlow's check). */
 async function cardApproval(id: number) {
   const view = (await actions.getBookingActionView(db, id))!;
-  const recipient = view.assessment!.teamRecipient!, visit = view.assessment!.visit!;
-  const notice = recipient.problem ? { cleanerProfileId: null, text: null }
+  const recipient = view.assessment!.teamRecipient, visit = view.assessment!.visit!;
+  const notice = !recipient || recipient.problem ? { cleanerProfileId: null, text: null }
     : { cleanerProfileId: recipient.cleanerProfileId, text: teamNoticeDraft({ request: view.record.request, language: recipient.language, customerName: "Fiona Fictional", date: visit.date, time: visit.time }).text };
   return { view, notice, jobId: visit.jobId, revision: view.record.revision };
 }
@@ -235,5 +237,30 @@ run("Team notice for approved instructions on a real local TiDB (fake text servi
     expect(skipView.record.request.teamTranslations).toBeUndefined(); expect(skipView.assessment!.teamRecipient).toBeUndefined();
     await actions.executeBookingAction(db, skip, { revision: 1, jobId: skipView.assessment!.visit!.jobId, availabilityConfirmed: true }, ana);
     expect((await record(skip)).teamNotice).toBeUndefined();
+  });
+  it("a cleaning on another day (owner, 2026-12-02): instructions saved and verified, no team text, and the card says why", async () => {
+    for (const nextIn of [1, 2]) { // tomorrow, and later: only a cleaning today is texted
+      const phone = newPhone(), s = await series(phone, teamEs, "Equipo Uno (Fictional)", nextIn);
+      const id = await task(phone, proposal(s.nextDate));
+      const { view, notice } = await cardApproval(id);
+      expect(view.assessment).toMatchObject({ executable: true });
+      expect(view.assessment!.teamRecipient).toBeUndefined();
+      expect(view.assessment!.warnings).toContain(TEAM_TEXT_NOT_TODAY_NOTE);
+      expect(notice).toEqual({ cleanerProfileId: null, text: null });
+      const texts = fakeTexts(async () => ({ success: true, messageId: "MSG-LATER" }));
+      const done = await approve(id, texts.deps);
+      expect(done.status).toBe("verified");
+      expect(done.teamNotice ?? null).toBeNull();
+      expect(texts.sent).toHaveLength(0);
+      expect((await db.select().from(leadflowJobs).where(eq(leadflowJobs.id, s.next)))[0].customerNotes).toBe(`Gate code on file\n${INSTRUCTIONS}`);
+    }
+    // Shown as "not texted" before midnight, approved after midnight when that cleaning is today: no surprise text —
+    // the card no longer matches, so staff review it again.
+    const phone = newPhone(), s = await series(phone, teamEn, "Team Two (Fictional)", 1);
+    const id = await task(phone, proposal(s.nextDate));
+    const { revision, jobId } = await cardApproval(id);
+    await expect(actions.executeBookingAction(db, id, { revision, jobId, availabilityConfirmed: true, teamNotice: { cleanerProfileId: null, text: null } }, ana,
+      { now: new Date(Date.now() + 86_400_000) })).rejects.toThrow(/team message changed/);
+    expect((await record(id)).status).toBe("proposed");
   });
 });

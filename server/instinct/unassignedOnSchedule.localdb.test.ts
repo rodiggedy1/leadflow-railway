@@ -9,6 +9,7 @@ import { appSettings, bookingAssignments, bookings, cleanerProfiles, leadflowJob
 import { createCanonicalBookingInput, createCanonicalPricingInput, type CanonicalBookingDraft } from "../../shared/canonicalBooking";
 import { calculatePublicBookingPrice, PUBLIC_BOOKING_PRICING_VERSION } from "../../shared/publicBookingPricing";
 import { createBookingArrivalPreference } from "../../shared/bookingArrival";
+import { TEAM_TEXT_NOT_TODAY_NOTE } from "../../shared/claudeBookingActions";
 import { buildPreparedCanonicalBooking } from "../bookingsService";
 import { persistCanonicalBooking } from "../canonicalBookingPersistence";
 import { placeNativeBookingOnSchedule, syncNativeBookingOperationalProjection } from "../bookingLifecycleService";
@@ -206,16 +207,31 @@ run("Every booking on the schedule, team or not, and the AI changing it (local T
     expect(f.texts.map(text => text.to)).toEqual([b.phone]); // the customer only
   });
 
-  it("a booking WITH a team is unchanged: the team is still texted about instructions", async () => {
-    const b = await booked();
-    await db.insert(bookingAssignments).values({ bookingId: b.bookingId, teamId: team, teamName: "Fictional Team U", status: "assigned", assignedAt: new Date(), createdAt: new Date(), updatedAt: new Date() });
-    await placeBookedBookingOnSchedule(b.bookingId);
+  it("a booking WITH a team: texted about instructions for a cleaning today; a later day is saved for the portal, not texted (owner, 2026-12-02)", async () => {
+    const withTeam = async (inDays?: number) => {
+      const b = await booked(inDays === undefined ? {} : { inDays });
+      await db.insert(bookingAssignments).values({ bookingId: b.bookingId, teamId: team, teamName: "Fictional Team U", status: "assigned", assignedAt: new Date(), createdAt: new Date(), updatedAt: new Date() });
+      await placeBookedBookingOnSchedule(b.bookingId);
+      return b;
+    };
     const quote = "Please use the back door";
+    const b = await withTeam(0);
     const id = await request(b.phone, quote, { type: "update_instructions", visitDate: b.date, newDate: null, newTime: null, evidenceQuote: quote, scope: "visit", instructions: "Use the back door" });
     const f = fakes();
     await runBookingAutopilot(db, id, f.deps);
     expect((await actions.getBookingActionView(db, id))!.record.teamNotice).toMatchObject({ status: "sent", teamName: "Fictional Team U" });
     expect(f.texts.map(text => text.to)).toEqual(expect.arrayContaining(["+13025550911", b.phone]));
+
+    const later = await withTeam(); // six days ahead
+    const laterId = await request(later.phone, quote, { type: "update_instructions", visitDate: later.date, newDate: null, newTime: null, evidenceQuote: quote, scope: "visit", instructions: "Use the back door" });
+    const g = fakes();
+    await runBookingAutopilot(db, laterId, g.deps);
+    const saved = (await actions.getBookingActionView(db, laterId))!.record;
+    expect(saved.teamNotice ?? null).toBeNull();
+    expect(saved.autopilot).toMatchObject({ outcome: "resolved" });
+    expect(saved.autopilot!.done).toContain(TEAM_TEXT_NOT_TODAY_NOTE);
+    expect(g.texts.map(text => text.to)).not.toContain("+13025550911");
+    expect((await visits(later.bookingId))[0].customerNotes).toContain("Use the back door");
   });
 
   it("one-time catch-up: lists only booked upcoming bookings without an appointment; puts the confirmed ones on; records the run; once only", async () => {

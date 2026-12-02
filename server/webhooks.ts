@@ -25,6 +25,7 @@ import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { conversationSessions, alwaysOnEnrollments, smsOptOuts, jobSmsReplies, cleanerJobs, cleanerProfiles, cleanerRatingSmsLog, openphoneCallRecordings, opsChatMessages, completedJobs, quoteLeads, agents, candidates, nurtureEnrollments, missedCalls, confirmationCalls, smsCampaignRecipients, csMissions, madisonSmsDrafts } from "../drizzle/schema";
 import { sendSms, fetchCallRecordings } from "./openphone";
+import { quoFetch } from "./quoGate";
 import { createQuoteLink, updateQuoteAddress } from "./quoteLink";
 import { transcribeAudio } from "./_core/voiceTranscription";
 import { processLeadReply } from "./conversationEngine";
@@ -2366,7 +2367,7 @@ async function handleCsInboundMessage(msg: any) {
         let found = false;
         do {
           const url = `https://api.openphone.com/v1/contacts?pageSize=100${pageToken ? `&pageToken=${pageToken}` : ""}`;
-          const opRes = await fetch(url, { headers: { Authorization: opApiKey, "Content-Type": "application/json" } });
+          const opRes = await quoFetch(url, { headers: { Authorization: opApiKey, "Content-Type": "application/json" } }, { priority: "live", label: "contact name lookup" });
           if (!opRes.ok) break;
           const opData = await opRes.json() as any;
           const contacts: any[] = opData?.data ?? [];
@@ -2957,9 +2958,9 @@ async function handleCsOutboundMessage(msg: any) {
   const outboundUserId: string | undefined = msg.userId;
   if (outboundUserId) {
     try {
-      const uRes = await fetch(`https://api.openphone.com/v1/users/${encodeURIComponent(outboundUserId)}`, {
+      const uRes = await quoFetch(`https://api.openphone.com/v1/users/${encodeURIComponent(outboundUserId)}`, {
         headers: { Authorization: process.env.OPENPHONE_API_KEY ?? "" },
-      });
+      }, { priority: "live", label: "staff name lookup" });
       if (uRes.ok) {
         const uJson = await uRes.json() as any;
         const u = uJson?.data;
@@ -3143,6 +3144,11 @@ async function handleSyncedOutboundReply(
  *
  * Returns { added, newestOutboundTs } so callers can instrument results.
  */
+export const OUTBOUND_SYNC_USERS_TTL_MS = 5 * 60_000;
+let _outboundSyncUsersCache: { at: number; map: Record<string, string> } | null = null;
+/** Tests only. */
+export function resetOutboundSyncUsersCacheForTests(): void { _outboundSyncUsersCache = null; }
+
 export async function syncAllOutboundMessages(leadPhone: string, sessionId: number): Promise<{ added: number; newestOutboundTs: number | null }> {
   const db = await getDb();
   if (!db) return;
@@ -3165,19 +3171,26 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
     return;
   }
 
-  // Build userId → name map once, shared across all number fetches.
-  const opUserMap: Record<string, string> = {};
-  try {
-    const usersRes = await fetch("https://api.openphone.com/v1/users", {
-      headers: { Authorization: apiKey },
-    });
-    if (usersRes.ok) {
-      const usersJson = await usersRes.json() as any;
-      for (const u of (usersJson?.data ?? [])) {
-        if (u.id) opUserMap[u.id] = `${u.firstName ?? ""} ${u.lastName ?? ""}`.trim();
+  // Build userId → name map once, shared across all number fetches. The staff list rarely changes, so a
+  // successful answer is reused for OUTBOUND_SYNC_USERS_TTL_MS instead of asking Quo again for every
+  // conversation (the 2-minute reply check used to ask up to 50 times per run). Failures are never cached.
+  let opUserMap: Record<string, string> = {};
+  if (_outboundSyncUsersCache && Date.now() - _outboundSyncUsersCache.at < OUTBOUND_SYNC_USERS_TTL_MS) {
+    opUserMap = _outboundSyncUsersCache.map;
+  } else {
+    try {
+      const usersRes = await quoFetch("https://api.openphone.com/v1/users", {
+        headers: { Authorization: apiKey },
+      }, { priority: "background", label: "reply check: staff list" });
+      if (usersRes.ok) {
+        const usersJson = await usersRes.json() as any;
+        for (const u of (usersJson?.data ?? [])) {
+          if (u.id) opUserMap[u.id] = `${u.firstName ?? ""} ${u.lastName ?? ""}`.trim();
+        }
+        _outboundSyncUsersCache = { at: Date.now(), map: opUserMap };
       }
-    }
-  } catch { /* ignore — fall back to "OpenPhone" */ }
+    } catch { /* ignore — fall back to "OpenPhone" */ }
+  }
 
   // Fetch messages from each number separately and collect into one array.
   const allMessages: any[] = [];
@@ -3185,9 +3198,9 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
     const fetchForNumber = async (attempt: number): Promise<void> => {
       try {
         const url = `https://api.openphone.com/v1/messages?phoneNumberId=${encodeURIComponent(phoneNumberId)}&participants=${encodeURIComponent(leadPhone)}&maxResults=50`;
-        const res = await fetch(url, {
+        const res = await quoFetch(url, {
           headers: { Authorization: apiKey, "Content-Type": "application/json" },
-        });
+        }, { priority: "background", label: "reply check: messages" });
         if (!res.ok) {
           if (attempt < 2) {
             console.warn(`[Sync] OpenPhone API ${res.status} for ${leadPhone} / ${phoneNumberId} — retrying in 2s`);

@@ -13,7 +13,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { cleanerProfiles, leadflowJobs, schedulingTeams, teamAvailabilityCheckins, teamDayConfig, teamDayUnavailability } from "../../drizzle/schema";
 import {
   AUTOPILOT_MASTER_SETTING, LEADFLOW_AI_ACTOR, autopilotSettingDefault, autopilotSettingFor, extrasWords, formatArrivalWindow, formatBookingDate, formatBookingTime, teamNoticeDraft,
-  type Autopilot, type BookingActionAssessment, type BookingActionRecord,
+  TEAM_TEXT_NOT_TODAY_NOTE, type Autopilot, type BookingActionAssessment, type BookingActionRecord,
 } from "../../shared/claudeBookingActions";
 import type { CustomerTask } from "../../shared/claudeCustomerTasks";
 import type { BookingActionDb } from "./claudeBookingActions";
@@ -101,6 +101,8 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   for (const warning of assessment!.warnings) if (/^(Short gap|The customer didn't state a time|The customer asked for)/.test(warning)) done.push(`Note: ${warning}`);
   // Money on a cancelled or skipped booking is left as it is (owner, 2026-12-01): noted, and the task is still handled.
   for (const warning of assessment!.warnings) if (/^Money on this booking/.test(warning)) done.push(warning);
+  // Instructions for a cleaning on another day: saved for the team's portal, no team text (owner, 2026-12-02).
+  for (const warning of assessment!.warnings) if (warning === TEAM_TEXT_NOT_TODAY_NOTE) done.push(warning);
   if (record.request.type === "reschedule_visit") {
     // Flagged for staff; the customer's reschedule itself goes ahead. A schedule change checks every moved appointment.
     const ids = current.execution!.series?.moved.map(move => move.jobId) ?? [current.execution!.jobId], conflicts: string[] = [];
