@@ -23,7 +23,7 @@ const compiled = ts.transpileModule(`${drawerSource}\nexports.Drawer = SmsConver
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const between = (start: string, end: string) => source.slice(source.indexOf(start), source.indexOf(end));
 const icon = () => React.createElement("svg");
-const iconNames = ["Users", "Eye", "X", "CalendarClock", "Sparkles", "ChevronRight", "Loader2", "RefreshCw", "ChevronDown", "Pencil", "Send"];
+const iconNames = ["Users", "Eye", "X", "CalendarClock", "Sparkles", "ChevronRight", "Loader2", "RefreshCw", "ChevronDown", "Pencil", "Send", "CircleDollarSign"];
 
 type Conversation = {
   id: number; leadName: string | null; leadPhone: string | null; leadSource: string | null;

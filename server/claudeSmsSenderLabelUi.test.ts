@@ -80,7 +80,7 @@ function workspace(options: { initial?: boolean; history?: unknown[] } = {}) {
     ClaudeSmsConversationTasks: timeline, customerSmsTaskMessageAnchors: actualSmsTaskMessageAnchors, Fragment: React.Fragment,
     // "What Instinct knows" (owner, 2026-12-01): its own read-only panel, rendered as nothing in this drawer test.
     InstinctCustomerCard: () => null,
-    ...Object.fromEntries(["Users", "Eye", "X", "CalendarClock", "Sparkles", "ChevronRight", "Loader2", "RefreshCw", "ChevronDown", "Pencil", "Send"].map(name => [name, icon])), Avatar: avatar,
+    ...Object.fromEntries(["Users", "Eye", "X", "CalendarClock", "Sparkles", "ChevronRight", "Loader2", "RefreshCw", "ChevronDown", "Pencil", "Send", "CircleDollarSign"].map(name => [name, icon])), Avatar: avatar,
     smsConversationName: (value: any) => value.leadName, customerPortraitFor: () => "/synthetic.png", displayLeadSource: () => "CS", renderMessageBody: (value: string) => value, formatTime: () => "10:00 AM",
     fetch: fetchMock, crypto: { randomUUID: () => REQUEST }, AbortController, TextDecoder, console: { warn: vi.fn() }, requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(), Date,
     QUOTE_EXTRA_ICONS: {}, QUOTE_EXTRA_OPTIONS: [], firstName: (value: string) => value.split(" ")[0], quoteHomeType: () => "Home", window: { location: { origin: "https://synthetic.invalid" } },

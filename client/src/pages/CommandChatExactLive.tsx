@@ -415,17 +415,6 @@ function dateLabel(value: number) {
   return new Date(value).toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-function bookingDateLabel(date: string, businessDate: string) {
-  if (date === businessDate) return "Today";
-  const [year, month, day] = date.split("-").map(Number);
-  if (!year || !month || !day) return date;
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    month: "short",
-    day: "numeric",
-  }).format(new Date(Date.UTC(year, month - 1, day, 12)));
-}
-
 function scheduleTimeLabel(value: string | number | null) {
   if (value == null) return "Time pending";
   const time = typeof value === "number" ? value : new Date(value).getTime();
@@ -2489,10 +2478,6 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
     ? thumbtackHistory : null;
   const displayHistoryLoading = thumbtackHistorySessionId > 0 ? thumbtackHistoryLoading : historyLoading;
   const displayHistoryError = thumbtackHistorySessionId > 0 ? thumbtackHistoryError : historyError;
-  const { data: clientProfile } = trpc.leadflowJobs.customerProfile.useQuery(
-    { phone: contextPhone },
-    { enabled: !isTeamConversation && Boolean(conversation.leadPhone), staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 60_000 },
-  );
   const { data: teamIdentity } = trpc.leadflowJobs.teamIdentityByPhone.useQuery(
     { phone: contextPhone },
     { enabled: isTeamConversation && Boolean(conversation.leadPhone), staleTime: 5 * 60_000, refetchOnWindowFocus: false },
@@ -2840,9 +2825,7 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
     });
   };
   return <div className="ccc-live-sms-backdrop" onMouseDown={onClose}><aside className="ccc-live-sms-drawer" onMouseDown={(event) => event.stopPropagation()}>
-    <header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team"><Users /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}<span><strong>{name}{!isTeamConversation && <em className="ccc-live-sms-drawer-source">{lead?.sourceLabel || displayLeadSource(conversation.leadSource)}</em>}</strong><small>{isTeamConversation ? "Team text conversation" : conversation.leadPhone || "Text conversation"}</small></span></div><div className="ccc-live-sms-drawer-header-actions">{!isTeamConversation && lead && <button type="button" className="ccc-live-sms-drawer-detail" aria-label={`View lead details for ${name}`} title="View lead details" onClick={() => onOpenLeadDetails(lead)}><Eye /></button>}<button type="button" aria-label="Close text conversation" onClick={onClose}><X /></button></div></header>
-    {!isTeamConversation && clientProfile?.upcoming && (() => { const isToday = clientProfile.upcoming.date === businessDate; const etaLabel = teamRouteEtaLabel(clientProfile.upcoming.jobStatus, clientProfile.upcoming.etaTimestamp); return <section className="ccc-live-sms-booking-context" aria-label="Client's next booking"><div><CalendarClock /><span><b>Next booking</b><small>{bookingDateLabel(clientProfile.upcoming.date, businessDate)}</small></span></div><strong>{clientProfile.upcoming.serviceName || "Scheduled service"}</strong><small>{clientProfile.upcoming.teamName || "Team pending"}</small>{isToday && <span className={`ccc-live-sms-job-status ccc-live-sms-booking-status ${teamRouteStatusClass(clientProfile.upcoming.jobStatus)}`}><TeamRouteStatusIcon status={clientProfile.upcoming.jobStatus} /><b>{teamRouteStatusLabel(clientProfile.upcoming.jobStatus)}</b>{etaLabel && <small>{etaLabel}</small>}</span>}</section>; })()}
-    {!isTeamConversation && <button type="button" className="ccc-live-sms-quote-assistant-trigger" onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}><Sparkles />{prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"}</button>}
+    <header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team"><Users /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}<span><strong>{name}{!isTeamConversation && <em className="ccc-live-sms-drawer-source">{lead?.sourceLabel || displayLeadSource(conversation.leadSource)}</em>}</strong><small>{isTeamConversation ? "Team text conversation" : conversation.leadPhone || "Text conversation"}</small></span></div><div className="ccc-live-sms-drawer-header-actions">{!isTeamConversation && <button type="button" className="ccc-live-sms-drawer-quote" aria-label={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} title={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} aria-busy={prepareQuoteAssistant.isPending} onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}>{prepareQuoteAssistant.isPending ? <Loader2 className="animate-spin" /> : <CircleDollarSign />}</button>}{!isTeamConversation && lead && <button type="button" className="ccc-live-sms-drawer-detail" aria-label={`View lead details for ${name}`} title="View lead details" onClick={() => onOpenLeadDetails(lead)}><Eye /></button>}<button type="button" aria-label="Close text conversation" onClick={onClose}><X /></button></div></header>
     {/* What Instinct knows (owner, 2026-12-01): the AI's own booking information for this customer, read-only. */}
     {!isTeamConversation && conversation.id > 0 && <InstinctCustomerCard sessionId={conversation.id} />}
     {isTeamConversation && activeScheduleTeam && <section className="ccc-live-sms-team-schedule" aria-label={`${activeScheduleTeam.name} schedule for today`}><header><span><CalendarClock />Today&apos;s schedule</span><b>{teamRoute.length} {teamRoute.length === 1 ? "stop" : "stops"}</b></header>{teamRoute.length ? <ol>{teamRoute.slice(0, 4).map((job) => { const etaLabel = teamRouteEtaLabel(job.jobStatus, job.etaTimestamp); return <li key={job.id}><time>{scheduleTimeLabel(job.serviceDateTime)}</time><strong>{job.customerName || "Customer"}</strong><span className={`ccc-live-sms-job-status ${teamRouteStatusClass(job.jobStatus)}`}><TeamRouteStatusIcon status={job.jobStatus} /><b>{teamRouteStatusLabel(job.jobStatus)}</b>{etaLabel && <small>{etaLabel}</small>}</span></li>; })}</ol> : <p>No scheduled stops today.</p>}{teamRoute.length > 4 && <a href="/admin/schedule">View all {teamRoute.length} stops <ChevronRight /></a>}</section>}

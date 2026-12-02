@@ -15,17 +15,11 @@ describe("Command Chat SMS booking context", () => {
     const teamLookupEnd = jobsRouter.indexOf("customerConversationSession: opsChatProcedure", teamLookupStart);
     const teamLookup = jobsRouter.slice(teamLookupStart, teamLookupEnd);
 
-    expect(page).toContain("trpc.leadflowJobs.customerProfile.useQuery");
     expect(page).toContain("trpc.leadflowJobs.teamIdentityByPhone.useQuery");
     expect(page).toContain("trpc.leadflowSchedule.getSchedule.useQuery");
-    expect(page).toContain('className="ccc-live-sms-booking-context"');
     expect(page).toContain('className="ccc-live-sms-team-schedule"');
-    expect(page).toContain("bookingDateLabel(clientProfile.upcoming.date, businessDate)");
     expect(page).toContain("team.launch27TeamId === teamIdentity.launch27TeamId");
     expect(page).toContain("job.assignment?.teamId === activeScheduleTeam.id");
-    expect(page).toContain("function bookingDateLabel");
-    expect(page).toContain('if (date === businessDate) return "Today";');
-    expect(styles).toContain(".ccc-live-sms-booking-context");
     expect(styles).toContain(".ccc-live-sms-team-schedule");
 
     expect(teamLookupStart).toBeGreaterThanOrEqual(0);
@@ -64,9 +58,7 @@ describe("Command Chat SMS booking context", () => {
     expect(styles).toContain("padding-left:0;border-left:0");
   });
 
-  it("keeps customer bookings compact and shows owned progress only on today's booking", () => {
-    const page = read("client/src/pages/CommandChatExactLive.tsx");
-    const styles = read("client/src/pages/command-chat-exact-live.css");
+  it("the booking lookup behind the old Next booking card is unchanged on the server", () => {
     const jobsRouter = read("server/leadflowJobsRouter.ts");
     const customerProfileStart = jobsRouter.indexOf("customerProfile: opsChatProcedure");
     const customerProfileEnd = jobsRouter.indexOf("teamIdentityByPhone: opsChatProcedure", customerProfileStart);
@@ -81,12 +73,30 @@ describe("Command Chat SMS booking context", () => {
     expect(customerProfile).toContain("etaTimestamp: row.etaTimestamp");
     expect(customerProfile).not.toContain("cleaner" + "Jobs");
 
-    expect(page).toContain("clientProfile.upcoming.date === businessDate");
-    expect(page).toContain("teamRouteEtaLabel(clientProfile.upcoming.jobStatus, clientProfile.upcoming.etaTimestamp)");
-    expect(page).toContain("clientProfile.upcoming.teamName || \"Team pending\"");
-    expect(page).not.toContain("clientProfile.upcoming.address");
-    expect(page).not.toContain("clientProfile.upcoming.bedrooms");
-    expect(page).toContain("refetchInterval: 60_000");
-    expect(styles).toContain(".ccc-live .ccc-live-sms-booking-status");
+  });
+
+  // Owner, 2026-12-02: "What Instinct knows" is the only booking card; Create quote with AI is a dollar icon in the header.
+  it("customer conversations show What Instinct knows and no separate Next booking card", () => {
+    const page = read("client/src/pages/CommandChatExactLive.tsx");
+    expect(page).not.toContain("ccc-live-sms-booking-context");
+    expect(page).not.toContain('aria-label="Client\'s next booking"');
+    expect(page).not.toContain("clientProfile");
+    expect(page).not.toContain("leadflowJobs.customerProfile");
+    expect(page).toContain("{!isTeamConversation && conversation.id > 0 && <InstinctCustomerCard sessionId={conversation.id} />}");
+  });
+
+  it("Create quote with AI is a dollar icon in the conversation header that opens the same quote assistant", () => {
+    const page = read("client/src/pages/CommandChatExactLive.tsx");
+    const styles = read("client/src/pages/command-chat-exact-live.css");
+    const headerActions = page.slice(page.indexOf('<div className="ccc-live-sms-drawer-header-actions">'), page.indexOf("</div></header>", page.indexOf('<div className="ccc-live-sms-drawer-header-actions">')));
+    expect(headerActions).toContain('className="ccc-live-sms-drawer-quote"');
+    expect(headerActions).toContain("onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}");
+    expect(headerActions).toContain('"Create quote with AI"');
+    expect(headerActions).toContain("<CircleDollarSign />");
+    expect(headerActions.indexOf("ccc-live-sms-drawer-quote")).toBeLessThan(headerActions.indexOf("ccc-live-sms-drawer-detail"));
+    expect(page).not.toContain("ccc-live-sms-quote-assistant-trigger");
+    expect(page).toContain("prepareQuoteAssistant.mutate({ conversationContext: smsConversationContext, leadFacts: quoteAssistantLeadFacts(lead) });");
+    expect(styles).toContain(".ccc-live .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-quote");
+    expect(styles).not.toContain(".ccc-live-sms-quote-assistant-trigger");
   });
 });
