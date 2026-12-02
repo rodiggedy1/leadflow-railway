@@ -46,13 +46,22 @@ function answerObject(raw: string, dropped: string[]): Record<string, unknown> {
     }
     if (parsedObjects.length && hasReply(parsedObjects[parsedObjects.length - 1])) return parsedObjects[parsedObjects.length - 1];
   }
-  if (parsedObjects.length) return parsedObjects[0];
+  // (An object without a reply, e.g. only the inner booking change, is not the answer: look for the reply text below.)
   // Last resort: the reply text alone (the rest of the answer can't be read).
   const match = unfenced.match(/"(?:replyText|reply|message)"\s*:\s*"((?:[^"\\]|\\.)*)"/);
   if (match) {
     try {
       const replyText = JSON.parse(`"${match[1]}"`) as string;
-      if (replyText.trim()) { dropped.push("the rest of Instinct's answer (it couldn't be read)"); return { replyText }; }
+      if (replyText.trim()) {
+        // The booking change, if it can still be read on its own, is kept (owner, 2026-12-02).
+        const at = unfenced.indexOf('"bookingAction"');
+        const change = at === -1 ? null : objectsIn(unfenced.slice(at)).map(candidate => {
+          for (const form of [candidate, repaired(candidate)]) { try { return object(JSON.parse(form)); } catch { /* next */ } }
+          return null;
+        }).find(Boolean) ?? null;
+        dropped.push(change ? "the rest of Instinct's answer except the booking change (it couldn't be read)" : "the rest of Instinct's answer (it couldn't be read)");
+        return change ? { replyText, bookingAction: change } : { replyText };
+      }
     } catch { /* not usable */ }
   }
   throw new UnusableReplyError(raw.slice(0, 300));

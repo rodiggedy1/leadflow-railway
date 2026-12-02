@@ -420,4 +420,25 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect((await view(unknown.id)).record.autopilot!.remaining.join(" ")).toContain("carpet shampoo isn't on the price list, so staff set the price.");
     expect(f.texts).toHaveLength(0); expect((await jobOf(c.next)).jobTotalCents).toBe(18000);
   });
+
+  // Owner, 2026-12-02: "add inside the fridge" got a reply but no change. A booking change is now repaired, never silently dropped.
+  it("NEAR-MISS booking changes are repaired: no date/time fields, other names, extras as plain words, no visit date (= the next cleaning)", async () => {
+    const c1 = await customer({ nextInDays: 6 }), quote = "Can you add inside the fridge please";
+    const a = await request(c1, quote, { type: "update_instructions", visitDate: c1.nextDate, evidenceQuote: quote, extras: [{ name: "inside fridge", action: "add" }] }); // no newDate/newTime
+    expect(await runBookingAutopilot(db, a.id, fakes().deps)).toBe("resolved");
+    expect((await jobOf(c1.next)).jobTotalCents).toBe(22500);
+    const c2 = await customer({ nextInDays: 6 });
+    const b = await request(c2, quote, { type: "add_extra", extras: ["fridge"], price: 45 });                                   // other name, no date, unknown field
+    expect((await view(b.id)).record.request).toMatchObject({ type: "update_instructions", visitDate: c2.nextDate,
+      extras: [{ id: "inside-fridge", action: "add", quantity: 1, unitPriceCents: 4500 }] });
+    expect(await runBookingAutopilot(db, b.id, fakes().deps)).toBe("resolved");
+    expect((await jobOf(c2.next)).jobTotalCents).toBe(22500);
+  });
+  it("a booking change that truly can't be used is never dropped silently: the task says why", async () => {
+    const c = await customer({ nextInDays: 6 }), quote = "Please refund my last cleaning";
+    const { id } = await request(c, quote, { type: "refund", amount: 100 });
+    expect(await actions.getBookingActionView(db, id)).toBeNull();
+    const items = (await taskOf(id)).items;
+    expect(items.find(item => item.id === "booking-change-unused")!.title).toMatch(/^Instinct's booking change couldn't be used \(.+\)\. Make the change by hand\.$/);
+  });
 });

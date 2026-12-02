@@ -148,3 +148,10 @@ describe("answers that aren't valid JSON still get the reply out", () => {
     expect(plan.task!.items[0].title).toContain('What Instinct sent: "I\'m sorry, I can\'t do that."');
   });
 });
+
+it("broken beyond repair but the booking change can still be read on its own: it is kept with the reply", async () => {
+  const g = generate(['{"replyText":"Done! Adding the fridge.","task":{"title": broken, "bookingAction":{"type":"update_instructions","visitDate":"2026-12-04","newDate":null,"newTime":null,"evidenceQuote":"fridge","extras":[{"name":"inside fridge","action":"add"}]}}']);
+  const plan = await g.run();
+  expect(plan.replyText).toBe("Done! Adding the fridge.");
+  expect(plan.task!.bookingAction).toMatchObject({ type: "update_instructions", extras: [{ name: "inside fridge", action: "add" }] });
+});
