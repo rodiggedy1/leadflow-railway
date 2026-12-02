@@ -250,9 +250,19 @@
 .ccc-live .ccc-live-lead-primary-identity em.is-new{color:#77e0b0;font-weight:800}
 .ccc-live .ccc-live-lead-primary-identity em.is-new i{background:#37d394;box-shadow:0 0 0 3px rgba(55,211,148,.12)}
 /* Quote Assistant — review-only quote creation surface */
-.ccc-live-sms-quote-assistant-trigger { display:inline-flex; align-items:center; gap:7px; margin:10px 14px 0; border:1px solid rgba(117,224,181,.34); border-radius:10px; padding:8px 11px; background:rgba(35,118,92,.18); color:#b8f4d8; font-size:12px; font-weight:700; cursor:pointer; }
-.ccc-live-sms-quote-assistant-trigger:hover { background:rgba(35,118,92,.3); }
-.ccc-live-sms-quote-assistant-trigger:disabled { opacity:.65; cursor:wait; }
+.ccc-live .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-quote { border-color:#a07a2c; background:#3a2f17; color:#f3d27a; cursor:pointer; }
+.ccc-live .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-quote:hover:not(:disabled) { border-color:#c99a3a; background:#4a3b1b; color:#ffe39a; }
+.ccc-live .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-quote:disabled { opacity:.65; cursor:wait; }
+/* Today's cleaning under the phone number (owner, 2026-12-02): one short line, status colour, trimmed with … on narrow screens. */
+.ccc-live .ccc-live-sms-drawer>header>div>span:has(.ccc-live-sms-drawer-today){min-width:0}
+.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today{margin-top:3px;color:#c7d1ce;font-size:10px;font-weight:750}
+.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today>svg{display:inline-block;width:11px;height:11px;margin:0 4px 0 0;vertical-align:-2px}
+.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-on-the-way{color:#9ed8fa}
+.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-arrived{color:#9fe8d6}
+.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-running-late{color:#f1ce82}
+.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-in-progress{color:#c3bdfb}
+.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-completed{color:#a5e7be}
+.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-issue{color:#f5adb8}
 .ccc-live-quote-assistant-backdrop { z-index:10020; }
 .ccc-live-quote-assistant-modal { width:min(560px,calc(100vw - 28px)); max-height:min(760px,calc(100vh - 28px)); overflow:auto; }
 .ccc-live-quote-assistant-customer { display:flex; justify-content:space-between; gap:12px; padding:10px 12px; margin-bottom:12px; border:1px solid rgba(255,255,255,.09); border-radius:10px; background:rgba(255,255,255,.035); color:#f4f7f5; }
