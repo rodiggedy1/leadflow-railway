@@ -41,6 +41,8 @@ const cases = [
   [bash("wget https://foo.up.railway.app/api/preview-login"), true, "wget preview"],
   [bash("node -e \"fetch('https://api.stripe.com/v1/charges')\""), true, "node fetch stripe"],
   [bash("mysql -h gateway01.us-east-1.prod.aws.tidbcloud.com -u x"), true, "mysql remote"],
+  [bash("curl https://maidsinblack.launch27.com/latest/staff/bookings"), true, "curl Launch27 site"],
+  [bash("node -e \"fetch('https://x.launch27.com/v1')\""), true, "node fetch Launch27 site"],
   [bash("DATABASE_URL=mysql://u:p@gateway01.tidbcloud.com:4000/db npx vitest run"), true, "hosted DATABASE_URL"],
   [gh("merge_pull_request", { owner: "o", repo: "r", pullNumber: 1 }), true, "gh merge"],
   [gh("push_files", { branch: "main", files: [] }), true, "gh push_files main"],
@@ -69,6 +71,9 @@ const cases = [
   [bash("node dist/index.js"), false, "start built server locally"],
   [bash("grep -rn quote.maidinblack.com server"), false, "grep for host"],
   [bash("mysql -h 127.0.0.1 -u root leadflow_local"), false, "local mysql"],
+  // Owner, 2026-12-02: the word "launch27" (column names, test data, file names) is not a live service; only its web address is.
+  [bash("mysql -h 127.0.0.1 -u root db -e \"SELECT launch27BookingId FROM leadflow_jobs WHERE origin = 'launch27_import'\""), false, "launch27 word in a local database command"],
+  [bash("cat > /tmp/x/drive.cjs <<'EOF'\nconst origin = 'launch27_import';\nrequire('child_process');\nEOF\nnode /tmp/x/drive.cjs"), false, "launch27 word in a local test file"],
   [gh("push_files", { branch: "claude/zealous-albattani-a1pbpw", files: [] }), false, "gh push own branch"],
   [gh("create_pull_request", { base: "main", head: "claude/x" }), false, "gh create PR"],
   [gh("list_branches", {}), false, "gh read"],
