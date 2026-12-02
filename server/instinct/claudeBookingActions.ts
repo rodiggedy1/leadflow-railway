@@ -939,6 +939,53 @@ export async function verifyBookingAction(db: Db, taskId: number, actor: TaskAct
   });
 }
 
+/** Several changes from one customer text (owner, 2026-12-02): this change's texts wait until the others are made, then the
+ * customer confirmation and the team message name each cleaning's FINAL date and time (a later change in the same text may
+ * have moved it, e.g. "move it to the 9th and add the fridge", or "skip the 6th and move the 13th"). Only texts still waiting
+ * to go out, in the automatic wording, are updated (an edited text is left as it is); nothing else changes. */
+export async function refreshTextsToFinalState(db: Db, taskId: number): Promise<BookingActionRecord | null> {
+  return db.transaction(async tx => {
+    const current = await lockRecord(tx, taskId);
+    if (!current) return null;
+    const { rowId, record } = current;
+    const execution = record.execution, change = execution?.change;
+    if (!execution || record.status !== "verified") return record;
+    const visitNow = async (jobId: number) => {
+      const [job] = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.id, jobId)).limit(1);
+      if (!job || !jobActive(job) || !job.bookingId) return null;
+      const [booking] = await tx.select().from(bookings).where(eq(bookings.id, job.bookingId)).limit(1);
+      return booking ? visitOf(booking, job) : null;
+    };
+    const lockedTask = await lockTask(tx, taskId);
+    const { customerName } = await (await import("./customerNameFromBooking")).withBookingName(tx, lockedTask);
+    let next = record;
+    // The customer confirmation: the same wording as at verification, with the cleaning's final date and time.
+    if (record.confirmation?.status === "ready" && !execution.series && record.request.type !== "cancel_visit") {
+      const confirmationFor = (visit: { date: string; time: string | null; arrivalWindow: BookingActionVisit["arrivalWindow"] } | null,
+        following: { date: string; time: string | null; arrivalWindow: BookingActionVisit["arrivalWindow"] } | null) => bookingConfirmationText({ customerName, type: record.request.type,
+        ...(change?.extras ? { extras: { items: change.extras.items, afterCents: change.extras.afterCents } } : {}),
+        date: visit?.date ?? execution.expected.date ?? execution.previous.date, time: visit ? visit.time : execution.expected.time,
+        arrivalWindow: visit ? visit.arrivalWindow : execution.expected.arrivalWindow,
+        ...(change ? { scope: change.scope, next: change.kind === "skip_visit" && change.continuation
+          ? following ?? { date: change.continuation.date, time: change.continuation.time, arrivalWindow: execution.expected.arrivalWindow } : null } : {}) });
+      const target = record.request.type === "skip_visit" ? null : await visitNow(change?.extras?.jobId ?? execution.jobId);
+      const following = change?.kind === "skip_visit" && change.continuation ? await visitNow(change.continuation.jobId) : null;
+      const text = confirmationFor(target, following);
+      if (record.confirmation.text === confirmationFor(null, null) && text !== record.confirmation.text) next = { ...next, confirmation: { ...record.confirmation, text } };
+    }
+    // The team message (instructions and extras), drafted before the change: the same template with the final date and time.
+    const notice = record.teamNotice;
+    if (notice?.status === "pending" && notice.text) {
+      const visit = await visitNow(notice.jobId);
+      const draft = (date: string, time: string | null) => teamNoticeDraft({ request: record.request, language: notice.language, customerName, date, time }).text;
+      if (visit && notice.text === draft(execution.previous.date, execution.previous.time) && draft(visit.date, visit.time) !== notice.text)
+        next = { ...next, teamNotice: { ...notice, text: draft(visit.date, visit.time) } };
+    }
+    if (next !== record) await saveRecord(tx, rowId, next);
+    return next;
+  });
+}
+
 /** Fresh read after commit. The Instinct verifier decides first; an exact re-read is used only when it cannot
  * decide (for example a customer with several emails). A discrepancy reported by Instinct is never overridden. */
 async function checkStoredState(db: Db, task: CustomerTask, record: BookingActionRecord, options: VerifyOptions): Promise<Check> {

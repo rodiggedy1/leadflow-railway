@@ -6,9 +6,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { eq, sql } from "drizzle-orm";
-import { bookingAssignments, bookings, cleanerProfiles, leadflowJobs, schedulingTeams } from "../../drizzle/schema";
+import { bookingAssignments, bookings, bookingSeries, cleanerProfiles, leadflowJobs, schedulingTeams } from "../../drizzle/schema";
+import { formatBookingDate } from "../../shared/claudeBookingActions";
 import { createPublicBookingPriceSnapshot } from "../../shared/publicBookingPricing";
-import { getEasternBusinessDate } from "../leadflowJobsService";
+import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "../leadflowJobsService";
 import { NATIVE_BOOKING_OPERATIONAL_ORIGIN, nativeBookingFrequency } from "../bookingLifecycleService";
 import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
 import { createClaudeCustomerSmsService, type CustomerSmsInput } from "./claudeCustomerSms";
@@ -129,5 +130,93 @@ run("several booking changes in one text, on a real local TiDB", { timeout: 180_
     expect(customerTexts[0]).toMatch(/Inside Fridge/);
     expect(customerTexts[0]).toMatch(/\$245/);
     expect(customerTexts[1]).toMatch(/moved/);
+    // Owner, 2026-12-02: the texts go out once both changes are made, so the extra's confirmation and the team text name the
+    // cleaning's FINAL date, never the old one.
+    expect(customerTexts[0]).toContain(`Inside Fridge to your cleaning on ${formatBookingDate(newDate)}`);
+    expect(customerTexts.join(" ")).not.toContain(formatBookingDate(c.date));
+    const teamTexts = texts.filter(t => t.to === "+13025550911").map(t => t.content);
+    expect(teamTexts).toHaveLength(1);
+    expect(teamTexts[0]).toContain(shortDate(newDate, "es"));
+    expect(teamTexts[0]).not.toContain(shortDate(c.date, "es"));
+  });
+
+  it("\"Skip the next one and move the one after\" (weekly): the skip confirmation's next cleaning is the MOVED date", async () => {
+    const c = await weeklyCustomer(), moveTo = addDays(c.next2, 1), id = `MU-msg-${Date.now()}`;
+    const body = `Please skip the ${c.next} cleaning, and move the ${c.next2} one to ${moveTo}, same time.`;
+    const ts = Date.now();
+    const [session] = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, leadSource, stage, lastInboundPhoneNumberId, messageHistory, smsOptOut, createdAt, updatedAt) VALUES (?, ?, 'cs-inbound', 'OPEN', ?, ?, 0, NOW(), NOW())",
+      [c.phone, "Nora Fictional", LINE, JSON.stringify([{ role: "user", content: body, ts, opMsgId: id }])]) as any;
+    const sessionId = Number(session.insertId);
+    const structured = JSON.stringify({ replyText: "Done! You'll get confirmations in a moment.",
+      task: { title: "Nora's two booking changes", items: [
+        { title: `Skip ${c.next}`, evidenceQuote: `skip the ${c.next} cleaning`, bookingAction: { ...NONE, type: "skip_visit", visitDate: c.next, evidenceQuote: `skip the ${c.next} cleaning` } },
+        { title: `Move ${c.next2} to ${moveTo}`, evidenceQuote: `move the ${c.next2} one to ${moveTo}`,
+          bookingAction: { ...NONE, type: "reschedule_visit", visitDate: c.next2, newDate: moveTo, evidenceQuote: `move the ${c.next2} one to ${moveTo}` } },
+      ] }, bookingQuote: null, quotePresentationLanguage: "none", qualityComplaint: null });
+    const reader = createAlternativeSessionReader({ getDatabase: async () => db });
+    const readSession = async (sid: number) => {
+      const context = await reader(sid); if (!context) return null;
+      const [r] = rows(await db.execute(sql`SELECT leadSource, smsOptOut, csQueue FROM conversation_sessions WHERE id = ${sid}`));
+      return { ...context, leadSource: r.leadSource, smsOptOut: r.smsOptOut, csQueue: r.csQueue };
+    };
+    const generate = vi.fn(async (binding: any) => { const { replyText, task } = fromStructuredAnswer(structured, binding.inboundText)!.value as any; return { replyText, task }; });
+    const service = createClaudeCustomerSmsService({ config: () => ({ startAt: ts - 60_000, allowedPhone: "", testCustomerOverride: false }),
+      readSession, readReceivingLine: async () => BUSINESS, generate, store: createClaudeCustomerTasksStore(db),
+      send: async () => ({ success: true, messageId: `MU-out-${++seq}` }), onFailure: async () => undefined, onTaskChange: async () => undefined });
+    expect(await service({ sessionId, providerMessageId: id, fromPhone: c.phone, receivingPhoneNumberId: LINE, inboundText: body,
+      createdAt: new Date(ts).toISOString(), receivedAt: ts, isCleaner: false, direction: "incoming" })).toMatchObject({ outcome: "accepted" });
+    const taskIds = rows(await pool.query("SELECT id FROM ops_chat_messages WHERE quickAction = 'claude_customer_task' AND sessionId = ? ORDER BY id", [sessionId])).map(r => Number(r.id));
+    expect(taskIds).toHaveLength(2);
+    const texts: Array<{ to: string; content: string }> = [];
+    const deps: AutopilotDeps = { readSetting: async key => ON[key] ?? "false", sendSms: async (msg: any) => { texts.push(msg); return { success: true, messageId: `MU-c-${++seq}` }; } };
+    runBookingAutopilotInBackground({ sessionId, providerMessageId: id }, deps);
+    const deadline = Date.now() + 60_000;
+    let records: any[] = [];
+    while (Date.now() < deadline) {
+      records = await Promise.all(taskIds.map(async t => (await actions.getBookingActionView(db, t))!.record));
+      if (records.every(r => r.autopilot) && texts.length >= 2) break;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    expect(records.map(r => [r.request.type, r.autopilot?.outcome])).toEqual([["skip_visit", "resolved"], ["reschedule_visit", "resolved"]]);
+    const [moved] = await db.select().from(leadflowJobs).where(eq(leadflowJobs.id, c.jobs.next2));
+    expect(moved.jobDate).toBe(moveTo);
+    const customerTexts = texts.filter(t => t.to === c.phone).map(t => t.content);
+    expect(customerTexts).toHaveLength(2);
+    expect(customerTexts[0]).toContain(`your cleaning on ${formatBookingDate(c.next)} has been skipped. Your next cleaning is ${formatBookingDate(moveTo)} at 10:00 AM.`);
+    expect(customerTexts.join(" ")).not.toContain(`Your next cleaning is ${formatBookingDate(c.next2)}`);
+    expect(customerTexts[1]).toContain(`moved to ${formatBookingDate(moveTo)}`);
   });
 });
+
+/** A date as the Spanish team texts write it ("mié 9 dic"). */
+function shortDate(date: string, _language: "es") {
+  const d = new Date(`${date}T12:00:00Z`);
+  return `${["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][d.getUTCDay()]} ${d.getUTCDate()} ${["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][d.getUTCMonth()]}`;
+}
+
+/** A weekly LeadFlow booking: two past visits, then visits 5, 12 and 19 days from now at 10:00. */
+async function weeklyCustomer() {
+  const phone = newPhone(), next = addDays(getEasternBusinessDate(), 5), first = addDays(next, -14), now = new Date(), n = ++seq;
+  const snapshot: any = createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 1, homeType: "House",
+    condition: 5, maidCount: 1, hourCount: 1, extras: [], recurrence: "weekly" } as any);
+  const firstCents = snapshot.breakdown.firstCleaningTotalCents, futureCents = snapshot.breakdown.futureVisitTotalCents;
+  const [inserted] = await db.insert(bookings).values({ publicBookingNumber: `B-MW${Date.now()}${n}`, idempotencyKey: `00000000-0000-4000-9100-${String(Date.now()).slice(-8)}${String(n).padStart(4, "0")}`,
+    commandHash: "d".repeat(64), source: "public", status: "confirmed", availabilityStatus: "requested", assignmentStatus: "assigned", paymentStatus: "not_started",
+    customerName: "Nora Fictional", customerPhone: phone, customerEmail: "nora@example.invalid", serviceId: "standard", serviceName: "Standard cleaning",
+    bedrooms: 2, bathrooms: 1, extras: [], specialRequestNotes: [], address: "14 Test Ave", requestedLocalDate: first, requestedLocalTime: "10:00",
+    requestedTimeZone: "America/New_York", requestedStartAt: businessLocalDateTimeToUtcMs(first, "10:00", "America/New_York"), recurrence: "weekly",
+    pricingVersion: "public-book-v2", firstCleaningTotalCents: firstCents, futureVisitTotalCents: futureCents, priceSnapshot: snapshot, createdAt: now, updatedAt: now });
+  const b = Number((inserted as any).insertId);
+  const team = rows(await pool.query("SELECT id, name FROM scheduling_teams WHERE name = 'Equipo Multi (Fictional)'"))[0];
+  await db.insert(bookingAssignments).values({ bookingId: b, teamId: team.id, teamName: team.name, status: "assigned", assignedAt: now, createdAt: now, updatedAt: now });
+  await db.insert(bookingSeries).values({ bookingId: b, status: "intent_pending", frequency: "weekly", anchorLocalDate: first, anchorLocalTime: "10:00", timeZone: "America/New_York",
+    firstCleaningTotalCents: firstCents, futureVisitTotalCents: futureCents, createdAt: now, updatedAt: now } as any);
+  const job = async (date: string, extra: Record<string, unknown>) => Number(((await db.insert(leadflowJobs).values({ origin: LEADFLOW_JOB_ORIGIN_RECURRENCE, bookingId: b, jobDate: date,
+    serviceDateTime: iso(date, "10:00"), customerName: "Nora Fictional", customerPhone: phone, customerEmail: "nora@example.invalid", jobAddress: "14 Test Ave", serviceName: "Standard cleaning",
+    bedrooms: 2, bathrooms: 1, extras: "[]", frequency: nativeBookingFrequency("weekly"), bookingStatus: "assigned", teamName: team.name, teamId: team.id, jobTotalCents: futureCents,
+    nextOccurrenceCreatedAt: now, ...extra } as any))[0] as any).insertId);
+  const jobs = { past1: await job(first, { origin: NATIVE_BOOKING_OPERATIONAL_ORIGIN, bookingStatus: "completed", jobTotalCents: firstCents }),
+    past2: await job(addDays(first, 7), { bookingStatus: "completed" }), next: await job(next, {}), next2: await job(addDays(next, 7), {}),
+    next3: await job(addDays(next, 14), { nextOccurrenceCreatedAt: null }) };
+  return { phone, b, jobs, next, next2: addDays(next, 7) };
+}
