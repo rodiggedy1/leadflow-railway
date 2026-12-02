@@ -265,7 +265,17 @@ if (typeof origFetch === "function") {
         { status: 400, headers: { "content-type": "application/json" } });
       const response = await origFetch(input, init);
       CLAUDE.calls++;
-      response.clone().json().then(json => { CLAUDE.costUsd += claudeCost(json && json.usage); }, () => {});
+      // Per call, for the AI rehearsal's report (no message content kept): did the request carry the enforced answer format,
+      // what the API answered (status, stop reason), and was the answer exactly the structured SMS answer shape.
+      let format = false;
+      try { const sent = JSON.parse(typeof init?.body === "string" ? init.body : ""); format = Boolean(sent?.output_config?.format); } catch {}
+      response.clone().json().then(json => {
+        CLAUDE.costUsd += claudeCost(json && json.usage);
+        let shaped = false;
+        try { const answer = JSON.parse(json.content.find(b => b.type === "text").text);
+          shaped = ["replyText", "task", "bookingQuote", "quotePresentationLanguage", "qualityComplaint"].every(k => k in answer) && Object.keys(answer).length === 5; } catch {}
+        CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: json?.stop_reason ?? null, shaped }).slice(-2000);
+      }, () => { CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: null, shaped: false }).slice(-2000); });
       return response;
     }
     if (!service) return origFetch(input, init);

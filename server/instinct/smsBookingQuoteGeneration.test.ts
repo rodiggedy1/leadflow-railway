@@ -316,6 +316,8 @@ describe("SMS-only additive quote generation", () => {
     // The AI decides: the same cleaning again, or something new that it handles and quotes as for any customer.
     expect(SMS_BOOK_AGAIN_INSTRUCTIONS).toContain("handle it exactly as for any customer, including the quote");
     expect(SMS_BOOK_AGAIN_INSTRUCTIONS).toContain("Same cleaning as last time, or any changes?");
+    // Owner, 2026-12-02: another cleaning on a stated day with no changes mentioned is booked, not asked about.
+    expect(SMS_BOOK_AGAIN_INSTRUCTIONS).toContain("is the SAME cleaning again: book it with book_again, using their previous cleaning's details, and don't ask whether they want the same cleaning");
     expect(SMS_BOOK_AGAIN_INSTRUCTIONS).not.toMatch(/do not start a new quote|always a one-time|staff handle it/i);
   });
 

@@ -36,7 +36,11 @@ const when = (date: string, time: string | null, window: { start: string; end: s
   `${formatBookingDate(date)}${window ? `, ${formatArrivalWindow(window)} window` : time ? ` at ${formatBookingTime(time)}` : ""}`;
 
 /** Run once for a task's booking change. Returns "off" when it is not switched on (or not Claude's untouched proposal). */
-export async function runBookingAutopilot(db: BookingActionDb, taskId: number, deps: AutopilotDeps = {}, stagingTestBy: { id: string; name: string } | null = null): Promise<AutopilotResult> {
+/** Several changes from one text (owner, 2026-12-02): the run stops before its texts (`reached`), waits until the other
+ * changes from that text are made (`release`), then sends them with the cleanings' final dates and times. */
+export interface NoticeHold { reached: () => void; release: Promise<void> }
+export async function runBookingAutopilot(db: BookingActionDb, taskId: number, deps: AutopilotDeps = {}, stagingTestBy: { id: string; name: string } | null = null,
+  hold: NoticeHold | null = null): Promise<AutopilotResult> {
   const actions = await import("./claudeBookingActions");
   // A switch that was never saved reads as its default: off, except book again by text (on, owner 2026-12-01).
   const read = deps.readSetting ?? (async (key: string) => (await import("../settingsRouter")).getSetting(key, autopilotSettingDefault(key)));
@@ -112,6 +116,14 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     const made = current.execution!.bookAgain;
     if (made && !made.teamName) done.push(`On the schedule as Unassigned${made.teamNote ? ` (${made.teamNote.replace(/ The booking is Unassigned: choose a team\.$/, "")})` : ""}.`);
     if (made && !made.card) done.push("Booked without a saved card (none on file).");
+  }
+
+  // Several changes from one text: the texts go out once every change is made, naming the final dates and times.
+  if (hold) {
+    hold.reached();
+    await hold.release;
+    try { current = await actions.refreshTextsToFinalState(db, taskId) ?? current; }
+    catch (error) { console.error("[BookingAutopilot] texts not brought up to date:", messageOf(error)); }
   }
 
   // 4. Text the team (instructions; the existing team notice).
@@ -317,7 +329,8 @@ export async function stagingBookAgainText(db: BookingActionDb, input: { phone: 
 
 /** After LeadFlow's reply to the customer is accepted: find the task(s) for that message and run in the background.
  * Never throws and never delays the reply; everything it does is on the task card. Several booking changes from one message
- * (owner, 2026-12-02) run one after another, a reschedule last, so a change to the same cleaning is made before it moves. */
+ * (owner, 2026-12-02) run one after another, a reschedule last, so a change to the same cleaning is made before it moves;
+ * their texts go out after all of them are made, naming the final dates and times. */
 export function runBookingAutopilotInBackground(binding: { sessionId: number; providerMessageId: string }, deps: AutopilotDeps = {}): void {
   void (async () => {
     try {
@@ -335,10 +348,19 @@ export function runBookingAutopilotInBackground(binding: { sessionId: number; pr
         try { if ((await actions.getBookingActionView(db as BookingActionDb, id))?.record.request.type === "reschedule_visit") last.add(id); } catch { /* order only */ }
       }
       let changed = false;
-      for (const id of [...ids.filter(id => !last.has(id)), ...ids.filter(id => last.has(id))]) {
-        try { if (await runBookingAutopilot(db as BookingActionDb, id, deps) !== "off") changed = true; }
-        catch (error) { console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error)); }
+      const order = [...ids.filter(id => !last.has(id)), ...ids.filter(id => last.has(id))];
+      // Several changes (owner, 2026-12-02): every change is made first, in this order; then each one's texts go out, in the
+      // same order, with the final dates and times. One change: exactly as before.
+      const held: Array<{ release: () => void; run: Promise<AutopilotResult | "error"> }> = [];
+      for (const id of order) {
+        let reached!: () => void, release!: () => void;
+        const atTexts = new Promise<void>(resolve => { reached = resolve; }), released = new Promise<void>(resolve => { release = resolve; });
+        const run = runBookingAutopilot(db as BookingActionDb, id, deps, null, order.length > 1 ? { reached, release: released } : null)
+          .catch(error => { console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error)); return "error" as const; });
+        await Promise.race([run, atTexts]);
+        held.push({ release, run });
       }
+      for (const { release, run } of held) { release(); const outcome = await run; if (outcome !== "off" && outcome !== "error") changed = true; }
       if (changed) await announce();
     } catch (error) {
       console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error));

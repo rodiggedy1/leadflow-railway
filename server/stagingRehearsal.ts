@@ -22,7 +22,8 @@ export type CustomerSpec =
   | { kind: "past" }
   | { kind: "one-time"; inDays?: number; on?: { weekday: number; from: number }; time?: string; extras?: Array<{ id: string; quantity: number }> }
   | { kind: "weekly"; inDays?: number };
-export interface TestCustomer { kind: CustomerSpec["kind"]; phone: string; name: string; bookingId: number | null; jobs: Record<string, number>; next: string; next2: string; next3: string }
+export interface TestCustomer { kind: CustomerSpec["kind"]; phone: string; name: string; bookingId: number | null; jobs: Record<string, number>; next: string; next2: string; next3: string;
+  /** The price of their next cleaning, from the price list (cents); 0 for a new customer. */ price: number }
 export interface TurnResult { text: string; replyStatus: string; replyError: string | null; replies: string[]; teamTexts: string[];
   changes: Array<{ taskId: number; type: string; outcome: string; notes: string[] }>; tasks: Array<{ id: number; title: string; status: string }>; seconds: number }
 export interface Observed { customer: TestCustomer; turns: TurnResult[]; before: Snapshot; after: Snapshot; quote: any }
@@ -73,6 +74,10 @@ export function helpers(customerRef: { current: TestCustomer | null }) {
   const changes = (o: Observed) => o.turns.flatMap(t => t.changes);
   const h = {
     today: () => getEasternBusinessDate(), addDays, dayName: (d: string) => fmt(d, { weekday: "long" }), ordinal: (d: string) => ORD[Number(d.slice(8, 10))],
+    /** "Wed, Dec 9", as the team texts show a date. */
+    shortDate: (d: string) => fmt(d, { weekday: "short", month: "short", day: "numeric" }),
+    /** A pattern matching this text literally (dates, prices). */
+    re: (text: string) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
     longDate: (d: string) => `${fmt(d, { weekday: "long" })}, ${fmt(d, { month: "long", day: "numeric" })}`,
     nextWeekday: (from: string, weekday: number) => { let d = from; while (new Date(`${d}T12:00:00Z`).getUTCDay() !== weekday) d = addDays(d, 1); return d; },
     /** The AI made this kind of booking change and LeadFlow completed it (resolved). */
@@ -108,14 +113,20 @@ export function helpers(customerRef: { current: TestCustomer | null }) {
         pass: !made.length && !jobsChanged.length }; },
     texted: (pattern: RegExp, what: string): Check => o => { const all = o.turns.flatMap(t => t.replies), hit = all.find(x => pattern.test(x));
       return { label: `text: ${what}`, expected: what, actual: hit ? `"${hit.slice(0, 200)}"` : `not found in ${all.length} text(s)`, pass: !!hit }; },
-    teamTexted: (): Check => o => { const all = o.turns.flatMap(t => t.teamTexts);
-      return { label: "team told", expected: "a text to the team", actual: all.length ? `"${all[0].slice(0, 200)}"` : "no text to the team", pass: all.length > 0 }; },
+    teamTexted: (pattern?: RegExp, what?: string): Check => o => { const all = o.turns.flatMap(t => t.teamTexts), hit = pattern ? all.find(x => pattern.test(x)) : all[0];
+      return { label: what ? `team told: ${what}` : "team told", expected: what ?? "a text to the team",
+        actual: hit ? `"${hit.slice(0, 200)}"` : all.length ? `not in: "${all[0].slice(0, 200)}"` : "no text to the team", pass: !!hit }; },
+    /** No customer text matches (e.g. an old date after a move). */
+    notTexted: (pattern: RegExp, what: string): Check => o => { const hit = o.turns.flatMap(t => t.replies).find(x => pattern.test(x));
+      return { label: `no text: ${what}`, expected: `no text ${what}`, actual: hit ? `"${hit.slice(0, 200)}"` : "none", pass: !hit }; },
+    /** "$284" style, as the confirmation texts show it (with or without cents). */
+    money: (cents: number) => `$${(cents / 100).toFixed(0)}`,
     newBookingOn: (date: string): Check => o => { const made = o.after.bookings.filter(b => Number(b.id) !== o.customer.bookingId);
       const onDate = made.find(b => b.requestedLocalDate === date), visit = o.after.jobs.find(j => j.jobDate === date && Number(j.bookingId) === Number(onDate?.id));
       return { label: "new booking", expected: `a new booking on ${date}, on the schedule`, actual: made.length ? made.map(b => `#${b.id} ${b.requestedLocalDate} ${b.status}`).join("; ") + (visit ? " (on the schedule)" : " (not on the schedule)") : "no new booking",
         pass: !!onDate && !!visit }; },
     quotePrice: (input: Record<string, unknown>): Check => o => {
-      const want = Number((createPublicBookingPriceSnapshot({ maidCount: 1, hourCount: 1, ...input } as any) as any).firstCleaningTotalCents);
+      const want = Number((createPublicBookingPriceSnapshot({ maidCount: 1, hourCount: 1, ...input } as any) as any).breakdown?.firstCleaningTotalCents);
       const amounts = o.turns.flatMap(t => t.replies).flatMap(x => Array.from(x.matchAll(/\$\s?(\d[\d,]*(?:\.\d{2})?)/g), m => Math.round(Number(m[1].replace(/,/g, "")) * 100)));
       return { label: "quote price", expected: `a quote at ${dollars(want)} (price list)`, actual: amounts.length ? `amounts in texts: ${amounts.map(dollars).join(", ")}${o.quote ? "" : "; no saved quote"}` : "no price was sent",
         pass: amounts.includes(want) && !!o.quote }; },
@@ -129,7 +140,10 @@ export type Helpers = ReturnType<typeof helpers>;
 export interface RunItem { key: string; scenarioId: string; title: string; group: string; rep: number; status: "waiting" | "running" | "pass" | "fail" | "not_run";
   phone: string | null; customerKind: string; expected: string; turns: TurnResult[]; checks: CheckResult[]; failures: string[]; seconds: number }
 export interface RehearsalRun { id: string; mode: "quick" | "full"; status: "running" | "finished" | "stopped"; startedAt: string; finishedAt: string | null; startedBy: string;
-  capUsd: number; spentUsd: number; claudeCalls: number; warnings: string[]; items: RunItem[]; cleanup: { deleted: number; leftovers: string[] } | null }
+  capUsd: number; spentUsd: number; claudeCalls: number; warnings: string[]; items: RunItem[]; cleanup: { deleted: number; leftovers: string[] } | null;
+  /** Claude calls during the run: with the enforced answer format, accepted by the API (200), finished normally, answered in exactly the structured shape;
+   * format rejected (400, then sent once without it); refusals or cut-off answers. */
+  structured: { calls: number; withFormat: number; accepted: number; endTurn: number; shaped: number; rejected: number; withoutFormat: number; otherStops: string[] } | null }
 let current: RehearsalRun | null = null, last: RehearsalRun | null = null;
 
 type Db = { execute: (query: any) => Promise<any>; insert: any; select: any };
@@ -243,7 +257,7 @@ async function rehearsalTeam(db: Db): Promise<number> {
 async function makeCustomer(db: Db, spec: CustomerSpec, phone: string, teamId: number): Promise<TestCustomer> {
   const today = getEasternBusinessDate(), now = new Date();
   const name = { new: "Dana Rehearsal", past: "Otto Rehearsal", "one-time": "Rita Rehearsal", weekly: "Nora Rehearsal" }[spec.kind] + " (Fictional)";
-  const base: TestCustomer = { kind: spec.kind, phone, name, bookingId: null, jobs: {}, next: "", next2: "", next3: "" };
+  const base: TestCustomer = { kind: spec.kind, phone, name, bookingId: null, jobs: {}, next: "", next2: "", next3: "", price: 0 };
   if (spec.kind === "new") return base;
   const time = spec.kind === "one-time" ? spec.time ?? "10:00" : "10:00";
   const recurrence = spec.kind === "weekly" ? "weekly" : "one-time";
@@ -254,7 +268,8 @@ async function makeCustomer(db: Db, spec: CustomerSpec, phone: string, teamId: n
   const first = spec.kind === "weekly" ? addDays(next, -14) : next;
   const snapshot = createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 1, homeType: "House", condition: 5, maidCount: 1,
     hourCount: 1, extras, recurrence } as any) as any;
-  const firstCents = Number(snapshot.firstCleaningTotalCents ?? 20000), futureCents = recurrence === "one-time" ? null : Number(snapshot.futureVisitTotalCents ?? 18000);
+  const firstCents = Number(snapshot.breakdown?.firstCleaningTotalCents), futureCents = recurrence === "one-time" ? null : Number(snapshot.breakdown?.futureVisitTotalCents);
+  if (!Number.isInteger(firstCents) || (futureCents !== null && !Number.isInteger(futureCents))) throw new Error("The price list gave no price for the test booking.");
   const [inserted] = await db.insert(bookings).values({ publicBookingNumber: `RH-${Date.now()}-${digits(phone).slice(-3)}`, idempotencyKey: crypto.randomUUID(),
     commandHash: "e".repeat(64), source: "public", status: spec.kind === "past" ? "completed" : "confirmed", availabilityStatus: "requested", assignmentStatus: "assigned", paymentStatus: "not_started",
     customerName: name, customerPhone: phone, customerEmail: `rehearsal-${digits(phone)}@example.invalid`, serviceId: "standard", serviceName: "Standard cleaning",
@@ -266,7 +281,7 @@ async function makeCustomer(db: Db, spec: CustomerSpec, phone: string, teamId: n
   const job = async (date: string, extra: Record<string, unknown>) => Number((((await db.insert(leadflowJobs).values({ origin: NATIVE_BOOKING_OPERATIONAL_ORIGIN, bookingId, jobDate: date,
     serviceDateTime: iso(date, time), customerName: name, customerPhone: phone, customerEmail: `rehearsal-${digits(phone)}@example.invalid`, jobAddress: ADDRESS, serviceName: "Standard cleaning",
     bedrooms: 2, bathrooms: 1, extras: JSON.stringify(extras), frequency: nativeBookingFrequency(recurrence as any), bookingStatus: "assigned", teamName: TEAM_NAME, teamId, ...extra } as any)) as any)[0] as any).insertId);
-  const c: TestCustomer = { ...base, bookingId, next };
+  const c: TestCustomer = { ...base, bookingId, next, price: spec.kind === "weekly" ? futureCents! : firstCents };
   if (spec.kind === "weekly") {
     await db.insert(bookingSeries).values({ bookingId, status: "intent_pending", frequency: "weekly", anchorLocalDate: first, anchorLocalTime: time, timeZone: "America/New_York",
       firstCleaningTotalCents: firstCents, futureVisitTotalCents: futureCents, createdAt: now, updatedAt: now } as any);
@@ -372,7 +387,7 @@ export async function startRehearsal(db: Db, scenarios: RehearsalScenario[], inp
   const off: string[] = [];
   for (const key of AUTOPILOT_SWITCH_KEYS) if ((await getSetting(key, autopilotSettingDefault(key))).trim() !== "true") off.push(key);
   const run: RehearsalRun = { id: `run-${Date.now()}`, mode: input.mode, status: "running", startedAt: new Date().toISOString(), finishedAt: null, startedBy, capUsd: CAP_USD[input.mode],
-    spentUsd: 0, claudeCalls: 0, warnings: off.length ? [`These AI booking action switches are off on staging, so those changes will stay with staff: ${off.join(", ")}.`] : [], items, cleanup: null };
+    spentUsd: 0, claudeCalls: 0, warnings: off.length ? [`These AI booking action switches are off on staging, so those changes will stay with staff: ${off.join(", ")}.`] : [], items, cleanup: null, structured: null };
   current = run;
   void execute(db, scenarios, run, port).catch(error => { run.warnings.push(`The rehearsal stopped: ${error instanceof Error ? error.message : String(error)}`); run.status = "stopped"; })
     .finally(() => { run.finishedAt = new Date().toISOString(); if (run.status === "running") run.status = "finished"; last = run; current = null;
@@ -381,7 +396,7 @@ export async function startRehearsal(db: Db, scenarios: RehearsalScenario[], inp
   return { id: run.id, items: items.length };
 }
 async function execute(db: Db, scenarios: RehearsalScenario[], run: RehearsalRun, port: number) {
-  const meter = claude(), startCost = meter.costUsd, startCalls = meter.calls;
+  const meter = claude(), startCost = meter.costUsd, startCalls = meter.calls, started = Date.now();
   const update = () => { run.spentUsd = Math.round((meter.costUsd - startCost) * 1000) / 1000; run.claudeCalls = meter.calls - startCalls; };
   const watch = setInterval(() => { update(); if (run.spentUsd >= run.capUsd && !meter.stopReason) meter.stopReason = "REHEARSAL_SPENDING_CAP_REACHED"; }, 500);
   try {
@@ -427,6 +442,7 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: RehearsalRun
     };
     await Promise.all([worker(), worker(), worker()]);
     update();
+    run.structured = structuredSummary(started);
     run.cleanup = await cleanupRehearsalRecords(db, owned);
     if (!run.cleanup.leftovers.length) await saveOwnedPhones(db, []);
   } finally {
@@ -434,6 +450,13 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: RehearsalRun
     if (meter.stopReason === "REHEARSAL_SPENDING_CAP_REACHED") meter.stopReason = null;
     update();
   }
+}
+function structuredSummary(since: number): RehearsalRun["structured"] {
+  const log = (((globalThis as any).__stagingSimClaude?.log ?? []) as Array<{ at: number; format: boolean; status: number; stopReason: string | null; shaped: boolean }>).filter(e => e.at >= since);
+  const formatted = log.filter(e => e.format);
+  return { calls: log.length, withFormat: formatted.length, accepted: formatted.filter(e => e.status === 200).length, endTurn: formatted.filter(e => e.stopReason === "end_turn").length,
+    shaped: formatted.filter(e => e.shaped).length, rejected: formatted.filter(e => e.status === 400).length, withoutFormat: log.length - formatted.length,
+    otherStops: formatted.filter(e => e.status === 200 && e.stopReason !== "end_turn").map(e => String(e.stopReason)) };
 }
 /** "Clean up test records": removes anything left by an interrupted run (only this tool's recorded numbers). */
 export async function cleanupRehearsal(db: Db) {
