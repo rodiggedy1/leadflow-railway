@@ -39,16 +39,16 @@ interface Snapshot { bookings: any[]; jobs: any[]; series: any[] }
 
 // ───────────────────────── fictional, isolated test data ─────────────────────────
 /** Reserved fictional numbers for the rehearsal: +1 445-555-0100 … 0198 (customers) and 0199 (the rehearsal team). */
-const BLOCK = Array.from({ length: 99 }, (_, i) => `+1445555${String(100 + i).padStart(4, "0")}`);
-const TEAM_PHONE = "+14455550199", TEAM_NAME = "AI Rehearsal Team (Fictional)", TEAM_L27_ID = 990000199;
+export const BLOCK = Array.from({ length: 99 }, (_, i) => `+1445555${String(100 + i).padStart(4, "0")}`);
+export const TEAM_PHONE = "+14455550199", TEAM_NAME = "AI Rehearsal Team (Fictional)", TEAM_L27_ID = 990000199;
 const OWNED_KEY = "stagingRehearsalPhones"; // phones this tool created records for, kept until they are cleaned up
 const CAP_USD = { quick: 3, full: 15 } as const;
 const ADDRESS = "12 Rehearsal Ave, Wilmington, DE 19801";
 const rowsOf = (result: unknown): any[] => Array.isArray(result) && Array.isArray(result[0]) ? result[0] : Array.isArray(result) ? result : [];
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const digits = (phone: string) => phone.replace(/\D/g, "").slice(-10);
+export const digits = (phone: string) => phone.replace(/\D/g, "").slice(-10);
 const claude = () => ((globalThis as any).__stagingSimClaude ?? { calls: 0, costUsd: 0, stopReason: null }) as { calls: number; costUsd: number; stopReason: string | null };
-const outbox = () => ((globalThis as any).__stagingSimOutbox ?? []) as Array<{ at: number; to: string[]; content: string }>;
+export const outbox = () => ((globalThis as any).__stagingSimOutbox ?? []) as Array<{ at: number; to: string[]; content: string }>;
 
 /** Refuses anywhere but staging with the simulator/firewall running (never production or Preview). */
 export function assertStagingRehearsalAllowed(env: NodeJS.ProcessEnv = process.env) {
@@ -145,15 +145,19 @@ export interface RehearsalRun { id: string; mode: "quick" | "full"; status: "run
    * format rejected (400, then sent once without it); refusals or cut-off answers. */
   structured: { calls: number; withFormat: number; accepted: number; endTurn: number; shaped: number; rejected: number; withoutFormat: number; otherStops: string[] } | null }
 let current: RehearsalRun | null = null, last: RehearsalRun | null = null;
+/** The Quo and team-text check (stagingQuoCheck.ts) uses the same fictional numbers and team: never both at once. */
+let otherCheck: string | null = null;
+export function stagingTestBusy(): string | null { return current ? "An AI rehearsal is running. Wait for it to finish." : otherCheck; }
+export function setOtherStagingCheck(running: string | null) { otherCheck = running; }
 
 type Db = { execute: (query: any) => Promise<any>; insert: any; select: any };
 const q = async (db: Db, query: any) => rowsOf(await db.execute(query));
 
-async function ownedPhones(db: Db): Promise<string[]> {
+export async function ownedPhones(db: Db): Promise<string[]> {
   const [row] = await q(db, sql`SELECT value FROM app_settings WHERE \`key\` = ${OWNED_KEY}`);
   try { const list = JSON.parse(String(row?.value ?? "[]")); return Array.isArray(list) ? list.filter((p: unknown) => typeof p === "string" && BLOCK.includes(p)) : []; } catch { return []; }
 }
-async function saveOwnedPhones(db: Db, phones: string[]) {
+export async function saveOwnedPhones(db: Db, phones: string[]) {
   const value = JSON.stringify(Array.from(new Set(phones)));
   await db.execute(sql`INSERT INTO app_settings (\`key\`, value, label, description, fieldType) VALUES (${OWNED_KEY}, ${value}, 'Staging AI rehearsal phones',
     'STAGING ONLY: fictional phone numbers whose test records the AI rehearsal still has to clean up.', 'text') ON DUPLICATE KEY UPDATE value = ${value}`);
@@ -165,7 +169,7 @@ async function phoneColumns(db: Db): Promise<Array<{ table: string; column: stri
 }
 const ident = (name: string) => sql.raw("`" + name.replace(/`/g, "") + "`");
 /** Numbers of the reserved block that appear anywhere in the database (they are never used for a new test). */
-async function numbersInUse(db: Db): Promise<Set<string>> {
+export async function numbersInUse(db: Db): Promise<Set<string>> {
   const used = new Set<string>();
   for (const { table, column } of await phoneColumns(db)) {
     const found = await q(db, sql`SELECT DISTINCT ${ident(column)} AS p FROM ${ident(table)} WHERE ${ident(column)} LIKE '%4455550%' OR ${ident(column)} LIKE '%445) 555-0%' OR ${ident(column)} LIKE '%445-555-0%' LIMIT 500`);
@@ -244,7 +248,7 @@ async function tableHas(db: Db, table: string, column: string) {
 }
 
 // ───────────────────────── fictional customers ─────────────────────────
-async function rehearsalTeam(db: Db): Promise<number> {
+export async function rehearsalTeam(db: Db): Promise<number> {
   const [team] = await q(db, sql`SELECT id FROM scheduling_teams WHERE name = ${TEAM_NAME} AND launch27TeamId = ${TEAM_L27_ID} LIMIT 1`);
   if (team) return Number(team.id);
   const [other] = await q(db, sql`SELECT id FROM scheduling_teams WHERE launch27TeamId = ${TEAM_L27_ID} OR name = ${TEAM_NAME} LIMIT 1`);
@@ -254,7 +258,7 @@ async function rehearsalTeam(db: Db): Promise<number> {
   if (!profile) await db.insert(cleanerProfiles).values({ name: TEAM_NAME, phone: TEAM_PHONE, language: "en", isActive: 1, launch27TeamId: TEAM_L27_ID } as any);
   return id;
 }
-async function makeCustomer(db: Db, spec: CustomerSpec, phone: string, teamId: number): Promise<TestCustomer> {
+export async function makeCustomer(db: Db, spec: CustomerSpec, phone: string, teamId: number): Promise<TestCustomer> {
   const today = getEasternBusinessDate(), now = new Date();
   const name = { new: "Dana Rehearsal", past: "Otto Rehearsal", "one-time": "Rita Rehearsal", weekly: "Nora Rehearsal" }[spec.kind] + " (Fictional)";
   const base: TestCustomer = { kind: spec.kind, phone, name, bookingId: null, jobs: {}, next: "", next2: "", next3: "", price: 0 };
@@ -372,6 +376,7 @@ export function rehearsalStatus() {
 export async function startRehearsal(db: Db, scenarios: RehearsalScenario[], input: { mode: "quick" | "full"; scenarioIds: string[] }, startedBy: string, port: number) {
   assertStagingRehearsalAllowed();
   if (current) throw new Error("A rehearsal is already running. Wait for it to finish.");
+  if (otherCheck) throw new Error(otherCheck);
   if (process.env.STAGING_ALLOW_ANTHROPIC !== "true") throw new Error("Staging may not call Claude yet: set STAGING_ALLOW_ANTHROPIC=true in Railway's staging settings.");
   const { claudeCustomerSmsConfig } = await import("./instinct/claudeCustomerSms");
   const config = claudeCustomerSmsConfig();
@@ -462,6 +467,7 @@ function structuredSummary(since: number): RehearsalRun["structured"] {
 export async function cleanupRehearsal(db: Db) {
   assertStagingRehearsalAllowed();
   if (current) throw new Error("A rehearsal is running. Clean up after it finishes.");
+  if (otherCheck) throw new Error(otherCheck);
   const phones = await ownedPhones(db);
   const result = await cleanupRehearsalRecords(db, phones);
   if (!result.leftovers.length) await saveOwnedPhones(db, []);

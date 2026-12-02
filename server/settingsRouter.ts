@@ -537,6 +537,19 @@ export const settingsRouter = router({
     if (!db) throw new Error("DB unavailable");
     return rehearsal.cleanupRehearsal(db as any);
   }),
+  /** STAGING ONLY (refused elsewhere): the Quo and team-text check (server/stagingQuoCheck.ts). */
+  quoCheckStatus: adminAgentProcedure.query(async () => {
+    const rehearsal = await import("./stagingRehearsal");
+    try { rehearsal.assertStagingRehearsalAllowed(); } catch { return { available: false as const }; }
+    const check = await import("./stagingQuoCheck");
+    return { available: true as const, ...check.quoCheckStatus() };
+  }),
+  quoCheckStart: adminAgentProcedure.mutation(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const check = await import("./stagingQuoCheck");
+    return check.startQuoCheck(db as any, ctx.agent.agentName);
+  }),
   setAutopilotSwitch: adminAgentProcedure
     .input(z.object({ key: z.enum(AUTOPILOT_SWITCH_KEYS), enabled: z.boolean() }))
     .mutation(async ({ input }) => {

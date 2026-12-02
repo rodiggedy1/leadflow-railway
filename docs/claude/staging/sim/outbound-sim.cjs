@@ -121,6 +121,24 @@ function claudeCost(u) {
 }
 const FAIL_ONCE_NUMBER = "+12025550199"; // fictional; see the OpenPhone case below
 const failedOnce = new Set();
+// Quo's rate limit (owner, 2026-12-02): like the real Quo, staging answers "too many requests" (429, Retry-After: 1) once
+// 10 requests were accepted in the last second. A staging check can also make Quo refuse the next N texts to one fictional
+// number (`refuse[digits] = N`) to test the retry and a final failure. Every Quo request is logged here (memory only).
+const QUO = (globalThis.__stagingSimQuo = globalThis.__stagingSimQuo || { log: [], refuse: {} });
+const QUO_LIMIT_PER_SECOND = 10;
+function quoRateLimit(write, p, b) {
+  if (/staging-sim-selftest/.test(p)) return null;
+  const at = Date.now(), to = write && /\/messages$/.test(p) ? [].concat(b.to || []).map(String) : [];
+  const key = to.map(t => t.replace(/\D/g, "").slice(-10)).find(d => Number(QUO.refuse[d]) > 0);
+  const accepted = QUO.log.filter(e => e.status !== 429 && e.at > at - 1000).length;
+  const forced = Boolean(key), limited = !forced && accepted >= QUO_LIMIT_PER_SECOND;
+  if (forced) QUO.refuse[key] = Number(QUO.refuse[key]) - 1;
+  QUO.log.push({ at, write, path: p, to, status: forced || limited ? 429 : 0, forced });
+  if (QUO.log.length > 5000) QUO.log.splice(0, QUO.log.length - 5000);
+  if (!forced && !limited) return null;
+  console.log(`${TAG} SIMULATED OpenPhone ${write ? "POST" : "GET"} ${p} | 429 too many requests (${forced ? "staging check: refused on purpose" : `more than ${QUO_LIMIT_PER_SECOND} in 1 second`})`);
+  return [429, { message: "Rate limit exceeded. Please retry after the specified time.", code: "RATE_LIMIT_EXCEEDED" }, { "retry-after": "1" }];
+}
 function simulate(service, method, host, fullPath, body, contentType) {
   const p = String(fullPath || "/").split("?")[0];
   const b = parseBody(body, contentType);
@@ -128,6 +146,7 @@ function simulate(service, method, host, fullPath, body, contentType) {
   const write = method !== "GET" && method !== "HEAD";
   let summary = "";
   let reply;
+  if (service === "OpenPhone") { const limited = quoRateLimit(write, p, b); if (limited) return limited; }
   switch (service) {
     case "OpenPhone":
       if (write && /\/messages$/.test(p)) {
@@ -222,8 +241,8 @@ const simServer = http.createServer((req, res) => {
   req.on("data", c => chunks.push(c));
   req.on("end", () => {
     const host = String(req.headers["x-staging-sim-host"] || "");
-    const [status, json] = simulate(simulatedService(host) || "unknown", req.method, host, req.url, Buffer.concat(chunks).toString("utf8"), req.headers["content-type"]);
-    res.writeHead(status, { "content-type": "application/json" });
+    const [status, json, extraHeaders] = simulate(simulatedService(host) || "unknown", req.method, host, req.url, Buffer.concat(chunks).toString("utf8"), req.headers["content-type"]);
+    res.writeHead(status, { "content-type": "application/json", ...(extraHeaders || {}) });
     res.end(status === 204 ? undefined : JSON.stringify(json));
   });
 });
@@ -281,8 +300,8 @@ if (typeof origFetch === "function") {
     if (!service) return origFetch(input, init);
     const req = new Request(input, init ? { ...init, duplex: init.duplex || "half" } : undefined);
     const body = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
-    const [status, json] = simulate(service, req.method, url.hostname, url.pathname + url.search, body, req.headers.get("content-type"));
-    return new Response(status === 204 ? null : JSON.stringify(json), { status, headers: { "content-type": "application/json" } });
+    const [status, json, extraHeaders] = simulate(service, req.method, url.hostname, url.pathname + url.search, body, req.headers.get("content-type"));
+    return new Response(status === 204 ? null : JSON.stringify(json), { status, headers: { "content-type": "application/json", ...(extraHeaders || {}) } });
   };
 }
 
