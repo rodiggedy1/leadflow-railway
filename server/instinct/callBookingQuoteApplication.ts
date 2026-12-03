@@ -5,7 +5,7 @@ import { getAssistantId } from "../vapiService";
 import { sendSms, type SendSmsParams, type SendSmsResult } from "../openphone";
 import { normalizePhone } from "../utils/phone";
 import { broadcastOpsUpdate } from "../sseBroadcast";
-import { callBookingQuoteSendInputSchema, previewCallBookingQuote } from "./callBookingQuote";
+import { callBookingQuoteSendInputSchema, previewCallBookingQuote, spokenBookedFor, upcomingCallDays } from "./callBookingQuote";
 import { createCallBookingQuoteStore, type CallBookingQuoteReceipt } from "./callBookingQuoteStore";
 import { createPublicBookingPriceSnapshot } from "../../shared/publicBookingPricing";
 import type { CreateCustomerBookingLinkInput } from "../../shared/bookingFunnel";
@@ -47,8 +47,8 @@ export function buildCallBookedSms(input: CreateCustomerBookingLinkInput, paymen
 const booked = (receipt: CallBookingQuoteReceipt, sent: boolean, extra: Record<string, unknown> = {}) => ({
   success: sent, bookingConfirmed: true, reservationConfirmed: true, bookingNumber: receipt.booking!.publicBookingNumber,
   firstCleaningTotalCents: receipt.link.firstCleaningTotalCents, ...extra,
-  message: sent ? `The cleaning is booked and its confirmation text with the card link was submitted to the SMS provider. Say exactly: "${CALL_BOOKED_LINE}" Do not send anything else.`
-    : `The cleaning is booked, but its confirmation text was not verified as sent. Do not say a text is on its way and do not retry. Say exactly: "${CALL_BOOKED_TEXT_PENDING_LINE}"`,
+  message: (typeof extra.bookedFor === "string" ? `Booked for ${extra.bookedFor}. ` : "") + (sent ? `The cleaning is booked and its confirmation text with the card link was submitted to the SMS provider. Say exactly: "${CALL_BOOKED_LINE}" Do not send anything else.`
+    : `The cleaning is booked, but its confirmation text was not verified as sent. Do not say a text is on its way and do not retry. Say exactly: "${CALL_BOOKED_TEXT_PENDING_LINE}"`),
 });
 const rejected = (code: string, message: string, extra: Record<string, unknown> = {}) => ({ success: false, code, message, bookingConfirmed: false, reservationConfirmed: false, ...extra });
 function replay(receipt: CallBookingQuoteReceipt) {
@@ -71,7 +71,7 @@ export function createCallBookingQuoteHandler(deps: CallBookingQuoteDependencies
         return rejected("UNVERIFIED_CUSTOMER_CALL", "This is not a verified customer-service phone call. Do not create or send a quote.");
       }
       if (full.status === "in-progress") await deps.store.markAttempt(request.callId);
-      if (request.name === "getBookingQuote") return previewCallBookingQuote(request.args);
+      if (request.name === "getBookingQuote") return { ...previewCallBookingQuote(request.args), upcomingDays: upcomingCallDays(deps.nowMs()) };
       const parsed = callBookingQuoteSendInputSchema.safeParse(request.args);
       if (!parsed.success) return rejected("INCOMPLETE_QUOTE", "Ask the caller for the missing or invalid quote details before creating or texting a link.", { missing: parsed.error.issues.map(issue => issue.path.join(".")) });
       const { extrasConfirmed: _extras, smsNumberConfirmed: _confirmed, customerNameConfirmed: _name, city: _city, addressConfirmed: _address, ...raw } = parsed.data;
@@ -105,16 +105,18 @@ export function createCallBookingQuoteHandler(deps: CallBookingQuoteDependencies
       if (prepared.booked) { try { deps.afterBooking?.(prepared.booked); } catch { /* the booking and its text are unaffected */ } }
       if (prepared.receipt.phase !== "prepared") return replay(prepared.receipt);
       const bookedReceipt = prepared.receipt.booking ? prepared.receipt : null;
+      // Owner-approved 2026-12-03: the booked day with its day name, so Madison never works one out herself.
+      const bookedFor = spokenBookedFor(input.requestedLocalDate, input.requestedLocalTime);
       // Booked but no verified text: staff get a note on the booking to send the card link.
       const bookedNotSent = async (extra: Record<string, unknown>) => {
         await deps.store.noteBookedTextNotSent(bookedReceipt!.booking!.bookingId).catch(() => {});
-        return booked(bookedReceipt!, false, extra);
+        return booked(bookedReceipt!, false, { ...extra, bookedFor });
       };
       const message = bookedReceipt ? buildCallBookedSms(input, bookedReceipt.booking!.paymentUrl) : buildCallBookingQuoteSms(input, prepared.receipt.link, deps.publicOrigin);
       // Recheck STOP immediately before reserving the single transport attempt.
       if (await deps.store.isOptedOut(phone)) return bookedReceipt ? bookedNotSent({ code: "SMS_OPTED_OUT" }) : rejected("SMS_OPTED_OUT", "The customer opted out before sending. No SMS was submitted.");
       const claimed = await deps.store.claimSend(prepared.receipt, message);
-      if (!claimed) return bookedReceipt ? booked(bookedReceipt, false, { code: "QUOTE_SEND_ALREADY_CLAIMED" }) : rejected("QUOTE_SEND_ALREADY_CLAIMED", "The quote text is already being handled. Do not submit another SMS.");
+      if (!claimed) return bookedReceipt ? booked(bookedReceipt, false, { code: "QUOTE_SEND_ALREADY_CLAIMED", bookedFor }) : rejected("QUOTE_SEND_ALREADY_CLAIMED", "The quote text is already being handled. Do not submit another SMS.");
       let result: SendSmsResult;
       try { result = await deps.send({ to: phone, content: message, fromNumberId: claimed.senderNumberId }); }
       catch {
@@ -126,7 +128,7 @@ export function createCallBookingQuoteHandler(deps: CallBookingQuoteDependencies
       const code = accepted ? null : result.success ? "MISSING_PROVIDER_MESSAGE_ID" : "SMS_SEND_FAILED";
       const finished = await deps.store.finish(claimed, phase, accepted ? result.messageId! : null, code);
       if (!accepted) return bookedReceipt ? bookedNotSent({ code, deliveryStatus: finished.phase }) : rejected(code!, "The booking-link text was not verified as submitted. Do not tell the customer it was sent.", { deliveryStatus: finished.phase });
-      if (bookedReceipt) return booked(finished, true, { alreadySent: false, providerMessageId: finished.providerMessageId, deliveryStatus: "submitted" });
+      if (bookedReceipt) return booked(finished, true, { alreadySent: false, providerMessageId: finished.providerMessageId, deliveryStatus: "submitted", bookedFor });
       return { success: true, alreadySent: false, providerMessageId: finished.providerMessageId, deliveryStatus: "submitted",
         firstCleaningTotalCents: finished.link.firstCleaningTotalCents, bookingConfirmed: false, reservationConfirmed: false,
         message: "The quote link was submitted to the SMS provider. Tell the customer to review it and complete their booking; do not say the booking, time slot or SMS delivery is confirmed." };

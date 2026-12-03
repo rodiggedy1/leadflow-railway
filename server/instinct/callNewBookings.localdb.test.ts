@@ -4,7 +4,7 @@
 // no keys and fail safely). Invented data only; the web address is a made-up test origin.
 // Runs only when BOOKING_ACTIONS_TEST_DB points at 127.0.0.1; skipped otherwise.
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { eq } from "drizzle-orm";
@@ -21,6 +21,10 @@ import { readCallCustomerRecords, withCallBookingChanges } from "./callBookingCh
 import { SMS_BOOK_AGAIN_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
 import * as actions from "./claudeBookingActions";
 import { runCallBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
+
+// The screens' refresh signal (owner, 2026-12-03): records which bookings were on the schedule at the moment it was sent.
+const screens = vi.hoisted(() => ({ onSchedule: [] as Array<Promise<number[]>>, read: null as null | (() => Promise<number[]>) }));
+vi.mock("../sseBroadcast", () => ({ broadcastOpsUpdate: (type: string) => { if (type === "booking_funnel_update" && screens.read) screens.onSchedule.push(screens.read()); } }));
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -55,13 +59,14 @@ function madison(callId: string, options: { book: boolean; sendOk?: boolean }) {
 run("New bookings by phone on a real local TiDB (fake settings and text service)", { timeout: 300_000 }, () => {
   beforeAll(async () => {
     pool = mysql.createPool({ uri: url! }); db = drizzle(pool); process.env.DATABASE_URL = url;
+    screens.read = () => pool.query("SELECT bookingId FROM leadflow_jobs WHERE bookingId IS NOT NULL").then(([rows]: any) => rows.map((row: any) => Number(row.bookingId)), () => []);
     for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "booking_funnel_records", "booking_payment_profiles",
       "booking_notification_deliveries", "ops_chat_messages", "app_settings", "scheduling_teams", "conversation_sessions", "voice_calls", "callback_tasks",
       "leadflow_booking_messages", "instinct_conversation_pauses"]) await pool.query(`DELETE FROM \`${table}\``).catch(() => undefined);
     await pool.query(readFileSync("server/versioned-migrations/0085_create_instinct_conversation_pauses.sql", "utf8"));
     team = Number(((await db.insert(schedulingTeams).values({ name: "Team Call (Fictional)", launch27TeamId: 880902 } as any))[0] as any).insertId);
   });
-  afterAll(async () => { await pool?.end(); });
+  afterAll(async () => { screens.read = null; await new Promise(r => setTimeout(r, 1500)); await pool?.end(); });
   beforeEach(() => { process.env.DATABASE_URL = url; });
 
   it("NEW CALLER: booked during the call by the SMS booking function, the SMS \"You're booked\" text, Madison's line, on the schedule", async () => {
@@ -87,6 +92,10 @@ run("New bookings by phone on a real local TiDB (fake settings and text service)
     expect(m.afterBooking).toEqual([b.id]);
     for (let i = 0; i < 40 && !(await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, b.id))).length; i++) await new Promise(r => setTimeout(r, 250));
     expect(await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, b.id))).toHaveLength(1);
+    // The screens refresh only once it is on the schedule, so it shows without a page refresh (owner, 2026-12-03).
+    for (let i = 0; i < 40 && !screens.onSchedule.length; i++) await new Promise(r => setTimeout(r, 250));
+    expect(screens.onSchedule.length).toBeGreaterThan(0);
+    for (const onSchedule of screens.onSchedule) expect(await onSchedule).toContain(b.id);
   });
 
   it("the same quote twice on a call: one booking, one text (the second is a replay)", async () => {

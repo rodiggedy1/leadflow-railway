@@ -140,8 +140,12 @@ type LineReaderFactory = (options: { request: typeof fetch }) => (phoneNumberId:
 export function afterSmsQuoteBooking(booking: import("./smsQuoteBooking").SmsQuoteBooking): void {
   const log = (step: string) => (error: unknown) => console.error(`[SmsQuoteBooking] ${step}:`, error instanceof Error ? error.message.slice(0, 200) : "unknown");
   void (async () => {
-    (await import("../bookingSchedulePlacement")).placeOnScheduleWhenBooked(booking.bookingId); // booked = on the schedule (Unassigned)
+    // booked = on the schedule (Unassigned). Owner, 2026-12-03: the screens refresh only after it is placed, so the new
+    // booking shows on the day view without a page refresh (the same failure message as placeOnScheduleWhenBooked).
+    const placed = (await import("../bookingSchedulePlacement")).placeBookedBookingOnSchedule(booking.bookingId).catch(error =>
+      console.error("[BookingSchedule] Could not put the booking on the schedule:", error instanceof Error ? error.message : "unknown"));
     if (booking.created) void (await import("../bookingCompletionNotifications")).sendBookingCompletionNotifications(booking.bookingId, { customerAlreadyTexted: true }).catch(log("office notifications"));
+    await placed;
     try { (await import("../cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh only */ }
     try { (await import("../sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }
     await (await import("../nativeOperationsRefresh")).refreshNativeOperations({ bookingIds: [booking.bookingId, ...booking.replacedBookingIds] }, "Instinct booked a new customer");

@@ -24,8 +24,8 @@ import { eq, desc, and, ne, or } from "drizzle-orm";
 import { notifyOwner } from "./_core/notification";
 import { invokeLLM } from "./_core/llm";
 
-import { buildCallBookingQuoteToolDefinitions, callBookingQuoteServerToken, withCallBookingQuoteInstructions } from "./instinct/callBookingQuote";
-import { callBookingChangesOn, callChangeToolMessage, callNewBookingsOn, withCallerBookingDetails, withMadisonBookingChangeLines } from "./instinct/callBookingChanges";
+import { buildCallBookingQuoteToolDefinitions, callBookingQuoteServerToken, upcomingCallDays, withCallBookingQuoteInstructions } from "./instinct/callBookingQuote";
+import { callBookingChangesOn, callChangeToolMessage, callNewBookingsOn, withCallerBookingDetails, withMadisonBookingChangeLines, withMadisonNewBookingLines } from "./instinct/callBookingChanges";
 
 const VAPI_API_BASE = "https://api.vapi.ai";
 
@@ -293,9 +293,9 @@ ${MAIDS_IN_BLACK_KNOWLEDGE_BASE}`;
 
 // ─── Tool definitions ─────────────────────────────────────────────────────────
 
-function buildToolDefinitions(webhookUrl: string) {
+function buildToolDefinitions(webhookUrl: string, newBookings = false) {
   return [
-    ...buildCallBookingQuoteToolDefinitions(webhookUrl, callBookingQuoteServerToken(ENV.vapiPrivateKey)),
+    ...buildCallBookingQuoteToolDefinitions(webhookUrl, callBookingQuoteServerToken(ENV.vapiPrivateKey), newBookings),
     {
       type: "function" as const,
       function: {
@@ -594,10 +594,12 @@ export async function handleLookupCustomer(args: {
   phone: string;
   /** The call's own caller number (owner-approved 2026-12-03): the caller's appointments and customer card only for it. */
   callerPhone?: string | null;
-}): Promise<import("./instinct/voiceCustomerBookingLookup").VoiceCustomerBookingLookupResult> {
+}): Promise<import("./instinct/voiceCustomerBookingLookup").VoiceCustomerBookingLookupResult & { upcomingDays?: ReturnType<typeof upcomingCallDays> }> {
   const { lookupVoiceCustomerBookingContext } = await import("./instinct/voiceCustomerBookingLookup");
   const result = await lookupVoiceCustomerBookingContext(args.phone);
-  return args.callerPhone === undefined ? result : withCallerBookingDetails(result, { phone: args.phone, callerPhone: args.callerPhone });
+  if (args.callerPhone === undefined) return result;
+  // Owner-approved 2026-12-03: the same 14-day list getBookingQuote gives, so Madison reads days only from it.
+  return { ...await withCallerBookingDetails(result, { phone: args.phone, callerPhone: args.callerPhone }), upcomingDays: upcomingCallDays(Date.now()) };
 }
 
 /** Handle a reschedule request from an existing customer — creates a callback task flagged as reschedule */
@@ -748,7 +750,9 @@ export async function handleComplaintRequest(args: {
 // ─── Assistant configuration ───────────────────────────────────────────────────
 
 /** callBookingChanges: "AI: make booking changes from phone calls" (owner-approved 2026-12-03) adds Madison's new lines. */
-/** newBookings: new bookings by phone (both switches on, owner-approved 2026-12-03) adds Madison's book-again line. */
+/** newBookings: new bookings by phone (both switches on, owner-approved 2026-12-03) adds Madison's book-again line and
+ * her booking script (price right away, offer to book, "booking" not "quote"). */
+const withNewBookingScript = (prompt: string, newBookings: boolean) => newBookings ? withMadisonNewBookingLines(prompt) : prompt;
 function buildAssistantConfig(toolIds: string[], webhookUrl: string, callBookingChanges = false, newBookings = false) {
   return {
     name: "Madison — Maids in Black",
@@ -760,7 +764,7 @@ function buildAssistantConfig(toolIds: string[], webhookUrl: string, callBooking
       messages: [
         {
           role: "system",
-          content: withCallBookingQuoteInstructions(callBookingChanges ? withMadisonBookingChangeLines(buildSystemPrompt(), newBookings) : buildSystemPrompt()),
+          content: withNewBookingScript(withCallBookingQuoteInstructions(callBookingChanges ? withMadisonBookingChangeLines(buildSystemPrompt(), newBookings) : buildSystemPrompt()), newBookings),
         },
       ],
       temperature: 0.4,
@@ -875,11 +879,13 @@ export async function bootstrapVapiAssistant(webhookUrl: string): Promise<string
   try {
     // Step 1: Upsert all tools in parallel and collect their IDs.
     // Promise.all() is safe here because each tool upsert is independent.
-    const toolDefs = buildToolDefinitions(webhookUrl);
+    // Read the switches first: with new bookings on, textBookingQuote's description says it books (owner-approved 2026-12-03).
+    const [callBookingChanges, newBookings] = [await callBookingChangesOn(), await callNewBookingsOn()];
+    const toolDefs = buildToolDefinitions(webhookUrl, newBookings);
     const toolIds = await Promise.all(toolDefs.map((toolDef) => upsertVapiTool(toolDef)));
 
     // Step 2: Build assistant config with toolIds and webhook URL
-    const config = buildAssistantConfig(toolIds, webhookUrl, await callBookingChangesOn(), await callNewBookingsOn());
+    const config = buildAssistantConfig(toolIds, webhookUrl, callBookingChanges, newBookings);
 
     // Step 3: List existing assistants to find ours
     const list = (await vapiRequest("GET", "/assistant")) as { id: string; name: string }[];

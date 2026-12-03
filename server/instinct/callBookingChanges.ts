@@ -157,6 +157,30 @@ export function withMadisonBookingChangeLines(prompt: string, newBookings = fals
   return next;
 }
 
+/** New bookings by phone, Madison's booking script (owner-approved 2026-12-03, both switches on): she says the price as
+ * soon as getBookingQuote gives it, offers to book, says "booking" (not "quote"), reads the details back and books. Each
+ * pair replaces one sentence of the call quote instructions (callBookingQuote.ts). */
+const MADISON_NEW_BOOKING_REPLACEMENTS: Array<[string, string]> = [
+  ["unless textBookingQuote returns bookingConfirmed: true; then say the line its message gives, word for word.",
+    "unless textBookingQuote returns bookingConfirmed: true; then say the line its message gives, word for word.\nSay \"book\" and \"booking\" to the caller, never \"quote\": you offer to book the cleaning, not to text a quote. textBookingQuote books it and texts the booking confirmation."],
+  ["Do not text unless the caller explicitly requests it.", "Do not book or text unless the caller says yes to booking."],
+  ["Re-run getBookingQuote if any pricing fact changes before stating the revised price.",
+    "Re-run getBookingQuote if any pricing fact changes before stating the revised price. As soon as getBookingQuote succeeds, tell the caller the price right away: priceFormatted, and for a recurring cleaning also futureVisitPriceFormatted for each later visit. Then ask: \"Would you like me to book that for you?\""],
+  ["5. If the caller requests a NEW cleaning quote by text, collect their preferred local calendar date AND time and complete service address including city before texting.",
+    "5. If the caller wants to book, collect their preferred local calendar date AND time and complete service address including city before booking."],
+  ["7. Before textBookingQuote, ensure the caller's real name and full address including city have been collected and confirmed.",
+    "7. Before textBookingQuote, ensure the caller's real name and full address including city have been collected and confirmed. Then read back the day (from upcomingDays), time, address, name and text number in one sentence and wait for their yes before calling textBookingQuote."],
+];
+/** Madison's prompt with the booking script (applied after withCallBookingQuoteInstructions). Unchanged if any sentence it replaces isn't found. */
+export function withMadisonNewBookingLines(prompt: string): string {
+  let next = prompt;
+  for (const [from, to] of MADISON_NEW_BOOKING_REPLACEMENTS) {
+    if (!next.includes(from)) { console.warn("[Vapi] booking script lines not added (prompt changed)"); return prompt; }
+    next = next.replace(from, () => to);
+  }
+  return next;
+}
+
 /** What Madison says after rescheduleRequest/cancelRequest: the new line only when LeadFlow AI can make the change (switch
  * on, the caller's own number, a LeadFlow appointment on file, AI not paused); otherwise the existing message. */
 export async function callChangeToolMessage(input: { phone: string; callerPhone: string | null }, existing: string,

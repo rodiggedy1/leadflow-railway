@@ -69,7 +69,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): the quote store reads the switch; after the reply is
     // saved, the booking goes on the schedule (Unassigned) and the office gets the usual new-booking alerts (not the customer's
     // usual confirmation: Instinct's reply is it). The reply, its send and its acceptance are unchanged.
-    "server/instinct/claudeCustomerSmsApplication.ts": "35601c2def59e261466bb902fce981ec4aaa0a77fd07f21f4204510c369a64ac",
+    // New booking shows without a page refresh (owner-approved 2026-12-03): after Instinct books, the screens refresh once the
+    // booking is on the schedule (the same placement, now awaited; office alerts still start right away). Nothing else changed.
+    "server/instinct/claudeCustomerSmsApplication.ts": "c0c573be3da1cee1b6fe342c55c6077bcaf0816fb2d915c4f35d6d41a49dfbd1",
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
     // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): the preparer also passes the booking Instinct made
     // to the caller (onBooked), used only after the reply is saved. Nothing else changed.
@@ -115,7 +117,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. Nothing else changed.
     // AI pause (owner-approved 2026-12-02): Instinct does not answer a customer staff are handling (a staff text from LeadFlow in the last
     // 3 hours or "Pause AI") and makes no booking change then. The reply, its send and its acceptance are otherwise unchanged.
-    "server/instinct/claudeCustomerSmsApplication.ts": "35601c2def59e261466bb902fce981ec4aaa0a77fd07f21f4204510c369a64ac",
+    // New booking shows without a page refresh (owner-approved 2026-12-03): after Instinct books, the screens refresh once the
+    // booking is on the schedule (the same placement, now awaited; office alerts still start right away). Nothing else changed.
+    "server/instinct/claudeCustomerSmsApplication.ts": "c0c573be3da1cee1b6fe342c55c6077bcaf0816fb2d915c4f35d6d41a49dfbd1",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.
