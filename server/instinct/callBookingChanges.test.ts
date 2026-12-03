@@ -101,8 +101,9 @@ describe("during the call: Madison", () => {
   });
   it("switch off (or a changed prompt): the prompt is exactly as before", () => {
     expect(withMadisonBookingChangeLines("an unrelated prompt")).toBe("an unrelated prompt");
-    expect(vapi).toContain("content: withCallBookingQuoteInstructions(callBookingChanges ? withMadisonBookingChangeLines(buildSystemPrompt()) : buildSystemPrompt()),");
-    expect(vapi).toContain("const config = buildAssistantConfig(toolIds, webhookUrl, await callBookingChangesOn());");
+    // New bookings by phone (owner, 2026-12-03) adds only the second switch to the same lines.
+    expect(vapi).toContain("content: withCallBookingQuoteInstructions(callBookingChanges ? withMadisonBookingChangeLines(buildSystemPrompt(), newBookings) : buildSystemPrompt()),");
+    expect(vapi).toContain("const config = buildAssistantConfig(toolIds, webhookUrl, await callBookingChangesOn(), await callNewBookingsOn());");
   });
   it("after rescheduleRequest/cancelRequest: the new line only when LeadFlow AI can make the change", async () => {
     const existing = "Reschedule request submitted. Our team will call you back shortly to confirm the new date.";

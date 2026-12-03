@@ -79,7 +79,11 @@ async function labelledCustomerCallTask(source: CustomerCallSource) {
     try {
       const db = await getDb();
       const records = db ? await calls.readCallCustomerRecords(db, source) : null;
-      if (records) runner = calls.withCallBookingChanges(label.runner, records) as typeof label.runner;
+      // New bookings by phone (owner-approved 2026-12-03): book again for a returning caller, unless this call already
+      // sent a quote or booking (never two bookings from one call).
+      const bookAgain = !!db && !!records?.returningCustomer && await calls.callNewBookingsOn()
+        && !await (await import("./callBookingQuoteStore")).hasSavedCallBookingQuote(db, source.providerCallId);
+      if (records) runner = calls.withCallBookingChanges(label.runner, records, { bookAgain }) as typeof label.runner;
     } catch (error) { console.warn("[Instinct Call Tasks] caller records unavailable; task only:", error instanceof Error ? error.message.slice(0, 120) : "unknown"); }
   }
   const task = await createClaudeCustomerCallTaskGenerator({ runner })(source);

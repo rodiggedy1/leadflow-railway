@@ -25,7 +25,7 @@ import { notifyOwner } from "./_core/notification";
 import { invokeLLM } from "./_core/llm";
 
 import { buildCallBookingQuoteToolDefinitions, callBookingQuoteServerToken, withCallBookingQuoteInstructions } from "./instinct/callBookingQuote";
-import { callBookingChangesOn, callChangeToolMessage, withCallerBookingDetails, withMadisonBookingChangeLines } from "./instinct/callBookingChanges";
+import { callBookingChangesOn, callChangeToolMessage, callNewBookingsOn, withCallerBookingDetails, withMadisonBookingChangeLines } from "./instinct/callBookingChanges";
 
 const VAPI_API_BASE = "https://api.vapi.ai";
 
@@ -748,7 +748,8 @@ export async function handleComplaintRequest(args: {
 // ─── Assistant configuration ───────────────────────────────────────────────────
 
 /** callBookingChanges: "AI: make booking changes from phone calls" (owner-approved 2026-12-03) adds Madison's new lines. */
-function buildAssistantConfig(toolIds: string[], webhookUrl: string, callBookingChanges = false) {
+/** newBookings: new bookings by phone (both switches on, owner-approved 2026-12-03) adds Madison's book-again line. */
+function buildAssistantConfig(toolIds: string[], webhookUrl: string, callBookingChanges = false, newBookings = false) {
   return {
     name: "Madison — Maids in Black",
     firstMessage:
@@ -759,7 +760,7 @@ function buildAssistantConfig(toolIds: string[], webhookUrl: string, callBooking
       messages: [
         {
           role: "system",
-          content: withCallBookingQuoteInstructions(callBookingChanges ? withMadisonBookingChangeLines(buildSystemPrompt()) : buildSystemPrompt()),
+          content: withCallBookingQuoteInstructions(callBookingChanges ? withMadisonBookingChangeLines(buildSystemPrompt(), newBookings) : buildSystemPrompt()),
         },
       ],
       temperature: 0.4,
@@ -878,7 +879,7 @@ export async function bootstrapVapiAssistant(webhookUrl: string): Promise<string
     const toolIds = await Promise.all(toolDefs.map((toolDef) => upsertVapiTool(toolDef)));
 
     // Step 2: Build assistant config with toolIds and webhook URL
-    const config = buildAssistantConfig(toolIds, webhookUrl, await callBookingChangesOn());
+    const config = buildAssistantConfig(toolIds, webhookUrl, await callBookingChangesOn(), await callNewBookingsOn());
 
     // Step 3: List existing assistants to find ours
     const list = (await vapiRequest("GET", "/assistant")) as { id: string; name: string }[];

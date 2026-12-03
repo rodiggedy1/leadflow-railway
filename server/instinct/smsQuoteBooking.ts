@@ -10,6 +10,7 @@
  *    and replaced, but only while it is untouched: no card saved and no team assigned. Otherwise the change is left for
  *    staff (the quote is left out of the reply and staff get the task, the existing behaviour for a quote that can't be saved).
  * Runs inside the caller's transaction; nothing is sent here.
+ * AI phone calls (owner-approved 2026-12-03) book with this same function (via: "call"); only the office notes say it was a call.
  */
 import { TRPCError } from "@trpc/server";
 import { eq, inArray } from "drizzle-orm";
@@ -56,7 +57,7 @@ function replaceable(booking: typeof bookings.$inferSelect, profile: typeof book
 }
 
 /** Books the quote of `token` (or returns its existing booking) and makes its payment link. */
-export async function bookSmsQuote(tx: Tx, input: { token: string; quote: CreateCustomerBookingLinkInput; earlierTokens: string[]; nowMs: number }): Promise<SmsQuoteBooking> {
+export async function bookSmsQuote(tx: Tx, input: { token: string; quote: CreateCustomerBookingLinkInput; earlierTokens: string[]; nowMs: number; via?: "call" }): Promise<SmsQuoteBooking> {
   const funnel = await funnelFor(tx, input.token);
   // 1. Earlier bookings from this quote (the customer changed a detail): replace them only while untouched.
   const earlier = input.earlierTokens.filter(token => token !== input.token);
@@ -97,10 +98,12 @@ export async function bookSmsQuote(tx: Tx, input: { token: string; quote: Create
   // 3. Replace the earlier ones (quietly: no text; the customer gets this booking's details in Instinct's reply).
   for (const bookingId of toReplace) {
     await cancelCanonicalBookingInTransaction(tx, bookingId, new Date(input.nowMs));
-    await addOfficeNote(tx as never, { bookingId, text: `Replaced by ${booking.publicBookingNumber}: the customer changed the details by text before adding a card.`, actor: ACTOR });
+    await addOfficeNote(tx as never, { bookingId, text: `Replaced by ${booking.publicBookingNumber}: the customer changed the details ${input.via === "call" ? "on the AI phone call" : "by text"} before adding a card.`, actor: ACTOR });
   }
   if (persisted.created) {
-    await addOfficeNote(tx as never, { bookingId: booking.id, text: "Booked by Instinct by text. The payment link is in Instinct's reply to the customer.", actor: ACTOR });
+    await addOfficeNote(tx as never, { bookingId: booking.id, text: input.via === "call"
+      ? "Booked by Madison on an AI phone call. The payment link is in the booking confirmation text to the customer."
+      : "Booked by Instinct by text. The payment link is in Instinct's reply to the customer.", actor: ACTOR });
   }
   // 4. Its payment link (an open one is reused).
   const link = await createPaymentLink(tx as unknown as Db, booking.id, input.nowMs);

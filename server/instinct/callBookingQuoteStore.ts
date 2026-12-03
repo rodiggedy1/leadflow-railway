@@ -7,6 +7,7 @@ import { createPublicBookingPriceSnapshot } from "../../shared/publicBookingPric
 import type { getDb } from "../db";
 import { createCustomerBookingLink } from "../customerBookingLinkService";
 import { isDuplicateBookingFunnelEntry } from "../bookingFunnelService";
+import { bookSmsQuote, INSTINCT_BOOKING_AGENT_NAME, type SmsQuoteBooking } from "./smsQuoteBooking";
 
 export const CALL_BOOKING_QUOTE_ACTION = "call_booking_quote_receipt";
 export const CALL_BOOKING_QUOTE_CHANNEL = "instinct_call";
@@ -18,6 +19,8 @@ const receiptSchema = z.object({
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/), phase: z.enum(["prepared", "sending", "sent", "failed", "unknown"]),
   link: z.object({ token: z.string(), urlPath: z.string(), firstCleaningTotalCents: z.number().int().positive() }).strict(),
   message: z.string().nullable(), senderNumberId: z.string().min(1), providerMessageId: z.string().nullable(), code: z.string().nullable(),
+  // New bookings by phone (owner-approved 2026-12-03): the booking made with this quote by the SMS booking function.
+  booking: z.object({ bookingId: z.number().int().positive(), publicBookingNumber: z.string().min(1), paymentUrl: z.string().url() }).strict().nullable().optional(),
 }).strict();
 export type CallBookingQuoteReceipt = z.infer<typeof receiptSchema> & { id: number; key: string };
 const rows = (result: unknown): Record<string, any>[] => (result as any)[0];
@@ -25,6 +28,7 @@ const affected = (result: unknown): number => Number((result as any)[0]?.affecte
 const metadata = (receipt: CallBookingQuoteReceipt) => { const { id: _id, key: _key, ...data } = receipt; return receiptSchema.parse(data); };
 const fingerprint = (input: CreateCustomerBookingLinkInput) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
 const receiptKey = (callId: string, input: CreateCustomerBookingLinkInput) => `call-quote:v1:${createHash("sha256").update(callId).digest("hex").slice(0, 32)}:${fingerprint(input)}`;
+const receiptPrefix = (callId: string) => `call-quote:v1:${createHash("sha256").update(callId).digest("hex").slice(0, 32)}:%`;
 const flowKey = (callId: string) => `call-quote-flow:v1:${createHash("sha256").update(callId).digest("hex")}`;
 function parse(row: Record<string, any>, key: string): CallBookingQuoteReceipt {
   if (row.quickAction !== CALL_BOOKING_QUOTE_ACTION || row.channel !== CALL_BOOKING_QUOTE_CHANNEL || row.activeDedupKey !== key || row.sessionId !== null) throw new Error("CALL_QUOTE_RECEIPT_CONFLICT");
@@ -72,7 +76,9 @@ export function createCallBookingQuoteStore(db: Db) {
       const sessions = rows(await db.execute(sql`SELECT id FROM conversation_sessions WHERE leadPhone = ${phone} AND smsOptOut = 1`));
       return permanent.length > 0 || sessions.length > 0;
     },
-    async prepare(callId: string, input: CreateCustomerBookingLinkInput, senderNumberId: string): Promise<{ receipt: CallBookingQuoteReceipt; created: boolean }> {
+    /** book (owner-approved 2026-12-03): also book the quote, in the same transaction, with the SMS booking function. */
+    async prepare(callId: string, input: CreateCustomerBookingLinkInput, senderNumberId: string,
+      options: { book?: boolean; nowMs?: number } = {}): Promise<{ receipt: CallBookingQuoteReceipt; created: boolean; booked?: SmsQuoteBooking }> {
       const key = receiptKey(callId, input);
       const existingResult = async () => db.transaction(async tx => {
         const existing = await byKey(tx, key);
@@ -89,8 +95,18 @@ export function createCallBookingQuoteStore(db: Db) {
           }
           // The receipt and the unchanged canonical funnel insertion commit together.
           const link = await createCustomerBookingLink(tx, input, { agentId: null, agentName: "Instinct · AI Call" }, () => {});
+          let booking: CallBookingQuoteReceipt["booking"] = null, made: SmsQuoteBooking | undefined;
+          if (options.book) {
+            // Earlier quotes on this call to the same number: their untouched bookings are replaced, as for texts.
+            const earlier = rows(await tx.execute(sql`SELECT * FROM ops_chat_messages WHERE quickAction = ${CALL_BOOKING_QUOTE_ACTION}
+              AND channel = ${CALL_BOOKING_QUOTE_CHANNEL} AND activeDedupKey LIKE ${receiptPrefix(callId)}`))
+              .map(row => parse(row, row.activeDedupKey)).filter(row => row.callId === callId && row.recipient === input.customerPhone);
+            made = await bookSmsQuote(tx, { token: link.token, quote: input, earlierTokens: earlier.map(row => row.link.token),
+              nowMs: options.nowMs ?? Date.now(), via: "call" });
+            booking = { bookingId: made.bookingId, publicBookingNumber: made.publicBookingNumber, paymentUrl: made.paymentUrl };
+          }
           const state = receiptSchema.parse({ version: 1, callId, recipient: input.customerPhone, fingerprint: fingerprint(input),
-            phase: "prepared", link, message: null, senderNumberId, providerMessageId: null, code: null });
+            phase: "prepared", link, message: null, senderNumberId, providerMessageId: null, code: null, ...(options.book ? { booking } : {}) });
           const inserted = await tx.insert(opsChatMessages).values({
             channel: CALL_BOOKING_QUOTE_CHANNEL, quickAction: CALL_BOOKING_QUOTE_ACTION,
             authorName: "Instinct", authorRole: "system", body: "Private AI-call quote receipt", sessionId: null,
@@ -99,7 +115,7 @@ export function createCallBookingQuoteStore(db: Db) {
           const id = Number((inserted as any)[0]?.insertId);
           const receipt = await byKey(tx, key);
           if (!Number.isSafeInteger(id) || id <= 0 || !receipt || receipt.id !== id || JSON.stringify(metadata(receipt)) !== JSON.stringify(state)) throw new Error("CALL_QUOTE_RECEIPT_CONFLICT");
-          return { receipt, created: true };
+          return { receipt, created: true, ...(made ? { booked: made } : {}) };
         });
       } catch (error) {
         if (!isDuplicateBookingFunnelEntry(error)) throw error;
@@ -112,6 +128,12 @@ export function createCallBookingQuoteStore(db: Db) {
       if (!current || current.id !== receipt.id || current.fingerprint !== receipt.fingerprint) throw new Error("CALL_QUOTE_RECEIPT_CONFLICT");
       if (current.phase !== "prepared") return null;
       return save(tx, current, "sending", { message });
+    }),
+    /** The booking stands but its confirmation text was not verified as sent: a note for staff on the booking. */
+    noteBookedTextNotSent: (bookingId: number): Promise<void> => db.transaction(async tx => {
+      const { addOfficeNote } = await import("../bookingNotesService");
+      await addOfficeNote(tx as never, { bookingId, actor: { id: "leadflow-ai", name: INSTINCT_BOOKING_AGENT_NAME },
+        text: "The booking confirmation text from the AI phone call was not confirmed as sent. Please send the customer the card link (Send card link)." });
     }),
     finish: (receipt: CallBookingQuoteReceipt, phase: "sent" | "failed" | "unknown", providerMessageId: string | null, code: string | null): Promise<CallBookingQuoteReceipt> => db.transaction(async tx => {
       const current = await byKey(tx, receipt.key);

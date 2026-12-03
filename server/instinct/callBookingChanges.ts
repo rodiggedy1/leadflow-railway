@@ -8,7 +8,11 @@
  * and says "You'll get a text in a minute confirming the change."
  *
  * Switch: Settings → "AI: make booking changes from phone calls" (on unless turned off). Off: everything is exactly as before.
- * New bookings by phone are phase 2 (not here).
+ *
+ * New bookings by phone (owner-approved 2026-12-03), with this switch AND "AI: book new cleanings by text" on:
+ *  - a new caller's cleaning is booked during the call when Madison sends the quote, by the SMS booking function, and the
+ *    caller gets the SMS "You're booked" text with the card link instead of the quote link (callBookingQuoteApplication.ts);
+ *  - a returning caller who wants the same cleaning again gets the SMS book-again rules, word for word, after the call.
  */
 import type { InitialLeadDraftOptions } from "./claudeAgentClient";
 import type { CustomerCallSource } from "./claudeCustomerCalls";
@@ -18,6 +22,24 @@ import type { taskWithBookingChanges } from "./structuredAnswer";
 export const INSTINCT_CALL_BOOKING_CHANGES_SETTING = "instinctCallBookingChanges";
 /** Owner-approved wording (2026-12-03). */
 export const CALL_CHANGE_TEXT_LINE = "You'll get a text in a minute confirming the change.";
+
+/** New bookings by phone: both switches on (each on unless staff turned it off). A failed read: off (today's behavior). */
+export async function callNewBookingsOn(read?: (key: string) => Promise<string>): Promise<boolean> {
+  try {
+    if (!await callBookingChangesOn(read)) return false;
+    const { INSTINCT_BOOKS_NEW_CUSTOMERS_SETTING } = await import("./smsQuoteBooking");
+    const value = read ? await read(INSTINCT_BOOKS_NEW_CUSTOMERS_SETTING)
+      : await (await import("../settingsRouter")).getSetting(INSTINCT_BOOKS_NEW_CUSTOMERS_SETTING, "true");
+    return value.trim() !== "false";
+  } catch { return false; }
+}
+/** Madison books the quote during the call: both switches on and the AI not paused for the number the text goes to. */
+export async function callBooksNewCleanings(db: unknown, phone: string, deps: { on?: () => Promise<boolean>; paused?: (phone: string) => Promise<boolean> } = {}): Promise<boolean> {
+  try {
+    if (!await (deps.on ?? (() => callNewBookingsOn()))()) return false;
+    return !await (deps.paused ?? (async (number: string) => (await import("./conversationPause")).isInstinctPausedSafely(db as never, number)))(phone);
+  } catch { return false; }
+}
 
 /** On unless staff turned it off. A failed read keeps today's behavior (off). */
 export async function callBookingChangesOn(read?: (key: string) => Promise<string>): Promise<boolean> {
@@ -82,10 +104,13 @@ export async function readCallCustomerRecords(db: unknown, source: Pick<Customer
 /** Wraps the call task's AI request: the instructions above, the caller's records with the call, and the answer's booking
  * changes in the task store's shape. If the instructions can't be applied, the request is unchanged (today's behavior). */
 export function withCallBookingChanges<R extends { finalSmsText: string }>(base: (options: InitialLeadDraftOptions) => Promise<R>,
-  records: SmsCustomerRecords) {
+  records: SmsCustomerRecords, options: { bookAgain?: boolean } = {}) {
+  const bookAgain = options.bookAgain === true && records.returningCustomer === true;
   return async (options: InitialLeadDraftOptions): Promise<R> => {
-    const { SMS_HISTORY_AND_RECORDS_INSTRUCTIONS } = await import("./smsBookingQuoteGeneration");
-    const smsRules = smsBookingChangeRules(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS);
+    const { SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS } = await import("./smsBookingQuoteGeneration");
+    const changeRules = smsBookingChangeRules(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS);
+    // A returning caller (new bookings by phone on, nothing booked or quoted on this call): the SMS book-again rules too.
+    const smsRules = changeRules !== null && bookAgain ? `${changeRules}\n\n${SMS_BOOK_AGAIN_INSTRUCTIONS}` : changeRules;
     const systemPrompt = smsRules === null ? null : callTaskInstructionsWithBookingChanges(options.systemPrompt, smsRules);
     let user: unknown = null;
     try { user = JSON.parse(options.userPrompt); } catch { /* not ours: unchanged */ }
@@ -116,10 +141,16 @@ const MADISON_REPLACEMENTS: Array<[string, string]> = [
     + "- If they ask about their bookings, answer from upcomingBooking, scheduledVisits (their booked appointments: date, time, arrival window, team, address, service) and customerCard (their bookings' service, home size, extras, prices, how often, how they pay, shown only as card brand and last 4 digits, and their last cleaning), exactly as shown. Never estimate a different price and never say more about a card than its brand and last 4 digits. If what they ask isn't there, say the team will follow up."],
 ];
 
+/** Book again during the call (new bookings by phone): Madison confirms the day and says what SMS replies say. */
+export const MADISON_BOOK_AGAIN_LINE = "- If customerCard shows they have booked with us before and they want the same cleaning as last time on a day they give: do not start a new quote. Read back the day (and the time, if they gave one) and wait for their yes, then say \"I'm booking that for you now, and you'll get the booking confirmation text in a minute.\" If they want something different (another address, home size, service, extras or how often), quote it as for any new cleaning.";
+
 /** Madison's prompt with the new lines (switch on). Unchanged if any line it replaces isn't found. */
-export function withMadisonBookingChangeLines(prompt: string): string {
+export function withMadisonBookingChangeLines(prompt: string, newBookings = false): string {
   let next = prompt;
-  for (const [from, to] of MADISON_REPLACEMENTS) {
+  const replacements = newBookings
+    ? MADISON_REPLACEMENTS.map(([from, to], index) => index === MADISON_REPLACEMENTS.length - 1 ? [from, `${to}\n${MADISON_BOOK_AGAIN_LINE}`] as [string, string] : [from, to] as [string, string])
+    : MADISON_REPLACEMENTS;
+  for (const [from, to] of replacements) {
     if (!next.includes(from)) { console.warn("[Vapi] booking-change lines not added (prompt changed)"); return prompt; }
     next = next.replace(from, to);
   }
