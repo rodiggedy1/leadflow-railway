@@ -10,6 +10,7 @@ import { CardElement, Elements, ExpressCheckoutElement, useElements, useStripe }
 import { trpc } from "@/lib/trpc";
 import { CARD_ELEMENT_OPTIONS } from "@/components/useStripeCardSetup";
 import { BoardingPass, CardAuthInner, T, TokenError } from "./CardAuth";
+import { applePayBillingDate } from "./bookingPaymentLinkDates";
 
 const STRIPE_PK = (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string | undefined) ?? "";
 type Method = "card" | "google_pay" | "apple_pay";
@@ -107,9 +108,10 @@ function WalletButton({ wallet, booking, onSaved }: { wallet: "google_pay" | "ap
   const busy = useRef(false);
   const label = wallet === "apple_pay" ? "Apple Pay" : "Google Pay";
   const other = wallet === "apple_pay" ? "Google Pay" : "Apple Pay";
-  const deferred = wallet === "apple_pay" && booking.amountCents > 0 && booking.nextCleaningDate ? { applePay: { deferredPaymentRequest: {
+  const billingDate = wallet === "apple_pay" && booking.amountCents > 0 ? applePayBillingDate(booking.nextCleaningDate) : null;
+  const deferred = billingDate ? { applePay: { deferredPaymentRequest: {
     paymentDescription: "Maids in Black cleaning service", managementURL: "https://maidsinblack.com/",
-    deferredBilling: { amount: booking.amountCents, label: "Cleaning service", deferredPaymentDate: new Date(`${booking.nextCleaningDate}T12:00:00`) } } } } : {};
+    deferredBilling: { amount: booking.amountCents, label: "Cleaning service", deferredPaymentDate: billingDate } } } } : {};
   return <div>
     <TrustGrid />
     {available === false ? <div className="rounded-[16px] px-4 py-4 text-[14px] text-center" style={{ background: "#fafafa", border: "1px solid #ececec", color: T.muted }}>

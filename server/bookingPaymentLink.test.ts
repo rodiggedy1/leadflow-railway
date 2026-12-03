@@ -128,6 +128,26 @@ function find(node: any, test: (node: any) => boolean): any {
 }
 const text = (node: any): string => node == null || typeof node === "boolean" ? "" : typeof node !== "object" ? String(node) : [node.props?.children].flat().map(text).join("");
 
+describe("Apple Pay billing date (owner report 2026-12-03: a cleaning earlier today crashed the page)", () => {
+  it("uses noon on the cleaning day only when it is still at least an hour away; otherwise leaves it out", async () => {
+    const { applePayBillingDate } = await import("../client/src/pages/bookingPaymentLinkDates");
+    const noon = (ymd: string) => new Date(`${ymd}T12:00:00`).getTime();
+    // The reported case: the cleaning was today and it is now late evening.
+    expect(applePayBillingDate("2026-12-02", noon("2026-12-02") + 10.5 * 3600_000)).toBeNull();
+    expect(applePayBillingDate("2026-12-02", noon("2026-12-02") - 30 * 60_000)).toBeNull();
+    expect(applePayBillingDate("2026-11-20", noon("2026-12-02"))).toBeNull();
+    for (const bad of [null, undefined, "", "soon", "2026-13-45"]) expect(applePayBillingDate(bad, noon("2026-12-02"))).toBeNull();
+    expect(applePayBillingDate("2026-12-02", noon("2026-12-02") - 2 * 3600_000)?.getTime()).toBe(noon("2026-12-02"));
+    expect(applePayBillingDate("2026-12-09", noon("2026-12-02"))?.getTime()).toBe(noon("2026-12-09"));
+  });
+  it("the page sends Apple Pay a billing date only through that check", () => {
+    const page = read("client/src/pages/BookingPaymentLink.tsx");
+    expect(page).toContain('const billingDate = wallet === "apple_pay" && booking.amountCents > 0 ? applePayBillingDate(booking.nextCleaningDate) : null;');
+    expect(page).toContain("deferredPaymentDate: billingDate");
+    expect(page.match(/deferredPaymentDate/g)).toHaveLength(1);
+  });
+});
+
 describe("Booking CRM payment link layout (owner report 2026-12-03: icons above button text, no gap under the payment box)", () => {
   it("keeps icon and text on one line in each button and spaces the row, with rules scoped to this component only", () => {
     const css = read("client/src/components/booking-payment-link-actions.css");
