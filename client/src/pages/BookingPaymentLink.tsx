@@ -3,20 +3,23 @@
  * The same page design as the /pay card link (CardAuth), with the payment box offering Card, Google Pay and Apple Pay.
  * The payment method is saved to the customer's existing booking. Nothing is charged. Stripe Elements only.
  */
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useParams } from "wouter";
 import { loadStripe, type Stripe } from "@stripe/stripe-js";
-import { CardElement, Elements, ExpressCheckoutElement, useElements, useStripe } from "@stripe/react-stripe-js";
+import { CardElement, Elements, useElements, useStripe } from "@stripe/react-stripe-js";
 import { trpc } from "@/lib/trpc";
 import { CARD_ELEMENT_OPTIONS } from "@/components/useStripeCardSetup";
 import { BoardingPass, CardAuthInner, T, TokenError } from "./CardAuth";
-import { applePayBillingDate } from "./bookingPaymentLinkDates";
+import { BookingWalletCardOnFileCheckout } from "@/components/internal-booking/BookingApplePayCheckout";
+import { InternalBookingCheckoutProvider, type InternalBookingCheckoutTransport } from "@/components/internal-booking/BookingCheckoutTransport";
+import { walletBillingDate } from "./bookingPaymentLinkDates";
+import "./booking-payment-link.css";
 
 const STRIPE_PK = (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string | undefined) ?? "";
 type Method = "card" | "google_pay" | "apple_pay";
 const METHODS: Array<{ id: Method; label: string }> = [{ id: "card", label: "Card" }, { id: "google_pay", label: "Google Pay" }, { id: "apple_pay", label: "Apple Pay" }];
 type Saved = { cardBrand: string; cardLast4: string };
-type Booking = { token: string; customerName: string; amountCents: number; nextCleaningDate: string | null };
+type Booking = { token: string; customerName: string; publicBookingNumber: string; amountCents: number; nextCleaningDate: string | null };
 const longDate = (ymd: string) => new Date(`${ymd}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 const boxStyle = { background: "rgba(255,255,255,0.92)", border: "1px solid rgba(255,255,255,0.62)", backdropFilter: "blur(30px)", boxShadow: T.shadow };
 const fieldStyle = { height: "54px", borderColor: "#dfe5ee", color: T.ink, fontSize: "15px" };
@@ -97,56 +100,44 @@ function CardForm({ booking, onSaved }: { booking: Booking; onSaved: (saved: Sav
   </form>;
 }
 
-/** One wallet button (Google Pay or Apple Pay), the same Stripe button as the booking page. */
+/**
+ * Google Pay or Apple Pay: the booking forms' own wallet checkout (BookingWalletCardOnFileCheckout), connected to this link
+ * exactly as the /pay Apple Pay link connects it (ApplePayCardAuth): a transport that calls this link's setup and save steps.
+ */
 function WalletButton({ wallet, booking, onSaved }: { wallet: "google_pay" | "apple_pay"; booking: Booking; onSaved: (saved: Saved) => void }) {
-  const stripe = useStripe();
-  const elements = useElements();
   const startSetup = trpc.bookingPaymentLink.startSetup.useMutation();
   const confirm = trpc.bookingPaymentLink.confirm.useMutation();
-  const [available, setAvailable] = useState<boolean | null>(null);
-  const [error, setError] = useState("");
-  const busy = useRef(false);
+  const [available, setAvailable] = useState(false);
+  const [, setBusy] = useState(false);
   const label = wallet === "apple_pay" ? "Apple Pay" : "Google Pay";
   const other = wallet === "apple_pay" ? "Google Pay" : "Apple Pay";
-  const billingDate = wallet === "apple_pay" && booking.amountCents > 0 ? applePayBillingDate(booking.nextCleaningDate) : null;
-  const deferred = billingDate ? { applePay: { deferredPaymentRequest: {
-    paymentDescription: "Maids in Black cleaning service", managementURL: "https://maidsinblack.com/",
-    deferredBilling: { amount: booking.amountCents, label: "Cleaning service", deferredPaymentDate: billingDate } } } } : {};
-  return <div>
+  const billingDate = useMemo(() => walletBillingDate(booking.nextCleaningDate), [booking.nextCleaningDate]);
+  const reservation = useMemo(() => ({ kind: "internal" as const, bookingId: 0, publicBookingNumber: booking.publicBookingNumber }), [booking.publicBookingNumber]);
+  const prepare = useCallback(async () => reservation, [reservation]);
+  const transport = useMemo<InternalBookingCheckoutTransport>(() => ({
+    async startSetup(input) {
+      if (input.publicBookingNumber !== booking.publicBookingNumber) throw new Error("The booking could not be verified.");
+      const result = await startSetup.mutateAsync({ token: booking.token });
+      return { bookingId: 0, alreadyComplete: false, clientSecret: result.clientSecret, setupIntentId: null };
+    },
+    async confirmSetup(input) {
+      if (input.publicBookingNumber !== booking.publicBookingNumber || input.wallet !== wallet) throw new Error("The booking could not be verified.");
+      const result = await confirm.mutateAsync({ token: booking.token, paymentMethodId: input.paymentMethodId });
+      return { bookingId: 0, cardBrand: result.cardBrand, cardLast4: result.cardLast4 };
+    },
+    async prepareCashApp() { throw new Error("This link saves a payment method only."); },
+    async settleCashApp() { throw new Error("This link saves a payment method only."); },
+    async abandonCashApp() { throw new Error("This link saves a payment method only."); },
+  }), [booking.publicBookingNumber, booking.token, wallet, startSetup.mutateAsync, confirm.mutateAsync]);
+  const onComplete = useCallback((saved: Saved) => { onSaved(saved); window.scrollTo({ top: 0, behavior: "smooth" }); }, [onSaved]);
+  return <div className="bpl-wallet">
     <TrustGrid />
-    {available === false ? <div className="rounded-[16px] px-4 py-4 text-[14px] text-center" style={{ background: "#fafafa", border: "1px solid #ececec", color: T.muted }}>
-      {label} isn't available on this phone or browser. You can use Card or {other} instead.</div> : null}
-    <div style={{ display: available === false ? "none" : "block", minHeight: 48 }}>
-      <ExpressCheckoutElement
-        options={{ buttonHeight: 54, buttonTheme: { applePay: "black", googlePay: "black" }, buttonType: { applePay: "book", googlePay: "book" },
-          layout: { maxColumns: 1, maxRows: 1, overflow: "never" }, paymentMethodOrder: [wallet],
-          paymentMethods: { applePay: wallet === "apple_pay" ? "always" : "never", googlePay: wallet === "google_pay" ? "always" : "never",
-            amazonPay: "never", klarna: "never", link: "never", paypal: "never" }, ...deferred }}
-        onReady={event => setAvailable(wallet === "apple_pay" ? event.availablePaymentMethods?.applePay === true : event.availablePaymentMethods?.googlePay === true)}
-        onClick={event => { setError(""); event.resolve(); }}
-        onConfirm={async event => {
-          if (busy.current || !stripe || !elements) { event.paymentFailed({ reason: "fail" }); return; }
-          busy.current = true;
-          try {
-            const submitted = await elements.submit();
-            if (submitted.error) throw new Error(submitted.error.message);
-            const { clientSecret } = await startSetup.mutateAsync({ token: booking.token });
-            const result = await stripe.confirmSetup({ elements, clientSecret, redirect: "if_required",
-              confirmParams: { return_url: window.location.href, payment_method_data: { billing_details: { name: booking.customerName } } } });
-            if (result.error) throw new Error(result.error.message);
-            const paymentMethodId = result.setupIntent?.payment_method;
-            if (typeof paymentMethodId !== "string") throw new Error(`${label} didn't return a payment method. Please try again.`);
-            onSaved(await confirm.mutateAsync({ token: booking.token, paymentMethodId }));
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          } catch (cause) {
-            const message = cause instanceof Error ? cause.message : `${label} couldn't be saved. Please try again or use Card.`;
-            event.paymentFailed({ reason: "fail", message });
-            setError(message);
-          } finally { busy.current = false; }
-        }}
-        onLoadError={() => setAvailable(false)} />
-    </div>
-    {error ? <ErrorNote text={error} /> : null}
+    {!available ? <div className="rounded-[16px] px-4 py-4 mb-3 text-[14px] text-center" role="status" style={{ background: "#fafafa", border: "1px solid #ececec", color: T.muted }}>
+      {label} needs a compatible phone or browser with a card in its wallet. You can use Card or {other} instead.</div> : null}
+    <InternalBookingCheckoutProvider value={transport}>
+      <BookingWalletCardOnFileCheckout wallet={wallet} active customerName={booking.customerName} deferredAmountCents={booking.amountCents}
+        deferredPaymentDate={billingDate} onAvailabilityChange={setAvailable} onPrepareReservation={prepare} onComplete={onComplete} onBusyChange={setBusy} />
+    </InternalBookingCheckoutProvider>
   </div>;
 }
 
@@ -180,8 +171,7 @@ function PaymentBox({ booking, expired, date, address, stripePromise, onSaved }:
 
     {method === "card"
       ? <Elements stripe={stripePromise}><CardForm {...props} /></Elements>
-      : <Elements key={method} stripe={stripePromise} options={{ mode: "setup", currency: "usd", setupFutureUsage: "off_session", allowedPaymentMethodTypes: ["card"] }}>
-          <WalletButton wallet={method} {...props} /></Elements>}
+      : <WalletButton key={method} wallet={method} {...props} />}
 
     <p className="text-[11px] text-center mt-3" style={{ color: T.muted }}>Card processed by Stripe · 256-bit SSL encryption · Never stored by us</p>
   </div>;
@@ -203,7 +193,7 @@ export default function BookingPaymentLink() {
   const address = data.status === "open" ? data.address : "";
   const content = saved || data.status === "done"
     ? <Done name={data.customerFirstName} saved={saved ?? (data.status === "done" && data.card ? { cardBrand: data.card.brand ?? "", cardLast4: data.card.last4 } : null)} />
-    : <PaymentBox booking={{ token, customerName: data.customerName, amountCents: data.amountCents, nextCleaningDate: data.nextCleaningDate }} expired={data.reason === "expired"}
+    : <PaymentBox booking={{ token, customerName: data.customerName, publicBookingNumber: data.publicBookingNumber, amountCents: data.amountCents, nextCleaningDate: data.nextCleaningDate }} expired={data.reason === "expired"}
         date={date} address={address} stripePromise={stripePromise} onSaved={setSaved} />;
   return <CardAuthInner token={token} prefillName={name} prefillDate={date} prefillAddress={address} clientSecret="" publishableKey={STRIPE_PK} walletContent={content} />;
 }

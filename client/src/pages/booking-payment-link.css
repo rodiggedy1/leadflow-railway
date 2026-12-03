@@ -1,0 +1,6 @@
+/* /add-payment page only (owner-approved 2026-12-03). The shared wallet checkout's small print is not shown here (owner: no small print). */
+.bpl-wallet .literal-book-wallet-consent { display: none; }
+.bpl-wallet .literal-book-wallet-element { min-height: 44px; }
+.bpl-wallet .literal-book-wallet-probe { display: flex; justify-content: center; padding: 10px 0; color: #9ca3af; }
+.bpl-wallet .literal-book-wallet-probe svg { width: 22px; height: 22px; animation: spin 1s linear infinite; }
+.bpl-wallet .literal-book-wallet-error { margin: 12px 0 0; padding: 12px 16px; border: 1px solid #fecaca; border-radius: 12px; background: #fef2f2; color: #dc2626; font-size: 13px; font-weight: 700; }

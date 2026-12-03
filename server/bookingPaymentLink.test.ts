@@ -129,22 +129,42 @@ function find(node: any, test: (node: any) => boolean): any {
 const text = (node: any): string => node == null || typeof node === "boolean" ? "" : typeof node !== "object" ? String(node) : [node.props?.children].flat().map(text).join("");
 
 describe("Apple Pay billing date (owner report 2026-12-03: a cleaning earlier today crashed the page)", () => {
-  it("uses noon on the cleaning day only when it is still at least an hour away; otherwise leaves it out", async () => {
-    const { applePayBillingDate } = await import("../client/src/pages/bookingPaymentLinkDates");
+  it("noon on the cleaning day when at least an hour away; otherwise 24 hours from now (Apple Pay needs a future date)", async () => {
+    const { walletBillingDate } = await import("../client/src/pages/bookingPaymentLinkDates");
     const noon = (ymd: string) => new Date(`${ymd}T12:00:00`).getTime();
-    // The reported case: the cleaning was today and it is now late evening.
-    expect(applePayBillingDate("2026-12-02", noon("2026-12-02") + 10.5 * 3600_000)).toBeNull();
-    expect(applePayBillingDate("2026-12-02", noon("2026-12-02") - 30 * 60_000)).toBeNull();
-    expect(applePayBillingDate("2026-11-20", noon("2026-12-02"))).toBeNull();
-    for (const bad of [null, undefined, "", "soon", "2026-13-45"]) expect(applePayBillingDate(bad, noon("2026-12-02"))).toBeNull();
-    expect(applePayBillingDate("2026-12-02", noon("2026-12-02") - 2 * 3600_000)?.getTime()).toBe(noon("2026-12-02"));
-    expect(applePayBillingDate("2026-12-09", noon("2026-12-02"))?.getTime()).toBe(noon("2026-12-09"));
+    const now = noon("2026-12-02") + 10.5 * 3600_000; // the reported case: the cleaning was today, now late evening
+    expect(walletBillingDate("2026-12-02", now).getTime()).toBe(now + 24 * 3600_000);
+    expect(walletBillingDate("2026-12-02", noon("2026-12-02") - 30 * 60_000).getTime()).toBe(noon("2026-12-02") + 23.5 * 3600_000);
+    for (const value of ["2026-11-20", null, undefined, "", "soon", "2026-13-45"]) expect(walletBillingDate(value, now).getTime()).toBe(now + 24 * 3600_000);
+    expect(walletBillingDate("2026-12-02", noon("2026-12-02") - 2 * 3600_000).getTime()).toBe(noon("2026-12-02"));
+    expect(walletBillingDate("2026-12-09", now).getTime()).toBe(noon("2026-12-09"));
   });
-  it("the page sends Apple Pay a billing date only through that check", () => {
-    const page = read("client/src/pages/BookingPaymentLink.tsx");
-    expect(page).toContain('const billingDate = wallet === "apple_pay" && booking.amountCents > 0 ? applePayBillingDate(booking.nextCleaningDate) : null;');
-    expect(page).toContain("deferredPaymentDate: billingDate");
-    expect(page.match(/deferredPaymentDate/g)).toHaveLength(1);
+});
+
+describe("Google Pay / Apple Pay use the booking forms' own wallet checkout (owner: reuse it, don't reinvent it)", () => {
+  const page = read("client/src/pages/BookingPaymentLink.tsx");
+  it("the page renders the shared BookingWalletCardOnFileCheckout through a transport, like the /pay Apple Pay link", () => {
+    expect(page).toContain('import { BookingWalletCardOnFileCheckout } from "@/components/internal-booking/BookingApplePayCheckout";');
+    expect(page).toContain("<InternalBookingCheckoutProvider value={transport}>");
+    expect(page).toContain("deferredPaymentDate={billingDate}");
+    expect(page).toContain("walletBillingDate(booking.nextCleaningDate)");
+    expect(page).not.toContain("ExpressCheckoutElement");
+    expect(page).not.toContain("confirmSetup({");
+    expect(read("client/src/components/internal-booking/ApplePayCardAuth.tsx")).toContain("<InternalBookingCheckoutProvider value={transport}>");
+  });
+  it("the transport only calls this link's own setup and save steps, and never Cash App", () => {
+    expect(page).toContain("await startSetup.mutateAsync({ token: booking.token })");
+    expect(page).toContain("await confirm.mutateAsync({ token: booking.token, paymentMethodId: input.paymentMethodId })");
+    expect(page).toContain("const startSetup = trpc.bookingPaymentLink.startSetup.useMutation();");
+    expect(page).not.toMatch(/trpc\.(bookingPayments|stripe)\./);
+    expect(page.match(/This link saves a payment method only\./g)).toHaveLength(3);
+  });
+  it("the shared checkout's small print is hidden on this page only (owner: no small print)", () => {
+    const css = read("client/src/pages/booking-payment-link.css");
+    expect(css).toContain(".bpl-wallet .literal-book-wallet-consent { display: none; }");
+    for (const rule of css.replace(/\/\*[\s\S]*?\*\//g, "").match(/[^{}]+\{[^}]*\}/g)!) expect(rule.trim().startsWith(".bpl-wallet")).toBe(true);
+    expect(page).toContain('import "./booking-payment-link.css";');
+    expect(page).toContain('<div className="bpl-wallet">');
   });
 });
 
