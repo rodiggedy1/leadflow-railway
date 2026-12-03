@@ -230,7 +230,7 @@ export function registerVapiWebhookRoute(app: Express): void {
             }
             case "lookupCustomer": {
               const lcArgs = args as { phone?: string };
-              result = await handleLookupCustomer({ phone: lcArgs.phone ?? callerPhone });
+              result = await handleLookupCustomer({ phone: lcArgs.phone ?? callerPhone, callerPhone: callerPhone ?? null });
               break;
             }
             case "rescheduleRequest": {
@@ -241,6 +241,7 @@ export function registerVapiWebhookRoute(app: Express): void {
                 currentDate: rrArgs.currentDate,
                 preferredNewDate: rrArgs.preferredNewDate,
                 notes: rrArgs.notes,
+                callerPhone: callerPhone ?? null,
               });
               break;
             }
@@ -251,6 +252,7 @@ export function registerVapiWebhookRoute(app: Express): void {
                 phone: crArgs.phone ?? callerPhone,
                 bookingDate: crArgs.bookingDate,
                 reason: crArgs.reason,
+                callerPhone: callerPhone ?? null,
               });
               break;
             }

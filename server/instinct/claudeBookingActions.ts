@@ -132,6 +132,24 @@ async function insertRecord(tx: Tx, record: BookingActionRecord): Promise<void> 
 function isSmsTask(task: CustomerTask): boolean {
   return !("email" in task) && !("call" in task) && typeof task.sessionId === "number" && typeof task.customerPhone === "string";
 }
+/** AI phone calls (owner-approved 2026-12-03): a task from Madison's call with the caller's own (verified) number. Staff
+ * calls (Quo) stay out. */
+export function isCustomerCallTask(task: CustomerTask): boolean {
+  return "call" in task && task.call.provider === "vapi" && typeof task.customerPhone === "string" && normalizePhone(task.customerPhone) !== null;
+}
+/** Tasks whose booking changes LeadFlow can make: texts, and (owner, 2026-12-03) Madison's calls. */
+function canChangeBookings(task: CustomerTask): task is CustomerTask & { customerPhone: string } {
+  return isSmsTask(task) || isCustomerCallTask(task);
+}
+/** The text conversation for the confirmation: the task's own, or (a call with none) the newest one with the caller's number. */
+export async function conversationSessionFor(q: Q, task: CustomerTask): Promise<number | null> {
+  if (typeof task.sessionId === "number" && task.sessionId > 0) return task.sessionId;
+  if (!isCustomerCallTask(task)) return null;
+  const phone = normalizePhone(task.customerPhone);
+  if (!phone) return null;
+  const [row] = rowsOf(await q.execute(sql`SELECT id FROM conversation_sessions WHERE leadPhone = ${phone} ORDER BY id DESC LIMIT 1`));
+  return row && Number.isSafeInteger(Number(row.id)) && Number(row.id) > 0 ? Number(row.id) : null;
+}
 async function lockTask(tx: Tx, taskId: number): Promise<CustomerTask> {
   return persistence().parseTask(await persistence().taskRow(tx, taskId));
 }
@@ -404,7 +422,7 @@ export async function taskBookingSources(db: Db, today = getEasternBusinessDate(
 /** Upcoming native visits for a task's customer (staff "Set up booking change" choices). */
 export async function taskUpcomingVisits(db: Db, taskId: number): Promise<BookingActionVisit[]> {
   const task = await readTask(db, taskId);
-  const phone = isSmsTask(task) ? normalizePhone(task.customerPhone) : null;
+  const phone = canChangeBookings(task) ? normalizePhone(task.customerPhone) : null;
   return phone ? upcomingVisits(db, phone, undefined, { includeContinuations: true }) : [];
 }
 
@@ -425,7 +443,7 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
       ...(change ? { change } : {}), ...(teamRecipient ? { teamRecipient } : {}), ...(shortGap !== undefined ? { shortGap } : {}), ...(bookAgain ? { bookAgain } : {}) },
     resolved, newTime, ...(visitChange ? { visitChange } : {}) });
   if (!CLAUDE_BOOKING_ACTIONS_ENABLED) manual.push("Booking changes are switched off. Handle this task manually.");
-  if (!isSmsTask(task)) { manual.push("Booking changes are available on SMS tasks only."); return done(null); }
+  if (!canChangeBookings(task)) { manual.push("Booking changes are available on SMS tasks only."); return done(null); }
   if (task.status === "done") manual.push("This task is already done.");
   const phone = normalizePhone(task.customerPhone);
   if (!phone) { manual.push("This task has no usable customer phone number."); return done(null); }
@@ -590,7 +608,7 @@ export async function setupBookingAction(db: Db, taskId: number, input: { reques
   const request = bookingActionRequestSchema.parse(normalizeRequest(input.request));
   return db.transaction(async tx => {
     const task = await lockTask(tx, taskId);
-    if (!isSmsTask(task)) fail("PRECONDITION_FAILED", "Booking changes are available on SMS tasks only.");
+    if (!canChangeBookings(task)) fail("PRECONDITION_FAILED", "Booking changes are available on SMS tasks only.");
     if (task.status === "done") fail("PRECONDITION_FAILED", "This task is already done.");
     if (input.itemId !== null && !task.items.some(item => item.id === input.itemId)) fail("NOT_FOUND", "Checklist item not found.");
     if (await lockRecord(tx, taskId)) fail("CONFLICT", "This task already has a booking change. Refresh it.");
@@ -1114,7 +1132,10 @@ async function directReadback(db: Db, record: BookingActionRecord): Promise<Chec
 
 // ───────────────────────── confirmation (staff-approved send) and closing ─────────────────────────
 /** Reserve the send: only one "sending" at a time, and never again after "sent". Returns the text to send. */
-export async function beginBookingConfirmation(db: Db, taskId: number, text: string, actor: TaskActor): Promise<{ record: BookingActionRecord; text: string; sessionId: number }> {
+export async function beginBookingConfirmation(db: Db, taskId: number, text: string, actor: TaskActor): Promise<{ record: BookingActionRecord; text: string; sessionId: number }>;
+/** LeadFlow AI after a call (owner, 2026-12-03): the caller may have no text conversation yet; the text still goes out. */
+export async function beginBookingConfirmation(db: Db, taskId: number, text: string, actor: TaskActor, options: { allowNoConversation: true }): Promise<{ record: BookingActionRecord; text: string; sessionId: number | null }>;
+export async function beginBookingConfirmation(db: Db, taskId: number, text: string, actor: TaskActor, options: { allowNoConversation?: boolean } = {}): Promise<{ record: BookingActionRecord; text: string; sessionId: number | null }> {
   const message = text.trim();
   if (!message || message.length > 1600) fail("PRECONDITION_FAILED", "The confirmation must be 1 to 1600 characters.");
   return db.transaction(async tx => {
@@ -1122,12 +1143,14 @@ export async function beginBookingConfirmation(db: Db, taskId: number, text: str
     const { rowId, record } = current;
     if (record.status !== "verified" || record.confirmation?.status !== "ready") fail("CONFLICT", "This confirmation is not ready to send. Refresh the task.");
     const task = await lockTask(tx, taskId);
-    if (!task.sessionId) fail("PRECONDITION_FAILED", "This task has no SMS conversation.");
+    // A text task: its own conversation. A call task: the caller's text conversation, if there is one.
+    const sessionId = isCustomerCallTask(task) ? await conversationSessionFor(tx, task) : task.sessionId;
+    if (!sessionId && !options.allowNoConversation) fail("PRECONDITION_FAILED", "This task has no SMS conversation.");
     const at = Date.now();
     const next: BookingActionRecord = { ...record, confirmation: { text: message, status: "sending", by: actor, at },
       history: [...record.history, { action: "confirmation_sending", actor, at, note: null }] };
     await saveRecord(tx, rowId, next);
-    return { record: next, text: message, sessionId: task.sessionId! };
+    return { record: next, text: message, sessionId: sessionId || null };
   });
 }
 export type ConfirmationOutcome = "sent" | "failed" | "skipped" | "mark_sent" | "mark_not_sent";
@@ -1350,11 +1373,13 @@ async function applyExtrasChange(tx: Tx, input: { booking: BookingRow; job: JobR
 export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: TaskActor): Promise<{ id: number; titles: string[] } | null> {
   return db.transaction(async tx => {
     const task = persistence().parseTask(await persistence().taskRow(tx, taskId));
-    if (!isSmsTask(task) || task.status === "done") return null;
+    if (!canChangeBookings(task) || task.status === "done") return null;
     const leftover = task.items.filter(item => !item.completedBy);
     if (!leftover.length) return null;
     const title = leftover.length === 1 ? leftover[0].title : `${leftover[0].title} (+${leftover.length - 1} more)`;
-    const id = await persistence().createTask(tx, { sessionId: task.sessionId, customerName: task.customerName, customerPhone: task.customerPhone,
+    // A call's other requests stay a call task (same call, transcript and recording) (owner, 2026-12-03).
+    const call = "call" in task && task.call.provider === "vapi" ? task.call : undefined;
+    const id = await persistence().createTask(tx, { ...(call ? { call } : {}), sessionId: task.sessionId, customerName: task.customerName, customerPhone: task.customerPhone,
       sourceMessageId: task.sourceMessageId, sourceText: task.sourceText, receivedAt: task.receivedAt,
       receivingPhoneNumberId: task.receivingPhoneNumberId, receivingPhoneNumber: task.receivingPhoneNumber },
       { replyText: task.reply.text, task: { title, items: leftover.map(item => ({ title: item.title, evidenceQuote: item.evidenceQuote })) } },
@@ -1362,7 +1387,7 @@ export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: 
     if (!id) return null;
     const now = Date.now();
     const created = persistence().parseTask(await persistence().taskRow(tx, id));
-    if (!isSmsTask(created)) return fail("CONFLICT", "The separate task could not be created.");
+    if (!canChangeBookings(created)) return fail("CONFLICT", "The separate task could not be created.");
     await persistence().saveTask(tx, { ...created, reply: task.reply,
       activity: [{ action: "created", actor: null, at: now, note: `The customer's other requests from task #${taskId}, where Instinct made the booking change.` }] } as CustomerTask);
     const moved = new Set(leftover.map(item => item.id));

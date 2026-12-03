@@ -62,7 +62,8 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
 
   // 1. The same checks as for staff approval, plus: native booking, exactly one appointment, a clear request, latest message.
   const reasons: string[] = [];
-  if ("email" in task || "call" in task || typeof task.sessionId !== "number") return "off";
+  // Texts, and (owner-approved 2026-12-03) Madison's calls with the caller's own number. Email and staff calls: never.
+  if ("email" in task || ("call" in task ? !actions.isCustomerCallTask(task) : typeof task.sessionId !== "number")) return "off";
   const bookAgain = record.request.type === "book_again";
   // No separate booking-system check (owner, 2026-12-01): the checks below only ever find the customer's LeadFlow
   // appointment on that date, so the change goes ahead whenever that LeadFlow appointment is found.
@@ -143,7 +144,7 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // confirmation text already goes to the customer when the booking is made (no second text).
   if (bookAgain) done.push("The customer gets the usual booking confirmation text.");
   else {
-    const confirmation = await confirmCustomer(db, taskId, current, task as SmsTask, deps);
+    const confirmation = await confirmCustomer(db, taskId, current, task as CustomerTask & { customerPhone: string }, deps);
     if (confirmation.state === "sent") done.push(`Confirmation sent to the customer: “${confirmation.text}”`);
     else if (confirmation.state === "uncertain") remaining.push("The customer confirmation may have been sent: check the conversation, then record it on the card.");
     else remaining.push("The customer confirmation was not sent: send it from the card.");
@@ -235,29 +236,31 @@ export async function teamConflictsOn(db: BookingActionDb, input: { teamId: numb
 }
 
 /** The existing confirmation reservation, sent from the line the customer texted and added to the conversation like
- * LeadFlow's own replies. Never claims "sent" unless the text service accepted it. */
-async function confirmCustomer(db: BookingActionDb, taskId: number, record: BookingActionRecord, task: SmsTask, deps: AutopilotDeps): Promise<{ state: "sent" | "failed" | "uncertain"; text: string }> {
+ * LeadFlow's own replies. Never claims "sent" unless the text service accepted it. After an AI phone call (owner,
+ * 2026-12-03): sent from the main business line to the caller's own number, and added to their text conversation if any. */
+async function confirmCustomer(db: BookingActionDb, taskId: number, record: BookingActionRecord, task: CustomerTask & { customerPhone: string }, deps: AutopilotDeps): Promise<{ state: "sent" | "failed" | "uncertain"; text: string }> {
   const actions = await import("./claudeBookingActions");
   const text = record.confirmation?.text ?? "";
   if (!text || record.confirmation?.status !== "ready") return { state: "failed", text };
-  let begun: { text: string };
-  try { begun = await actions.beginBookingConfirmation(db, taskId, text, AI); } catch { return { state: "failed", text }; }
+  const fromNumberId = typeof task.receivingPhoneNumberId === "string" ? task.receivingPhoneNumberId : undefined;
+  let begun: { text: string; sessionId: number | null };
+  try { begun = await actions.beginBookingConfirmation(db, taskId, text, AI, { allowNoConversation: true }); } catch { return { state: "failed", text }; }
   let result: { success: boolean; messageId?: string; error?: string };
   try {
     const send = deps.sendSms ?? (await import("../openphone")).sendSms;
-    result = await send({ to: task.customerPhone, content: begun.text, fromNumberId: task.receivingPhoneNumberId });
+    result = await send({ to: task.customerPhone, content: begun.text, ...(fromNumberId ? { fromNumberId } : {}) });
   } catch { return { state: "uncertain", text: begun.text }; } // stays "sending"; shown as uncertain, never resent automatically
   if (!result.success) {
     if (!definitelyNotSent(result.error ?? "")) return { state: "uncertain", text: begun.text };
     try { await actions.finishBookingConfirmation(db, taskId, "failed", AI); } catch { /* stays reserved; shown as uncertain */ }
     return { state: "failed", text: begun.text };
   }
-  try {
+  if (begun.sessionId) try {
     const now = Date.now();
     const entry = { role: "assistant", content: begun.text, ts: now, senderName: AI.name, ...(result.messageId ? { opMsgId: result.messageId } : {}),
-      fromNumberId: task.receivingPhoneNumberId, receivingPhoneNumberId: task.receivingPhoneNumberId, to: [task.customerPhone] };
+      ...(fromNumberId ? { fromNumberId, receivingPhoneNumberId: fromNumberId } : {}), to: [task.customerPhone] };
     await db.execute(sql`UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(${JSON.stringify(entry)} AS JSON)),
-      lastMessageText = ${begun.text.slice(0, 255)}, lastMessageTs = ${now}, lastMessageRole = 'assistant', messageCount = messageCount + 1 WHERE id = ${task.sessionId}`);
+      lastMessageText = ${begun.text.slice(0, 255)}, lastMessageTs = ${now}, lastMessageRole = 'assistant', messageCount = messageCount + 1 WHERE id = ${begun.sessionId}`);
   } catch (error) { console.error("[BookingAutopilot] confirmation sent; conversation history not updated:", messageOf(error)); }
   try { await actions.finishBookingConfirmation(db, taskId, "sent", AI); }
   catch { return { state: "uncertain", text: begun.text }; } // sent, but not recorded: staff record it (never resent)
@@ -288,28 +291,72 @@ export function runBookingAutopilotInBackground(binding: { sessionId: number; pr
       const ids = rows.filter(row => { try { return JSON.parse(String(row.metadata))?.task?.sourceMessageId === binding.providerMessageId; } catch { return false; } })
         .map(row => Number(row.id)).sort((a, b) => a - b);
       if (!ids.length) return;
-      const actions = await import("./claudeBookingActions");
-      const last = new Set<number>();
-      for (const id of ids) {
-        try { if ((await actions.getBookingActionView(db as BookingActionDb, id))?.record.request.type === "reschedule_visit") last.add(id); } catch { /* order only */ }
-      }
-      let changed = false;
-      const order = [...ids.filter(id => !last.has(id)), ...ids.filter(id => last.has(id))];
-      // Several changes (owner, 2026-12-02): every change is made first, in this order; then each one's texts go out, in the
-      // same order, with the final dates and times. One change: exactly as before.
-      const held: Array<{ release: () => void; run: Promise<AutopilotResult | "error"> }> = [];
-      for (const id of order) {
-        let reached!: () => void, release!: () => void;
-        const atTexts = new Promise<void>(resolve => { reached = resolve; }), released = new Promise<void>(resolve => { release = resolve; });
-        const run = runBookingAutopilot(db as BookingActionDb, id, deps, order.length > 1 ? { reached, release: released } : null)
-          .catch(error => { console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error)); return "error" as const; });
-        await Promise.race([run, atTexts]);
-        held.push({ release, run });
-      }
-      for (const { release, run } of held) { release(); const outcome = await run; if (outcome !== "off" && outcome !== "error") changed = true; }
-      if (changed) await announce();
+      await runTasksInOrder(db as BookingActionDb, ids, deps);
     } catch (error) {
       console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error));
     }
   })();
+}
+
+/** The runs for one message's (or call's) tasks; returns each task's outcome. */
+async function runTasksInOrder(db: BookingActionDb, ids: number[], deps: AutopilotDeps): Promise<Array<AutopilotResult | "error">> {
+  const actions = await import("./claudeBookingActions");
+  const last = new Set<number>();
+  for (const id of ids) {
+    try { if ((await actions.getBookingActionView(db, id))?.record.request.type === "reschedule_visit") last.add(id); } catch { /* order only */ }
+  }
+  let changed = false;
+  const order = [...ids.filter(id => !last.has(id)), ...ids.filter(id => last.has(id))];
+  // Several changes (owner, 2026-12-02): every change is made first, in this order; then each one's texts go out, in the
+  // same order, with the final dates and times. One change: exactly as before.
+  const held: Array<{ release: () => void; run: Promise<AutopilotResult | "error"> }> = [];
+  for (const id of order) {
+    let reached!: () => void, release!: () => void;
+    const atTexts = new Promise<void>(resolve => { reached = resolve; }), released = new Promise<void>(resolve => { release = resolve; });
+    const run = runBookingAutopilot(db, id, deps, order.length > 1 ? { reached, release: released } : null)
+      .catch(error => { console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error)); return "error" as const; });
+    await Promise.race([run, atTexts]);
+    held.push({ release, run });
+  }
+  const outcomes: Array<AutopilotResult | "error"> = [];
+  for (const { release, run } of held) { release(); const outcome = await run; outcomes.push(outcome); if (outcome !== "off" && outcome !== "error") changed = true; }
+  if (changed) await announce();
+  return outcomes;
+}
+
+/** AI phone calls (owner-approved 2026-12-03): after Madison's call task is saved, LeadFlow AI makes the call's booking
+ * changes exactly as for a text (same switches, checks, steps and confirmation text), unless "AI: make booking changes from
+ * phone calls" is off or the AI is paused for this number. When every change from the call is done, the call's reschedule
+ * and cancellation callback requests are marked done by LeadFlow AI (nobody needs to call back). Never throws. */
+export function runCallBookingAutopilotInBackground(call: { taskId: number; providerCallId: string }, deps: AutopilotDeps & { db?: BookingActionDb } = {}): void {
+  void runCallBookingAutopilot(call, deps).catch(error => console.error("[BookingAutopilot] call run stopped; the task stays with staff:", messageOf(error)));
+}
+export async function runCallBookingAutopilot(call: { taskId: number; providerCallId: string }, deps: AutopilotDeps & { db?: BookingActionDb } = {}): Promise<Array<AutopilotResult | "error"> | "off"> {
+  const read = deps.readSetting ?? (async (key: string) => (await import("../settingsRouter")).getSetting(key, "true"));
+  const { INSTINCT_CALL_BOOKING_CHANGES_SETTING } = await import("./callBookingChanges");
+  if ((await read(INSTINCT_CALL_BOOKING_CHANGES_SETTING)).trim() === "false") return "off";
+  const db = deps.db ?? (await (await import("../db")).getDb()) as BookingActionDb | null;
+  if (!db) return "off";
+  // The call's tasks: the one just saved and its other changes (saved together, right after it).
+  const rows = rowsOf(await db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE id >= ${call.taskId}
+    AND quickAction = 'claude_customer_task' ORDER BY id ASC LIMIT 20`));
+  const tasks = rows.map(row => { try { return { id: Number(row.id), task: JSON.parse(String(row.metadata))?.task }; } catch { return null; } })
+    .filter(entry => entry && entry.task?.sourceMessageId === call.providerCallId && entry.task?.call?.provider === "vapi") as Array<{ id: number; task: Record<string, any> }>;
+  if (!tasks.length) return "off";
+  const phone = typeof tasks[0].task.customerPhone === "string" ? tasks[0].task.customerPhone : null;
+  if (!phone) return "off";
+  const { isInstinctPausedSafely } = await import("./conversationPause");
+  if (await isInstinctPausedSafely(db as never, phone)) { console.log("[BookingAutopilot] AI paused for this caller; the call's booking change stays with staff."); return "off"; }
+  const outcomes = await runTasksInOrder(db, tasks.map(entry => entry.id), deps);
+  const ran = outcomes.filter(outcome => outcome !== "off");
+  if (ran.length && ran.every(outcome => outcome === "resolved")) {
+    const ids = Array.from(new Set(tasks.flatMap(entry => Array.isArray(entry.task.call?.callbackTaskIds) ? entry.task.call.callbackTaskIds as number[] : [])))
+      .filter(id => Number.isSafeInteger(id) && id > 0);
+    if (ids.length) try {
+      await db.execute(sql`UPDATE callback_tasks SET completed = 1, completedByAgentName = ${AI.name}, completedAt = NOW()
+        WHERE id IN (${sql.join(ids.map(id => sql`${id}`), sql`, `)}) AND completed = 0 AND callerPhone = ${phone}
+        AND (notes LIKE ${"🔄 RESCHEDULE REQUEST%"} OR notes LIKE ${"❌ CANCELLATION REQUEST%"})`);
+    } catch (error) { console.error("[BookingAutopilot] call's callback requests not marked done:", messageOf(error)); }
+  }
+  return outcomes;
 }

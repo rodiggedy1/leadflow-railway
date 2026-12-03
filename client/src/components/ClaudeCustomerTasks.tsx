@@ -434,7 +434,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     {expanded && <div className="cct-card-body">
       {showRequest && <section className="cct-block"><h5>Customer request</h5><p className="cct-verbatim cct-request">{task.sourceText}</p></section>}
       {manual && <ManualBookingNotice task={task} manual={manual} />}
-      {!call && !("email" in task) && <ClaudeBookingChangePanel task={task} manual={manual} />}
+      {(!call || call.provider === "vapi") && !("email" in task) && <ClaudeBookingChangePanel task={task} manual={manual} />}
       {showChecklist && <section className="cct-block"><h5>Checklist</h5><ul className="cct-items">{task.items.map((item) => {
         const confirmed = item.completedBy !== null && item.completedAt !== null;
         return <li key={item.id}>

@@ -25,6 +25,7 @@ import { notifyOwner } from "./_core/notification";
 import { invokeLLM } from "./_core/llm";
 
 import { buildCallBookingQuoteToolDefinitions, callBookingQuoteServerToken, withCallBookingQuoteInstructions } from "./instinct/callBookingQuote";
+import { callBookingChangesOn, callChangeToolMessage, withCallerBookingDetails, withMadisonBookingChangeLines } from "./instinct/callBookingChanges";
 
 const VAPI_API_BASE = "https://api.vapi.ai";
 
@@ -591,9 +592,12 @@ export async function handleRequestEtaCall(args: {
 /** Recognize a caller separately from verified current/upcoming LeadFlow bookings. */
 export async function handleLookupCustomer(args: {
   phone: string;
+  /** The call's own caller number (owner-approved 2026-12-03): the caller's appointments and customer card only for it. */
+  callerPhone?: string | null;
 }): Promise<import("./instinct/voiceCustomerBookingLookup").VoiceCustomerBookingLookupResult> {
   const { lookupVoiceCustomerBookingContext } = await import("./instinct/voiceCustomerBookingLookup");
-  return lookupVoiceCustomerBookingContext(args.phone);
+  const result = await lookupVoiceCustomerBookingContext(args.phone);
+  return args.callerPhone === undefined ? result : withCallerBookingDetails(result, { phone: args.phone, callerPhone: args.callerPhone });
 }
 
 /** Handle a reschedule request from an existing customer — creates a callback task flagged as reschedule */
@@ -603,6 +607,8 @@ export async function handleRescheduleRequest(args: {
   currentDate?: string;
   preferredNewDate?: string;
   notes?: string;
+  /** The call's own caller number (owner-approved 2026-12-03). */
+  callerPhone?: string | null;
 }): Promise<{ success: boolean; message: string }> {
   try {
     const db = await getDb();
@@ -633,7 +639,9 @@ export async function handleRescheduleRequest(args: {
       ].filter(Boolean).join("\n"),
     }).catch(() => {});
     console.log(`[Vapi] Reschedule request: phone=${normalizedPhone}`);
-    return { success: true, message: "Reschedule request submitted. Our team will call you back shortly to confirm the new date." };
+    // LeadFlow AI makes the change after the call when it can (owner-approved 2026-12-03); otherwise the team calls back.
+    return { success: true, message: await callChangeToolMessage({ phone: normalizedPhone, callerPhone: args.callerPhone ?? null },
+      "Reschedule request submitted. Our team will call you back shortly to confirm the new date.") };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[Vapi] rescheduleRequest failed:", msg);
@@ -647,6 +655,8 @@ export async function handleCancelRequest(args: {
   phone: string;
   bookingDate?: string;
   reason?: string;
+  /** The call's own caller number (owner-approved 2026-12-03). */
+  callerPhone?: string | null;
 }): Promise<{ success: boolean; message: string }> {
   try {
     const db = await getDb();
@@ -675,7 +685,9 @@ export async function handleCancelRequest(args: {
       ].filter(Boolean).join("\n"),
     }).catch(() => {});
     console.log(`[Vapi] Cancellation request: phone=${normalizedPhone}`);
-    return { success: true, message: "Cancellation request submitted. Our team will follow up with you shortly to confirm." };
+    // LeadFlow AI makes the change after the call when it can (owner-approved 2026-12-03); otherwise the team follows up.
+    return { success: true, message: await callChangeToolMessage({ phone: normalizedPhone, callerPhone: args.callerPhone ?? null },
+      "Cancellation request submitted. Our team will follow up with you shortly to confirm.") };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[Vapi] cancelRequest failed:", msg);
@@ -735,7 +747,8 @@ export async function handleComplaintRequest(args: {
 
 // ─── Assistant configuration ───────────────────────────────────────────────────
 
-function buildAssistantConfig(toolIds: string[], webhookUrl: string) {
+/** callBookingChanges: "AI: make booking changes from phone calls" (owner-approved 2026-12-03) adds Madison's new lines. */
+function buildAssistantConfig(toolIds: string[], webhookUrl: string, callBookingChanges = false) {
   return {
     name: "Madison — Maids in Black",
     firstMessage:
@@ -746,7 +759,7 @@ function buildAssistantConfig(toolIds: string[], webhookUrl: string) {
       messages: [
         {
           role: "system",
-          content: withCallBookingQuoteInstructions(buildSystemPrompt()),
+          content: withCallBookingQuoteInstructions(callBookingChanges ? withMadisonBookingChangeLines(buildSystemPrompt()) : buildSystemPrompt()),
         },
       ],
       temperature: 0.4,
@@ -865,7 +878,7 @@ export async function bootstrapVapiAssistant(webhookUrl: string): Promise<string
     const toolIds = await Promise.all(toolDefs.map((toolDef) => upsertVapiTool(toolDef)));
 
     // Step 2: Build assistant config with toolIds and webhook URL
-    const config = buildAssistantConfig(toolIds, webhookUrl);
+    const config = buildAssistantConfig(toolIds, webhookUrl, await callBookingChangesOn());
 
     // Step 3: List existing assistants to find ours
     const list = (await vapiRequest("GET", "/assistant")) as { id: string; name: string }[];

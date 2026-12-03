@@ -99,16 +99,43 @@ export function createClaudeCustomerCallsStore(db: Db) {
       if (task?.items.some(item => !source.customerTurns.some(turn => turn.includes(item.evidenceQuote)))) {
         throw new CustomerTaskStoreError("PRECONDITION_FAILED", "The checklist is not grounded in the caller's actual words.");
       }
-      const taskId = await tasks.createTask(tx, {
+      const identity = {
         sessionId: source.sessionId, customerName: source.callerName, customerPhone: source.callerPhone,
         sourceMessageId: source.providerCallId, sourceText: source.customerTurns.join("\n\n"), receivedAt: source.receivedAt,
         receivingPhoneNumberId: null, receivingPhoneNumber: null,
-        call: { provider: "vapi", providerCallId: source.providerCallId, voiceCallId: source.voiceCallId,
+        call: { provider: "vapi" as const, providerCallId: source.providerCallId, voiceCallId: source.voiceCallId,
           transcript: source.transcript, recordingUrl: source.recordingUrl, callbackTaskIds: source.callbackTaskIds },
-      }, { replyText: "", task }, taskKey(source.providerCallId));
+      };
+      // AI phone calls make booking changes (owner-approved 2026-12-03), exactly as texts do: several changes from one call,
+      // the first stays on this task and each other one gets a task of its own; one change: on this task.
+      // Only with the caller's own number (never another number); otherwise the task stays for staff, as before.
+      const proposal = source.callerPhone ? task?.bookingAction : undefined;
+      const several = Array.isArray(proposal) ? proposal as Array<{ itemIndex: number; action: unknown }> : null;
+      const moved = new Set((several ?? []).slice(1).map(entry => entry.itemIndex));
+      const kept = task ? task.items.map((item, index) => ({ item, index })).filter(entry => !moved.has(entry.index)) : [];
+      const mainTask = task ? { title: task.title, items: several && kept.length ? kept.map(entry => entry.item) : task.items } : null;
+      const taskId = await tasks.createTask(tx, identity, { replyText: "", task: mainTask }, taskKey(source.providerCallId));
       if (taskId !== null) {
         const stored = tasks.parseTask(await tasks.taskRow(tx, taskId));
         if (!("call" in stored) || stored.call.transcript !== source.transcript || stored.sourceText !== source.customerTurns.join("\n\n")) fail();
+      }
+      // An unusable proposal leaves the task for staff, saying why (it never fails the call task).
+      if (taskId !== null && task && proposal !== undefined && proposal !== null) {
+        const { attachProposedBookingAction } = await import("./claudeBookingActions");
+        if (!several || !kept.length) await attachProposedBookingAction(tx, { id: taskId, items: task.items.map((item, index) => ({ id: `item-${index + 1}`,
+          evidenceQuote: item.evidenceQuote })) }, several ? several[0]?.action : proposal, identity.sourceText);
+        else for (let n = 0; n < several.length; n++) {
+          const entry = several[n], item = task.items[entry.itemIndex];
+          if (!item) continue;
+          if (n === 0) {
+            const position = kept.findIndex(keptEntry => keptEntry.index === entry.itemIndex);
+            await attachProposedBookingAction(tx, { id: taskId, items: [{ id: `item-${position + 1}`, evidenceQuote: item.evidenceQuote }] }, entry.action, identity.sourceText);
+            continue;
+          }
+          const changeId = await tasks.createTask(tx, identity, { replyText: "", task: { title: item.title, items: [item] } },
+            `${taskKey(source.providerCallId)}:change-${n + 1}`);
+          if (changeId !== null) await attachProposedBookingAction(tx, { id: changeId, items: [{ id: "item-1", evidenceQuote: item.evidenceQuote }] }, entry.action, identity.sourceText);
+        }
       }
       state.taskId = taskId; state.phase = taskId === null ? "no_task" : "prepared";
       await save(tx, row, state);
