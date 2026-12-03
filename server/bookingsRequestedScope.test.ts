@@ -41,6 +41,13 @@ function withoutSavedHoldSupport(file: string, source: string): string {
     source = source.replace("placeHold.mutate({ bookingId, confirmed: true, ...(holdTotalCents !== undefined ? { expectedAmountCents: holdTotalCents } : {}) });", "placeHold.mutate({ bookingId, confirmed: true });");
   }
   if (file === "server/cleanerPortalOwnership.ts") {
+    // Owner, 2026-12-03 (assignment is per job): a visit with the team on it is that team's even if marked Unassigned.
+    source = source.replace(
+      " * - a native visit marked unassigned without a team of its own is shown to no team, not even the booking's default team;\n *   one with a team on it is that team's (owner, 2026-12-03).\n",
+      " * - a native visit marked unassigned is shown to no team, not even the booking's default team.\n");
+    source = source.replace(
+      "  // A visit with this team on it is this team's even if an older save left it marked Unassigned (owner, 2026-12-03:\n  // assignment is per visit). \"Unassigned\" still keeps a visit WITHOUT a team from falling back to the booking's team.\n  const nativeOwnership = and(\n    isNotNull(leadflowJobs.bookingId),\n    or(\n      eq(leadflowJobs.teamId, team.schedulingTeamId),\n      sql`(LOWER(TRIM(${leadflowJobs.bookingStatus})) <> 'unassigned' AND NOT EXISTS (",
+      "  const nativeOwnership = and(\n    isNotNull(leadflowJobs.bookingId),\n    sql`LOWER(TRIM(${leadflowJobs.bookingStatus})) <> 'unassigned'`,\n    or(\n      eq(leadflowJobs.teamId, team.schedulingTeamId),\n      sql`(NOT EXISTS (");
     // Owner-approved 2026-11-30: native visits are shown to the team on the visit; the booking's team only for a visit without one.
     source = source.replace(
       " * - native visits belong to the team on the visit itself (its scheduling team ID), as on the Day Board and in\n *   operations, so a visit kept on a different team than the booking's is that team's (owner, 2026-11-30);\n * - only a native visit without a known team falls back to the booking's active assignment (the default team);\n * - a native visit marked unassigned is shown to no team, not even the booking's default team.\n",

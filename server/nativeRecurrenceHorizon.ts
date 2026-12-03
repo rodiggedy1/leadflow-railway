@@ -111,7 +111,8 @@ export async function extendBookingHorizon(tx: Tx, bookingId: number, today: str
       ...buildRecurringLeadflowJobValues(template, next, amount),
       bookingSeriesId: template.bookingSeriesId,
       frequency,
-      bookingStatus: template.bookingStatus.trim().toLowerCase() === "unassigned" ? "unassigned" : "assigned",
+      // A visit with a team is never Unassigned (owner, 2026-12-03): the new visit has the same team as the one it continues.
+      bookingStatus: template.bookingStatus.trim().toLowerCase() === "unassigned" && template.teamId == null ? "unassigned" : "assigned",
       serviceDateTime: new Date(businessLocalDateTimeToUtcMs(next, time, timeZone)).toISOString(),
     };
     if (claimable) { await claim(claimable); claimable = null; }

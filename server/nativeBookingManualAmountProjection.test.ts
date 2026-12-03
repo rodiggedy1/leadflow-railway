@@ -177,6 +177,7 @@ describe("native manual amount operational projection (synthetic transactions on
       { kind: "update", table: "leadflow_jobs", transaction: true, ids: [11, 12, 13], values: {
         teamName: assignment.teamName, teamId: assignment.teamId, extras: '["oven"]', frequency: "Weekly",
         customerNotes: "original notes\ncompany notes", jobTotalCents: 17000, hasStripeCard: 1, updatedAt: NOW,
+        bookingStatus: "assigned", // owner, 2026-12-03: a visit that gets a team is Assigned
       } },
     ]);
     expect(db.jobs[0]).toEqual(before.leadflow_jobs[0]); expect(db.jobs[5]).toEqual(before.leadflow_jobs[5]);
@@ -239,7 +240,8 @@ describe("native manual amount operational projection (synthetic transactions on
     seed(amounts); const before = structuredClone(db.jobs);
     await db.transaction(tx => syncNativeBookingOperationalProjection(tx, db.rows.bookings[0] as any, null));
     // Owner, 2026-11-30: the completed visit (9) is left alone; each open visit is written on its own.
-    expect(db.writes).toEqual([10, 11, 12, 13].map(id => ({ kind: "update", table: "leadflow_jobs", transaction: true, ids: [id], values: { bookingStatus: "unassigned", updatedAt: NOW } })));
+    // Owner, 2026-12-03 (assignment is per job): these visits have their own team (7), so they stay Assigned.
+    expect(db.writes).toEqual([10, 11, 12, 13].map(id => ({ kind: "update", table: "leadflow_jobs", transaction: true, ids: [id], values: { bookingStatus: "assigned", updatedAt: NOW } })));
     expect(db.jobs.map(row => row.jobTotalCents)).toEqual(before.map(row => row.jobTotalCents));
   });
   it.each([null, metadata()])("retains one-time null-future cancellation behavior (%j)", async amounts => {

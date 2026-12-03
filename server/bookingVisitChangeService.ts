@@ -103,7 +103,8 @@ export async function planVisitChange(q: Q, input: VisitChangeInput): Promise<Vi
           catch { manual.push("The next recurring visit time is not a valid local time."); }
           continuation = { date, time: input.previousTime, existingJobId: null,
             values: { ...buildRecurringLeadflowJobValues(job, date, amount), bookingSeriesId: job.bookingSeriesId,
-              bookingStatus: job.bookingStatus.trim().toLowerCase() === "unassigned" ? "unassigned" : "assigned", serviceDateTime } };
+              // A visit with a team is never Unassigned (owner, 2026-12-03): the new visit has the same team as the one it continues.
+              bookingStatus: job.bookingStatus.trim().toLowerCase() === "unassigned" && job.teamId == null ? "unassigned" : "assigned", serviceDateTime } };
         }
       }
     }
