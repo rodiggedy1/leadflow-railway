@@ -1,7 +1,7 @@
 // Launch27 cards and per-appointment payments (owner-approved 2026-12-02): rules that need no database. Offline, no keys.
 import { describe, expect, it } from "vitest";
 import { cardExpired, _testing as cards } from "./launch27CardMigration";
-import { parseVisitNotes, VISIT_PAYMENT_NOTES_LIKE, visitNotes, visitNotesPrefix } from "./visitPaymentNotes";
+import { parseVisitNotes, VISIT_PAYMENT_NOTES_LIKE, visitNotes, visitNotesPrefix, withoutStripeIds } from "./visitPaymentNotes";
 import { _testing as visits } from "./visitPaymentService";
 
 describe("per-appointment payment records", () => {
@@ -22,6 +22,10 @@ describe("per-appointment payment records", () => {
     expect(visits.definitiveFailure({ statusCode: 400, type: "StripeInvalidRequestError" })).toBe(true);
     for (const unclear of [{ type: "StripeConnectionError" }, { statusCode: 500 }, { statusCode: 429 }, { statusCode: 409 }, { statusCode: 400, type: "StripeIdempotencyError" }, null])
       expect(visits.definitiveFailure(unclear)).toBe(false);
+  });
+  it("never show Stripe references in messages for staff", () => {
+    expect(withoutStripeIds("No such PaymentMethod: 'pm_1AbC'; customer cus_9XyZ, intent pi_3Q")).toBe("No such PaymentMethod: '[Stripe reference]'; customer [Stripe reference], intent [Stripe reference]");
+    expect(withoutStripeIds("Your card was declined.")).toBe("Your card was declined.");
   });
   it("use one fixed Stripe key per attempt", () => expect(visits.visitKey(345, 9)).toBe("leadflow:visit:345:authorization:a9"));
 });

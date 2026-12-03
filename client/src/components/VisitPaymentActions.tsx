@@ -27,9 +27,12 @@ export function VisitPaymentActions({ bookingId, jobId }: { bookingId: number; j
   const busy = preauthorize.isPending || checkAgain.isPending || charge.isPending || release.isPending;
   const data = state.data;
   const visit = data?.visits.find(item => item.jobId === jobId);
-  if (!data || !visit || visit.firstVisit || !data.card) return null;
+  if (!data || !visit || visit.firstVisit) return null;
   const payment = visit.payment;
-  const card = `${data.card.brand ?? "card"} ending ${data.card.last4}`;
+  // A hold or a pending payment always stays visible (with Release), even if the booking's card later changed.
+  const open = payment?.status === "pending_card" || payment?.status === "authorized";
+  if (!data.card && !open) return null;
+  const card = data.card ? `${data.card.brand ?? "card"} ending ${data.card.last4}` : "saved card";
   const canStart = !data.billedThroughLaunch27 && !visit.inactive && visit.amountCents >= 50;
 
   let body: ReactNode;
@@ -37,6 +40,9 @@ export function VisitPaymentActions({ bookingId, jobId }: { bookingId: number; j
     body = <>
       <em>Pre-authorization pending{payment.error ? `: ${payment.error}` : ""}</em>
       <button type="button" disabled={busy} onClick={() => checkAgain.mutate({ bookingId, paymentId: payment.id })}>Check again</button>
+      {payment.releasable && <button type="button" disabled={busy}
+        onClick={() => { if (window.confirm("Cancel this pending payment in Stripe? The customer is not charged.")) release.mutate({ bookingId, paymentId: payment.id, confirmed: true }); }}>
+        Release</button>}
     </>;
   } else if (payment?.status === "authorized") {
     const chargeAmount = visit.amountCents;

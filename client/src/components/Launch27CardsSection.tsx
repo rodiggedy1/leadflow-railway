@@ -55,7 +55,7 @@ export default function Launch27CardsSection() {
   const switchBilling = (inLeadflow: boolean) => {
     const message = inLeadflow
       ? "Switch billing for ALL migrated Launch27 customers to LeadFlow?\n\nStaff can then pre-authorize and charge them in LeadFlow. Make sure Launch27 no longer charges them. Nothing is charged by this switch."
-      : "Switch billing back to Launch27?\n\nLeadFlow will refuse new pre-authorizations and charges for migrated customers. Existing holds can still be charged or released.";
+      : "Switch billing back to Launch27?\n\nLeadFlow will refuse new pre-authorizations and appointment charges for migrated customers. Holds already placed stay until you release them in the booking.";
     if (window.confirm(message)) setBilling.mutate({ inLeadflow, confirmed: true });
   };
   const on = billing.data?.on ?? false;
@@ -94,7 +94,7 @@ export default function Launch27CardsSection() {
             </div>
             {(row.status === "expired" || row.status === "no_card" || row.status === "not_found" || row.status === "review") &&
               <button type="button" className="settings-quiet" disabled={cardLink.isPending} onClick={() => void copyLink(row)}><Copy size={14} />Copy card link</button>}
-            {row.broughtOverAt && row.status === "on_file" &&
+            {row.broughtOverAt && (row.status === "on_file" || row.status === "expired") &&
               <button type="button" className="settings-quiet" disabled={undo.isPending} onClick={() => void runUndo(row.bookingId, row.customerName)}><Undo2 size={14} />Undo</button>}
           </article>)}
           {!rows.length && <div className="settings-live-empty">No customers{filter === "all" ? "" : " with this status"}.</div>}

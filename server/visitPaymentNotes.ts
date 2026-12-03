@@ -18,3 +18,6 @@ export function parseVisitNotes(notes: string | null | undefined): { bookingId: 
       idempotencyKey: typeof value.idempotencyKey === "string" ? value.idempotencyKey : undefined };
   } catch { return null; }
 }
+
+/** Stripe error text shown to staff, without Stripe references (pi_…, cus_…, pm_… and similar). */
+export const withoutStripeIds = (text: string) => text.replace(/\b(?:pi|pm|cus|seti|ch|card|src|py|re|in|acct)_[A-Za-z0-9]+/g, "[Stripe reference]");

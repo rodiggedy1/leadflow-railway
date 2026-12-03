@@ -16,7 +16,7 @@ import { and, eq, inArray, like, sql } from "drizzle-orm";
 import { bookingPaymentProfiles, bookings, cleanerJobs, leadflowJobs, paymentAuthorizations } from "../drizzle/schema";
 import type { getDb } from "./db";
 import { billedThroughLaunch27, LAUNCH27_BILLED_MESSAGE } from "./launch27CardMigration";
-import { parseVisitNotes, VISIT_PAYMENT_NOTES_LIKE, visitNotes, visitNotesPrefix } from "./visitPaymentNotes";
+import { parseVisitNotes, VISIT_PAYMENT_NOTES_LIKE, visitNotes, visitNotesPrefix, withoutStripeIds } from "./visitPaymentNotes";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -32,7 +32,7 @@ export type VisitStripe = {
     search(params: { query: string; limit: number }): Promise<{ data: StripeIntent[] }>;
   };
 };
-type StripeIntent = { id: string; status: string; amount?: number; amount_received?: number; payment_method_options?: { card?: { capture_before?: number } } | null; last_payment_error?: { message?: string } | null };
+type StripeIntent = { id: string; status: string; amount?: number; amount_received?: number | null; payment_method_options?: { card?: { capture_before?: number } } | null; last_payment_error?: { message?: string } | null };
 
 export class VisitPaymentError extends Error {
   constructor(public code: "NOT_FOUND" | "BAD_REQUEST" | "CONFLICT" | "PRECONDITION_FAILED", message: string) { super(message); }
@@ -53,7 +53,7 @@ function definitiveFailure(error: unknown): boolean {
   if (type === "StripeIdempotencyError" || type === "idempotency_error" || code === "idempotency_key_in_use") return false;
   return typeof statusCode === "number" && statusCode >= 400 && statusCode < 500 && statusCode !== 409 && statusCode !== 429;
 }
-const errorText = (error: unknown, fallback: string) => (error as { message?: string } | null)?.message || fallback;
+const errorText = (error: unknown, fallback: string) => withoutStripeIds((error as { message?: string } | null)?.message || fallback);
 const captureBeforeOf = (intent: StripeIntent) => typeof intent.payment_method_options?.card?.capture_before === "number" ? intent.payment_method_options.card.capture_before * 1000 : null;
 
 async function rowsOf(tx: Tx, query: ReturnType<typeof sql>): Promise<unknown[]> {
@@ -78,7 +78,7 @@ async function lockVisit(tx: Tx, bookingId: number, jobId: number) {
 
 export type VisitPaymentView = {
   jobId: number; date: string; amountCents: number; firstVisit: boolean; inactive: boolean;
-  payment: { id: number; status: string; amountCents: number; error: string | null; authorizedAt: number | null; captureBefore: number | null; capturedAt: number | null; cancelledAt: number | null; by: string | null } | null;
+  payment: { id: number; status: string; amountCents: number; error: string | null; authorizedAt: number | null; captureBefore: number | null; capturedAt: number | null; cancelledAt: number | null; by: string | null; releasable: boolean } | null;
 };
 
 /** Read: each appointment of the booking with its latest card payment, and whether staff can collect. */
@@ -98,28 +98,45 @@ export async function visitPaymentState(db: Db, bookingId: number) {
       return { jobId: job.id, date: job.jobDate, amountCents: job.jobTotalCents, firstVisit: job.jobDate === booking.requestedLocalDate,
         inactive: INACTIVE.has(job.bookingStatus.trim().toLowerCase()),
         payment: latest ? { id: latest.id, status: latest.status, amountCents: latest.amountCents, error: latest.errorMessage, authorizedAt: latest.authorizedAt,
-          captureBefore: latest.captureBefore, capturedAt: latest.capturedAt, cancelledAt: latest.cancelledAt, by: latest.actionBy ?? latest.createdBy } : null } satisfies VisitPaymentView;
+          captureBefore: latest.captureBefore, capturedAt: latest.capturedAt, cancelledAt: latest.cancelledAt, by: latest.actionBy ?? latest.createdBy,
+          // A hold, or a Stripe payment that never became one (e.g. the bank wants confirmation), can be released from here.
+          releasable: latest.status === "authorized" || (latest.status === "pending_card" && !!latest.stripePaymentIntentId) } : null } satisfies VisitPaymentView;
     }),
   };
 }
 
 type Actor = { agentName: string };
 
+/** Why this appointment can't take a new card hold right now (null = it can). Runs under lockVisit's locks. */
+async function holdBlocker(tx: Tx, booking: typeof bookings.$inferSelect, job: typeof leadflowJobs.$inferSelect, ignorePaymentId?: number): Promise<{ code: VisitPaymentError["code"]; message: string } | null> {
+  if (await billedThroughLaunch27(tx, booking)) return { code: "PRECONDITION_FAILED", message: LAUNCH27_BILLED_MESSAGE };
+  if (job.jobDate === booking.requestedLocalDate) return { code: "BAD_REQUEST", message: "This is the booking's first visit: use the booking's own Pre-authorize button." };
+  if (INACTIVE.has(job.bookingStatus.trim().toLowerCase())) return { code: "BAD_REQUEST", message: "This appointment is cancelled or skipped." };
+  const key = `job:${job.id}`;
+  if ((await rowsOf(tx, sql`SELECT id FROM payable_invoice_lines WHERE occurrenceKey = ${key} LIMIT 1 FOR UPDATE`)).length)
+    return { code: "CONFLICT", message: "This appointment belongs to an invoice. Collect payment through that invoice." };
+  if ((await rowsOf(tx, sql`SELECT occurrenceKey FROM payable_invoice_manual_payments WHERE occurrenceKey = ${key} LIMIT 1 FOR UPDATE`)).length)
+    return { code: "CONFLICT", message: "This appointment is already marked paid by staff." };
+  // A hold placed for this appointment's Day Board copy on the Payments page counts too.
+  const [mirror] = await tx.select({ id: cleanerJobs.id }).from(cleanerJobs).where(eq(cleanerJobs.bookingId, -job.id)).limit(1);
+  if (mirror) {
+    const paymentsPage = await tx.select({ id: paymentAuthorizations.id, notes: paymentAuthorizations.notes }).from(paymentAuthorizations)
+      .where(and(eq(paymentAuthorizations.cleanerJobId, mirror.id), inArray(paymentAuthorizations.status, ACTIVE_PAYMENT))).for("update");
+    // (This screen's own records are checked separately, with their own message.)
+    if (paymentsPage.some(row => row.id !== ignorePaymentId && !parseVisitNotes(row.notes))) return { code: "CONFLICT", message: "This appointment already has a hold or charge on the Payments page." };
+  }
+  return null;
+}
+
 /** Pre-authorize one appointment at its price. Returns the record's final status. */
 export async function preauthorizeVisit(db: Db, stripe: VisitStripe, input: { bookingId: number; jobId: number; expectedAmountCents: number }, actor: Actor) {
   const reserved = await db.transaction(async tx => {
     const { booking, job } = await lockVisit(tx, input.bookingId, input.jobId);
-    if (await billedThroughLaunch27(tx, booking)) refuse("PRECONDITION_FAILED", LAUNCH27_BILLED_MESSAGE);
-    if (job.jobDate === booking.requestedLocalDate) refuse("BAD_REQUEST", "This is the booking's first visit: use the booking's own Pre-authorize button.");
-    if (INACTIVE.has(job.bookingStatus.trim().toLowerCase())) refuse("BAD_REQUEST", "This appointment is cancelled or skipped.");
     const amountCents = job.jobTotalCents;
     if (!Number.isSafeInteger(amountCents) || amountCents < 50) refuse("BAD_REQUEST", "This appointment has no price to pre-authorize.");
     if (amountCents !== input.expectedAmountCents) refuse("CONFLICT", "The appointment's price changed. Refresh and confirm the current amount.");
-    const key = `job:${job.id}`;
-    if ((await rowsOf(tx, sql`SELECT id FROM payable_invoice_lines WHERE occurrenceKey = ${key} LIMIT 1 FOR UPDATE`)).length)
-      refuse("CONFLICT", "This appointment belongs to an invoice. Collect payment through that invoice.");
-    if ((await rowsOf(tx, sql`SELECT occurrenceKey FROM payable_invoice_manual_payments WHERE occurrenceKey = ${key} LIMIT 1 FOR UPDATE`)).length)
-      refuse("CONFLICT", "This appointment is already marked paid by staff.");
+    const blocked = await holdBlocker(tx, booking, job);
+    if (blocked) refuse(blocked.code, blocked.message);
     const [profile] = await tx.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1).for("update");
     if (!profile || !CARD_STATUSES.has(profile.paymentStatus) || !profile.stripeCustomerId || !profile.stripePaymentMethodId)
       refuse("BAD_REQUEST", "This booking has no saved card.");
@@ -182,7 +199,7 @@ async function recordIntent(db: Db, id: number, intent: StripeIntent) {
     return { id, status: "captured" as const, message: null };
   }
   if (intent.status === "canceled" || intent.status === "requires_payment_method") {
-    const message = intent.last_payment_error?.message ?? "The card was declined.";
+    const message = withoutStripeIds(intent.last_payment_error?.message ?? "The card was declined.");
     await db.update(paymentAuthorizations).set({ status: "failed", stripePaymentIntentId: intent.id, errorMessage: message })
       .where(and(eq(paymentAuthorizations.id, id), eq(paymentAuthorizations.status, "pending_card")));
     return { id, status: "failed" as const, message };
@@ -207,15 +224,30 @@ export async function recheckVisitPayment(db: Db, stripe: VisitStripe, input: { 
   if (row.stripePaymentIntentId) return settleAuthorization(db, row.id, () => stripe.paymentIntents.retrieve(row.stripePaymentIntentId!));
   const notes = parseVisitNotes(row.notes);
   const idempotencyKey = notes?.idempotencyKey;
-  if (idempotencyKey && notes?.visitDate && row.jobLabel && row.createdBy && Date.now() - new Date(row.createdAt).getTime() < DAY - 60 * 60 * 1000) {
+  const recent = Date.now() - new Date(row.createdAt).getTime() < DAY - 60 * 60 * 1000;
+  // Repeating the request could place the hold now (if the first never reached Stripe), so it is only repeated while the
+  // appointment can still take a hold with the same card; otherwise Stripe is only searched.
+  const stillAllowed = recent && await db.transaction(async tx => {
+    const { booking, job } = await lockVisit(tx, input.bookingId, row.jobId);
+    const [profile] = await tx.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1).for("update");
+    const sameCard = !!profile && CARD_STATUSES.has(profile.paymentStatus) && profile.stripeCustomerId === row.stripeCustomerId && profile.stripePaymentMethodId === row.stripePaymentMethodId;
+    const otherActive = (await visitPaymentsOf(tx, booking.id, true)).some(other => other.id !== row.id && other.jobId === row.jobId && ACTIVE_PAYMENT.includes(other.status));
+    return sameCard && !otherActive && job.jobTotalCents === row.amountCents && !(await holdBlocker(tx, booking, job, row.id));
+  });
+  if (stillAllowed && idempotencyKey && notes?.visitDate && row.jobLabel && row.createdBy) {
     // Within Stripe's idempotency window the same request returns the original answer (or places the hold once).
     const params = holdParams({ id: row.id, bookingId: input.bookingId, jobId: row.jobId, visitDate: notes.visitDate, amountCents: row.amountCents,
       stripeCustomerId: row.stripeCustomerId, stripePaymentMethodId: row.stripePaymentMethodId, jobLabel: row.jobLabel, createdBy: row.createdBy });
     return settleAuthorization(db, row.id, () => stripe.paymentIntents.create(params, { idempotencyKey }));
   }
-  const found = (await stripe.paymentIntents.search({ query: `metadata['visitPaymentId']:'${row.id}'`, limit: 2 })).data;
+  const found = (await stripe.paymentIntents.search({
+    query: `metadata['visitPaymentId']:'${row.id}' AND metadata['visitJobId']:'${row.jobId}' AND customer:'${row.stripeCustomerId}'`, limit: 2 })).data;
   if (found.length === 1) return settleAuthorization(db, row.id, async () => found[0]);
   if (found.length > 1) return { id: row.id, status: "pending_card", message: "Stripe has more than one payment for this record; check Stripe." };
+  if (recent) {
+    // Stripe's search can lag by a few minutes, so a recent request isn't declared "nothing held" yet.
+    return { id: row.id, status: "pending_card", message: "Not found in Stripe yet. Press Check again in a few minutes." };
+  }
   await db.update(paymentAuthorizations).set({ status: "failed", errorMessage: "No payment was found in Stripe for this request." })
     .where(and(eq(paymentAuthorizations.id, row.id), eq(paymentAuthorizations.status, "pending_card")));
   return { id: row.id, status: "failed", message: "No payment was found in Stripe; nothing was held." };
@@ -235,33 +267,39 @@ export async function chargeVisit(db: Db, stripe: VisitStripe, input: { bookingI
     if (amountCents < 50) refuse("BAD_REQUEST", "This appointment has no price to charge.");
     return { row, amountCents };
   });
+  let captured: StripeIntent | null = null;
   try {
-    await stripe.paymentIntents.capture(target.row.stripePaymentIntentId!, { amount_to_capture: target.amountCents }, { idempotencyKey: `leadflow:visit:${target.row.jobId}:capture:a${target.row.id}:${target.amountCents}` });
+    captured = await stripe.paymentIntents.capture(target.row.stripePaymentIntentId!, { amount_to_capture: target.amountCents }, { idempotencyKey: `leadflow:visit:${target.row.jobId}:capture:a${target.row.id}:${target.amountCents}` });
   } catch (error) {
     // The hold stays until Stripe's answer is known.
     const intent = await stripe.paymentIntents.retrieve(target.row.stripePaymentIntentId!).catch(() => null);
+    captured = intent;
     if (intent?.status !== "succeeded") {
       const message = errorText(error, "Stripe charge failed");
       await db.update(paymentAuthorizations).set({ errorMessage: message, actionBy: actor.agentName }).where(eq(paymentAuthorizations.id, target.row.id));
       return { id: target.row.id, status: intent?.status === "canceled" ? "cancelled" : "authorized", message: `Stripe charge failed: ${message}` };
     }
   }
-  await db.update(paymentAuthorizations).set({ status: "captured", capturedAt: Date.now(), actionBy: actor.agentName, amountCents: target.amountCents, errorMessage: null })
+  // Record what Stripe actually charged (an earlier, unconfirmed charge may have been for a different amount).
+  const chargedCents = typeof captured?.amount_received === "number" && captured.amount_received > 0 ? captured.amount_received : target.amountCents;
+  await db.update(paymentAuthorizations).set({ status: "captured", capturedAt: Date.now(), actionBy: actor.agentName, amountCents: chargedCents, errorMessage: null })
     .where(and(eq(paymentAuthorizations.id, target.row.id), eq(paymentAuthorizations.status, "authorized")));
-  return { id: target.row.id, status: "captured", message: null };
+  return { id: target.row.id, status: "captured", message: chargedCents === target.amountCents ? null : `Stripe charged ${(chargedCents / 100).toFixed(2)} (an earlier charge request went through).` };
 }
 
-/** Release: cancels the appointment's hold in Stripe (the customer is not charged). */
+/** Release: cancels the appointment's hold in Stripe (the customer is not charged). Also clears a payment Stripe left
+ * waiting (e.g. the bank wanted the customer to confirm), so the appointment isn't stuck. */
 export async function releaseVisit(db: Db, stripe: VisitStripe, input: { bookingId: number; paymentId: number }, actor: Actor) {
   const row = await paymentOf(db, input.bookingId, input.paymentId);
-  if (row.status !== "authorized" || !row.stripePaymentIntentId) return refuse("BAD_REQUEST", "There's no pre-authorization to release for this appointment.");
+  const releasable = row.status === "authorized" || row.status === "pending_card";
+  if (!releasable || !row.stripePaymentIntentId) return refuse("BAD_REQUEST", "There's no pre-authorization to release for this appointment.");
   try { await stripe.paymentIntents.cancel(row.stripePaymentIntentId); }
   catch (error) {
     const intent = await stripe.paymentIntents.retrieve(row.stripePaymentIntentId).catch(() => null);
     if (intent?.status !== "canceled") return refuse("CONFLICT", `Stripe couldn't release the hold: ${errorText(error, "unknown error")}`);
   }
   await db.update(paymentAuthorizations).set({ status: "cancelled", cancelledAt: Date.now(), actionBy: actor.agentName })
-    .where(and(eq(paymentAuthorizations.id, row.id), eq(paymentAuthorizations.status, "authorized")));
+    .where(and(eq(paymentAuthorizations.id, row.id), inArray(paymentAuthorizations.status, ["authorized", "pending_card"])));
   return { id: row.id, status: "cancelled", message: null };
 }
 

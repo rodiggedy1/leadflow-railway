@@ -27,6 +27,7 @@ import { ENV } from "./_core/env";
 import { reconcileMissingStripeCustomerCards } from "./stripeCardListReconciliation";
 import { isInternalHandoffToken } from "./internalBookingHandoffToken";
 import { getInternalHandoffCard, createInternalHandoffSetup, confirmInternalHandoffCard } from "./internalBookingHandoffCard";
+import { parseVisitNotes } from "./visitPaymentNotes";
 
 // ── Stripe client (lazy-initialised so missing key throws at call time, not import) ──
 function getStripe(): Stripe {
@@ -528,6 +529,11 @@ export const stripeRouter = router({
         .limit(1);
 
       if (!auth) throw new TRPCError({ code: "NOT_FOUND", message: "Authorization not found" });
+      // Launch27 cards (owner-approved 2026-12-02): an appointment's hold is charged only from its booking, where the
+      // appointment's price, the billing switch and invoices are checked.
+      if (parseVisitNotes(auth.notes)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "This hold belongs to a booking appointment. Charge it from the booking's Appointments section in the Booking CRM." });
+      }
       if (auth.status !== "authorized") {
         throw new TRPCError({ code: "BAD_REQUEST", message: `Cannot capture — current status is '${auth.status}'` });
       }

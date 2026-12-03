@@ -16,7 +16,7 @@ import { syncNativeBookingPaymentState } from "./bookingLifecycleService";
 import { getCustomerPortalSavedCard } from "./customerPortalPaymentService";
 import type { getDb } from "./db";
 import { getLaunch27MigrationMarker, LAUNCH27_MIGRATION_SOURCE } from "./launch27MigrationRegistry";
-import { visitNotesPrefix } from "./visitPaymentNotes";
+import { visitNotesPrefix, withoutStripeIds } from "./visitPaymentNotes";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -56,6 +56,8 @@ type LinkRecord = {
   profileId: number; bookingPaymentStatusBefore: string;
   visitsBefore: Array<{ jobId: number; hasStripeCard: number; paymentBrand: string | null; paymentLast4: string | null }>;
   funnelBefore: { stripeCustomerId: string | null; stripePaymentMethodId: string | null; paymentBrand: string | null; paymentLast4: string | null } | null;
+  /** The payment record's own fields that bring-over overwrites, for an exact undo. */
+  profileBefore?: { consentVersion: string | null; consentText: string | null; consentAcceptedAt: number | null; failureCode: string | null; failureMessage: string | null };
   undoneAt?: string; undoneBy?: Actor;
 };
 
@@ -129,7 +131,9 @@ async function migratedBookings(db: Db | Tx, bookingIds?: number[]): Promise<Mig
 export async function evaluateCard(db: Db, stripe: CardStripe, booking: MigratedBooking, now = new Date()): Promise<{ status: CardStatus; reason: string; card: FoundCard | null }> {
   const [profile] = await db.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1);
   if (profile && profile.paymentStatus !== "not_started" && profile.stripePaymentMethodId && profile.cardLast4)
-    return { status: "on_file", reason: profile.consentVersion === LAUNCH27_CARD_CONSENT_VERSION ? "Card brought over from Launch27." : "Card already saved in LeadFlow.",
+    return { status: cardExpired({ expMonth: profile.cardExpMonth, expYear: profile.cardExpYear }, now) ? "expired" : "on_file",
+      reason: cardExpired({ expMonth: profile.cardExpMonth, expYear: profile.cardExpYear }, now) ? "The card on file has expired: send the customer a card link."
+        : profile.consentVersion === LAUNCH27_CARD_CONSENT_VERSION ? "Card brought over from Launch27." : "Card already saved in LeadFlow.",
       card: { from: profile.consentVersion === LAUNCH27_CARD_CONSENT_VERSION ? "launch27" : "leadflow", stripeCustomerId: profile.stripeCustomerId ?? "",
         stripePaymentMethodId: profile.stripePaymentMethodId, brand: profile.cardBrand, last4: profile.cardLast4, expMonth: profile.cardExpMonth, expYear: profile.cardExpYear } };
   if (!profile || profile.paymentStatus !== "not_started" || profile.stripeCustomerId || profile.stripePaymentMethodId || profile.stripeSetupIntentId || profile.stripePaymentIntentId)
@@ -173,7 +177,7 @@ export async function checkLaunch27Cards(db: Db, stripe: CardStripe, now = new D
   const rows = await eachLimited(list, 5, async booking => {
     let result: Awaited<ReturnType<typeof evaluateCard>>;
     try { result = await evaluateCard(db, stripe, booking, now); }
-    catch (error) { result = { status: "review", reason: `Stripe couldn't be read for this customer (${(error as Error).message}). Try again.`, card: null }; }
+    catch (error) { result = { status: "review", reason: `Stripe couldn't be read for this customer (${withoutStripeIds((error as Error).message)}). Try again.`, card: null }; }
     const { stripeCustomerId: _c, stripePaymentMethodId: _p, ...card } = result.card ?? ({} as FoundCard);
     return { bookingId: booking.id, publicBookingNumber: booking.publicBookingNumber, customerName: booking.customerName, customerPhone: booking.customerPhone,
       status: result.status, reason: result.reason, card: result.card ? card as CardCheckRow["card"] : null, broughtOverAt: linked.get(booking.id) ?? null } satisfies CardCheckRow;
@@ -193,7 +197,7 @@ export async function bringOverLaunch27Cards(db: Db, stripe: CardStripe, booking
     const base = { bookingId: booking.id, publicBookingNumber: booking.publicBookingNumber, customerName: booking.customerName };
     let found: Awaited<ReturnType<typeof evaluateCard>>;
     try { found = await evaluateCard(db, stripe, booking, now); }
-    catch (error) { outcomes.push({ ...base, result: "skipped", reason: `Stripe couldn't be read (${(error as Error).message}).` }); continue; }
+    catch (error) { outcomes.push({ ...base, result: "skipped", reason: `Stripe couldn't be read (${withoutStripeIds((error as Error).message)}).` }); continue; }
     if (found.status !== "ready" || !found.card) { outcomes.push({ ...base, result: "skipped", reason: found.reason }); continue; }
     const card = found.card;
     try {
@@ -217,7 +221,9 @@ export async function bringOverLaunch27Cards(db: Db, stripe: CardStripe, booking
         await tx.update(bookingFunnelRecords).set({ stripeCustomerId: card.stripeCustomerId, stripePaymentMethodId: card.stripePaymentMethodId,
           paymentBrand: card.brand, paymentLast4: card.last4, updatedAt: at }).where(eq(bookingFunnelRecords.bookingId, booking.id));
         const record: LinkRecord = { version: 1, ...base, linkedAt: at.toISOString(), linkedBy: actor, card, profileId: profile.id,
-          bookingPaymentStatusBefore: locked.paymentStatus, visitsBefore: visits.map(visit => ({ ...visit, hasStripeCard: Number(visit.hasStripeCard) })), funnelBefore: funnel ?? null };
+          bookingPaymentStatusBefore: locked.paymentStatus,
+          profileBefore: { consentVersion: profile.consentVersion, consentText: profile.consentText, consentAcceptedAt: profile.consentAcceptedAt, failureCode: profile.failureCode, failureMessage: profile.failureMessage },
+          visitsBefore: visits.map(visit => ({ ...visit, hasStripeCard: Number(visit.hasStripeCard) })), funnelBefore: funnel ?? null };
         await tx.insert(opsChatMessages).values({ channel: LAUNCH27_CARD_CHANNEL, quickAction: LAUNCH27_CARD_LINK_ACTION, authorName: actor.agentName, authorRole: "system",
           body: `Card ending ${card.last4} brought over from ${card.from === "leadflow" ? "LeadFlow" : "Launch27"} for ${booking.customerName} (${booking.publicBookingNumber}). Nothing was charged.`,
           cardStatus: "resolved", metadata: JSON.stringify(record), lastActivityAt: Date.now() });
@@ -258,7 +264,7 @@ export async function undoLaunch27CardLinks(db: Db, bookingIds: number[], actor:
         if (used.length) throw new Launch27CardError("A pre-authorization or charge was made with this card; it stays.");
         const at = new Date();
         await tx.update(bookingPaymentProfiles).set({ paymentStatus: "not_started", stripeCustomerId: null, stripePaymentMethodId: null, cardBrand: null, cardLast4: null,
-          cardExpMonth: null, cardExpYear: null, consentVersion: null, consentText: null, consentAcceptedAt: null, failureCode: null, failureMessage: null,
+          cardExpMonth: null, cardExpYear: null, consentVersion: null, consentText: null, consentAcceptedAt: null, failureCode: null, failureMessage: null, ...record.profileBefore,
           version: sql`${bookingPaymentProfiles.version} + 1`, updatedAt: at }).where(eq(bookingPaymentProfiles.id, profile.id));
         await syncNativeBookingPaymentState(tx, { bookingId, paymentStatus: record.bookingPaymentStatusBefore, paymentBrand: null, paymentLast4: null });
         // Visits that existed before get their own earlier card details back (Launch27 showed its card on them).
