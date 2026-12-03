@@ -97,6 +97,34 @@ function quoteValue(field: string, value: unknown): unknown {
   return value;
 }
 
+/** The staff task and its booking changes (each on its checklist item) in today's internal shape: task.bookingAction is a
+ * list of { itemIndex, action }. Shared by texts and AI phone calls (owner, 2026-12-03: one piece of code for both). */
+export function taskWithBookingChanges(rawTask: unknown, inboundText: string, dropped: string[]): Json | null {
+  let task: Json | null = null;
+  if (isObj(rawTask)) {
+    const rawItems = Array.isArray(rawTask.items) ? rawTask.items.filter(isObj) : [];
+    const items: Array<{ title: string; evidenceQuote: string }> = [];
+    const actions: Array<{ itemIndex: number; action: Json }> = [];
+    for (const item of rawItems) {
+      const title = text(item.title) || (isObj(item.bookingAction) ? "Booking change" : "");
+      if (!title) continue;
+      if (isObj(item.bookingAction)) actions.push({ itemIndex: items.length, action: bookingAction(item.bookingAction) });
+      items.push({ title, evidenceQuote: text(item.evidenceQuote) || inboundText });
+    }
+    // A change to the same cleaning dated with that cleaning's NEW date in the same message means the cleaning as it is now
+    // (the other changes run before the move).
+    for (const { action } of actions) {
+      const move = actions.find(other => other.action.type === "reschedule_visit" && other.action.newDate && other.action !== action);
+      if (move && action.type !== "reschedule_visit" && action.visitDate === move.action.newDate) action.visitDate = move.action.visitDate;
+    }
+    const title = text(rawTask.title) || items[0]?.title || "";
+    if (title && items.length) task = { title, items, ...(actions.length ? { bookingAction: actions } : {}) };
+    else if (title) task = { title, items: [{ title, evidenceQuote: inboundText }] };
+    else dropped.push("the staff task (it had no title)");
+  }
+  return task;
+}
+
 /**
  * The structured answer in today's internal shape, or null when the text isn't a structured answer (then the caller reads
  * it leniently, as before). Several booking changes: task.bookingAction is a list of { itemIndex, action }.
@@ -113,28 +141,7 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
   if (!replyText) throw new UnusableReplyError(raw.slice(0, 300));
   const dropped: string[] = [];
 
-  let task: Json | null = null;
-  if (isObj(answer.task)) {
-    const rawItems = Array.isArray(answer.task.items) ? answer.task.items.filter(isObj) : [];
-    const items: Array<{ title: string; evidenceQuote: string }> = [];
-    const actions: Array<{ itemIndex: number; action: Json }> = [];
-    for (const item of rawItems) {
-      const title = text(item.title) || (isObj(item.bookingAction) ? "Booking change" : "");
-      if (!title) continue;
-      if (isObj(item.bookingAction)) actions.push({ itemIndex: items.length, action: bookingAction(item.bookingAction) });
-      items.push({ title, evidenceQuote: text(item.evidenceQuote) || inboundText });
-    }
-    // A change to the same cleaning dated with that cleaning's NEW date in the same message means the cleaning as it is now
-    // (the other changes run before the move).
-    for (const { action } of actions) {
-      const move = actions.find(other => other.action.type === "reschedule_visit" && other.action.newDate && other.action !== action);
-      if (move && action.type !== "reschedule_visit" && action.visitDate === move.action.newDate) action.visitDate = move.action.visitDate;
-    }
-    const title = text(answer.task.title) || items[0]?.title || "";
-    if (title && items.length) task = { title, items, ...(actions.length ? { bookingAction: actions } : {}) };
-    else if (title) task = { title, items: [{ title, evidenceQuote: inboundText }] };
-    else dropped.push("the staff task (it had no title)");
-  }
+  const task = taskWithBookingChanges(answer.task, inboundText, dropped);
 
   let bookingQuote: unknown = null;
   if (isObj(answer.bookingQuote)) {

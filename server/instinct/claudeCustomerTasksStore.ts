@@ -80,6 +80,39 @@ export interface ClaudeCustomerTasksStore {
   completeTask(id: number, note: string | undefined, actor: TaskActor): Promise<CustomerTask>;
 }
 
+type TaskCreator = ReturnType<typeof createClaudeCustomerTaskPersistence>["createTask"];
+/** Saves the customer's task with its booking changes. Shared by texts and AI phone calls (owner, 2026-12-03: one piece of
+ * code, so every improvement reaches both). Several booking changes in one message (owner, 2026-12-02): the first stays on
+ * this task; each other one moves, with its own checklist item, to a task of its own, so every change is made and confirmed
+ * on its own. One change: as before. */
+export async function createTaskWithBookingChanges(tx: Tx, createTask: TaskCreator, identity: Parameters<TaskCreator>[1], plan: CustomerReplyPlan,
+  taskKey: string, sourceText: string): Promise<number | null> {
+  const several = Array.isArray(plan.task?.bookingAction) ? plan.task!.bookingAction as Array<{ itemIndex: number; action: unknown }> : null;
+  const moved = new Set((several ?? []).slice(1).map(entry => entry.itemIndex));
+  const kept = plan.task ? plan.task.items.map((item, index) => ({ item, index })).filter(entry => !moved.has(entry.index)) : [];
+  const mainPlan = plan.task && several ? { ...plan, task: { title: plan.task.title, items: kept.map(entry => entry.item) } } : plan;
+  const id = await createTask(tx, identity, mainPlan, taskKey);
+  // Optional booking-change proposal in its own private record; an unusable one is ignored (task stays manual).
+  if (id !== null && plan.task && !several) await attachProposedBookingAction(tx, { id, items: plan.task.items.map((item, index) => ({ id: `item-${index + 1}`,
+    evidenceQuote: item.evidenceQuote })) }, plan.task.bookingAction, sourceText);
+  if (id !== null && plan.task && several) {
+    for (let n = 0; n < several.length; n++) {
+      const entry = several[n];
+      const item = plan.task.items[entry.itemIndex];
+      if (!item) continue;
+      if (n === 0) {
+        const position = kept.findIndex(keptEntry => keptEntry.index === entry.itemIndex);
+        await attachProposedBookingAction(tx, { id, items: [{ id: `item-${position + 1}`, evidenceQuote: item.evidenceQuote }] }, entry.action, sourceText);
+        continue;
+      }
+      const changeId = await createTask(tx, identity, { replyText: plan.replyText, task: { title: item.title, items: [item] } },
+        `${taskKey}:change-${n + 1}`);
+      if (changeId !== null) await attachProposedBookingAction(tx, { id: changeId, items: [{ id: "item-1", evidenceQuote: item.evidenceQuote }] }, entry.action, sourceText);
+    }
+  }
+  return id;
+}
+
 /** Internal shared persistence only; task ownership/completion remain in the canonical store. */
 export function createClaudeCustomerTaskPersistence() {
   function parseTask(row: Record<string, any>): CustomerTask {
@@ -277,31 +310,8 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
         receivedAt: claim.binding.receivedAt, receivingPhoneNumberId: claim.binding.receivingPhoneNumberId,
         receivingPhoneNumber: claim.binding.receivingPhoneNumber,
       };
-      // Several booking changes in one message (owner, 2026-12-02): the first stays on this task; each other one moves, with its
-      // own checklist item, to a task of its own, so every change is made and confirmed on its own. One change: as before.
-      const several = Array.isArray(plan.task?.bookingAction) ? plan.task!.bookingAction as Array<{ itemIndex: number; action: unknown }> : null;
-      const moved = new Set((several ?? []).slice(1).map(entry => entry.itemIndex));
-      const kept = plan.task ? plan.task.items.map((item, index) => ({ item, index })).filter(entry => !moved.has(entry.index)) : [];
-      const mainPlan = plan.task && several ? { ...plan, task: { title: plan.task.title, items: kept.map(entry => entry.item) } } : plan;
-      const id = await createTask(tx, identity, mainPlan, taskKeyFor(claim.binding));
-      // Optional booking-change proposal in its own private record; an unusable one is ignored (task stays manual).
-      if (id !== null && plan.task && !several) await attachProposedBookingAction(tx, { id, items: plan.task.items.map((item, index) => ({ id: `item-${index + 1}`,
-        evidenceQuote: item.evidenceQuote })) }, plan.task.bookingAction, claim.binding.inboundText);
-      if (id !== null && plan.task && several) {
-        for (let n = 0; n < several.length; n++) {
-          const entry = several[n];
-          const item = plan.task.items[entry.itemIndex];
-          if (!item) continue;
-          if (n === 0) {
-            const position = kept.findIndex(keptEntry => keptEntry.index === entry.itemIndex);
-            await attachProposedBookingAction(tx, { id, items: [{ id: `item-${position + 1}`, evidenceQuote: item.evidenceQuote }] }, entry.action, claim.binding.inboundText);
-            continue;
-          }
-          const changeId = await createTask(tx, identity, { replyText: plan.replyText, task: { title: item.title, items: [item] } },
-            `${taskKeyFor(claim.binding)}:change-${n + 1}`);
-          if (changeId !== null) await attachProposedBookingAction(tx, { id: changeId, items: [{ id: "item-1", evidenceQuote: item.evidenceQuote }] }, entry.action, claim.binding.inboundText);
-        }
-      }
+      // The task and its booking changes (one or several), shared with AI phone calls.
+      const id = await createTaskWithBookingChanges(tx, createTask, identity, plan, taskKeyFor(claim.binding), claim.binding.inboundText);
       const changed = header(await tx.execute(sql`UPDATE madison_sms_drafts SET status = 'SENDING', generatedDraft = ${plan.replyText},
         approvedText = ${plan.replyText}, capabilityResult = ${JSON.stringify({ phase: "submission_started", taskId: id })},
         updatedAt = NOW(3) WHERE id = ${claim.draftId} AND capability = ${capability} AND status = 'TOOLS_RUNNING'`));

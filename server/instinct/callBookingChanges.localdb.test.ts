@@ -119,7 +119,7 @@ run("AI phone calls make booking changes on a real local TiDB (scripted Claude a
     // Claude was given the call booking-change rules and the caller's own appointments.
     expect(sent[0].systemPrompt.startsWith("BOOKING CHANGES FROM THIS CALL")).toBe(true);
     expect(sent[0].systemPrompt).toContain(CLAUDE_CUSTOMER_CALL_TASK_INSTRUCTIONS.slice(-200));
-    expect(JSON.parse(sent[0].userPrompt).customerRecords.bookingContext.scheduledVisits[0]).toMatchObject({ date: c.nextDate, time: "10:00" });
+    expect(JSON.parse(sent[0].userPrompt).bookingContext.scheduledVisits[0]).toMatchObject({ date: c.nextDate, time: "10:00" });
     expect((await view(taskId))!.record).toMatchObject({ status: "proposed", source: "claude", request: { type: "reschedule_visit", visitDate: c.nextDate, newDate } });
 
     const f = fakes();
@@ -178,7 +178,7 @@ run("AI phone calls make booking changes on a real local TiDB (scripted Claude a
     const { source } = await call(c.phone, [["User", quote]], [`❌ CANCELLATION REQUEST\nBooking date: ${c.nextDate}`]);
     const { outcome, sent } = await afterCall(source, { task: { title: "Cancel", items: [{ title: "Cancel the cleaning", evidenceQuote: quote }] } }, false);
     expect(sent[0].systemPrompt).toBe(CLAUDE_CUSTOMER_CALL_TASK_INSTRUCTIONS);
-    expect(JSON.parse(sent[0].userPrompt).customerRecords).toBeUndefined();
+    expect(JSON.parse(sent[0].userPrompt).bookingContext).toBeUndefined();
     const f = fakes({ ...ON, instinctCallBookingChanges: "false" });
     expect(await runCallBookingAutopilot({ taskId: (outcome as any).taskId, providerCallId: source.providerCallId }, f.deps)).toBe("off");
     expect(f.texts).toHaveLength(0);

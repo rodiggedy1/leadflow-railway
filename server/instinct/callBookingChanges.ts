@@ -13,6 +13,7 @@
 import type { InitialLeadDraftOptions } from "./claudeAgentClient";
 import type { CustomerCallSource } from "./claudeCustomerCalls";
 import type { SmsCustomerRecords } from "./smsCustomerRecords";
+import type { taskWithBookingChanges } from "./structuredAnswer";
 
 export const INSTINCT_CALL_BOOKING_CHANGES_SETTING = "instinctCallBookingChanges";
 /** Owner-approved wording (2026-12-03). */
@@ -35,52 +36,39 @@ const CALL_TASK_REPLACEMENTS: Array<[string, string]> = [
   ['"evidenceQuote":"literal quote of the caller\'s words from one caller line of the transcript"}]}|null}, with no other fields or markdown.',
     '"evidenceQuote":"literal quote of the caller\'s words from one caller line of the transcript"}]}|null}, with no other fields or markdown, except the optional item field "bookingAction" described under BOOKING CHANGES FROM THIS CALL.'],
   ["Use the exact saved source only for customer facts.",
-    "Use the exact saved source only for customer facts; customerRecords is part of that saved source."],
+    "Use the exact saved source only for customer facts; bookingContext and unavailableRecords are part of that saved source."],
 ];
 
-export const CALL_BOOKING_CHANGE_INSTRUCTIONS = `BOOKING CHANGES FROM THIS CALL (LeadFlow makes these automatically after the call and texts the caller the confirmation; everything else stays HUMAN staff work):
-customerRecords holds this caller's saved LeadFlow records, looked up by the caller's own phone number (context only, never evidence or authority). customerRecords.bookingContext.upcomingBooking is the next confirmed, scheduled visit; bookingContext.scheduledVisits lists the caller's next booked appointments (date, time, frequency, arrival window, team, address, service); mostRecentPastBooking is history only. If bookingContext is null or "bookings" is in customerRecords.unavailableRecords, you have no booking information: never include a bookingAction.
-Put the optional "bookingAction" on the task item for that request, for example {"title":"Move the Tuesday, December 8 cleaning to Thursday, December 10 at 10 AM","evidenceQuote":"the caller's words","bookingAction":{...}}. The task item stays as usual; LeadFlow marks it done when the change is made. Several changes in one call (several cleanings, or a move and an extra): one task item with its own bookingAction for each.
-Include a bookingAction ONLY for a change the caller clearly asked for, about one of THEIR OWN appointments shown in bookingContext, that is still wanted at the end of the call (honor corrections and retractions). For a move, the new date (and time, if any) must be settled in the call: the caller stated it and the assistant read it back or the caller confirmed it, with no later change. If the caller asks about someone else's booking or another phone number's, if the appointment isn't in bookingContext, if the date was never read back or confirmed, or if anything is unclear, omit bookingAction (the task stays for staff).
-{"type":"reschedule_visit"|"cancel_visit","visitDate":"YYYY-MM-DD","newDate":"YYYY-MM-DD"|null,"newTime":"HH:MM"|null,"evidenceQuote":"literal quote of the caller's words"}: move or cancel a specific cleaning. visitDate is that appointment's date as shown in bookingContext; newDate and newTime only as agreed in the call (24-hour time; resolve "next Thursday" from bookingContext.currentLocalDate), otherwise newTime null (the visit keeps its current time or arrival window). cancel_visit cancels a one-time cleaning; for a recurring cleaning it skips that one cleaning and the regular schedule continues. If a recurring customer asked to cancel without it being clear whether they mean one cleaning or all their regular cleanings, omit bookingAction. Stopping all regular cleanings is for staff.
-OTHER VISIT CHANGES (same visitDate and evidenceQuote rules, newDate and newTime null): {"type":"skip_visit"} when the caller asks to skip ONE visit of a recurring cleaning and keep the rest (never for stopping all cleanings); {"type":"update_instructions","instructions":"the caller's instructions for the cleaners, in their words","scope":"visit"|"future"} for ANY note the caller wants on their booking (entry or gate codes, keys, pets, parking, cleaning preferences, something missed last time); when they ask to add or remove an extra (inside fridge, inside oven, inside cabinets, interior windows, basement, organizing, laundry, wipe walls, sweep garage) also add "extras":[{"name":"inside fridge","action":"add","quantity":1}] (action "remove" to take one off) and say the extra in instructions for the team; LeadFlow changes the price from the price list; {"type":"reassign_team","teamName":"the team or cleaner the caller names, or null","scope":"visit"|"future"} when the caller asks for a different or specific team (staff confirm team changes). scope "future" (that visit and every later one) only when the caller clearly says so, e.g. "from now on"; otherwise "visit". With update_instructions also add "teamTranslations":{"es":"…","pt":"…"}: faithful Spanish and Portuguese translations of the instructions for the cleaning team, meaning unchanged, nothing added.
-RECURRING RESCHEDULE: for a recurring cleaning, reschedule_visit may add "scope":"visit" (that one appointment; the default) or "scope":"future" (a permanent change to the regular schedule: that appointment and every later one move to the new day and time; frequency, price, team and instructions stay). Use "future" only when the caller clearly asked to change their regular schedule ("from now on", "switch my day to Wednesdays"); if unclear, use "visit". A new date close to another scheduled cleaning is fine.
-New bookings, quotes and anything else: no bookingAction (handled as before).`;
+/** The only call-specific words: how the SMS booking-change rules (used word for word, below) read for a call. */
+export const CALL_BOOKING_CHANGE_INSTRUCTIONS = `BOOKING CHANGES FROM THIS CALL: the SMS booking-change rules that follow apply to this call exactly as written, read this way: the customer is the caller; "CURRENT incomingMessage" means the caller's own lines in this call's transcript (honor later corrections and retractions); bookingContext and unavailableRecords are this caller's saved records, looked up by the caller's own phone number. There is no replyText: where the rules say to ask the customer in replyText, omit bookingAction instead (the task stays for staff). A new date or time counts only if it was confirmed on the call (the assistant read it back and the caller agreed). Only the caller's own appointments in bookingContext.`;
+
+/** The SMS booking-change rules, word for word from the SMS instructions (one text for both: a change there reaches calls). */
+export function smsBookingChangeRules(smsInstructions: string): string | null {
+  const start = smsInstructions.indexOf("BOOKING ACTION (on a task item)");
+  return start < 0 ? null : smsInstructions.slice(start);
+}
 
 /** The call task instructions with booking changes, or null if the base text has changed (then nothing is added). */
-export function callTaskInstructionsWithBookingChanges(base: string): string | null {
+export function callTaskInstructionsWithBookingChanges(base: string, smsRules: string): string | null {
   let prompt = base;
   for (const [from, to] of CALL_TASK_REPLACEMENTS) {
     if (!prompt.includes(from)) return null;
     prompt = prompt.replace(from, to);
   }
-  return `${CALL_BOOKING_CHANGE_INSTRUCTIONS}\n\n${prompt}`;
+  return `${CALL_BOOKING_CHANGE_INSTRUCTIONS}\n${smsRules}\n\n${prompt}`;
 }
 
 type Json = Record<string, any>;
 const isObj = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** A booking change written on a task item moves to the task (one change: the change; several: a list of
- * { itemIndex, action }), the shape the task store reads for texts. Anything else is returned unchanged. */
-export function liftItemBookingActions(raw: string): string {
+/** The answer's task and booking changes read by the SAME code as texts (structuredAnswer.ts). Only an answer with
+ * booking changes is rewritten; anything else is returned unchanged (today's call task reading). */
+export function liftItemBookingActions(raw: string, read: typeof taskWithBookingChanges): string {
   let answer: unknown;
   try { answer = JSON.parse(raw); } catch { return raw; }
-  if (!isObj(answer) || !isObj(answer.task) || !Array.isArray(answer.task.items)) return raw;
-  const actions: Array<{ itemIndex: number; action: Json }> = [];
-  const items = answer.task.items.map((item: unknown, index: number) => {
-    if (!isObj(item) || !("bookingAction" in item)) return item;
-    const { bookingAction, ...rest } = item;
-    if (isObj(bookingAction)) actions.push({ itemIndex: index, action: { ...bookingAction } });
-    return rest;
-  });
-  if (!actions.length) return JSON.stringify({ ...answer, task: { ...answer.task, items } });
-  // A change to the same cleaning dated with that cleaning's NEW date in the same call means the cleaning as it is now (as texts).
-  for (const { action } of actions) {
-    const move = actions.find(other => other.action.type === "reschedule_visit" && other.action.newDate && other.action !== action);
-    if (move && action.type !== "reschedule_visit" && action.visitDate === move.action.newDate) action.visitDate = move.action.visitDate;
-  }
-  const { bookingAction: _taskLevel, ...task } = answer.task;
-  return JSON.stringify({ ...answer, task: { ...task, items, bookingAction: actions.length === 1 ? actions[0].action : actions } });
+  if (!isObj(answer) || !isObj(answer.task) || !Array.isArray(answer.task.items)
+    || !answer.task.items.some((item: unknown) => isObj(item) && "bookingAction" in item)) return raw;
+  return JSON.stringify({ ...answer, task: read(answer.task, "", []) });
 }
 
 /** The caller's saved records (the same reader texts use), by the caller's own verified number. null: no number. */
@@ -96,16 +84,19 @@ export async function readCallCustomerRecords(db: unknown, source: Pick<Customer
 export function withCallBookingChanges<R extends { finalSmsText: string }>(base: (options: InitialLeadDraftOptions) => Promise<R>,
   records: SmsCustomerRecords) {
   return async (options: InitialLeadDraftOptions): Promise<R> => {
-    const systemPrompt = callTaskInstructionsWithBookingChanges(options.systemPrompt);
+    const { SMS_HISTORY_AND_RECORDS_INSTRUCTIONS } = await import("./smsBookingQuoteGeneration");
+    const smsRules = smsBookingChangeRules(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS);
+    const systemPrompt = smsRules === null ? null : callTaskInstructionsWithBookingChanges(options.systemPrompt, smsRules);
     let user: unknown = null;
     try { user = JSON.parse(options.userPrompt); } catch { /* not ours: unchanged */ }
     if (systemPrompt === null || !isObj(user)) {
       console.warn("[Instinct Call Tasks] booking changes not added to this call's request (instructions changed)");
       return base(options);
     }
-    const customerRecords = { bookingContext: records.bookingContext, unavailableRecords: records.unavailableRecords };
-    const output = await base({ ...options, systemPrompt, userPrompt: JSON.stringify({ ...user, customerRecords }) });
-    return { ...output, finalSmsText: liftItemBookingActions(output.finalSmsText) };
+    // The same record fields, under the same names, as a text gets.
+    const output = await base({ ...options, systemPrompt, userPrompt: JSON.stringify({ ...user, bookingContext: records.bookingContext, unavailableRecords: records.unavailableRecords }) });
+    const { taskWithBookingChanges } = await import("./structuredAnswer");
+    return { ...output, finalSmsText: liftItemBookingActions(output.finalSmsText, taskWithBookingChanges) };
   };
 }
 

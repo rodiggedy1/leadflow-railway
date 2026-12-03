@@ -86,7 +86,7 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Customer name from the LeadFlow booking (owner-approved 2026-12-01): list() and get() add the booking's name to a text
     // task whose conversation has no saved name (display only; nothing stored, nothing else changed).
     // Owner, 2026-12-01: a checklist item's quote no longer has to be word for word from the customer's text.
-    "server/instinct/claudeCustomerTasksStore.ts": "4663a3ddfcf7cbed0087dea0b55cc81aeedde2531054c0fe8b743d837dc5ecfa", // optional completion note (owner, 2026-11-28); several booking changes in one message (owner, 2026-12-02)
+    "server/instinct/claudeCustomerTasksStore.ts": "a8ad3711ef296a2ae46a84a38e3f9d1ff4c2223db701ed240d23bb12781609df", // optional completion note (owner, 2026-11-28); several booking changes in one message (owner, 2026-12-02); that step shared with AI phone calls, unchanged for texts (owner, 2026-12-03)
     // Receiving-line reliability (2026-11-27): every exclusion logs its rule (decisions unchanged); an unverified line
     // creates the existing review task or keeps the existing owner alert. No generation or send on that path.
     // Failure visibility (2026-11-28): every failure-review outcome is logged (created / skipped with reason / failed, owner
