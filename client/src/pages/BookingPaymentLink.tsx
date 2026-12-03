@@ -9,12 +9,9 @@ import { loadStripe, type Stripe } from "@stripe/stripe-js";
 import { CardElement, Elements, ExpressCheckoutElement, useElements, useStripe } from "@stripe/react-stripe-js";
 import { trpc } from "@/lib/trpc";
 import { CARD_ELEMENT_OPTIONS } from "@/components/useStripeCardSetup";
-import { BOOKING_PAYMENT_CONSENT_TEXT } from "@shared/bookingPayment";
 import { BoardingPass, CardAuthInner, T, TokenError } from "./CardAuth";
 
 const STRIPE_PK = (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string | undefined) ?? "";
-// The booking consent exactly as it is recorded, in the customer's own voice.
-const consentLine = BOOKING_PAYMENT_CONSENT_TEXT;
 type Method = "card" | "google_pay" | "apple_pay";
 const METHODS: Array<{ id: Method; label: string }> = [{ id: "card", label: "Card" }, { id: "google_pay", label: "Google Pay" }, { id: "apple_pay", label: "Apple Pay" }];
 type Saved = { cardBrand: string; cardLast4: string };
@@ -56,7 +53,7 @@ function ErrorNote({ text }: { text: string }) {
   return <div className="mt-3 rounded-[12px] px-4 py-3 text-[13px] font-bold" role="alert" style={{ background: "#fef2f2", border: "1px solid #fecaca", color: "#dc2626" }}>{text}</div>;
 }
 
-function CardForm({ booking, agreed, onNeedConsent, onSaved }: { booking: Booking; agreed: boolean; onNeedConsent: () => void; onSaved: (saved: Saved) => void }) {
+function CardForm({ booking, onSaved }: { booking: Booking; onSaved: (saved: Saved) => void }) {
   const stripe = useStripe();
   const elements = useElements();
   const startSetup = trpc.bookingPaymentLink.startSetup.useMutation();
@@ -66,7 +63,6 @@ function CardForm({ booking, agreed, onNeedConsent, onSaved }: { booking: Bookin
   const [saving, setSaving] = useState(false);
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!agreed) { onNeedConsent(); return; }
     const element = elements?.getElement(CardElement);
     if (!stripe || !element || saving) return;
     setSaving(true);
@@ -101,7 +97,7 @@ function CardForm({ booking, agreed, onNeedConsent, onSaved }: { booking: Bookin
 }
 
 /** One wallet button (Google Pay or Apple Pay), the same Stripe button as the booking page. */
-function WalletButton({ wallet, booking, agreed, onNeedConsent, onSaved }: { wallet: "google_pay" | "apple_pay"; booking: Booking; agreed: boolean; onNeedConsent: () => void; onSaved: (saved: Saved) => void }) {
+function WalletButton({ wallet, booking, onSaved }: { wallet: "google_pay" | "apple_pay"; booking: Booking; onSaved: (saved: Saved) => void }) {
   const stripe = useStripe();
   const elements = useElements();
   const startSetup = trpc.bookingPaymentLink.startSetup.useMutation();
@@ -115,6 +111,7 @@ function WalletButton({ wallet, booking, agreed, onNeedConsent, onSaved }: { wal
     paymentDescription: "Maids in Black cleaning service", managementURL: "https://maidsinblack.com/",
     deferredBilling: { amount: booking.amountCents, label: "Cleaning service", deferredPaymentDate: new Date(`${booking.nextCleaningDate}T12:00:00`) } } } } : {};
   return <div>
+    <TrustGrid />
     {available === false ? <div className="rounded-[16px] px-4 py-4 text-[14px] text-center" style={{ background: "#fafafa", border: "1px solid #ececec", color: T.muted }}>
       {label} isn't available on this phone or browser. You can use Card or {other} instead.</div> : null}
     <div style={{ display: available === false ? "none" : "block", minHeight: 48 }}>
@@ -124,7 +121,7 @@ function WalletButton({ wallet, booking, agreed, onNeedConsent, onSaved }: { wal
           paymentMethods: { applePay: wallet === "apple_pay" ? "always" : "never", googlePay: wallet === "google_pay" ? "always" : "never",
             amazonPay: "never", klarna: "never", link: "never", paypal: "never" }, ...deferred }}
         onReady={event => setAvailable(wallet === "apple_pay" ? event.availablePaymentMethods?.applePay === true : event.availablePaymentMethods?.googlePay === true)}
-        onClick={event => { if (!agreed) { onNeedConsent(); return; } setError(""); event.resolve(); }}
+        onClick={event => { setError(""); event.resolve(); }}
         onConfirm={async event => {
           if (busy.current || !stripe || !elements) { event.paymentFailed({ reason: "fail" }); return; }
           busy.current = true;
@@ -148,7 +145,6 @@ function WalletButton({ wallet, booking, agreed, onNeedConsent, onSaved }: { wal
         onLoadError={() => setAvailable(false)} />
     </div>
     {error ? <ErrorNote text={error} /> : null}
-    <TrustGrid />
   </div>;
 }
 
@@ -166,11 +162,7 @@ function TrustGrid() {
 function PaymentBox({ booking, expired, date, address, stripePromise, onSaved }: { booking: Booking; expired: boolean; date: string; address: string;
   stripePromise: Promise<Stripe | null>; onSaved: (saved: Saved) => void }) {
   const [method, setMethod] = useState<Method>("card");
-  const [agreed, setAgreed] = useState(false);
-  const [hint, setHint] = useState(false);
-  const consentRef = useRef<HTMLLabelElement>(null);
-  const needConsent = () => { setHint(true); consentRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); };
-  const props = { booking, agreed, onNeedConsent: needConsent, onSaved };
+  const props = { booking, onSaved };
   return <div className="rounded-[32px] p-6 stripe-card" style={boxStyle}>
     <BoardingPass name={booking.customerName} date={date} address={address} />
     <h2 className="text-[26px] tracking-tight mb-1" style={{ fontFamily: "'Playfair Display', Georgia, serif", color: T.ink, margin: "0 0 4px" }}>
@@ -184,18 +176,12 @@ function PaymentBox({ booking, expired, date, address, stripePromise, onSaved }:
           background: method === item.id ? "#fff7ed" : "#fff", border: `1.5px solid ${method === item.id ? T.orange : "#dfe5ee"}` }}>{item.label}</button>)}
     </div>
 
-    <label ref={consentRef} className="flex gap-3 items-start rounded-[16px] p-3 mb-5 text-[12px] leading-relaxed cursor-pointer"
-      style={{ border: `1px solid ${hint && !agreed ? "#fecaca" : "#ececec"}`, background: hint && !agreed ? "#fef2f2" : "#fafafa", color: T.ink }}>
-      <input type="checkbox" className="mt-0.5" checked={agreed} onChange={event => { setAgreed(event.target.checked); setHint(false); }} />
-      <span>{consentLine}{hint && !agreed ? <b className="block mt-1" style={{ color: "#dc2626" }}>Please check this box first.</b> : null}</span>
-    </label>
-
     {method === "card"
       ? <Elements stripe={stripePromise}><CardForm {...props} /></Elements>
       : <Elements key={method} stripe={stripePromise} options={{ mode: "setup", currency: "usd", setupFutureUsage: "off_session", allowedPaymentMethodTypes: ["card"] }}>
           <WalletButton wallet={method} {...props} /></Elements>}
 
-    <p className="text-[11px] text-center mt-1" style={{ color: T.muted }}>Card processed by Stripe · 256-bit SSL encryption · Never stored by us</p>
+    <p className="text-[11px] text-center mt-3" style={{ color: T.muted }}>Card processed by Stripe · 256-bit SSL encryption · Never stored by us</p>
   </div>;
 }
 

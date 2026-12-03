@@ -82,9 +82,12 @@ describe("safety in the code", () => {
     const legacy = read("server/stripeRouter.ts");
     expect(legacy.match(/if \(isPaymentLinkToken\(input\.token\)\) throw new TRPCError\(\{ code: "NOT_FOUND"/g)).toHaveLength(3);
   });
-  it("the customer page shows the exact booking consent that is recorded", () => {
-    expect(read("client/src/pages/BookingPaymentLink.tsx")).toContain("const consentLine = BOOKING_PAYMENT_CONSENT_TEXT;");
-    expect(server).toContain("consentText: BOOKING_PAYMENT_CONSENT_TEXT");
+  it("like the /pay page, no agreement is shown, so none is recorded (a replaced Launch27 card's label is cleared)", () => {
+    const page = read("client/src/pages/BookingPaymentLink.tsx");
+    expect(page).not.toContain('type="checkbox"');
+    expect(page).not.toContain("CONSENT");
+    expect(server).not.toContain("BOOKING_PAYMENT_CONSENT");
+    expect(server).toContain("profile.consentVersion === LAUNCH27_CARD_CONSENT_VERSION ? { consentVersion: null, consentText: null, consentAcceptedAt: null } : {}");
   });
   it("the customer page is a public route and the CRM shows the new actions for LeadFlow bookings", () => {
     expect(read("client/src/App.tsx")).toContain('<Route path={"/add-payment/:token"} component={BookingPaymentLink} />');

@@ -17,7 +17,6 @@ import { randomBytes } from "node:crypto";
 import { and, eq, gt, like, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { bookingFunnelRecords, bookingPaymentProfiles, bookings, cardAuthTokens, leadflowJobs, paymentAuthorizations, stripeCustomers } from "../drizzle/schema";
-import { BOOKING_PAYMENT_CONSENT_TEXT, BOOKING_PAYMENT_CONSENT_VERSION } from "../shared/bookingPayment";
 import { ENV } from "./_core/env";
 import { syncNativeBookingPaymentState } from "./bookingLifecycleService";
 import { cardExpired, LAUNCH27_CARD_CONSENT_VERSION } from "./launch27CardMigration";
@@ -259,9 +258,11 @@ export async function confirmPaymentLink(db: Db, stripe: LinkStripe, input: { to
     const { booking, profile } = link;
     const paymentStatus = profile.paymentStatus === "captured" ? "captured" : "card_on_file";
     const at = new Date(now);
+    // Like the /pay card link, this page shows no booking agreement, so none is recorded. A replaced Launch27 card's label is cleared.
+    const consent = profile.consentVersion === LAUNCH27_CARD_CONSENT_VERSION ? { consentVersion: null, consentText: null, consentAcceptedAt: null } : {};
     const updated = await tx.update(bookingPaymentProfiles).set({ paymentStatus, stripeCustomerId: customerId, stripePaymentMethodId: pm.id,
       cardBrand: card.brand, cardLast4: card.last4, cardExpMonth: card.exp_month, cardExpYear: card.exp_year,
-      consentVersion: BOOKING_PAYMENT_CONSENT_VERSION, consentText: BOOKING_PAYMENT_CONSENT_TEXT, consentAcceptedAt: now, failureCode: null, failureMessage: null,
+      ...consent, failureCode: null, failureMessage: null,
       version: sql`${bookingPaymentProfiles.version} + 1`, updatedAt: at }).where(and(eq(bookingPaymentProfiles.id, profile.id), eq(bookingPaymentProfiles.version, profile.version)));
     if (Number((updated as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? (updated as unknown as { affectedRows?: number }).affectedRows ?? 0) !== 1)
       refuse("CONFLICT", "The booking changed while saving. Please try again.");

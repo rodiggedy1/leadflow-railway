@@ -128,7 +128,7 @@ run("Booking payment link", { timeout: 300_000 }, () => {
     fake.succeed(clientSecret, "pm_link_1", "4242");
     expect(await api.confirm({ token: link.token, paymentMethodId: "pm_link_1" })).toEqual({ cardBrand: "visa", cardLast4: "4242" });
 
-    expect(await profileOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_link_1", cardLast4: "4242", consentVersion: "booking-card-on-file-2026-08-30" });
+    expect(await profileOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_link_1", cardLast4: "4242", consentVersion: null, consentAcceptedAt: null });
     const after = await bookingOf(c.b);
     expect(after).toMatchObject({ paymentStatus: "card_on_file", status: bookingBefore.status, paymentMethod: "card", firstCleaningTotalCents: bookingBefore.firstCleaningTotalCents });
     for (const visit of await visitsOf(c.b)) expect(visit).toMatchObject({ hasStripeCard: 1, paymentLast4: "4242" });
@@ -163,7 +163,7 @@ run("Booking payment link", { timeout: 300_000 }, () => {
     expect(fake.state.calls.some(call => JSON.stringify(call.args).includes("cus_l27_old"))).toBe(false);
     fake.succeed(clientSecret, "pm_apple_1", "9999", "apple_pay");
     await api.confirm({ token: link.token, paymentMethodId: "pm_apple_1" });
-    expect(await profileOf(c.b)).toMatchObject({ stripeCustomerId: customer, stripePaymentMethodId: "pm_apple_1", cardLast4: "9999", paymentStatus: "card_on_file" });
+    expect(await profileOf(c.b)).toMatchObject({ stripeCustomerId: customer, stripePaymentMethodId: "pm_apple_1", cardLast4: "9999", paymentStatus: "card_on_file", consentVersion: null });
     expect((await bookingOf(c.b)).paymentMethod).toBe("apple_pay");
   });
 
