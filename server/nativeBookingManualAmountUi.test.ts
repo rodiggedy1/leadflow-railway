@@ -139,7 +139,7 @@ function drawerHarness(selection: any, commercialDraft: any = null) {
   };
   const icon = () => React.createElement("svg");
   const commercialType = (props: any) => React.createElement("commercial-editor", props);
-  const components = Object.fromEntries(["BookingTeamMagicLink", "BookingPayrollPanel", "BookingPaymentActions", "PortalRequestPaymentActions"].map(name => [name, (props: any) => React.createElement(name, props)]));
+  const components = Object.fromEntries(["BookingTeamMagicLink", "BookingPayrollPanel", "BookingPaymentActions", "PortalRequestPaymentActions", "BookingPaymentLinkActions"].map(name => [name, (props: any) => React.createElement(name, props)]));
   const module = { exports: {} as { Drawer: (props: any) => Element } };
   runInNewContext(compile(`${componentSource("BookingDetailDrawer")}\nexports.Drawer = BookingDetailDrawer;`), {
     module, exports: module.exports, React, ...runtime.hooks,

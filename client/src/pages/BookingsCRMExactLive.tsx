@@ -3,7 +3,7 @@ import { InternalBooking } from "@/pages/InternalBooking";
 import CustomerBookingLinksAdmin from "@/pages/CustomerBookingLinksAdmin";
 import { BookingPaymentActions } from "@/components/BookingPaymentActions";
 import { VisitPaymentActions } from "@/components/VisitPaymentActions";
-import { BookingCardLinkButton } from "@/components/BookingCardLinkButton";
+import { BookingPaymentLinkActions } from "@/components/BookingPaymentLinkActions";
 import { PortalRequestPaymentActions } from "@/components/PortalRequestPaymentActions";
 import { trpc } from "@/lib/trpc";
 import { BookingTeamMagicLink } from "@/components/BookingTeamMagicLink";
@@ -1466,9 +1466,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                 </div>
               </div>
             )}
-            {active.source === "booking" && active.migratedFromLaunch27At && active.paymentStatus === "not_started" && active.customerPhone && (
-              <BookingCardLinkButton customerPhone={active.customerPhone} customerName={active.customerName ?? null} />
-            )}
+            {active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} />}
           </section>
           <section className="bcr-editor-section">
             <div className="bcr-photo-review-title">
