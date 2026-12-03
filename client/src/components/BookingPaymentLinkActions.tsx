@@ -3,6 +3,7 @@ import { Copy, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import "./visit-payment-actions.css";
+import "./booking-payment-link-actions.css";
 
 /**
  * Payment link in the Booking CRM's Payment section (owner-approved 2026-12-03), for any booking with no card or an
@@ -38,13 +39,13 @@ export function BookingPaymentLinkActions({ bookingId }: { bookingId: number }) 
     else toast.error(result.message);
   };
 
-  return <div data-payment-link="true">
+  return <div className="bpl-actions" data-payment-link="true">
     <p className="bcr-visit-payment">
       <em>{data.reason === "expired" ? `Card expired${data.card ? ` (${data.card.brand ?? "card"} ending ${data.card.last4})` : ""}` : "No card on file"}</em>
       <button type="button" disabled={busy} onClick={() => { void copy().catch(() => undefined); }}><Copy size={12} /> Copy payment link</button>
       <button type="button" disabled={busy || review !== null} onClick={() => { void startText().catch(() => undefined); }}><MessageSquare size={12} /> Send by text</button>
     </p>
-    {review ? <div data-payment-link-review="true">
+    {review ? <div className="bpl-review" data-payment-link-review="true">
       <p className="bcr-defaults-note">Review the text to {review.customerPhone}. Nothing is sent until you press Confirm &amp; send.</p>
       <textarea aria-label="Payment link text" value={message} onChange={event => setMessage(event.target.value)} rows={8} maxLength={1600}
         style={{ width: "100%", boxSizing: "border-box", fontSize: 12, lineHeight: "16px", padding: 6, borderRadius: 4, border: "1px solid #6c59fa", background: "transparent", color: "inherit" }} />

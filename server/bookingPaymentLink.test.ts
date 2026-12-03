@@ -128,6 +128,23 @@ function find(node: any, test: (node: any) => boolean): any {
 }
 const text = (node: any): string => node == null || typeof node === "boolean" ? "" : typeof node !== "object" ? String(node) : [node.props?.children].flat().map(text).join("");
 
+describe("Booking CRM payment link layout (owner report 2026-12-03: icons above button text, no gap under the payment box)", () => {
+  it("keeps icon and text on one line in each button and spaces the row, with rules scoped to this component only", () => {
+    const css = read("client/src/components/booking-payment-link-actions.css");
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").match(/[^{}]+\{[^}]*\}/g)!.map(rule => rule.trim());
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) expect(rule.startsWith(".bpl-actions")).toBe(true);
+    expect(css).toMatch(/\.bpl-actions \{ margin-top: 10px; \}/);
+    expect(css).toMatch(/\.bpl-actions \.bcr-visit-payment button \{[^}]*display: inline-flex;[^}]*white-space: nowrap;/);
+    expect(css).toMatch(/\.bpl-actions \.bcr-visit-payment button svg \{ display: inline-block;/);
+    const source = read("client/src/components/BookingPaymentLinkActions.tsx");
+    expect(source).toContain('import "./booking-payment-link-actions.css";');
+    expect(source).toContain('<div className="bpl-actions" data-payment-link="true">');
+    // The shared per-appointment payment row styles are unchanged.
+    expect(read("client/src/components/visit-payment-actions.css")).not.toContain("bpl-");
+  });
+});
+
 describe("Booking CRM payment link buttons", () => {
   it("hidden unless the server says the booking can get a link", () => {
     for (const state of [undefined, { eligible: false, reason: "This booking already has a working card." }]) {

@@ -1,0 +1,6 @@
+/* Booking CRM payment link row (owner-approved 2026-12-03). Scoped to this component only. */
+.bpl-actions { margin-top: 10px; }
+.bpl-actions .bcr-visit-payment { margin: 0; }
+.bpl-actions .bcr-visit-payment button { height: 24px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.bpl-actions .bcr-visit-payment button svg { display: inline-block; flex: none; }
+.bpl-actions .bpl-review textarea { display: block; margin: 0 0 8px; }
