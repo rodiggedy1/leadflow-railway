@@ -23,7 +23,7 @@ export default function Launch27CardsSection() {
   const check = trpc.launch27Migration.checkCards.useMutation({ onError: error => toast.error(error.message) });
   const bringOver = trpc.launch27Migration.bringOverCards.useMutation({ onError: error => toast.error(error.message) });
   const undo = trpc.launch27Migration.undoCards.useMutation({ onError: error => toast.error(error.message) });
-  const setBilling = trpc.launch27Migration.setBilling.useMutation({ onError: error => toast.error(error.message), onSettled: () => void utils.launch27Migration.billing.invalidate() });
+  const setBilling = trpc.launch27Migration.setBilling.useMutation({ onError: error => toast.error(error.message), onSettled: () => { void utils.launch27Migration.billing.invalidate(); void utils.bookings.dayAppointments.invalidate(); void utils.bookings.list.invalidate(); void utils.bookings.get.invalidate(); } });
   const cardLink = trpc.stripe.generateCardAuthToken.useMutation({ onError: error => toast.error(error.message) });
   const [filter, setFilter] = useState<Status | "all">("all");
   const [selected, setSelected] = useState<number[]>([]);

@@ -716,6 +716,16 @@ export default function NativeBookingsWorkspace({
     { enabled: selectedFunnelId !== null, staleTime: 10_000 }
   );
   const hasConnectedRef = useRef(false);
+  // When the opened booking's payment status changes (e.g. Place hold / Charge in its Payment section), refresh the day
+  // list so its payment column updates without a page reload (owner, 2026-12-03). Nothing else is refetched.
+  const lastPaymentStatus = useRef<{ id: number; status: string } | null>(null);
+  useEffect(() => {
+    const detail = detailQuery.data as { id?: number; paymentStatus?: string } | undefined;
+    if (typeof detail?.id !== "number" || typeof detail.paymentStatus !== "string") return;
+    const before = lastPaymentStatus.current;
+    lastPaymentStatus.current = { id: detail.id, status: detail.paymentStatus };
+    if (before && before.id === detail.id && before.status !== detail.paymentStatus) void dayAppointmentsQuery.refetch();
+  }, [detailQuery.data]);
 
   const refreshBookingAndFunnelQueries = () => {
     void funnelListQuery.refetch();

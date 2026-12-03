@@ -14,7 +14,13 @@ const when = (ms: number | null) => ms ? new Date(ms).toLocaleString("en-US", { 
 export function VisitPaymentActions({ bookingId, jobId }: { bookingId: number; jobId: number }) {
   const utils = trpc.useUtils();
   const state = trpc.bookingPaymentAdmin.visits.forBooking.useQuery({ bookingId }, { retry: false, staleTime: 15_000 });
-  const refresh = () => void utils.bookingPaymentAdmin.visits.forBooking.invalidate({ bookingId });
+  // After a press, also refresh the Booking CRM day list, bookings list and open booking (owner, 2026-12-03: no page reload).
+  const refresh = () => {
+    void utils.bookingPaymentAdmin.visits.forBooking.invalidate({ bookingId });
+    void utils.bookings.dayAppointments.invalidate();
+    void utils.bookings.list.invalidate();
+    void utils.bookings.get.invalidate({ id: bookingId });
+  };
   const report = (result: { status: string; message: string | null }) => {
     if (result.status === "failed" || result.message) toast[result.status === "failed" ? "error" : "message"](result.message ?? "Stripe refused the payment.");
     else toast.success(result.status === "authorized" ? "Pre-authorized." : result.status === "captured" ? "Charged." : result.status === "cancelled" ? "Released." : "Updated.");
