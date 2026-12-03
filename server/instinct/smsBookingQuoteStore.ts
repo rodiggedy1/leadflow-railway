@@ -9,7 +9,8 @@ import { createCustomerBookingLink } from "../customerBookingLinkService";
 import type { getDb } from "../db";
 import { normalizePhone } from "../utils/phone";
 import { smsBookingQuoteSendInputSchema } from "./smsBookingQuoteSendSchema";
-import { createSmsBookingQuotePresentation, renderSmsBookingQuoteText, renderSmsBookingQuoteSummary } from "./bookingQuotePresentation";
+import { createSmsBookingQuotePresentation, renderSmsBookingQuoteText, renderSmsBookingQuoteSummary, renderSmsBookingReservedSummary } from "./bookingQuotePresentation";
+import { bookSmsQuote, quoteLinkBookingClosed, type SmsQuoteBooking } from "./smsQuoteBooking";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import type { CustomerSmsBinding } from "./claudeCustomerTasksStore";
 import {
@@ -67,6 +68,12 @@ export interface SmsBookingQuotePrepared {
   state: SmsBookingQuoteState;
   linkCreated: boolean;
   linkIncluded: boolean;
+  /** Set when Instinct booked the quote (owner-approved 2026-12-03). */
+  booking: SmsQuoteBooking | null;
+}
+export interface SmsBookingQuoteStoreOptions {
+  /** Instinct books new customers by text (Settings switch, ON by default). Without it: today's quote link only. */
+  bookNewCustomers?: () => Promise<boolean>;
 }
 export interface SmsBookingQuoteStore {
   read(binding: CustomerSmsBinding): Promise<SmsBookingQuoteState | null>;
@@ -195,9 +202,20 @@ function renderQuoteText(base: string, template: string | null | undefined, snap
   if (/[{}]/.test(reply) || (bookingLink && reply.split(bookingLink).length - 1 !== 1)) throw new Error("SMS_QUOTE_INVALID_RENDERED_TEXT");
   return reply;
 }
+/** The booked quote (owner-approved 2026-12-03): confirmation with the payment link, never the /book link. */
+function renderBookedText(base: string, template: string | null | undefined, snapshot: PublicBookingPriceSnapshot,
+  link: NonNullable<SmsBookingQuoteState["link"]>, input: CreateCustomerBookingLinkInput, paymentUrl: string, preserveTaskAcknowledgment: boolean): string {
+  verifiedLinkUrl(link, snapshot);
+  const language = template === createSmsBookingQuotePresentation(snapshot, true, "es") ? "es" : "en";
+  const text = `${preserveTaskAcknowledgment ? `${base}\n\n` : ""}${renderSmsBookingReservedSummary(input, snapshot, paymentUrl, language)}`;
+  const reply = claudeSmsAlternativeReplySchema.parse({ replyText: text }).replyText;
+  if (/[{}]/.test(reply) || !/^https:\/\/[^\s]+\/add-payment\/bp1_[A-Za-z0-9_-]{44}$/.test(paymentUrl)
+    || reply.split(paymentUrl).length - 1 !== 1 || reply.includes("/book/")) throw new Error("SMS_QUOTE_INVALID_RENDERED_TEXT");
+  return reply;
+}
 
 /** Passive metadata and quote-link adapter; the caller owns the transaction. */
-export function createSmsBookingQuoteStore(db: Db): SmsBookingQuoteStore {
+export function createSmsBookingQuoteStore(db: Db, storeOptions: SmsBookingQuoteStoreOptions = {}): SmsBookingQuoteStore {
   async function locked(tx: Tx, identity: Identity): Promise<Envelope | null> {
     const found = rows(await tx.execute(sql`SELECT * FROM ops_chat_messages WHERE activeDedupKey = ${stateKey(identity)} FOR UPDATE`));
     if (found.length > 1) return conflict();
@@ -268,6 +286,7 @@ export function createSmsBookingQuoteStore(db: Db): SmsBookingQuoteStore {
       }
       let linkCreated = false;
       let linkIncluded = false;
+      let booking: SmsQuoteBooking | null = null;
       // A preference can become past between generation and this transaction.
       // Reuse only the exact server-owned presentation's locale, never model prose.
       const missingQuestionLanguage = options.missingQuestionLanguage ?? (advanced.preview?.success
@@ -278,18 +297,28 @@ export function createSmsBookingQuoteStore(db: Db): SmsBookingQuoteStore {
         if (!representedInput || canonicalJson(input) !== canonicalJson(representedInput)
           || input.customerPhone !== identity.customerPhone) return conflict();
         const expectedFingerprint = fingerprint(identity, state, input);
-        if (!state.link || state.link.fingerprint !== expectedFingerprint) {
+        const bookNewCustomer = storeOptions.bookNewCustomers ? await storeOptions.bookNewCustomers() : false;
+        // A quote whose booking was cancelled (for example replaced, then chosen again) gets a fresh link and booking.
+        const closed = bookNewCustomer && state.link?.fingerprint === expectedFingerprint && await quoteLinkBookingClosed(tx, state.link.token);
+        if (!state.link || state.link.fingerprint !== expectedFingerprint || closed) {
           const link = await createCustomerBookingLink(tx, input, { agentId: null, agentName: "Instinct · AI SMS" }, () => {});
           state = { ...state, link: { fingerprint: expectedFingerprint, ...link } };
           const saved = savedQuoteSchema.parse({ quoteId: state.quoteId, input, link: state.link });
           verifySavedQuote(saved, identity);
+          if (closed) quotes.splice(0, quotes.length, ...quotes.filter(quote => quote.link.fingerprint !== expectedFingerprint));
           quotes.push(saved);
           linkCreated = true;
         }
         const snapshot = createPublicBookingPriceSnapshot(input.pricing);
         if (advanced.preview.firstCleaningTotalCents !== snapshot.breakdown.firstCleaningTotalCents
           || advanced.preview.futureVisitTotalCents !== snapshot.breakdown.futureVisitTotalCents) return conflict();
-        planReplyText = renderQuoteText(base, options.quoteTextTemplate, snapshot, state.link, input, options.preserveTaskAcknowledgment === true);
+        if (bookNewCustomer) {
+          // Owner, 2026-12-03: Instinct books it now and texts the confirmation with the payment link.
+          // Only earlier versions of THIS quote are replaced; a separate new quote (restart) never touches another booking.
+          booking = await bookSmsQuote(tx, { token: state.link!.token, quote: input, nowMs: now,
+            earlierTokens: quotes.filter(quote => quote.quoteId === state.quoteId).map(quote => quote.link.token) });
+          planReplyText = renderBookedText(base, options.quoteTextTemplate, snapshot, state.link!, input, booking.paymentUrl, options.preserveTaskAcknowledgment === true);
+        } else planReplyText = renderQuoteText(base, options.quoteTextTemplate, snapshot, state.link, input, options.preserveTaskAcknowledgment === true);
         linkIncluded = true;
       }
       state = smsBookingQuoteStateSchema.parse(state);
@@ -302,7 +331,7 @@ export function createSmsBookingQuoteStore(db: Db): SmsBookingQuoteStore {
       if (Number(changed.affectedRows) !== 1) return conflict();
       const saved = await locked(tx, identity);
       if (!saved || saved.id !== id || canonicalJson(saved) !== canonicalJson(envelope)) return conflict();
-      return { planReplyText, state: saved.state, linkCreated, linkIncluded };
+      return { planReplyText, state: saved.state, linkCreated, linkIncluded, booking };
     },
   };
 }

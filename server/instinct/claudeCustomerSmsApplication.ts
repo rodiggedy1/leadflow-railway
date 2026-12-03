@@ -46,10 +46,15 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   const readCustomerRecords = createSmsCustomerRecordsReader(db, readVoiceCustomerBookingContext);
   const { sendSms } = await import("../openphone");
   const { recordSmsQualityComplaintInBackground } = await import("../teamQualitySignals");
-  const quoteStore = createSmsBookingQuoteStore(db);
+  // Owner-approved 2026-12-03: Instinct books new customers by text (Settings switch, ON unless staff turn it off).
+  const { INSTINCT_BOOKS_NEW_CUSTOMERS_SETTING } = await import("./smsQuoteBooking");
+  const quoteStore = createSmsBookingQuoteStore(db, {
+    bookNewCustomers: async () => (await (await import("../settingsRouter")).getSetting(INSTINCT_BOOKS_NEW_CUSTOMERS_SETTING, "true")).trim() !== "false",
+  });
   let linkPrepared = false;
+  let booked: import("./smsQuoteBooking").SmsQuoteBooking[] = [];
   const taskStore = createClaudeCustomerTasksStore(db, {
-    preparePlan: createSmsBookingQuotePlanPreparer(quoteStore, Date.now, () => { linkPrepared = true; }),
+    preparePlan: createSmsBookingQuotePlanPreparer(quoteStore, Date.now, () => { linkPrepared = true; }, booking => { booked.push(booking); }),
   });
   const service = createClaudeCustomerSmsService({
     config: claudeCustomerSmsConfig,
@@ -74,7 +79,11 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
     }))(binding, session)),
     store: { ...taskStore, prepare: async (claim, plan, failure) => {
       linkPrepared = false;
+      booked = [];
       const prepared = await taskStore.prepare(claim, plan, failure);
+      // The booking Instinct made is saved (committed): on the schedule, and the office is told. The customer's
+      // confirmation with the payment link is Instinct's reply itself, sent next.
+      if (prepared) for (const booking of booked) afterSmsQuoteBooking(booking);
       if (prepared && linkPrepared) {
         // The existing task/reply transaction has committed before any refresh.
         try {
@@ -127,6 +136,18 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | n
   return Number.isFinite(at) ? Math.max(0, at - now) : null;
 }
 type LineReaderFactory = (options: { request: typeof fetch }) => (phoneNumberId: string) => Promise<string>;
+/** After the reply transaction committed (the same steps as "Book again"). Each step stands alone; none changes the reply or its send. */
+export function afterSmsQuoteBooking(booking: import("./smsQuoteBooking").SmsQuoteBooking): void {
+  const log = (step: string) => (error: unknown) => console.error(`[SmsQuoteBooking] ${step}:`, error instanceof Error ? error.message.slice(0, 200) : "unknown");
+  void (async () => {
+    (await import("../bookingSchedulePlacement")).placeOnScheduleWhenBooked(booking.bookingId); // booked = on the schedule (Unassigned)
+    if (booking.created) void (await import("../bookingCompletionNotifications")).sendBookingCompletionNotifications(booking.bookingId, { customerAlreadyTexted: true }).catch(log("office notifications"));
+    try { (await import("../cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh only */ }
+    try { (await import("../sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }
+    await (await import("../nativeOperationsRefresh")).refreshNativeOperations({ bookingIds: [booking.bookingId, ...booking.replacedBookingIds] }, "Instinct booked a new customer");
+  })().catch(log("after booking"));
+}
+
 export async function readReceivingLineWithRetry(input: CustomerSmsInput, phoneNumberId: string, createReader: LineReaderFactory,
   deps: { fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; apiKeyPresent?: () => boolean } = {}): Promise<string> {
   // Default: through the shared Quo gate with text priority (this check comes right before a customer reply).

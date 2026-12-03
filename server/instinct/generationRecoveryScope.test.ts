@@ -66,9 +66,17 @@ describe("one-extra-generation recovery exact local scope", () => {
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. Nothing else changed.
     // AI pause (owner-approved 2026-12-02): Instinct does not answer a customer staff are handling (a staff text from LeadFlow in the last
     // 3 hours or "Pause AI") and makes no booking change then. The reply, its send and its acceptance are otherwise unchanged.
-    "server/instinct/claudeCustomerSmsApplication.ts": "8c7fa1eb05855294ecd5c167ac0aea1ba78623f2ffdaefe8199d74963275cfe6",
+    // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): the quote store reads the switch; after the reply is
+    // saved, the booking goes on the schedule (Unassigned) and the office gets the usual new-booking alerts (not the customer's
+    // usual confirmation: Instinct's reply is it). The reply, its send and its acceptance are unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "35601c2def59e261466bb902fce981ec4aaa0a77fd07f21f4204510c369a64ac",
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
-    "server/instinct/smsBookingQuoteApplication.ts": "e8e3fa676eac962fe2cc2053b4e473e52e177d76aabf6ec2f1f33495135aab50",
+    // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): the preparer also passes the booking Instinct made
+    // to the caller (onBooked), used only after the reply is saved. Nothing else changed.
+    "server/instinct/smsBookingQuoteApplication.ts": "8df3087ff6ab2b14dbca544be9aaf16129e43a145158640dcccfcd7a149b687c",
+    // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): a new "You're booked" text with the payment link,
+    // beside the existing texts (which are unchanged).
+    "server/instinct/bookingQuotePresentation.ts": "9a554a201745ba3d9e0f85074c56dc84802167eb3a0a1018110a7756168198eb",
     // Phase 1 booking changes (2026-11-26): optional bookingAction on the reply plan (never stored in the task) and
     // attaching a proposal to its own private record when the task is created. Nothing else changed.
     // Receiving-line reliability (2026-11-27): reportUnverifiedLineFailure creates the existing failure-review task when
@@ -107,7 +115,7 @@ describe("one-extra-generation recovery exact local scope", () => {
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. Nothing else changed.
     // AI pause (owner-approved 2026-12-02): Instinct does not answer a customer staff are handling (a staff text from LeadFlow in the last
     // 3 hours or "Pause AI") and makes no booking change then. The reply, its send and its acceptance are otherwise unchanged.
-    "server/instinct/claudeCustomerSmsApplication.ts": "8c7fa1eb05855294ecd5c167ac0aea1ba78623f2ffdaefe8199d74963275cfe6",
+    "server/instinct/claudeCustomerSmsApplication.ts": "35601c2def59e261466bb902fce981ec4aaa0a77fd07f21f4204510c369a64ac",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.
