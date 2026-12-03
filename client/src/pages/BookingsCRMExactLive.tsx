@@ -1129,6 +1129,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
             <button type="button" role="tab" aria-selected={activityShown} onClick={() => setDrawerTab({ key: active.key, tab: "activity" })}>Activity</button>
           </div>
         )}
+        {/* Owner, 2026-12-03: save messages (a failed team or booking save) also show here, not only behind the panel. */}
+        {model.importSummary && <div className="bcr-live-notice bcr-drawer-notice" role="status">{model.importSummary}</div>}
         <div className="ocr-detail-drawer-scroll bcr-workspace-detail-scroll">
           {activityShown ? <BookingActivityPanel bookingId={active.id} /> : <>
           <section className="bcr-detail-summary">

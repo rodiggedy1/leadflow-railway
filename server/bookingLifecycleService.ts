@@ -128,6 +128,37 @@ export async function placeNativeBookingOnSchedule(tx: TransactionClient, bookin
   const [placed] = await tx.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId)).limit(1);
   return Boolean(placed);
 }
+/**
+ * Owner, 2026-12-03: a booking whose visit can't be picked out by the booking's date (moved to another day, or two visits
+ * on that day) is saved instead of refused. Its open visits (today or later, not completed, cancelled or skipped) get the
+ * team and the booking's details, exactly as the dated visit and later visits do on the usual path, with two differences:
+ * each visit keeps its own date and time, and none is cancelled. The first visit (the ones on the booking's date, else
+ * the booking's earliest; every visit of a one-time booking) gets the first-cleaning price, later visits the future-visit
+ * price; a booking with a set amount keeps each visit's amount. Past and closed visits are never touched.
+ */
+async function projectWithoutDatedVisit(tx: TransactionClient, booking: BookingRow, assignment: OperationalAssignment,
+  rows: Array<{ id: number; jobDate: string; bookingStatus: string | null }>, today: string, now: Date): Promise<void> {
+  const onDate = rows.filter(row => row.jobDate === booking.requestedLocalDate);
+  const earliest = rows.reduce((date, row) => row.jobDate < date ? row.jobDate : date, rows[0].jobDate);
+  const firstIds = new Set((booking.futureVisitTotalCents === null ? rows : onDate.length ? onDate : rows.filter(row => row.jobDate === earliest)).map(row => row.id));
+  const shared = {
+    teamName: assignment.teamName, teamId: assignment.teamId, extras: nativeBookingExtras(booking),
+    frequency: nativeBookingFrequency(booking.recurrence), customerNotes: nativeBookingCustomerNotes(booking),
+    hasStripeCard: nativeBookingHasCard(booking.paymentStatus), updatedAt: now,
+  };
+  for (const row of rows) {
+    if (!isOpenVisit(row, today)) continue;
+    const first = firstIds.has(row.id);
+    const price = booking.manualAmountOverrides != null ? {}
+      : { jobTotalCents: first ? booking.firstCleaningTotalCents : booking.futureVisitTotalCents ?? booking.firstCleaningTotalCents };
+    await tx.update(leadflowJobs).set(first ? {
+      ...shared, ...price, bookingStatus: "assigned", customerName: booking.customerName, customerPhone: booking.customerPhone,
+      customerEmail: booking.customerEmail, jobAddress: booking.address, serviceName: booking.serviceName,
+      bedrooms: booking.bedrooms, bathrooms: booking.bathrooms,
+    } : { ...shared, ...price }).where(eq(leadflowJobs.id, row.id));
+  }
+}
+
 export async function syncNativeBookingOperationalProjection(
   tx: TransactionClient,
   booking: BookingRow,
@@ -142,13 +173,12 @@ export async function syncNativeBookingOperationalProjection(
     .where(eq(leadflowJobs.bookingId, booking.id));
 
   const matchingRows = currentRows.filter((row) => row.jobDate === booking.requestedLocalDate);
-  if (matchingRows.length > 1 || (matchingRows.length === 0 && currentRows.length > 0)) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: "The canonical booking visit cannot be selected safely for operational projection.",
-    });
-  }
-  const current = matchingRows[0];
+  // Owner, 2026-12-03 (no more "cannot be selected safely" refusals): when the booking's visit can't be picked out by the
+  // booking's date (it was moved to another day, or two visits share that day), the save goes ahead without guessing a
+  // date: see projectWithoutDatedVisit. A date + price save uses the visit it just moved.
+  const unclear = matchingRows.length > 1 || (matchingRows.length === 0 && currentRows.length > 0);
+  const current = !unclear ? matchingRows[0]
+    : options?.commercialOnly ? currentRows.find(row => row.id === options.selectedJobId) : undefined;
 
   if (options?.commercialOnly) {
     if ((current?.id ?? null) !== options.selectedJobId) {
@@ -218,6 +248,8 @@ export async function syncNativeBookingOperationalProjection(
     });
     return;
   }
+
+  if (unclear) { await projectWithoutDatedVisit(tx, booking, assignment, currentRows, today, now); return; }
 
   const operationalJob = {
     bookingId: booking.id,

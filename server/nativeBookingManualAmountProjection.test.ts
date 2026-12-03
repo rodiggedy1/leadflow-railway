@@ -315,9 +315,16 @@ describe("native manual amount operational projection (synthetic transactions on
     await expect(project()).rejects.toThrow("Injected amount");
     expect(db.rows).toEqual(before); expect(db.rollbacks).toBe(1);
   });
-  it("retains canonical ambiguity rejection with metadata", async () => {
+  // Owner, 2026-12-03: two visits on the booking's date used to be refused; now both get the team, and a booking with a
+  // set amount keeps every visit's amount (no amount is written), dates stay and the completed visit is untouched.
+  it("two visits on the booking's date with metadata: saved, amounts and dates kept, completed visit untouched", async () => {
     seed(metadata()); db.rows.leadflow_jobs.push(job({ id: 14 }));
-    await expect(project()).rejects.toMatchObject({ code: "CONFLICT" }); expect(db.writes).toEqual([]);
+    await expect(project()).resolves.toBeUndefined();
+    expect(db.writes.length).toBeGreaterThan(0);
+    for (const event of db.writes) {
+      expect(event.values).not.toHaveProperty("jobTotalCents"); expect(event.values).not.toHaveProperty("jobDate");
+      expect(event.ids ?? []).not.toContain(9); expect(event.ids ?? []).not.toContain(90);
+    }
   });
 });
 

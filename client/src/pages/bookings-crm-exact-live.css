@@ -326,3 +326,5 @@
 .booking-crm-review .bcr-team-portal-link p { margin: 0; color: #aca4bd; font-size: 10px; line-height: 1.45; }
 .booking-crm-review .bcr-team-portal-link p[role="alert"] { color: #e6a29b; }
 .booking-crm-review .bcr-team-portal-link input { box-sizing: border-box; width: 100%; min-width: 0; height: 32px; padding: 0 9px; border: 1px solid #5c506f; border-radius: 6px; background: #16141b; color: #faf8ff; font: inherit; font-size: 11px; }
+/* Owner, 2026-12-03: save messages inside the open booking panel (same look as the list notice). */
+.bcr-live-notice.bcr-drawer-notice { margin: 10px 18px 0; padding: 8px 10px; border: 1px solid rgba(113,92,254,.45); border-radius: 6px; background: rgba(91,72,230,.1); color: #c6bcff; font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }

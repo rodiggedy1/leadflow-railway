@@ -444,16 +444,14 @@ describe("pre-write rejection, real permission middleware and synthetic rollback
     await expect(caller().assignTeam({ bookingId: 7, teamId: 13 })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
     expectUnchangedBeforeWrites(before);
   });
-  it.each(["ambiguous-date", "duplicate-date"])("actual projection %s conflict rolls back previously executed canonical assignment writes", async scenario => {
+  // Owner, 2026-12-03: a booking whose visit was moved off the booking's date (or has two visits on it) is no longer
+  // refused: the team is saved (each visit keeps its own date; see bookingTeamSave.localdb.test.ts for the visits).
+  it.each(["ambiguous-date", "duplicate-date"])("actual projection %s: the team is saved instead of refused", async scenario => {
     if (scenario === "ambiguous-date") fixture.state.leadflow_jobs = fixture.state.leadflow_jobs.filter(row => row.bookingId !== 7 || row.jobDate !== date);
     else fixture.state.leadflow_jobs.push(job({ id: 72 }));
-    const before = structuredClone(fixture.state);
-    await expect(caller().assignTeam({ bookingId: 7, teamId: 13 })).rejects.toMatchObject({ code: "CONFLICT", message: "The canonical booking visit cannot be selected safely for operational projection." });
-    expect(fixture.attempts).toHaveLength(3);
-    expect(fixture.state).toEqual(before);
-    expect(fixture.writes).toEqual([]);
+    await expect(caller().assignTeam({ bookingId: 7, teamId: 13 })).resolves.toMatchObject({ bookingId: 7, teamId: 13, assignmentStatus: "assigned" });
     expect(fixture.transactions).toBe(1);
-    expect(boundary.refresh).not.toHaveBeenCalled();
+    expect(boundary.refresh).toHaveBeenCalled();
   });
   it.each(["read", "write"])("projection %s error rolls back retirement, insertion, booking status and jobs; no refresh/send", async failure => {
     if (failure === "read") fixture.failRead = "leadflow_jobs";
