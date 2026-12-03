@@ -240,9 +240,16 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     expect(serviceOf(second.id)).toMatchObject({ eligible: false });
     expect(serviceOf(second.id)?.reason).toContain("pre-authorization");
 
+    // The day list shows that appointment's own hold (the first visit shows none of it).
+    const dayRow = async (jobId: number, date: string) => (await (await bookingsApi()).dayAppointments({ date })).appointments.find((a: any) => a.jobId === jobId);
+    expect((await dayRow(second.id, second.jobDate))?.payment).toEqual({ status: "authorized", amountCents: 18000 });
+    expect((await dayRow(first.id, first.jobDate))?.payment).toBeNull();
+    expect((await dayRow(third.id, third.jobDate))?.payment).toBeNull();
+
     // Charge at the appointment's price.
     const charged = await pay.visits.charge({ bookingId: c.b, paymentId: held.id, expectedAmountCents: 18000, confirmed: true });
     expect(charged.status).toBe("captured");
+    expect((await dayRow(second.id, second.jobDate))?.payment).toEqual({ status: "captured", amountCents: 18000 });
     expect(fake.state.calls.filter(call => call.op === "paymentIntents.capture")).toHaveLength(1);
     const afterCharge = await invoices.contactServices(c.phone, "", addDays(today(), 1), addDays(today(), 20));
     expect(afterCharge.services.find(service => service.occurrenceKey === `job:${second.id}`)).toMatchObject({ eligible: false, paidCents: 18000, paymentSource: "stripe" });

@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { nextScheduledVisit, replaceFutureVisitsForNewFrequency } from "./nativeRecurrenceHorizon";
 import { getLaunch27MigrationMarker, LAUNCH27_MIGRATION_SOURCE, migratedHomeLabel } from "./launch27MigrationRegistry";
 import { launch27BillingSwitch } from "./launch27CardMigration";
+import { parseVisitNotes, visitNotesPrefix } from "./visitPaymentNotes";
 import { refreshNativeOperations } from "./nativeOperationsRefresh";
 import { skipNativeVisit } from "./bookingSkipVisitService";
 import { and, asc, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
@@ -399,6 +400,25 @@ function mapAdminBooking(
 
 
 /** Once billing is switched to LeadFlow (Settings → Migration, owner 2026-12-02), migrated bookings no longer show "Billed through Launch27". */
+/** Each later appointment's latest card payment (hold, charge, pending or failed) for the day list's payment column
+ * (owner-approved 2026-12-03). Reads only; if it can't be read, the column shows what it showed before. */
+async function visitPaymentsForDay(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, bookingIds: number[]): Promise<Map<number, { status: string; amountCents: number }>> {
+  const result = new Map<number, { status: string; amountCents: number }>();
+  if (!bookingIds.length) return result;
+  try {
+    const anyOf = sql.join(bookingIds.map(id => sql`notes LIKE ${`${visitNotesPrefix(id)}%`}`), sql` OR `);
+    const [rows] = await db.execute(sql`SELECT id, notes, status, amountCents FROM payment_authorizations WHERE (${anyOf}) ORDER BY id`) as unknown as [unknown];
+    // Oldest first, so each appointment ends with its latest record.
+    for (const row of Array.isArray(rows) ? rows as Array<{ notes: string | null; status: string; amountCents: number }> : []) {
+      const parsed = parseVisitNotes(row.notes);
+      if (parsed && bookingIds.includes(parsed.bookingId)) result.set(parsed.jobId, { status: String(row.status), amountCents: Number(row.amountCents) });
+    }
+  } catch (error) {
+    console.warn("[Bookings] Appointment card payments could not be read for the day list:", (error as Error)?.message);
+  }
+  return result;
+}
+
 async function withLaunch27Billing<T extends { billedThroughLaunch27: boolean }>(db: Parameters<typeof launch27BillingSwitch>[0], mapped: T[]): Promise<T[]> {
   if (!mapped.some(item => item.billedThroughLaunch27) || !(await launch27BillingSwitch(db)).on) return mapped;
   return mapped.map(item => item.billedThroughLaunch27 ? { ...item, billedThroughLaunch27: false } : item);
@@ -1005,7 +1025,10 @@ export const bookingsRouter = router({
         return [{ ...appointmentOf(job, row, changes.get(job.id) ?? [], today), bookingCancelled, booking: mapAdminBooking(row, assignments.get(row.id)) }];
       });
       const billed = await withLaunch27Billing(db, appointments.map(item => item.booking));
-      return { appointments: appointments.map((item, index) => ({ ...item, booking: billed[index] })), bookingIdsWithAppointments: withAppointments };
+      const visitPayments = await visitPaymentsForDay(db, bookingRows.map(row => row.id));
+      return { appointments: appointments.map((item, index) => ({ ...item, booking: billed[index],
+        // A later appointment's own card payment; the booking's first visit uses the booking's payment status.
+        payment: item.bookingVisit ? null : visitPayments.get(item.jobId) ?? null })), bookingIdsWithAppointments: withAppointments };
     }),
 
   standardTimeCounts: bookingsAgentProcedure

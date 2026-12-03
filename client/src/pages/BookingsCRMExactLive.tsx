@@ -180,6 +180,28 @@ function MibReviewLogo() {
   );
 }
 
+/**
+ * The payment column's hold/charge status for one row (owner-approved 2026-12-03): a later appointment shows its own
+ * card payment; the booking's first visit (or a booking row) shows the booking's hold. Null = the column as before.
+ */
+function rowPaymentStatus(row: any): { label: string; tone: "ok" | "pending" | "failed" } | null {
+  const money = (cents: unknown) => typeof cents === "number" && cents > 0 ? ` $${(cents / 100).toFixed(cents % 100 ? 2 : 0)}` : "";
+  const laterVisit = row.appointment && !row.appointment.bookingVisit;
+  if (laterVisit) {
+    const visit = row.visitPayment as { status: string; amountCents: number } | null | undefined;
+    if (visit?.status === "captured") return { label: `Charged${money(visit.amountCents)}`, tone: "ok" };
+    if (visit?.status === "authorized") return { label: `On hold${money(visit.amountCents)}`, tone: "ok" };
+    if (visit?.status === "pending_card") return { label: "Hold pending – check", tone: "pending" };
+    if (visit?.status === "failed") return { label: "Hold failed", tone: "failed" };
+    // No payment of its own yet: the booking's first-visit charge doesn't mean this appointment is paid.
+    if (row.paymentStatus === "captured" && !row.billedThroughLaunch27 && row.source === "booking" && row.paymentMethod !== "cashapp" && row.paymentMethod !== "invoice")
+      return { label: row.paymentLast4 ? `${row.paymentBrand ?? "Card"} •••• ${row.paymentLast4}` : "Card on file", tone: "ok" };
+    return null;
+  }
+  if (row.paymentStatus === "authorized") return { label: "On hold", tone: "ok" };
+  return null;
+}
+
 function BookingListRow({
   row,
   selected,
@@ -205,6 +227,7 @@ function BookingListRow({
     row.source === "booking" &&
     (row.paymentMethod === "cashapp" || row.paymentMethod === "invoice");
   const sourceMissing = row.status === "missing_from_launch27";
+  const payment = rowPaymentStatus(row);
   return (
     <button
       type="button"
@@ -275,6 +298,12 @@ function BookingListRow({
           </small>
         </span>
       </span>
+      {payment ? (
+        <span className={payment.tone === "ok" ? "bcr-payment-ok" : "bcr-payment-missing"} style={payment.tone === "failed" ? { color: "#f07a6a" } : undefined}>
+          <CreditCard size={14} />
+          {payment.label}
+        </span>
+      ) : (
       <span
         className={hasCard || isNonCardBooking || row.billedThroughLaunch27 ? "bcr-payment-ok" : "bcr-payment-missing"}
       >
@@ -293,6 +322,7 @@ function BookingListRow({
               : `${row.paymentBrand ?? "Card"}${row.paymentLast4 ? ` •••• ${row.paymentLast4}` : " on file"}`
             : "Not started"}
       </span>
+      )}
       <strong className="bcr-row-price">
         {row.firstCleaningTotalCents === null
           ? "—"

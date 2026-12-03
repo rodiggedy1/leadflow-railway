@@ -815,6 +815,8 @@ export default function NativeBookingsWorkspace({
           assignedTeamName: appointment.teamName,
           firstCleaningTotalCents: appointment.amountCents ?? row.firstCleaningTotalCents,
           appointment: { jobId: appointment.jobId, state, bookingVisit: appointment.bookingVisit, date: appointment.date, time: appointment.time, amountCents: appointment.amountCents ?? null },
+          // This appointment's own card payment (later visits only), for the payment column.
+          visitPayment: appointment.payment ?? null,
         };
       });
     const funnelRows = funnelLeads
