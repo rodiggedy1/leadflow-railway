@@ -106,7 +106,7 @@ run("AI phone calls make booking changes on a real local TiDB (scripted Claude a
   afterAll(async () => { await pool?.end(); });
   beforeEach(() => { process.env.DATABASE_URL = url; });
 
-  it("MOVE: the caller confirms the read-back → Claude gets the caller's appointments, LeadFlow AI moves it, texts the caller from the main line, and the call's reschedule callback is done", async () => {
+  it("MOVE: the caller confirms the read-back → Claude gets the caller's appointments, LeadFlow AI moves it, texts the caller from the main line, and closes nothing", async () => {
     const c = await customer(), newDate = addDays(c.nextDate, 2);
     const [session] = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, ?, ?)", [c.phone, "Nora Fictional", "[]"]) as any;
     const { source, callbackIds } = await call(c.phone, [["AI", "Hi Nora! How can I help you today?"], ["User", "I need to move my cleaning two days later, same time"],
@@ -132,8 +132,8 @@ run("AI phone calls make booking changes on a real local TiDB (scripted Claude a
     const history = JSON.parse(((await pool.query("SELECT messageHistory FROM conversation_sessions WHERE id = ?", [session.insertId])) as any)[0][0].messageHistory);
     expect(history.at(-1)).toMatchObject({ role: "assistant", senderName: "LeadFlow AI", content: f.texts[0].content, to: [c.phone] });
     expect(history.at(-1).fromNumberId).toBeUndefined();
-    // The reschedule callback is done (nobody needs to call back); the complaint callback is untouched.
-    expect(await callback(callbackIds[0])).toMatchObject({ completed: 1, completedByAgentName: "LeadFlow AI" });
+    // Nothing is closed automatically (owner, 2026-12-03): both callbacks and the call's task stay open for staff.
+    expect(await callback(callbackIds[0])).toMatchObject({ completed: 0, completedByAgentName: null });
     expect(await callback(callbackIds[1])).toMatchObject({ completed: 0, completedByAgentName: null });
     expect(await taskOf(taskId)).toMatchObject({ status: "unclaimed", call: { provider: "vapi", providerCallId: source.providerCallId } });
 

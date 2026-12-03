@@ -326,8 +326,8 @@ async function runTasksInOrder(db: BookingActionDb, ids: number[], deps: Autopil
 
 /** AI phone calls (owner-approved 2026-12-03): after Madison's call task is saved, LeadFlow AI makes the call's booking
  * changes exactly as for a text (same switches, checks, steps and confirmation text), unless "AI: make booking changes from
- * phone calls" is off or the AI is paused for this number. When every change from the call is done, the call's reschedule
- * and cancellation callback requests are marked done by LeadFlow AI (nobody needs to call back). Never throws. */
+ * phone calls" is off or the AI is paused for this number. It never closes any task (owner, 2026-12-03): the call's task
+ * and its callback requests stay open for staff to review and mark done. Never throws. */
 export function runCallBookingAutopilotInBackground(call: { taskId: number; providerCallId: string }, deps: AutopilotDeps & { db?: BookingActionDb } = {}): void {
   void runCallBookingAutopilot(call, deps).catch(error => console.error("[BookingAutopilot] call run stopped; the task stays with staff:", messageOf(error)));
 }
@@ -347,16 +347,5 @@ export async function runCallBookingAutopilot(call: { taskId: number; providerCa
   if (!phone) return "off";
   const { isInstinctPausedSafely } = await import("./conversationPause");
   if (await isInstinctPausedSafely(db as never, phone)) { console.log("[BookingAutopilot] AI paused for this caller; the call's booking change stays with staff."); return "off"; }
-  const outcomes = await runTasksInOrder(db, tasks.map(entry => entry.id), deps);
-  const ran = outcomes.filter(outcome => outcome !== "off");
-  if (ran.length && ran.every(outcome => outcome === "resolved")) {
-    const ids = Array.from(new Set(tasks.flatMap(entry => Array.isArray(entry.task.call?.callbackTaskIds) ? entry.task.call.callbackTaskIds as number[] : [])))
-      .filter(id => Number.isSafeInteger(id) && id > 0);
-    if (ids.length) try {
-      await db.execute(sql`UPDATE callback_tasks SET completed = 1, completedByAgentName = ${AI.name}, completedAt = NOW()
-        WHERE id IN (${sql.join(ids.map(id => sql`${id}`), sql`, `)}) AND completed = 0 AND callerPhone = ${phone}
-        AND (notes LIKE ${"🔄 RESCHEDULE REQUEST%"} OR notes LIKE ${"❌ CANCELLATION REQUEST%"})`);
-    } catch (error) { console.error("[BookingAutopilot] call's callback requests not marked done:", messageOf(error)); }
-  }
-  return outcomes;
+  return runTasksInOrder(db, tasks.map(entry => entry.id), deps);
 }

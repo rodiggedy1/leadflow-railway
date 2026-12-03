@@ -137,4 +137,10 @@ describe("engine and card accept only Madison's calls with the caller's number",
     const panel = read("../../client/src/components/ClaudeBookingChangePanel.tsx");
     expect(panel).toContain('? task.call.provider === "vapi" && typeof task.customerPhone === "string" && task.customerPhone.length > 0');
   });
+  it("nothing is closed automatically (owner, 2026-12-03): no callback request or task is marked done by the AI", () => {
+    const autopilot = read("bookingAutopilot.ts"), calls = read("callBookingChanges.ts"), application = read("claudeCustomerCallsApplication.ts");
+    for (const source of [autopilot, calls]) expect(source).not.toMatch(/callback_tasks|callbackTasks/);
+    expect(application).not.toMatch(/UPDATE callback_tasks|update\(callbackTasks\)/); // it only reads the call's callback requests, as before
+    expect(autopilot).toContain("return runTasksInOrder(db, tasks.map(entry => entry.id), deps);\n}");
+  });
 });
