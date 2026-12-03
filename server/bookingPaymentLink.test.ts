@@ -82,6 +82,10 @@ describe("safety in the code", () => {
     const legacy = read("server/stripeRouter.ts");
     expect(legacy.match(/if \(isPaymentLinkToken\(input\.token\)\) throw new TRPCError\(\{ code: "NOT_FOUND"/g)).toHaveLength(3);
   });
+  it("the customer page shows the exact booking consent that is recorded", () => {
+    expect(read("client/src/pages/BookingPaymentLink.tsx")).toContain("const consentLine = BOOKING_PAYMENT_CONSENT_TEXT;");
+    expect(server).toContain("consentText: BOOKING_PAYMENT_CONSENT_TEXT");
+  });
   it("the customer page is a public route and the CRM shows the new actions for LeadFlow bookings", () => {
     expect(read("client/src/App.tsx")).toContain('<Route path={"/add-payment/:token"} component={BookingPaymentLink} />');
     expect(read("client/src/pages/BookingsCRMExactLive.tsx")).toContain('{active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} />}');

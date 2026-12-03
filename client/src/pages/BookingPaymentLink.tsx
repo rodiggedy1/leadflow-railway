@@ -18,7 +18,8 @@ const serif = { fontFamily: "'Playfair Display', Georgia, serif" };
 const card = { background: "rgba(255,255,255,0.94)", border: "1px solid rgba(255,255,255,0.62)", boxShadow: T.shadow };
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const longDate = (ymd: string) => new Date(`${ymd}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
-const consentLine = `By saving a payment method, ${BOOKING_PAYMENT_CONSENT_TEXT.replace("I authorize", "you authorize").replace("My card", "your card").replace("I may", "you may")}`;
+// The booking consent (BOOKING_PAYMENT_CONSENT_TEXT, which is what is recorded), in the customer's own voice.
+const consentLine = BOOKING_PAYMENT_CONSENT_TEXT;
 
 type Saved = { cardBrand: string; cardLast4: string };
 type Booking = { token: string; customerName: string; amountCents: number; nextCleaningDate: string | null };
