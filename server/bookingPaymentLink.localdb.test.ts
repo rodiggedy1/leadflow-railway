@@ -178,11 +178,27 @@ run("Booking payment link", { timeout: 300_000 }, () => {
     expect((stripeWrites()[0].args[0] as any).customer).toBe("cus_own");
   });
 
-  it("refuses: working card, invoice, a hold in progress, unfinished booking, wrong/expired/changed links, and Stripe proof for another link", async () => {
+  it("a booking marked Check (owner, 2026-12-04): link offered, card saved onto it, it becomes a card booking; nothing charged", async () => {
+    const c = await booking();
+    await db.update(bookings).set({ paymentMethod: "invoice" }).where(eq(bookings.id, c.b));
     const api = await linkApi();
-    const invoice = await booking();
-    await db.update(bookings).set({ paymentMethod: "invoice" }).where(eq(bookings.id, invoice.b));
-    await expect(api.create({ bookingId: invoice.b })).rejects.toThrow(/invoice/);
+    expect(await api.state({ bookingId: c.b })).toMatchObject({ eligible: true, reason: "no_card", card: null });
+    const bookingBefore = await bookingOf(c.b);
+    const link = await api.create({ bookingId: c.b });
+    const { clientSecret } = await api.startSetup({ token: link.token });
+    fake.succeed(clientSecret, "pm_check_1", "1881");
+    expect(await api.confirm({ token: link.token, paymentMethodId: "pm_check_1" })).toEqual({ cardBrand: "visa", cardLast4: "1881" });
+    expect(await profileOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_check_1", cardLast4: "1881" });
+    expect(await bookingOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", paymentMethod: "card", status: bookingBefore.status, firstCleaningTotalCents: bookingBefore.firstCleaningTotalCents });
+    expect(await db.select().from(paymentAuthorizations)).toEqual([]); // nothing charged or held
+    expect(await api.state({ bookingId: c.b })).toMatchObject({ eligible: false }); // a working card is never replaced
+  });
+
+  it("refuses: working card, Cash App, a hold in progress, unfinished booking, wrong/expired/changed links, and Stripe proof for another link", async () => {
+    const api = await linkApi();
+    const cashApp = await booking();
+    await db.update(bookings).set({ paymentMethod: "cashapp" }).where(eq(bookings.id, cashApp.b));
+    await expect(api.create({ bookingId: cashApp.b })).rejects.toThrow(/Cash App/);
     const unfinished = await booking();
     await db.update(bookings).set({ status: "pending_payment" }).where(eq(bookings.id, unfinished.b));
     expect(await api.state({ bookingId: unfinished.b })).toMatchObject({ eligible: false });

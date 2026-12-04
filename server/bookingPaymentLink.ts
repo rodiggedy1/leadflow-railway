@@ -7,7 +7,9 @@
  *  - The link carries the booking and payment-record ids plus 24 random bytes; it works only while its stored row exists,
  *    is unused and unexpired, and the booking's phone still matches.
  *  - Only booked appointments (needs_attention / confirmed / completed) paid by card, with no card or an expired card, and
- *    no hold or charge in progress. A working card is never replaced.
+ *    no hold or charge in progress. A working card is never replaced. Bookings marked Check (invoice) can get a link too
+ *    (owner, 2026-12-04: Check is sometimes chosen to book first and collect the card later); once the card is saved the
+ *    booking is a card booking, as for any card saved through this link. Cash App bookings cannot.
  *  - Stripe objects carry their own labels (never bookingId / bookingPaymentProfileId), so the Stripe webhook's booking
  *    handler ignores them: no booking status change and no booking-confirmation messages.
  *  - The card is saved only after Stripe proves the SetupIntent for THIS link succeeded with THIS card.
@@ -34,7 +36,8 @@ const REUSE_MIN_LEFT_MS = 24 * 60 * 60 * 1000;
 const BOOKED = new Set(["needs_attention", "confirmed", "completed"]);
 const IN_PROGRESS = new Set(["authorized", "charge_pending", "authorization_pending", "capture_pending", "action_required"]);
 const NO_CARD_STATUSES = new Set(["not_started", "failed", "setup_pending"]);
-const CARD_METHODS = new Set(["card", "apple_pay", "google_pay"]);
+// "invoice" is the Check option (owner, 2026-12-04): book first, collect the card later with this link.
+const CARD_METHODS = new Set(["card", "apple_pay", "google_pay", "invoice"]);
 
 export class PaymentLinkError extends Error {
   constructor(public code: "NOT_FOUND" | "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN", message: string) { super(message); }
@@ -80,7 +83,7 @@ export type LinkEligibility = { ok: true; reason: "no_card" | "expired" } | { ok
 export function linkEligibility(booking: Pick<Booking, "status" | "paymentStatus" | "paymentMethod">, profile: Profile | null | undefined, activeVisitPayment: boolean, now = new Date()): LinkEligibility {
   if (!profile) return { ok: false, reason: "This booking has no payment record; it needs review." };
   if (!BOOKED.has(booking.status)) return { ok: false, reason: booking.status === "pending_payment" ? "The customer never finished this booking." : "Only active bookings can get a payment link." };
-  if (!CARD_METHODS.has(booking.paymentMethod)) return { ok: false, reason: booking.paymentMethod === "invoice" ? "This booking is paid by invoice." : "This booking is paid with Cash App." };
+  if (!CARD_METHODS.has(booking.paymentMethod)) return { ok: false, reason: "This booking is paid with Cash App." };
   if (IN_PROGRESS.has(profile.paymentStatus) || IN_PROGRESS.has(booking.paymentStatus)) return { ok: false, reason: "A hold or charge is in progress on this booking." };
   if (activeVisitPayment) return { ok: false, reason: "An appointment of this booking has a hold or charge in progress." };
   if (profile.stripePaymentMethodId) {

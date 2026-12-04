@@ -49,7 +49,9 @@ describe("which bookings get a link", () => {
       expect(linkEligibility(booking(), profile({ paymentStatus }), false, now).ok).toBe(false);
     }
     expect(linkEligibility(booking(), profile(), true, now)).toMatchObject({ ok: false, reason: expect.stringContaining("hold or charge") });
-    for (const paymentMethod of ["invoice", "cashapp"]) expect(linkEligibility(booking({ paymentMethod }), profile(), false, now).ok).toBe(false);
+    expect(linkEligibility(booking({ paymentMethod: "cashapp" }), profile(), false, now).ok).toBe(false);
+    // Owner, 2026-12-04: a Check (invoice) booking CAN get a link (book first, collect the card later).
+    expect(linkEligibility(booking({ paymentMethod: "invoice" }), profile(), false, now)).toEqual({ ok: true, reason: "no_card" });
     for (const status of ["pending_payment", "cancelled", "expired"]) expect(linkEligibility(booking({ status }), profile(), false, now).ok).toBe(false);
     expect(linkEligibility(booking(), null, false, now).ok).toBe(false);
   });
