@@ -3,6 +3,7 @@ import { and, desc, eq, gt, inArray, type SQL } from "drizzle-orm";
 import {
   bookingAssignments,
   bookings,
+  cleanerPortalJobProgress,
   leadflowJobs,
   type LeadflowJob,
 } from "../drizzle/schema";
@@ -159,6 +160,35 @@ async function projectWithoutDatedVisit(tx: TransactionClient, booking: BookingR
   }
 }
 
+/**
+ * Owner, 2026-12-04: a booking must never show the same cleaning twice. Open visits of the booking on its own date AND at
+ * the same time are copies of one cleaning (left by the timing gap fixed above): the original (lowest id) is kept and
+ * each extra copy is cancelled, unless a cleaner already started or finished a copy in the portal, in which case that
+ * copy is kept instead (and nothing is cancelled if more than one was started). Visits at different times, and past or
+ * closed visits, are never touched. Nothing is sent to anyone. Returns the ids it cancelled.
+ */
+async function cancelDuplicateCopies(tx: TransactionClient, rows: Array<{ id: number; jobDate: string; bookingStatus: string | null; serviceDateTime: string | null }>,
+  today: string, now: Date): Promise<Set<number>> {
+  const cancelled = new Set<number>();
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) if (isOpenVisit(row, today) && row.serviceDateTime) groups.set(row.serviceDateTime, [...(groups.get(row.serviceDateTime) ?? []), row]);
+  const copies = Array.from(groups.values()).filter(group => group.length > 1);
+  if (!copies.length) return cancelled;
+  const ids = copies.flat().map(row => row.id);
+  const started = new Set((await tx.select({ id: cleanerPortalJobProgress.leadflowJobId }).from(cleanerPortalJobProgress)
+    .where(inArray(cleanerPortalJobProgress.leadflowJobId, ids))).map(row => row.id));
+  for (const group of copies) {
+    const startedCopies = group.filter(row => started.has(row.id));
+    if (startedCopies.length > 1) continue;
+    const keep = startedCopies[0] ?? group.reduce((a, b) => (a.id < b.id ? a : b));
+    for (const row of group) if (row.id !== keep.id) {
+      await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", updatedAt: now }).where(eq(leadflowJobs.id, row.id));
+      cancelled.add(row.id);
+    }
+  }
+  return cancelled;
+}
+
 export async function syncNativeBookingOperationalProjection(
   tx: TransactionClient,
   booking: BookingRow,
@@ -167,12 +197,22 @@ export async function syncNativeBookingOperationalProjection(
 ): Promise<void> {
   const now = new Date();
   const today = easternDate(now);
+  // A locking read (owner, 2026-12-04): on TiDB a plain read inside the transaction does not see a visit that the booking's
+  // placement on the schedule committed a moment earlier, and the save then added a second visit on the same day.
   const currentRows = await tx
-    .select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, jobTotalCents: leadflowJobs.jobTotalCents, bookingStatus: leadflowJobs.bookingStatus, teamId: leadflowJobs.teamId })
+    .select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, jobTotalCents: leadflowJobs.jobTotalCents, bookingStatus: leadflowJobs.bookingStatus, teamId: leadflowJobs.teamId, serviceDateTime: leadflowJobs.serviceDateTime })
     .from(leadflowJobs)
-    .where(eq(leadflowJobs.bookingId, booking.id));
+    .where(eq(leadflowJobs.bookingId, booking.id))
+    .for("update");
 
-  const matchingRows = currentRows.filter((row) => row.jobDate === booking.requestedLocalDate);
+  let matchingRows = currentRows.filter((row) => row.jobDate === booking.requestedLocalDate);
+  if (!options?.commercialOnly && matchingRows.length > 1) {
+    const cancelled = await cancelDuplicateCopies(tx, matchingRows, today, now);
+    if (cancelled.size) {
+      currentRows.forEach(row => { if (cancelled.has(row.id)) row.bookingStatus = "cancelled"; });
+      matchingRows = matchingRows.filter(row => !cancelled.has(row.id));
+    }
+  }
   // Owner, 2026-12-03 (no more "cannot be selected safely" refusals): when the booking's visit can't be picked out by the
   // booking's date (it was moved to another day, or two visits share that day), the save goes ahead without guessing a
   // date: see projectWithoutDatedVisit. A date + price save uses the visit it just moved.

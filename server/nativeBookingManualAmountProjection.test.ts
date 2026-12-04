@@ -317,17 +317,19 @@ describe("native manual amount operational projection (synthetic transactions on
     await expect(project()).rejects.toThrow("Injected amount");
     expect(db.rows).toEqual(before); expect(db.rollbacks).toBe(1);
   });
-  // Owner, 2026-12-03: two visits on the booking's date used to be refused; now both get the team, and a booking with a
-  // set amount keeps every visit's amount (no amount is written), dates stay and the completed visit is untouched.
-  it("two visits on the booking's date with metadata: saved, amounts and dates kept, completed visit untouched", async () => {
-    seed(metadata()); db.rows.leadflow_jobs.push(job({ id: 14 }));
+  // Owner, 2026-12-03: two visits on the booking's date used to be refused. Owner, 2026-12-04: when they are exact copies
+  // (same day and time) the extra copy is cancelled and the original saved; a set amount keeps every visit's amount,
+  // dates stay and the completed visit is untouched.
+  it("an exact copy on the booking's date with metadata: copy cancelled, original saved, amounts and dates kept", async () => {
+    seed(metadata()); db.rows.leadflow_jobs.push(job({ id: 14 })); db.rows.cleaner_portal_job_progress = [];
+    const before = structuredClone(db.jobs);
     await expect(project()).resolves.toBeUndefined();
-    expect(db.writes.length).toBeGreaterThan(0);
-    for (const event of db.writes) {
-      expect(event.values).not.toHaveProperty("jobTotalCents"); expect(event.values).not.toHaveProperty("jobDate");
-      expect(event.ids ?? []).not.toContain(9); expect(event.ids ?? []).not.toContain(90);
-    }
+    expect(db.jobs.find(row => row.id === 14)).toMatchObject({ bookingStatus: "cancelled", jobDate: CURRENT });
+    expect(db.jobs.find(row => row.id === 10)).toMatchObject({ bookingStatus: "assigned", jobDate: CURRENT });
+    expect(db.jobs.map(row => row.jobTotalCents)).toEqual(before.map(row => row.jobTotalCents));
+    expect(db.jobs.find(row => row.id === 9)).toEqual(before.find(row => row.id === 9));
   });
+
 });
 
 describe("native recurrence locking and amount projection", () => {
