@@ -9,6 +9,7 @@
  * An ETA that has passed with no newer update counts as no update. Read-only: nothing is written or sent here.
  */
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/mysql-core";
 import { cleanerJobs, cleanerPortalJobProgress, cleanerProfiles, csMissions, leadflowJobs } from "../../drizzle/schema";
 import type { getDb } from "../db";
 import { extractUSDigits } from "../utils/phone";
@@ -192,6 +193,8 @@ export function projectTodayArrival(input: { nowMs: number; visits: PortalVisitR
   return { arrival: { currentTime: easternTime(input.nowMs), cleanings, askTeam }, askTarget, jobs: jobArrivals };
 }
 
+const teamProfile = alias(cleanerProfiles, "team_profile");
+
 /** Read today's records for this phone (read-only) and project them. Null arrival = no cleaning today. */
 export async function readTodayArrivalStatus(db: Db, phone: string, nowMs = Date.now()): Promise<TodayArrivalResult> {
   const digits = extractUSDigits(typeof phone === "string" ? phone : "");
@@ -211,9 +214,12 @@ export async function readTodayArrivalStatus(db: Db, phone: string, nowMs = Date
       id: cleanerJobs.id, bookingId: cleanerJobs.bookingId, serviceDateTime: cleanerJobs.serviceDateTime, cleanerName: cleanerJobs.cleanerName,
       teamName: cleanerJobs.teamName, customerName: cleanerJobs.customerName, bookingStatus: cleanerJobs.bookingStatus, jobStatus: cleanerJobs.jobStatus,
       etaTimestamp: cleanerJobs.etaTimestamp, etaTimeStr: cleanerJobs.etaTimeStr, etaSource: cleanerJobs.etaSource, etaVerifiedAt: cleanerJobs.etaVerifiedAt,
-      delayMinutes: cleanerJobs.delayMinutes, updatedAt: cleanerJobs.updatedAt, completedAt: cleanerJobs.completedAt, cleanerPhone: cleanerProfiles.phone,
+      delayMinutes: cleanerJobs.delayMinutes, updatedAt: cleanerJobs.updatedAt, completedAt: cleanerJobs.completedAt,
+      // The team's phone from Settings → Team phones (team's profile by Launch27 team ID); else the job's own profile.
+      cleanerPhone: sql<string | null>`COALESCE(NULLIF(${teamProfile.phone}, ''), ${cleanerProfiles.phone})`,
     }).from(cleanerJobs)
       .leftJoin(cleanerProfiles, eq(cleanerProfiles.id, cleanerJobs.cleanerProfileId))
+      .leftJoin(teamProfile, and(eq(teamProfile.launch27TeamId, cleanerJobs.teamId), eq(teamProfile.isActive, 1)))
       .where(and(eq(cleanerJobs.jobDate, today), sql`RIGHT(REGEXP_REPLACE(${cleanerJobs.customerPhone}, '[^0-9]', ''), 10) = ${digits}`))
       .orderBy(asc(cleanerJobs.id)),
   ]);

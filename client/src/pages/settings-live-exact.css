@@ -72,3 +72,10 @@
 .settings-live .settings-live-openphone-result select { height: 29px; padding: 0 7px; border: 1px solid #3c3c41; border-radius: 6px; outline: none; background: #242427; color: #d6d6dc; font-size: 9px; }
 .settings-live .settings-live-openphone-result .settings-save { height: 29px; }
 @media (max-width: 700px) { .settings-live .settings-live-openphone-result>div { grid-template-columns: 1fr; } }
+/* Settings → Team phones */
+.settings-live .settings-team-phones { display: flex; flex-direction: column; }
+.settings-live .settings-team-phone-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid #eef0f2; }
+.settings-live .settings-team-phone-row b { flex: 1 1 140px; min-width: 0; font-size: 12px; }
+.settings-live .settings-team-phone-row input { flex: 0 1 180px; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid #d8dce1; border-radius: 6px; font-size: 12px; }
+.settings-live .settings-team-phone-row input.is-missing { border-color: #e5484d; background: #fff5f5; }
+.settings-live .settings-team-phone-row .is-missing { color: #c62a2f; }

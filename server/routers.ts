@@ -22,6 +22,7 @@ import { logActivity } from "./activityLogger";
 import { reviewRouter } from "./reviewRouter";
 import { launch27Router } from "./launch27Router";
 import { launch27MigrationRouter } from "./launch27MigrationRouter";
+import { teamPhonesRouter } from "./teamPhones";
 import { alwaysOnRouter } from "./alwaysOnRouter";
 import { syncHealthRouter } from "./syncHealthRouter";
 import { campaignApprovalRouter } from "./campaignApprovalRouter";
@@ -7614,6 +7615,7 @@ Return JSON with exactly these fields:
   invoice: invoiceRouter,
   launch27: launch27Router,
   launch27Migration: launch27MigrationRouter,
+  teamPhones: teamPhonesRouter,
   alwaysOn: alwaysOnRouter,
   syncHealth: syncHealthRouter,
   campaignApproval: campaignApprovalRouter,
