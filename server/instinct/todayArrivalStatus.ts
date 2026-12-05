@@ -187,13 +187,13 @@ export function projectTodayArrival(input: { nowMs: number; visits: PortalVisitR
   if (pairs.length === 1) {
     const [{ visit, job }] = pairs, cleaning = cleanings[0];
     const startMs = msOf(visit?.serviceDateTime ?? null) ?? msOf(job?.serviceDateTime ?? null);
+    const target = job?.cleanerPhone && extractUSDigits(job.cleanerPhone)
+      ? { cleanerJobId: job.id, cleanerPhone: job.cleanerPhone, cleanerName: job.cleanerName, customerName: job.customerName } : null;
     if (cleaning.status !== "no_update") askTeam = "not_needed";
-    else if (askFor(job).length) askTeam = "already_asked"; // one ask per cleaning (also one a staff member started)
+    // Already asked (also by a staff member): the customer asking again texts the team again (owner, 2026-12-05).
+    else if (askFor(job).length) { askTeam = "already_asked"; askTarget = target; }
     else if (startMs && input.nowMs < startMs - ASK_TEAM_FROM_MS_BEFORE_START) askTeam = "too_early";
-    else if (job?.cleanerPhone && extractUSDigits(job.cleanerPhone)) {
-      askTeam = "allowed";
-      askTarget = { cleanerJobId: job.id, cleanerPhone: job.cleanerPhone, cleanerName: job.cleanerName, customerName: job.customerName };
-    }
+    else if (target) { askTeam = "allowed"; askTarget = target; }
     reason = askTeam !== "not_possible" ? askTeam : !job ? "the cleaning has no field job today (not in today's field jobs list)" : "the team has no phone number";
   } else if (cleanings.every(c => c.status !== "no_update")) askTeam = "not_needed";
   const jobArrivals = pairs.flatMap(({ job }, index) => job ? [{ cleanerJobId: job.id, status: cleanings[index].status,

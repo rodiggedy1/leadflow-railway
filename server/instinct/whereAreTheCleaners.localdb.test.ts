@@ -90,10 +90,72 @@ run("where are the cleaners: real local TiDB, fake texts", { timeout: 30_000 }, 
     expect(mission).toMatchObject({ agentName: "Instinct", missionType: "GET_ETA", status: "waiting", activeDedupKey: `GET_ETA:job:${c.cleanerJobId}`,
       customerPhone: c.phone, cleanerPhone: c.cleanerPhone, sessionId: c.sessionId });
     expect((mission.stages as any[]).map(s => s.status)).toEqual(["done", "waiting", "pending"]);
-    // Again (a second customer text): not asked again.
-    expect(await startInstinctEtaRequest(db, { ...c.binding, providerMessageId: `${c.binding.providerMessageId}-2` } as any, deps)).toBe("already_asked");
-    expect(sent).toHaveLength(1);
-    expect(await tasksFor(c.sessionId)).toEqual([]);
+  });
+
+  it("asked again: each new customer text texts the team again on the same Get ETA and adds a staff task", async () => {
+    const { startInstinctEtaRequest } = await import("./etaRequest");
+    const c = await customer();
+    const deps = { now: () => NOW, isPaused: async () => false };
+    expect(await startInstinctEtaRequest(db, c.binding as any, deps)).toBe("asked");
+    const ask = (suffix: string) => startInstinctEtaRequest(db, { ...c.binding, providerMessageId: `${c.binding.providerMessageId}-${suffix}` } as any, deps);
+    expect(await ask("2")).toBe("asked_again");
+    expect(await ask("3")).toBe("asked_again");
+    const wording = "Hi Ana, your customer Fiona Fictional is asking for your ETA. What time do you expect to arrive?";
+    expect(sent).toEqual([1, 2, 3].map(() => ({ to: c.cleanerPhone, content: wording })));
+    // Still one request, waiting for the team's answer (so the answer still reaches the customer).
+    expect(await rows("SELECT id, status FROM cs_missions WHERE jobId = ?", [c.cleanerJobId])).toEqual([{ id: (await missionFor(c.cleanerJobId)).id, status: "waiting" }]);
+    const tasks = await tasksFor(c.sessionId);
+    expect(tasks.map(t => [t.task.title, t.task.sourceMessageId])).toEqual([2, 3].map(n => ["Customer is waiting for an ETA", `${c.binding.providerMessageId}-${n}`]));
+    expect(tasks[0].task.items[0].title).toMatch(/^The customer asked again for the ETA\. LeadFlow texted Ana Example \d+ again at \d{1,2}:\d{2} [AP]M\.$/);
+    // The same customer text handled twice: one task.
+    await ask("3");
+    expect(await tasksFor(c.sessionId)).toHaveLength(2);
+    // Staff handling the customer (AI paused): nothing is sent and no task.
+    sent.length = 0;
+    expect(await startInstinctEtaRequest(db, { ...c.binding, providerMessageId: `${c.binding.providerMessageId}-4` } as any, { ...deps, isPaused: async () => true })).toBe("paused");
+    expect(sent).toEqual([]);
+    expect(await tasksFor(c.sessionId)).toHaveLength(2);
+  });
+
+  it("asked again: the team's phone changed since the first text → the new phone; the earlier ask was closed → a new Get ETA", async () => {
+    const { startInstinctEtaRequest } = await import("./etaRequest");
+    const { completeMission } = await import("../missionEngine");
+    const deps = { now: () => NOW, isPaused: async () => false };
+    const c = await customer();
+    await startInstinctEtaRequest(db, c.binding as any, deps);
+    await db.update(cleanerProfiles).set({ phone: "+13025550999" }).where(eq(cleanerProfiles.id, c.profileId));
+    sent.length = 0;
+    expect(await startInstinctEtaRequest(db, { ...c.binding, providerMessageId: `${c.binding.providerMessageId}-2` } as any, deps)).toBe("asked_again");
+    expect(sent.map(m => m.to)).toEqual(["+13025550999"]);
+    expect((await missionFor(c.cleanerJobId)).cleanerPhone).toBe("+13025550999");
+
+    const closed = await customer();
+    await startInstinctEtaRequest(db, closed.binding as any, deps);
+    await completeMission((await missionFor(closed.cleanerJobId)).id);
+    sent.length = 0;
+    expect(await startInstinctEtaRequest(db, { ...closed.binding, providerMessageId: `${closed.binding.providerMessageId}-2` } as any, deps)).toBe("asked_again");
+    expect(sent.map(m => m.to)).toEqual([closed.cleanerPhone]);
+    expect((await rows("SELECT status FROM cs_missions WHERE jobId = ? ORDER BY id", [closed.cleanerJobId])).map(r => r.status)).toEqual(["completed", "waiting"]);
+    expect((await tasksFor(closed.sessionId)).map(t => t.task.items[0].title)).toEqual([expect.stringMatching(/^The customer asked again for the ETA\. LeadFlow texted/)]);
+  });
+
+  it("asked again: the team already answered (card ready for staff) → no second text, task; the text fails → task", async () => {
+    const { startInstinctEtaRequest } = await import("./etaRequest");
+    const deps = { now: () => NOW, isPaused: async () => false };
+    const answered = await customer();
+    await startInstinctEtaRequest(db, answered.binding as any, deps);
+    await db.update(csMissions).set({ status: "ready" }).where(eq(csMissions.jobId, answered.cleanerJobId));
+    sent.length = 0;
+    expect(await startInstinctEtaRequest(db, { ...answered.binding, providerMessageId: `${answered.binding.providerMessageId}-2` } as any, deps)).toBe("asked_again");
+    expect(sent).toEqual([]);
+    expect((await missionFor(answered.cleanerJobId)).status).toBe("ready");
+    expect((await tasksFor(answered.sessionId))[0].task.items[0].title).toContain("already answered; see the Get ETA card");
+
+    const failing = await customer();
+    await startInstinctEtaRequest(db, failing.binding as any, deps);
+    sendAnswer = () => ({ success: false, error: "carrier rejected" });
+    expect(await startInstinctEtaRequest(db, { ...failing.binding, providerMessageId: `${failing.binding.providerMessageId}-2` } as any, deps)).toBe("failed_task");
+    expect((await tasksFor(failing.sessionId))[0].task.items[0].title).toContain("The customer asked again for the ETA, but the text to");
   });
 
   it("Part 2: two asks at the same moment text the cleaner once", async () => {

@@ -76,14 +76,17 @@ describe("today's arrival status (facts only, Eastern times)", () => {
     expect(r.askTarget).toBeNull();
     expect(project("09:00", [visit()], [job()]).arrival?.askTeam).toBe("allowed");
   });
-  it("one ask per cleaning: an open ask shows when it was made; an answered or closed one still blocks a second ask", () => {
+  it("asked before: already_asked (an open ask shows when it was made), with the team to text again", () => {
     const open = project("10:20", [visit()], [job()], [{ id: 9, jobId: 50, status: "waiting", createdAt: new Date(at("10:12")) }]);
     expect(open.arrival?.askTeam).toBe("already_asked");
     expect(open.arrival?.cleanings[0].teamAskedAt).toBe("10:12 AM");
-    expect(open.askTarget).toBeNull();
+    expect(open.askTarget).toEqual({ cleanerJobId: 50, cleanerPhone: "+13025550111", cleanerName: "Ana Example", customerName: "Fiona Fictional" });
     const done = project("10:40", [visit()], [job()], [{ id: 9, jobId: 50, status: "completed", createdAt: new Date(at("10:12")) }]);
     expect(done.arrival?.askTeam).toBe("already_asked");
     expect(done.arrival?.cleanings[0].teamAskedAt).toBeUndefined();
+    expect(done.askTarget?.cleanerJobId).toBe(50);
+    const noPhone = project("10:20", [visit()], [job({ cleanerPhone: null })], [{ id: 9, jobId: 50, status: "waiting", createdAt: new Date(at("10:12")) }]);
+    expect([noPhone.arrival?.askTeam, noPhone.askTarget]).toEqual(["already_asked", null]);
   });
   it("no cleaner phone on file, or two cleanings today: staff handle it", () => {
     expect(project("10:20", [visit()], [job({ cleanerPhone: null })]).arrival?.askTeam).toBe("not_possible");
@@ -194,13 +197,16 @@ describe("Instinct's reply with today's status", () => {
     expect(JSON.parse(sent.userPrompt).context.bookingContext.todayArrival).toEqual(allowed);
     expect(plain.systemPrompt).not.toContain("TODAY'S ARRIVAL STATUS");
   });
-  it("asking the team starts only when Instinct asks AND today's status allows it; the reply is unchanged either way", async () => {
-    const asked = harness({ ...answer, askTeamForEta: true }, allowed);
-    const plan = await asked.generate(fixture());
-    expect(plan.replyText).toBe(answer.replyText);
-    expect(asked.onEtaRequest).toHaveBeenCalledTimes(1);
-    expect(asked.onEtaRequest.mock.calls[0][0]).toMatchObject({ providerMessageId: "msg-eta1", sessionId: 7 });
-    for (const askTeam of ["already_asked", "too_early", "not_needed", "not_possible"]) {
+  it("asking the team starts only when Instinct asks AND today's status allows it (first ask or asked again); the reply is unchanged either way", async () => {
+    for (const askTeam of ["allowed", "already_asked"]) {
+      const asked = harness({ ...answer, askTeamForEta: true }, { ...allowed, askTeam });
+      const plan = await asked.generate(fixture());
+      expect(plan.replyText).toBe(answer.replyText);
+      expect(asked.onEtaRequest, askTeam).toHaveBeenCalledTimes(1);
+      expect(asked.onEtaRequest.mock.calls[0][0]).toMatchObject({ providerMessageId: "msg-eta1", sessionId: 7 });
+    }
+    expect(SMS_TODAY_ARRIVAL_INSTRUCTIONS).toContain("already_asked (teamAskedAt shown): set askTeamForEta to true and say you've asked the team again");
+    for (const askTeam of ["too_early", "not_needed", "not_possible"]) {
       const blocked = harness({ ...answer, askTeamForEta: true }, { ...allowed, askTeam });
       expect((await blocked.generate(fixture())).replyText).toBe(answer.replyText);
       expect(blocked.onEtaRequest, askTeam).not.toHaveBeenCalled();

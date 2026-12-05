@@ -109,9 +109,9 @@ export const SMS_TODAY_ARRIVAL_INSTRUCTIONS = `TODAY'S ARRIVAL STATUS (bookingCo
 - expectedArrival shown (status arrival_time_given, on_the_way or running_late): give that time ("around 10:45 AM"). Say the team is on the way only when status is on_the_way. running_late: say they're running a little behind (with runningLateBy when shown) and give the time.
 - arrived, cleaning_in_progress or finished: say so (arrivedAt or startedAt when shown). If the customer says the team isn't there, say you're checking right away and add a task.
 - issue_reported: say you're checking with the team and add a task; don't describe the issue.
-- no_update: there is no current update (earlierEtaPassed is a time that has passed: never give it as the arrival time). Then askTeam decides. allowed: set askTeamForEta to true and say you're checking with the team now and will text them as soon as you hear back (LeadFlow texts the team right after your reply; never say you already heard from them). already_asked (teamAskedAt shown): say you've already asked the team and will text them as soon as you hear back; no task. too_early: give the scheduled time (and the arrival window when bookingContext shows one); no task. not_possible: say you're checking with the team and add a task titled "Customer is asking for the team's ETA".
+- no_update: there is no current update (earlierEtaPassed is a time that has passed: never give it as the arrival time). Then askTeam decides. allowed: set askTeamForEta to true and say you're checking with the team now and will text them as soon as you hear back (LeadFlow texts the team right after your reply; never say you already heard from them). already_asked (teamAskedAt shown): set askTeamForEta to true and say you've asked the team again and will text them as soon as you hear back (LeadFlow texts the team again and adds the staff task itself; don't add one). too_early: give the scheduled time (and the arrival window when bookingContext shows one); no task. not_possible: say you're checking with the team and add a task titled "Customer is asking for the team's ETA".
 - Several cleanings today: answer about the one the customer means.
-askTeamForEta is true ONLY when askTeam is allowed and the CURRENT incomingMessage asks about the team's arrival; otherwise false.`;
+askTeamForEta is true ONLY when askTeam is allowed or already_asked and the CURRENT incomingMessage asks about the team's arrival; otherwise false.`;
 
 /** Cleaner texts (gap #1, owner-approved 2026-12-05). Given to the AI ONLY when the text is from one of our cleaners
  * (bookingContext.cleanerToday). */
@@ -289,7 +289,7 @@ function reportEtaRequest(asked: boolean, records: SmsCustomerRecords | undefine
   if (!asked) return;
   try {
     const askTeam = (records?.bookingContext?.todayArrival as { askTeam?: unknown } | undefined)?.askTeam;
-    if (askTeam !== "allowed") { console.warn(`[InstinctETA] ETA ask ignored for session ${binding.sessionId}: today's status says ${String(askTeam ?? "no cleaning today")}`); return; }
+    if (askTeam !== "allowed" && askTeam !== "already_asked") { console.warn(`[InstinctETA] ETA ask ignored for session ${binding.sessionId}: today's status says ${String(askTeam ?? "no cleaning today")}`); return; }
     onEtaRequest?.(binding);
   } catch { /* the reply plan is already final and is returned unchanged */ }
 }
