@@ -99,6 +99,7 @@ const OperationsDashboardExactLive = lazy(() => import("./pages/OperationsDashbo
 const AiTeamReview = lazy(() => import("./pages/AiTeamReview"));
 const AiActionsControlCenter = lazy(() => import("./pages/AiActionsControlCenter"));
 const LiveTextMonitor = lazy(() => import("./pages/LiveTextMonitor"));
+const AiHandlingAudit = lazy(() => import("./pages/AiHandlingAudit"));
 const InstinctCustomerIntelligence = lazy(() => import("./pages/InstinctCustomerIntelligence"));
 const ReviewResponses = lazy(() => import("./pages/ReviewResponses"));
 
@@ -205,6 +206,9 @@ function AiActionsControlCenterRoute() {
 function LiveTextMonitorRoute() {
   return <AdminPageGuard pageId="ai-actions"><ReviewWorkspaceFrame navActivePath="/admin/live-text-monitor"><LiveTextMonitor /></ReviewWorkspaceFrame></AdminPageGuard>;
 }
+function AiHandlingAuditRoute() {
+  return <AdminPageGuard pageId="ai-actions"><ReviewWorkspaceFrame navActivePath="/admin/live-text-monitor"><AiHandlingAudit /></ReviewWorkspaceFrame></AdminPageGuard>;
+}
 function InstinctCustomerIntelligenceRoute() {
   return <AdminPageGuard pageId="ai-actions"><ReviewWorkspaceFrame navActivePath="/admin/live-text-monitor"><InstinctCustomerIntelligence /></ReviewWorkspaceFrame></AdminPageGuard>;
 }
@@ -268,6 +272,7 @@ function Router() {
         <Route path={"/admin/command-chat"} component={AdminCommandChatExactLiveRoute} />
         <Route path={"/admin/daily-action-audit"} component={LiveTextMonitorRoute} />
         <Route path={"/admin/live-text-monitor"} component={LiveTextMonitorRoute} />
+        <Route path={"/admin/ai-handling-audit"} component={AiHandlingAuditRoute} />
         <Route path={"/admin/customer-intelligence"} component={InstinctCustomerIntelligenceRoute} />
         <Route path={"/admin/review-responses"} component={ReviewResponsesRoute} />
         <Route path={"/admin/ops-chat"} component={OpsChatRedirect} />
