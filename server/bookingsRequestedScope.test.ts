@@ -21,6 +21,9 @@ function withoutSavedHoldSupport(file: string, source: string): string {
   // Up to 7 bathrooms (owner, 2026-12-01): the only change to the Cash App quote check.
   if (file === "server/bookingCashAppRouter.ts") source = source.replace("    bathrooms: z.number().int().min(1).max(7),\n", "    bathrooms: z.number().int().min(1).max(5),\n");
   if (file === "server/bookingPaymentAdminRouter.ts") {
+    // Try again after a decline (owner-approved 2026-12-04): the only change is one call before Place hold and Charge.
+    source = source.replace('import { releaseDeclinedBookingPayment } from "./bookingPaymentDeclineRetry";\n', "")
+      .replaceAll("      // Owner, 2026-12-04: after a decline, try again once Stripe confirms the earlier attempt was declined.\n      await releaseDeclinedBookingPayment(db, input.bookingId, agentName);\n", "");
     source = launch27CardsRouterChange(source);
     source = source.replace('import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";\n', "");
     const start = source.indexOf("  placeHold: agentProcedure");

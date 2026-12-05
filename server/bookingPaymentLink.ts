@@ -9,7 +9,8 @@
  *  - Only booked appointments (needs_attention / confirmed / completed) paid by card, with no card or an expired card, and
  *    no hold or charge in progress. A working card is never replaced. Bookings marked Check (invoice) can get a link too
  *    (owner, 2026-12-04: Check is sometimes chosen to book first and collect the card later); once the card is saved the
- *    booking is a card booking, as for any card saved through this link. Cash App bookings cannot.
+ *    booking is a card booking, as for any card saved through this link. Cash App bookings cannot. A card Stripe declined
+ *    can be replaced through the link too (owner, 2026-12-04).
  *  - Stripe objects carry their own labels (never bookingId / bookingPaymentProfileId), so the Stripe webhook's booking
  *    handler ignores them: no booking status change and no booking-confirmation messages.
  *  - The card is saved only after Stripe proves the SetupIntent for THIS link succeeded with THIS card.
@@ -79,7 +80,7 @@ export function paymentLinkOrigin(): string {
 export const paymentLinkUrl = (token: string) => `${paymentLinkOrigin()}/add-payment/${token}`;
 
 // ── Who can get a link ────────────────────────────────────────────────────────
-export type LinkEligibility = { ok: true; reason: "no_card" | "expired" } | { ok: false; reason: string };
+export type LinkEligibility = { ok: true; reason: "no_card" | "expired" | "declined" } | { ok: false; reason: string };
 export function linkEligibility(booking: Pick<Booking, "status" | "paymentStatus" | "paymentMethod">, profile: Profile | null | undefined, activeVisitPayment: boolean, now = new Date()): LinkEligibility {
   if (!profile) return { ok: false, reason: "This booking has no payment record; it needs review." };
   if (!BOOKED.has(booking.status)) return { ok: false, reason: booking.status === "pending_payment" ? "The customer never finished this booking." : "Only active bookings can get a payment link." };
@@ -87,6 +88,8 @@ export function linkEligibility(booking: Pick<Booking, "status" | "paymentStatus
   if (IN_PROGRESS.has(profile.paymentStatus) || IN_PROGRESS.has(booking.paymentStatus)) return { ok: false, reason: "A hold or charge is in progress on this booking." };
   if (activeVisitPayment) return { ok: false, reason: "An appointment of this booking has a hold or charge in progress." };
   if (profile.stripePaymentMethodId) {
+    // Owner, 2026-12-04: after a decline the customer can be sent a link to put in another card.
+    if (profile.paymentStatus === "failed") return { ok: true, reason: "declined" };
     if (!cardExpired({ expMonth: profile.cardExpMonth, expYear: profile.cardExpYear }, now)) return { ok: false, reason: "This booking already has a working card." };
     return profile.paymentStatus === "card_on_file" || profile.paymentStatus === "captured" ? { ok: true, reason: "expired" } : { ok: false, reason: "The booking's payment record needs review." };
   }

@@ -41,6 +41,9 @@ describe("which bookings get a link", () => {
     for (const paymentStatus of ["failed", "setup_pending"]) expect(linkEligibility(booking(), profile({ paymentStatus }), false, now).ok).toBe(true);
     expect(linkEligibility(booking({ paymentStatus: "card_on_file" }), profile({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_x", cardExpMonth: 11, cardExpYear: 2026 }), false, now))
       .toEqual({ ok: true, reason: "expired" });
+    // Owner, 2026-12-04: a card Stripe declined (payment "failed") can be replaced through the link, even if not expired.
+    expect(linkEligibility(booking({ paymentStatus: "failed" }), profile({ paymentStatus: "failed", stripePaymentMethodId: "pm_x", cardExpMonth: 12, cardExpYear: 2030 }), false, now))
+      .toEqual({ ok: true, reason: "declined" });
   });
   it("a working card, a hold or charge in progress, invoice/Cash App, or an unfinished/cancelled booking: no", () => {
     expect(linkEligibility(booking(), profile({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_x", cardExpMonth: 12, cardExpYear: 2026 }), false, now).ok).toBe(false);

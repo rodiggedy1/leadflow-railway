@@ -41,7 +41,7 @@ export function BookingPaymentLinkActions({ bookingId }: { bookingId: number }) 
 
   return <div className="bpl-actions" data-payment-link="true">
     <p className="bcr-visit-payment">
-      <em>{data.reason === "expired" ? `Card expired${data.card ? ` (${data.card.brand ?? "card"} ending ${data.card.last4})` : ""}` : "No card on file"}</em>
+      <em>{data.reason === "expired" || data.reason === "declined" ? `Card ${data.reason}${data.card ? ` (${data.card.brand ?? "card"} ending ${data.card.last4})` : ""}` : "No card on file"}</em>
       <button type="button" disabled={busy} onClick={() => { void copy().catch(() => undefined); }}><Copy size={12} /> Copy payment link</button>
       <button type="button" disabled={busy || review !== null} onClick={() => { void startText().catch(() => undefined); }}><MessageSquare size={12} /> Send by text</button>
     </p>

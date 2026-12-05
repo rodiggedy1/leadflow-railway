@@ -72,6 +72,7 @@ type Options = {
 async function execute(source: string, options: Options = {}) {
   const trace: any[] = [];
   const selections: any[] = [];
+  const releaseCalls: unknown[] = [];
   const booking = {
     id: 7, publicBookingNumber: "B-SYNTHETIC-7", requestedLocalDate: BOOKING_DATE,
     recurrence: "weekly", customerPhone: "+12025550111", customerName: "Synthetic customer",
@@ -155,6 +156,12 @@ async function execute(source: string, options: Options = {}) {
       return { id: "pi_synthetic", status: options.intentStatus ?? "requires_capture", payment_method_options: { card: { capture_before: 1893542400 } } };
     },
     stripeFailureMessage: (error: Error) => error.message,
+    // Try again after a decline (owner, 2026-12-04): its own module (tested in bookingPaymentDeclineRetry tests); here it
+    // finds nothing to release, so the hold flow below must be exactly the original.
+    releaseDeclinedBookingPayment: async (targetDb: unknown, id: number, agentName: string) => {
+      expect(targetDb).toBe(db); expect(locked).toBe(false); expect(committed).toBe(false);
+      releaseCalls.push([id, agentName]); return "nothing";
+    },
     syncNativeBookingPaymentState: async (targetTx: unknown, input: unknown) => {
       expect(targetTx).toBe(tx); trace.push(["existing native payment sync", clone(input)]);
     },
@@ -165,7 +172,7 @@ async function execute(source: string, options: Options = {}) {
   catch (cause) { const failure = cause as Error & { code?: string }; error = { code: failure.code, message: failure.message }; }
   if (!options.editAfterCommit) expect(booking).toEqual(before);
   expect(booking.priceSnapshot).toEqual(before.priceSnapshot);
-  return { trace: clone(trace), selections, durablePending, result: result === undefined ? undefined : clone(result), error };
+  return { trace: clone(trace), selections, durablePending, result: result === undefined ? undefined : clone(result), error, releaseCalls };
 }
 const behavior = (outcome: Awaited<ReturnType<typeof execute>>) => ({ trace: outcome.trace, result: outcome.result, error: outcome.error });
 function onlyReplaceOriginalHoldAmount(trace: any[], amountCents: number) {
@@ -183,7 +190,19 @@ const launch27CardsRouterChange = (source: string) => source
   .replaceAll("await paymentTargetOrThrow(input.bookingId, true);", "await paymentTargetOrThrow(input.bookingId);")
   .replace("  // Per-appointment Pre-authorize → Charge / Release (owner-approved 2026-12-02).\n  visits: visitPaymentRouter,\n", "");
 
+// Try again after a decline (owner-approved 2026-12-04): the only router change is one call before Place hold and Charge.
+const declineRetryRouterChange = (source: string) => source
+  .replace('import { releaseDeclinedBookingPayment } from "./bookingPaymentDeclineRetry";\n', "")
+  .replaceAll("      // Owner, 2026-12-04: after a decline, try again once Stripe confirms the earlier attempt was declined.\n      await releaseDeclinedBookingPayment(db, input.bookingId, agentName);\n", "");
+
 describe("saved native first-visit amount uses the existing locked hold flow", () => {
+  it("checks for a released decline first (before the booking lock), with the booking and the staff name", async () => {
+    const actual = await execute(current(), { saved: 13900 });
+    expect(actual.releaseCalls).toEqual([[7, "Synthetic staff"]]);
+    const source = current();
+    expect(source.split("await releaseDeclinedBookingPayment(db, input.bookingId, agentName);")).toHaveLength(3);
+  });
+
   it("persists and actually passes 13900 to canonical authorization, preserving the original complete sequence", async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date(NOW));
     const actual = await execute(current(), { saved: 13900, expectedAmountCents: 13900 });
@@ -286,6 +305,6 @@ describe("saved native first-visit amount uses the existing locked hold flow", (
     const addedImport = 'import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";\n';
     expect(normalized.split(addedImport)).toHaveLength(2);
     normalized = normalized.replace(addedImport, "");
-    expect(launch27CardsRouterChange(normalized)).toBe(original());
+    expect(launch27CardsRouterChange(declineRetryRouterChange(normalized))).toBe(original());
   });
 });

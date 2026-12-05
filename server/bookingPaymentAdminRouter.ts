@@ -28,6 +28,7 @@ import { finalizeCanonicalBooking, finalizeCanonicalCardOnFile, startCanonicalCa
 import { verifyCanonicalCardSetup } from "./bookingPaymentVerification";
 import { authorizeCanonicalBookingHold, captureCanonicalPaymentIntent, cancelCanonicalPaymentIntent, chargeCanonicalSavedCard } from "./bookingPaymentActionsEngine";
 import { withUnclaimedNativeFirstVisit } from "./payableInvoiceBookingGuard";
+import { releaseDeclinedBookingPayment } from "./bookingPaymentDeclineRetry";
 import { internalBookingHandoffRouter } from "./internalBookingHandoffRouter";
 import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";
 import { billedThroughLaunch27, LAUNCH27_BILLED_MESSAGE } from "./launch27CardMigration";
@@ -470,6 +471,8 @@ export const bookingPaymentAdminRouter = router({
     .mutation(async ({ input, ctx }) => {
       const { db } = await paymentTargetOrThrow(input.bookingId, true);
       const agentName = ctx.agent?.agentName ?? "admin";
+      // Owner, 2026-12-04: after a decline, try again once Stripe confirms the earlier attempt was declined.
+      await releaseDeclinedBookingPayment(db, input.bookingId, agentName);
       const { booking, profile, pending, amountCents } = await withUnclaimedNativeFirstVisit(db, input.bookingId, async (tx, { booking, profile }) => {
         if (profile.paymentStatus !== "card_on_file")
           throw new TRPCError({
@@ -733,6 +736,8 @@ export const bookingPaymentAdminRouter = router({
     .mutation(async ({ input, ctx }) => {
       const { db } = await paymentTargetOrThrow(input.bookingId, true);
       const agentName = ctx.agent?.agentName ?? "admin";
+      // Owner, 2026-12-04: after a decline, try again once Stripe confirms the earlier attempt was declined.
+      await releaseDeclinedBookingPayment(db, input.bookingId, agentName);
       const { booking, profile, pending } = await withUnclaimedNativeFirstVisit(db, input.bookingId, async (tx, { booking, profile }) => {
         if (profile.paymentStatus !== "card_on_file")
           throw new TRPCError({
