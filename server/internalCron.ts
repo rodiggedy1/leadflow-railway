@@ -1000,6 +1000,16 @@ export function startInternalCron(): void {
       } catch (err) {
         console.error("[InstinctETA] follow-up check failed:", err instanceof Error ? err.message.slice(0, 200) : String(err));
       }
+      // No staff reply in 15 minutes (owner, 2026-12-05): the AI turns back on and Instinct answers the customer's latest text.
+      try {
+        const db = await getDb();
+        if (db) {
+          const noReply = await (await import("./instinct/staffNoReply")).runStaffNoReplyFollowUps(db);
+          if (noReply.resumed > 0) console.log(`[InstinctNoStaffReply] AI turned back on for ${noReply.resumed} customer(s)`);
+        }
+      } catch (err) {
+        console.error("[InstinctNoStaffReply] check failed:", err instanceof Error ? err.message.slice(0, 200) : String(err));
+      }
     }, { timezone: "America/New_York" });
   }
 
