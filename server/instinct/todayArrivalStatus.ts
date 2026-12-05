@@ -21,7 +21,8 @@ export const ETA_STALE_AFTER_MS = 10 * 60_000;
 /** Instinct asks the team only from this long before the start (earlier, the scheduled time is the answer). */
 export const ASK_TEAM_FROM_MS_BEFORE_START = 60 * 60_000;
 const OPEN_ASK = ["active", "waiting", "ready", "sending", "needs_attention"] as const;
-const CANCELLED = new Set(["cancelled", "canceled", "rescheduled"]);
+/** Not happening: the same statuses the rest of LeadFlow treats as inactive (booking search, book again). */
+const CANCELLED = new Set(["cancelled", "canceled", "rescheduled", "missing_from_launch27", "skipped"]);
 
 export const easternDate = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
 export const easternTime = (ms: number) => new Date(ms).toLocaleTimeString("en-US", { timeZone: ZONE, hour: "numeric", minute: "2-digit", hour12: true });
@@ -70,7 +71,7 @@ export interface TodayArrival { currentTime: string; cleanings: TodayCleaningArr
 export interface EtaAskTarget { cleanerJobId: number; cleanerPhone: string; cleanerName: string | null; customerName: string | null }
 /** Each field-management job's status (internal; never shown to Instinct). */
 export interface JobArrival { cleanerJobId: number; status: ArrivalStatus; expectedArrivalFrom?: TodayCleaningArrival["expectedArrivalFrom"] }
-export interface TodayArrivalResult { arrival: TodayArrival | null; askTarget: EtaAskTarget | null; jobs?: JobArrival[] }
+export interface TodayArrivalResult { arrival: TodayArrival | null; askTarget: EtaAskTarget | null; jobs?: JobArrival[]; reason?: string; trace?: string }
 
 const RANK: Record<ArrivalStatus, number> = { no_update: 0, arrival_time_given: 1, running_late: 1, on_the_way: 1, arrived: 3, issue_reported: 4, cleaning_in_progress: 5, finished: 6 };
 function fieldStatus(job: FieldJobRow): ArrivalStatus {
@@ -158,17 +159,22 @@ const sameStart = (a: string | null, b: string | null) => { const x = msOf(a), y
  */
 export function projectTodayArrival(input: { nowMs: number; visits: PortalVisitRow[]; jobs: FieldJobRow[]; asks: EtaAskRow[] }): TodayArrivalResult {
   const visits = input.visits.filter(v => !CANCELLED.has(String(v.bookingStatus ?? "").toLowerCase()) && !v.missingFromSourceAt);
-  const jobs = input.jobs.filter(j => !CANCELLED.has(String(j.bookingStatus ?? "").toLowerCase()));
+  // A field job fed from a LeadFlow visit (negative booking ID) counts only while that visit is active today: a cancelled,
+  // skipped or moved visit's leftover row is not a second cleaning.
+  const activeVisitIds = new Set(visits.map(v => v.id));
+  const leftovers = input.jobs.filter(j => j.bookingId !== null && j.bookingId < 0 && !activeVisitIds.has(-j.bookingId));
+  const jobs = input.jobs.filter(j => !CANCELLED.has(String(j.bookingStatus ?? "").toLowerCase()) && !leftovers.includes(j));
   const pairs: Array<{ visit: PortalVisitRow | null; job: FieldJobRow | null }> = [];
   const used = new Set<number>();
   for (const visit of visits) {
-    const job = jobs.find(j => !used.has(j.id) && ((visit.launch27BookingId && j.bookingId === visit.launch27BookingId) || sameStart(j.serviceDateTime, visit.serviceDateTime)))
+    const job = jobs.find(j => !used.has(j.id) && j.bookingId === -visit.id)
+      ?? jobs.find(j => !used.has(j.id) && ((visit.launch27BookingId && j.bookingId === visit.launch27BookingId) || sameStart(j.serviceDateTime, visit.serviceDateTime)))
       ?? (visits.length === 1 && jobs.length === 1 && !used.has(jobs[0].id) ? jobs[0] : null);
     if (job) used.add(job.id);
     pairs.push({ visit, job });
   }
   for (const job of jobs) if (!used.has(job.id)) pairs.push({ visit: null, job });
-  if (!pairs.length) return { arrival: null, askTarget: null };
+  if (!pairs.length) return { arrival: null, askTarget: null, reason: "no cleaning today", trace: leftovers.length ? `${leftovers.length} leftover field job(s) ignored` : undefined };
   pairs.sort((a, b) => (msOf(a.visit?.serviceDateTime ?? a.job?.serviceDateTime ?? null) ?? 0) - (msOf(b.visit?.serviceDateTime ?? b.job?.serviceDateTime ?? null) ?? 0));
 
   const askFor = (job: FieldJobRow | null) => job ? input.asks.filter(a => a.jobId === job.id) : [];
@@ -177,6 +183,7 @@ export function projectTodayArrival(input: { nowMs: number; visits: PortalVisitR
 
   let askTeam: AskTeam = "not_possible";
   let askTarget: EtaAskTarget | null = null;
+  let reason = `${pairs.length} cleanings today`;
   if (pairs.length === 1) {
     const [{ visit, job }] = pairs, cleaning = cleanings[0];
     const startMs = msOf(visit?.serviceDateTime ?? null) ?? msOf(job?.serviceDateTime ?? null);
@@ -187,10 +194,15 @@ export function projectTodayArrival(input: { nowMs: number; visits: PortalVisitR
       askTeam = "allowed";
       askTarget = { cleanerJobId: job.id, cleanerPhone: job.cleanerPhone, cleanerName: job.cleanerName, customerName: job.customerName };
     }
+    reason = askTeam !== "not_possible" ? askTeam : !job ? "the cleaning has no field job today (not in today's field jobs list)" : "the team has no phone number";
   } else if (cleanings.every(c => c.status !== "no_update")) askTeam = "not_needed";
   const jobArrivals = pairs.flatMap(({ job }, index) => job ? [{ cleanerJobId: job.id, status: cleanings[index].status,
     ...(cleanings[index].expectedArrivalFrom ? { expectedArrivalFrom: cleanings[index].expectedArrivalFrom } : {}) }] : []);
-  return { arrival: { currentTime: easternTime(input.nowMs), cleanings, askTeam }, askTarget, jobs: jobArrivals };
+  // For the log only (never shown to Instinct): each cleaning's start, status, field job and whether a team phone was found.
+  const trace = pairs.map(({ visit, job }, index) => `${easternTime(msOf(visit?.serviceDateTime ?? job?.serviceDateTime ?? null) ?? input.nowMs)} `
+    + `${visit ? `visit #${visit.id} ${visit.bookingStatus ?? ""}` : "no visit"}, ${job ? `field job #${job.id} ${job.bookingStatus ?? ""}, team phone ${job.cleanerPhone && extractUSDigits(job.cleanerPhone) ? "yes" : "no"}` : "no field job"}, ${cleanings[index].status}`)
+    .join("; ") + (leftovers.length ? `; ${leftovers.length} leftover field job(s) ignored` : "");
+  return { arrival: { currentTime: easternTime(input.nowMs), cleanings, askTeam }, askTarget, jobs: jobArrivals, reason, trace };
 }
 
 const teamProfile = alias(cleanerProfiles, "team_profile");
@@ -229,5 +241,7 @@ export async function readTodayArrivalStatus(db: Db, phone: string, nowMs = Date
   const asks = jobIds.length ? await db.select({ id: csMissions.id, jobId: csMissions.jobId, status: csMissions.status, createdAt: csMissions.createdAt })
     .from(csMissions)
     .where(and(eq(csMissions.missionType, "GET_ETA"), inArray(csMissions.jobId, jobIds))) : [];
-  return projectTodayArrival({ nowMs, visits: visits as PortalVisitRow[], jobs: jobs as FieldJobRow[], asks: asks as EtaAskRow[] });
+  const result = projectTodayArrival({ nowMs, visits: visits as PortalVisitRow[], jobs: jobs as FieldJobRow[], asks: asks as EtaAskRow[] });
+  console.log(`[InstinctETA] today for …${digits.slice(-4)} at ${easternTime(nowMs)}: askTeam=${result.arrival?.askTeam ?? "none"} (${result.reason ?? ""})${result.trace ? ` — ${result.trace}` : ""}`);
+  return result;
 }

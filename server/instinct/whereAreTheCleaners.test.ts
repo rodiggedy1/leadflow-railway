@@ -26,7 +26,7 @@ const project = (nowEt: string, visits: PortalVisitRow[], jobs: FieldJobRow[], a
 
 describe("today's arrival status (facts only, Eastern times)", () => {
   it("no cleaning today: nothing to tell Instinct", () => {
-    expect(project("09:30", [], [])).toEqual({ arrival: null, askTarget: null });
+    expect(project("09:30", [], [])).toMatchObject({ arrival: null, askTarget: null, reason: "no cleaning today" });
   });
   it("on the way in the cleaner app with a time still ahead: the time, its source, and no ask", () => {
     const r = project("09:40", [visit({ progressStatus: "on_the_way", progressEtaTimestamp: at("10:05"), progressEtaTimeStr: "10:05 AM", progressUpdatedAt: new Date(at("09:35")) })], [job()]);
@@ -101,6 +101,32 @@ describe("today's arrival status (facts only, Eastern times)", () => {
   it("cancelled, rescheduled and missing-from-source visits are left out", () => {
     expect(project("10:20", [visit({ bookingStatus: "cancelled" }), visit({ id: 3, bookingStatus: "rescheduled" }),
       visit({ id: 4, missingFromSourceAt: new Date() })], []).arrival).toBeNull();
+  });
+  it("one real 4:30 PM booking plus cancelled, skipped and missing-from-Launch27 visits (and their leftover field jobs) is ONE cleaning", () => {
+    const at430 = new Date(at("16:30")).toISOString(), at11 = new Date(at("11:00")).toISOString();
+    const visits = [visit({ id: 10, serviceDateTime: at430 }), visit({ id: 11, serviceDateTime: at11, bookingStatus: "cancelled" }),
+      visit({ id: 12, serviceDateTime: at11, bookingStatus: "skipped" }), visit({ id: 13, serviceDateTime: at11, bookingStatus: "missing_from_launch27" })];
+    // Field jobs fed from LeadFlow visits carry the visit's ID as a negative booking ID; the old rows still say "assigned".
+    const jobs = [job({ id: 60, bookingId: -10, serviceDateTime: at430 }), job({ id: 61, bookingId: -11, serviceDateTime: at11 }),
+      job({ id: 62, bookingId: -12, serviceDateTime: at11 }), job({ id: 63, bookingId: -99, serviceDateTime: at11 })];
+    const early = project("14:08", visits, jobs);
+    expect(early.arrival?.cleanings).toHaveLength(1);
+    expect(early.arrival?.askTeam).toBe("too_early");
+    expect(early.askTarget).toBeNull();
+    const due = project("16:40", visits, jobs);
+    expect(due.arrival?.askTeam).toBe("allowed");
+    expect(due.askTarget).toMatchObject({ cleanerJobId: 60, cleanerPhone: "+13025550111" });
+    expect(due.trace).toContain("3 leftover field job(s) ignored");
+  });
+  it("a LeadFlow visit pairs with its own field job even when the start times differ", () => {
+    const r = project("10:20", [visit({ id: 20 })], [job({ id: 70, bookingId: -20, serviceDateTime: new Date(at("10:30")).toISOString() })]);
+    expect(r.arrival?.cleanings).toHaveLength(1);
+    expect(r.askTarget?.cleanerJobId).toBe(70);
+  });
+  it("says why the team can't be asked (for the log only)", () => {
+    expect(project("10:20", [visit()], [job({ cleanerPhone: null })]).reason).toBe("the team has no phone number");
+    expect(project("10:20", [visit()], []).reason).toMatch(/no field job/);
+    expect(project("10:20", [visit()], [job()]).trace).toBe("10:00 AM visit #1 assigned, field job #50 assigned, team phone yes, no_update");
   });
 });
 
