@@ -6,6 +6,7 @@ import { dailyActionAuditRouter } from "./dailyActionAuditRouter";
 import { liveTextMonitorRouter } from "./liveTextMonitorRouter";
 import { instinctRouter } from "./instinct/router";
 import { reviewResponsesRouter } from "./reviewResponses/router";
+import { aiHandlingAuditRouter } from "./aiHandlingAuditRouter";
 
 const policyMode = z.enum(["approval_required", "suggest_only", "automatic"]);
 const merchantId = "default";
@@ -36,6 +37,7 @@ export const aiActionsRouter = router({
   liveText: liveTextMonitorRouter,
   instinct: instinctRouter,
   reviewResponses: reviewResponsesRouter,
+  aiHandlingAudit: aiHandlingAuditRouter,
   listPolicies: adminAgentProcedure.query(async () => {
     const db = await getDb();
     if (!db) return [];
