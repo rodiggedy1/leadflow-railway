@@ -350,4 +350,28 @@ run("where are the cleaners: real local TiDB, fake texts", { timeout: 30_000 }, 
     expect(JSON.parse(card.metadata)).toMatchObject({ resultType: "unclear", clientNotified: false, cleanerStatement: "uh (could not parse time: garbled)" });
     expect(sent).toHaveLength(1);
   });
+  it("Rohan's case: a booked-again LeadFlow booking, a team with no Launch27 link, a cancelled Launch27 booking the same day → the team is texted", async () => {
+    const { startInstinctEtaRequest } = await import("./etaRequest");
+    const { syncNativeVisitsIntoCleanerJobs } = await import("../qualityRouter");
+    const { saveTeamPhone, listTeamPhones } = await import("../teamPhones");
+    const { schedulingTeams } = await import("../../drizzle/schema");
+    const c = await customer();
+    const teamName = `Fake Rohan Team ${seq}`;
+    const teamId = Number((await db.insert(schedulingTeams).values({ name: teamName }))[0].insertId);   // no Launch27 link
+    // Settings → Team phones takes a phone for it.
+    const teamPhone = `+1302555${String(8000 + seq).padStart(4, "0")}`;
+    expect(await saveTeamPhone(db, teamId, teamPhone)).toEqual({ phone: teamPhone });
+    expect((await listTeamPhones(db)).find(row => row.teamId === teamId)?.phone).toBe(teamPhone);
+    // The booking in the Booking CRM: a LeadFlow booking's visit today with that team. The customer's old Launch27 row that day is cancelled.
+    await db.update(leadflowJobs).set({ bookingId: 700000 + seq, launch27BookingId: null, teamId, teamName }).where(eq(leadflowJobs.id, c.leadflowJobId));
+    await db.update(cleanerJobs).set({ bookingStatus: "cancelled" }).where(eq(cleanerJobs.id, c.cleanerJobId));
+    await syncNativeVisitsIntoCleanerJobs(db, TODAY, { runId: "test", implementation: "test", requestRouteOrRuntimeCaller: "test", authenticatedActorId: "1", targetDate: TODAY } as any);
+    const [row] = await db.select().from(cleanerJobs).where(eq(cleanerJobs.bookingId, -c.leadflowJobId));
+    expect(row).toMatchObject({ teamName, teamId: null, bookingStatus: "assigned", customerPhone: c.phone });
+    await new Promise(resolve => setTimeout(resolve, 500)); // the feed's usual new-assignment check runs in the background
+    sent.length = 0;
+    expect(await startInstinctEtaRequest(db, c.binding as any, { now: () => NOW, isPaused: async () => false })).toBe("asked");
+    expect(sent).toEqual([{ to: teamPhone, content: `Hi Fake, your customer Fiona Fictional is asking for your ETA. What time do you expect to arrive?` }]);
+    expect(await missionFor(row.id)).toMatchObject({ status: "waiting", cleanerPhone: teamPhone });
+  });
 });

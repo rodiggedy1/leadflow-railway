@@ -53,9 +53,10 @@ run("team phones: real local TiDB", { timeout: 30_000 }, () => {
       jobDate: TODAY, serviceDateTime: start, customerName: "Fiona Fictional", customerPhone, bookingStatus: "assigned" });
     expect((await readTodayArrivalStatus(db, customerPhone, NOW)).arrival).toMatchObject({ askTeam: "not_possible" });
 
-    // Bad numbers are refused; an unlinked team is refused.
+    // Bad numbers are refused. A team without a Launch27 link takes a phone too (owner, 2026-12-05), on its profile by name.
     await expect(saveTeamPhone(db, teamA, "12345")).rejects.toThrow(/10-digit/);
-    await expect(saveTeamPhone(db, teamC, "(302) 555-1111")).rejects.toThrow(/not linked/);
+    expect(await saveTeamPhone(db, teamC, "(302) 555-1111")).toEqual({ phone: "+13025551111" });
+    expect((await listTeamPhones(db)).find(row => row.teamId === teamC)).toEqual({ teamId: teamC, teamName: "Team Unlinked", linked: false, phone: "+13025551111" });
 
     // Add the missing phone: saved on the team's existing profile (no new profile), and the ETA lookup now finds it.
     expect(await saveTeamPhone(db, teamA, "(302) 555-0101")).toEqual({ phone: "+13025550101" });

@@ -24,10 +24,8 @@ export default function TeamPhonesPanel() {
       const saving = save.isPending && save.variables?.teamId === team.teamId;
       return <div key={team.teamId} className="settings-team-phone-row">
         <b>{team.teamName}</b>
-        {team.linked
-          ? <><input type="tel" placeholder="Missing — add phone" aria-label={`${team.teamName} phone`} className={team.phone ? "" : "is-missing"} value={value} onChange={(event) => setDrafts((current) => ({ ...current, [team.teamId]: event.target.value }))} />
-            <button type="button" className="settings-save" disabled={!dirty || saving} onClick={() => save.mutate({ teamId: team.teamId, phone: value })}>{saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}Save</button></>
-          : <small className="is-missing">Not linked to a Launch27 team</small>}
+        <input type="tel" placeholder="Missing — add phone" aria-label={`${team.teamName} phone`} className={team.phone ? "" : "is-missing"} value={value} onChange={(event) => setDrafts((current) => ({ ...current, [team.teamId]: event.target.value }))} />
+        <button type="button" className="settings-save" disabled={!dirty || saving} onClick={() => save.mutate({ teamId: team.teamId, phone: value })}>{saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}Save</button>
       </div>;
     })}{!isLoading && !teams.length && <div className="settings-live-empty">No active teams.</div>}</div>
   </section></section>;

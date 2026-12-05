@@ -46,7 +46,7 @@ import { logActivity } from "./activityLogger";
 import { invokeLLM } from "./_core/llm";
 import { getPayRules, DEFAULT_PAY_RULES, type PayRules } from "./settingsRouter";
 import { calculateCleanerJobPayroll, calculateEffectivePayroll, isNewPayrollPeriod } from "./payrollCalculator";
-import { isMigratedBookingVisit, loadMigratedLaunch27Registry, migratedLaunch27CopyIds } from "./launch27MigrationRegistry";
+import { loadMigratedLaunch27Registry, migratedLaunch27CopyIds } from "./launch27MigrationRegistry";
 
 type CleanerJobsAuditRun = {
   runId: string;
@@ -147,7 +147,6 @@ export interface NativeFeedResult { visits: number; created: number; updated: nu
   launch27CopiesRemoved?: number }
 
 const NATIVE_FEED_INACTIVE = ["cancelled", "canceled", "rescheduled", "missing_from_launch27"];
-const phoneKey = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "").slice(-10);
 
 export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, auditRun: CleanerJobsAuditRun): Promise<NativeFeedResult> {
   const result: NativeFeedResult = { visits: 0, created: 0, updated: 0, removed: 0, sameCustomerInLaunch27: 0, teamNotLinked: 0, errors: [] };
@@ -155,22 +154,19 @@ export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, 
     .where(and(eq(leadflowJobs.jobDate, dateStr), isNotNull(leadflowJobs.bookingId), notInArray(leadflowJobs.bookingStatus, NATIVE_FEED_INACTIVE)));
   result.visits = visits.length;
   const registry = await loadMigratedLaunch27Registry(db);
-  const launch27Phones = new Set((await db.select({ phone: cleanerJobs.customerPhone }).from(cleanerJobs)
-    .where(and(eq(cleanerJobs.jobDate, dateStr), sql`${cleanerJobs.bookingId} > 0`, ne(cleanerJobs.bookingStatus, "rescheduled"))))
-    .map((row: { phone: string | null }) => phoneKey(row.phone)).filter(Boolean));
   const keep = new Set<number>(); // cleaner_jobs ids that stay
   for (const visit of visits) {
     try {
-      // A migrated booking's visit is always the operational one (its Launch27 copy is taken out below); other native
-      // bookings keep the Release 1 rule (a customer with a Launch27 row that day keeps only the Launch27 row).
-      const migratedVisit = isMigratedBookingVisit(registry, visit.bookingId);
-      if (!migratedVisit && launch27Phones.has(phoneKey(visit.customerPhone))) { result.sameCustomerInLaunch27++; continue; }
+      // Every active LeadFlow visit is on the operations list (owner, 2026-12-05: a Launch27 row for the same customer
+      // that day no longer keeps it off; a migrated booking's Launch27 copy is still taken out below).
       let team = { id: 0, title: "Unassigned", share: 0 };
       if (visit.teamId !== null) {
         const [scheduling] = await db.select({ launch27TeamId: schedulingTeams.launch27TeamId, name: schedulingTeams.name }).from(schedulingTeams)
           .where(eq(schedulingTeams.id, visit.teamId)).limit(1);
-        if (!scheduling?.launch27TeamId) { result.teamNotLinked++; continue; }
-        team = { id: scheduling.launch27TeamId, title: visit.teamName ?? scheduling.name, share: 0 };
+        if (!scheduling) { result.teamNotLinked++; continue; }
+        // A team without a Launch27 link is still the team on the job (owner, 2026-12-05): its profile is found by the team's
+        // name, the same way an Unassigned visit's is (Settings → Team phones saves its phone on that same profile).
+        team = scheduling.launch27TeamId ? { id: scheduling.launch27TeamId, title: visit.teamName ?? scheduling.name, share: 0 } : { id: 0, title: scheduling.name, share: 0 };
       }
       const profile = await resolveCleanerProfile(db, team);
       const jobData = {

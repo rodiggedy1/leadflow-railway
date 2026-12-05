@@ -196,7 +196,8 @@ describe("Launch27 migration: safety (source checks)", () => {
   it("operations use the LeadFlow visit of migrated bookings; classic payroll reads only its own table; changes refresh operations at once", () => {
     const quality = read("./qualityRouter.ts"), payroll = read("./legacyPayrollProcedures.ts"), bookingsRouter = read("./bookingsRouter.ts");
     expect(quality).toContain("const bookings = result.bookings.filter((booking) => !managedInLeadFlow.has(booking.id));");
-    expect(quality).toContain("if (!migratedVisit && launch27Phones.has(phoneKey(visit.customerPhone))) { result.sameCustomerInLaunch27++; continue; }");
+    // Owner, 2026-12-05: every active LeadFlow visit is on the operations list; a Launch27 row no longer keeps it off.
+    expect(quality).not.toContain("launch27Phones.has(");
     // Payroll is not changed by the migration: classic payroll is exactly as before, and the operations feed stores no pay for native visits.
     expect(payroll).not.toContain("MIGRATED_VISIT_ROW");
     expect(payroll.match(/sql`\(\$\{cleanerJobs\.bookingId\} IS NULL OR \$\{cleanerJobs\.bookingId\} > 0\)`/g)).toHaveLength(2);

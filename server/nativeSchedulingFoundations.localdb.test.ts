@@ -296,19 +296,22 @@ run("Release 1: native scheduling foundations", { timeout: 180_000 }, () => {
     const audit = { runId: "test", implementation: "test", requestRouteOrRuntimeCaller: "test", authenticatedActorId: "1", targetDate: date } as any;
     lateAssignment.calls = [];
     const first = await syncNativeVisitsIntoCleanerJobs(db, date, audit);
-    expect(first).toMatchObject({ created: 2, updated: 0, removed: 0, sameCustomerInLaunch27: 1, teamNotLinked: 1, errors: [] });
+    // Owner, 2026-12-05: every active LeadFlow visit is on the list (a team without a Launch27 link, and a customer who also
+    // has a Launch27 row that day, included).
+    expect(first).toMatchObject({ created: 4, updated: 0, removed: 0, sameCustomerInLaunch27: 0, teamNotLinked: 0, errors: [] });
     const fed = await db.select().from(cleanerJobs).where(eq(cleanerJobs.jobDate, date));
     const mine = fed.filter((r: any) => r.bookingId < 0).sort((a: any, b: any) => b.bookingId - a.bookingId);
-    expect(mine.map((r: any) => r.bookingId).sort()).toEqual([-assigned.firstVisitId, -unassigned.firstVisitId].sort());
+    expect(mine.map((r: any) => r.bookingId).sort()).toEqual([-assigned.firstVisitId, -unassigned.firstVisitId, -unlinked.firstVisitId, -both.firstVisitId].sort());
+    expect(mine.find((r: any) => r.bookingId === -unlinked.firstVisitId)).toMatchObject({ teamName: "Fictional Team No L27", teamId: null, bookingStatus: "assigned" });
     expect(mine.find((r: any) => r.bookingId === -assigned.firstVisitId)).toMatchObject({ teamName: "Fictional Team A", teamId: 777, bookingStatus: "assigned",
       payPercent: null, basePay: null, finalPay: null });
     expect(mine.find((r: any) => r.bookingId === -unassigned.firstVisitId)).toMatchObject({ teamName: "Unassigned", bookingStatus: "unassigned" });
-    expect(fed.filter((r: any) => r.bookingId === 990001).length).toBe(1);                              // the Launch27 row stays the only one
-    expect(lateAssignment.calls.length).toBe(1);
+    expect(fed.filter((r: any) => r.bookingId === 990001).length).toBe(1);                              // the Launch27 row is left as it is
+    expect(lateAssignment.calls.length).toBe(3);
     const again = await syncNativeVisitsIntoCleanerJobs(db, date, audit);
-    expect(again).toMatchObject({ created: 0, updated: 2, removed: 0 });
+    expect(again).toMatchObject({ created: 0, updated: 4, removed: 0 });
     await db.update(leadflowJobs).set({ bookingStatus: "cancelled" }).where(eq(leadflowJobs.id, assigned.firstVisitId));
-    expect(await syncNativeVisitsIntoCleanerJobs(db, date, audit)).toMatchObject({ removed: 1, updated: 1 });
+    expect(await syncNativeVisitsIntoCleanerJobs(db, date, audit)).toMatchObject({ removed: 1, updated: 3 });
     expect((await db.select().from(cleanerJobs).where(eq(cleanerJobs.bookingId, -assigned.firstVisitId))).length).toBe(0);
   });
 
