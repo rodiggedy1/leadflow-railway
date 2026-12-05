@@ -71,7 +71,11 @@ export const SMS_ANSWER_SCHEMA = obj({
     refundRequested: { type: "boolean" },
   })),
   askTeamForEta: { type: "boolean", description: "true only as described in TODAY'S ARRIVAL STATUS; otherwise false." },
+  confirmAppointment: { type: "boolean", description: "true only as described in APPOINTMENT CONFIRMATION; otherwise false." },
+  cleanerArrivedJob: str("the jobKey only as described in CLEANER TEXT; otherwise \"\""),
 });
+/** Added after the first enforced shape (2026-12-05): an answer may come without them. */
+const LATER_FIELDS = new Set(["askTeamForEta", "confirmAppointment", "cleanerArrivedJob"]);
 
 type Json = Record<string, unknown>;
 const isObj = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -134,8 +138,8 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
   let answer: unknown;
   try { answer = JSON.parse(raw.trim()); } catch { return null; }
   // Only an answer in exactly the enforced shape is read here; anything else (today's shape) goes to the lenient reader.
-  // (askTeamForEta, added 2026-12-05, may be missing from an answer in the earlier shape.)
-  const keys = Object.keys(SMS_ANSWER_SCHEMA.properties).filter(key => key !== "askTeamForEta" || (isObj(answer) && key in answer));
+  // (askTeamForEta, confirmAppointment and cleanerArrivedJob, added 2026-12-05, may be missing from an answer in the earlier shape.)
+  const keys = Object.keys(SMS_ANSWER_SCHEMA.properties).filter(key => !LATER_FIELDS.has(key) || (isObj(answer) && key in answer));
   if (!isObj(answer) || Object.keys(answer).length !== keys.length || !keys.every(key => key in answer)) return null;
   if (isObj(answer.bookingQuote) && !Array.isArray(answer.bookingQuote.changes)) return null;
   if (isObj(answer.task) && ("bookingAction" in answer.task || !Array.isArray(answer.task.items))) return null;
@@ -164,5 +168,6 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
   const language = answer.quotePresentationLanguage === "en" || answer.quotePresentationLanguage === "es" ? answer.quotePresentationLanguage : null;
   const complaint = isObj(answer.qualityComplaint) ? { ...answer.qualityComplaint, serviceDate: orNull(answer.qualityComplaint.serviceDate) } : null;
   return { value: { replyText, task, bookingQuote, quoteTextTemplate: null, quotePresentationLanguage: language,
-    ...(complaint ? { qualityComplaint: complaint } : {}), ...(answer.askTeamForEta === true ? { askTeamForEta: true } : {}) }, dropped };
+    ...(complaint ? { qualityComplaint: complaint } : {}), ...(answer.askTeamForEta === true ? { askTeamForEta: true } : {}),
+    ...(answer.confirmAppointment === true ? { confirmAppointment: true } : {}), ...(text(answer.cleanerArrivedJob) ? { cleanerArrivedJob: text(answer.cleanerArrivedJob) } : {}) }, dropped };
 }

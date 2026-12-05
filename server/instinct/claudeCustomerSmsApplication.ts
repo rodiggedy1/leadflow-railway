@@ -44,7 +44,10 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   const { createSmsCustomerRecordsReader, readTodayArrivalForInstinct } = await import("./smsCustomerRecords");
   const { readVoiceCustomerBookingContext } = await import("./voiceCustomerBookingLookup");
   // Texts also see today's live arrival status ("where are the cleaners?", owner 2026-12-05).
-  const readCustomerRecords = createSmsCustomerRecordsReader(db, readVoiceCustomerBookingContext, undefined, undefined, undefined, readTodayArrivalForInstinct);
+  // Cleaner texts see the cleaner's jobs today; a reply to our confirmation text sees the pending confirmation (owner, 2026-12-05).
+  const { readCleanerTodayForInstinct, readPendingConfirmationForInstinct } = await import("./instinctHandledWork");
+  const readCustomerRecords = createSmsCustomerRecordsReader(db, readVoiceCustomerBookingContext, undefined, undefined, undefined, readTodayArrivalForInstinct,
+    { readCleanerToday: (database, phone) => readCleanerTodayForInstinct(database, phone), readConfirmation: readPendingConfirmationForInstinct });
   const { sendSms } = await import("../openphone");
   const { recordSmsQualityComplaintInBackground } = await import("../teamQualitySignals");
   // Owner-approved 2026-12-03: Instinct books new customers by text (Settings switch, ON unless staff turn it off).
@@ -56,6 +59,8 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   let booked: import("./smsQuoteBooking").SmsQuoteBooking[] = [];
   // "Where are the cleaners?" (owner, 2026-12-05): Instinct said it's checking with the team; asked only once the reply is sent.
   let etaRequest: import("./claudeCustomerSmsGeneration").ClaudeCustomerSmsGenerationBinding | null = null;
+  // Cleaner texts and YES confirmations (owner, 2026-12-05): done and checked only once the reply is sent.
+  let handledWork: import("./instinctHandledWork").InstinctHandledWork | null = null;
   const taskStore = createClaudeCustomerTasksStore(db, {
     preparePlan: createSmsBookingQuotePlanPreparer(quoteStore, Date.now, () => { linkPrepared = true; }, booking => { booked.push(booking); }),
   });
@@ -72,7 +77,7 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
     // Owner, 2026-12-02: when nothing usable came back even after the retry (for example the AI service is down), the
     // customer gets the holding text and staff get the task, instead of silence. The checks that keep the reply with the
     // right customer and conversation, and a cancelled run, still stop it.
-    generate: (binding, session, signal) => (etaRequest = null, withHoldingReply(binding.inboundText, signal, () => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
+    generate: (binding, session, signal) => (etaRequest = null, handledWork = null, withHoldingReply(binding.inboundText, signal, () => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
       signal,
       smsBookingQuote: { readState: quoteStore.read },
       readCustomerRecords: readCustomerRecords,
@@ -80,6 +85,7 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       // Phase 2: save the optional complaint label in the background; never awaited by the reply.
       onQualityComplaint: (complaint, generated) => recordSmsQualityComplaintInBackground(complaint, generated),
       onEtaRequest: generated => { etaRequest = generated; },
+      onHandledWork: (work, generated) => { handledWork = { ...work, binding: generated }; },
     }))(binding, session))),
     store: { ...taskStore, prepare: async (claim, plan, failure) => {
       linkPrepared = false;
@@ -127,6 +133,12 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       try { (await import("./etaRequest")).startInstinctEtaRequestInBackground(askedForEta); }
       catch (error) { console.error("[InstinctETA] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
     } else if (askedForEta) console.warn(`[InstinctETA] session ${input.sessionId}: reply not sent (${result?.outcome ?? "error"}); team not asked`);
+    // Record the confirmation / text the customer the team has arrived, then show it (only after the reply was accepted).
+    const work = handledWork as import("./instinctHandledWork").InstinctHandledWork | null;
+    if (work && result?.outcome === "accepted" && work.binding.providerMessageId === input.providerMessageId) {
+      try { (await import("./instinctHandledWork")).startInstinctHandledWorkInBackground(work); }
+      catch (error) { console.error("[InstinctHandled] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
+    } else if (work) console.warn(`[InstinctHandled] session ${input.sessionId}: reply not sent (${result?.outcome ?? "error"}); nothing recorded or sent`);
   }
 }
 

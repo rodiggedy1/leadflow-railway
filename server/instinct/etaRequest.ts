@@ -52,7 +52,18 @@ export async function sourceForMission(db: Db, mission: Pick<CsMission, "session
  * Instinct's reply to that text, as sent. Returns the task ID, or null when it already exists.
  */
 export async function createEtaWaitTask(db: Db, source: EtaTaskSource, reason: string, dedupKey: string): Promise<number | null> {
+  return createInstinctTask(db, source, { title: ETA_WAIT_TASK_TITLE, items: [{ title: reason }] }, dedupKey);
+}
+
+/**
+ * A task on the customer's text (once per key; never closed automatically: it stays under Open until staff mark it done).
+ * Items Instinct already did and checked are ticked by LeadFlow AI (owner, 2026-12-05): a task whose items are all ticked
+ * that way shows as the green "Handled by Instinct" card. The reply shown is Instinct's reply to that text, as sent.
+ */
+export async function createInstinctTask(db: Db, source: EtaTaskSource, content: { title: string; items: Array<{ title: string; done?: boolean }> },
+  dedupKey: string, now: () => number = Date.now): Promise<number | null> {
   const { createClaudeCustomerTaskPersistence } = await import("./claudeCustomerTasksStore");
+  const { LEADFLOW_AI_ACTOR } = await import("../../shared/claudeBookingActions");
   const persistence = createClaudeCustomerTaskPersistence();
   try {
     const id = await db.transaction(async tx => {
@@ -62,16 +73,23 @@ export async function createEtaWaitTask(db: Db, source: EtaTaskSource, reason: s
       const sent = receipt?.status === "SENT" && typeof receipt.generatedDraft === "string" && receipt.generatedDraft.trim();
       const replyText = sent ? String(receipt.generatedDraft) : "No reply was sent for this message.";
       const taskId = await persistence.createTask(tx as never, source, { replyText,
-        task: { title: ETA_WAIT_TASK_TITLE, items: [{ title: reason, evidenceQuote: source.sourceText }] } }, dedupKey);
-      if (taskId === null) throw new Error("ETA_WAIT_TASK_NOT_CREATED");
+        task: { title: content.title, items: content.items.map(item => ({ title: item.title, evidenceQuote: source.sourceText })) } }, dedupKey);
+      if (taskId === null) throw new Error("INSTINCT_TASK_NOT_CREATED");
       const task = persistence.parseTask(await persistence.taskRow(tx as never, taskId));
+      const at = now();
+      content.items.forEach((item, index) => {
+        const saved = task.items[index];
+        if (!item.done || !saved) return;
+        saved.completedBy = LEADFLOW_AI_ACTOR; saved.completedAt = at;
+        task.activity.push({ action: "item_completed", actor: LEADFLOW_AI_ACTOR, at, note: saved.id });
+      });
       await persistence.saveTask(tx as never, { ...task, reply: sent
         ? { text: replyText, status: "sent", providerMessageId: receipt.outboundOpenPhoneId ?? null }
         : { text: replyText, status: "suppressed", providerMessageId: null } } as never);
       return taskId;
     });
     if (id !== null) {
-      log(`staff task #${id} created for session ${source.sessionId}: ${reason}`);
+      console.log(`[InstinctTask] task #${id} created for session ${source.sessionId}: ${content.title} (${content.items.map(item => `${item.done ? "done" : "to do"}: ${item.title}`).join("; ").slice(0, 400)})`);
       try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
     }
     return id;

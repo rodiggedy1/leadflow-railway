@@ -122,9 +122,12 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
   readReturning: (db: Db, phone: string) => Promise<boolean> = readReturningCustomer,
   readCard: (db: Db, phone: string) => Promise<Record<string, unknown> | null> = async (db, phone) => (await import("./customerCard")).readCustomerCard(db, phone),
   /** Today's live arrival status: read for customer texts only (the text path passes readTodayArrivalForInstinct). */
-  readArrival: (db: Db, phone: string) => Promise<Record<string, unknown> | null> = async () => null) {
+  readArrival: (db: Db, phone: string) => Promise<Record<string, unknown> | null> = async () => null,
+  /** Cleaner texts and YES confirmations (owner, 2026-12-05): read for texts only (the text path passes both readers). */
+  handled: { readCleanerToday?: (db: Db, phone: string) => Promise<Record<string, unknown> | null>;
+    readConfirmation?: (db: Db, phone: string) => Promise<Record<string, unknown> | null> } = {}) {
   return async function readSmsCustomerRecords(binding: ClaudeCustomerSmsGenerationBinding): Promise<SmsCustomerRecords> {
-    const [tasks, bookings, visits, returning, card, arrival] = await Promise.allSettled([
+    const [tasks, bookings, visits, returning, card, arrival, cleanerToday, confirmation] = await Promise.allSettled([
       db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}
         AND sessionId = ${binding.sessionId} ORDER BY id DESC LIMIT 200`).then(result => openStaffTasksFromRows((result as any)[0] ?? [])),
       readBookings(db, binding.fromPhone).then(modelBookingContext),
@@ -132,10 +135,15 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
       readReturning(db, binding.fromPhone),
       readCard(db, binding.fromPhone),
       readArrival(db, binding.fromPhone),
+      (handled.readCleanerToday ?? (async () => null))(db, binding.fromPhone),
+      (handled.readConfirmation ?? (async () => null))(db, binding.fromPhone),
     ]);
     // "Where are the cleaners?" (owner, 2026-12-05): today's live arrival status, only when there is a cleaning today.
     // A failed read is logged and left out (Instinct then has no live status and hands the question to staff).
     if (arrival.status === "rejected") console.warn(`[InstinctETA] today's arrival status unavailable for session ${binding.sessionId}: ${String((arrival.reason as Error)?.message ?? arrival.reason).slice(0, 200)}`);
+    // A failed read is logged and left out (Instinct then answers as usual, adding a task when it can't).
+    if (cleanerToday.status === "rejected") console.warn(`[InstinctHandled] cleaner's jobs today unavailable for session ${binding.sessionId}: ${String((cleanerToday.reason as Error)?.message ?? cleanerToday.reason).slice(0, 200)}`);
+    if (confirmation.status === "rejected") console.warn(`[InstinctHandled] pending confirmation unavailable for session ${binding.sessionId}: ${String((confirmation.reason as Error)?.message ?? confirmation.reason).slice(0, 200)}`);
     const unavailableRecords: SmsCustomerRecords["unavailableRecords"] = [];
     if (tasks.status === "rejected") unavailableRecords.push("openStaffTasks");
     if (bookings.status === "rejected") unavailableRecords.push("bookings");
@@ -145,7 +153,9 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
       // Step 2 (owner, 2026-12-01): the customer card (bookings, prices, payment, last cleaning) when this number has one.
       bookingContext: bookings.status === "fulfilled" ? { ...withLeadflowUpcoming(bookings.value, upcoming), ...(scheduled ? { scheduledVisits: scheduled } : {}),
         ...(card.status === "fulfilled" && card.value ? { customerCard: card.value } : {}),
-        ...(arrival.status === "fulfilled" && arrival.value ? { todayArrival: arrival.value } : {}) } : null, unavailableRecords,
+        ...(arrival.status === "fulfilled" && arrival.value ? { todayArrival: arrival.value } : {}),
+        ...(cleanerToday.status === "fulfilled" && cleanerToday.value ? { cleanerToday: cleanerToday.value } : {}),
+        ...(confirmation.status === "fulfilled" && confirmation.value ? { appointmentConfirmation: confirmation.value } : {}) } : null, unavailableRecords,
       ...(returning.status === "fulfilled" && returning.value ? { returningCustomer: true } : {}) };
   };
 }
