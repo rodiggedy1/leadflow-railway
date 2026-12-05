@@ -204,6 +204,21 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect((await jobOf(c3.next)).customerNotes).toContain("Please use the side door.");
   });
 
+  it("INSTRUCTIONS while the team is on the way or already working (owner, 2026-12-05: never a requirement): saved, team texted, customer confirmed", async () => {
+    for (const [jobStatus, started] of [["on_the_way", false], ["in_progress", true]] as const) {
+      const quote = "Code is 0404. The team can park in the rear and go through the back door.";
+      const c = await customer({ nextInDays: 0 });
+      await pool.query("INSERT INTO cleaner_portal_job_progress (leadflowJobId, cleanerProfileId, teamId, jobStatus, startedAt, createdAt, updatedAt) VALUES (?, 1, 1, ?, ?, NOW(), NOW())",
+        [c.next, jobStatus, started ? new Date() : null]);
+      const a = await request(c, quote, { type: "update_instructions", ...base(c.nextDate, quote), scope: "visit", instructions: "Door code 0404. Park in the rear and use the back door." });
+      const f = fakes();
+      expect(await runBookingAutopilot(db, a.id, f.deps)).toBe("resolved");
+      expect((await jobOf(c.next)).customerNotes).toContain("Door code 0404. Park in the rear and use the back door.");
+      expect(f.texts.map(t => t.to)).toEqual(["+13025550901", c.phone]); // the team first, then the customer
+      expect((await view(a.id)).record.autopilot!.remaining).toEqual([]);
+    }
+  });
+
   // LeadFlow first (owner, 2026-12-01, migration finished): Launch27 still holds a copy, but a customer with a LeadFlow booking is
   // handled in LeadFlow, for every kind of change; and cancelling one appointment of a recurring booking is a skip.
   it("LeadFlow first: 'cancel my cleaning this week' from a customer also in Launch27 skips that appointment in LeadFlow; the Launch27 copy is untouched", async () => {

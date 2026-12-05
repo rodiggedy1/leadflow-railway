@@ -9,7 +9,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import {
-  bookingCashAppPayments, bookingPaymentProfiles, bookings, bookingSeries, cleanerPortalJobProgress, cleanerProfiles, leadflowJobs,
+  bookingCashAppPayments, bookingPaymentProfiles, bookings, bookingSeries, cleanerProfiles, leadflowJobs,
   opsChatMessages, paymentAuthorizations, schedulingTeams,
 } from "../../drizzle/schema";
 import {
@@ -65,7 +65,6 @@ const bookingClosed = (row: { status: string; recurrence: string }) => {
   const status = row.status.toLowerCase();
   return CLOSED_BOOKING.has(status) && !(status === "completed" && row.recurrence !== "one-time");
 };
-const NOT_STARTED_PROGRESS = new Set(["assigned", "new", "not_started"]);
 /** Cancellation only when no money has moved and no hold exists; everything else is a staff payment decision. */
 const PAYMENT_SAFE_FOR_CANCEL = new Set(["not_started", "card_on_file"]);
 const ACTIVE_HOLD = ["authorized", "pending_card"];
@@ -478,9 +477,8 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   if (bookingClosed(booking)) manual.push(`The booking is ${booking.status}.`);
   if (job.jobDate < today) manual.push("That visit is in the past.");
   if (!previousTime) manual.push("The visit's current time is unavailable.");
-  const [progress] = await q.select({ jobStatus: cleanerPortalJobProgress.jobStatus, startedAt: cleanerPortalJobProgress.startedAt })
-    .from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
-  if (progress && (progress.startedAt !== null || !NOT_STARTED_PROGRESS.has(progress.jobStatus))) manual.push("The cleaners have already started this visit.");
+  // The team being on the way or already working no longer stops a change (owner, 2026-12-05: "I never asked for this
+  // requirement"; customer instructions sent while the team is on the way must reach the team).
   // A visit time that differs from the booking's arrival window no longer stops a change (owner, 2026-12-01).
   const late = isCustomerPortalRescheduleWithin24Hours({ scheduledAt: job.serviceDateTime, scheduledDate: job.jobDate, now });
   if (phaseA) {
