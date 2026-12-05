@@ -374,4 +374,26 @@ run("where are the cleaners: real local TiDB, fake texts", { timeout: 30_000 }, 
     expect(sent).toEqual([{ to: teamPhone, content: `Hi Fake, your customer Fiona Fictional is asking for your ETA. What time do you expect to arrive?` }]);
     expect(await missionFor(row.id)).toMatchObject({ status: "waiting", cleanerPhone: teamPhone });
   });
+
+  it("an existing assigned booking with NO field job, never touched by anyone: the customer asks → the team is texted (and nothing else is sent)", async () => {
+    const { startInstinctEtaRequest } = await import("./etaRequest");
+    const { schedulingTeams } = await import("../../drizzle/schema");
+    await new Promise(resolve => setTimeout(resolve, 500)); // let the previous test's background check finish
+    const c = await customer();
+    const teamName = `Untouched Team ${seq}`;
+    const teamId = Number((await db.insert(schedulingTeams).values({ name: teamName }))[0].insertId);   // no Launch27 link
+    const teamPhone = `+1302555${String(8500 + seq).padStart(4, "0")}`;
+    await db.insert(cleanerProfiles).values({ name: teamName, phone: teamPhone, isActive: 1 });
+    // The Booking CRM's appointment today with that team, and no field job at all (as for Rohan's booking).
+    await db.update(leadflowJobs).set({ origin: "native", bookingId: 750000 + seq, launch27BookingId: null, teamId, teamName }).where(eq(leadflowJobs.id, c.leadflowJobId));
+    await db.delete(cleanerJobs).where(eq(cleanerJobs.id, c.cleanerJobId));
+    expect(await db.select().from(cleanerJobs).where(eq(cleanerJobs.bookingId, -c.leadflowJobId))).toEqual([]);
+    sent.length = 0;
+    expect(await startInstinctEtaRequest(db, c.binding as any, { now: () => NOW, isPaused: async () => false })).toBe("asked");
+    const [row] = await db.select().from(cleanerJobs).where(eq(cleanerJobs.bookingId, -c.leadflowJobId));
+    expect(row).toMatchObject({ jobDate: TODAY, teamName, bookingStatus: "assigned", customerPhone: c.phone });
+    expect(await missionFor(row.id)).toMatchObject({ status: "waiting", cleanerPhone: teamPhone });
+    await new Promise(resolve => setTimeout(resolve, 500));
+    expect(sent).toEqual([{ to: teamPhone, content: `Hi Untouched, your customer Fiona Fictional is asking for your ETA. What time do you expect to arrive?` }]);
+  });
 });

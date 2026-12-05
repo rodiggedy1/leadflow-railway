@@ -219,6 +219,20 @@ export function startInternalCron(): void {
     }
   }, { timezone: "America/New_York" });
 
+  // ── Field jobs list: every 5 minutes (owner, 2026-12-05) ─────────────────────
+  // Every active LeadFlow appointment of today and tomorrow is on the field jobs list, without Sync or re-saving a booking.
+  // It only fills in the list (no new-assignment text); the field automations then work from it as they always have.
+  cron.schedule("0 */5 * * * *", async () => {
+    try {
+      const { reconcileNativeFieldJobs, nativeFieldJobsCheckDates } = await import("./nativeOperationsRefresh");
+      const result = await reconcileNativeFieldJobs(nativeFieldJobsCheckDates(), "scheduled check");
+      await recordHeartbeat("native-field-jobs", `dates: ${result.dates.join(", ")}, added: ${result.created}, removed: ${result.removed}, errors: ${result.errors.length}`, result.created + result.removed > 0);
+    } catch (err) {
+      console.error("[InternalCron] Field jobs check failed:", err);
+      await recordHeartbeat("native-field-jobs", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+
   // ── Silence follow-up: every 5 minutes ──────────────────────────────────────
   // Nudges leads who haven't replied 5+ minutes after the AI sent a message.
   // ── Ops follow-up due-time reminders: every 5 minutes ────────────────────────

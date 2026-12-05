@@ -207,14 +207,36 @@ export function projectTodayArrival(input: { nowMs: number; visits: PortalVisitR
 
 const teamProfile = alias(cleanerProfiles, "team_profile");
 
-/** Read today's records for this phone (read-only) and project them. Null arrival = no cleaning today. */
+/** Read today's records for this phone and project them. Null arrival = no cleaning today. */
 export async function readTodayArrivalStatus(db: Db, phone: string, nowMs = Date.now()): Promise<TodayArrivalResult> {
   const digits = extractUSDigits(typeof phone === "string" ? phone : "");
   if (!digits) return { arrival: null, askTarget: null };
   const today = easternDate(nowMs);
-  const [visits, jobs] = await Promise.all([
+  let [visits, jobs] = await readToday(db, digits, today);
+  // A LeadFlow appointment today that is not on the field jobs list yet is put on it now (the same automatic check that
+  // runs every 5 minutes; it sends nothing), so the team can be asked without anyone touching the booking.
+  const missing = visits.filter(v => v.nativeBookingId !== null && !CANCELLED.has(String(v.bookingStatus ?? "").toLowerCase()) && !v.missingFromSourceAt
+    && !jobs.some(j => j.bookingId === -v.id));
+  if (missing.length) {
+    await (await import("../nativeOperationsRefresh")).reconcileNativeFieldJobs([today], "Instinct reading today's cleaning");
+    [visits, jobs] = await readToday(db, digits, today);
+  }
+  const jobIds = jobs.map(j => j.id);
+  // Every ask for these jobs (a job is one day's cleaning), in any status, so one ask per cleaning holds after it is
+  // answered or closed by staff.
+  const asks = jobIds.length ? await db.select({ id: csMissions.id, jobId: csMissions.jobId, status: csMissions.status, createdAt: csMissions.createdAt })
+    .from(csMissions)
+    .where(and(eq(csMissions.missionType, "GET_ETA"), inArray(csMissions.jobId, jobIds))) : [];
+  const result = projectTodayArrival({ nowMs, visits: visits as PortalVisitRow[], jobs: jobs as FieldJobRow[], asks: asks as EtaAskRow[] });
+  console.log(`[InstinctETA] today for …${digits.slice(-4)} at ${easternTime(nowMs)}: askTeam=${result.arrival?.askTeam ?? "none"} (${result.reason ?? ""})${result.trace ? ` — ${result.trace}` : ""}`);
+  return result;
+}
+
+/** Today's LeadFlow visits and field jobs for this phone (read-only). */
+function readToday(db: Db, digits: string, today: string) {
+  return Promise.all([
     db.select({
-      id: leadflowJobs.id, launch27BookingId: leadflowJobs.launch27BookingId, serviceDateTime: leadflowJobs.serviceDateTime, teamName: leadflowJobs.teamName,
+      id: leadflowJobs.id, nativeBookingId: leadflowJobs.bookingId, launch27BookingId: leadflowJobs.launch27BookingId, serviceDateTime: leadflowJobs.serviceDateTime, teamName: leadflowJobs.teamName,
       bookingStatus: leadflowJobs.bookingStatus, missingFromSourceAt: leadflowJobs.missingFromLaunch27At, progressStatus: cleanerPortalJobProgress.jobStatus,
       progressEtaTimestamp: cleanerPortalJobProgress.etaTimestamp, progressEtaTimeStr: cleanerPortalJobProgress.etaTimeStr,
       arrivedAt: cleanerPortalJobProgress.arrivedAt, startedAt: cleanerPortalJobProgress.startedAt, progressUpdatedAt: cleanerPortalJobProgress.updatedAt,
@@ -235,13 +257,4 @@ export async function readTodayArrivalStatus(db: Db, phone: string, nowMs = Date
       .where(and(eq(cleanerJobs.jobDate, today), sql`RIGHT(REGEXP_REPLACE(${cleanerJobs.customerPhone}, '[^0-9]', ''), 10) = ${digits}`))
       .orderBy(asc(cleanerJobs.id)),
   ]);
-  const jobIds = jobs.map(j => j.id);
-  // Every ask for these jobs (a job is one day's cleaning), in any status, so one ask per cleaning holds after it is
-  // answered or closed by staff.
-  const asks = jobIds.length ? await db.select({ id: csMissions.id, jobId: csMissions.jobId, status: csMissions.status, createdAt: csMissions.createdAt })
-    .from(csMissions)
-    .where(and(eq(csMissions.missionType, "GET_ETA"), inArray(csMissions.jobId, jobIds))) : [];
-  const result = projectTodayArrival({ nowMs, visits: visits as PortalVisitRow[], jobs: jobs as FieldJobRow[], asks: asks as EtaAskRow[] });
-  console.log(`[InstinctETA] today for …${digits.slice(-4)} at ${easternTime(nowMs)}: askTeam=${result.arrival?.askTeam ?? "none"} (${result.reason ?? ""})${result.trace ? ` — ${result.trace}` : ""}`);
-  return result;
 }
