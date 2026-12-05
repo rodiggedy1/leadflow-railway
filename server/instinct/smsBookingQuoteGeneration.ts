@@ -45,6 +45,9 @@ export type SmsBookingQuoteGenerationOptions = ClaudeCustomerSmsGenerationOption
   /** Optional quality-complaint label (Phase 2). Called once, after the reply plan is final, with an independently
    * validated label. Never awaited; an error here never changes the reply, task or booking action. */
   onQualityComplaint?: (complaint: SmsQualityComplaint, binding: ClaudeCustomerSmsGenerationBinding) => void;
+  /** "Where are the cleaners?" (owner, 2026-12-05): called once, after the reply plan is final, when Instinct asked to check
+   * with the team and today's status allows it. The caller starts the existing Get ETA only after the reply is sent. */
+  onEtaRequest?: (binding: ClaudeCustomerSmsGenerationBinding) => void;
 };
 
 const extendedReplySchema = customerReplyPlanSchema.extend({
@@ -54,6 +57,8 @@ const extendedReplySchema = customerReplyPlanSchema.extend({
   quotePresentationLanguage: z.enum(["en", "es"]).nullable().optional().default(null),
   // Optional label, accepted in any shape here and validated separately, so it can never fail the reply.
   qualityComplaint: z.unknown().optional(),
+  // Instinct is checking with the team for an ETA (owner, 2026-12-05). Acted on only when todayArrival.askTeam is "allowed".
+  askTeamForEta: z.boolean().optional(),
 }).strict();
 type ExtendedReply = z.infer<typeof extendedReplySchema>;
 const fail = (code: string): never => { throw new Error(code); };
@@ -88,6 +93,16 @@ export const SMS_CUSTOMER_CARD_INSTRUCTIONS = `CUSTOMER CARD (bookingContext.cus
 /** Phase 2 (owner-approved): one optional label field added to the same response. No other instruction changes. */
 export const SMS_QUALITY_COMPLAINT_INSTRUCTIONS = `OPTIONAL QUALITY COMPLAINT LABEL (internal data only, never shown to the customer):
 The strict JSON object above may include ONE more optional field, "qualityComplaint". Include it only when the CURRENT incomingMessage itself reports dissatisfaction or a problem with a cleaning or with our service: {"category":"cleaning_quality"|"team_service"|"office_service"|"pricing_billing"|"scheduling"|"other","severity":"low"|"medium"|"high","evidenceQuotes":["exact literal quote from CURRENT incomingMessage"],"serviceDate":"YYYY-MM-DD"|null,"recleanRequested":true|false,"refundRequested":true|false}. cleaning_quality = the cleaning itself (missed areas, dirty, not done properly, damage). team_service = the cleaners' conduct, lateness, no-show or rushing. office_service = office or communication. pricing_billing = prices, charges, payments or refunds about billing. scheduling = booking or rescheduling problems. severity: high for damage, safety, no-show or a demand for a refund; medium for a clear problem; low for a minor remark. serviceDate only when the customer states the date of the visit, otherwise null. Never infer a team, visit or customer identity. Omit the field (or use null) for ordinary questions, praise, booking requests and anything else. The label never changes replyText, task, bookingAction or bookingQuote: write those exactly as you would without it.`;
+
+/** "Where are the cleaners?" (gap #5, owner-approved 2026-12-05). Given to the AI ONLY when the customer has a cleaning
+ * today (bookingContext.todayArrival). */
+export const SMS_TODAY_ARRIVAL_INSTRUCTIONS = `TODAY'S ARRIVAL STATUS (bookingContext.todayArrival: live facts about the customer's cleaning TODAY from the cleaner app, the call with the cleaner and the cleaner's texts; times are Eastern; currentTime is now). Use it whenever the customer asks where the team is, when they will arrive, or whether they are coming or running late. Answer ONLY from it: never guess, estimate or promise a time it doesn't show.
+- expectedArrival shown (status arrival_time_given, on_the_way or running_late): give that time ("around 10:45 AM"). Say the team is on the way only when status is on_the_way. running_late: say they're running a little behind (with runningLateBy when shown) and give the time.
+- arrived, cleaning_in_progress or finished: say so (arrivedAt or startedAt when shown). If the customer says the team isn't there, say you're checking right away and add a task.
+- issue_reported: say you're checking with the team and add a task; don't describe the issue.
+- no_update: there is no current update (earlierEtaPassed is a time that has passed: never give it as the arrival time). Then askTeam decides. allowed: set askTeamForEta to true and say you're checking with the team now and will text them as soon as you hear back (LeadFlow texts the team right after your reply; never say you already heard from them). already_asked (teamAskedAt shown): say you've already asked the team and will text them as soon as you hear back; no task. too_early: give the scheduled time (and the arrival window when bookingContext shows one); no task. not_possible: say you're checking with the team and add a task titled "Customer is asking for the team's ETA".
+- Several cleanings today: answer about the one the customer means.
+askTeamForEta is true ONLY when askTeam is allowed and the CURRENT incomingMessage asks about the team's arrival; otherwise false.`;
 
 /** Exposed for prompt-contract tests; the existing email/shared prompts are not changed. */
 export const SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS = `${SMS_BOOKING_QUOTE_INSTRUCTIONS}\n\n${TEMPLATE_INSTRUCTIONS}`;
@@ -130,6 +145,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     let records: SmsCustomerRecords | undefined, recordsLoaded = false;
     // The label from the attempt that produced the final reply plan (set just before each successful return).
     let qualityLabel: unknown;
+    // Whether the final answer asked to check with the team (same rule: set just before each successful return).
+    let askTeam = false;
     const result = await recovery.run(async () => {
     if (!recordsLoaded && options.readCustomerRecords) {
       recordsLoaded = true;
@@ -179,7 +196,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
           ...(records ? { bookingContext: records.bookingContext, openStaffTasks: records.openStaffTasks, unavailableRecords: records.unavailableRecords } : {}),
         } };
         request = { ...runnerOptions,
-          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
+          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
           userPrompt: JSON.stringify(indexedPayload),
           // The answer's shape is enforced by the Claude API (owner, 2026-12-02); the instructions are unchanged by it.
           outputSchema: SMS_ANSWER_SCHEMA,
@@ -207,7 +224,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       ? { ...generated, replyText: generated.replyText.replace(/\{\{[^{}]*\}\}/g, "").replace(/[{}]/g, "").replace(/[ \t]{2,}/g, " ").trim() || generated.replyText.replace(/[{}]/g, "") }
       : generated;
     if (output.bookingQuote === null) {
-      qualityLabel = output.qualityComplaint;
+      qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true;
       return withDroppedNote(plan, dropped, binding.inboundText);
     }
     const update = output.bookingQuote;
@@ -227,22 +244,34 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     const presentation = complete && advanced.preview?.success
       ? createSmsBookingQuotePresentation(advanced.preview.priceSnapshot, true, language) : null;
     const missingQuestion = createSmsBookingQuoteMissingQuestion(advanced, update.action, language);
-    qualityLabel = output.qualityComplaint;
+    qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true;
     return withDroppedNote({ ...plan, replyText: missingQuestion ?? plan.replyText,
       smsBookingQuote: { previous, update, originalConversation, quoteTextTemplate: presentation,
         ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } }, dropped, binding.inboundText);
     } catch (error) {
       // A quote update that can't be used is left out; the reply still goes out (owner, 2026-12-02).
       if (options.signal?.aborted) throw error;
-      qualityLabel = output.qualityComplaint;
+      qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true;
       const code = error instanceof Error ? error.message.slice(0, 60) : "unknown";
       console.warn("[SmsBookingQuote] quote update left out; reply kept", { code });
       return withDroppedNote(plan, [...dropped, `the quote update (${code})`], binding.inboundText);
     }
     });
     reportQualityComplaint(qualityLabel, binding, options.onQualityComplaint);
+    reportEtaRequest(askTeam, records, binding, options.onEtaRequest);
     return result;
   };
+}
+
+/** The ask goes ahead only when today's status (read by LeadFlow, not the AI) allows it. Never alters the reply plan. */
+function reportEtaRequest(asked: boolean, records: SmsCustomerRecords | undefined, binding: ClaudeCustomerSmsGenerationBinding,
+  onEtaRequest: SmsBookingQuoteGenerationOptions["onEtaRequest"]): void {
+  if (!asked) return;
+  try {
+    const askTeam = (records?.bookingContext?.todayArrival as { askTeam?: unknown } | undefined)?.askTeam;
+    if (askTeam !== "allowed") { console.warn(`[InstinctETA] ETA ask ignored for session ${binding.sessionId}: today's status says ${String(askTeam ?? "no cleaning today")}`); return; }
+    onEtaRequest?.(binding);
+  } catch { /* the reply plan is already final and is returned unchanged */ }
 }
 
 /** Independent validation of the optional label. Never throws and never alters the returned reply plan. */

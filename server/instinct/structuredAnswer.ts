@@ -70,6 +70,7 @@ export const SMS_ANSWER_SCHEMA = obj({
     recleanRequested: { type: "boolean" },
     refundRequested: { type: "boolean" },
   })),
+  askTeamForEta: { type: "boolean", description: "true only as described in TODAY'S ARRIVAL STATUS; otherwise false." },
 });
 
 type Json = Record<string, unknown>;
@@ -133,7 +134,8 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
   let answer: unknown;
   try { answer = JSON.parse(raw.trim()); } catch { return null; }
   // Only an answer in exactly the enforced shape is read here; anything else (today's shape) goes to the lenient reader.
-  const keys = Object.keys(SMS_ANSWER_SCHEMA.properties);
+  // (askTeamForEta, added 2026-12-05, may be missing from an answer in the earlier shape.)
+  const keys = Object.keys(SMS_ANSWER_SCHEMA.properties).filter(key => key !== "askTeamForEta" || (isObj(answer) && key in answer));
   if (!isObj(answer) || Object.keys(answer).length !== keys.length || !keys.every(key => key in answer)) return null;
   if (isObj(answer.bookingQuote) && !Array.isArray(answer.bookingQuote.changes)) return null;
   if (isObj(answer.task) && ("bookingAction" in answer.task || !Array.isArray(answer.task.items))) return null;
@@ -162,5 +164,5 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
   const language = answer.quotePresentationLanguage === "en" || answer.quotePresentationLanguage === "es" ? answer.quotePresentationLanguage : null;
   const complaint = isObj(answer.qualityComplaint) ? { ...answer.qualityComplaint, serviceDate: orNull(answer.qualityComplaint.serviceDate) } : null;
   return { value: { replyText, task, bookingQuote, quoteTextTemplate: null, quotePresentationLanguage: language,
-    ...(complaint ? { qualityComplaint: complaint } : {}) }, dropped };
+    ...(complaint ? { qualityComplaint: complaint } : {}), ...(answer.askTeamForEta === true ? { askTeamForEta: true } : {}) }, dropped };
 }

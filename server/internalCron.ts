@@ -989,6 +989,17 @@ export function startInternalCron(): void {
         console.error(`[InternalCron] EtaCallTrigger failed after ${ms}ms:`, msg);
         await recordHeartbeat("eta-call-trigger", `error: ${msg}`, false);
       }
+      // "Where are the cleaners?" (owner, 2026-12-05): Instinct's ETA asks with no cleaner answer after 15 minutes become a
+      // staff task. Separate from the ETA calls above, so a failure in one never stops the other.
+      try {
+        const db = await getDb();
+        if (db) {
+          const followUp = await (await import("./instinct/etaRequest")).runInstinctEtaFollowUps(db);
+          if (followUp.tasks > 0) console.log(`[InstinctETA] follow-up: ${followUp.tasks} staff task(s) from ${followUp.checked} unanswered ask(s)`);
+        }
+      } catch (err) {
+        console.error("[InstinctETA] follow-up check failed:", err instanceof Error ? err.message.slice(0, 200) : String(err));
+      }
     }, { timezone: "America/New_York" });
   }
 

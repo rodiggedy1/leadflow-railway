@@ -109,21 +109,33 @@ async function readReturningCustomer(db: Db, phone: string): Promise<boolean> {
   return Boolean(row);
 }
 
+/** Today's live arrival status for Instinct's text replies (gap #5, owner 2026-12-05); null when no cleaning today. */
+export async function readTodayArrivalForInstinct(db: Db, phone: string): Promise<Record<string, unknown> | null> {
+  const { readTodayArrivalStatus } = await import("./todayArrivalStatus");
+  return (await readTodayArrivalStatus(db, phone)).arrival as Record<string, unknown> | null;
+}
+
 /** Each lookup is independent: a failed one is reported as unavailable and never blocks the reply. A failed appointment
  * list is simply left out (the booking information above is unchanged). */
 export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, phone: string) => Promise<VoiceCustomerBookingContext>,
   readVisits: (db: Db, phone: string) => Promise<UpcomingVisit[]> = readUpcomingVisits,
   readReturning: (db: Db, phone: string) => Promise<boolean> = readReturningCustomer,
-  readCard: (db: Db, phone: string) => Promise<Record<string, unknown> | null> = async (db, phone) => (await import("./customerCard")).readCustomerCard(db, phone)) {
+  readCard: (db: Db, phone: string) => Promise<Record<string, unknown> | null> = async (db, phone) => (await import("./customerCard")).readCustomerCard(db, phone),
+  /** Today's live arrival status: read for customer texts only (the text path passes readTodayArrivalForInstinct). */
+  readArrival: (db: Db, phone: string) => Promise<Record<string, unknown> | null> = async () => null) {
   return async function readSmsCustomerRecords(binding: ClaudeCustomerSmsGenerationBinding): Promise<SmsCustomerRecords> {
-    const [tasks, bookings, visits, returning, card] = await Promise.allSettled([
+    const [tasks, bookings, visits, returning, card, arrival] = await Promise.allSettled([
       db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}
         AND sessionId = ${binding.sessionId} ORDER BY id DESC LIMIT 200`).then(result => openStaffTasksFromRows((result as any)[0] ?? [])),
       readBookings(db, binding.fromPhone).then(modelBookingContext),
       readVisits(db, binding.fromPhone),
       readReturning(db, binding.fromPhone),
       readCard(db, binding.fromPhone),
+      readArrival(db, binding.fromPhone),
     ]);
+    // "Where are the cleaners?" (owner, 2026-12-05): today's live arrival status, only when there is a cleaning today.
+    // A failed read is logged and left out (Instinct then has no live status and hands the question to staff).
+    if (arrival.status === "rejected") console.warn(`[InstinctETA] today's arrival status unavailable for session ${binding.sessionId}: ${String((arrival.reason as Error)?.message ?? arrival.reason).slice(0, 200)}`);
     const unavailableRecords: SmsCustomerRecords["unavailableRecords"] = [];
     if (tasks.status === "rejected") unavailableRecords.push("openStaffTasks");
     if (bookings.status === "rejected") unavailableRecords.push("bookings");
@@ -132,7 +144,8 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
     return { openStaffTasks: tasks.status === "fulfilled" ? tasks.value : null,
       // Step 2 (owner, 2026-12-01): the customer card (bookings, prices, payment, last cleaning) when this number has one.
       bookingContext: bookings.status === "fulfilled" ? { ...withLeadflowUpcoming(bookings.value, upcoming), ...(scheduled ? { scheduledVisits: scheduled } : {}),
-        ...(card.status === "fulfilled" && card.value ? { customerCard: card.value } : {}) } : null, unavailableRecords,
+        ...(card.status === "fulfilled" && card.value ? { customerCard: card.value } : {}),
+        ...(arrival.status === "fulfilled" && arrival.value ? { todayArrival: arrival.value } : {}) } : null, unavailableRecords,
       ...(returning.status === "fulfilled" && returning.value ? { returningCustomer: true } : {}) };
   };
 }

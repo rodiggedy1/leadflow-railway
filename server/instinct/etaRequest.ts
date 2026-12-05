@@ -1,0 +1,207 @@
+/**
+ * "Where are the cleaners?" (gap #5, owner-approved 2026-12-05).
+ * Part 2: after Instinct's reply ("I'm checking with the team") is sent, LeadFlow starts the EXISTING Get ETA mission (the
+ * same one staff start with the Get ETA button): it texts the cleaner with the existing wording. Only when today's status
+ * allows it (exactly one cleaning today, no update, not started, a cleaner phone on file, never asked before). One ask per
+ * cleaning: the mission's own dedup key, plus "any earlier ask for this job" in today's status.
+ * Anything that stops the ask becomes a staff task ("Customer is waiting for an ETA"), so the customer is never left waiting.
+ * Part 4: an Instinct ask with no answer after 15 minutes becomes the same staff task (from the 2-minute ETA job).
+ * Every outcome is logged with [InstinctETA].
+ */
+import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { csMissions, type CsMission } from "../../drizzle/schema";
+import type { getDb } from "../db";
+import type { ClaudeCustomerSmsGenerationBinding } from "./claudeCustomerSmsGeneration";
+
+type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
+const CAPABILITY = "claude_customer_reply_v1";
+export const INSTINCT_ETA_AGENT = "Instinct";
+export const ETA_WAIT_TASK_TITLE = "Customer is waiting for an ETA";
+/** No answer from the cleaner after this long: staff take over (owner, 2026-12-05, decision 2). */
+export const ETA_NO_ANSWER_AFTER_MS = 15 * 60_000;
+const FOLLOW_UP_WINDOW_MS = 12 * 3_600_000;
+const rows = (result: unknown): Record<string, any>[] => (result as any)[0];
+const log = (message: string) => console.log(`[InstinctETA] ${message}`);
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 200);
+export const etaMissionKey = (cleanerJobId: number) => `GET_ETA:job:${cleanerJobId}`;
+
+/** The customer's text a task is about (same identity fields as Instinct's own tasks). */
+export interface EtaTaskSource {
+  sessionId: number; customerName: string | null; customerPhone: string; sourceMessageId: string; sourceText: string;
+  receivedAt: number; receivingPhoneNumberId: string; receivingPhoneNumber: string;
+}
+export const sourceFromBinding = (binding: ClaudeCustomerSmsGenerationBinding): EtaTaskSource => ({
+  sessionId: binding.sessionId, customerName: binding.customerName, customerPhone: binding.fromPhone, sourceMessageId: binding.providerMessageId,
+  sourceText: binding.inboundText, receivedAt: binding.receivedAt, receivingPhoneNumberId: binding.receivingPhoneNumberId,
+  receivingPhoneNumber: binding.receivingPhoneNumber });
+
+/** The customer text that led to this mission: Instinct's latest reply receipt in the conversation from before the mission. */
+export async function sourceForMission(db: Db, mission: Pick<CsMission, "sessionId" | "createdAt">): Promise<EtaTaskSource | null> {
+  const [receipt] = rows(await db.execute(sql`SELECT resolvedContext FROM madison_sms_drafts WHERE sessionId = ${mission.sessionId}
+    AND capability = ${CAPABILITY} AND createdAt <= ${new Date(new Date(mission.createdAt).getTime() + 1000)} ORDER BY id DESC LIMIT 1`));
+  if (!receipt) return null;
+  try {
+    const binding = typeof receipt.resolvedContext === "string" ? JSON.parse(receipt.resolvedContext) : receipt.resolvedContext;
+    if (!binding || typeof binding.providerMessageId !== "string" || typeof binding.fromPhone !== "string") return null;
+    return sourceFromBinding(binding as ClaudeCustomerSmsGenerationBinding);
+  } catch { return null; }
+}
+
+/**
+ * Staff task "Customer is waiting for an ETA" (once per key; never closed automatically). The reply shown on the card is
+ * Instinct's reply to that text, as sent. Returns the task ID, or null when it already exists.
+ */
+export async function createEtaWaitTask(db: Db, source: EtaTaskSource, reason: string, dedupKey: string): Promise<number | null> {
+  const { createClaudeCustomerTaskPersistence } = await import("./claudeCustomerTasksStore");
+  const persistence = createClaudeCustomerTaskPersistence();
+  try {
+    const id = await db.transaction(async tx => {
+      if (rows(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${dedupKey} FOR UPDATE`)).length) return null;
+      const [receipt] = rows(await tx.execute(sql`SELECT status, generatedDraft, outboundOpenPhoneId FROM madison_sms_drafts
+        WHERE inboundOpenPhoneId = ${source.sourceMessageId} AND capability = ${CAPABILITY} LIMIT 1`));
+      const sent = receipt?.status === "SENT" && typeof receipt.generatedDraft === "string" && receipt.generatedDraft.trim();
+      const replyText = sent ? String(receipt.generatedDraft) : "No reply was sent for this message.";
+      const taskId = await persistence.createTask(tx as never, source, { replyText,
+        task: { title: ETA_WAIT_TASK_TITLE, items: [{ title: reason, evidenceQuote: source.sourceText }] } }, dedupKey);
+      if (taskId === null) throw new Error("ETA_WAIT_TASK_NOT_CREATED");
+      const task = persistence.parseTask(await persistence.taskRow(tx as never, taskId));
+      await persistence.saveTask(tx as never, { ...task, reply: sent
+        ? { text: replyText, status: "sent", providerMessageId: receipt.outboundOpenPhoneId ?? null }
+        : { text: replyText, status: "suppressed", providerMessageId: null } } as never);
+      return taskId;
+    });
+    if (id !== null) {
+      log(`staff task #${id} created for session ${source.sessionId}: ${reason}`);
+      try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
+    }
+    return id;
+  } catch (error) {
+    const value = error as { code?: string; cause?: { code?: string } };
+    if ((value?.code ?? value?.cause?.code) === "ER_DUP_ENTRY") return null;
+    throw error;
+  }
+}
+
+export interface EtaRequestDeps {
+  now?: () => number;
+  readStatus?: (db: Db, phone: string, nowMs: number) => Promise<import("./todayArrivalStatus").TodayArrivalResult>;
+  isPaused?: (db: Db, phone: string) => Promise<boolean>;
+}
+export type EtaRequestOutcome = "asked" | "already_asked" | "not_needed" | "paused" | "task" | "failed_task";
+
+/** Part 2: start the existing Get ETA for this customer's cleaning today, or hand it to staff. */
+export async function startInstinctEtaRequest(db: Db, binding: ClaudeCustomerSmsGenerationBinding, deps: EtaRequestDeps = {}): Promise<EtaRequestOutcome> {
+  const nowMs = (deps.now ?? Date.now)();
+  const source = sourceFromBinding(binding);
+  const taskKey = (suffix: string) => `cs-eta-wait:v1:msg:${binding.providerMessageId}:${suffix}`.slice(0, 128);
+  const isPaused = deps.isPaused ?? (async (database: Db, phone: string) => (await import("./conversationPause")).isInstinctPausedSafely(database as never, phone));
+  if (await isPaused(db, binding.fromPhone)) { log(`session ${binding.sessionId}: staff are handling this customer; team not asked`); return "paused"; }
+  const readStatus = deps.readStatus ?? (async (database: Db, phone: string, at: number) => (await import("./todayArrivalStatus")).readTodayArrivalStatus(database, phone, at));
+  const { arrival, askTarget } = await readStatus(db, binding.fromPhone, nowMs);
+  // Re-checked now (the status may have changed while Instinct was writing).
+  if (arrival?.askTeam === "already_asked") { log(`session ${binding.sessionId}: the team was already asked for this cleaning`); return "already_asked"; }
+  if (arrival?.askTeam === "not_needed") { log(`session ${binding.sessionId}: an update arrived meanwhile; team not asked`); return "not_needed"; }
+  if (!arrival || arrival.askTeam !== "allowed" || !askTarget) {
+    await createEtaWaitTask(db, source, `Instinct told the customer it's checking with the team, but couldn't ask the team automatically (${arrival ? arrival.askTeam.replace("_", " ") : "no cleaning found today"}). Check with the team and text the customer the ETA.`, taskKey("not-asked"));
+    return "task";
+  }
+
+  const { createMission } = await import("../missionEngine");
+  const { getEtaHandler, buildInitialStages } = await import("../missions/getEta");
+  const customerName = binding.customerName ?? askTarget.customerName;
+  let created: { missionId: number; created: boolean };
+  try {
+    created = await createMission({ sessionId: binding.sessionId, agentId: 0, agentName: INSTINCT_ETA_AGENT, title: "Get ETA", emoji: "🚕", missionType: "GET_ETA",
+      jobId: askTarget.cleanerJobId, cleanerPhone: askTarget.cleanerPhone, cleanerName: askTarget.cleanerName ?? undefined, customerPhone: binding.fromPhone,
+      customerName: customerName ?? undefined, activeDedupKey: etaMissionKey(askTarget.cleanerJobId), stages: buildInitialStages(askTarget.cleanerName, customerName) });
+  } catch (error) {
+    const value = error as { code?: string; cause?: { code?: string } };
+    if ((value?.code ?? value?.cause?.code) === "ER_DUP_ENTRY") { log(`job ${askTarget.cleanerJobId}: an ask started at the same moment; not asked twice`); return "already_asked"; }
+    log(`job ${askTarget.cleanerJobId}: Get ETA could not be started (${errorText(error)})`);
+    await createEtaWaitTask(db, source, "Instinct told the customer it's checking with the team, but the ETA request couldn't be started. Check with the team and text the customer the ETA.", taskKey("start-failed"));
+    return "failed_task";
+  }
+  if (!created.created) { log(`job ${askTarget.cleanerJobId}: Get ETA mission #${created.missionId} already open; not asked twice`); return "already_asked"; }
+
+  const [mission] = await db.select().from(csMissions).where(eq(csMissions.id, created.missionId)).limit(1);
+  try { if (mission && getEtaHandler.onCreate) await getEtaHandler.onCreate(mission as CsMission); }
+  catch (error) { log(`mission #${created.missionId}: texting the cleaner failed (${errorText(error)})`); }
+  const [after] = await db.select({ status: csMissions.status, failureReason: csMissions.failureReason, stages: csMissions.stages })
+    .from(csMissions).where(eq(csMissions.id, created.missionId)).limit(1);
+  const textedCleaner = after?.status === "waiting" && Array.isArray(after.stages) && (after.stages as Array<{ id: string; status: string }>).some(s => s.id === "1" && s.status === "done");
+  if (!textedCleaner) {
+    log(`mission #${created.missionId}: the cleaner was not texted (${after?.failureReason ?? after?.status ?? "unknown"})`);
+    await createEtaWaitTask(db, source, `Instinct told the customer it's checking with the team, but the text to ${askTarget.cleanerName ?? "the cleaner"} didn't go out (${after?.failureReason ?? "unknown reason"}). Check with the team and text the customer the ETA.`, `cs-eta-wait:v1:${created.missionId}`);
+    return "failed_task";
+  }
+  log(`mission #${created.missionId}: asked ${askTarget.cleanerName ?? "the cleaner"} for an ETA for session ${binding.sessionId} (job ${askTarget.cleanerJobId})`);
+  try { (await import("../sseBroadcast")).broadcastOpsUpdate("cs_mission_update", { sessionId: binding.sessionId }); } catch { /* refresh only */ }
+  return "asked";
+}
+
+/** Background start after the reply is sent: never awaited by the reply, never throws. */
+export function startInstinctEtaRequestInBackground(binding: ClaudeCustomerSmsGenerationBinding): void {
+  void (async () => {
+    const { getDb } = await import("../db");
+    const db = await getDb();
+    if (!db) { log(`session ${binding.sessionId}: database unavailable; team not asked`); return; }
+    try { await startInstinctEtaRequest(db, binding); }
+    catch (error) {
+      log(`session ${binding.sessionId}: ETA request failed (${errorText(error)})`);
+      try { await createEtaWaitTask(db, sourceFromBinding(binding), "Instinct told the customer it's checking with the team, but something went wrong asking the team. Check with the team and text the customer the ETA.", `cs-eta-wait:v1:msg:${binding.providerMessageId}:error`.slice(0, 128)); }
+      catch (taskError) { console.error(`[InstinctETA] session ${binding.sessionId}: staff task could not be created either:`, errorText(taskError)); }
+    }
+  })();
+}
+
+/**
+ * The team updated the customer another way since the ask: they arrived or started, or a customer ETA text already went out
+ * for this job in the last 10 minutes (the cleaner app's on-the-way text, the ETA call, or a Get ETA answer). Returns what
+ * happened, or null. (The follow-up looks back to the ask itself.)
+ */
+export async function answeredAnotherWay(db: Db, mission: Pick<CsMission, "jobId" | "customerPhone">, nowMs: number, sinceMs = nowMs - 10 * 60_000): Promise<string | null> {
+  if (!mission.jobId) return null;
+  const recent = rows(await db.execute(sql`SELECT step FROM field_mgmt_log WHERE cleanerJobId = ${mission.jobId} AND success = 1
+    AND firedAt >= ${new Date(sinceMs)} AND (step IN ('client_on_the_way', 'client_eta_update', 'client_running_late_call')
+      OR step LIKE 'eta\_sms\_%') LIMIT 1`));
+  if (recent.length) return `customer already texted (${recent[0].step})`;
+  if (!mission.customerPhone) return null;
+  const { readTodayArrivalStatus } = await import("./todayArrivalStatus");
+  const job = (await readTodayArrivalStatus(db, mission.customerPhone, nowMs)).jobs?.find(entry => entry.cleanerJobId === mission.jobId);
+  if (!job) return null;
+  if (["arrived", "cleaning_in_progress", "finished"].includes(job.status)) return job.status;
+  if (job.status === "on_the_way" && job.expectedArrivalFrom === "cleaner app") return "on the way in the cleaner app";
+  return null;
+}
+
+/**
+ * Part 4 (owner, 2026-12-05, decision 2): Instinct's asks with no cleaner answer after 15 minutes → staff task, once per
+ * mission. Run by the 2-minute ETA job. Staff missions are not touched.
+ */
+export async function runInstinctEtaFollowUps(db: Db, nowMs = Date.now()): Promise<{ checked: number; tasks: number }> {
+  const open = await db.select().from(csMissions).where(and(eq(csMissions.missionType, "GET_ETA"), eq(csMissions.agentName, INSTINCT_ETA_AGENT),
+    inArray(csMissions.status, ["active", "waiting", "needs_attention"]), lte(csMissions.createdAt, new Date(nowMs - ETA_NO_ANSWER_AFTER_MS)),
+    gte(csMissions.createdAt, new Date(nowMs - FOLLOW_UP_WINDOW_MS)))).limit(100);
+  let tasks = 0;
+  for (const mission of open) {
+    try {
+      const key = `cs-eta-wait:v1:${mission.id}`;
+      if (rows(await db.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${key} LIMIT 1`)).length) continue;
+      const answered = await answeredAnotherWay(db, mission, nowMs, new Date(mission.createdAt).getTime());
+      if (answered) {
+        const { completeMission } = await import("../missionEngine");
+        await completeMission(mission.id);
+        log(`mission #${mission.id}: the team updated the customer another way (${answered}); ask closed, no task`);
+        continue;
+      }
+      const source = await sourceForMission(db, mission);
+      if (!source) { log(`mission #${mission.id}: no answer after 15 minutes, but the customer's text wasn't found; no task`); continue; }
+      const minutes = Math.round((nowMs - new Date(mission.createdAt).getTime()) / 60_000);
+      const reason = mission.status === "needs_attention"
+        ? `The ETA request to ${mission.cleanerName ?? "the cleaner"} needs attention (${mission.failureReason ?? "see the Get ETA card"}). Check with the team and text the customer the ETA.`
+        : `${mission.cleanerName ?? "The cleaner"} hasn't answered the ETA text after ${minutes} minutes. Check with the team and text the customer the ETA.`;
+      if (await createEtaWaitTask(db, source, reason, key) !== null) tasks++;
+    } catch (error) { log(`mission #${mission.id}: follow-up check failed (${errorText(error)})`); }
+  }
+  return { checked: open.length, tasks };
+}

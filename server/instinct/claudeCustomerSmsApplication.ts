@@ -41,9 +41,10 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   const { createSmsBookingQuoteStore } = await import("./smsBookingQuoteStore");
   const { createSmsBookingQuotePlanPreparer } = await import("./smsBookingQuoteApplication");
   const reader = createAlternativeSessionReader({ getDatabase: async () => db });
-  const { createSmsCustomerRecordsReader } = await import("./smsCustomerRecords");
+  const { createSmsCustomerRecordsReader, readTodayArrivalForInstinct } = await import("./smsCustomerRecords");
   const { readVoiceCustomerBookingContext } = await import("./voiceCustomerBookingLookup");
-  const readCustomerRecords = createSmsCustomerRecordsReader(db, readVoiceCustomerBookingContext);
+  // Texts also see today's live arrival status ("where are the cleaners?", owner 2026-12-05).
+  const readCustomerRecords = createSmsCustomerRecordsReader(db, readVoiceCustomerBookingContext, undefined, undefined, undefined, readTodayArrivalForInstinct);
   const { sendSms } = await import("../openphone");
   const { recordSmsQualityComplaintInBackground } = await import("../teamQualitySignals");
   // Owner-approved 2026-12-03: Instinct books new customers by text (Settings switch, ON unless staff turn it off).
@@ -53,6 +54,8 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   });
   let linkPrepared = false;
   let booked: import("./smsQuoteBooking").SmsQuoteBooking[] = [];
+  // "Where are the cleaners?" (owner, 2026-12-05): Instinct said it's checking with the team; asked only once the reply is sent.
+  let etaRequest: import("./claudeCustomerSmsGeneration").ClaudeCustomerSmsGenerationBinding | null = null;
   const taskStore = createClaudeCustomerTasksStore(db, {
     preparePlan: createSmsBookingQuotePlanPreparer(quoteStore, Date.now, () => { linkPrepared = true; }, booking => { booked.push(booking); }),
   });
@@ -69,14 +72,15 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
     // Owner, 2026-12-02: when nothing usable came back even after the retry (for example the AI service is down), the
     // customer gets the holding text and staff get the task, instead of silence. The checks that keep the reply with the
     // right customer and conversation, and a cancelled run, still stop it.
-    generate: (binding, session, signal) => withHoldingReply(binding.inboundText, signal, () => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
+    generate: (binding, session, signal) => (etaRequest = null, withHoldingReply(binding.inboundText, signal, () => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
       signal,
       smsBookingQuote: { readState: quoteStore.read },
       readCustomerRecords: readCustomerRecords,
       runner: options => runInitialLeadDraft({ ...options, cacheTtl: "1h", signal }),
       // Phase 2: save the optional complaint label in the background; never awaited by the reply.
       onQualityComplaint: (complaint, generated) => recordSmsQualityComplaintInBackground(complaint, generated),
-    }))(binding, session)),
+      onEtaRequest: generated => { etaRequest = generated; },
+    }))(binding, session))),
     store: { ...taskStore, prepare: async (claim, plan, failure) => {
       linkPrepared = false;
       booked = [];
@@ -117,6 +121,12 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       try { (await import("./bookingAutopilot")).runBookingAutopilotInBackground({ sessionId: input.sessionId, providerMessageId: input.providerMessageId }); }
       catch (error) { console.error("[BookingAutopilot] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
     }
+    // Text the team for the ETA (the existing Get ETA) only after the customer's reply was accepted by the text service.
+    const askedForEta = etaRequest as import("./claudeCustomerSmsGeneration").ClaudeCustomerSmsGenerationBinding | null;
+    if (askedForEta && result?.outcome === "accepted" && askedForEta.providerMessageId === input.providerMessageId) {
+      try { (await import("./etaRequest")).startInstinctEtaRequestInBackground(askedForEta); }
+      catch (error) { console.error("[InstinctETA] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
+    } else if (askedForEta) console.warn(`[InstinctETA] session ${input.sessionId}: reply not sent (${result?.outcome ?? "error"}); team not asked`);
   }
 }
 
