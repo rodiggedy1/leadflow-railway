@@ -22,6 +22,7 @@
 
 import type { Express } from "express";
 import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { sameCleanerPhone } from "./cleanerPhoneMatch";
 import { getDb } from "./db";
 import { conversationSessions, alwaysOnEnrollments, smsOptOuts, jobSmsReplies, cleanerJobs, cleanerProfiles, cleanerRatingSmsLog, openphoneCallRecordings, opsChatMessages, completedJobs, quoteLeads, agents, candidates, nurtureEnrollments, missedCalls, confirmationCalls, smsCampaignRecipients, csMissions, madisonSmsDrafts } from "../drizzle/schema";
 import { sendSms, fetchCallRecordings } from "./openphone";
@@ -2201,7 +2202,7 @@ Be specific and actionable. Reference actual moments from the transcript. No flu
     if (lead?.name) { callerName = lead.name; }
     // 2. cleanerProfiles (team / cleaners)
     if (!callerName) {
-      const [cleaner] = await db.select({ name: cleanerProfiles.name }).from(cleanerProfiles).where(eq(cleanerProfiles.phone, cp)).limit(1);
+      const [cleaner] = await db.select({ name: cleanerProfiles.name }).from(cleanerProfiles).where(sameCleanerPhone(cleanerProfiles.phone, cp)).limit(1);
       if (cleaner?.name) { callerName = cleaner.name; }
     }
     // 3. candidates (hiring pipeline)
@@ -2772,7 +2773,7 @@ async function tryDetectCleanerRunningLate({
   const [profile] = await db
     .select({ id: cleanerProfiles.id })
     .from(cleanerProfiles)
-    .where(eq(cleanerProfiles.phone, fromPhoneDigits))
+    .where(sameCleanerPhone(cleanerProfiles.phone, fromPhoneDigits))
     .limit(1);
   if (!profile) return;
 

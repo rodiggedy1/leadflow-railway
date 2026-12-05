@@ -9,6 +9,7 @@ import { signAgentSession, verifyAgentSession } from "./_core/agentAuth";
 import { z } from "zod";
 import { customerSmsDraftHidesUnanswered } from "./instinct/claudeCustomerSmsFailure";
 import { and, desc, eq, gte, inArray, isNull, isNotNull, like, lte, ne, notInArray, or, sql, SQL } from "drizzle-orm";
+import { sameCleanerPhone } from "./cleanerPhoneMatch";
 import { getDb, getAgentByEmail, getAgentById, getAllAgents, createAgent, setAgentActive } from "./db";
 import { quoteLeads, conversationSessions, nurtureEnrollments, leadCallLogs, callOutcomes, pageViews, voiceCalls, completedJobs, openphoneCallRecordings, opsChatMessages, agents, cleanerJobs, cleanerProfiles, followUps, leadAssignments, callLog, smsCampaignRecipients, smsCampaigns, reactivationContacts, reactivationCampaigns } from "../drizzle/schema";
 import { sendSms, estimatePrice } from "./openphone";
@@ -4317,7 +4318,7 @@ If fewer than 3 conversations need attention, return fewer. Return [] if none ar
 
           // 1. cleanerProfiles
           if (!name) {
-            const [r] = await db.select({ name: cleanerProfiles.name }).from(cleanerProfiles).where(eq(cleanerProfiles.phone, p10)).limit(1);
+            const [r] = await db.select({ name: cleanerProfiles.name }).from(cleanerProfiles).where(sameCleanerPhone(cleanerProfiles.phone, p10)).limit(1);
             if (r?.name) name = r.name;
           }
           // 2. completedJobs (E.164)

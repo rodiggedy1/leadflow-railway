@@ -74,4 +74,17 @@ run("team phones: real local TiDB", { timeout: 30_000 }, () => {
     expect(list.find(row => row.teamId === teamA)?.phone).toBe("+13025550101");
     expect(list.find(row => row.teamId === teamB)?.phone).toBe("+13025550203");
   });
+
+  it("a team is found by its phone in any stored format (E.164, 10 digits, formatted), from any incoming format", async () => {
+    const { sameCleanerPhone } = await import("./cleanerPhoneMatch");
+    const tail = String(NOW % 10000).padStart(4, "0");
+    const stored = [`+1302556${tail}`, `302557${tail}`, `(302) 558-${tail}`];
+    const ids: number[] = [];
+    for (const phone of stored) ids.push(Number((await db.insert(cleanerProfiles).values({ name: `Team Format ${phone}`, phone }))[0].insertId));
+    const incoming = [[`302556${tail}`, ids[0]], [`+1302557${tail}`, ids[1]], [`1-302-558-${tail}`, ids[2]]] as const;
+    for (const [phone, id] of incoming)
+      expect((await db.select({ id: cleanerProfiles.id }).from(cleanerProfiles).where(sameCleanerPhone(cleanerProfiles.phone, phone))).map((row: any) => row.id)).toEqual([id]);
+    for (const bad of ["", null, "12345"])
+      expect(await db.select({ id: cleanerProfiles.id }).from(cleanerProfiles).where(sameCleanerPhone(cleanerProfiles.phone, bad))).toEqual([]);
+  });
 });
