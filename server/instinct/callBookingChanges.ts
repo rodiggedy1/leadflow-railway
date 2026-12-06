@@ -107,8 +107,10 @@ export function withCallBookingChanges<R extends { finalSmsText: string }>(base:
   records: SmsCustomerRecords, options: { bookAgain?: boolean } = {}) {
   const bookAgain = options.bookAgain === true && records.returningCustomer === true;
   return async (options: InitialLeadDraftOptions): Promise<R> => {
-    const { SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS } = await import("./smsBookingQuoteGeneration");
-    const changeRules = smsBookingChangeRules(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS);
+    const { SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS, SMS_ACCESS_INFO_INSTRUCTION } = await import("./smsBookingQuoteGeneration");
+    const baseRules = smsBookingChangeRules(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS);
+    // Owner, 2026-12-06: the texts' access-info sentence too (entry codes, keys, parking go on the booking).
+    const changeRules = baseRules === null ? null : `${baseRules}\n\n${SMS_ACCESS_INFO_INSTRUCTION}`;
     // A returning caller (new bookings by phone on, nothing booked or quoted on this call): the SMS book-again rules too.
     const smsRules = changeRules !== null && bookAgain ? `${changeRules}\n\n${SMS_BOOK_AGAIN_INSTRUCTIONS}` : changeRules;
     const systemPrompt = smsRules === null ? null : callTaskInstructionsWithBookingChanges(options.systemPrompt, smsRules);

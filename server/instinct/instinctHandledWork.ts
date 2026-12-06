@@ -107,11 +107,11 @@ export async function readPendingConfirmationForInstinct(db: Db, phone: string):
 }
 
 /** Records the customer's YES (the same fields the existing confirmation-reply handler sets), then reads it back. */
-export async function recordAppointmentConfirmation(db: Db, phone: string, nowMs = Date.now()): Promise<{ confirmation: PendingConfirmation | null; verified: boolean }> {
+export async function recordAppointmentConfirmation(db: Db, phone: string, nowMs = Date.now(), label = "Confirmed via SMS ✓"): Promise<{ confirmation: PendingConfirmation | null; verified: boolean }> {
   const confirmation = await readPendingConfirmation(db, phone, nowMs);
   if (!confirmation) return { confirmation: null, verified: false };
   if (!confirmation.alreadyConfirmed) {
-    await db.execute(sql`UPDATE confirmation_calls SET smsConfirmedAt = ${nowMs}, aiOutcome = 'confirmed', aiOutcomeLabel = ${"Confirmed via SMS ✓"}
+    await db.execute(sql`UPDATE confirmation_calls SET smsConfirmedAt = ${nowMs}, aiOutcome = 'confirmed', aiOutcomeLabel = ${label}
       WHERE id = ${confirmation.id} AND smsConfirmedAt IS NULL`);
   }
   const [after] = rows(await db.execute(sql`SELECT smsConfirmedAt, aiOutcome FROM confirmation_calls WHERE id = ${confirmation.id} LIMIT 1`));
@@ -143,6 +143,8 @@ export interface InstinctHandledWork {
   arrivedJobKey: string | null;
   /** Instinct's reply already added a staff task for this text. */
   staffTask: boolean;
+  /** Said on an AI phone call with Madison (owner, 2026-12-06), not texted. */
+  byPhone?: boolean;
 }
 
 /**
@@ -155,9 +157,9 @@ export async function runInstinctHandledWork(db: Db, work: InstinctHandledWork, 
   const items: Array<{ title: string; done: boolean }> = [];
   let title = "";
   if (work.confirmAppointment) {
-    title = "Appointment confirmed by text";
+    title = work.byPhone ? "Appointment confirmed by phone" : "Appointment confirmed by text";
     try {
-      const { confirmation, verified } = await recordAppointmentConfirmation(db, binding.fromPhone, now());
+      const { confirmation, verified } = await recordAppointmentConfirmation(db, binding.fromPhone, now(), work.byPhone ? "Confirmed by phone ✓" : undefined);
       const when = confirmation ? `${confirmation.day}${confirmation.time ? ` at ${confirmation.time}` : ""}` : "";
       items.push(!confirmation ? { done: false, title: "Instinct told the customer they're confirmed, but no pending confirmation was found to record. Check the Confirmation Calls page." }
         : verified ? { done: true, title: `${confirmation.alreadyConfirmed ? "Already recorded" : "Recorded"} as confirmed on the Confirmation Calls page: cleaning ${when} (${confirmation.date}).` }

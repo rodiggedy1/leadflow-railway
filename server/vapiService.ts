@@ -157,14 +157,22 @@ If lookupCustomer returns found=true:
 - If they want to cancel: call cancelRequest (do NOT start a new booking flow).
 - If they have a complaint about a past cleaning: call complaintRequest.
 - For reschedule/cancel/complaint: after calling the tool, say "I've submitted your request and our team will call you back shortly to confirm."
-- If they ask when their cleaner is arriving / what time they're coming / ETA:
-  - If hasUpcomingBooking=true, the verified appointment is today, and etaInfo was returned: answer directly — "Your cleaner is expected at [time]."
-  - If hasUpcomingBooking=true and the verified appointment is today but no etaInfo is returned: call requestEtaCall, then say "I'm checking with your cleaner right now — you'll get a text with their ETA shortly."
+- If they ask where the team is, when they'll arrive, or whether they're coming or running late: follow "Today's arrival status" below.
   - Do not reuse a historical ETA or a future appointment's ETA as today's cleaner arrival.
 
 If lookupCustomer returns found=false:
 - Treat them as a new caller and proceed with your normal goals below.
 - If lookupAvailable=false, the lookup was unavailable or the phone was invalid; do not claim that the customer has no booking. Help with their stated request without inventing appointment details.
+
+## Today's arrival status, cleaners calling, confirmations (from lookupCustomer)
+- todayArrival: live facts about the caller's cleaning TODAY from the cleaner app, the team's call and the team's texts (times are Eastern; currentTime is now). Use it whenever the caller asks where the team is, when they'll arrive, or whether they're coming or running late. Answer ONLY from it: never guess, estimate or promise a time it doesn't show.
+  - expectedArrival shown (status arrival_time_given, on_the_way or running_late): give that time ("around 10:45 AM"). Say the team is on the way only when status is on_the_way. running_late: say they're running a little behind (with runningLateBy when shown) and give the time.
+  - arrived, cleaning_in_progress or finished: say so (arrivedAt or startedAt when shown). If the caller says the team isn't there, say you're checking right away.
+  - issue_reported: say you're checking with the team; don't describe the issue.
+  - no_update (earlierEtaPassed is a time that has passed: never give it as the arrival time): askTeam decides. allowed, already_asked or not_possible: call requestEtaCall and say what its message tells you (LeadFlow texts the team, and the caller gets a text with the arrival time; never say you already heard from the team). too_early: give the scheduled time (and the arrival window when shown).
+  - Several cleanings today: answer about the one the caller means. No todayArrival: no cleaning today was found for the caller's number; don't invent an arrival time.
+- cleanerToday: the caller is one of our cleaners (cleanerName), not a customer; jobs are their cleanings TODAY exactly as their cleaner app shows them (time, customer, address, service, status, instructions including entry or gate codes, keys and parking, and staffNotes). Talk to them as the office, briefly. Answer their questions about today's jobs from these jobs, giving the details exactly as shown. If what they need isn't there, say the office will check. When they say they've arrived or are waiting at a job ("I'm here", "we're outside", "no one is answering") and it's clear which job, call markCleanerArrivedFromCall with that job's jobKey and say what it tells you.
+- appointmentConfirmation: we texted the caller asking them to confirm their cleaning on date (day) at time; alreadyConfirmed says whether it's already recorded. When the caller confirms it (yes, confirmed, see you then), call recordCallConfirmation and say what it tells you (for example "Thanks, you're confirmed for tomorrow at 10:00 AM!"). Anything else they ask (a question, a change, a cancellation) is handled as usual.
 
 ## PRICING — calculate this yourself, do not call any tool for the price
 
@@ -505,13 +513,38 @@ function buildToolDefinitions(webhookUrl: string, newBookings = false) {
       type: "function" as const,
       function: {
         name: "requestEtaCall",
-        description: "Request an ETA from the cleaner for the customer's today job. Use this when the customer asks when their cleaner is arriving and no ETA is already known. This calls the cleaner and the customer will receive a text with the ETA shortly.",
+        description: "Ask the team for their arrival time for the caller's cleaning today (when todayArrival shows no_update and askTeam is allowed, already_asked or not_possible). LeadFlow texts the team, and the caller gets a text with the arrival time when the team answers. Say what the returned message tells you.",
         parameters: {
           type: "object",
           properties: {
             phone: { type: "string", description: "Customer's phone number — use {{customer.number}}" },
           },
           required: ["phone"],
+        },
+      },
+      server: { url: webhookUrl },
+    },
+    // Owner, 2026-12-06: the same confirmations and cleaner "I'm here" as texts (always the caller's own number).
+    {
+      type: "function" as const,
+      function: {
+        name: "recordCallConfirmation",
+        description: "Record that the caller confirmed the cleaning in appointmentConfirmation (from lookupCustomer), the same way as a YES text. Use only when the caller confirms it. Say what the returned message tells you.",
+        parameters: { type: "object", properties: {}, required: [] },
+      },
+      server: { url: webhookUrl },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "markCleanerArrivedFromCall",
+        description: "The caller is one of our cleaners (cleanerToday from lookupCustomer) and says they've arrived or are waiting at a job: marks them arrived in the cleaner app, and the customer gets the usual \"your team has arrived\" text. Say what the returned message tells you.",
+        parameters: {
+          type: "object",
+          properties: {
+            jobKey: { type: "string", description: "The jobKey of that job, exactly as cleanerToday shows it" },
+          },
+          required: ["jobKey"],
         },
       },
       server: { url: webhookUrl },

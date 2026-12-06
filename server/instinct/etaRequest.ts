@@ -28,6 +28,12 @@ const rows = (result: unknown): Record<string, any>[] => (result as any)[0];
 const log = (message: string) => console.log(`[InstinctETA] ${message}`);
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 200);
 export const etaMissionKey = (cleanerJobId: number) => `GET_ETA:job:${cleanerJobId}`;
+/** AI phone calls (owner, 2026-12-06): Madison starts the same Get ETA. Its mission carries this title, and tasks about the
+ * call use a "vapi-call:" message ID (there is no customer text behind them). */
+export const CALL_ETA_TITLE = "Get ETA (phone call)";
+export const CALL_SOURCE_PREFIX = "vapi-call:";
+/** The customer service line (the number Madison answers), used as the line staff reply from on call tasks. */
+export const CS_LINE_NUMBER = "+12028885362";
 
 /** The customer's text a task is about (same identity fields as Instinct's own tasks). */
 export interface EtaTaskSource {
@@ -39,8 +45,16 @@ export const sourceFromBinding = (binding: ClaudeCustomerSmsGenerationBinding): 
   sourceText: binding.inboundText, receivedAt: binding.receivedAt, receivingPhoneNumberId: binding.receivingPhoneNumberId,
   receivingPhoneNumber: binding.receivingPhoneNumber });
 
-/** The customer text that led to this mission: Instinct's latest reply receipt in the conversation from before the mission. */
-export async function sourceForMission(db: Db, mission: Pick<CsMission, "sessionId" | "createdAt">): Promise<EtaTaskSource | null> {
+/** The customer text that led to this mission: Instinct's latest reply receipt in the conversation from before the mission.
+ * A mission Madison started on a phone call: the call itself (from the mission's own customer, session and time). */
+export async function sourceForMission(db: Db, mission: Pick<CsMission, "sessionId" | "createdAt"> & Partial<Pick<CsMission, "id" | "title" | "customerPhone" | "customerName">>): Promise<EtaTaskSource | null> {
+  if (mission.title === CALL_ETA_TITLE) {
+    if (!mission.customerPhone || !mission.id) return null;
+    const { ENV } = await import("../_core/env");
+    return { sessionId: mission.sessionId, customerName: mission.customerName ?? null, customerPhone: mission.customerPhone,
+      sourceMessageId: `${CALL_SOURCE_PREFIX}eta-mission:${mission.id}`, sourceText: "Phone call with Madison: the customer asked when the team will arrive.",
+      receivedAt: new Date(mission.createdAt).getTime(), receivingPhoneNumberId: ENV.openPhoneCsNumberId, receivingPhoneNumber: CS_LINE_NUMBER };
+  }
   const [receipt] = rows(await db.execute(sql`SELECT resolvedContext FROM madison_sms_drafts WHERE sessionId = ${mission.sessionId}
     AND capability = ${CAPABILITY} AND createdAt <= ${new Date(new Date(mission.createdAt).getTime() + 1000)} ORDER BY id DESC LIMIT 1`));
   if (!receipt) return null;
@@ -75,7 +89,8 @@ export async function createInstinctTask(db: Db, source: EtaTaskSource, content:
       const [receipt] = rows(await tx.execute(sql`SELECT status, generatedDraft, outboundOpenPhoneId FROM madison_sms_drafts
         WHERE inboundOpenPhoneId = ${source.sourceMessageId} AND capability = ${CAPABILITY} LIMIT 1`));
       const sent = receipt?.status === "SENT" && typeof receipt.generatedDraft === "string" && receipt.generatedDraft.trim();
-      const replyText = sent ? String(receipt.generatedDraft) : "No reply was sent for this message.";
+      const replyText = sent ? String(receipt.generatedDraft) : source.sourceMessageId.startsWith(CALL_SOURCE_PREFIX)
+        ? "No text was sent: Madison answered the customer on the phone call." : "No reply was sent for this message.";
       const taskId = await persistence.createTask(tx as never, source, { replyText,
         task: { title: content.title, items: content.items.map(item => ({ title: item.title, evidenceQuote: source.sourceText })) } }, dedupKey);
       if (taskId === null) throw new Error("INSTINCT_TASK_NOT_CREATED");
@@ -108,6 +123,8 @@ export interface EtaRequestDeps {
   now?: () => number;
   readStatus?: (db: Db, phone: string, nowMs: number) => Promise<import("./todayArrivalStatus").TodayArrivalResult>;
   isPaused?: (db: Db, phone: string) => Promise<boolean>;
+  /** The Get ETA card's title (default "Get ETA"; Madison's calls use CALL_ETA_TITLE). */
+  missionTitle?: string;
 }
 export type EtaRequestOutcome = "asked" | "asked_again" | "already_asked" | "not_needed" | "paused" | "task" | "failed_task";
 const STILL_WAITING = ["active", "waiting", "needs_attention"];
@@ -138,7 +155,7 @@ export async function startInstinctEtaRequest(db: Db, binding: ClaudeCustomerSms
   const customerName = binding.customerName ?? askTarget.customerName;
   let created: { missionId: number; created: boolean };
   try {
-    created = await createMission({ sessionId: binding.sessionId, agentId: 0, agentName: INSTINCT_ETA_AGENT, title: "Get ETA", emoji: "🚕", missionType: "GET_ETA",
+    created = await createMission({ sessionId: binding.sessionId, agentId: 0, agentName: INSTINCT_ETA_AGENT, title: deps.missionTitle ?? "Get ETA", emoji: "🚕", missionType: "GET_ETA",
       jobId: askTarget.cleanerJobId, cleanerPhone: askTarget.cleanerPhone, cleanerName: askTarget.cleanerName ?? undefined, customerPhone: binding.fromPhone,
       customerName: customerName ?? undefined, activeDedupKey: etaMissionKey(askTarget.cleanerJobId), stages: buildInitialStages(askTarget.cleanerName, customerName) });
   } catch (error) {
