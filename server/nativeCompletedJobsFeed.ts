@@ -6,8 +6,11 @@
  * - No second review request: native sign-off already texts the review link (cleanerPortalSignoffRouter), so these rows
  *   are stored as already sent (status SENT, smsSentAt = completion time) and are never picked by the review batch.
  * - Reactivation: the same rule as Launch27 rows (one-time customers only, 30 days after the visit).
+ * Automatic (owner-approved 2026-12-06): the team app's Complete step adds the visit's date right away, and an hourly
+ * check adds any completed native visit still missing (catch-up for earlier completions). Runs one at a time, so the
+ * phone + date rule cannot be raced into a duplicate. Rows stay "already sent": nothing is texted from them.
  */
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { cleanerPortalJobProgress, completedJobBatches, completedJobs, leadflowJobs } from "../drizzle/schema";
 import type { getDb } from "./db";
 
@@ -18,7 +21,37 @@ const usDigits = (phone: string | null | undefined) => {
   return /^[2-9]\d{2}[2-9]\d{6}$/.test(ten) ? ten : null;
 };
 
-export async function addNativeCompletedVisits(db: Db, date: string): Promise<{ inserted: number; skipped: number }> {
+// One run at a time in this server (button, nightly run, Complete step, hourly check).
+let queue: Promise<unknown> = Promise.resolve();
+export function addNativeCompletedVisits(db: Db, date: string): Promise<{ inserted: number; skipped: number }> {
+  const run = queue.then(() => addNow(db, date));
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+/** Dates with a completed native visit whose customer has no completed_jobs row that day, each added once. */
+export async function reconcileNativeCompletedJobs(db: Db): Promise<{ dates: string[]; inserted: number; skipped: number }> {
+  const visits = await db.select({ jobDate: leadflowJobs.jobDate, phone: leadflowJobs.customerPhone }).from(leadflowJobs)
+    .innerJoin(cleanerPortalJobProgress, eq(cleanerPortalJobProgress.leadflowJobId, leadflowJobs.id))
+    .where(and(isNotNull(leadflowJobs.bookingId), eq(cleanerPortalJobProgress.jobStatus, "completed")));
+  const wanted = visits.map(v => ({ date: v.jobDate, digits: usDigits(v.phone) })).filter(v => v.digits !== null);
+  const allDates = Array.from(new Set(wanted.map(v => v.date)));
+  const have = new Set<string>();
+  for (let i = 0; i < allDates.length; i += 200) {
+    const rows = await db.select({ phone: completedJobs.phone, jobDate: completedJobs.jobDate }).from(completedJobs)
+      .where(inArray(completedJobs.jobDate, allDates.slice(i, i + 200)));
+    for (const row of rows) { const digits = usDigits(row.phone); if (digits) have.add(`${digits}|${row.jobDate}`); }
+  }
+  const dates = Array.from(new Set(wanted.filter(v => !have.has(`${v.digits}|${v.date}`)).map(v => v.date))).sort();
+  let inserted = 0, skipped = 0;
+  for (const date of dates) {
+    const result = await addNativeCompletedVisits(db, date);
+    inserted += result.inserted; skipped += result.skipped;
+  }
+  return { dates, inserted, skipped };
+}
+
+async function addNow(db: Db, date: string): Promise<{ inserted: number; skipped: number }> {
   const rows = await db.select({ job: leadflowJobs, completedAt: cleanerPortalJobProgress.updatedAt }).from(leadflowJobs)
     .innerJoin(cleanerPortalJobProgress, eq(cleanerPortalJobProgress.leadflowJobId, leadflowJobs.id))
     .where(and(eq(leadflowJobs.jobDate, date), isNotNull(leadflowJobs.bookingId), eq(cleanerPortalJobProgress.jobStatus, "completed")));

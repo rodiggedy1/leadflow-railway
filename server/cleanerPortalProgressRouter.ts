@@ -9,6 +9,7 @@ import "./retiredStatusProcedureBlock";
 import { sendSms } from "./openphone";
 import { getOrCreateCustomerPortalMagicLink } from "./customerPortalService";
 import { broadcastOpsUpdate } from "./sseBroadcast";
+import { mirrorTeamAppStatus } from "./teamAppFieldJobStatus";
 
 const ETA_CHOICES = [10, 20, 30, 45, 60, 75, 90, 120] as const;
 
@@ -45,6 +46,7 @@ async function saveProgress(input: {
   etaTimeStr?: string;
   arrivedAt?: Date;
   startedAt?: Date;
+  visit: Parameters<typeof mirrorTeamAppStatus>[0];
 }) {
   const db = await getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Portal progress is temporarily unavailable." });
@@ -73,6 +75,8 @@ async function saveProgress(input: {
     startedAt: record.startedAt,
     updatedAt: record.updatedAt,
   } });
+  // The same status on the visit's field job, so check-in reminders, no-show alerts and ETA calls see it (sends nothing).
+  await mirrorTeamAppStatus(input.visit, input.jobStatus, { etaTimestamp: input.etaTimestamp, etaTimeStr: input.etaTimeStr });
   broadcastOpsUpdate("job_update", { jobId: input.leadflowJobId });
   return record;
 }
@@ -164,7 +168,7 @@ async function recordEtaSmsResult(input: {
  */
 export async function markCleanerArrived(cleanerId: number, portalJobKey: string) {
   const { db, cleaner, job } = await resolveOwnedLeadflowJob(cleanerId, portalJobKey, "Portal progress is temporarily unavailable.");
-  const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "arrived", arrivedAt: new Date() });
+  const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "arrived", arrivedAt: new Date(), visit: job });
   if (!job.customerPhone) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: false, notificationMessageId: null as string | null };
   const claimed = await claimArrivalSms({ db, leadflowJobId: job.id });
   if (!claimed) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: true, notificationMessageId: null as string | null };
@@ -189,7 +193,7 @@ export const cleanerPortalProgressRouter = router({
     const { db, cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Portal progress is temporarily unavailable.");
     const etaTimestamp = Date.now() + input.minutes * 60_000;
     const etaTimeStr = formatEtaTime(etaTimestamp);
-    const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "on_the_way", etaTimestamp, etaTimeStr });
+    const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "on_the_way", etaTimestamp, etaTimeStr, visit: job });
     if (!job.customerPhone) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: false };
     const claimed = await claimEtaSms({ db, leadflowJobId: job.id, minutes: input.minutes });
     if (!claimed) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: true };
@@ -210,7 +214,7 @@ export const cleanerPortalProgressRouter = router({
   }),
   startJob: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema })).mutation(async ({ ctx, input }) => {
     const { cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Portal progress is temporarily unavailable.");
-    const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "in_progress", startedAt: new Date() });
+    const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "in_progress", startedAt: new Date(), visit: job });
     return { ...progress, customerNotified: false, notificationError: null as string | null };
   }),
 });

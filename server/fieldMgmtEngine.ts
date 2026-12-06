@@ -2945,6 +2945,8 @@ export async function runEtaCallTrigger(): Promise<void> {
           eq(cleanerJobs.bookingStatus, "assigned"),
           isNull(cleanerJobs.etaCallFiredAt),
           isNull(cleanerJobs.etaTimestamp), // skip if cleaner already provided ETA
+          // skip if the team already checked in or finished (team app Arrived / Start / Complete clears the ETA)
+          or(isNull(cleanerJobs.jobStatus), sql`${cleanerJobs.jobStatus} NOT IN ('arrived', 'in_progress', 'completed')`),
           gte(cleanerJobs.serviceDateTime, windowStart.toISOString()),
           lte(cleanerJobs.serviceDateTime, windowEnd.toISOString()),
         )

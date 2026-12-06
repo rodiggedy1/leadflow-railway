@@ -10,6 +10,8 @@ import { getOrCreateCustomerPortalMagicLink } from "./customerPortalService";
 import { sendSms } from "./openphone";
 import { ENV } from "./_core/env";
 import { broadcastOpsUpdate } from "./sseBroadcast";
+import { mirrorTeamAppStatus } from "./teamAppFieldJobStatus";
+import { addNativeCompletedVisits } from "./nativeCompletedJobsFeed";
 
 const responseSchema = z.enum(["great", "touchup", "issue"]);
 
@@ -183,6 +185,12 @@ export const cleanerPortalSignoffRouter = router({
     } });
     if (job.bookingId !== null) {
       await db.update(bookings).set({ status: "completed", updatedAt: now }).where(eq(bookings.id, job.bookingId));
+    }
+    // Completed on the visit's field job too, so no check-in, no-show or mid-job texts follow (sends nothing).
+    await mirrorTeamAppStatus(job, "completed");
+    // On the Completed Jobs list right away (customer history, Always-On); stored as already sent, so no second review text.
+    if (job.bookingId !== null) {
+      addNativeCompletedVisits(db, job.jobDate).catch(error => console.error(`[CompletedJobs] Adding completed visit ${job.id} failed:`, error));
     }
     broadcastOpsUpdate("job_update", { jobId: job.id });
     sendLeadflowCompletionReviewSms(job.id).catch(error =>

@@ -1783,8 +1783,8 @@ export const fieldMgmtRouter = router({
     }),
 
   /**
-   * Returns the timestamp of the last successful today-sync-jobs run.
-   * Used by the Field Management header to show data freshness.
+   * Returns the time of the last field jobs list check (native-field-jobs, every 5 minutes; it replaced the
+   * Launch27 today-sync-jobs run). Used by the Field Management header to show data freshness.
    */
   getLastSync: agentProcedure.query(async () => {
     const db = await getDb();
@@ -1792,7 +1792,7 @@ export const fieldMgmtRouter = router({
     const [row] = await db
       .select({ ranAt: cronHeartbeats.ranAt, resultSummary: cronHeartbeats.resultSummary })
       .from(cronHeartbeats)
-      .where(eq(cronHeartbeats.jobName, "today-sync-jobs"))
+      .where(eq(cronHeartbeats.jobName, "native-field-jobs"))
       .orderBy(desc(cronHeartbeats.ranAt))
       .limit(1);
     return {
