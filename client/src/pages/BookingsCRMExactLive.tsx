@@ -1818,6 +1818,19 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               {model.skipAppointmentPending ? "Skipping…" : "Skip this visit"}
             </button>
           )}
+          {active.source === "booking" && model.activeAppointmentJobId != null
+            && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && appointment.state === "scheduled"
+              && appointment.teamName && appointment.date >= (model.appointmentsQuery?.data?.today ?? "")) && (
+            <button
+              type="button"
+              className="bcr-cancel-booking bcr-skip-visit"
+              disabled={model.unassignAppointmentPending}
+              onClick={() => { if (window.confirm("Take the team off this visit only? It will show as Unassigned and leave the team's app. Nothing is sent to anyone.")) model.unassignActiveAppointment(); }}
+              title="Takes the team off only the selected visit. The booking's team and other visits stay as they are."
+            >
+              {model.unassignAppointmentPending ? "Unassigning…" : "Unassign this visit"}
+            </button>
+          )}
           {onReinstate && active.source === "booking" && ["cancelled", "canceled"].includes(String(active.status).toLowerCase()) ? (
             <button type="button" className="bcr-save-changes bcr-reinstate" onClick={() => onReinstate(active.id, null)}>Reinstate booking</button>
           ) : (

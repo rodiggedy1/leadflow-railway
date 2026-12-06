@@ -68,6 +68,7 @@ import {
   PUBLIC_BOOKING_PRICING_VERSION,
 } from "../shared/publicBookingPricing";
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
+import { keepingUnassignedVisits, unassignVisit, VisitUnassignError } from "./bookingVisitUnassign";
 import { persistCanonicalBooking } from "./canonicalBookingPersistence";
 import { cancelCanonicalBooking } from "./bookingCancellationService";
 import { recordBookingChangeSafely, snapshotBooking, type ChangeActor } from "./bookingActivityService";
@@ -695,8 +696,9 @@ export async function updateCanonicalBookingDetails(
   // A schedule-only save must not project its temporary visit date/frequency
   // back into the future cadence. Combined saves project commercial fields only.
   // Instructions added to single appointments are kept when the booking's details are re-copied (owner, 2026-11-30).
+  // An appointment staff unassigned stays Unassigned too (owner, 2026-12-06).
   if (!scheduleChanged || hasCommercialChanges)
-    await keepingAppointmentInstructions(tx as never, booking.id, getEasternBusinessDate(), () => syncNativeBookingOperationalProjection(
+    await keepingUnassignedVisits(tx, booking.id, getEasternBusinessDate(), () => keepingAppointmentInstructions(tx as never, booking.id, getEasternBusinessDate(), () => syncNativeBookingOperationalProjection(
       tx,
       nextBooking,
       activeAssignment &&
@@ -708,7 +710,7 @@ export async function updateCanonicalBookingDetails(
           }
         : null,
       scheduleChanged ? { commercialOnly: true, selectedJobId, futureJobIds: commercialFutureJobIds } : undefined,
-    ));
+    )));
   // A new frequency on a recurring booking: its not-yet-happened future visits move to the new schedule (only while
   // recurring visits are switched on; otherwise unchanged, as before). Owner, 2026-11-30.
   if (frequencyChanged) await replaceFutureVisitsForNewFrequency(tx as never, booking.id, frequencyAnchor);
@@ -1433,6 +1435,23 @@ export const bookingsRouter = router({
         before, after: await snapshotBooking(db, input.id) });
       await publishNativeBookingRefresh(input.id);
       return cancelled;
+    }),
+  /** Take the team off ONE upcoming appointment (owner-approved 2026-12-06). Nothing is sent; other appointments unchanged. */
+  unassignAppointment: bookingsAgentProcedure
+    .input(z.object({ bookingId: z.number().int().positive(), jobId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const result = await db.transaction(async tx => {
+        const before = await snapshotBooking(tx, input.bookingId);
+        const outcome = await unassignVisit(tx, { bookingId: input.bookingId, jobId: input.jobId, today: getEasternBusinessDate() })
+          .catch(error => { if (error instanceof VisitUnassignError) throw new TRPCError({ code: error.code, message: error.message }); throw error; });
+        if (outcome.changed) await recordBookingChangeSafely(tx, { bookingId: input.bookingId, source: "booking_crm", actor: staffActor(ctx), scope: "visit",
+          jobId: input.jobId, before, after: await snapshotBooking(tx, input.bookingId) });
+        return outcome;
+      });
+      await publishNativeBookingRefresh(input.bookingId); // team app and operations rows follow straight away
+      return result;
     }),
   /** Skip ONE visit of a recurring booking; the schedule continues (owner-approved 2026-11-30). */
   skipAppointment: bookingsAgentProcedure

@@ -110,6 +110,7 @@ export async function recordBookingChange(q: Q, input: { bookingId: number; sour
     if (input.jobId === id) {
       if (was.amount !== now.amount) changes.push({ field: "jobTotalCents", label: "Appointment price", before: was.amount, after: now.amount });
       if (was.frequency !== now.frequency) changes.push({ field: "frequency", label: "Frequency", before: was.frequency, after: now.frequency });
+      if (was.team !== now.team && input.source === "booking_crm" && input.scope === "visit") changes.push({ field: "teamName", label: "Appointment team", before: was.team, after: now.team ?? "Unassigned" });
       if (was.notes !== now.notes && input.source === "customer_portal_note") changes.push({ field: "customerNotes", label: "Appointment notes", before: was.notes, after: now.notes });
     }
   }
@@ -313,7 +314,8 @@ export async function bookingActivity(q: Q, bookingId: number) {
       : fields.has("recurrence") || fields.has("frequency") ? "Frequency changed"
       : fields.has("firstCleaningTotalCents") || fields.has("futureVisitTotalCents") || fields.has("jobTotalCents") ? "Price updated"
       : fields.has("extras") ? "Extras updated" : fields.has("serviceName") ? "Service changed"
-      : fields.has("customerNotes") ? "Appointment notes changed by customer" : fields.has("companyNotes") ? "General note updated" : "Booking updated";
+      : fields.has("customerNotes") ? "Appointment notes changed by customer" : fields.has("companyNotes") ? "General note updated"
+      : fields.has("teamName") ? "Appointment team changed" : "Booking updated";
     const category: ActivityCategory = cancelled ? "cancel" : title === "Appointment rescheduled" || title === "Frequency changed" ? "schedule"
       : title === "Price updated" ? "price" : title === "Extras updated" || title === "Service changed" ? "extras" : title.includes("note") ? "notes" : "booking";
     add({ key: `chg:${record.at}:${record.source}`, at: record.at, category, actorType: record.actor.type === "customer" ? "customer" : "staff", actor: record.actor.name,
