@@ -243,6 +243,32 @@ run("booking changes on a real local TiDB", { timeout: 60_000 }, () => {
     }, { phone: newPhone(), date, time: "11:00" })).toMatch(/Money on this booking: (payment status is "paid"|a Cash App payment)/);
   });
 
+  it("stopping service (owner, 2026-12-06): words like \"not interested\" never cancel or skip one cleaning of a recurring booking", async () => {
+    const date = addDays(today(), 7);
+    const cancel = (quote: string) => ({ type: "cancel_visit", visitDate: date, newDate: null, newTime: null, evidenceQuote: quote });
+    // Marguerite's case: a weekly booking, "Not interested" → nothing is proposed, the booking is untouched, staff see why.
+    for (const [text, proposal] of [["Not interested", cancel("Not interested")], ["Please stop the service", cancel("stop the service")],
+      ["Cancel all my future cleanings", cancel("Cancel all my future cleanings")], ["We don't need you anymore", { ...cancel("don't need you anymore"), type: "skip_visit" }]] as const) {
+      const phone = newPhone(), weekly = await booking({ phone, date, time: "15:00", recurrence: "weekly" }), job = await visit(weekly, date, "15:00");
+      const id = await task(phone, text, proposal);
+      expect(await actions.getBookingActionView(db, id)).toBeNull();
+      const check = (await taskOf(id)).items.find(item => item.id === "stop-service-check");
+      expect(check!.title).toBe("The customer may want to stop all their cleanings, so nothing was cancelled or skipped. Check with them; if so, cancel the booking in Booking CRM.");
+      expect(check!.evidenceQuote).toBe(text);
+      expect((await bookingOf(weekly)).status).not.toBe("cancelled");
+      expect((await jobOf(job)).bookingStatus).toBe("assigned");
+    }
+    // One cleaning clearly meant: unchanged (a skip of that cleaning; the schedule continues).
+    const clearPhone = newPhone(), clear = await booking({ phone: clearPhone, date, time: "15:00", recurrence: "weekly" }); await visit(clear, date, "15:00");
+    const clearTask = await task(clearPhone, "Please cancel Friday's cleaning", cancel("cancel Friday's cleaning"));
+    expect((await actions.getBookingActionView(db, clearTask))!.record.request.type).toBe("skip_visit");
+    expect((await taskOf(clearTask)).items.some(item => item.id === "stop-service-check")).toBe(false);
+    // A one-time booking: cancelling it is the whole service, so "not interested" still cancels it (unchanged).
+    const onePhone = newPhone(), once = await booking({ phone: onePhone, date, time: "15:00" }); await visit(once, date, "15:00");
+    const onceView = await actions.getBookingActionView(db, await task(onePhone, "Not interested", cancel("Not interested")));
+    expect(onceView!.record.request.type).toBe("cancel_visit");
+  });
+
   it("native bookings only: a Launch27 visit on the same phone and date is never selected", async () => {
     const phone = newPhone(), date = addDays(today(), 8);
     await booking({ phone, date: addDays(date, 30), time: "10:00" });

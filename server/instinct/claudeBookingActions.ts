@@ -201,6 +201,20 @@ async function noteUnusedProposal(tx: Tx, taskId: number, reason: string, inboun
   } catch (error) { console.warn("[ClaudeBookingAction] note not saved:", error instanceof Error ? error.message.slice(0, 120) : "unknown"); }
 }
 
+/** Words that can mean the customer wants to stop their service altogether, not just one cleaning (owner, 2026-12-06). */
+const STOPPING_SERVICE = /\b(not interested|no longer|stop(?:ping)?|discontinue|everything|any ?more|for good|permanent(?:ly)?|altogether|completely|whole thing|(?:do not|don'?t|dont|won'?t|wont) (?:need|want) (?:you|your|y'?all|the service|cleaning service|service)|all (?:of )?(?:my|our|the|future|upcoming|remaining|regular) (?:cleanings?|appointments?|visits?|service)|cancel (?:all|my service|the service|our service|service|my subscription|the subscription|my plan|my account|future|recurring|my recurring))\b/i;
+export const mayMeanStoppingService = (text: string): boolean => STOPPING_SERVICE.test(text.replace(/[’‘]/g, "'"));
+/** Staff see why nothing was cancelled or skipped (never a silent drop). */
+async function noteStopServiceCheck(tx: Tx, taskId: number, inboundText: string): Promise<void> {
+  try {
+    const current = persistence().parseTask(await persistence().taskRow(tx, taskId));
+    if (current.items.some(item => item.id === "stop-service-check")) return;
+    await persistence().saveTask(tx, { ...current, items: [...current.items, { id: "stop-service-check",
+      title: "The customer may want to stop all their cleanings, so nothing was cancelled or skipped. Check with them; if so, cancel the booking in Booking CRM.",
+      evidenceQuote: inboundText, completedBy: null, completedAt: null }] } as CustomerTask);
+  } catch (error) { console.warn("[ClaudeBookingAction] note not saved:", error instanceof Error ? error.message.slice(0, 120) : "unknown"); }
+}
+
 /** Called inside the task-creation transaction. Never throws. An unusable proposal leaves a manual task that says why. */
 export async function attachProposedBookingAction(tx: Tx, task: { id: number; items: Array<{ id: string; evidenceQuote: string }> },
   raw: unknown, inboundText: string): Promise<boolean> {
@@ -231,6 +245,13 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
         revision: 1, status: "proposed", execution: null, verification: null, confirmation: null,
         history: [{ action: "proposed", actor: null, at: Date.now(), note: "Proposed by Claude (book again)" }] });
       return true;
+    }
+    // Words that can mean stopping their service (owner, 2026-12-06): one cleaning of a recurring booking is never
+    // cancelled or skipped on them. Nothing is changed; the task stays with staff and says why.
+    if ((p.type === "cancel_visit" || p.type === "skip_visit") && mayMeanStoppingService(`${p.evidenceQuote}\n${inboundText}`)
+      && await recurringVisitOn(tx, task.id, p.visitDate)) {
+      await noteStopServiceCheck(tx, task.id, inboundText);
+      return false;
     }
     const matching = task.items.find(item => item.evidenceQuote === p.evidenceQuote);
     // Cancelling one appointment of a recurring LeadFlow booking is a skip (owner, 2026-12-01): that visit is cancelled and
