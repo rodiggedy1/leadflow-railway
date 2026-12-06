@@ -64,7 +64,8 @@ export function registerCallCenterCronRoute(app: Express): void {
       let raised = 0;
       let skipped = 0;
 
-      const checkedInStatuses = ["arrived", "in_progress", "finishing_up", "wrapping_up", "completed"];
+      // On the way counts as checked in (owner, 2026-12-06).
+      const checkedInStatuses = ["on_the_way", "arrived", "in_progress", "finishing_up", "wrapping_up", "completed"];
 
       for (const job of jobs) {
         if (!job.serviceDateTime) { skipped++; continue; }

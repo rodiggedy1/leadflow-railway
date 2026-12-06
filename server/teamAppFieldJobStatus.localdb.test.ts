@@ -27,11 +27,11 @@ const TEAM_PHONE = "+13025557701";
 const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
-async function visit(o: { startsInMinutes?: number; date?: string; phone?: string } = {}) {
+async function visit(o: { startsInMinutes?: number; date?: string; phone?: string; address?: string; launch27BookingId?: number } = {}) {
   const n = ++seq;
   const [res] = await db.insert(leadflowJobs).values({ origin: "native", bookingId: 820000 + n, jobDate: o.date ?? today, serviceDateTime: inMinutes(o.startsInMinutes ?? 31),
     customerName: `Customer ${n} (fictional)`, customerPhone: o.phone ?? `+1302555${String(6000 + n).padStart(4, "0")}`, customerEmail: null,
-    jobAddress: `${n} Fictional Lane`, bookingStatus: "assigned", teamId: team, teamName: "Team Alpha (fictional)", jobTotalCents: 16000, frequency: "Every 2 weeks" });
+    jobAddress: o.address ?? `${n} Fictional Lane`, launch27BookingId: o.launch27BookingId ?? null, bookingStatus: "assigned", teamId: team, teamName: "Team Alpha (fictional)", jobTotalCents: 16000, frequency: "Every 2 weeks" });
   return Number(res.insertId);
 }
 const fieldCheck = async () => (await import("./nativeOperationsRefresh")).reconcileNativeFieldJobs([today], "test check");
@@ -63,7 +63,7 @@ run("team app status reaches the field job; completed appointments reach Complet
     pool = mysql.createPool({ uri: url!, connectionLimit: 8 }); db = drizzle(pool);
     process.env.DATABASE_URL = url;
     for (const table of ["bookings", "leadflow_jobs", "scheduling_teams", "cleaner_profiles", "cleaner_jobs", "cleaner_portal_job_progress", "cleaner_portal_job_signoffs",
-      "field_mgmt_log", "step_locks", "job_alerts", "ops_chat_messages", "completed_jobs", "completed_job_batches", "cron_heartbeats", "confirmation_calls", "schedule_assignments", "agents"])
+      "field_mgmt_log", "step_locks", "job_alerts", "ops_chat_messages", "completed_jobs", "completed_job_batches", "cron_heartbeats", "confirmation_calls", "schedule_assignments", "agents", "job_issues", "conversation_sessions"])
       await pool.query(`DELETE FROM \`${table}\``);
     await pool.query("INSERT INTO agents (id, name, email, passwordHash, isActive, isAdmin) VALUES (7, 'Fictional Admin', 'admin@example.invalid', 'x', 1, 1)");
     team = Number((await db.insert(schedulingTeams).values({ name: "Team Alpha (fictional)", launch27TeamId: 770301 } as any))[0].insertId);
@@ -96,14 +96,62 @@ run("team app status reaches the field job; completed appointments reach Complet
       expect(await steps(id)).toEqual([]);
       expect(automations.etaCallsFor((await fieldJob(id)).id)).toBe(0);
     }
-    // On the way: no no-show alert and no ETA call (the team gave its ETA). The existing T-30 rule still texts the team
-    // "haven't received your check-in" because only Arrived counts as checked in there (question for the owner).
-    expect(await steps(onTheWay)).toEqual(["exception_sms"]);
+    // On the way counts as checked in (owner, 2026-12-06): no check-in reminder, no no-show alert, no ETA call.
+    expect(await steps(onTheWay)).toEqual([]);
     expect(automations.etaCallsFor(otw.id)).toBe(0);
     // Control: a team that tapped nothing still gets the reminder, staff the no-show alert, and the ETA call is placed.
     expect(await steps(nothing)).toEqual(["exception_sms", "noshow_alert"]);
     expect(automations.etaCallsFor((await fieldJob(nothing)).id)).toBe(1);
-    expect(toTeam.filter(c => c.includes("haven't received your check-in"))).toHaveLength(2);
+    expect(toTeam.filter(c => c.includes("haven't received your check-in"))).toHaveLength(1);
+  });
+
+  it("Call Command Center: no 'no check-in' issue for a team that is on the way (a team that did nothing still gets one)", async () => {
+    const onTheWay = await visit({ startsInMinutes: -20 }), nothing = await visit({ startsInMinutes: -20 });
+    await fieldCheck();
+    await (await teamApp()).progress.setEta({ portalJobKey: key(onTheWay), minutes: 10 });
+    process.env.CRON_SECRET = "fictional-test-secret";
+    let handler: any;
+    const { registerCallCenterCronRoute } = await import("./callCommandCenterCron");
+    registerCallCenterCronRoute({ post: (_path: string, fn: any) => { handler = fn; } } as any);
+    let body: any;
+    const res = { status() { return this; }, json(value: unknown) { body = value; return this; } };
+    sent.sms = [];
+    await handler({ headers: { "x-cron-secret": "fictional-test-secret" }, url: "/test" }, res);
+    expect(body).toMatchObject({ ok: true });
+    const issues = async (id: number) => (await pool.query("SELECT issueType FROM job_issues WHERE cleanerJobId = ?", [(await fieldJob(id)).id]))[0] as any[];
+    expect(await issues(onTheWay)).toEqual([]);
+    expect((await issues(nothing)).map(r => r.issueType)).toEqual(["no_checkin"]);
+    expect(sent.sms).toEqual([]);
+  });
+
+  it("the 5-minute field list refresh keeps the team app's status, ETA, arrival and completion times", async () => {
+    const id = await visit({ startsInMinutes: 60 });
+    await fieldCheck();
+    const app = await teamApp();
+    await app.progress.setEta({ portalJobKey: key(id), minutes: 30 });
+    const otw = await fieldJob(id);
+    // Staff edit the appointment, then the refresh runs: the edit is copied, the team's status and ETA are kept.
+    await db.update(leadflowJobs).set({ customerNotes: "Gate code changed (fictional)" }).where(eq(leadflowJobs.id, id));
+    await fieldCheck();
+    const afterEdit = await fieldJob(id);
+    expect(afterEdit.customerNotes).toBe("Gate code changed (fictional)");
+    expect(afterEdit).toMatchObject({ jobStatus: "on_the_way", etaTimestamp: otw.etaTimestamp, etaTimeStr: otw.etaTimeStr, etaSource: "portal_tap" });
+    await app.progress.markArrived({ portalJobKey: key(id) });
+    const arrivedAt = (await db.select().from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, id)))[0].arrivedAt;
+    expect(arrivedAt).toBeTruthy();
+    await fieldCheck();
+    expect((await fieldJob(id)).jobStatus).toBe("in_progress");
+    expect((await db.select().from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, id)))[0].arrivedAt).toEqual(arrivedAt);
+    await app.signoff.saveNotHome({ portalJobKey: key(id) });
+    await app.signoff.completeAfterSignoff({ portalJobKey: key(id) });
+    await settle();
+    const done = await fieldJob(id);
+    await db.update(leadflowJobs).set({ customerNotes: "Edited after the visit (fictional)" }).where(eq(leadflowJobs.id, id));
+    await fieldCheck();
+    const after = await fieldJob(id);
+    expect(after).toMatchObject({ jobStatus: "completed", bookingStatus: "completed", customerNotes: "Edited after the visit (fictional)" });
+    expect(after.completedAt).toEqual(done.completedAt);
+    expect((await db.select().from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, id)))[0]).toMatchObject({ jobStatus: "completed", arrivedAt });
   });
 
   it("a Launch27-imported job (not moved to LeadFlow) updates its own Launch27 field job row the same way", async () => {
@@ -212,6 +260,66 @@ run("team app status reaches the field job; completed appointments reach Complet
     expect(await reconcileNativeCompletedJobs(db)).toMatchObject({ inserted: 0 });
     expect(sent.sms).toEqual([]);
     expect(sent.network).toEqual([]);
+  });
+
+  it("Completed Jobs: one row per appointment — a customer's separate appointments the same day each get a row; the same appointment is never added twice", async () => {
+    const markDone = async (...ids: number[]) => { for (const id of ids) await db.insert(cleanerPortalJobProgress).values({ leadflowJobId: id, cleanerProfileId: sent.cleanerId, teamId: 770301, jobStatus: "completed", createdAt: new Date(), updatedAt: new Date() } as any); };
+    const rowsFor = async (phone: string, date: string) => db.select().from(completedJobs).where(and(eq(completedJobs.phone, phone), eq(completedJobs.jobDate, date)));
+    const { addNativeCompletedVisits, reconcileNativeCompletedJobs } = await import("./nativeCompletedJobsFeed");
+    const date = addDays(today, -2);
+    // Same customer, two appointments that day at two homes; another customer with two appointments at the same home.
+    const twoHomes = "+13025553101", sameHome = "+13025553102";
+    const a1 = await visit({ date, phone: twoHomes, address: "10 Maple Street" }), a2 = await visit({ date, phone: twoHomes, address: "44 Birch Avenue" });
+    const b1 = await visit({ date, phone: sameHome, address: "7 Cedar Court" }), b2 = await visit({ date, phone: sameHome, address: "7 Cedar Court" });
+    await markDone(a1, a2, b1, b2);
+    expect(await addNativeCompletedVisits(db, date)).toMatchObject({ inserted: 4 });
+    expect((await rowsFor(twoHomes, date)).map((r: any) => r.address).sort()).toEqual(["10 Maple Street", "44 Birch Avenue"]);
+    expect(await rowsFor(sameHome, date)).toHaveLength(2);
+    // Running again (button, Complete step, hourly check) adds nothing.
+    expect(await addNativeCompletedVisits(db, date)).toMatchObject({ inserted: 0 });
+    expect((await reconcileNativeCompletedJobs(db)).inserted).toBe(0);
+
+    // Rows that came from Launch27 or a CSV that day: the same appointment is not added again; a different one is.
+    const d = addDays(today, -4);
+    const same = "+13025553201", other = "+13025553202", moved = "+13025553203";
+    await db.insert(completedJobs).values([
+      { batchId: 1, phone: same, name: "Fictional L27 A", address: "5 Elm Street", jobDate: d, status: "PENDING" },
+      { batchId: 1, phone: other, name: "Fictional L27 B", address: "9 Oak Road", jobDate: d, status: "PENDING" },
+      { batchId: 1, phone: "(302) 555-3203", name: "Fictional L27 C", address: "3 Old Address Rd", launch27BookingId: "7770001", jobDate: d, status: "PENDING" },
+    ] as any);
+    const c = await visit({ date: d, phone: same, address: "5 Elm St, Apt 2" });
+    const e = await visit({ date: d, phone: other, address: "12 Pine Road" });
+    const f = await visit({ date: d, phone: moved, address: "88 New Place", launch27BookingId: 7770001 });
+    await markDone(c, e, f);
+    expect(await addNativeCompletedVisits(db, d)).toMatchObject({ inserted: 1 });
+    expect(await rowsFor(same, d)).toHaveLength(1);
+    expect((await rowsFor(other, d)).map((r: any) => r.address).sort()).toEqual(["12 Pine Road", "9 Oak Road"]);
+    expect(await rowsFor(`+1${moved.slice(2)}`, d)).toEqual([]);
+    expect(sent.sms).toEqual([]);
+  });
+
+  it("review requests: rows added for completed appointments never block or replace the normal review request", async () => {
+    const yesterday = addDays(today, -1), phone = "+13025553301";
+    // A normal PENDING row (Launch27 / CSV) for yesterday, and a completed LeadFlow appointment for the same customer yesterday.
+    await db.insert(completedJobs).values({ batchId: 1, phone, name: "Fictional Reviewer", firstName: "Fictional", address: "1 Review Way", jobDate: yesterday, status: "PENDING" } as any);
+    const id = await visit({ date: yesterday, phone, address: "200 Second Home Road" });
+    await db.insert(cleanerPortalJobProgress).values({ leadflowJobId: id, cleanerProfileId: sent.cleanerId, teamId: 770301, jobStatus: "completed", createdAt: new Date(), updatedAt: new Date() } as any);
+    const { addNativeCompletedVisits } = await import("./nativeCompletedJobsFeed");
+    expect(await addNativeCompletedVisits(db, yesterday)).toMatchObject({ inserted: 1 });
+    const native = (await db.select().from(completedJobs).where(and(eq(completedJobs.phone, phone), eq(completedJobs.address, "200 Second Home Road"))))[0];
+    expect(native).toMatchObject({ status: "SENT", reviewSkipped: 1 });
+    sent.sms = [];
+    const { sendPendingReviewSms } = await import("./reviewRouter");
+    await sendPendingReviewSms();
+    // The normal review request goes out exactly as before: once, to the PENDING row.
+    expect(sent.sms.filter(s => s.to === phone)).toHaveLength(1);
+    const rows = await db.select().from(completedJobs).where(eq(completedJobs.phone, phone));
+    expect(rows.find((r: any) => r.address === "1 Review Way")).toMatchObject({ status: "SENT" });
+    expect(rows.find((r: any) => r.address === "1 Review Way").smsSentAt).toBeTruthy();
+    // The appointment's own row is untouched (its review link went out at Complete).
+    expect(rows.find((r: any) => r.id === native.id)).toMatchObject({ status: "SENT", reviewSkipped: 1, smsSentAt: native.smsSentAt });
+    await sendPendingReviewSms();
+    expect(sent.sms.filter(s => s.to === phone)).toHaveLength(1);
   });
 
   it("the Schedule Sync Alert is gone, and the field jobs badge shows the 5-minute list check, not the retired Launch27 sync", async () => {

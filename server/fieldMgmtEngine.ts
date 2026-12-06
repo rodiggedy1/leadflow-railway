@@ -1030,7 +1030,9 @@ export async function runExceptionHandling(): Promise<{ checked: number; sent: n
     if (serviceMs < windowStart.getTime() || serviceMs > windowEnd.getTime()) continue;
 
     // Skip if cleaner already checked in (arrived or in_progress or completed)
+    // On the way counts as checked in (owner, 2026-12-06): no "haven't received your check-in" text then.
     if (
+      job.jobStatus === "on_the_way" ||
       job.jobStatus === "arrived" ||
       job.jobStatus === "in_progress" ||
       job.jobStatus === "completed"
