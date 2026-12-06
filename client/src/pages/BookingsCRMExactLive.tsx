@@ -1078,6 +1078,11 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
         }
       : null;
   const opened = openedAppointment(active, model);
+  // Payment follows the open date (owner, 2026-12-06): with a later appointment open, its own existing payment buttons
+  // (Pre-authorize → Charge / Release, at its price) replace the booking's. The booking's own buttons stay for its first visit.
+  const openDatePaymentJobId: number | null = active.source === "booking" && model.activeAppointmentJobId != null
+    && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && !appointment.bookingVisit)
+    ? model.activeAppointmentJobId : null;
   const shownStatus = opened && (["completed", "skipped", "cancelled", "rescheduled"].includes(opened.state) || active.status === "completed") ? opened.state : active.status;
   const displayedFirstCleaningTotalCents =
     opened?.amountCents != null
@@ -1386,10 +1391,9 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                 <strong>Billed through Launch27.</strong> This booking was migrated from Launch27, which still preauthorizes and charges each visit. Mirror any LeadFlow reschedule, skip, cancellation or price change in Launch27 before charging there, and don't use LeadFlow payment links or invoices for it.
               </p>
             )}
-            {active.source === "booking" && model.activeAppointmentJobId != null && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && !appointment.bookingVisit) && (
-              <p className="bcr-defaults-note bcr-payment-scope-note">Payment actions here are for the booking (its first-cleaning amount), not for the selected appointment.</p>
-            )}
-            {active.source === "leadflow" ? (
+            {openDatePaymentJobId != null ? (
+              <VisitPaymentActions bookingId={active.id} jobId={openDatePaymentJobId} />
+            ) : <>{active.source === "leadflow" ? (
               <div
                 className={
                   active.paymentStatus === "card_on_file"
@@ -1467,7 +1471,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                   </p>
                 </div>
               </div>
-            )}
+            )}</>}
             {active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} />}
           </section>
           <section className="bcr-editor-section">
