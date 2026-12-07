@@ -88,7 +88,7 @@ it("renders every booking-change state with the right controls; nothing for call
   expect(out["4"]).toContain(button("Approve cancellation", true));
   expect(out["5"]).toContain('<section class="tp-callout tp-callout-stopped" aria-label="Changed · not verified">'); expect(out["5"]).toContain(button("Check again"));
   expect(out["5"]).toContain("will not be made again"); expect(out["5"]).not.toContain("Approve");
-  expect(out["6"]).toContain('<p class="tp-callout-text">Rescheduled · Verified · approved by Ana</p>'); expect(out["6"]).toContain(button("Send confirmation"));
+  expect(out["6"]).toContain('aria-label="Rescheduled by Ana · customer not texted yet"'); expect(out["6"]).toContain(button("Send confirmation"));
   expect(out["6"]).toContain("No confirmation needed"); expect(out["6"]).toContain("Hi Maya, you&#x27;re all set!");
   expect(out["7"]).toContain('aria-label="The confirmation may have been sent"'); expect(out["7"]).toContain('<button type="button">It was not sent</button>' + button("It was sent"));
   expect(out["7"]).not.toContain("Send confirmation");

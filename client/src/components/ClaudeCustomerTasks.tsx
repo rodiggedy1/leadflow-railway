@@ -477,8 +477,8 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
         {!call && task.sourceText?.trim() && <PopupMessage label={"email" in task ? "Customer email" : "Customer message"}>{"email" in task && task.email.bodyFormat === "html"
           ? <div className="cct-verbatim" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(task.sourceText, { USE_PROFILES: { html: true }, FORBID_ATTR: ["style", "color", "bgcolor"] }) }} />
           : `“${task.sourceText.trim()}”`}</PopupMessage>}
-        <PopupCallout tone={handledAt !== null || done ? "done" : "todo"}
-          title={handledAt !== null ? "Done by Instinct" : done ? `Done by ${task.completedBy?.name || "staff"}` : "Needs staff · not handled by Instinct"}
+        <PopupCallout tone={handledAt !== null ? "instinct" : done ? "done" : "todo"}
+          title={handledAt !== null ? "Completed by Instinct" : done ? `Completed by ${task.completedBy?.name || "staff"}` : "Needs staff · not handled by Instinct"}
           lines={done && task.completionNote ? [task.completionNote] : []}>{checklist}</PopupCallout>
       </>}
       {manual && <ManualBookingNotice task={task} manual={manual} />}

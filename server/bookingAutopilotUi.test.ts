@@ -71,7 +71,7 @@ const done = ["Skipped Friday, December 4 at 9:00 AM; next cleaning Friday, Dece
 describe("the existing task card shows everything AI did", () => {
   // Task popup layout (owner, 2026-12-07): the request and the customer's words at the top, then ONE callout saying what
   // Instinct did / what is still to do / why it stopped, then the details. Instinct's steps are under Activity (the task card).
-  it("Handled by Instinct: the request, the customer's words, one 'Done by Instinct' line, the details; no buttons", async () => {
+  it("Handled by Instinct: the request, the customer's words, one 'Completed by Instinct' band, the details; no buttons", async () => {
     const { bookingChangeStatus } = await import("../client/src/components/ClaudeBookingChangePanel");
     const data = { enabled: true, visits: [], assessment: null, record: record({ autopilot: { outcome: "resolved", at: 4, done, remaining: [], completedAt: Date.UTC(2026, 11, 1, 15, 5) } }) };
     expect(bookingChangeStatus(data as any)).toEqual({ tone: "done", text: "Handled by Instinct · Awaiting review" });
@@ -80,7 +80,7 @@ describe("the existing task card shows everything AI did", () => {
     expect(html).toContain('<p class="tp-kicker">Skip</p><h3 class="tp-title">Skip a cleaning</h3>');
     expect(html).toContain("Friday, December 4 · 9:00 AM</p></header>");
     expect(html).toContain("<figcaption>Customer message</figcaption><blockquote>“Can we skip next week&#x27;s cleaning?”</blockquote>");
-    expect(html).toContain('<section class="tp-callout tp-callout-done" aria-label="Done by Instinct">');
+    expect(html).toContain('<section class="tp-callout tp-callout-instinct" aria-label="Completed by Instinct">');
     expect(html).toContain('<p class="tp-callout-text">Skipped Fri, Dec 4, 9 AM · Verified · Confirmation sent</p>');
     expect(html).toContain("Skipped</dt><dd><span>Friday, December 4 · 9:00 AM</span></dd>");
     expect(html).toContain("Next cleaning</dt><dd><span>Friday, December 11 · 9:00 AM</span></dd>");
@@ -98,7 +98,7 @@ describe("the existing task card shows everything AI did", () => {
     const html = await render(data, { ...task, status: "unclaimed" });
     expect(html).toContain('<section class="tp-callout tp-callout-todo" aria-label="Instinct did part of this · still to do">');
     expect(html).toContain('<ul class="tp-callout-list"><li>The customer confirmation was not sent: send it from the card.</li><li>Still to do: Add fridge</li></ul>');
-    expect(html).not.toContain("Done by Instinct");
+    expect(html).not.toContain("Completed by Instinct");
     expect(html).toContain('<textarea class="cbc-textarea" aria-label="Confirmation to the customer" maxLength="1600">Hi Nora</textarea>');
     expect(html).toContain("Send confirmation</button>"); // the existing next step
   });
@@ -111,7 +111,7 @@ describe("the existing task card shows everything AI did", () => {
     const html = await render(data, { ...task, status: "unclaimed", items: [{ ...task.items[0], completedBy: null, completedAt: null }] });
     expect(html).toContain('<section class="tp-callout tp-callout-stopped" aria-label="Instinct couldn&#x27;t make this change">');
     expect(html).toContain('<p class="tp-callout-text">The change could not be made (conflict). Review it and approve it on the card.</p>');
-    expect(html).not.toContain("Done by Instinct"); expect(html).not.toContain("Verified");
+    expect(html).not.toContain("Completed by Instinct"); expect(html).not.toContain("Verified");
     expect(html).toContain("Approve skip</button>"); // the existing approval stays
   });
   it("Not done automatically: the reasons in the approval callout, then the existing approval; no 'Let AI handle it' anywhere", async () => {

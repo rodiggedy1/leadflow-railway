@@ -35,10 +35,11 @@ export function PopupMessage({ label = "Customer message", children }: { label?:
   return <figure className="tp-message"><figcaption>{label}</figcaption><blockquote>{children}</blockquote></figure>;
 }
 
-/** done = Instinct (or staff) did it; todo = something still needs to happen; stopped = it could not be done. */
-export type CalloutTone = "done" | "todo" | "stopped";
+/** instinct = Instinct did it (the green of the task list's Instinct cards, owner 2026-12-07: "make it clear it was done by
+ * Instinct"); done = staff did it; todo = something still needs to happen; stopped = it could not be done. */
+export type CalloutTone = "instinct" | "done" | "todo" | "stopped";
 export function PopupCallout({ tone, title, lines = [], children }: { tone: CalloutTone; title: string; lines?: ReactNode[]; children?: ReactNode }) {
-  const Icon = tone === "done" ? CheckCircle2 : tone === "todo" ? CircleAlert : CircleX;
+  const Icon = tone === "instinct" ? Sparkles : tone === "done" ? CheckCircle2 : tone === "todo" ? CircleAlert : CircleX;
   return <section className={`tp-callout tp-callout-${tone}`} aria-label={title}>
     <p className="tp-callout-title"><Icon aria-hidden="true" />{title}</p>
     {lines.length === 1 ? <p className="tp-callout-text">{lines[0]}</p>

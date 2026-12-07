@@ -11,15 +11,27 @@
 .tp-message blockquote { margin: 0; color: #ecebf2; font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tp-message blockquote > div { white-space: normal; }
 
-.tp-callout { display: grid; gap: 6px; min-width: 0; }
-.tp-callout-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
-.tp-callout-title svg { width: 17px; height: 17px; flex: none; }
-.tp-callout-done .tp-callout-title { color: #5fd9a5; }
-.tp-callout-todo .tp-callout-title { color: #f2c66b; }
+/* Who did it, as a coloured band (owner, 2026-12-07: "make the color make it clear that it was done by Instinct"): Instinct
+   uses the same emerald as the task list's Instinct cards, amber = still to do, red = could not be done, grey = done by staff. */
+.tp-callout { position: relative; display: grid; gap: 6px; min-width: 0; padding: 14px 16px 14px 18px; border: 1px solid #34313f; border-radius: 14px; background: #222127; }
+.tp-callout::before { content: ""; position: absolute; top: 10px; bottom: 10px; left: 0; width: 3px; border-radius: 3px; background: #8c899a; }
+.tp-callout-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; }
+.tp-callout-title svg { width: 18px; height: 18px; flex: none; }
+.tp-callout-instinct { border-color: #23533f; background: linear-gradient(135deg, rgba(16, 185, 129, .22) 0%, rgba(16, 185, 129, .08) 45%, rgba(16, 185, 129, .03) 100%), #141817; }
+.tp-callout-instinct::before { background: #34d399; box-shadow: 0 0 10px rgba(52, 211, 153, .7); }
+.tp-callout-instinct .tp-callout-title { color: #6ee7b7; font-size: 18px; }
+.tp-callout-done .tp-callout-title { color: #ecebf2; }
+.tp-callout-todo { border-color: #4a3d22; background: linear-gradient(135deg, rgba(245, 158, 11, .16) 0%, rgba(245, 158, 11, .05) 45%, rgba(245, 158, 11, .02) 100%), #181714; }
+.tp-callout-todo::before { background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, .5); }
+.tp-callout-todo .tp-callout-title { color: #f3cf8a; }
+.tp-callout-stopped { border-color: #4d2a2c; background: linear-gradient(135deg, rgba(239, 68, 68, .14) 0%, rgba(239, 68, 68, .04) 45%, rgba(239, 68, 68, .02) 100%), #1a1617; }
+.tp-callout-stopped::before { background: #f87171; }
 .tp-callout-stopped .tp-callout-title { color: #f59e9e; }
-.tp-callout-text, .tp-callout-list { margin: 0 0 0 25px; color: #d9d7e0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.tp-callout-text, .tp-callout-list { margin: 0 0 0 26px; color: #d9d7e0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .tp-callout-list { display: grid; gap: 4px; padding: 0 0 0 16px; list-style: disc; }
-.tp-callout > .cct-items, .tp-callout > .tp-callout-body { margin-left: 25px; }
+.tp-callout > .cct-items, .tp-callout > .tp-callout-body { margin-left: 26px; }
+/* The whole popup carries a green edge when Instinct did the work. */
+.cct-task-popup[data-slot="dialog-content"]:has(.tp-callout-instinct) { border-color: #2f6b52; box-shadow: 0 0 0 1px rgba(52, 211, 153, .18), 0 28px 80px rgba(0, 0, 0, .7); }
 
 .tp-details { display: grid; gap: 14px; min-width: 0; padding-top: 18px; border-top: 1px solid #2e2b37; }
 .tp-details-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

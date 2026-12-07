@@ -90,10 +90,10 @@ describe("the four questions, in the same order for every kind of task", () => {
     // Not in the main view: booking numbers, AI status boxes, technical words.
     expect(primary(html)).not.toMatch(/MIB-2291|Proposed by Claude|Handled by Instinct|Show steps|ici-detail|cbc-ai/);
   });
-  it("done by Instinct: one green line with what it did and the follow-ups; the steps are under Activity", async () => {
+  it("completed by Instinct: one green band with what it did and the follow-ups; the steps are under Activity", async () => {
     const html = await renderCard("handled");
     expect(html).toContain('<header class="tp-request"><p class="tp-kicker">Reschedule</p><h3 class="tp-title">Move a cleaning</h3><p class="tp-when">Friday, December 11 · 2:00 PM</p></header>');
-    expect(html).toContain('<section class="tp-callout tp-callout-done" aria-label="Done by Instinct"><p class="tp-callout-title">Done by Instinct</p><p class="tp-callout-text">Rescheduled to Fri, Dec 11, 2 PM · Verified · Team texted · Confirmation sent</p></section>');
+    expect(html).toContain('<section class="tp-callout tp-callout-instinct" aria-label="Completed by Instinct"><p class="tp-callout-title">Completed by Instinct</p><p class="tp-callout-text">Rescheduled to Fri, Dec 11, 2 PM · Verified · Team texted · Confirmation sent</p></section>');
     expect(html).toContain("<dt>Was</dt><dd><span>Thursday, December 10 · 9:00 AM</span></dd>");
     expect(primary(html)).not.toMatch(/tp-steps|Customer request understood|Booking independently verified|<button/);
     for (const step of ["Customer request understood", "Appointment rescheduled", "Booking independently verified", "Cleaning team notified", "Customer confirmation sent"])
@@ -127,10 +127,10 @@ describe("the four questions, in the same order for every kind of task", () => {
     expect(open).toContain('<section class="tp-callout tp-callout-todo" aria-label="Needs staff · not handled by Instinct">');
     expect(open).toContain("<span>Tell the team: street parking only</span>");
     const handled = await renderCard("plain", { items: [{ id: "i1", title: "Tell the team: street parking only", evidenceQuote: "x", completedBy: AI, completedAt: now - 60_000 }] });
-    expect(handled).toContain('<section class="tp-callout tp-callout-done" aria-label="Done by Instinct">');
+    expect(handled).toContain('<section class="tp-callout tp-callout-instinct" aria-label="Completed by Instinct">');
     const closed = await renderCard("plain", { status: "done", owner: { id: "11", name: "Ana" }, completedBy: { id: "11", name: "Ana" }, completedAt: now,
       items: [{ id: "i1", title: "Tell the team: street parking only", evidenceQuote: "x", completedBy: { id: "11", name: "Ana" }, completedAt: now }] });
-    expect(closed).toContain('<section class="tp-callout tp-callout-done" aria-label="Done by Ana">');
+    expect(closed).toContain('<section class="tp-callout tp-callout-done" aria-label="Completed by Ana">');
   });
 });
 
@@ -176,4 +176,13 @@ it("the task popup has a dimmed, blurred backdrop and a lighter surface than the
   const css = readFileSync("client/src/components/claude-customer-tasks.css", "utf8");
   expect(css).toContain('[data-slot="dialog-overlay"]:has(+ .cct-task-popup) { z-index: 9999; background: rgba(6, 5, 9, .72); backdrop-filter: blur(3px);');
   expect(css).toContain("border: 1px solid #46424f; border-radius: 20px; background: #1c1b21;");
+});
+
+// Owner, 2026-12-07: "make the color make it clear that it was done by Instinct ... completed by INSTINCT".
+it("Instinct's work is a green band that says Completed by Instinct; staff work and to-dos have their own colours", () => {
+  const css = readFileSync("client/src/components/task-popup.css", "utf8");
+  expect(css).toContain(".tp-callout-instinct { border-color: #23533f; background: linear-gradient(135deg, rgba(16, 185, 129, .22)");
+  expect(css).toContain(".tp-callout-instinct .tp-callout-title { color: #6ee7b7; font-size: 18px; }");
+  expect(css).toContain('.cct-task-popup[data-slot="dialog-content"]:has(.tp-callout-instinct) { border-color: #2f6b52;');
+  expect(css).toContain(".tp-callout-todo { border-color: #4a3d22;");
 });
