@@ -9,9 +9,9 @@ import { updateNativeBookingManualAmount, type NativeBookingManualAmountActor, t
 
 /**
  * Extras on one appointment of a recurring booking (owner, 2026-12-07): by default the selected appointment only; staff can
- * choose this and future appointments. The appointment's extras change, and its price changes by the extras' list price
- * through the same function as Edit price ("This appointment" or "This and all future"), as the AI extras change does.
- * Other appointments keep their own extras; the booking's own extras and prices are not changed. Nothing is charged.
+ * choose this and future appointments (those the schedule adds later included). Each appointment keeps its own other
+ * extras and its own price, which changes only by its own extras difference (list price), through the same function as
+ * Edit price. The booking's own extras are not changed. Nothing is charged; payment holds and charges are not touched.
  */
 const selection = z.array(z.object({ id: z.string().trim().min(1).max(80), quantity: z.number().int().min(1).max(50) })).max(20);
 export const updateAppointmentExtrasInputSchema = z.object({
@@ -50,35 +50,56 @@ export async function updateAppointmentExtras(tx: NativeBookingManualAmountTx, r
     if (!catalog && !own) fail("BAD_REQUEST", "Unsupported booking extra.");
     return catalog ? catalog.unitPrice * 100 : own!.unitPriceCents;
   };
-  let deltaCents = 0;
-  for (const id of Array.from(new Set([...Array.from(before.keys()), ...Array.from(after.keys())])))
-    deltaCents += ((after.get(id) ?? 0) - (before.get(id) ?? 0)) * unitPrice(id);
   const added = Array.from(after.keys()).filter(id => !before.has(id));
   const removed = Array.from(before.keys()).filter(id => !after.has(id));
-
-  // The extras: this appointment, and (this and future) each later upcoming appointment with its own extras kept.
-  const now = new Date();
-  const targets = input.scope === "future" ? jobs.filter(row => row.id === job!.id || (row.jobDate > job!.jobDate && isOpenVisit(row, today))) : [job!];
-  for (const row of targets) {
-    const ids = idsOf(row.extras).filter(id => !removed.includes(id));
+  // This appointment, and (this and future) each later upcoming appointment, each with its own extras and price kept.
+  const targets = (input.scope === "future" ? jobs.filter(row => row.id === job!.id || (row.jobDate > job!.jobDate && isOpenVisit(row, today))) : [job!])
+    .sort((a, b) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
+  /** The change for one appointment: an extra it already has is not added (or charged) again; one it lacks is not removed. */
+  const changeFor = (row: typeof job) => {
+    const own = idsOf(row!.extras);
+    let deltaCents = 0;
+    for (const id of Array.from(new Set([...Array.from(before.keys()), ...Array.from(after.keys())]))) {
+      // The quantity this appointment has now: the selected one as staff saw it; another one as the drawer shows it.
+      const had = row!.id === job!.id ? before.get(id) ?? 0 : own.includes(id) ? booking!.extras.find(extra => extra.id === id)?.quantity ?? 1 : 0;
+      const next = !after.has(id) ? 0 : before.has(id) ? (had > 0 ? after.get(id)! : 0) : (had > 0 ? had : after.get(id)!);
+      if (next !== had) deltaCents += (next - had) * unitPrice(id);
+    }
+    const ids = own.filter(id => !removed.includes(id));
     for (const id of added) if (!ids.includes(id)) ids.push(id);
-    const next = JSON.stringify(ids.sort());
-    if (next !== (row.extras ?? "[]")) await tx.update(leadflowJobs).set({ extras: next, updatedAt: now }).where(eq(leadflowJobs.id, row.id));
-  }
+    return { deltaCents, extras: JSON.stringify(ids.sort()) };
+  };
+  const changes = targets.map(row => ({ row: row!, ...changeFor(row) }));
+  const now = new Date();
+  for (const { row, extras } of changes) if (extras !== (row.extras ?? "[]"))
+    await tx.update(leadflowJobs).set({ extras, updatedAt: now }).where(eq(leadflowJobs.id, row.id));
 
-  // The price: the appointment's current price (as Edit price reads it) plus the extras' list price.
-  if (deltaCents !== 0) {
-    const onBookingDate = jobs.filter(row => row.jobDate === booking!.requestedLocalDate);
-    const current = onBookingDate.length === 1 && onBookingDate[0].id === job!.id
-      ? effectiveNativeVisitAmount(booking!, job!.jobDate, { jobId: job!.id, firstVisit: true })
-      : job!.jobTotalCents ?? 0;
-    await updateNativeBookingManualAmount(tx, {
-      bookingId: booking!.id, expectedDate: job!.jobDate, expectedAmountCents: current,
-      expectedRevision: parseNativeBookingManualAmounts(booking!.manualAmountOverrides)?.revision ?? 0,
-      amountCents: Math.max(0, current + deltaCents), scope: input.scope === "future" ? "subsequent" : "visit", requestId: crypto.randomUUID(),
-    }, actor);
+  // The price: each appointment's own current price (as Edit price reads it) plus its own extras difference, through the
+  // same function as Edit price. With this and future, appointments the schedule adds later copy the last appointment's
+  // extras; they get the same difference through Edit price's "This and all future" on that last appointment.
+  const onBookingDate = jobs.filter(row => row.jobDate === booking!.requestedLocalDate);
+  const currentOf = (row: typeof job) => onBookingDate.length === 1 && onBookingDate[0].id === row!.id
+    ? effectiveNativeVisitAmount(booking!, row!.jobDate, { jobId: row!.id, firstVisit: true }) : row!.jobTotalCents ?? 0;
+  const carriesSchedule = (row: typeof job) => row!.nextOccurrenceCreatedAt === null && !["cancelled", "canceled", "rescheduled", "missing_from_launch27"].includes(row!.bookingStatus.trim().toLowerCase());
+  const tails = jobs.filter(carriesSchedule);
+  const tail = input.scope === "future" && tails.length === 1 ? changes.find(change => change.row.id === tails[0].id) ?? null : null;
+  let revision = parseNativeBookingManualAmounts(booking!.manualAmountOverrides)?.revision ?? 0;
+  const setPrice = async (row: NonNullable<typeof job>, from: number, to: number, scope: "visit" | "subsequent") => {
+    revision = (await updateNativeBookingManualAmount(tx, { bookingId: booking!.id, expectedDate: row.jobDate, expectedAmountCents: from,
+      expectedRevision: revision, amountCents: Math.max(0, to), scope, requestId: crypto.randomUUID() }, actor)).manualAmountRevision;
+  };
+  for (const { row, deltaCents } of changes) {
+    if (deltaCents === 0) continue;
+    const current = currentOf(row);
+    if (tail && tail.row.id === row.id) {
+      // What a newly added appointment costs today, plus the difference; then this appointment's own price plus the difference.
+      const newVisit = booking!.manualAmountOverrides != null ? effectiveNativeVisitAmount(booking!, row.jobDate, { firstVisit: false })
+        : booking!.futureVisitTotalCents ?? row.jobTotalCents ?? 0;
+      await setPrice(row, current, newVisit + deltaCents, "subsequent");
+      if (newVisit !== current) await setPrice(row, Math.max(0, newVisit + deltaCents), current + deltaCents, "visit");
+    } else await setPrice(row, current, current + deltaCents, "visit");
   }
   const [saved] = await tx.select({ extras: leadflowJobs.extras, jobTotalCents: leadflowJobs.jobTotalCents }).from(leadflowJobs)
     .where(and(eq(leadflowJobs.id, job!.id), eq(leadflowJobs.bookingId, booking!.id))).limit(1);
-  return { jobId: job!.id, extras: idsOf(saved?.extras ?? null), amountCents: saved?.jobTotalCents ?? null, deltaCents };
+  return { jobId: job!.id, extras: idsOf(saved?.extras ?? null), amountCents: saved?.jobTotalCents ?? null, deltaCents: changes.find(change => change.row.id === job!.id)?.deltaCents ?? 0 };
 }

@@ -16,6 +16,13 @@ describe("Booking CRM: every appointment changed on its own", () => {
     // A frequency change still goes through the booking.
     expect(workspace).toContain(`input.recurrence === undefined ? movableAppointmentJobId(booking) : null`);
   });
+  it("no first-appointment fallback: without an open upcoming appointment, a recurring booking with appointments is never moved by its own date", () => {
+    expect(workspace).toContain(`if (activeAppointment) return "Completed or inactive visits cannot be rescheduled.";`);
+    expect(workspace).toContain(`return appointmentsQuery.data?.appointments?.length === 0 ? null : "Choose the appointment to move: open it from its day, then change its date or time.";`);
+    expect(workspace.match(/if \(refusal\) \{ setImportSummary\(refusal\); return; \}/g)).toHaveLength(2);
+    // The existing "this visit / this and subsequent" choice is still asked for every recurring change.
+    expect(workspace).toContain("if (changed && isRecurringBookingFrequency(active.recurrence)) {");
+  });
   it("extras start from the open appointment's own extras, default to this appointment only, and save through the appointment", () => {
     expect(drawer).toContain(`const [extrasScope, setExtrasScope] = useState<"visit" | "future">("visit")`);
     expect(drawer).toContain("This appointment only");
