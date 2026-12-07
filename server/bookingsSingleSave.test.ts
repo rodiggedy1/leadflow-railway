@@ -370,7 +370,9 @@ describe("protected owners remain byte-preserved from the approved baseline", ()
       visit(ast); return found;
     };
     for (const tag of ["BookingPaymentActions", "PortalRequestPaymentActions", "BookingTeamMagicLink", "BookingPayrollPanel"]) {
-      expect(nodes(pageAst, tag), tag).toEqual(nodes(oldPage, tag)); expect(nodes(pageAst, tag).length).toBeGreaterThan(0);
+      // Phase 1 (owner, 2026-12-06): the only addition is the finish-only (holdOnly) panel beside an opened appointment.
+      const current = nodes(pageAst, tag).filter(text => !/^<BookingPaymentActions\s+holdOnly\b/.test(text));
+      expect(current, tag).toEqual(nodes(oldPage, tag)); expect(current.length).toBeGreaterThan(0);
     }
   });
 });

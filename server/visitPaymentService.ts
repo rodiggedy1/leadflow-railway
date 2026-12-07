@@ -47,7 +47,7 @@ const ACTIVE_PAYMENT = ["pending_card", "authorized", "captured"];
 const CARD_STATUSES = new Set(["card_on_file", "authorized", "captured"]);
 /** Shown with Pre-authorize: also a card whose last booking-button payment was declined. Pre-authorize then runs the existing
  * "Try again after a decline" check first, as the booking's Place hold did (owner, 2026-12-04 and 2026-12-07). */
-const CARD_SHOWN = new Set([...CARD_STATUSES, "failed"]);
+const CARD_SHOWN = new Set(["card_on_file", "authorized", "captured", "failed"]);
 const DAY = 24 * 60 * 60 * 1000;
 
 const visitKey = (jobId: number, pendingId: number) => `leadflow:visit:${jobId}:authorization:a${pendingId}`;

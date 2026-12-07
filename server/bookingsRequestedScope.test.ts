@@ -6,7 +6,12 @@ import ts from "typescript";
 const baseline = "a9e5139bad72d51e2a2ff7dfb9cce8c85255335a";
 const root = new URL("../", import.meta.url);
 const read = (file: string) => readFileSync(new URL(file, root), "utf8");
-const original = (file: string) => execFileSync("git", ["show", `${baseline}:${file}`], { cwd: root, encoding: "utf8", maxBuffer: 5_000_000 });
+const show = (ref: string, file: string) => execFileSync("git", ["show", `${ref}:${file}`], { cwd: root, encoding: "utf8", maxBuffer: 5_000_000 });
+// Phase 1 (owner-approved 2026-12-06): every appointment is paid from its own buttons; the booking buttons only finish
+// or cancel an existing hold. These files are pinned to that approved version instead of the older baseline.
+const phase1 = "4d3f429b";
+const phase1Files = new Set(["server/bookingPaymentAdminRouter.ts", "server/bookingPaymentAdminActions.test.ts", "client/src/components/BookingPaymentActions.tsx"]);
+const original = (file: string) => phase1Files.has(file) ? show(phase1, file) : show(baseline, file);
 
 // Launch27 cards (owner-approved 2026-12-02): the only router changes are the "still billed through Launch27" refusal
 // before a new hold or charge, and the nested per-appointment payment router. Reversing exactly those gives the original.
@@ -18,6 +23,7 @@ const launch27CardsRouterChange = (source: string) => source
   .replace("  // Per-appointment Pre-authorize → Charge / Release (owner-approved 2026-12-02).\n  visits: visitPaymentRouter,\n", "");
 
 function withoutSavedHoldSupport(file: string, source: string): string {
+  if (phase1Files.has(file)) return source;
   // Up to 7 bathrooms (owner, 2026-12-01): the only change to the Cash App quote check.
   if (file === "server/bookingCashAppRouter.ts") source = source.replace("    bathrooms: z.number().int().min(1).max(7),\n", "    bathrooms: z.number().int().min(1).max(5),\n");
   if (file === "server/bookingPaymentAdminRouter.ts") {
@@ -104,7 +110,8 @@ describe("requested Bookings-only additions preserve working owners", () => {
     "client/src/components/NativeBookingsWorkspace.tsx",
   ])("keeps original payment-control totals separate from edited Bookings totals in %s", file => {
     const expressions = totals(file, "BookingPaymentActions");
-    expect(expressions).toHaveLength(2);
+    // Phase 1 (owner, 2026-12-06): the drawer adds a third, finish-only BookingPaymentActions beside an opened appointment.
+    expect(expressions).toHaveLength(file === "client/src/pages/BookingsCRMExactLive.tsx" ? 3 : 2);
     for (const expression of expressions) {
       const evaluate = new Function("active", `return (${expression});`);
       expect(evaluate({ originalFirstCleaningTotalCents: 12000, firstCleaningTotalCents: 15500 })).toBe(12000);
