@@ -182,18 +182,20 @@ function MibReviewLogo() {
 }
 
 /**
- * The payment column's hold/charge status for one row (owner-approved 2026-12-03): a later appointment shows its own
- * card payment; the booking's first visit (or a booking row) shows the booking's hold. Null = the column as before.
+ * The payment column's hold/charge status for one row (owner-approved 2026-12-03): every appointment, the first one
+ * included (owner, 2026-12-07), shows its own card payment. Without one, only the appointment created with the booking
+ * (its creation tag, not its date, so a reschedule can't move it) or a booking row shows the booking's older hold or
+ * charge. Null = the column as before.
  */
 function rowPaymentStatus(row: any): { label: string; tone: "ok" | "pending" | "failed" } | null {
   const money = (cents: unknown) => typeof cents === "number" && cents > 0 ? ` $${(cents / 100).toFixed(cents % 100 ? 2 : 0)}` : "";
-  const laterVisit = row.appointment && !row.appointment.bookingVisit;
+  const visit = (row.appointment ? row.visitPayment : null) as { status: string; amountCents: number } | null | undefined;
+  if (visit?.status === "captured") return { label: `Charged${money(visit.amountCents)}`, tone: "ok" };
+  if (visit?.status === "authorized") return { label: `On hold${money(visit.amountCents)}`, tone: "ok" };
+  if (visit?.status === "pending_card") return { label: "Hold pending – check", tone: "pending" };
+  if (visit?.status === "failed") return { label: "Hold failed", tone: "failed" };
+  const laterVisit = row.appointment && !row.appointment.createdWithBooking;
   if (laterVisit) {
-    const visit = row.visitPayment as { status: string; amountCents: number } | null | undefined;
-    if (visit?.status === "captured") return { label: `Charged${money(visit.amountCents)}`, tone: "ok" };
-    if (visit?.status === "authorized") return { label: `On hold${money(visit.amountCents)}`, tone: "ok" };
-    if (visit?.status === "pending_card") return { label: "Hold pending – check", tone: "pending" };
-    if (visit?.status === "failed") return { label: "Hold failed", tone: "failed" };
     // No payment of its own yet: the booking's first-visit charge doesn't mean this appointment is paid.
     if (row.paymentStatus === "captured" && !row.billedThroughLaunch27 && row.source === "booking" && row.paymentMethod !== "cashapp" && row.paymentMethod !== "invoice")
       return { label: row.paymentLast4 ? `${row.paymentBrand ?? "Card"} •••• ${row.paymentLast4}` : "Card on file", tone: "ok" };
@@ -990,7 +992,6 @@ function AppointmentItem({ appointment, highlighted, onReinstate, general, booki
       </header>
       {highlighted && <small className="bcr-appointment-selected">Selected appointment</small>}
       <p><span>Team</span>{appointment.teamName ?? "Unassigned"}{appointment.bookingVisit ? " · booking's first visit" : ""}</p>
-      {bookingId ? <VisitPaymentActions bookingId={bookingId} jobId={appointment.jobId} /> : null}
       <AppointmentInstructions text={appointment.instructions} general={general ?? null}
         recorded={appointment.changes.filter((change: any) => change.kind === "update_instructions").map((change: any) => String(change.label).replace(/^Instructions added: /, "").replace(/ \(this and future appointments\)$/, ""))} />
       {appointment.changes.filter((change: any) => change.kind === "update_instructions").map((change: any, index: number) => (
@@ -1393,7 +1394,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               </p>
             )}
             {openDatePaymentJobId != null ? (<>
-              <VisitPaymentActions bookingId={active.id} jobId={openDatePaymentJobId} />
+              <VisitPaymentActions bookingId={active.id} jobId={openDatePaymentJobId} paymentMethod={active.paymentMethod}
+                priceCents={model.appointmentsQuery?.data?.appointments?.find((appointment: any) => appointment.jobId === openDatePaymentJobId)?.amountCents ?? null} />
               {active.paymentMethod !== "cashapp" && active.firstCleaningTotalCents !== null && (
                 <BookingPaymentActions
                   holdOnly

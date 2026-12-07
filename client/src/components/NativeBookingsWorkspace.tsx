@@ -99,7 +99,7 @@ type WorkspaceRow = {
    * "4 bed · bathrooms not recorded", shown instead of home details. */
   migratedHomeLabel?: string | null;
   /** Native booking rows in the day list: the actual appointment (Day Board visit) this row stands for. */
-  appointment?: { jobId: number; state: string; bookingVisit: boolean; date: string; time: string | null; amountCents?: number | null } | null;
+  appointment?: { jobId: number; state: string; bookingVisit: boolean; createdWithBooking?: boolean; date: string; time: string | null; amountCents?: number | null } | null;
 };
 
 const ACTIVE_BOOKING_SOURCES: WorkspaceRow["source"][] = [
@@ -825,8 +825,8 @@ export default function NativeBookingsWorkspace({
           assignedTeamId: appointment.teamId,
           assignedTeamName: appointment.teamName,
           firstCleaningTotalCents: appointment.amountCents ?? row.firstCleaningTotalCents,
-          appointment: { jobId: appointment.jobId, state, bookingVisit: appointment.bookingVisit, date: appointment.date, time: appointment.time, amountCents: appointment.amountCents ?? null },
-          // This appointment's own card payment (later visits only), for the payment column.
+          appointment: { jobId: appointment.jobId, state, bookingVisit: appointment.bookingVisit, createdWithBooking: appointment.createdWithBooking === true, date: appointment.date, time: appointment.time, amountCents: appointment.amountCents ?? null },
+          // This appointment's own card payment (every appointment, the first included), for the payment column.
           visitPayment: appointment.payment ?? null,
         };
       });
