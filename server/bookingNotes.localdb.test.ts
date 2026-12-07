@@ -194,8 +194,11 @@ run("Booking CRM notes: general instructions, one appointment's instructions, of
       const [v3] = await db.select().from(leadflowJobs).where(eq(leadflowJobs.id, c.visits[2]));
       await db.update(leadflowJobs).set({ customerNotes: `${v3.customerNotes}\nKey under the mat (Day Board)` }).where(eq(leadflowJobs.id, c.visits[2]));
       const pastBefore = (await db.select().from(leadflowJobs).where(eq(leadflowJobs.id, c.past)))[0];
-      // "Save booking updates" (extras and price only; the notes are not part of it any more).
-      await bookingsApi.updateDetails({ bookingId: c.b, extras: [{ id: "inside-fridge", quantity: 1 }], firstCleaningTotalCents: 23500 } as any);
+      // "Save booking updates" (price only; the notes are not part of it any more). A recurring booking's extras change on
+      // an opened appointment (owner, 2026-12-07), here this and future appointments.
+      await bookingsApi.updateDetails({ bookingId: c.b, firstCleaningTotalCents: 23500 } as any);
+      await expect(bookingsApi.updateDetails({ bookingId: c.b, extras: [{ id: "inside-fridge", quantity: 1 }] } as any)).rejects.toThrow(/Choose the appointment to change/);
+      await bookingsApi.updateAppointmentExtras({ bookingId: c.b, jobId: c.visits[1], previous: [], extras: [{ id: "inside-fridge", quantity: 1 }], scope: "future" });
       let notes = Object.fromEntries((await visitsOf(c.b)).map((row: any) => [row.id, row.customerNotes]));
       expect(notes[c.visits[1]], c.kind).toBe(`${c.general}\nBring the ladder`);
       expect(notes[c.visits[2]], c.kind).toBe(`${c.general}\nKey under the mat (Day Board)`);

@@ -1032,6 +1032,13 @@ export default function NativeBookingsWorkspace({
     if (activeAppointment) return "Completed or inactive visits cannot be rescheduled.";
     return appointmentsQuery.data?.appointments?.length === 0 ? null : "Choose the appointment to move: open it from its day, then change its date or time.";
   };
+  // Extras have one way in (owner, 2026-12-07): on a recurring booking they change on the appointment staff opened, with its
+  // "This appointment only / This and future appointments" choice and price difference, never through the booking itself.
+  const bookingExtrasRefusal = (booking: { recurrence?: string | null }) => {
+    if (!isRecurringBookingFrequency(booking.recurrence ?? "one-time")) return null;
+    if (activeAppointment && activeAppointment.state !== "scheduled") return "Only an upcoming appointment's extras can be changed.";
+    return appointmentsQuery.data?.appointments?.length === 0 ? null : "Choose the appointment to change: open it from its day, then change its extras.";
+  };
 
   const active = useMemo<WorkspaceRow | null>(() => {
     if (selectedBookingId !== null && detailQuery.data) {
@@ -1302,6 +1309,11 @@ export default function NativeBookingsWorkspace({
     const changed = targetDate !== booking.requestedLocalDate || targetTime !== booking.requestedLocalTime;
     const refusal = changed && movableAppointmentJobId(booking) === null ? bookingMoveRefusal(booking) : null;
     if (refusal) { setImportSummary(refusal); return; }
+    const extrasKeyOf = (extras: Array<{ id: string; quantity: number }>) =>
+      JSON.stringify(extras.map(({ id, quantity }) => ({ id, quantity })).sort((a, b) => a.id.localeCompare(b.id)));
+    const throughAppointment = options?.appointmentExtras !== undefined && options.appointmentExtras.jobId === movableAppointmentJobId(booking);
+    const extrasRefusal = !throughAppointment && extrasKeyOf(input.extras) !== extrasKeyOf(booking.extras ?? []) ? bookingExtrasRefusal(booking) : null;
+    if (extrasRefusal) { setImportSummary(extrasRefusal); return; }
     const submit = async (rescheduleMode?: BookingRescheduleMode) => {
       if (bookingSaveInFlight.current || activeSaveSelection.current?.key !== booking.key ||
           activeSaveSelection.current.requestedLocalDate !== booking.requestedLocalDate ||

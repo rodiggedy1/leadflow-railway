@@ -88,7 +88,7 @@ function workspaceHarness(selection = { ...active }, openAppointmentJobId: numbe
     updateBookingDetails: details, updateLeadflowJob: job, updateAppointmentExtras: { isPending: false, mutateAsync: vi.fn() },
     movableAppointmentJobId: () => openAppointmentJobId,
     // A recurring booking without appointments yet: the booking's own schedule save (Phase 2: only then).
-    bookingMoveRefusal: () => null, bookingRescheduleDateSchema, bookingRescheduleTimeSchema, isRecurringBookingFrequency,
+    bookingMoveRefusal: () => null, bookingExtrasRefusal: () => null, bookingRescheduleDateSchema, bookingRescheduleTimeSchema, isRecurringBookingFrequency,
     setBookingSavePending: vi.fn((pending: boolean) => { context.scheduleSavePending = pending; }),
     setPendingReschedule: vi.fn((pending: any) => { pendingState = { value: pending }; }),
     setImportSummary: summary, setDate: vi.fn(), refreshBookingAndFunnelQueries: refresh,
