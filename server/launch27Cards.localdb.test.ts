@@ -37,8 +37,9 @@ const fake = vi.hoisted(() => {
         const prior = state.byKey.get(options.idempotencyKey);
         if (prior) { if (prior.params !== JSON.stringify(params)) throw Object.assign(new Error("Keys for idempotent requests can only be used with the same parameters"), { statusCode: 400, type: "StripeIdempotencyError" }); return prior.intent; }
         const custom = state.nextCreate; state.nextCreate = null;
-        if (custom) { const out = custom(params); if (out instanceof Error) throw out; }
-        const intent = { id: `pi_fake_${++state.seq}`, status: "requires_capture", amount: params.amount, metadata: params.metadata, payment_method_options: { card: { capture_before: 1_900_000_000 } } };
+        let extra = {};
+        if (custom) { const out = custom(params); if (out instanceof Error) throw out; if (out && typeof out === "object") extra = out; }
+        const intent = { id: `pi_fake_${++state.seq}`, status: "requires_capture", amount: params.amount, metadata: params.metadata, payment_method_options: { card: { capture_before: 1_900_000_000 } }, ...extra };
         state.intents.set(intent.id, intent); state.byKey.set(options.idempotencyKey, { params: JSON.stringify(params), intent });
         return intent;
       },
@@ -48,6 +49,8 @@ const fake = vi.hoisted(() => {
         if (params.amount_to_capture > i.amount) throw Object.assign(new Error("Amount too large"), { statusCode: 400 }); i.status = "succeeded"; i.amount_received = params.amount_to_capture; return i; },
       cancel: async (id: string) => { state.calls.push({ op: "paymentIntents.cancel", args: [id] }); const i = state.intents.get(id); if (!i) throw missing(); i.status = "canceled"; return i; },
       search: async (params: unknown) => { state.calls.push({ op: "paymentIntents.search", args: [params] }); return { data: [] }; },
+      list: async (params: { customer: string }) => { state.calls.push({ op: "paymentIntents.list", args: [params] });
+        return { data: [...state.intents.values()].filter(i => i.customer === params.customer).reverse(), has_more: false }; },
     },
   };
   return { state, stripe };
@@ -190,8 +193,9 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     await api.bringOverCards({ bookingIds: [c.b], confirmed: true });
     const pay = await payments();
     const visit2 = (await visitsOf(c.b))[1];
-    await expect(pay.placeHold({ bookingId: c.b, confirmed: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-    await expect(pay.chargeSavedCard({ bookingId: c.b, confirmed: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    // The booking's own buttons take no new payment at all since Phase 1 (owner, 2026-12-07).
+    await expect(pay.placeHold({ bookingId: c.b, confirmed: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(pay.chargeSavedCard({ bookingId: c.b, confirmed: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: visit2.id, expectedAmountCents: visit2.jobTotalCents, confirmed: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(stripeWrites()).toEqual([]);
     expect((await (await bookingsApi()).get({ id: c.b } as any)).billedThroughLaunch27).toBe(true);
@@ -199,16 +203,16 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
 
     expect((await api.setBilling({ inLeadflow: true, confirmed: true })).on).toBe(true);
     expect((await (await bookingsApi()).get({ id: c.b } as any)).billedThroughLaunch27).toBe(false);
-    const hold = await pay.placeHold({ bookingId: c.b, confirmed: true });
-    expect(hold.paymentStatus).toBe("authorized");
-    await pay.cancelHold({ bookingId: c.b, confirmed: true });
+    const hold = await pay.visits.preauthorize({ bookingId: c.b, jobId: visit2.id, expectedAmountCents: visit2.jobTotalCents, confirmed: true });
+    expect(hold.status).toBe("authorized");
+    await pay.visits.release({ bookingId: c.b, paymentId: hold.id, confirmed: true });
     // Switching back refuses new holds again; nothing else changes.
     expect((await api.setBilling({ inLeadflow: false, confirmed: true })).on).toBe(false);
-    await expect(pay.placeHold({ bookingId: c.b, confirmed: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: visit2.id, expectedAmountCents: visit2.jobTotalCents, confirmed: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await api.setBilling({ inLeadflow: true, confirmed: true });
   });
 
-  it("Per appointment: pre-authorize at the appointment's price → charge; one at a time; first visit, invoices and the booking's status untouched", async () => {
+  it("Per appointment: pre-authorize at the appointment's price → charge; one at a time; invoices and the booking's status untouched; the first appointment works the same", async () => {
     const c = await migratedCustomer("cus_visit");
     fake.state.customers.set("cus_visit", { id: "cus_visit", invoice_settings: { default_payment_method: "pm_visit" } }); card("pm_visit", "cus_visit", "6666", FUTURE);
     const api = await migration();
@@ -218,7 +222,6 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     const [first, second, third] = await visitsOf(c.b);
     const bookingBefore = await bookingOf(c.b), profileBefore = await profileOf(c.b);
 
-    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: first.id, expectedAmountCents: first.jobTotalCents, confirmed: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: second.jobTotalCents + 1, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
     const held = await pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: second.jobTotalCents, confirmed: true });
     expect(held.status).toBe("authorized");
@@ -239,9 +242,16 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     expect(serviceOf(second.id)).toMatchObject({ eligible: false });
     expect(serviceOf(second.id)?.reason).toContain("pre-authorization");
 
+    // The day list shows that appointment's own hold (the first visit shows none of it).
+    const dayRow = async (jobId: number, date: string) => (await (await bookingsApi()).dayAppointments({ date })).appointments.find((a: any) => a.jobId === jobId);
+    expect((await dayRow(second.id, second.jobDate))?.payment).toEqual({ status: "authorized", amountCents: 18000 });
+    expect((await dayRow(first.id, first.jobDate))?.payment).toBeNull();
+    expect((await dayRow(third.id, third.jobDate))?.payment).toBeNull();
+
     // Charge at the appointment's price.
     const charged = await pay.visits.charge({ bookingId: c.b, paymentId: held.id, expectedAmountCents: 18000, confirmed: true });
     expect(charged.status).toBe("captured");
+    expect((await dayRow(second.id, second.jobDate))?.payment).toEqual({ status: "captured", amountCents: 18000 });
     expect(fake.state.calls.filter(call => call.op === "paymentIntents.capture")).toHaveLength(1);
     const afterCharge = await invoices.contactServices(c.phone, "", addDays(today(), 1), addDays(today(), 20));
     expect(afterCharge.services.find(service => service.occurrenceKey === `job:${second.id}`)).toMatchObject({ eligible: false, paidCents: 18000, paymentSource: "stripe" });
@@ -257,6 +267,10 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     const held3 = await pay.visits.preauthorize({ bookingId: c.b, jobId: third.id, expectedAmountCents: third.jobTotalCents, confirmed: true });
     expect((await pay.visits.release({ bookingId: c.b, paymentId: held3.id, confirmed: true })).status).toBe("cancelled");
     expect((await pay.visits.forBooking({ bookingId: c.b })).visits.find((v: any) => v.jobId === third.id)?.payment?.status).toBe("cancelled");
+    // The first appointment works the same way (owner, 2026-12-07).
+    const held1 = await pay.visits.preauthorize({ bookingId: c.b, jobId: first.id, expectedAmountCents: first.jobTotalCents, confirmed: true });
+    expect(held1.status).toBe("authorized");
+    expect((await pay.visits.release({ bookingId: c.b, paymentId: held1.id, confirmed: true })).status).toBe("cancelled");
     expect(network.calls).toEqual([]);
   });
 
@@ -293,6 +307,75 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     const preview = await (await bookingsApi()).cancellationPreview({ bookingId: c.b, jobId: third.id });
     expect(JSON.stringify(preview)).toContain("A card hold exists for a cancelled appointment");
     expect(fake.state.calls.filter(call => call.op === "paymentIntents.cancel")).toHaveLength(0);
+  });
+
+  it("Review fixes: holds stay releasable, Check again re-checks before repeating, Payments-page holds count, exact undo", async () => {
+    const c = await migratedCustomer("cus_review");
+    fake.state.customers.set("cus_review", { id: "cus_review", invoice_settings: { default_payment_method: "pm_review" } }); card("pm_review", "cus_review", "8181", FUTURE);
+    // A consent note on the untouched payment record comes back exactly after undo.
+    await db.update(bookingPaymentProfiles).set({ consentVersion: "old_v1", consentText: "Earlier consent (fictional)", consentAcceptedAt: 1_700_000_000_000 } as any).where(eq(bookingPaymentProfiles.bookingId, c.b));
+    const api = await migration();
+    await api.bringOverCards({ bookingIds: [c.b], confirmed: true });
+    expect((await api.undoCards({ bookingIds: [c.b], confirmed: true }))[0].result).toBe("undone");
+    expect(await profileOf(c.b)).toMatchObject({ paymentStatus: "not_started", consentVersion: "old_v1", consentText: "Earlier consent (fictional)", consentAcceptedAt: 1_700_000_000_000 });
+    await api.bringOverCards({ bookingIds: [c.b], confirmed: true });
+    await api.setBilling({ inLeadflow: true, confirmed: true });
+    const pay = await payments();
+    const [, second, third] = await visitsOf(c.b);
+
+    // Stripe leaves a payment waiting (bank wants confirmation): it stays pending but can be released, and a new hold is then allowed.
+    fake.state.nextCreate = () => ({ status: "requires_action" });
+    const waiting = await pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: 18000, confirmed: true });
+    expect(waiting.status).toBe("pending_card");
+    expect((await pay.visits.forBooking({ bookingId: c.b })).visits.find((v: any) => v.jobId === second.id)?.payment).toMatchObject({ status: "pending_card", releasable: true });
+    expect((await pay.visits.release({ bookingId: c.b, paymentId: waiting.id, confirmed: true })).status).toBe("cancelled");
+    const held = await pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: 18000, confirmed: true });
+    expect(held.status).toBe("authorized");
+
+    // The booking's card changes later: the hold is still listed with Release (the screen keeps showing it).
+    await db.update(bookingPaymentProfiles).set({ paymentStatus: "failed" } as any).where(eq(bookingPaymentProfiles.bookingId, c.b));
+    const view = await pay.visits.forBooking({ bookingId: c.b });
+    // Since Phase 1 (owner, 2026-12-07) the card still shows, and Pre-authorize first runs the existing "Try again after a
+    // decline" check (as the booking's Place hold did): with no decline at Stripe it refuses and places nothing.
+    expect(view.card).toEqual({ brand: "visa", last4: "8181" });
+    const createsBefore = fake.state.calls.filter(call => call.op === "paymentIntents.create").length;
+    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: third.id, expectedAmountCents: 18000, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(fake.state.calls.filter(call => call.op === "paymentIntents.create")).toHaveLength(createsBefore);
+    expect(view.visits.find((v: any) => v.jobId === second.id)?.payment).toMatchObject({ status: "authorized", releasable: true });
+    expect((await pay.visits.release({ bookingId: c.b, paymentId: held.id, confirmed: true })).status).toBe("cancelled");
+    await db.update(bookingPaymentProfiles).set({ paymentStatus: "card_on_file" } as any).where(eq(bookingPaymentProfiles.bookingId, c.b));
+
+    // The Payments page can't charge an appointment hold (price, switch and invoices are checked only in the booking).
+    const again = await pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: 18000, confirmed: true });
+    const stripeApi = (await import("./stripeRouter")).stripeRouter.createCaller(ctx);
+    await expect(stripeApi.capturePayment({ authorizationId: again.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fake.state.calls.filter(call => call.op === "paymentIntents.capture")).toHaveLength(0);
+    await pay.visits.release({ bookingId: c.b, paymentId: again.id, confirmed: true });
+
+    // A hold placed on the Payments page for this appointment's Day Board copy blocks a second hold here.
+    await pool.query("INSERT INTO cleaner_jobs (completedJobId, cleanerProfileId, cleanerName, jobDate, bookingId) VALUES (0, 0, 'Fictional Cleaner', ?, ?)", [third.jobDate, -third.id]);
+    const [[mirror]] = await pool.query("SELECT id FROM cleaner_jobs WHERE bookingId = ?", [-third.id]) as any;
+    await pool.query("INSERT INTO payment_authorizations (cleanerJobId, customerPhone, stripeCustomerId, stripePaymentMethodId, amountCents, currency, operation, status, createdBy) VALUES (?, ?, 'cus_review', 'pm_review', 18000, 'usd', 'authorization', 'authorized', 'Payments page')", [mirror.id, c.phone]);
+    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: third.id, expectedAmountCents: 18000, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("Payments page") });
+    await pool.query("DELETE FROM payment_authorizations WHERE cleanerJobId = ? AND createdBy = 'Payments page'", [mirror.id]);
+
+    // Unclear answer, then billing is switched back to Launch27: Check again does NOT repeat the request (it only searches Stripe).
+    const realCreate = fake.stripe.paymentIntents.create;
+    fake.stripe.paymentIntents.create = (async () => { throw Object.assign(new Error("socket hang up"), { type: "StripeConnectionError" }); }) as never;
+    let pending: any;
+    try { pending = await pay.visits.preauthorize({ bookingId: c.b, jobId: third.id, expectedAmountCents: 18000, confirmed: true }); }
+    finally { fake.stripe.paymentIntents.create = realCreate; }
+    expect(pending.status).toBe("pending_card");
+    await api.setBilling({ inLeadflow: false, confirmed: true });
+    fake.state.calls.length = 0;
+    const checked = await pay.visits.checkAgain({ bookingId: c.b, paymentId: pending.id });
+    expect(checked.status).toBe("pending_card");
+    expect(fake.state.calls.map(call => call.op)).toEqual(["paymentIntents.search"]);
+    expect(JSON.stringify((fake.state.calls[0].args[0] as any).query)).toContain(`visitJobId']:'${third.id}'`);
+    await api.setBilling({ inLeadflow: true, confirmed: true });
+    // Back on LeadFlow billing, Check again repeats the identical request once and the hold is recorded.
+    expect((await pay.visits.checkAgain({ bookingId: c.b, paymentId: pending.id })).status).toBe("authorized");
+    expect(network.calls).toEqual([]);
   });
 
   it("Records who switched billing and every brought-over card (Settings history)", async () => {

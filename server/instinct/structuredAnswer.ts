@@ -70,7 +70,12 @@ export const SMS_ANSWER_SCHEMA = obj({
     recleanRequested: { type: "boolean" },
     refundRequested: { type: "boolean" },
   })),
+  askTeamForEta: { type: "boolean", description: "true only as described in TODAY'S ARRIVAL STATUS; otherwise false." },
+  confirmAppointment: { type: "boolean", description: "true only as described in APPOINTMENT CONFIRMATION; otherwise false." },
+  cleanerArrivedJob: str("the jobKey only as described in CLEANER TEXT; otherwise \"\""),
 });
+/** Added after the first enforced shape (2026-12-05): an answer may come without them. */
+const LATER_FIELDS = new Set(["askTeamForEta", "confirmAppointment", "cleanerArrivedJob"]);
 
 type Json = Record<string, unknown>;
 const isObj = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -97,25 +102,12 @@ function quoteValue(field: string, value: unknown): unknown {
   return value;
 }
 
-/**
- * The structured answer in today's internal shape, or null when the text isn't a structured answer (then the caller reads
- * it leniently, as before). Several booking changes: task.bookingAction is a list of { itemIndex, action }.
- */
-export function fromStructuredAnswer(raw: string, inboundText: string): { value: Json; dropped: string[] } | null {
-  let answer: unknown;
-  try { answer = JSON.parse(raw.trim()); } catch { return null; }
-  // Only an answer in exactly the enforced shape is read here; anything else (today's shape) goes to the lenient reader.
-  const keys = Object.keys(SMS_ANSWER_SCHEMA.properties);
-  if (!isObj(answer) || Object.keys(answer).length !== keys.length || !keys.every(key => key in answer)) return null;
-  if (isObj(answer.bookingQuote) && !Array.isArray(answer.bookingQuote.changes)) return null;
-  if (isObj(answer.task) && ("bookingAction" in answer.task || !Array.isArray(answer.task.items))) return null;
-  const replyText = text(answer.replyText);
-  if (!replyText) throw new UnusableReplyError(raw.slice(0, 300));
-  const dropped: string[] = [];
-
+/** The staff task and its booking changes (each on its checklist item) in today's internal shape: task.bookingAction is a
+ * list of { itemIndex, action }. Shared by texts and AI phone calls (owner, 2026-12-03: one piece of code for both). */
+export function taskWithBookingChanges(rawTask: unknown, inboundText: string, dropped: string[]): Json | null {
   let task: Json | null = null;
-  if (isObj(answer.task)) {
-    const rawItems = Array.isArray(answer.task.items) ? answer.task.items.filter(isObj) : [];
+  if (isObj(rawTask)) {
+    const rawItems = Array.isArray(rawTask.items) ? rawTask.items.filter(isObj) : [];
     const items: Array<{ title: string; evidenceQuote: string }> = [];
     const actions: Array<{ itemIndex: number; action: Json }> = [];
     for (const item of rawItems) {
@@ -130,11 +122,32 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
       const move = actions.find(other => other.action.type === "reschedule_visit" && other.action.newDate && other.action !== action);
       if (move && action.type !== "reschedule_visit" && action.visitDate === move.action.newDate) action.visitDate = move.action.visitDate;
     }
-    const title = text(answer.task.title) || items[0]?.title || "";
+    const title = text(rawTask.title) || items[0]?.title || "";
     if (title && items.length) task = { title, items, ...(actions.length ? { bookingAction: actions } : {}) };
     else if (title) task = { title, items: [{ title, evidenceQuote: inboundText }] };
     else dropped.push("the staff task (it had no title)");
   }
+  return task;
+}
+
+/**
+ * The structured answer in today's internal shape, or null when the text isn't a structured answer (then the caller reads
+ * it leniently, as before). Several booking changes: task.bookingAction is a list of { itemIndex, action }.
+ */
+export function fromStructuredAnswer(raw: string, inboundText: string): { value: Json; dropped: string[] } | null {
+  let answer: unknown;
+  try { answer = JSON.parse(raw.trim()); } catch { return null; }
+  // Only an answer in exactly the enforced shape is read here; anything else (today's shape) goes to the lenient reader.
+  // (askTeamForEta, confirmAppointment and cleanerArrivedJob, added 2026-12-05, may be missing from an answer in the earlier shape.)
+  const keys = Object.keys(SMS_ANSWER_SCHEMA.properties).filter(key => !LATER_FIELDS.has(key) || (isObj(answer) && key in answer));
+  if (!isObj(answer) || Object.keys(answer).length !== keys.length || !keys.every(key => key in answer)) return null;
+  if (isObj(answer.bookingQuote) && !Array.isArray(answer.bookingQuote.changes)) return null;
+  if (isObj(answer.task) && ("bookingAction" in answer.task || !Array.isArray(answer.task.items))) return null;
+  const replyText = text(answer.replyText);
+  if (!replyText) throw new UnusableReplyError(raw.slice(0, 300));
+  const dropped: string[] = [];
+
+  const task = taskWithBookingChanges(answer.task, inboundText, dropped);
 
   let bookingQuote: unknown = null;
   if (isObj(answer.bookingQuote)) {
@@ -155,5 +168,6 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
   const language = answer.quotePresentationLanguage === "en" || answer.quotePresentationLanguage === "es" ? answer.quotePresentationLanguage : null;
   const complaint = isObj(answer.qualityComplaint) ? { ...answer.qualityComplaint, serviceDate: orNull(answer.qualityComplaint.serviceDate) } : null;
   return { value: { replyText, task, bookingQuote, quoteTextTemplate: null, quotePresentationLanguage: language,
-    ...(complaint ? { qualityComplaint: complaint } : {}) }, dropped };
+    ...(complaint ? { qualityComplaint: complaint } : {}), ...(answer.askTeamForEta === true ? { askTeamForEta: true } : {}),
+    ...(answer.confirmAppointment === true ? { confirmAppointment: true } : {}), ...(text(answer.cleanerArrivedJob) ? { cleanerArrivedJob: text(answer.cleanerArrivedJob) } : {}) }, dropped };
 }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { sql } from "drizzle-orm";
-import { bookingPaymentProfiles, bookings, paymentAuthorizations } from "../drizzle/schema";
+import { bookingPaymentProfiles, bookings, leadflowJobs, paymentAuthorizations } from "../drizzle/schema";
 import { withUnclaimedNativeFirstVisit, nativeFirstVisitOccurrenceKey, type InvoiceGuardDb } from "./payableInvoiceBookingGuard";
 
 const mocks = vi.hoisted(() => ({ db: null as unknown, create: vi.fn(), capture: vi.fn(), sync: vi.fn() }));
@@ -9,7 +9,7 @@ vi.mock("./db", () => ({ getDb: async () => mocks.db }));
 vi.mock("./_core/trpc", async () => { const { initTRPC } = await import("@trpc/server"); const t = initTRPC.create(); return { router: t.router, agentProcedure: t.procedure }; });
 vi.mock("./stripeClient", () => ({ getStripeClient: () => ({ paymentIntents: { create: mocks.create, capture: mocks.capture } }) }));
 vi.mock("./customerPortalService", () => ({ createCanonicalBookingPortalHandoff: vi.fn() }));
-vi.mock("./bookingLifecycleService", () => ({ syncNativeBookingPaymentState: mocks.sync }));
+vi.mock("./bookingLifecycleService", () => ({ syncNativeBookingPaymentState: mocks.sync, NATIVE_BOOKING_OPERATIONAL_ORIGIN: "native_booking" }));
 vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 vi.mock("./bookingPaymentEngine", () => ({ finalizeCanonicalBooking: vi.fn(), finalizeCanonicalCardOnFile: vi.fn(), startCanonicalCardSetup: vi.fn() }));
 vi.mock("./bookingPaymentVerification", () => ({ verifyCanonicalCardSetup: vi.fn() }));
@@ -22,6 +22,8 @@ function fixture() {
   const booking: Row = { id: 7, requestedLocalDate: "2026-11-09", publicBookingNumber: "LF-7", firstCleaningTotalCents: 12000, customerName: "Test", customerPhone: "+12025550123" };
   const profile: Row = { id: 19, bookingId: 7, version: 3, paymentStatus: "card_on_file", stripeCustomerId: "cus_bound", stripePaymentMethodId: "pm_bound" };
   const authorizations: Row[] = [];
+  // Appointments created with the booking (creation tag). Empty = a booking without one, which captures the held amount.
+  const jobs: Row[] = [];
   const claims = new Set<string>();
   const manual = new Set<string>();
   const events: string[] = [];
@@ -41,6 +43,7 @@ function fixture() {
             await previous; tx.locked = true; tx.release = gate.resolve; events.push("booking-lock");
           }
           if (table === bookingPaymentProfiles && locking) expect(tx?.locked).toBe(true);
+          if (table === leadflowJobs) return resolve(jobs.filter(row => row.bookingId === params[0] && row.origin === params[1]).map(row => ({ ...row })));
           const source = table === bookings ? [booking] : table === bookingPaymentProfiles ? [profile] : authorizations;
           const rows = source.filter(row => table === bookings ? row.id === params[0] : table === bookingPaymentProfiles ? row.bookingId === params[0] : row.bookingPaymentProfileId === params[0] && (!params[1] || params.slice(1).includes(row.status)));
           return resolve(rows.map(row => ({ ...row })));
@@ -81,7 +84,7 @@ function fixture() {
     },
   };
   mocks.db = db;
-  return { db: db as unknown as InvoiceGuardDb, booking, profile, authorizations, claims, manual, events };
+  return { db: db as unknown as InvoiceGuardDb, booking, profile, authorizations, jobs, claims, manual, events };
 }
 const caller = () => bookingPaymentAdminRouter.createCaller({ agent: { agentName: "Staff" } } as never);
 
@@ -107,15 +110,25 @@ describe("native invoice collection ownership", () => {
     await expect(withUnclaimedNativeFirstVisit(f.db, 99, work)).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(work).not.toHaveBeenCalled(); expect(f.events).not.toContain("claim-check");
   });
-  it.each(["placeHold", "captureHold", "chargeSavedCard"] as const)("blocks %s when its exact visit belongs to any retained invoice", async action => {
-    const f = fixture(); f.claims.add("booking:7:first:2026-11-09");
-    await expect(caller()[action]({ bookingId: 7, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(mocks.create).not.toHaveBeenCalled(); expect(mocks.capture).not.toHaveBeenCalled(); expect(f.authorizations).toEqual([]);
+  const hold = (f: ReturnType<typeof fixture>, amountCents = 10000) => {
+    f.profile.paymentStatus = "authorized";
+    f.authorizations.push({ id: 40, bookingPaymentProfileId: 19, status: "authorized", stripePaymentIntentId: "pi_hold", amountCents });
+  };
+  // Owner (2026-12-07): new holds and charges are made from each appointment's own buttons only.
+  it.each(["placeHold", "chargeSavedCard"] as const)("%s takes no new payment: refused before any reservation or Stripe call", async action => {
+    const f = fixture();
+    await expect(caller()[action]({ bookingId: 7, confirmed: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("each appointment has its own Pre-authorize button") });
+    expect(mocks.create).not.toHaveBeenCalled(); expect(f.authorizations).toEqual([]); expect(f.events).toEqual([]);
+  });
+  it("blocks captureHold when its exact visit belongs to any retained invoice", async () => {
+    const f = fixture(); hold(f); f.claims.add("booking:7:first:2026-11-09");
+    await expect(caller().captureHold({ bookingId: 7, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mocks.capture).not.toHaveBeenCalled(); expect(f.authorizations[0].status).toBe("authorized");
   });
   it("blocks exact staff-paid markers without changing the booking payment status", async () => {
-    const f = fixture(); f.manual.add("booking:7:first:2026-11-09");
-    await expect(caller().chargeSavedCard({ bookingId: 7, confirmed: true })).rejects.toThrow("already marked paid");
-    expect(f.profile.paymentStatus).toBe("card_on_file"); expect(mocks.create).not.toHaveBeenCalled();
+    const f = fixture(); hold(f); f.manual.add("booking:7:first:2026-11-09");
+    await expect(caller().captureHold({ bookingId: 7, confirmed: true })).rejects.toThrow("already marked paid");
+    expect(f.profile.paymentStatus).toBe("authorized"); expect(mocks.capture).not.toHaveBeenCalled();
   });
   it("holds the booking lock through the reservation callback and commits before releasing it", async () => {
     const f = fixture(); const entered = deferred(); const finish = deferred();
@@ -126,59 +139,42 @@ describe("native invoice collection ownership", () => {
     finish.resolve(); expect(await first).toBe(1); expect(await second).toBe(2);
     expect(f.events.indexOf("commit")).toBeLessThan(f.events.lastIndexOf("booking-lock"));
   });
-  it("invoice-first race: waiting collector re-reads the newly committed claim", async () => {
-    const f = fixture(); const entered = deferred(); const finish = deferred();
+  it("invoice-first race: waiting capture re-reads the newly committed claim", async () => {
+    const f = fixture(); hold(f); const entered = deferred(); const finish = deferred();
     const issuance = f.db.transaction(async tx => { await tx.select().from(bookings).where(sql`${bookings.id} = ${7}`).limit(1).for("update"); entered.resolve(); await finish.promise; f.claims.add("booking:7:first:2026-11-09"); });
     await entered.promise;
-    const collecting = caller().chargeSavedCard({ bookingId: 7, confirmed: true });
+    const collecting = caller().captureHold({ bookingId: 7, confirmed: true });
     finish.resolve(); await issuance;
-    await expect(collecting).rejects.toMatchObject({ code: "CONFLICT" }); expect(mocks.create).not.toHaveBeenCalled();
-  });
-  it.each(["placeHold", "chargeSavedCard"] as const)("collector-first race: %s commits a pending attempt before provider and invoice checks", async action => {
-    const f = fixture(); const entered = deferred(); const finish = deferred();
-    mocks.create.mockImplementation(async () => { expect(f.events.at(-1)).toBe("commit"); expect(f.authorizations[0].status).toBe("pending_card"); entered.resolve(); await finish.promise; return { id: "pi_ok", status: action === "placeHold" ? "requires_capture" : "succeeded" }; });
-    const collecting = caller()[action]({ bookingId: 7, confirmed: true }); await entered.promise;
-    const issuance = f.db.transaction(async tx => { await tx.select().from(bookings).where(sql`${bookings.id} = ${7}`).limit(1).for("update"); const [active] = await tx.select().from(paymentAuthorizations).where(sql`${paymentAuthorizations.bookingPaymentProfileId} = ${19} AND ${paymentAuthorizations.status} IN (${"pending_card"}, ${"authorized"})`).limit(1).for("update"); if (active) throw new Error("active collection"); });
-    await expect(issuance).rejects.toThrow("active collection"); finish.resolve(); await collecting;
-  });
-  it("direct charge retains its stable intent metadata and original Stripe arguments", async () => {
-    const f = fixture(); mocks.create.mockResolvedValue({ id: "pi_ok", status: "succeeded" });
-    await expect(caller().chargeSavedCard({ bookingId: 7, confirmed: true })).resolves.toEqual({ success: true, paymentStatus: "captured" });
-    expect(f.authorizations).toHaveLength(1); expect(f.authorizations[0].status).toBe("captured");
-    expect(JSON.parse(f.authorizations[0].notes)).toEqual({ bookingId: 7, profileId: 19, profileVersion: 3, idempotencyKey: "leadflow:booking:7:direct_charge:v3" });
-    expect(mocks.create).toHaveBeenCalledWith({ amount: 12000, currency: "usd", customer: "cus_bound", payment_method: "pm_bound", confirm: true, off_session: true, description: "LeadFlow booking LF-7", metadata: { source: "leadflow_booking", bookingId: "7", bookingPaymentProfileId: "19", operation: "direct_charge", createdBy: "Staff" } }, { idempotencyKey: "leadflow:booking:7:direct_charge:v3" });
-  });
-  it("an unknown direct-charge outcome blocks repeats even after profile version/status changes", async () => {
-    const f = fixture(); mocks.create.mockRejectedValue(new Error("timeout"));
-    await expect(caller().chargeSavedCard({ bookingId: 7, confirmed: true })).rejects.toThrow("timeout");
-    expect(f.authorizations[0]).toMatchObject({ operation: "direct_charge", status: "pending_card", stripePaymentIntentId: null });
-    f.profile.paymentStatus = "card_on_file"; f.profile.version = 4;
-    await expect(caller().chargeSavedCard({ bookingId: 7, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(mocks.create).toHaveBeenCalledOnce(); expect(f.authorizations).toHaveLength(1);
-  });
-  it("a non-succeeded direct charge retains the actual intent and blocks another charge", async () => {
-    const f = fixture(); mocks.create.mockResolvedValue({ id: "pi_action", status: "requires_action" });
-    await expect(caller().chargeSavedCard({ bookingId: 7, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(f.authorizations[0]).toMatchObject({ status: "pending_card", stripePaymentIntentId: "pi_action" });
-    await expect(caller().chargeSavedCard({ bookingId: 7, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" }); expect(mocks.create).toHaveBeenCalledOnce();
-  });
-  it("a Stripe hold server error retains the pending reservation", async () => {
-    const f = fixture(); mocks.create.mockRejectedValue(Object.assign(new Error("provider unavailable"), { statusCode: 500 }));
-    await expect(caller().placeHold({ bookingId: 7, confirmed: true })).rejects.toThrow("did not confirm");
-    expect(f.authorizations[0].status).toBe("pending_card");
-    await expect(caller().placeHold({ bookingId: 7, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" }); expect(mocks.create).toHaveBeenCalledOnce();
-  });
-  it("a nonterminal hold intent retains its pending reservation and actual provider ID", async () => {
-    const f = fixture(); mocks.create.mockResolvedValue({ id: "pi_processing", status: "processing" });
-    await expect(caller().placeHold({ bookingId: 7, confirmed: true })).rejects.toThrow("did not authorize");
-    expect(f.authorizations[0]).toMatchObject({ status: "pending_card", stripePaymentIntentId: "pi_processing" });
+    await expect(collecting).rejects.toMatchObject({ code: "CONFLICT" }); expect(mocks.capture).not.toHaveBeenCalled();
   });
   it("capture uses the existing hold and retains it active on ambiguous provider failure", async () => {
-    const f = fixture(); f.profile.paymentStatus = "authorized";
-    f.authorizations.push({ id: 40, bookingPaymentProfileId: 19, status: "authorized", stripePaymentIntentId: "pi_hold", amountCents: 10000 });
+    const f = fixture(); hold(f);
     mocks.capture.mockRejectedValue(new Error("connection lost"));
     await expect(caller().captureHold({ bookingId: 7, confirmed: true })).rejects.toThrow("connection lost");
     expect(mocks.capture).toHaveBeenCalledWith("pi_hold", { amount_to_capture: 10000 });
     expect(f.authorizations[0].status).toBe("authorized"); expect(mocks.create).not.toHaveBeenCalled();
+  });
+  it("an existing hold captures no more than the created appointment's current price, and records that amount", async () => {
+    const f = fixture(); hold(f, 12000); f.jobs.push({ id: 900, bookingId: 7, origin: "native_booking", bookingStatus: "assigned", jobTotalCents: 9000 });
+    mocks.capture.mockResolvedValue({ id: "pi_hold", status: "succeeded" });
+    await expect(caller().captureHold({ bookingId: 7, confirmed: true, expectedAmountCents: 9000 })).resolves.toEqual({ success: true, paymentStatus: "captured" });
+    expect(mocks.capture).toHaveBeenCalledWith("pi_hold", { amount_to_capture: 9000 });
+    expect(f.authorizations[0]).toMatchObject({ status: "captured", amountCents: 9000 });
+  });
+  it("an existing hold never captures more than it holds", async () => {
+    const f = fixture(); hold(f, 10000); f.jobs.push({ id: 900, bookingId: 7, origin: "native_booking", bookingStatus: "assigned", jobTotalCents: 15000 });
+    mocks.capture.mockResolvedValue({ id: "pi_hold", status: "succeeded" });
+    await caller().captureHold({ bookingId: 7, confirmed: true });
+    expect(mocks.capture).toHaveBeenCalledWith("pi_hold", { amount_to_capture: 10000 });
+  });
+  it.each(["cancelled", "skipped"])("an existing hold is not captured when its appointment was %s; it stays open to cancel", async status => {
+    const f = fixture(); hold(f); f.jobs.push({ id: 900, bookingId: 7, origin: "native_booking", bookingStatus: status, jobTotalCents: 9000 });
+    await expect(caller().captureHold({ bookingId: 7, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("Cancel the hold instead") });
+    expect(mocks.capture).not.toHaveBeenCalled(); expect(f.authorizations[0].status).toBe("authorized");
+  });
+  it("a changed amount is refused before capture", async () => {
+    const f = fixture(); hold(f, 12000); f.jobs.push({ id: 900, bookingId: 7, origin: "native_booking", bookingStatus: "assigned", jobTotalCents: 9000 });
+    await expect(caller().captureHold({ bookingId: 7, confirmed: true, expectedAmountCents: 12000 })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mocks.capture).not.toHaveBeenCalled();
   });
 });

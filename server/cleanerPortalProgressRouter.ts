@@ -9,6 +9,7 @@ import "./retiredStatusProcedureBlock";
 import { sendSms } from "./openphone";
 import { getOrCreateCustomerPortalMagicLink } from "./customerPortalService";
 import { broadcastOpsUpdate } from "./sseBroadcast";
+import { mirrorTeamAppStatus } from "./teamAppFieldJobStatus";
 
 const ETA_CHOICES = [10, 20, 30, 45, 60, 75, 90, 120] as const;
 
@@ -45,6 +46,7 @@ async function saveProgress(input: {
   etaTimeStr?: string;
   arrivedAt?: Date;
   startedAt?: Date;
+  visit: Parameters<typeof mirrorTeamAppStatus>[0];
 }) {
   const db = await getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Portal progress is temporarily unavailable." });
@@ -73,6 +75,8 @@ async function saveProgress(input: {
     startedAt: record.startedAt,
     updatedAt: record.updatedAt,
   } });
+  // The same status on the visit's field job, so check-in reminders, no-show alerts and ETA calls see it (sends nothing).
+  await mirrorTeamAppStatus(input.visit, input.jobStatus, { etaTimestamp: input.etaTimestamp, etaTimeStr: input.etaTimeStr });
   broadcastOpsUpdate("job_update", { jobId: input.leadflowJobId });
   return record;
 }
@@ -158,6 +162,27 @@ async function recordEtaSmsResult(input: {
   }).where(eq(cleanerPortalJobProgress.leadflowJobId, input.leadflowJobId));
 }
 
+/**
+ * The cleaner app's "Arrived" step: marks the job arrived and sends the customer the usual "your team has arrived" text once.
+ * Also used when a cleaner texts that they've arrived and Instinct answers (owner, 2026-12-05); same checks, same text.
+ */
+export async function markCleanerArrived(cleanerId: number, portalJobKey: string) {
+  const { db, cleaner, job } = await resolveOwnedLeadflowJob(cleanerId, portalJobKey, "Portal progress is temporarily unavailable.");
+  const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "arrived", arrivedAt: new Date(), visit: job });
+  if (!job.customerPhone) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: false, notificationMessageId: null as string | null };
+  const claimed = await claimArrivalSms({ db, leadflowJobId: job.id });
+  if (!claimed) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: true, notificationMessageId: null as string | null };
+  const notification = await notifyClient({ db, customerName: job.customerName, customerPhone: job.customerPhone, customerEmail: job.customerEmail, content: `Hi ${firstName(job.customerName)}! Your Maids in Black team has arrived for your cleaning at ${job.jobAddress ?? "your address"}.` });
+  await recordArrivalSmsResult({
+    db,
+    leadflowJobId: job.id,
+    success: notification.customerNotified,
+    messageId: notification.notificationMessageId,
+    error: notification.notificationError,
+  });
+  return { ...progress, customerNotified: notification.customerNotified, notificationError: notification.notificationError, notificationAlreadySent: false, notificationMessageId: notification.notificationMessageId };
+}
+
 export const cleanerPortalProgressRouter = router({
   getForJob: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema })).query(async ({ ctx, input }) => {
     const { db, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Portal progress is temporarily unavailable.");
@@ -168,7 +193,7 @@ export const cleanerPortalProgressRouter = router({
     const { db, cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Portal progress is temporarily unavailable.");
     const etaTimestamp = Date.now() + input.minutes * 60_000;
     const etaTimeStr = formatEtaTime(etaTimestamp);
-    const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "on_the_way", etaTimestamp, etaTimeStr });
+    const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "on_the_way", etaTimestamp, etaTimeStr, visit: job });
     if (!job.customerPhone) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: false };
     const claimed = await claimEtaSms({ db, leadflowJobId: job.id, minutes: input.minutes });
     if (!claimed) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: true };
@@ -184,24 +209,12 @@ export const cleanerPortalProgressRouter = router({
     return { ...progress, customerNotified: notification.customerNotified, notificationError: notification.notificationError, notificationAlreadySent: false };
   }),
   markArrived: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema })).mutation(async ({ ctx, input }) => {
-    const { db, cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Portal progress is temporarily unavailable.");
-    const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "arrived", arrivedAt: new Date() });
-    if (!job.customerPhone) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: false };
-    const claimed = await claimArrivalSms({ db, leadflowJobId: job.id });
-    if (!claimed) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: true };
-    const notification = await notifyClient({ db, customerName: job.customerName, customerPhone: job.customerPhone, customerEmail: job.customerEmail, content: `Hi ${firstName(job.customerName)}! Your Maids in Black team has arrived for your cleaning at ${job.jobAddress ?? "your address"}.` });
-    await recordArrivalSmsResult({
-      db,
-      leadflowJobId: job.id,
-      success: notification.customerNotified,
-      messageId: notification.notificationMessageId,
-      error: notification.notificationError,
-    });
-    return { ...progress, customerNotified: notification.customerNotified, notificationError: notification.notificationError, notificationAlreadySent: false };
+    const { notificationMessageId: _messageId, ...result } = await markCleanerArrived(ctx.cleaner.cleanerId, input.portalJobKey);
+    return result;
   }),
   startJob: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema })).mutation(async ({ ctx, input }) => {
     const { cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Portal progress is temporarily unavailable.");
-    const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "in_progress", startedAt: new Date() });
+    const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "in_progress", startedAt: new Date(), visit: job });
     return { ...progress, customerNotified: false, notificationError: null as string | null };
   }),
 });

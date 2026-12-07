@@ -18,7 +18,7 @@ function etDate(offsetDays = 0) {
   return `${year}-${month}-${day}`;
 }
 
-function timeForPortal(value: string | null) {
+export function timeForPortal(value: string | null) {
   if (!value) return "";
   if (value.includes("T")) {
     const parsed = new Date(value);
@@ -169,6 +169,14 @@ async function listOwnedImportedJobs(cleanerId: number, startDate: string, endDa
     : row);
   const enriched = includeStaffNotes ? await withLaunch27StaffNotes(db, jobsWithSavedNotes.map(row => row.job)) : null;
   return { cleaner: team, jobs: jobsWithSavedNotes.map((row, index) => ({ ...row, job: enriched?.[index] ?? { ...row.job, staffNotes: null } })), adjustmentCents };
+}
+
+/** The cleaner's jobs today, exactly as the portal's Today list builds them (Instinct answers cleaners' texts from these,
+ * owner 2026-12-05). Read-only. */
+export async function readCleanerJobsToday(cleanerId: number) {
+  const today = etDate();
+  const { jobs, adjustmentCents } = await listOwnedImportedJobs(cleanerId, today, today, true);
+  return jobs.map(({ job, progress, payPercent }, index) => portalJob(job, payPercent, progress, index + 1, jobs.length, adjustmentCents.get(job.id) ?? 0));
 }
 
 export const cleanerPortalReadOnlyRouter = router({

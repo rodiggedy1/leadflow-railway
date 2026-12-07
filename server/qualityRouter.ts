@@ -46,7 +46,7 @@ import { logActivity } from "./activityLogger";
 import { invokeLLM } from "./_core/llm";
 import { getPayRules, DEFAULT_PAY_RULES, type PayRules } from "./settingsRouter";
 import { calculateCleanerJobPayroll, calculateEffectivePayroll, isNewPayrollPeriod } from "./payrollCalculator";
-import { isMigratedBookingVisit, loadMigratedLaunch27Registry, migratedLaunch27CopyIds } from "./launch27MigrationRegistry";
+import { loadMigratedLaunch27Registry, migratedLaunch27CopyIds } from "./launch27MigrationRegistry";
 
 type CleanerJobsAuditRun = {
   runId: string;
@@ -147,30 +147,34 @@ export interface NativeFeedResult { visits: number; created: number; updated: nu
   launch27CopiesRemoved?: number }
 
 const NATIVE_FEED_INACTIVE = ["cancelled", "canceled", "rescheduled", "missing_from_launch27"];
-const phoneKey = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "").slice(-10);
 
-export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, auditRun: CleanerJobsAuditRun): Promise<NativeFeedResult> {
+export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, auditRun: CleanerJobsAuditRun,
+  // Which visits may get the existing new-assignment text when they become assigned here: "all" (Sync button, unchanged) or
+  // only the visits of the booking that just changed. The automatic check passes none: it only fills in the list.
+  options: { assignmentTextVisitIds?: "all" | ReadonlySet<number> } = {}): Promise<NativeFeedResult> {
+  const textFor = (visitId: number) => (options.assignmentTextVisitIds ?? "all") === "all" || (options.assignmentTextVisitIds as ReadonlySet<number>).has(visitId);
+  // A visit whose row could not be worked out this time keeps the row it has: never removed because of a failed lookup.
+  const keepExisting = async (visitId: number) => {
+    for (const row of await db.select({ id: cleanerJobs.id }).from(cleanerJobs).where(and(eq(cleanerJobs.bookingId, -visitId), eq(cleanerJobs.jobDate, dateStr)))) keep.add(row.id);
+  };
   const result: NativeFeedResult = { visits: 0, created: 0, updated: 0, removed: 0, sameCustomerInLaunch27: 0, teamNotLinked: 0, errors: [] };
   const visits = await db.select().from(leadflowJobs)
     .where(and(eq(leadflowJobs.jobDate, dateStr), isNotNull(leadflowJobs.bookingId), notInArray(leadflowJobs.bookingStatus, NATIVE_FEED_INACTIVE)));
   result.visits = visits.length;
   const registry = await loadMigratedLaunch27Registry(db);
-  const launch27Phones = new Set((await db.select({ phone: cleanerJobs.customerPhone }).from(cleanerJobs)
-    .where(and(eq(cleanerJobs.jobDate, dateStr), sql`${cleanerJobs.bookingId} > 0`, ne(cleanerJobs.bookingStatus, "rescheduled"))))
-    .map((row: { phone: string | null }) => phoneKey(row.phone)).filter(Boolean));
   const keep = new Set<number>(); // cleaner_jobs ids that stay
   for (const visit of visits) {
     try {
-      // A migrated booking's visit is always the operational one (its Launch27 copy is taken out below); other native
-      // bookings keep the Release 1 rule (a customer with a Launch27 row that day keeps only the Launch27 row).
-      const migratedVisit = isMigratedBookingVisit(registry, visit.bookingId);
-      if (!migratedVisit && launch27Phones.has(phoneKey(visit.customerPhone))) { result.sameCustomerInLaunch27++; continue; }
+      // Every active LeadFlow visit is on the operations list (owner, 2026-12-05: a Launch27 row for the same customer
+      // that day no longer keeps it off; a migrated booking's Launch27 copy is still taken out below).
       let team = { id: 0, title: "Unassigned", share: 0 };
       if (visit.teamId !== null) {
         const [scheduling] = await db.select({ launch27TeamId: schedulingTeams.launch27TeamId, name: schedulingTeams.name }).from(schedulingTeams)
           .where(eq(schedulingTeams.id, visit.teamId)).limit(1);
-        if (!scheduling?.launch27TeamId) { result.teamNotLinked++; continue; }
-        team = { id: scheduling.launch27TeamId, title: visit.teamName ?? scheduling.name, share: 0 };
+        if (!scheduling) { result.teamNotLinked++; await keepExisting(visit.id); continue; }
+        // A team without a Launch27 link is still the team on the job (owner, 2026-12-05): its profile is found by the team's
+        // name, the same way an Unassigned visit's is (Settings → Team phones saves its phone on that same profile).
+        team = scheduling.launch27TeamId ? { id: scheduling.launch27TeamId, title: visit.teamName ?? scheduling.name, share: 0 } : { id: 0, title: scheduling.name, share: 0 };
       }
       const profile = await resolveCleanerProfile(db, team);
       const jobData = {
@@ -203,7 +207,7 @@ export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, 
         await db.update(cleanerJobs).set(terminal ? (({ bookingStatus, ...rest }) => rest)(jobData) : jobData).where(eq(cleanerJobs.id, fedRow.id));
         keep.add(fedRow.id);
         result.updated++;
-        if (jobData.bookingStatus === "assigned" && !terminal && fedRow.bookingStatus !== "assigned" && fedRow.bookingStatus !== "rescheduled") {
+        if (jobData.bookingStatus === "assigned" && !terminal && fedRow.bookingStatus !== "assigned" && fedRow.bookingStatus !== "rescheduled" && textFor(visit.id)) {
           const { maybeTriggerLateAssignmentSms } = await import("./fieldMgmtEngine");
           maybeTriggerLateAssignmentSms(fedRow.id, fedRow.bookingStatus).catch(err => console.error(`[Sync] Late-assignment SMS error for job ${fedRow.id}:`, err));
         }
@@ -213,16 +217,19 @@ export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, 
           const newJobId = (ins as any).insertId as number;
           keep.add(newJobId);
           result.created++;
-          if (jobData.bookingStatus === "assigned") {
+          if (jobData.bookingStatus === "assigned" && textFor(visit.id)) {
             const { maybeTriggerLateAssignmentSms } = await import("./fieldMgmtEngine");
             maybeTriggerLateAssignmentSms(newJobId, null).catch(err => console.error(`[Sync] New assignment SMS error for job ${newJobId}:`, err));
           }
         } catch (insertErr: any) {
           if (insertErr?.code !== "ER_DUP_ENTRY") throw insertErr;
+          // Another run added the same row a moment ago: it stays (it is this visit's row).
+          for (const row of await db.select({ id: cleanerJobs.id }).from(cleanerJobs).where(and(eq(cleanerJobs.bookingId, -visit.id), eq(cleanerJobs.cleanerProfileId, profile.id)))) keep.add(row.id);
         }
       }
     } catch (err) {
       result.errors.push(`LeadFlow visit ${visit.id}: ${err instanceof Error ? err.message : String(err)}`);
+      await keepExisting(visit.id).catch(() => {});
     }
   }
   // Native-fed rows of this date that no longer match an active native visit (skipped, cancelled, moved, team changed,
@@ -1686,6 +1693,9 @@ export const qualityRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
       const date = input.date ?? getTodayET();
+      // Every active LeadFlow appointment of this day is on the list without Sync (owner, 2026-12-05); today and later days
+      // only, at most once a minute per day (the list reloads every 30 seconds).
+      if (date >= getTodayET()) await (await import("./nativeOperationsRefresh")).reconcileNativeFieldJobs([date], "field jobs list opened", 60_000);
 
       // Query cleanerJobs directly (populated by syncTodayJobs from Launch27)
       const cjRows = await db

@@ -75,8 +75,10 @@ function displayExtras(extras: typeof bookings.$inferSelect.extras): string {
  * Sends the four booking notifications after a booking is created. A unique
  * booking/channel row is claimed before delivery; no retry, charge, hold,
  * lifecycle change, or other side effect is performed here.
+ * `customerAlreadyTexted` (Instinct books new customers, owner-approved 2026-12-03): Instinct's own reply was the
+ * customer's booking confirmation (with the payment link), so only the office notifications are sent.
  */
-export async function sendBookingCompletionNotifications(bookingId: number): Promise<void> {
+export async function sendBookingCompletionNotifications(bookingId: number, options: { customerAlreadyTexted?: boolean } = {}): Promise<void> {
   const db = await getDb();
   if (!db) {
     console.error("[BookingCompletionNotifications] Database unavailable");
@@ -121,6 +123,7 @@ export async function sendBookingCompletionNotifications(bookingId: number): Pro
   const celebrationNote = `${booking.serviceName} · ${schedule}`;
 
   for (const channel of CHANNELS) {
+    if (channel === "purchaser_sms" && options.customerAlreadyTexted) continue;
     let deliveryId: number | null = null;
     try {
       await db.insert(bookingNotificationDeliveries).values({

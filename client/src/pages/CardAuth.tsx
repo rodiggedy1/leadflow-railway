@@ -21,7 +21,7 @@ import ApplePayCardAuth from "@/components/internal-booking/ApplePayCardAuth";
 const STRIPE_PK = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string;
 
 // ── Design tokens (inline, no new deps) ─────────────────────────────────────
-const T = {
+export const T = {
   ink: "#111827",
   muted: "#667085",
   line: "#ece7df",
@@ -97,7 +97,7 @@ function SuccessScreen({ name }: { name: string }) {
 }
 
 // ── Boarding-pass reservation card ───────────────────────────────────────────
-function BoardingPass({ name, date, address }: { name: string; date?: string; address?: string }) {
+export function BoardingPass({ name, date, address }: { name: string; date?: string; address?: string }) {
   if (!name && !date && !address) return null;
   return (
     <div
@@ -816,7 +816,7 @@ function StripeCardForm({
 }
 
 // ── Error / loading states ───────────────────────────────────────────────────
-function TokenError({ message }: { message: string }) {
+export function TokenError({ message }: { message: string }) {
   return (
     <div
       className="min-h-screen flex items-center justify-center p-6"
@@ -843,7 +843,7 @@ function TokenError({ message }: { message: string }) {
 }
 
 // ── Inner page ───────────────────────────────────────────────────────────────
-function CardAuthInner({
+export function CardAuthInner({
   token,
   prefillName,
   prefillDate,

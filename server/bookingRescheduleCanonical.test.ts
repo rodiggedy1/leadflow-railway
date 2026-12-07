@@ -331,20 +331,30 @@ describe("linked funnel and unlinked portal request boundaries", () => {
 function resultWithoutId(result: { id: number; requestedLocalDate: string; requestedLocalTime: string }) { return { requestedLocalDate: result.requestedLocalDate, requestedLocalTime: result.requestedLocalTime }; }
 
 describe("minimal projection exact-occurrence selection", () => {
-  it.each([false, true])("fails closed rather than retarget another occurrence (assigned=%s)", async assigned => {
-    db.state.leadflowJobs = [{ id: 71, bookingId: 7, jobDate: "2026-11-17" }, { id: 72, bookingId: 7, jobDate: "2026-11-24" }];
-    await expect(syncNativeBookingOperationalProjection(db as any, booking() as any, assigned ? { teamId: 3, teamName: "Test team" } : null)).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(db.attempts).toHaveLength(0);
+  // Owner, 2026-12-03: these used to be refused ("cannot be selected safely"). Now the save goes ahead, but no visit is
+  // moved to another day or cancelled: each keeps its own date and time. The clock is pinned before the visits (as above).
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-09T15:00:00Z")); });
+  afterEach(() => { vi.useRealTimers(); });
+  const noDateOrCancel = () => db.attempts.filter(a => a.table === "leadflowJobs").forEach(a => {
+    expect(a.values).not.toHaveProperty("jobDate"); expect(a.values).not.toHaveProperty("serviceDateTime");
+    expect(a.values.bookingStatus).not.toBe("cancelled");
   });
-  it("refuses duplicate exact occurrences instead of arbitrary deduplication", async () => {
-    db.state.leadflowJobs.push({ id: 71, bookingId: 7, jobDate: date });
-    await expect(syncNativeBookingOperationalProjection(db as any, booking() as any, { teamId: 3, teamName: "Test team" })).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(db.attempts).toHaveLength(0);
+  it.each([false, true])("visits not on the booking's date are saved without being moved or cancelled (assigned=%s)", async assigned => {
+    db.state.leadflowJobs = [{ id: 71, bookingId: 7, jobDate: "2026-11-17", bookingStatus: "unassigned" }, { id: 72, bookingId: 7, jobDate: "2026-11-24", bookingStatus: "unassigned" }];
+    await expect(syncNativeBookingOperationalProjection(db as any, booking() as any, assigned ? { teamId: 3, teamName: "Test team" } : null)).resolves.toBeUndefined();
+    expect(db.attempts.length).toBeGreaterThan(0); noDateOrCancel();
+    if (assigned) expect(db.attempts.filter(a => a.values.teamId === 3)).toHaveLength(2);
+    expect(db.state.leadflowJobs.map((row: any) => row.jobDate)).toEqual(["2026-11-17", "2026-11-24"]);
   });
-  it("commercial-only ambiguous projection rolls the native details save back", async () => {
-    db.state.leadflowJobs = [{ id: 71, bookingId: 7, jobDate: "2026-11-17" }];
-    const before = structuredClone(db.state);
-    await expect(native().updateDetails({ bookingId: 7, companyNotes: "New" })).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(db.state).toEqual(before); expect(db.writes).toHaveLength(0);
+  it("two visits on the booking's date both get the team (no arbitrary deduplication)", async () => {
+    db.state.leadflowJobs.push({ id: 71, bookingId: 7, jobDate: date, bookingStatus: "unassigned" });
+    await expect(syncNativeBookingOperationalProjection(db as any, booking() as any, { teamId: 3, teamName: "Test team" })).resolves.toBeUndefined();
+    expect(db.state.leadflowJobs.filter((row: any) => row.bookingId === 7)).toHaveLength(2);
+    expect(db.attempts.filter(a => a.values.teamId === 3)).toHaveLength(2); noDateOrCancel();
+  });
+  it("a details save on a booking whose visit is on another day is saved, the visit keeps its day", async () => {
+    db.state.leadflowJobs = [{ id: 71, bookingId: 7, jobDate: "2026-11-17", bookingStatus: "unassigned" }];
+    await expect(native().updateDetails({ bookingId: 7, companyNotes: "New" })).resolves.toMatchObject({ bookingId: 7 });
+    noDateOrCancel(); expect(db.state.leadflowJobs).toEqual([expect.objectContaining({ id: 71, jobDate: "2026-11-17" })]);
   });
 });

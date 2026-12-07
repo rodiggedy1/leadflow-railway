@@ -177,6 +177,7 @@ describe("native manual amount operational projection (synthetic transactions on
       { kind: "update", table: "leadflow_jobs", transaction: true, ids: [11, 12, 13], values: {
         teamName: assignment.teamName, teamId: assignment.teamId, extras: '["oven"]', frequency: "Weekly",
         customerNotes: "original notes\ncompany notes", jobTotalCents: 17000, hasStripeCard: 1, updatedAt: NOW,
+        bookingStatus: "assigned", // owner, 2026-12-03: a visit that gets a team is Assigned
       } },
     ]);
     expect(db.jobs[0]).toEqual(before.leadflow_jobs[0]); expect(db.jobs[5]).toEqual(before.leadflow_jobs[5]);
@@ -239,7 +240,8 @@ describe("native manual amount operational projection (synthetic transactions on
     seed(amounts); const before = structuredClone(db.jobs);
     await db.transaction(tx => syncNativeBookingOperationalProjection(tx, db.rows.bookings[0] as any, null));
     // Owner, 2026-11-30: the completed visit (9) is left alone; each open visit is written on its own.
-    expect(db.writes).toEqual([10, 11, 12, 13].map(id => ({ kind: "update", table: "leadflow_jobs", transaction: true, ids: [id], values: { bookingStatus: "unassigned", updatedAt: NOW } })));
+    // Owner, 2026-12-03 (assignment is per job): these visits have their own team (7), so they stay Assigned.
+    expect(db.writes).toEqual([10, 11, 12, 13].map(id => ({ kind: "update", table: "leadflow_jobs", transaction: true, ids: [id], values: { bookingStatus: "assigned", updatedAt: NOW } })));
     expect(db.jobs.map(row => row.jobTotalCents)).toEqual(before.map(row => row.jobTotalCents));
   });
   it.each([null, metadata()])("retains one-time null-future cancellation behavior (%j)", async amounts => {
@@ -315,10 +317,19 @@ describe("native manual amount operational projection (synthetic transactions on
     await expect(project()).rejects.toThrow("Injected amount");
     expect(db.rows).toEqual(before); expect(db.rollbacks).toBe(1);
   });
-  it("retains canonical ambiguity rejection with metadata", async () => {
-    seed(metadata()); db.rows.leadflow_jobs.push(job({ id: 14 }));
-    await expect(project()).rejects.toMatchObject({ code: "CONFLICT" }); expect(db.writes).toEqual([]);
+  // Owner, 2026-12-03: two visits on the booking's date used to be refused. Owner, 2026-12-04: when they are exact copies
+  // (same day and time) the extra copy is cancelled and the original saved; a set amount keeps every visit's amount,
+  // dates stay and the completed visit is untouched.
+  it("an exact copy on the booking's date with metadata: copy cancelled, original saved, amounts and dates kept", async () => {
+    seed(metadata()); db.rows.leadflow_jobs.push(job({ id: 14 })); db.rows.cleaner_portal_job_progress = [];
+    const before = structuredClone(db.jobs);
+    await expect(project()).resolves.toBeUndefined();
+    expect(db.jobs.find(row => row.id === 14)).toMatchObject({ bookingStatus: "cancelled", jobDate: CURRENT });
+    expect(db.jobs.find(row => row.id === 10)).toMatchObject({ bookingStatus: "assigned", jobDate: CURRENT });
+    expect(db.jobs.map(row => row.jobTotalCents)).toEqual(before.map(row => row.jobTotalCents));
+    expect(db.jobs.find(row => row.id === 9)).toEqual(before.find(row => row.id === 9));
   });
+
 });
 
 describe("native recurrence locking and amount projection", () => {

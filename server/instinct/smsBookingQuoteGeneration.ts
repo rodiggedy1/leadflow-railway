@@ -45,6 +45,12 @@ export type SmsBookingQuoteGenerationOptions = ClaudeCustomerSmsGenerationOption
   /** Optional quality-complaint label (Phase 2). Called once, after the reply plan is final, with an independently
    * validated label. Never awaited; an error here never changes the reply, task or booking action. */
   onQualityComplaint?: (complaint: SmsQualityComplaint, binding: ClaudeCustomerSmsGenerationBinding) => void;
+  /** "Where are the cleaners?" (owner, 2026-12-05): called once, after the reply plan is final, when Instinct asked to check
+   * with the team and today's status allows it. The caller starts the existing Get ETA only after the reply is sent. */
+  onEtaRequest?: (binding: ClaudeCustomerSmsGenerationBinding) => void;
+  /** Cleaner texts and YES confirmations (owner, 2026-12-05): called once, after the reply plan is final, when the text came
+   * from a cleaner or Instinct confirmed the appointment. The caller does the work only after the reply is sent. */
+  onHandledWork?: (work: Omit<import("./instinctHandledWork").InstinctHandledWork, "binding">, binding: ClaudeCustomerSmsGenerationBinding) => void;
 };
 
 const extendedReplySchema = customerReplyPlanSchema.extend({
@@ -54,6 +60,11 @@ const extendedReplySchema = customerReplyPlanSchema.extend({
   quotePresentationLanguage: z.enum(["en", "es"]).nullable().optional().default(null),
   // Optional label, accepted in any shape here and validated separately, so it can never fail the reply.
   qualityComplaint: z.unknown().optional(),
+  // Instinct is checking with the team for an ETA (owner, 2026-12-05). Acted on only when todayArrival.askTeam is "allowed".
+  askTeamForEta: z.boolean().optional(),
+  // Cleaner texts and YES confirmations (owner, 2026-12-05). Acted on only when the matching saved record was shown.
+  confirmAppointment: z.boolean().optional(),
+  cleanerArrivedJob: z.string().optional(),
 }).strict();
 type ExtendedReply = z.infer<typeof extendedReplySchema>;
 const fail = (code: string): never => { throw new Error(code); };
@@ -72,9 +83,12 @@ originalConversation may contain only the most recent messages. earlierMessagesO
 openStaffTasks lists staff tasks already saved for this conversation that are NOT done yet (unclaimed, or claimed by staff and in progress). They are pending human work: never say or imply they are completed, never give a completion time, and never cite them as evidence.
 bookingContext is this phone number's stored bookings, already checked by the application. upcomingBooking is the next CONFIRMED, scheduled visit; use its stored date and time as current. mostRecentPastBooking is the latest earlier visit; read its status exactly: completed = it happened; cancelled = it did not happen and is not scheduled; rescheduled = that date was moved and is no longer the appointment; past = earlier visit, history only. A booking that is not upcomingBooking is never a confirmed upcoming visit. No upcomingBooking does not prove a cancellation or that the customer never booked. Never invent a booking change, date, time, team, arrival time or price.
 unavailableRecords names saved records that could not be read for this message. If bookings are unavailable, or bookingContext is null, you have NO booking information: do not state, confirm or deny any booking date, time, status or detail; reply naturally without it. If openStaffTasks are unavailable, do not say whether earlier requests are pending or done.
-BOOKING ACTION (on a task item): when the CURRENT incomingMessage clearly asks to move or cancel a specific existing cleaning visit, add "bookingAction":{"type":"reschedule_visit"|"cancel_visit","visitDate":"YYYY-MM-DD","newDate":"YYYY-MM-DD"|null,"newTime":"HH:MM"|null,"evidenceQuote":"literal quote from CURRENT incomingMessage"} to the task item for that request. visitDate must be the date the customer states or the date shown in bookingContext; newDate and newTime only as the customer states them (24-hour time), otherwise null. Several requests in one message (several visits, or several changes such as a move and an extra): one task item with its own bookingAction for each. Omit bookingAction for new bookings, all future visits, or anything unclear. LeadFlow makes the change automatically right after your reply and texts the customer the confirmation. cancel_visit cancels a one-time cleaning; for a recurring cleaning it skips that one cleaning and the regular schedule continues. If a recurring customer says cancel without making clear whether they mean one cleaning or all their cleanings, ask in replyText whether to skip just that cleaning or stop their regular cleanings, and omit bookingAction; when they say skip, propose it. Stopping all their regular cleanings is for staff: add a task.
+BOOKING ACTION (on a task item): when the CURRENT incomingMessage clearly asks to move or cancel a specific existing cleaning visit, add "bookingAction":{"type":"reschedule_visit"|"cancel_visit","visitDate":"YYYY-MM-DD","newDate":"YYYY-MM-DD"|null,"newTime":"HH:MM"|null,"evidenceQuote":"literal quote from CURRENT incomingMessage"} to the task item for that request. visitDate must be the date the customer states or the date shown in bookingContext; newDate and newTime only as the customer states them (24-hour time), otherwise null. Several requests in one message (several visits, or several changes such as a move and an extra): one task item with its own bookingAction for each. Omit bookingAction for new bookings, all future visits, or anything unclear. LeadFlow makes the change automatically right after your reply and texts the customer the confirmation. cancel_visit cancels a one-time cleaning; for a recurring cleaning it skips that one cleaning and the regular schedule continues. For a recurring customer, propose cancel_visit or skip_visit only when they clearly mean one specific cleaning (for example "cancel Friday's cleaning" or "skip next week"). If what they say could mean stopping their service altogether (for example "not interested", "stop", "cancel", "we don't need you anymore" or "cancel everything"), even as an answer to a question you asked, ask in replyText whether they mean only that one cleaning or all their future cleanings (for example "Just to confirm: do you want to cancel only today's cleaning, or all your future cleanings?"), and omit bookingAction. Stopping all their regular cleanings is for staff: add a task, and don't say it is already done.
 OTHER VISIT CHANGES (same optional bookingAction, same visitDate and evidenceQuote rules, newDate and newTime null): {"type":"skip_visit"} when the customer asks to skip ONE visit of a recurring cleaning and keep the rest (never for stopping or cancelling all cleanings); {"type":"update_instructions","instructions":"the customer's instructions for the cleaners, in their words","scope":"visit"|"future"} for ANY note the customer wants on their booking (entry or gate codes, keys, pets, parking, cleaning preferences, something missed last time); when they ask to add or remove an extra (inside fridge, inside oven, inside cabinets, interior windows, basement, organizing, laundry, wipe walls, sweep garage) also add "extras":[{"name":"inside fridge","action":"add","quantity":1}] (action "remove" to take one off) and say the extra in instructions for the team; LeadFlow changes the price from the price list; {"type":"reassign_team","teamName":"the team or cleaner the customer names, or null","scope":"visit"|"future"} when the customer asks for a different or specific team. scope "future" (that visit and every later one) only when the customer clearly says so, e.g. "from now on"; otherwise "visit". LeadFlow makes these automatically too, except a team change, which staff confirm. With update_instructions also add "teamTranslations":{"es":"…","pt":"…"}: faithful Spanish and Portuguese translations of instructions for the cleaning team, meaning unchanged, nothing added. If the customer asks to move a visit but gives no new date, ask for it in replyText and omit bookingAction; with a date but no time, propose it with newTime null (the visit keeps its current time).
 RECURRING RESCHEDULE (the one exception to omitting all future visits): bookingContext.scheduledVisits lists the customer's next scheduled appointments (date, time, frequency). For a recurring cleaning, reschedule_visit may add "scope":"visit" (that one appointment; the default) or "scope":"future" (a permanent change to the regular schedule: that appointment and every later one move to the new day and time; frequency, price, team and instructions stay). Use "visit" without asking when the customer names one appointment (a date, "next Tuesday's cleaning", "just this week"). Use "future" only when they clearly ask to change their regular schedule ("from now on", "switch my day to Wednesdays") or confirm it when asked. If it is unclear whether they mean one appointment or their regular schedule, use "visit"; never change the whole schedule for a one-appointment request. A new date close to another scheduled cleaning is fine: propose it. When the customer answers your earlier question, propose the change from the dates in the conversation; evidenceQuote is still a literal quote from the CURRENT incomingMessage. Every entry in bookingContext.scheduledVisits is a booked appointment on the schedule: answer questions about the customer's bookings (date, arrival window, team, address) directly from it and from upcomingBooking.`;
+
+/** Access info (gap #4, owner-approved 2026-12-05): one sentence, sent with every text right after the records instructions. */
+export const SMS_ACCESS_INFO_INSTRUCTION = `ACCESS INFO: access details the customer gives (entry, door or gate codes, keys, lockbox, alarm, parking) always go on their booking with update_instructions, never in a staff task.`;
 
 /** Book again by text (owner-approved 2026-12-01): one optional booking action, given to the AI ONLY when the number has an
  * earlier LeadFlow booking (new leads never see it). The AI decides between the same cleaning again and something new,
@@ -88,6 +102,24 @@ export const SMS_CUSTOMER_CARD_INSTRUCTIONS = `CUSTOMER CARD (bookingContext.cus
 /** Phase 2 (owner-approved): one optional label field added to the same response. No other instruction changes. */
 export const SMS_QUALITY_COMPLAINT_INSTRUCTIONS = `OPTIONAL QUALITY COMPLAINT LABEL (internal data only, never shown to the customer):
 The strict JSON object above may include ONE more optional field, "qualityComplaint". Include it only when the CURRENT incomingMessage itself reports dissatisfaction or a problem with a cleaning or with our service: {"category":"cleaning_quality"|"team_service"|"office_service"|"pricing_billing"|"scheduling"|"other","severity":"low"|"medium"|"high","evidenceQuotes":["exact literal quote from CURRENT incomingMessage"],"serviceDate":"YYYY-MM-DD"|null,"recleanRequested":true|false,"refundRequested":true|false}. cleaning_quality = the cleaning itself (missed areas, dirty, not done properly, damage). team_service = the cleaners' conduct, lateness, no-show or rushing. office_service = office or communication. pricing_billing = prices, charges, payments or refunds about billing. scheduling = booking or rescheduling problems. severity: high for damage, safety, no-show or a demand for a refund; medium for a clear problem; low for a minor remark. serviceDate only when the customer states the date of the visit, otherwise null. Never infer a team, visit or customer identity. Omit the field (or use null) for ordinary questions, praise, booking requests and anything else. The label never changes replyText, task, bookingAction or bookingQuote: write those exactly as you would without it.`;
+
+/** "Where are the cleaners?" (gap #5, owner-approved 2026-12-05). Given to the AI ONLY when the customer has a cleaning
+ * today (bookingContext.todayArrival). */
+export const SMS_TODAY_ARRIVAL_INSTRUCTIONS = `TODAY'S ARRIVAL STATUS (bookingContext.todayArrival: live facts about the customer's cleaning TODAY from the cleaner app, the call with the cleaner and the cleaner's texts; times are Eastern; currentTime is now). Use it whenever the customer asks where the team is, when they will arrive, or whether they are coming or running late. Answer ONLY from it: never guess, estimate or promise a time it doesn't show.
+- expectedArrival shown (status arrival_time_given, on_the_way or running_late): give that time ("around 10:45 AM"). Say the team is on the way only when status is on_the_way. running_late: say they're running a little behind (with runningLateBy when shown) and give the time.
+- arrived, cleaning_in_progress or finished: say so (arrivedAt or startedAt when shown). If the customer says the team isn't there, say you're checking right away and add a task.
+- issue_reported: say you're checking with the team and add a task; don't describe the issue.
+- no_update: there is no current update (earlierEtaPassed is a time that has passed: never give it as the arrival time). Then askTeam decides. allowed: set askTeamForEta to true and say you're checking with the team now and will text them as soon as you hear back (LeadFlow texts the team right after your reply; never say you already heard from them). already_asked (teamAskedAt shown): set askTeamForEta to true and say you've asked the team again and will text them as soon as you hear back (LeadFlow texts the team again and adds the staff task itself; don't add one). too_early: give the scheduled time (and the arrival window when bookingContext shows one); no task. not_possible: say you're checking with the team and add a task titled "Customer is asking for the team's ETA".
+- Several cleanings today: answer about the one the customer means.
+askTeamForEta is true ONLY when askTeam is allowed or already_asked and the CURRENT incomingMessage asks about the team's arrival; otherwise false.`;
+
+/** Cleaner texts (gap #1, owner-approved 2026-12-05). Given to the AI ONLY when the text is from one of our cleaners
+ * (bookingContext.cleanerToday). */
+export const SMS_CLEANER_TEXT_INSTRUCTIONS = `CLEANER TEXT (bookingContext.cleanerToday: this text is from one of our cleaners, cleanerName, not a customer; jobs are their cleanings TODAY exactly as their cleaner app shows them: time, customer, address, service, status, instructions (the booking's instructions for the team, including entry or gate codes, keys and parking) and staffNotes). Reply to the cleaner as the office, briefly. Answer their questions about today's jobs (address, time, entry or gate code, keys, parking, what to clean) from these jobs, giving the details exactly as shown. If what they need isn't there, say you'll check and add a task. When they say they've arrived or are waiting at a job (for example "I'm here", "we're outside", "no one is answering") and it's clear which job, set cleanerArrivedJob to that job's jobKey and tell them you're letting the customer know they're there (LeadFlow texts the customer the usual "your team has arrived" text right after your reply). cleanerArrivedJob is "" otherwise.`;
+
+/** YES confirmations (gap #2, owner-approved 2026-12-05). Given to the AI ONLY when we texted this number our confirmation
+ * request in the last 48 hours (bookingContext.appointmentConfirmation). */
+export const SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS = `APPOINTMENT CONFIRMATION (bookingContext.appointmentConfirmation: we texted this customer asking them to reply YES to confirm their cleaning on date (day) at time; alreadyConfirmed says whether it's already recorded). When the CURRENT incomingMessage confirms it (YES, confirmed, see you then), set confirmAppointment to true and reply "Thanks, you're confirmed for [day] at [time]!" using day and time as shown (for example "Thanks, you're confirmed for tomorrow at 10:00 AM!"). LeadFlow records the confirmation right after your reply; no task for it. Anything else in the message (a question, a change, a cancellation) is handled as usual. confirmAppointment is false otherwise.`;
 
 /** Exposed for prompt-contract tests; the existing email/shared prompts are not changed. */
 export const SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS = `${SMS_BOOKING_QUOTE_INSTRUCTIONS}\n\n${TEMPLATE_INSTRUCTIONS}`;
@@ -130,6 +162,10 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     let records: SmsCustomerRecords | undefined, recordsLoaded = false;
     // The label from the attempt that produced the final reply plan (set just before each successful return).
     let qualityLabel: unknown;
+    // Whether the final answer asked to check with the team (same rule: set just before each successful return).
+    let askTeam = false;
+    // Confirmation / cleaner-arrived flags from that same final answer (same rule).
+    let handled: { confirm: boolean; arrivedJob: string | null } = { confirm: false, arrivedJob: null };
     const result = await recovery.run(async () => {
     if (!recordsLoaded && options.readCustomerRecords) {
       recordsLoaded = true;
@@ -179,7 +215,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
           ...(records ? { bookingContext: records.bookingContext, openStaffTasks: records.openStaffTasks, unavailableRecords: records.unavailableRecords } : {}),
         } };
         request = { ...runnerOptions,
-          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
+          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.cleanerToday ? `${SMS_CLEANER_TEXT_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.appointmentConfirmation ? `${SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS}\n\n` : ""}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
           userPrompt: JSON.stringify(indexedPayload),
           // The answer's shape is enforced by the Claude API (owner, 2026-12-02); the instructions are unchanged by it.
           outputSchema: SMS_ANSWER_SCHEMA,
@@ -207,7 +243,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       ? { ...generated, replyText: generated.replyText.replace(/\{\{[^{}]*\}\}/g, "").replace(/[{}]/g, "").replace(/[ \t]{2,}/g, " ").trim() || generated.replyText.replace(/[{}]/g, "") }
       : generated;
     if (output.bookingQuote === null) {
-      qualityLabel = output.qualityComplaint;
+      qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       return withDroppedNote(plan, dropped, binding.inboundText);
     }
     const update = output.bookingQuote;
@@ -227,22 +263,50 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     const presentation = complete && advanced.preview?.success
       ? createSmsBookingQuotePresentation(advanced.preview.priceSnapshot, true, language) : null;
     const missingQuestion = createSmsBookingQuoteMissingQuestion(advanced, update.action, language);
-    qualityLabel = output.qualityComplaint;
+    qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
     return withDroppedNote({ ...plan, replyText: missingQuestion ?? plan.replyText,
       smsBookingQuote: { previous, update, originalConversation, quoteTextTemplate: presentation,
         ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } }, dropped, binding.inboundText);
     } catch (error) {
       // A quote update that can't be used is left out; the reply still goes out (owner, 2026-12-02).
       if (options.signal?.aborted) throw error;
-      qualityLabel = output.qualityComplaint;
+      qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       const code = error instanceof Error ? error.message.slice(0, 60) : "unknown";
       console.warn("[SmsBookingQuote] quote update left out; reply kept", { code });
       return withDroppedNote(plan, [...dropped, `the quote update (${code})`], binding.inboundText);
     }
     });
     reportQualityComplaint(qualityLabel, binding, options.onQualityComplaint);
+    reportEtaRequest(askTeam, records, binding, options.onEtaRequest);
+    reportHandledWork(handled, records, binding, result.task !== null, options.onHandledWork);
     return result;
   };
+}
+
+/** The ask goes ahead only when today's status (read by LeadFlow, not the AI) allows it. Never alters the reply plan. */
+function reportEtaRequest(asked: boolean, records: SmsCustomerRecords | undefined, binding: ClaudeCustomerSmsGenerationBinding,
+  onEtaRequest: SmsBookingQuoteGenerationOptions["onEtaRequest"]): void {
+  if (!asked) return;
+  try {
+    const askTeam = (records?.bookingContext?.todayArrival as { askTeam?: unknown } | undefined)?.askTeam;
+    if (askTeam !== "allowed" && askTeam !== "already_asked") { console.warn(`[InstinctETA] ETA ask ignored for session ${binding.sessionId}: today's status says ${String(askTeam ?? "no cleaning today")}`); return; }
+    onEtaRequest?.(binding);
+  } catch { /* the reply plan is already final and is returned unchanged */ }
+}
+
+/** Acted on only when LeadFlow showed the matching record (a cleaner's jobs today, a pending confirmation). Never alters the plan. */
+function reportHandledWork(flags: { confirm: boolean; arrivedJob: string | null }, records: SmsCustomerRecords | undefined,
+  binding: ClaudeCustomerSmsGenerationBinding, staffTask: boolean, onHandledWork: SmsBookingQuoteGenerationOptions["onHandledWork"]): void {
+  try {
+    const cleanerToday = records?.bookingContext?.cleanerToday as { jobs?: Array<{ jobKey?: unknown }> } | undefined;
+    const confirmation = Boolean(records?.bookingContext?.appointmentConfirmation);
+    const arrivedJobKey = flags.arrivedJob && cleanerToday?.jobs?.some(job => job.jobKey === flags.arrivedJob) ? flags.arrivedJob : null;
+    if (flags.arrivedJob && !arrivedJobKey) console.warn(`[InstinctHandled] arrival ignored for session ${binding.sessionId}: ${flags.arrivedJob} isn't one of the cleaner's jobs today`);
+    if (flags.confirm && !confirmation) console.warn(`[InstinctHandled] confirmation ignored for session ${binding.sessionId}: no pending confirmation was shown`);
+    const confirmAppointment = flags.confirm && confirmation;
+    if (!cleanerToday && !confirmAppointment) return;
+    onHandledWork?.({ cleanerText: Boolean(cleanerToday), confirmAppointment, arrivedJobKey, staffTask }, binding);
+  } catch { /* the reply plan is already final and is returned unchanged */ }
 }
 
 /** Independent validation of the optional label. Never throws and never alters the returned reply plan. */

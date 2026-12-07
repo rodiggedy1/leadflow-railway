@@ -166,7 +166,7 @@ describe("the unverified-line marker is never used to send", () => {
     const readers = sources("server").filter(file => /\.receivingPhoneNumber\b/.test(readFileSync(file, "utf8")));
     // Only the verified reply binding (claim) and the reply pipeline's own lookup read a receiving number.
     expect(readers.sort()).toEqual(["server/instinct/claudeBookingActions.ts", "server/instinct/claudeCustomerSmsGeneration.ts", "server/instinct/claudeCustomerTasksStore.ts",
-      "server/instinct/claudeSmsAlternative.ts", "server/instinct/customerSmsAttribution.ts"]);
+      "server/instinct/claudeSmsAlternative.ts", "server/instinct/customerSmsAttribution.ts", "server/instinct/etaRequest.ts"]);
     // Owner, 2026-12-01 (#8): the only read in the booking-change module copies the task's details onto the separate task
     // for the customer's other requests (no send uses it).
     const actions = readFileSync("server/instinct/claudeBookingActions.ts", "utf8");

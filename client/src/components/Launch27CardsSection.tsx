@@ -23,7 +23,7 @@ export default function Launch27CardsSection() {
   const check = trpc.launch27Migration.checkCards.useMutation({ onError: error => toast.error(error.message) });
   const bringOver = trpc.launch27Migration.bringOverCards.useMutation({ onError: error => toast.error(error.message) });
   const undo = trpc.launch27Migration.undoCards.useMutation({ onError: error => toast.error(error.message) });
-  const setBilling = trpc.launch27Migration.setBilling.useMutation({ onError: error => toast.error(error.message), onSettled: () => void utils.launch27Migration.billing.invalidate() });
+  const setBilling = trpc.launch27Migration.setBilling.useMutation({ onError: error => toast.error(error.message), onSettled: () => { void utils.launch27Migration.billing.invalidate(); void utils.bookings.dayAppointments.invalidate(); void utils.bookings.list.invalidate(); void utils.bookings.get.invalidate(); } });
   const cardLink = trpc.stripe.generateCardAuthToken.useMutation({ onError: error => toast.error(error.message) });
   const [filter, setFilter] = useState<Status | "all">("all");
   const [selected, setSelected] = useState<number[]>([]);
@@ -55,7 +55,7 @@ export default function Launch27CardsSection() {
   const switchBilling = (inLeadflow: boolean) => {
     const message = inLeadflow
       ? "Switch billing for ALL migrated Launch27 customers to LeadFlow?\n\nStaff can then pre-authorize and charge them in LeadFlow. Make sure Launch27 no longer charges them. Nothing is charged by this switch."
-      : "Switch billing back to Launch27?\n\nLeadFlow will refuse new pre-authorizations and charges for migrated customers. Existing holds can still be charged or released.";
+      : "Switch billing back to Launch27?\n\nLeadFlow will refuse new pre-authorizations and appointment charges for migrated customers. Holds already placed stay until you release them in the booking.";
     if (window.confirm(message)) setBilling.mutate({ inLeadflow, confirmed: true });
   };
   const on = billing.data?.on ?? false;
@@ -94,7 +94,7 @@ export default function Launch27CardsSection() {
             </div>
             {(row.status === "expired" || row.status === "no_card" || row.status === "not_found" || row.status === "review") &&
               <button type="button" className="settings-quiet" disabled={cardLink.isPending} onClick={() => void copyLink(row)}><Copy size={14} />Copy card link</button>}
-            {row.broughtOverAt && row.status === "on_file" &&
+            {row.broughtOverAt && (row.status === "on_file" || row.status === "expired") &&
               <button type="button" className="settings-quiet" disabled={undo.isPending} onClick={() => void runUndo(row.bookingId, row.customerName)}><Undo2 size={14} />Undo</button>}
           </article>)}
           {!rows.length && <div className="settings-live-empty">No customers{filter === "all" ? "" : " with this status"}.</div>}

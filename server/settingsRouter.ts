@@ -351,6 +351,22 @@ const DEFAULT_SETTINGS = [
     description: "When a returning customer texts to book again and gives a date, LeadFlow books the same cleaning as their last LeadFlow booking as a one-time cleaning: same details, the price of their last cleaning, their saved card attached (nothing charged), the same team when it is free that day (otherwise Unassigned). They get the usual booking confirmation text. Changes, a regular schedule or no earlier LeadFlow booking stay with staff.",
     fieldType: "toggle",
   },
+  // Instinct books new cleanings by text (owner-approved 2026-12-03): ON unless staff turn it off.
+  {
+    key: "instinctBooksNewCustomers",
+    value: "true",
+    label: "AI: book new cleanings by text",
+    description: "When a customer asking for a new cleaning (a new customer, or a returning one who wants something different from last time) has given Instinct every detail by text, LeadFlow books it straight away (on the schedule as Unassigned) and Instinct texts the booking confirmation with a link to add their card, Apple Pay or Google Pay (nothing charged). The office gets the usual new-booking alerts. Off: Instinct sends the booking link instead, as before.",
+    fieldType: "toggle",
+  },
+  // AI phone calls make booking changes (owner-approved 2026-12-03): ON unless staff turn it off.
+  {
+    key: "instinctCallBookingChanges",
+    value: "true",
+    label: "AI: make booking changes from phone calls",
+    description: "After an AI phone call (Madison) where the caller asked to move, cancel or skip a cleaning, or to add instructions or extras, LeadFlow makes the change the same way as for a text (with the AI booking action switches above) and texts the caller the confirmation. Off: the call's request stays a task for staff, as before.",
+    fieldType: "toggle",
+  },
   // Rolling native recurring visits (owner-approved 2026-11-30): off until the owner turns it on.
   {
     key: "nativeRecurrenceHorizon",

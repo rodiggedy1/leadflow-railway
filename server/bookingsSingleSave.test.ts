@@ -154,7 +154,7 @@ function integrationHarness(selection = { ...active }, options: { amount?: (comm
   // Drawer and commercial editor resolve different hook slots even though both
   // functions are extracted into the same VM, just as separate React instances.
   let currentHooks = runtimes.drawer.hooks;
-  const components = Object.fromEntries(["BookingTeamMagicLink", "BookingPayrollPanel", "BookingPaymentActions", "PortalRequestPaymentActions"].map(name => [name, (props: any) => React.createElement(name, props)]));
+  const components = Object.fromEntries(["BookingTeamMagicLink", "BookingPayrollPanel", "BookingPaymentActions", "PortalRequestPaymentActions", "BookingPaymentLinkActions"].map(name => [name, (props: any) => React.createElement(name, props)]));
   const icon = () => React.createElement("svg");
   const drawerModule = { exports: {} as { Drawer: (props: any) => Element; Commercial: (props: any) => Element } };
   runInNewContext(drawerCode, { exports: drawerModule.exports, React, Error,
@@ -370,7 +370,9 @@ describe("protected owners remain byte-preserved from the approved baseline", ()
       visit(ast); return found;
     };
     for (const tag of ["BookingPaymentActions", "PortalRequestPaymentActions", "BookingTeamMagicLink", "BookingPayrollPanel"]) {
-      expect(nodes(pageAst, tag), tag).toEqual(nodes(oldPage, tag)); expect(nodes(pageAst, tag).length).toBeGreaterThan(0);
+      // Phase 1 (owner, 2026-12-06): the only addition is the finish-only (holdOnly) panel beside an opened appointment.
+      const current = nodes(pageAst, tag).filter(text => !/^<BookingPaymentActions\s+holdOnly\b/.test(text));
+      expect(current, tag).toEqual(nodes(oldPage, tag)); expect(current.length).toBeGreaterThan(0);
     }
   });
 });

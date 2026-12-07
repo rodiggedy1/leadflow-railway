@@ -3,6 +3,7 @@ import { InternalBooking } from "@/pages/InternalBooking";
 import CustomerBookingLinksAdmin from "@/pages/CustomerBookingLinksAdmin";
 import { BookingPaymentActions } from "@/components/BookingPaymentActions";
 import { VisitPaymentActions } from "@/components/VisitPaymentActions";
+import { BookingPaymentLinkActions } from "@/components/BookingPaymentLinkActions";
 import { PortalRequestPaymentActions } from "@/components/PortalRequestPaymentActions";
 import { trpc } from "@/lib/trpc";
 import { BookingTeamMagicLink } from "@/components/BookingTeamMagicLink";
@@ -180,6 +181,28 @@ function MibReviewLogo() {
   );
 }
 
+/**
+ * The payment column's hold/charge status for one row (owner-approved 2026-12-03): a later appointment shows its own
+ * card payment; the booking's first visit (or a booking row) shows the booking's hold. Null = the column as before.
+ */
+function rowPaymentStatus(row: any): { label: string; tone: "ok" | "pending" | "failed" } | null {
+  const money = (cents: unknown) => typeof cents === "number" && cents > 0 ? ` $${(cents / 100).toFixed(cents % 100 ? 2 : 0)}` : "";
+  const laterVisit = row.appointment && !row.appointment.bookingVisit;
+  if (laterVisit) {
+    const visit = row.visitPayment as { status: string; amountCents: number } | null | undefined;
+    if (visit?.status === "captured") return { label: `Charged${money(visit.amountCents)}`, tone: "ok" };
+    if (visit?.status === "authorized") return { label: `On hold${money(visit.amountCents)}`, tone: "ok" };
+    if (visit?.status === "pending_card") return { label: "Hold pending – check", tone: "pending" };
+    if (visit?.status === "failed") return { label: "Hold failed", tone: "failed" };
+    // No payment of its own yet: the booking's first-visit charge doesn't mean this appointment is paid.
+    if (row.paymentStatus === "captured" && !row.billedThroughLaunch27 && row.source === "booking" && row.paymentMethod !== "cashapp" && row.paymentMethod !== "invoice")
+      return { label: row.paymentLast4 ? `${row.paymentBrand ?? "Card"} •••• ${row.paymentLast4}` : "Card on file", tone: "ok" };
+    return null;
+  }
+  if (row.paymentStatus === "authorized") return { label: "On hold", tone: "ok" };
+  return null;
+}
+
 function BookingListRow({
   row,
   selected,
@@ -205,6 +228,7 @@ function BookingListRow({
     row.source === "booking" &&
     (row.paymentMethod === "cashapp" || row.paymentMethod === "invoice");
   const sourceMissing = row.status === "missing_from_launch27";
+  const payment = rowPaymentStatus(row);
   return (
     <button
       type="button"
@@ -275,6 +299,12 @@ function BookingListRow({
           </small>
         </span>
       </span>
+      {payment ? (
+        <span className={payment.tone === "ok" ? "bcr-payment-ok" : "bcr-payment-missing"} style={payment.tone === "failed" ? { color: "#f07a6a" } : undefined}>
+          <CreditCard size={14} />
+          {payment.label}
+        </span>
+      ) : (
       <span
         className={hasCard || isNonCardBooking || row.billedThroughLaunch27 ? "bcr-payment-ok" : "bcr-payment-missing"}
       >
@@ -293,6 +323,7 @@ function BookingListRow({
               : `${row.paymentBrand ?? "Card"}${row.paymentLast4 ? ` •••• ${row.paymentLast4}` : " on file"}`
             : "Not started"}
       </span>
+      )}
       <strong className="bcr-row-price">
         {row.firstCleaningTotalCents === null
           ? "—"
@@ -1047,6 +1078,12 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
         }
       : null;
   const opened = openedAppointment(active, model);
+  // Payment follows the open appointment (owner, 2026-12-06; every appointment alike, 2026-12-07): its own payment buttons
+  // (Pre-authorize → Charge / Release, at its price). A Cash App booking's first visit keeps its Cash App panel (unchanged).
+  const openDatePaymentJobId: number | null = active.source === "booking" && model.activeAppointmentJobId != null
+    && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId
+      && (active.paymentMethod !== "cashapp" || !appointment.bookingVisit))
+    ? model.activeAppointmentJobId : null;
   const shownStatus = opened && (["completed", "skipped", "cancelled", "rescheduled"].includes(opened.state) || active.status === "completed") ? opened.state : active.status;
   const displayedFirstCleaningTotalCents =
     opened?.amountCents != null
@@ -1098,6 +1135,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
             <button type="button" role="tab" aria-selected={activityShown} onClick={() => setDrawerTab({ key: active.key, tab: "activity" })}>Activity</button>
           </div>
         )}
+        {/* Owner, 2026-12-03: save messages (a failed team or booking save) also show here, not only behind the panel. */}
+        {model.importSummary && <div className="bcr-live-notice bcr-drawer-notice" role="status">{model.importSummary}</div>}
         <div className="ocr-detail-drawer-scroll bcr-workspace-detail-scroll">
           {activityShown ? <BookingActivityPanel bookingId={active.id} /> : <>
           <section className="bcr-detail-summary">
@@ -1353,10 +1392,19 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                 <strong>Billed through Launch27.</strong> This booking was migrated from Launch27, which still preauthorizes and charges each visit. Mirror any LeadFlow reschedule, skip, cancellation or price change in Launch27 before charging there, and don't use LeadFlow payment links or invoices for it.
               </p>
             )}
-            {active.source === "booking" && model.activeAppointmentJobId != null && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && !appointment.bookingVisit) && (
-              <p className="bcr-defaults-note bcr-payment-scope-note">Payment actions here are for the booking (its first-cleaning amount), not for the selected appointment.</p>
-            )}
-            {active.source === "leadflow" ? (
+            {openDatePaymentJobId != null ? (<>
+              <VisitPaymentActions bookingId={active.id} jobId={openDatePaymentJobId} />
+              {active.paymentMethod !== "cashapp" && active.firstCleaningTotalCents !== null && (
+                <BookingPaymentActions
+                  holdOnly
+                  bookingId={active.id}
+                  totalCents={active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents}
+                  holdTotalCents={active.firstCleaningTotalCents}
+                  paymentStatus={active.paymentStatus}
+                  paymentMethod={active.paymentMethod}
+                />
+              )}
+            </>) : <>{active.source === "leadflow" ? (
               <div
                 className={
                   active.paymentStatus === "card_on_file"
@@ -1434,7 +1482,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                   </p>
                 </div>
               </div>
-            )}
+            )}</>}
+            {active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} />}
           </section>
           <section className="bcr-editor-section">
             <div className="bcr-photo-review-title">
@@ -1782,6 +1831,19 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               title="Skips only the selected appointment. The recurring schedule continues."
             >
               {model.skipAppointmentPending ? "Skipping…" : "Skip this visit"}
+            </button>
+          )}
+          {active.source === "booking" && model.activeAppointmentJobId != null
+            && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && appointment.state === "scheduled"
+              && appointment.teamName && appointment.date >= (model.appointmentsQuery?.data?.today ?? "")) && (
+            <button
+              type="button"
+              className="bcr-cancel-booking bcr-skip-visit"
+              disabled={model.unassignAppointmentPending}
+              onClick={() => { if (window.confirm("Take the team off this visit only? It will show as Unassigned and leave the team's app. Nothing is sent to anyone.")) model.unassignActiveAppointment(); }}
+              title="Takes the team off only the selected visit. The booking's team and other visits stay as they are."
+            >
+              {model.unassignAppointmentPending ? "Unassigning…" : "Unassign this visit"}
             </button>
           )}
           {onReinstate && active.source === "booking" && ["cancelled", "canceled"].includes(String(active.status).toLowerCase()) ? (

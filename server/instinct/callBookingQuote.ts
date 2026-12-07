@@ -189,6 +189,26 @@ export function previewCallBookingQuote(raw: unknown): CallBookingQuotePreview {
   };
 }
 
+/** Owner-approved 2026-12-03: Madison reads days only from this ready-made list (New York time, today first), so she never
+ * works out a day of the week herself. Each day: its date (YYYY-MM-DD, as the tools take it) and its spoken name. */
+export function upcomingCallDays(nowMs: number, count = 14): Array<{ date: string; day: string; when?: "today" | "tomorrow" }> {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(nowMs));
+  const [year, month, day] = today.split("-").map(Number);
+  return Array.from({ length: count }, (_, index) => {
+    const at = new Date(Date.UTC(year, month - 1, day + index, 12));
+    const date = at.toISOString().slice(0, 10);
+    const name = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" }).format(at);
+    return index === 0 ? { date, day: name, when: "today" as const } : index === 1 ? { date, day: name, when: "tomorrow" as const } : { date, day: name };
+  });
+}
+/** A booked day and time as Madison says it, e.g. "Saturday, December 5 at 10:00 AM". */
+export function spokenBookedFor(localDate: string, localTime: string): string {
+  const [year, month, day] = localDate.split("-").map(Number);
+  const name = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" }).format(new Date(Date.UTC(year, month - 1, day, 12)));
+  const [hours, minutes] = localTime.split(":").map(Number);
+  return `${name} at ${hours % 12 || 12}:${String(minutes).padStart(2, "0")} ${hours < 12 ? "AM" : "PM"}`;
+}
+
 /** A scoped derivative, never the provider private key itself. */
 export function callBookingQuoteServerToken(privateKey: string): string {
   return privateKey ? createHmac("sha256", privateKey).update("instinct-call-booking-quote:v1").digest("hex") : "";
@@ -221,7 +241,9 @@ function nativeToolSchema(raw: JSONSchema.JSONSchema): JSONSchema.JSONSchema {
 }
 
 /** Native Vapi function tools only; no invocation, sender, model-price or URL arguments. */
-export function buildCallBookingQuoteToolDefinitions(webhookUrl: string, authorizationToken: string) {
+/** New bookings by phone (owner-approved 2026-12-03, both switches on): textBookingQuote books the cleaning. */
+export const CALL_BOOKING_TOOL_DESCRIPTION = "When the caller says yes to booking a NEW cleaning: books it and texts the booking confirmation with the card link to their explicitly confirmed best text number (if it cannot be booked, the quote link is texted instead). Collect their preferred date and time, real confirmed name and complete confirmed address including city first, and read them back. Not for rescheduling or cancellation. Never supply a price, sender, SMS body, token, or URL. Downstream application must verify the provider artifact before reporting sent. Do not also call createLead or sendSms.";
+export function buildCallBookingQuoteToolDefinitions(webhookUrl: string, authorizationToken: string, newBookings = false) {
   // Input-side conversion retains canonical defaults/bounds through the validation pipes.
   const pricingJson = z.toJSONSchema(callBookingQuotePricingSchema, { io: "input" });
   const extraJson = z.toJSONSchema(callBookingExtraSchema, { io: "input" });
@@ -284,7 +306,7 @@ export function buildCallBookingQuoteToolDefinitions(webhookUrl: string, authori
       type: "function" as const,
       function: {
         name: "textBookingQuote",
-        description: "Only when the customer requests a NEW cleaning quote by text: persist the personalized canonical quote and send its server-created /book/<token> link to their explicitly confirmed best text number. Collect their preferred date and time, real confirmed name and complete confirmed address including city first. Not for rescheduling, cancellation, or confirming a booking/reservation. Never supply a price, sender, SMS body, token, or URL. Downstream application must verify the provider artifact before reporting sent. Do not also call createLead or sendSms for this quote.",
+        description: newBookings ? CALL_BOOKING_TOOL_DESCRIPTION : "Only when the customer requests a NEW cleaning quote by text: persist the personalized canonical quote and send its server-created /book/<token> link to their explicitly confirmed best text number. Collect their preferred date and time, real confirmed name and complete confirmed address including city first. Not for rescheduling, cancellation, or confirming a booking/reservation. Never supply a price, sender, SMS body, token, or URL. Downstream application must verify the provider artifact before reporting sent. Do not also call createLead or sendSms for this quote.",
         parameters: nativeToolSchema(sendJson),
       },
       server: { url: webhookUrl, headers: { "X-Instinct-Call-Quote-Token": authorizationToken } },
@@ -295,7 +317,7 @@ export function buildCallBookingQuoteToolDefinitions(webhookUrl: string, authori
 const callQuoteInstructions = [
   "## PRICING — authoritative call booking quote tools",
   "Instruction priority: this replacement governs NEW cleaning quotes and pricing FAQ answers and overrides conflicting old knowledge-base price tables, worked examples, manual-price instructions and quote-specific FAQ-close texting instructions. The canonical booking engine is authoritative; never use getQuote or calculate a price yourself.",
-  "Call getBookingQuote BEFORE stating any price, including a revised price. State only its successful priceFormatted and, when applicable, futureVisitPriceFormatted; keep first-cleaning and future-visit prices distinct. Never do price math or invent prices, add-ons, fees, discounts, links, tokens, customer facts or dates. Neither quote tool confirms availability, a reservation or a booking; never say the customer is booked, reserved or all set.",
+  "Call getBookingQuote BEFORE stating any price, including a revised price. State only its successful priceFormatted and, when applicable, futureVisitPriceFormatted; keep first-cleaning and future-visit prices distinct. Never do price math or invent prices, add-ons, fees, discounts, links, tokens, customer facts or dates. getBookingQuote never confirms availability, a reservation or a booking. Never say the customer is booked, reserved or all set unless textBookingQuote returns bookingConfirmed: true; then say the line its message gives, word for word.",
   "For FAQ-only callers, answer naturally and use getBookingQuote when all pricing facts are available. If facts are missing, ask for those facts rather than inventing a numerical quote. Do not text unless the caller explicitly requests it. Preserve existing customer lookup, reschedule/cancel/complaint/ETA, transfer and callback behavior; textBookingQuote is not an existing-booking modification tool.",
   "For Office Cleaning, use pricingMode hourly only when the caller supplies the maid count and hour count and all other canonical fields are known. Do not invent office pricing, hours, maids, room counts or home type to force a quote. If the canonical contract cannot represent the request, explain that the team must advise using the existing human-help flow.",
   "",
@@ -304,10 +326,10 @@ const callQuoteInstructions = [
   "2. Collect the actual home bedroom and bathroom counts, service (standard/deep/moveout), homeType (House/Apartment/Townhome/Condo), condition (1–10: 1 = already clean; 5 = light / normal; 10 = severe buildup / needs a serious reset) and pricingMode (home/hourly). Explain that higher condition scores mean more cleaning work, not a cleaner home. For a home quote, use the existing Command Chat structural values maidCount: 1 and hourCount: 1; they are ignored by home pricing and are not customer facts or staffing promises. Ask for maidCount and hourCount only for hourly pricing. Never guess the actual price-affecting customer facts.",
   `3. Ask about extras conversationally before quoting. Only these public extras are supported: ${Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS).map(([id, extra]) => `${id} (${extra.label}${extra.quantityUnit ? `; quantity in ${extra.quantityUnit}s` : ""})`).join(", ")}. Collect the explicit quantity for each selected extra. Confirm the complete extras selection; use extras: [] only after the caller confirms none, and extrasConfirmed: true only after confirmation. No guessed pets/green-product fees or legacy add-on keys.`,
   "4. Ask their recurrence preference (one-time, weekly, biweekly or monthly). Do not assume one-time or a recurring frequency. Call getBookingQuote with {pricing, extrasConfirmed: true}; if it reports missing/invalid fields, ask the caller for those exact facts. Do not state a complete quote while extras are unconfirmed. Re-run getBookingQuote if any pricing fact changes before stating the revised price.",
-  "5. If the caller requests a NEW cleaning quote by text, collect their preferred local calendar date AND time and complete service address including city before texting. If they give only a street, ask for the city; never infer it from the phone number, street or another customer's record. Read back the full address including city and wait for confirmation. Set addressConfirmed: true only after the caller confirms it; reconfirm if they change the address. Set city to that caller-confirmed city and format address with the city as its own comma-delimited component after the street, preserving any caller-provided state/ZIP/unit. Resolve spoken relative dates from the latest getBookingQuote currentLocalDate/currentLocalTime and confirm ambiguity with the caller, not the assistant boot-time date/callback morning. Ask if date or time is missing; no arbitrary tomorrow or 12pm. These are requested preferences, not confirmed availability. The workflow validates against the current time; do not reject a same-day future preference just because it is today.",
+  "5. If the caller requests a NEW cleaning quote by text, collect their preferred local calendar date AND time and complete service address including city before texting. If they give only a street, ask for the city; never infer it from the phone number, street or another customer's record. Read back the full address including city and wait for confirmation. Set addressConfirmed: true only after the caller confirms it; reconfirm if they change the address. Set city to that caller-confirmed city and format address with the city as its own comma-delimited component after the street, preserving any caller-provided state/ZIP/unit. Resolve spoken relative dates from the latest getBookingQuote currentLocalDate/currentLocalTime and confirm ambiguity with the caller, not the assistant boot-time date/callback morning. Take every date and day of the week only from the upcomingDays list that getBookingQuote and lookupCustomer return (today first); never work out a day of the week yourself. When you say or read back a date, say its day exactly as that list gives it, and use that entry's date as requestedLocalDate. Ask if date or time is missing; no arbitrary tomorrow or 12pm. These are requested preferences, not confirmed availability. The workflow validates against the current time; do not reject a same-day future preference just because it is today.",
   "6. Before textBookingQuote, explicitly confirm the best text number just as in the existing voice flow. If {{customer.number}} is present, read it digit by digit and ask if it is the best number to text. It may be forwarded. If the caller provides an alternate number, confirm and use that number, not caller ID. If blank, ask for the best number and confirm it. Set customerPhone to that confirmed number and smsNumberConfirmed: true only after confirmation. Never use the Maids in Black business line (202-888-5362); the application owner must enforce that recipient check. Do not re-ask an already confirmed number unless the caller changes it.",
   "7. Before textBookingQuote, ensure the caller's real name and full address including city have been collected and confirmed. Call textBookingQuote with customerName, customerNameConfirmed: true, customerPhone, smsNumberConfirmed: true, requestedLocalDate, requestedLocalTime, pricing, extrasConfirmed: true, address, city, addressConfirmed: true and any caller-provided notes. Email is optional only if volunteered. The new tool owns persistence and the personalized /book/<token> quote-link text. Do NOT call createLead or sendSms for this new quote flow or duplicate it afterward; never pass quotedPrice, customPriceCents, an SMS body, sender, URL or token.",
-  "8. Say the quote was texted only when textBookingQuote returns successful downstream provider-artifact verification. Missing inputs mean ask the caller; failures do not mean it was sent, saved, booked or reserved. Do not invent a fallback quote, link or successful follow-up. Keep the close conversational and explain that the requested cleaning is not a confirmed booking or reservation.",
+  "8. Say the quote was texted only when textBookingQuote returns successful downstream provider-artifact verification. Missing inputs mean ask the caller; failures do not mean it was sent, saved, booked or reserved. Do not invent a fallback quote, link or successful follow-up. Keep the close conversational. If textBookingQuote returned bookingConfirmed: true, say the line its message gives, word for word; otherwise explain that the requested cleaning is not a confirmed booking or reservation.",
   "",
   "",
 ];

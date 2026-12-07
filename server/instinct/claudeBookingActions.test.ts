@@ -77,10 +77,24 @@ describe("minimal SMS-only prompt change", () => {
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain('BOOKING ACTION (on a task item): when the CURRENT incomingMessage clearly asks to move or cancel a specific existing cleaning visit');
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain('Several requests in one message (several visits, or several changes such as a move and an extra): one task item with its own bookingAction for each.');
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain("LeadFlow makes the change automatically right after your reply and texts the customer the confirmation.");
-    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain("ask in replyText whether to skip just that cleaning or stop their regular cleanings");
+    // Stopping service (owner, 2026-12-06): one cleaning only when clearly meant; words that could mean stopping → ask.
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain("propose cancel_visit or skip_visit only when they clearly mean one specific cleaning");
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain("ask in replyText whether they mean only that one cleaning or all their future cleanings");
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain("Stopping all their regular cleanings is for staff: add a task, and don't say it is already done.");
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).not.toContain("the reply must still never say the change has been made.");
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.match(/BOOKING ACTION/g)).toHaveLength(1);
     expect(CLAUDE_CUSTOMER_SMS_PLAN_INSTRUCTIONS).not.toContain("bookingAction");
+  });
+});
+
+describe("stopping service (owner, 2026-12-06)", () => {
+  it("words that can mean stopping the service are recognised; a clear one-cleaning cancel or skip is not", async () => {
+    const { mayMeanStoppingService } = await import("./claudeBookingActions");
+    for (const text of ["Not interested", "not interested anymore", "Please stop the service", "Stop", "We don't need you anymore", "we dont want your service",
+      "Cancel everything", "cancel all my cleanings", "Cancel all of my future appointments", "I'd like to cancel my service", "cancel my subscription",
+      "We no longer need cleanings", "cancel it for good", "We won’t need you anymore"]) expect(mayMeanStoppingService(text), text).toBe(true);
+    for (const text of ["Please cancel Friday's cleaning", "cancel my cleaning tomorrow", "Can we skip next week?", "Cancel today's cleaning please",
+      "I need to cancel the 12th", "skip the cleaning on Dec 13"]) expect(mayMeanStoppingService(text), text).toBe(false);
   });
 });
 

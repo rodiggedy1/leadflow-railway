@@ -195,13 +195,15 @@ describe("Launch27 migration: safety (source checks)", () => {
   it("operations use the LeadFlow visit of migrated bookings; classic payroll reads only its own table; changes refresh operations at once", () => {
     const quality = read("./qualityRouter.ts"), payroll = read("./legacyPayrollProcedures.ts"), bookingsRouter = read("./bookingsRouter.ts");
     expect(quality).toContain("const bookings = result.bookings.filter((booking) => !managedInLeadFlow.has(booking.id));");
-    expect(quality).toContain("if (!migratedVisit && launch27Phones.has(phoneKey(visit.customerPhone))) { result.sameCustomerInLaunch27++; continue; }");
+    // Owner, 2026-12-05: every active LeadFlow visit is on the operations list; a Launch27 row no longer keeps it off.
+    expect(quality).not.toContain("launch27Phones.has(");
     // Payroll is not changed by the migration: classic payroll is exactly as before, and the operations feed stores no pay for native visits.
     expect(payroll).not.toContain("MIGRATED_VISIT_ROW");
     expect(payroll.match(/sql`\(\$\{cleanerJobs\.bookingId\} IS NULL OR \$\{cleanerJobs\.bookingId\} > 0\)`/g)).toHaveLength(2);
     expect(quality).not.toMatch(/migratedVisitPayFields|calculateEffectivePayroll\(\{ jobDate: visit\./);
     // 6 before, plus staff cancel and reinstate from the Booking CRM (owner, 2026-11-30): they refresh operations at once too.
-    expect(bookingsRouter.match(/await publishNativeBookingRefresh\((persisted\.booking\.id|input\.bookingId|input\.id)\);/g)).toHaveLength(8);
+    // Plus unassigning one appointment (owner-approved 2026-12-06).
+    expect(bookingsRouter.match(/await publishNativeBookingRefresh\((persisted\.booking\.id|input\.bookingId|input\.id)\);/g)).toHaveLength(9);
     expect(read("./leadflowJobsRouter.ts").match(/await refreshNativeOperations\(\{ visitIds: \[(job|result)\.id\] \}/g)).toHaveLength(2);
     // A recurring schedule change (owner, 2026-11-30) refreshes every appointment it moved; otherwise the one visit.
     expect(read("./instinct/claudeBookingActions.ts")).toContain('refreshNativeOperations({ visitIds: result.record.execution?.series?.moved.map(move => move.jobId) ?? [input.jobId] }, "AI booking action")');

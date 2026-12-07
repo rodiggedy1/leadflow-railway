@@ -3,6 +3,7 @@ import { and, desc, eq, gt, inArray, type SQL } from "drizzle-orm";
 import {
   bookingAssignments,
   bookings,
+  cleanerPortalJobProgress,
   leadflowJobs,
   type LeadflowJob,
 } from "../drizzle/schema";
@@ -128,6 +129,66 @@ export async function placeNativeBookingOnSchedule(tx: TransactionClient, bookin
   const [placed] = await tx.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId)).limit(1);
   return Boolean(placed);
 }
+/**
+ * Owner, 2026-12-03: a booking whose visit can't be picked out by the booking's date (moved to another day, or two visits
+ * on that day) is saved instead of refused. Its open visits (today or later, not completed, cancelled or skipped) get the
+ * team and the booking's details, exactly as the dated visit and later visits do on the usual path, with two differences:
+ * each visit keeps its own date and time, and none is cancelled. The first visit (the ones on the booking's date, else
+ * the booking's earliest; every visit of a one-time booking) gets the first-cleaning price, later visits the future-visit
+ * price; a booking with a set amount keeps each visit's amount. Past and closed visits are never touched.
+ */
+async function projectWithoutDatedVisit(tx: TransactionClient, booking: BookingRow, assignment: OperationalAssignment,
+  rows: Array<{ id: number; jobDate: string; bookingStatus: string | null }>, today: string, now: Date): Promise<void> {
+  const onDate = rows.filter(row => row.jobDate === booking.requestedLocalDate);
+  const earliest = rows.reduce((date, row) => row.jobDate < date ? row.jobDate : date, rows[0].jobDate);
+  const firstIds = new Set((booking.futureVisitTotalCents === null ? rows : onDate.length ? onDate : rows.filter(row => row.jobDate === earliest)).map(row => row.id));
+  const shared = {
+    teamName: assignment.teamName, teamId: assignment.teamId, extras: nativeBookingExtras(booking),
+    frequency: nativeBookingFrequency(booking.recurrence), customerNotes: nativeBookingCustomerNotes(booking),
+    hasStripeCard: nativeBookingHasCard(booking.paymentStatus), bookingStatus: "assigned", updatedAt: now,
+  };
+  for (const row of rows) {
+    if (!isOpenVisit(row, today)) continue;
+    const first = firstIds.has(row.id);
+    const price = booking.manualAmountOverrides != null ? {}
+      : { jobTotalCents: first ? booking.firstCleaningTotalCents : booking.futureVisitTotalCents ?? booking.firstCleaningTotalCents };
+    await tx.update(leadflowJobs).set(first ? {
+      ...shared, ...price, bookingStatus: "assigned", customerName: booking.customerName, customerPhone: booking.customerPhone,
+      customerEmail: booking.customerEmail, jobAddress: booking.address, serviceName: booking.serviceName,
+      bedrooms: booking.bedrooms, bathrooms: booking.bathrooms,
+    } : { ...shared, ...price }).where(eq(leadflowJobs.id, row.id));
+  }
+}
+
+/**
+ * Owner, 2026-12-04: a booking must never show the same cleaning twice. Open visits of the booking on its own date AND at
+ * the same time are copies of one cleaning (left by the timing gap fixed above): the original (lowest id) is kept and
+ * each extra copy is cancelled, unless a cleaner already started or finished a copy in the portal, in which case that
+ * copy is kept instead (and nothing is cancelled if more than one was started). Visits at different times, and past or
+ * closed visits, are never touched. Nothing is sent to anyone. Returns the ids it cancelled.
+ */
+async function cancelDuplicateCopies(tx: TransactionClient, rows: Array<{ id: number; jobDate: string; bookingStatus: string | null; serviceDateTime: string | null }>,
+  today: string, now: Date): Promise<Set<number>> {
+  const cancelled = new Set<number>();
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) if (isOpenVisit(row, today) && row.serviceDateTime) groups.set(row.serviceDateTime, [...(groups.get(row.serviceDateTime) ?? []), row]);
+  const copies = Array.from(groups.values()).filter(group => group.length > 1);
+  if (!copies.length) return cancelled;
+  const ids = copies.flat().map(row => row.id);
+  const started = new Set((await tx.select({ id: cleanerPortalJobProgress.leadflowJobId }).from(cleanerPortalJobProgress)
+    .where(inArray(cleanerPortalJobProgress.leadflowJobId, ids))).map(row => row.id));
+  for (const group of copies) {
+    const startedCopies = group.filter(row => started.has(row.id));
+    if (startedCopies.length > 1) continue;
+    const keep = startedCopies[0] ?? group.reduce((a, b) => (a.id < b.id ? a : b));
+    for (const row of group) if (row.id !== keep.id) {
+      await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", updatedAt: now }).where(eq(leadflowJobs.id, row.id));
+      cancelled.add(row.id);
+    }
+  }
+  return cancelled;
+}
+
 export async function syncNativeBookingOperationalProjection(
   tx: TransactionClient,
   booking: BookingRow,
@@ -136,19 +197,28 @@ export async function syncNativeBookingOperationalProjection(
 ): Promise<void> {
   const now = new Date();
   const today = easternDate(now);
+  // A locking read (owner, 2026-12-04): on TiDB a plain read inside the transaction does not see a visit that the booking's
+  // placement on the schedule committed a moment earlier, and the save then added a second visit on the same day.
   const currentRows = await tx
-    .select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, jobTotalCents: leadflowJobs.jobTotalCents, bookingStatus: leadflowJobs.bookingStatus })
+    .select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, jobTotalCents: leadflowJobs.jobTotalCents, bookingStatus: leadflowJobs.bookingStatus, teamId: leadflowJobs.teamId, serviceDateTime: leadflowJobs.serviceDateTime })
     .from(leadflowJobs)
-    .where(eq(leadflowJobs.bookingId, booking.id));
+    .where(eq(leadflowJobs.bookingId, booking.id))
+    .for("update");
 
-  const matchingRows = currentRows.filter((row) => row.jobDate === booking.requestedLocalDate);
-  if (matchingRows.length > 1 || (matchingRows.length === 0 && currentRows.length > 0)) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: "The canonical booking visit cannot be selected safely for operational projection.",
-    });
+  let matchingRows = currentRows.filter((row) => row.jobDate === booking.requestedLocalDate);
+  if (!options?.commercialOnly && matchingRows.length > 1) {
+    const cancelled = await cancelDuplicateCopies(tx, matchingRows, today, now);
+    if (cancelled.size) {
+      currentRows.forEach(row => { if (cancelled.has(row.id)) row.bookingStatus = "cancelled"; });
+      matchingRows = matchingRows.filter(row => !cancelled.has(row.id));
+    }
   }
-  const current = matchingRows[0];
+  // Owner, 2026-12-03 (no more "cannot be selected safely" refusals): when the booking's visit can't be picked out by the
+  // booking's date (it was moved to another day, or two visits share that day), the save goes ahead without guessing a
+  // date: see projectWithoutDatedVisit. A date + price save uses the visit it just moved.
+  const unclear = matchingRows.length > 1 || (matchingRows.length === 0 && currentRows.length > 0);
+  const current = !unclear ? matchingRows[0]
+    : options?.commercialOnly ? currentRows.find(row => row.id === options.selectedJobId) : undefined;
 
   if (options?.commercialOnly) {
     if ((current?.id ?? null) !== options.selectedJobId) {
@@ -204,10 +274,16 @@ export async function syncNativeBookingOperationalProjection(
   const laterWhere = and(eq(leadflowJobs.bookingId, booking.id), gt(leadflowJobs.jobDate, booking.requestedLocalDate));
 
   if (!assignment) {
-    await writeOpenVisits({
+    // Assignment is per visit (owner, 2026-12-03): a visit with its own team stays Assigned when a booking without a
+    // booking-wide team is saved. Only visits without a team are marked Unassigned (and every open visit of a cancelled
+    // booking Cancelled, as before).
+    const keepsTeam = (row: typeof currentRows[number]) => booking.status !== "cancelled" && row.teamId != null;
+    if (!currentRows.some(keepsTeam)) await writeOpenVisits({
       bookingStatus: booking.status === "cancelled" ? "cancelled" : "unassigned",
       updatedAt: now,
     }, currentRows, eq(leadflowJobs.bookingId, booking.id));
+    else for (const row of currentRows) if (isOpenVisit(row, today)) await tx.update(leadflowJobs)
+      .set({ bookingStatus: keepsTeam(row) ? "assigned" : "unassigned", updatedAt: now }).where(eq(leadflowJobs.id, row.id));
     // Every booking is on the schedule from the moment it is booked, with or without a team (owner, 2026-12-01): a booked
     // booking without any visit gets its appointment as Unassigned. Assigning a team later fills in the team (and the
     // booking's current details) on this same visit. Visits that exist keep the status-only rule above.
@@ -218,6 +294,8 @@ export async function syncNativeBookingOperationalProjection(
     });
     return;
   }
+
+  if (unclear) { await projectWithoutDatedVisit(tx, booking, assignment, currentRows, today, now); return; }
 
   const operationalJob = {
     bookingId: booking.id,
@@ -264,6 +342,8 @@ export async function syncNativeBookingOperationalProjection(
     await writeOpenVisits({
       teamName: assignment.teamName,
       teamId: assignment.teamId,
+      // A visit that gets a team is Assigned (owner, 2026-12-03), as when a single visit's team is changed.
+      bookingStatus: "assigned",
       extras: operationalJob.extras,
       frequency: operationalJob.frequency,
       customerNotes: operationalJob.customerNotes,
@@ -275,6 +355,8 @@ export async function syncNativeBookingOperationalProjection(
     await writeOpenVisits({
       teamName: assignment.teamName,
       teamId: assignment.teamId,
+      // A visit that gets a team is Assigned (owner, 2026-12-03), as when a single visit's team is changed.
+      bookingStatus: "assigned",
       extras: operationalJob.extras,
       frequency: operationalJob.frequency,
       customerNotes: operationalJob.customerNotes,

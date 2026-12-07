@@ -71,7 +71,22 @@ export function createCustomerCallSourceReader({ db, fetchCall, assistantId }: C
 async function labelledCustomerCallTask(source: CustomerCallSource) {
   const { createQualityLabelRunner } = await import("./qualityComplaintLabelRunner");
   const label = createQualityLabelRunner();
-  const task = await createClaudeCustomerCallTaskGenerator({ runner: label.runner })(source);
+  // AI phone calls make booking changes (owner-approved 2026-12-03): with the switch on and the caller's own number, the
+  // same saved records as a text and the same booking changes. Off, or no records: exactly as before.
+  const calls = await import("./callBookingChanges");
+  let runner: typeof label.runner = label.runner;
+  if (source.callerPhone && await calls.callBookingChangesOn()) {
+    try {
+      const db = await getDb();
+      const records = db ? await calls.readCallCustomerRecords(db, source) : null;
+      // New bookings by phone (owner-approved 2026-12-03): book again for a returning caller, unless this call already
+      // sent a quote or booking (never two bookings from one call).
+      const bookAgain = !!db && !!records?.returningCustomer && await calls.callNewBookingsOn()
+        && !await (await import("./callBookingQuoteStore")).hasSavedCallBookingQuote(db, source.providerCallId);
+      if (records) runner = calls.withCallBookingChanges(label.runner, records, { bookAgain }) as typeof label.runner;
+    } catch (error) { console.warn("[Instinct Call Tasks] caller records unavailable; task only:", error instanceof Error ? error.message.slice(0, 120) : "unknown"); }
+  }
+  const task = await createClaudeCustomerCallTaskGenerator({ runner })(source);
   try {
     const complaint = label.take(source.transcript);
     if (complaint) (await import("../teamQualitySignals")).recordAiQualityComplaintInBackground(complaint, {
@@ -100,6 +115,9 @@ export async function handleClaudeCustomerCallReport(report: unknown): Promise<v
   if (result.status === "created") {
     const { broadcastOpsUpdate } = await import("../sseBroadcast");
     broadcastOpsUpdate("task_update", { channel: "command" });
+    // The call's booking changes (owner-approved 2026-12-03), in the background; everything it does is on the task card.
+    const call = object(object(object(report)?.message)?.call);
+    if (typeof call?.id === "string") (await import("./bookingAutopilot")).runCallBookingAutopilotInBackground({ taskId: result.taskId, providerCallId: call.id });
   } else if (result.status === "failed") {
     console.error("[Instinct Call Tasks] Task processing failed:", result.code);
   }

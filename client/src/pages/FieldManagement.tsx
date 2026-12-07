@@ -1485,7 +1485,7 @@ function FieldManagementLoginScreen({ onSuccess }: { onSuccess: () => void }) {
   );
 }
 
-// ── Last Synced Badge ────────────────────────────────────────────────────────
+// ── Last Updated Badge (field jobs list check, every 5 minutes) ────────────────────────────────────────────────────────
 function LastSyncedBadge() {
   const { data, isLoading } = trpc.fieldMgmt.getLastSync.useQuery(undefined, {
     refetchInterval: 60_000, // refresh every minute
@@ -1496,7 +1496,7 @@ function LastSyncedBadge() {
     return (
       <div className="flex items-center gap-1.5 text-xs text-gray-400 mt-1 shrink-0">
         <RefreshCw className="w-3 h-3 animate-spin" />
-        <span>Checking sync…</span>
+        <span>Checking…</span>
       </div>
     );
   }
@@ -1505,14 +1505,14 @@ function LastSyncedBadge() {
     return (
       <div className="flex items-center gap-1.5 text-xs text-gray-400 mt-1 shrink-0">
         <Clock className="w-3 h-3" />
-        <span>Not yet synced today</span>
+        <span>Not yet updated</span>
       </div>
     );
   }
 
   const ranAt = new Date(data.ranAt);
   const minutesAgo = Math.floor((Date.now() - ranAt.getTime()) / 60_000);
-  const isStale = minutesAgo > 90; // warn if more than 90 min since last sync
+  const isStale = minutesAgo > 90; // warn if more than 90 min since the last field jobs check
 
   const timeLabel = minutesAgo < 1
     ? "just now"
@@ -1527,10 +1527,10 @@ function LastSyncedBadge() {
       className={`flex items-center gap-1.5 text-xs mt-1 shrink-0 ${
         isStale ? "text-amber-600" : "text-gray-400"
       }`}
-      title={`Last synced: ${ranAt.toLocaleString()}${data.summary ? ` — ${data.summary}` : ""}`}
+      title={`Field jobs list last checked: ${ranAt.toLocaleString()}${data.summary ? ` — ${data.summary}` : ""}`}
     >
       <RefreshCw className={`w-3 h-3 ${isStale ? "text-amber-500" : "text-green-500"}`} />
-      <span>Synced {timeLabel}</span>
+      <span>Updated {timeLabel}</span>
     </div>
   );
 }

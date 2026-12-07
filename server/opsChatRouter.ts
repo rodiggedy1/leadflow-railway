@@ -46,6 +46,7 @@ import {
 } from "../drizzle/schema";
 import { retrySmsDraft } from "./madisonSmsAgent";
 import { and, desc, eq, getTableColumns, gte, inArray, isNull, isNotNull, like, lte, ne, notInArray, or, sql } from "drizzle-orm";
+import { sameCleanerPhone } from "./cleanerPhoneMatch";
 import { orderChannelFeed } from "./opsChannelFeedOrder";
 import { transcribeAudio } from "./_core/voiceTranscription";
 import { sendSms } from "./openphone";
@@ -6627,7 +6628,7 @@ Valid action values: "send_payment_links", "notify_customers", "open_readiness",
                   const [profile] = await db
                     .select({ id: cleanerProfiles.id, name: cleanerProfiles.name })
                     .from(cleanerProfiles)
-                    .where(eq(cleanerProfiles.phone, phoneDigits))
+                    .where(sameCleanerPhone(cleanerProfiles.phone, phoneDigits))
                     .limit(1);
                   if (profile) { profileId = profile.id; }
                 }
@@ -6672,7 +6673,7 @@ Valid action values: "send_payment_links", "notify_customers", "open_readiness",
             const [profile] = await db
               .select({ id: cleanerProfiles.id, name: cleanerProfiles.name })
               .from(cleanerProfiles)
-              .where(eq(cleanerProfiles.phone, cleanerPhone))
+              .where(sameCleanerPhone(cleanerProfiles.phone, cleanerPhone))
               .limit(1);
             if (profile) { profileId = profile.id; }
           }

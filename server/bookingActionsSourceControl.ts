@@ -138,7 +138,21 @@ const approvedInstinctCompletion: Record<string, Array<[string, string]>> = {
   ]
  ]
 };
+// Approved AI phone calls make booking changes (owner, 2026-12-03): the booking-change card also on Madison's call tasks.
+const approvedCallBookingChanges: Record<string, Array<[string, string]>> = {
+ "client/src/components/ClaudeCustomerTasks.tsx": [
+  [
+   "      {(!call || call.provider === \"vapi\") && !(\"email\" in task) && <ClaudeBookingChangePanel task={task} manual={manual} />}\n",
+   "      {!call && !(\"email\" in task) && <ClaudeBookingChangePanel task={task} manual={manual} />}\n"
+  ]
+ ]
+};
 export function withoutApprovedBookingActions(path: string, source: string): string {
+  for (const [current, original] of approvedCallBookingChanges[path] ?? []) {
+    const count = source.split(current).length - 1;
+    if (count !== 0 && count !== 1) throw new Error(`Unexpected call booking-change hunk: ${path}`);
+    if (count === 1) source = source.replace(current, original);
+  }
   for (const [current, original] of approvedInstinctCompletion[path] ?? []) {
     const count = source.split(current).length - 1;
     if (count !== 0 && count !== 1) throw new Error(`Unexpected Instinct completion hunk: ${path}`);

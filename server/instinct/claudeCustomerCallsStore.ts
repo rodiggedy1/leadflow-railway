@@ -5,7 +5,7 @@ import { opsChatMessages } from "../../drizzle/schema";
 import { proposedCustomerTaskSchema, type ProposedCustomerTask } from "../../shared/claudeCustomerTasks";
 import type { getDb } from "../db";
 import type { CustomerCallSource } from "./claudeCustomerCalls";
-import { createClaudeCustomerTaskPersistence, CustomerTaskStoreError } from "./claudeCustomerTasksStore";
+import { createClaudeCustomerTaskPersistence, createTaskWithBookingChanges, CustomerTaskStoreError } from "./claudeCustomerTasksStore";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -99,13 +99,17 @@ export function createClaudeCustomerCallsStore(db: Db) {
       if (task?.items.some(item => !source.customerTurns.some(turn => turn.includes(item.evidenceQuote)))) {
         throw new CustomerTaskStoreError("PRECONDITION_FAILED", "The checklist is not grounded in the caller's actual words.");
       }
-      const taskId = await tasks.createTask(tx, {
+      const identity = {
         sessionId: source.sessionId, customerName: source.callerName, customerPhone: source.callerPhone,
         sourceMessageId: source.providerCallId, sourceText: source.customerTurns.join("\n\n"), receivedAt: source.receivedAt,
         receivingPhoneNumberId: null, receivingPhoneNumber: null,
-        call: { provider: "vapi", providerCallId: source.providerCallId, voiceCallId: source.voiceCallId,
+        call: { provider: "vapi" as const, providerCallId: source.providerCallId, voiceCallId: source.voiceCallId,
           transcript: source.transcript, recordingUrl: source.recordingUrl, callbackTaskIds: source.callbackTaskIds },
-      }, { replyText: "", task }, taskKey(source.providerCallId));
+      };
+      // AI phone calls make booking changes (owner-approved 2026-12-03) with the SAME code as texts. Only with the caller's
+      // own number; otherwise the task stays for staff, as before.
+      const plan = { replyText: "", task: task && !source.callerPhone ? { title: task.title, items: task.items } : task };
+      const taskId = await createTaskWithBookingChanges(tx, tasks.createTask, identity, plan, taskKey(source.providerCallId), identity.sourceText);
       if (taskId !== null) {
         const stored = tasks.parseTask(await tasks.taskRow(tx, taskId));
         if (!("call" in stored) || stored.call.transcript !== source.transcript || stored.sourceText !== source.customerTurns.join("\n\n")) fail();

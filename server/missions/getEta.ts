@@ -42,7 +42,7 @@ function normalizePhone(phone: string): string {
 }
 
 /** Build the initial stages for a new GET_ETA mission */
-function buildInitialStages(cleanerName?: string | null, customerName?: string | null): CsMissionStage[] {
+export function buildInitialStages(cleanerName?: string | null, customerName?: string | null): CsMissionStage[] {
   const cleaner = cleanerName ? cleanerName.split(" ")[0] : "cleaner";
   const customer = customerName ?? "customer";
   return [
@@ -50,6 +50,11 @@ function buildInitialStages(cleanerName?: string | null, customerName?: string |
     { id: "2", label: `Waiting on ${cleaner} reply`, status: "pending" },
     { id: "3", label: `Reply to ${customer} with ETA`, status: "pending", suggestedReply: "" },
   ];
+}
+
+/** The existing suggested customer reply staff send from the Get ETA card (wording unchanged). */
+export function suggestedEtaReply(customerName: string | null, etaText: string): string {
+  return `Hi ${customerName ?? "your customer"}! 👋 Your cleaning team expects to arrive around ${etaText} 🕣. Thanks so much for your patience, they're going to leave your home sparkling! ✨🧼`;
 }
 
 export const getEtaHandler: MissionHandler = {
@@ -111,11 +116,17 @@ export const getEtaHandler: MissionHandler = {
     _fromPhone: string,
     mission: CsMission
   ): Promise<void> {
-    const customerName = mission.customerName ?? "your customer";
+    // Instinct's own asks (owner, 2026-12-05): the answer is read, saved and texted to the customer automatically, with
+    // staff as the fallback. Missions staff started keep working exactly as before.
+    if (mission.agentName === "Instinct") {
+      const { relayCleanerEtaAnswer } = await import("../instinct/etaRelay");
+      await relayCleanerEtaAnswer(inboundText, mission);
+      return;
+    }
     const etaText = inboundText.trim();
 
     // Build suggested reply — do NOT say "on the way" unless cleaner said so
-    const suggestedReply = `Hi ${customerName}! 👋 Your cleaning team expects to arrive around ${etaText} 🕣. Thanks so much for your patience, they're going to leave your home sparkling! ✨🧼`;
+    const suggestedReply = suggestedEtaReply(mission.customerName, etaText);
 
     const stages = (mission.stages as CsMissionStage[]).map((s) => ({ ...s }));
     // Find stages by id for safety

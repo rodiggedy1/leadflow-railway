@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drizzle } from "drizzle-orm/mysql-proxy";
 import { eq, getTableColumns } from "drizzle-orm";
 import type { TrpcContext } from "./_core/context";
-import { bookingAssignments, bookings, leadflowJobs, schedulingTeams } from "../drizzle/schema";
+import { bookingAssignments, bookings, cleanerPortalJobProgress, leadflowJobs, schedulingTeams } from "../drizzle/schema";
 import { bookingServiceIdSchema } from "../shared/booking";
 
 const boundary = vi.hoisted(() => ({
@@ -37,7 +37,8 @@ const futureDate = "2026-11-26";
 const now = new Date("2026-11-19T17:00:00.000Z");
 const stamp = "2026-11-19 17:00:00.000";
 const oldStamp = "2026-11-10 13:00:00.000";
-const sqlTables = { bookings, booking_assignments: bookingAssignments, leadflow_jobs: leadflowJobs, scheduling_teams: schedulingTeams };
+// cleaner_portal_job_progress: read only, to keep the copy a cleaner started when a duplicate job is cancelled (owner, 2026-12-04).
+const sqlTables = { bookings, booking_assignments: bookingAssignments, leadflow_jobs: leadflowJobs, scheduling_teams: schedulingTeams, cleaner_portal_job_progress: cleanerPortalJobProgress };
 
 function assertSqlBoundary(sql: string) {
   expect(sql).toMatch(/^(select |update |insert into )/);
@@ -72,15 +73,21 @@ class FixtureDb {
 
   private predicate(where: string | undefined, params: unknown[]) {
     if (!where) { expect(params).toEqual([]); return (_row: Row) => true; }
-    const terms = where.match(/`[^`]+`\.`[^`]+` (?:=|>) \?/g) ?? [];
+    // "in (?, ?)" only for the duplicate-copy check's cleaner progress read (owner, 2026-12-04); everything else as before.
+    const term = /`[^`]+`\.`[^`]+` (?:=|>) \?|`cleaner_portal_job_progress`\.`leadflowJobId` in \(\?(?:, \?)*\)/g;
+    const terms = where.match(term) ?? [];
     // Never silently drop a condition or invent filter behavior.
-    expect(where.replace(/`[^`]+`\.`[^`]+` (?:=|>) \?/g, "").replace(/[()\s]/g, "").replace(/and/g, "")).toBe("");
-    expect(terms.length).toBe(params.length);
-    const clauses = terms.map((term, index) => {
-      const parsed = /^`([^`]+)`\.`([^`]+)` (=|>) \?$/.exec(term)!;
-      return { table: parsed[1], field: parsed[2], op: parsed[3], value: params[index] };
+    expect(where.replace(term, "").replace(/[()\s]/g, "").replace(/and/g, "")).toBe("");
+    let offset = 0;
+    const clauses = terms.map(text => {
+      const parsed = /^`([^`]+)`\.`([^`]+)` (=|>|in) (.+)$/.exec(text)!;
+      const count = (parsed[4].match(/\?/g) ?? []).length;
+      const values = params.slice(offset, offset + count); offset += count;
+      return { table: parsed[1], field: parsed[2], op: parsed[3], value: values[0], values };
     });
-    return (row: Row) => clauses.every(clause => clause.op === "=" ? row[clause.field] === clause.value : row[clause.field] > clause.value!);
+    expect(offset).toBe(params.length);
+    return (row: Row) => clauses.every(clause => clause.op === "=" ? row[clause.field] === clause.value
+      : clause.op === "in" ? clause.values.includes(row[clause.field]) : row[clause.field] > clause.value!);
   }
 
   private async execute(sql: string, params: unknown[]) {
@@ -231,6 +238,7 @@ beforeEach(() => {
     leadflow_jobs: [job(), job({ id: 71, jobDate: futureDate, serviceDateTime: `${futureDate}T14:00:00.000Z`, jobTotalCents: 16000 }),
       job({ id: 69, jobDate: "2026-11-12", bookingStatus: "completed", jobTotalCents: 9000 }),
       job({ id: 80, bookingId: 8 }), job({ id: 81, bookingId: null, origin: "launch27_import", launch27BookingId: 70081 })],
+    cleaner_portal_job_progress: [],
     booking_series: [{ id: 20, bookingId: 7, status: "intent_pending", frequency: "weekly", anchorLocalDate: date, anchorLocalTime: "09:00", futureVisitTotalCents: 16000 }],
     booking_payment_profiles: [{ id: 30, bookingId: 7, paymentStatus: "card_on_file", stripePaymentMethodId: "synthetic-pm", paymentLast4: "4242" }],
     booking_funnel_records: [{ id: 40, bookingId: 7, stage: "booked", requestedLocalDate: date }],
@@ -444,16 +452,19 @@ describe("pre-write rejection, real permission middleware and synthetic rollback
     await expect(caller().assignTeam({ bookingId: 7, teamId: 13 })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
     expectUnchangedBeforeWrites(before);
   });
-  it.each(["ambiguous-date", "duplicate-date"])("actual projection %s conflict rolls back previously executed canonical assignment writes", async scenario => {
+  // Owner, 2026-12-03: a booking whose visit was moved off the booking's date (or has two visits on it) is no longer
+  // refused: the team is saved (each visit keeps its own date; see bookingTeamSave.localdb.test.ts for the visits).
+  it.each(["ambiguous-date", "duplicate-date"])("actual projection %s: the team is saved instead of refused", async scenario => {
     if (scenario === "ambiguous-date") fixture.state.leadflow_jobs = fixture.state.leadflow_jobs.filter(row => row.bookingId !== 7 || row.jobDate !== date);
     else fixture.state.leadflow_jobs.push(job({ id: 72 }));
-    const before = structuredClone(fixture.state);
-    await expect(caller().assignTeam({ bookingId: 7, teamId: 13 })).rejects.toMatchObject({ code: "CONFLICT", message: "The canonical booking visit cannot be selected safely for operational projection." });
-    expect(fixture.attempts).toHaveLength(3);
-    expect(fixture.state).toEqual(before);
-    expect(fixture.writes).toEqual([]);
+    await expect(caller().assignTeam({ bookingId: 7, teamId: 13 })).resolves.toMatchObject({ bookingId: 7, teamId: 13, assignmentStatus: "assigned" });
     expect(fixture.transactions).toBe(1);
-    expect(boundary.refresh).not.toHaveBeenCalled();
+    expect(boundary.refresh).toHaveBeenCalled();
+    // Owner, 2026-12-04: an exact copy (same day and time) is cancelled; the original gets the team.
+    if (scenario === "duplicate-date") {
+      expect(fixture.state.leadflow_jobs.find(row => row.id === 72)).toMatchObject({ bookingStatus: "cancelled" });
+      expect(fixture.state.leadflow_jobs.find(row => row.id === 70)).toMatchObject({ teamId: 13, bookingStatus: "assigned" });
+    }
   });
   it.each(["read", "write"])("projection %s error rolls back retirement, insertion, booking status and jobs; no refresh/send", async failure => {
     if (failure === "read") fixture.failRead = "leadflow_jobs";

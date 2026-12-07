@@ -30,14 +30,8 @@ describe("payment authorization reconciliation", () => {
     expect(legacyBlock).not.toContain('status: "pending"');
     expect(legacyBlock).not.toContain("leadflowAuthorizationAttempt");
 
-    const bookingStart = booking.indexOf("placeHold: agentProcedure");
-    const bookingCreate = booking.indexOf(
-      "authorizeCanonicalBookingHold",
-      bookingStart
-    );
-    const bookingPending = booking.indexOf('status: "pending_card"', bookingStart);
-    expect(bookingPending).toBeGreaterThan(bookingStart);
-    expect(bookingPending).toBeLessThan(bookingCreate);
+    // Owner (2026-12-07): the booking's Place hold takes no new holds; holds are per appointment.
+    expect(booking).not.toContain("authorizeCanonicalBookingHold");
 
     const portalStart = booking.indexOf(
       "placePortalRequestHold: agentProcedure"

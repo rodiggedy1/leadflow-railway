@@ -9,7 +9,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import {
-  bookingCashAppPayments, bookingPaymentProfiles, bookings, bookingSeries, cleanerPortalJobProgress, cleanerProfiles, leadflowJobs,
+  bookingCashAppPayments, bookingPaymentProfiles, bookings, bookingSeries, cleanerProfiles, leadflowJobs,
   opsChatMessages, paymentAuthorizations, schedulingTeams,
 } from "../../drizzle/schema";
 import {
@@ -65,7 +65,6 @@ const bookingClosed = (row: { status: string; recurrence: string }) => {
   const status = row.status.toLowerCase();
   return CLOSED_BOOKING.has(status) && !(status === "completed" && row.recurrence !== "one-time");
 };
-const NOT_STARTED_PROGRESS = new Set(["assigned", "new", "not_started"]);
 /** Cancellation only when no money has moved and no hold exists; everything else is a staff payment decision. */
 const PAYMENT_SAFE_FOR_CANCEL = new Set(["not_started", "card_on_file"]);
 const ACTIVE_HOLD = ["authorized", "pending_card"];
@@ -132,6 +131,24 @@ async function insertRecord(tx: Tx, record: BookingActionRecord): Promise<void> 
 function isSmsTask(task: CustomerTask): boolean {
   return !("email" in task) && !("call" in task) && typeof task.sessionId === "number" && typeof task.customerPhone === "string";
 }
+/** AI phone calls (owner-approved 2026-12-03): a task from Madison's call with the caller's own (verified) number. Staff
+ * calls (Quo) stay out. */
+export function isCustomerCallTask(task: CustomerTask): boolean {
+  return "call" in task && task.call.provider === "vapi" && typeof task.customerPhone === "string" && normalizePhone(task.customerPhone) !== null;
+}
+/** Tasks whose booking changes LeadFlow can make: texts, and (owner, 2026-12-03) Madison's calls. */
+function canChangeBookings(task: CustomerTask): task is CustomerTask & { customerPhone: string } {
+  return isSmsTask(task) || isCustomerCallTask(task);
+}
+/** The text conversation for the confirmation: the task's own, or (a call with none) the newest one with the caller's number. */
+export async function conversationSessionFor(q: Q, task: CustomerTask): Promise<number | null> {
+  if (typeof task.sessionId === "number" && task.sessionId > 0) return task.sessionId;
+  if (!isCustomerCallTask(task)) return null;
+  const phone = normalizePhone(task.customerPhone);
+  if (!phone) return null;
+  const [row] = rowsOf(await q.execute(sql`SELECT id FROM conversation_sessions WHERE leadPhone = ${phone} ORDER BY id DESC LIMIT 1`));
+  return row && Number.isSafeInteger(Number(row.id)) && Number(row.id) > 0 ? Number(row.id) : null;
+}
 async function lockTask(tx: Tx, taskId: number): Promise<CustomerTask> {
   return persistence().parseTask(await persistence().taskRow(tx, taskId));
 }
@@ -184,6 +201,20 @@ async function noteUnusedProposal(tx: Tx, taskId: number, reason: string, inboun
   } catch (error) { console.warn("[ClaudeBookingAction] note not saved:", error instanceof Error ? error.message.slice(0, 120) : "unknown"); }
 }
 
+/** Words that can mean the customer wants to stop their service altogether, not just one cleaning (owner, 2026-12-06). */
+const STOPPING_SERVICE = /\b(not interested|no longer|stop(?:ping)?|discontinue|everything|any ?more|for good|permanent(?:ly)?|altogether|completely|whole thing|(?:do not|don'?t|dont|won'?t|wont) (?:need|want) (?:you|your|y'?all|the service|cleaning service|service)|all (?:of )?(?:my|our|the|future|upcoming|remaining|regular) (?:cleanings?|appointments?|visits?|service)|cancel (?:all|my service|the service|our service|service|my subscription|the subscription|my plan|my account|future|recurring|my recurring))\b/i;
+export const mayMeanStoppingService = (text: string): boolean => STOPPING_SERVICE.test(text.replace(/[’‘]/g, "'"));
+/** Staff see why nothing was cancelled or skipped (never a silent drop). */
+async function noteStopServiceCheck(tx: Tx, taskId: number, inboundText: string): Promise<void> {
+  try {
+    const current = persistence().parseTask(await persistence().taskRow(tx, taskId));
+    if (current.items.some(item => item.id === "stop-service-check")) return;
+    await persistence().saveTask(tx, { ...current, items: [...current.items, { id: "stop-service-check",
+      title: "The customer may want to stop all their cleanings, so nothing was cancelled or skipped. Check with them; if so, cancel the booking in Booking CRM.",
+      evidenceQuote: inboundText, completedBy: null, completedAt: null }] } as CustomerTask);
+  } catch (error) { console.warn("[ClaudeBookingAction] note not saved:", error instanceof Error ? error.message.slice(0, 120) : "unknown"); }
+}
+
 /** Called inside the task-creation transaction. Never throws. An unusable proposal leaves a manual task that says why. */
 export async function attachProposedBookingAction(tx: Tx, task: { id: number; items: Array<{ id: string; evidenceQuote: string }> },
   raw: unknown, inboundText: string): Promise<boolean> {
@@ -214,6 +245,13 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
         revision: 1, status: "proposed", execution: null, verification: null, confirmation: null,
         history: [{ action: "proposed", actor: null, at: Date.now(), note: "Proposed by Claude (book again)" }] });
       return true;
+    }
+    // Words that can mean stopping their service (owner, 2026-12-06): one cleaning of a recurring booking is never
+    // cancelled or skipped on them. Nothing is changed; the task stays with staff and says why.
+    if ((p.type === "cancel_visit" || p.type === "skip_visit") && mayMeanStoppingService(`${p.evidenceQuote}\n${inboundText}`)
+      && await recurringVisitOn(tx, task.id, p.visitDate)) {
+      await noteStopServiceCheck(tx, task.id, inboundText);
+      return false;
     }
     const matching = task.items.find(item => item.evidenceQuote === p.evidenceQuote);
     // Cancelling one appointment of a recurring LeadFlow booking is a skip (owner, 2026-12-01): that visit is cancelled and
@@ -404,7 +442,7 @@ export async function taskBookingSources(db: Db, today = getEasternBusinessDate(
 /** Upcoming native visits for a task's customer (staff "Set up booking change" choices). */
 export async function taskUpcomingVisits(db: Db, taskId: number): Promise<BookingActionVisit[]> {
   const task = await readTask(db, taskId);
-  const phone = isSmsTask(task) ? normalizePhone(task.customerPhone) : null;
+  const phone = canChangeBookings(task) ? normalizePhone(task.customerPhone) : null;
   return phone ? upcomingVisits(db, phone, undefined, { includeContinuations: true }) : [];
 }
 
@@ -425,7 +463,7 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
       ...(change ? { change } : {}), ...(teamRecipient ? { teamRecipient } : {}), ...(shortGap !== undefined ? { shortGap } : {}), ...(bookAgain ? { bookAgain } : {}) },
     resolved, newTime, ...(visitChange ? { visitChange } : {}) });
   if (!CLAUDE_BOOKING_ACTIONS_ENABLED) manual.push("Booking changes are switched off. Handle this task manually.");
-  if (!isSmsTask(task)) { manual.push("Booking changes are available on SMS tasks only."); return done(null); }
+  if (!canChangeBookings(task)) { manual.push("Booking changes are available on SMS tasks only."); return done(null); }
   if (task.status === "done") manual.push("This task is already done.");
   const phone = normalizePhone(task.customerPhone);
   if (!phone) { manual.push("This task has no usable customer phone number."); return done(null); }
@@ -460,9 +498,8 @@ export async function assessBookingAction(q: Q, task: CustomerTask, request: Boo
   if (bookingClosed(booking)) manual.push(`The booking is ${booking.status}.`);
   if (job.jobDate < today) manual.push("That visit is in the past.");
   if (!previousTime) manual.push("The visit's current time is unavailable.");
-  const [progress] = await q.select({ jobStatus: cleanerPortalJobProgress.jobStatus, startedAt: cleanerPortalJobProgress.startedAt })
-    .from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
-  if (progress && (progress.startedAt !== null || !NOT_STARTED_PROGRESS.has(progress.jobStatus))) manual.push("The cleaners have already started this visit.");
+  // The team being on the way or already working no longer stops a change (owner, 2026-12-05: "I never asked for this
+  // requirement"; customer instructions sent while the team is on the way must reach the team).
   // A visit time that differs from the booking's arrival window no longer stops a change (owner, 2026-12-01).
   const late = isCustomerPortalRescheduleWithin24Hours({ scheduledAt: job.serviceDateTime, scheduledDate: job.jobDate, now });
   if (phaseA) {
@@ -590,7 +627,7 @@ export async function setupBookingAction(db: Db, taskId: number, input: { reques
   const request = bookingActionRequestSchema.parse(normalizeRequest(input.request));
   return db.transaction(async tx => {
     const task = await lockTask(tx, taskId);
-    if (!isSmsTask(task)) fail("PRECONDITION_FAILED", "Booking changes are available on SMS tasks only.");
+    if (!canChangeBookings(task)) fail("PRECONDITION_FAILED", "Booking changes are available on SMS tasks only.");
     if (task.status === "done") fail("PRECONDITION_FAILED", "This task is already done.");
     if (input.itemId !== null && !task.items.some(item => item.id === input.itemId)) fail("NOT_FOUND", "Checklist item not found.");
     if (await lockRecord(tx, taskId)) fail("CONFLICT", "This task already has a booking change. Refresh it.");
@@ -1114,7 +1151,10 @@ async function directReadback(db: Db, record: BookingActionRecord): Promise<Chec
 
 // ───────────────────────── confirmation (staff-approved send) and closing ─────────────────────────
 /** Reserve the send: only one "sending" at a time, and never again after "sent". Returns the text to send. */
-export async function beginBookingConfirmation(db: Db, taskId: number, text: string, actor: TaskActor): Promise<{ record: BookingActionRecord; text: string; sessionId: number }> {
+export async function beginBookingConfirmation(db: Db, taskId: number, text: string, actor: TaskActor): Promise<{ record: BookingActionRecord; text: string; sessionId: number }>;
+/** LeadFlow AI after a call (owner, 2026-12-03): the caller may have no text conversation yet; the text still goes out. */
+export async function beginBookingConfirmation(db: Db, taskId: number, text: string, actor: TaskActor, options: { allowNoConversation: true }): Promise<{ record: BookingActionRecord; text: string; sessionId: number | null }>;
+export async function beginBookingConfirmation(db: Db, taskId: number, text: string, actor: TaskActor, options: { allowNoConversation?: boolean } = {}): Promise<{ record: BookingActionRecord; text: string; sessionId: number | null }> {
   const message = text.trim();
   if (!message || message.length > 1600) fail("PRECONDITION_FAILED", "The confirmation must be 1 to 1600 characters.");
   return db.transaction(async tx => {
@@ -1122,12 +1162,14 @@ export async function beginBookingConfirmation(db: Db, taskId: number, text: str
     const { rowId, record } = current;
     if (record.status !== "verified" || record.confirmation?.status !== "ready") fail("CONFLICT", "This confirmation is not ready to send. Refresh the task.");
     const task = await lockTask(tx, taskId);
-    if (!task.sessionId) fail("PRECONDITION_FAILED", "This task has no SMS conversation.");
+    // A text task: its own conversation. A call task: the caller's text conversation, if there is one.
+    const sessionId = isCustomerCallTask(task) ? await conversationSessionFor(tx, task) : task.sessionId;
+    if (!sessionId && !options.allowNoConversation) fail("PRECONDITION_FAILED", "This task has no SMS conversation.");
     const at = Date.now();
     const next: BookingActionRecord = { ...record, confirmation: { text: message, status: "sending", by: actor, at },
       history: [...record.history, { action: "confirmation_sending", actor, at, note: null }] };
     await saveRecord(tx, rowId, next);
-    return { record: next, text: message, sessionId: task.sessionId! };
+    return { record: next, text: message, sessionId: sessionId || null };
   });
 }
 export type ConfirmationOutcome = "sent" | "failed" | "skipped" | "mark_sent" | "mark_not_sent";
@@ -1350,11 +1392,13 @@ async function applyExtrasChange(tx: Tx, input: { booking: BookingRow; job: JobR
 export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: TaskActor): Promise<{ id: number; titles: string[] } | null> {
   return db.transaction(async tx => {
     const task = persistence().parseTask(await persistence().taskRow(tx, taskId));
-    if (!isSmsTask(task) || task.status === "done") return null;
+    if (!canChangeBookings(task) || task.status === "done") return null;
     const leftover = task.items.filter(item => !item.completedBy);
     if (!leftover.length) return null;
     const title = leftover.length === 1 ? leftover[0].title : `${leftover[0].title} (+${leftover.length - 1} more)`;
-    const id = await persistence().createTask(tx, { sessionId: task.sessionId, customerName: task.customerName, customerPhone: task.customerPhone,
+    // A call's other requests stay a call task (same call, transcript and recording) (owner, 2026-12-03).
+    const call = "call" in task && task.call.provider === "vapi" ? task.call : undefined;
+    const id = await persistence().createTask(tx, { ...(call ? { call } : {}), sessionId: task.sessionId, customerName: task.customerName, customerPhone: task.customerPhone,
       sourceMessageId: task.sourceMessageId, sourceText: task.sourceText, receivedAt: task.receivedAt,
       receivingPhoneNumberId: task.receivingPhoneNumberId, receivingPhoneNumber: task.receivingPhoneNumber },
       { replyText: task.reply.text, task: { title, items: leftover.map(item => ({ title: item.title, evidenceQuote: item.evidenceQuote })) } },
@@ -1362,7 +1406,7 @@ export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: 
     if (!id) return null;
     const now = Date.now();
     const created = persistence().parseTask(await persistence().taskRow(tx, id));
-    if (!isSmsTask(created)) return fail("CONFLICT", "The separate task could not be created.");
+    if (!canChangeBookings(created)) return fail("CONFLICT", "The separate task could not be created.");
     await persistence().saveTask(tx, { ...created, reply: task.reply,
       activity: [{ action: "created", actor: null, at: now, note: `The customer's other requests from task #${taskId}, where Instinct made the booking change.` }] } as CustomerTask);
     const moved = new Set(leftover.map(item => item.id));

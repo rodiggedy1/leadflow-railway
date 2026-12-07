@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowRight, ArrowUpRight, Check, ChevronRight, CircleAlert, Sparkles, X } from "lucide-react";
-import { formatBookingTime, type BookingActionRecord, type BookingActionView } from "@shared/claudeBookingActions";
+import { LEADFLOW_AI_ACTOR, formatBookingTime, type BookingActionRecord, type BookingActionView } from "@shared/claudeBookingActions";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import "./instinct-completion.css";
 
@@ -229,4 +229,48 @@ export function InstinctCompletionDetail({ task, state }: { task: CustomerTask; 
     </p>
     <p className="ici-signature">{run.completedAt ? `Completed ${dayClock(run.completedAt)}` : `Stopped ${dayClock(run.at)}`} · Instinct</p>
   </section>;
+}
+
+/** Work Instinct did and checked without a booking change (cleaner texts, YES confirmations; owner 2026-12-05): every item
+ * is ticked by LeadFlow AI. Returns when it finished, or null. */
+export function instinctHandledAt(task: CustomerTask): number | null {
+  if (!task.items.length || !task.items.every(item => item.completedBy?.id === LEADFLOW_AI_ACTOR.id && item.completedAt !== null)) return null;
+  return Math.max(...task.items.map(item => item.completedAt!));
+}
+
+/** Collapsed "Handled by Instinct" card for that work: what came in, what Instinct replied, and what it recorded or sent.
+ * It stays under Open until staff mark it done; Review opens the task. */
+export function InstinctWorkCard({ task, at, placement, now = Date.now(), onReview }: {
+  task: CustomerTask; at: number; placement: "queue" | "stream"; now?: number; onReview: () => void;
+}) {
+  const name = task.customerName || "Customer";
+  const reviewed = task.status === "done";
+  const reveal = useInstinctReveal(`${placement}:work:${task.id}`, at);
+  const lines = <>
+    <p className="ici-compact-action cct-clamp">“{task.sourceText}”</p>
+    {task.reply.text && <p className="ici-compact-action cct-clamp">Replied: {task.reply.text}</p>}
+    {task.items.map(item => <p key={item.id} className={placement === "queue" ? "ici-compact-change" : "ici-chat-change"}><Check aria-hidden="true" /><span>{item.title}</span></p>)}
+  </>;
+  if (placement === "queue") return <div className={`ici-compact ici-handled${reveal ? " ici-reveal" : ""}`}>
+    <div className="ici-compact-top"><strong>{name}</strong><time dateTime={new Date(at).toISOString()} title={dayClock(at)}>{instinctAge(at, now)}</time></div>
+    <p className="ici-compact-action">{task.title}</p>
+    {lines}
+    <div className="ici-compact-foot">
+      <span className="ici-brand"><Sparkles aria-hidden="true" />Handled by Instinct{reviewed && <span className="ici-reviewed"><Check aria-hidden="true" />Reviewed</span>}</span>
+      <button type="button" className="ici-review" onClick={onReview} aria-label={`Review task: ${task.title}`}>Review<ArrowUpRight aria-hidden="true" /></button>
+    </div>
+  </div>;
+  return <div className={`ici-chat ici-handled${reveal ? " ici-reveal" : ""}`}>
+    <div className="ici-chat-top">
+      <span className="ici-chat-icon" aria-hidden="true"><Sparkles /></span>
+      <div className="ici-chat-heading"><small>Instinct AI</small><strong>Consider it handled.</strong></div>
+      <time dateTime={new Date(at).toISOString()} title={dayClock(at)}>{instinctAge(at, now)}</time>
+    </div>
+    <p className="ici-chat-title">{name} — {task.title}</p>
+    {lines}
+    <div className="ici-chat-foot">
+      <ul className="ici-chips">{reviewed && <li className="ici-chip ici-chip-reviewed"><Check aria-hidden="true" />Reviewed</li>}</ul>
+      <button type="button" className="ici-review" onClick={onReview} aria-label={`View details: ${task.title}`}>View details<ChevronRight aria-hidden="true" /></button>
+    </div>
+  </div>;
 }

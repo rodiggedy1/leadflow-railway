@@ -3,6 +3,7 @@ import { customerReplyPlanSchema, type CustomerReplyPlan } from "../../shared/cl
 import { reviewJsonSchema } from "../../shared/claudeSmsAlternative";
 import { smsBookingQuoteStateSchema, smsBookingQuoteUpdateSchema } from "./smsBookingQuote";
 import type { createSmsBookingQuoteStore } from "./smsBookingQuoteStore";
+import type { SmsQuoteBooking } from "./smsQuoteBooking";
 import type { CustomerSmsClaim } from "./claudeCustomerTasksStore";
 import { appendBookingQuoteFollowup } from "./callBookingQuoteTask";
 import { withDroppedNote } from "./lenientReply";
@@ -19,7 +20,9 @@ type Store = ReturnType<typeof createSmsBookingQuoteStore>;
 
 /** Used only by automatic SMS, inside the existing fresh task/reply transaction.
  * The model cannot provide this server-owned envelope, recipient or sender. */
-export function createSmsBookingQuotePlanPreparer(store: Store, nowMs: () => number = Date.now, onLinkPrepared?: () => void) {
+export function createSmsBookingQuotePlanPreparer(store: Store, nowMs: () => number = Date.now, onLinkPrepared?: () => void,
+  /** Instinct booked the quote (owner-approved 2026-12-03); acted on by the caller after the reply transaction commits. */
+  onBooked?: (booking: SmsQuoteBooking) => void) {
   return async (tx: Parameters<Store["prepare"]>[0], claim: CustomerSmsClaim, rawPlan: CustomerReplyPlan): Promise<CustomerReplyPlan | null> => {
     if (!("smsBookingQuote" in rawPlan)) return null;
     const plan = preparedReplySchema.parse(rawPlan);
@@ -44,6 +47,7 @@ export function createSmsBookingQuotePlanPreparer(store: Store, nowMs: () => num
       return customerReplyPlanSchema.parse(withDroppedNote({ replyText: plan.replyText, task: plan.task }, [`the quote (${code})`], claim.binding.inboundText));
     }
     if (prepared.linkCreated) onLinkPrepared?.();
+    if (prepared.booking) onBooked?.(prepared.booking);
     const task = prepared.linkIncluded
       ? appendBookingQuoteFollowup(plan.task, claim.binding.inboundText)
       : plan.task;

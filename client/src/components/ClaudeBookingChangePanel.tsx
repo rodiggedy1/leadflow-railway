@@ -61,7 +61,10 @@ export async function sendBookingConfirmation(steps: ConfirmationSteps): Promise
   if (outcome === "failed") throw new PanelMessage("The confirmation was not sent. Check the conversation, then try again.");
 }
 
-const isSmsTask = (task: CustomerTask) => !("call" in task) && !("email" in task) && Number.isSafeInteger(task.sessionId);
+// Texts, and (owner-approved 2026-12-03) Madison's calls with the caller's number. Staff (Quo) calls and email: no booking changes.
+const isSmsTask = (task: CustomerTask) => !("email" in task) && ("call" in task
+  ? task.call.provider === "vapi" && typeof task.customerPhone === "string" && task.customerPhone.length > 0
+  : Number.isSafeInteger(task.sessionId));
 /** The card's booking change, if any. One shared request for every card (same cache entry) lists the tasks that have
  * a booking change with a fingerprint of each record; only those cards load their details, and they reload only when
  * their own record changed. Ordinary task cards make no booking-change request. Safe to call from several places. */

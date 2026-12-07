@@ -107,3 +107,35 @@ export function renderSmsBookingQuoteSummary(input: CreateCustomerBookingLinkInp
     + `Last step to complete your booking: 👇\n`
     + `We’ve added your info to this quick link, so you can finish in about 60 seconds ⏱️\n🔗 ${bookingLinkUrl}`;
 }
+
+/** Instinct booked the quote (owner-approved 2026-12-03): the booking confirmation, sent right away, with the payment link
+ * to finalize it. Same facts and layout as the summary above; only the opening and the last step differ. */
+export function renderSmsBookingReservedSummary(input: CreateCustomerBookingLinkInput,
+  snapshot: PublicBookingPriceSnapshot, paymentLinkUrl: string,
+  language: BookingQuotePresentationLanguage = "en"): string {
+  const facts = bookingQuoteFacts(snapshot, language);
+  const locale = language === "es" ? "es-US" : "en-US";
+  const date = new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })
+    .format(new Date(`${input.requestedLocalDate}T12:00:00Z`));
+  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" })
+    .format(new Date(`2000-01-01T${input.requestedLocalTime}:00Z`));
+  const size = snapshot.input.bedrooms === 0 ? language === "es" ? "Estudio" : "Studio"
+    : language === "es" ? `${snapshot.input.bedrooms} habitaciones` : `${snapshot.input.bedrooms} bed`;
+  if (language === "es") {
+    // "9:00 a.m." already ends with a period.
+    return `¡Listo! 🎉 Tu limpieza está reservada para el ${date} a las ${time}${time.endsWith(".") ? "" : "."} Estos son los detalles:\n\n`
+      + `📅 Fecha: ${date}\n⏰ Hora: ${time}\n📍 Dirección: ${input.address}\n`
+      + `🧹 Servicio: ${snapshot.serviceName}\n🛏️ Tamaño: ${size} / ${snapshot.input.bathrooms} baños\n💵 Total: ${facts.firstCleaningPrice}`
+      + facts.frequency + `\nServicios adicionales:\n${facts.extras}\n\n`
+      + `Antes de nuestra llegada:\nRetira los objetos personales de las superficies y los pisos\n`
+      + `Avísanos si hay mascotas o instrucciones de acceso 🧼\n\n`
+      + `Último paso para finalizar tu reserva: agrega tu tarjeta, Apple Pay o Google Pay aquí para asegurarla (sin cargo hoy): 👇\n🔗 ${paymentLinkUrl}`;
+  }
+  return `You're booked! 🎉 Your cleaning is reserved for ${date} at ${time}. Here are the details:\n\n`
+    + `📅 Date: ${date}\n⏰ Time: ${time}\n📍 Address: ${input.address}\n`
+    + `🧹 Service: ${snapshot.serviceName}\n🛏️ Home size: ${size} / ${snapshot.input.bathrooms} bath\n💵 Total: ${facts.firstCleaningPrice}`
+    + facts.frequency + `\nExtras:\n${facts.extras}\n\n`
+    + `Before we arrive:\nPlease clear personal items off counters and floors\n`
+    + `Let us know about pets or any entry instructions 🧼\n\n`
+    + `Last step to finalize your booking: add your card, Apple Pay or Google Pay here to secure it (no charge today): 👇\n🔗 ${paymentLinkUrl}`;
+}

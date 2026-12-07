@@ -219,6 +219,36 @@ export function startInternalCron(): void {
     }
   }, { timezone: "America/New_York" });
 
+  // ── Field jobs list: every 5 minutes (owner, 2026-12-05) ─────────────────────
+  // Every active LeadFlow appointment of today and tomorrow is on the field jobs list, without Sync or re-saving a booking.
+  // It only fills in the list (no new-assignment text); the field automations then work from it as they always have.
+  cron.schedule("0 */5 * * * *", async () => {
+    try {
+      const { reconcileNativeFieldJobs, nativeFieldJobsCheckDates } = await import("./nativeOperationsRefresh");
+      const result = await reconcileNativeFieldJobs(nativeFieldJobsCheckDates(), "scheduled check");
+      await recordHeartbeat("native-field-jobs", `dates: ${result.dates.join(", ")}, added: ${result.created}, removed: ${result.removed}, errors: ${result.errors.length}`, result.created + result.removed > 0);
+    } catch (err) {
+      console.error("[InternalCron] Field jobs check failed:", err);
+      await recordHeartbeat("native-field-jobs", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+
+  // ── Completed jobs list: every hour (owner, 2026-12-06) ─────────────────────
+  // Completed LeadFlow appointments are on the Completed Jobs list without Sync: the team app's Complete step adds them
+  // at once, and this adds any still missing (earlier completions included). Stored as already sent: nothing is texted.
+  cron.schedule("0 20 * * * *", async () => {
+    try {
+      const db = await getDb();
+      if (!db) return;
+      const { reconcileNativeCompletedJobs } = await import("./nativeCompletedJobsFeed");
+      const result = await reconcileNativeCompletedJobs(db);
+      await recordHeartbeat("native-completed-jobs", `dates: ${result.dates.join(", ") || "none"}, added: ${result.inserted}, skipped: ${result.skipped}`, result.inserted > 0);
+    } catch (err) {
+      console.error("[InternalCron] Completed jobs check failed:", err);
+      await recordHeartbeat("native-completed-jobs", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+
   // ── Silence follow-up: every 5 minutes ──────────────────────────────────────
   // Nudges leads who haven't replied 5+ minutes after the AI sent a message.
   // ── Ops follow-up due-time reminders: every 5 minutes ────────────────────────
@@ -701,76 +731,9 @@ export function startInternalCron(): void {
     }
   }, { timezone: "America/New_York" });
 
-  // ── Sync watchdog: every hour, 6 AM–10 PM ET ──────────────────────────
-  // Checks whether today-sync-jobs ran in the last 75 minutes.
-  // If not, posts a ⚠️ alert card to Command Chat and notifies the owner.
-  // Deduplicates: only posts one alert per stale window (not every tick).
-  cron.schedule("0 30 6-22 * * *", async () => {
-    try {
-      const db = await getDb();
-      if (!db) return;
-      const STALE_THRESHOLD_MS = 75 * 60 * 1000; // 75 minutes
-      const [lastRow] = await db
-        .select({ ranAt: cronHeartbeats.ranAt })
-        .from(cronHeartbeats)
-        .where(eq(cronHeartbeats.jobName, "today-sync-jobs"))
-        .orderBy(desc(cronHeartbeats.ranAt))
-        .limit(1);
-      const lastRanAt = lastRow?.ranAt ? new Date(lastRow.ranAt).getTime() : 0;
-      const minutesSince = Math.floor((Date.now() - lastRanAt) / 60_000);
-      if (Date.now() - lastRanAt < STALE_THRESHOLD_MS) {
-        // Sync is fresh — no alert needed
-        await recordHeartbeat("sync-watchdog", `ok: last sync ${minutesSince}m ago`, false);
-        return;
-      }
-      // Sync is stale — check if we already posted an alert in the last 2 hours
-      const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
-      const recentAlert = await db
-        .select({ id: opsChatMessages.id })
-        .from(opsChatMessages)
-        .where(and(
-          eq(opsChatMessages.quickAction as any, "sync_watchdog"),
-          gte(opsChatMessages.createdAt, new Date(Date.now() - TWO_HOURS_MS))
-        ))
-        .limit(1);
-      if (recentAlert.length > 0) {
-        // Already alerted recently — don't spam
-        await recordHeartbeat("sync-watchdog", `stale (${minutesSince}m) but alert already posted`, false);
-        return;
-      }
-      // Post the alert card to Command Chat
-      const lastSyncStr = lastRanAt > 0
-        ? new Date(lastRanAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "America/New_York" })
-        : "never";
-      await db.insert(opsChatMessages).values({
-        channel: "command",
-        from: "System",
-        authorName: "System",
-        authorRole: "system",
-        body: `⚠️ Sync Alert — Today's schedule has not synced in ${minutesSince} minutes (last sync: ${lastSyncStr}). Jobs added to Launch27 since then may be missing from Field Management. Check the server or trigger a manual sync.`,
-        metadata: JSON.stringify({ minutesSince, lastSyncStr }),
-        quickAction: "sync_watchdog",
-      } as any);
-      const { broadcastOpsUpdate } = await import("./sseBroadcast");
-      broadcastOpsUpdate("new_message");
-      // Also notify the owner via push
-      try {
-        const { notifyOwner } = await import("./_core/notification");
-        await notifyOwner({
-          title: "⚠️ Schedule Sync Alert",
-          content: `Today's schedule has not synced in ${minutesSince} minutes (last sync: ${lastSyncStr}). Jobs added to Launch27 may be missing from Field Management.`,
-        });
-      } catch (notifErr) {
-        console.warn("[InternalCron] SyncWatchdog: owner notification failed (non-fatal):", notifErr);
-      }
-      console.warn(`[InternalCron] SyncWatchdog — STALE: last sync ${minutesSince}m ago (${lastSyncStr}). Alert posted to Command Chat.`);
-      await recordHeartbeat("sync-watchdog", `ALERT: last sync ${minutesSince}m ago (${lastSyncStr})`, true);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error("[InternalCron] SyncWatchdog failed:", msg);
-      await recordHeartbeat("sync-watchdog", `error: ${msg}`, false);
-    }
-  }, { timezone: "America/New_York" });
+  // The hourly "Schedule Sync Alert" watchdog was removed (owner-approved 2026-12-06): it checked the Launch27
+  // today-sync-jobs run, which no longer exists, so it only raised false alerts. Field jobs are now kept current by the
+  // native-field-jobs check (every 5 minutes, above).
 
   // ── Field-Mgmt + ETA watchdog: every 5 minutes ─────────────────────────────
   // Monitors field-mgmt (5-min cron) and eta-call-trigger (2-min cron) separately.
@@ -988,6 +951,27 @@ export function startInternalCron(): void {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`[InternalCron] EtaCallTrigger failed after ${ms}ms:`, msg);
         await recordHeartbeat("eta-call-trigger", `error: ${msg}`, false);
+      }
+      // "Where are the cleaners?" (owner, 2026-12-05): Instinct's ETA asks with no cleaner answer after 15 minutes become a
+      // staff task. Separate from the ETA calls above, so a failure in one never stops the other.
+      try {
+        const db = await getDb();
+        if (db) {
+          const followUp = await (await import("./instinct/etaRequest")).runInstinctEtaFollowUps(db);
+          if (followUp.tasks > 0) console.log(`[InstinctETA] follow-up: ${followUp.tasks} staff task(s) from ${followUp.checked} unanswered ask(s)`);
+        }
+      } catch (err) {
+        console.error("[InstinctETA] follow-up check failed:", err instanceof Error ? err.message.slice(0, 200) : String(err));
+      }
+      // No staff reply in 15 minutes (owner, 2026-12-05): the AI turns back on and Instinct answers the customer's latest text.
+      try {
+        const db = await getDb();
+        if (db) {
+          const noReply = await (await import("./instinct/staffNoReply")).runStaffNoReplyFollowUps(db);
+          if (noReply.resumed > 0) console.log(`[InstinctNoStaffReply] AI turned back on for ${noReply.resumed} customer(s)`);
+        }
+      } catch (err) {
+        console.error("[InstinctNoStaffReply] check failed:", err instanceof Error ? err.message.slice(0, 200) : String(err));
       }
     }, { timezone: "America/New_York" });
   }

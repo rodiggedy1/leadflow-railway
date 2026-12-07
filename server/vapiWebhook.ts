@@ -22,7 +22,6 @@ import {
   handleRescheduleRequest,
   handleCancelRequest,
   handleComplaintRequest,
-  handleRequestEtaCall,
   processEndOfCallReport,
   type VapiEndOfCallReport,
 } from "./vapiService";
@@ -230,7 +229,12 @@ export function registerVapiWebhookRoute(app: Express): void {
             }
             case "lookupCustomer": {
               const lcArgs = args as { phone?: string };
-              result = await handleLookupCustomer({ phone: lcArgs.phone ?? callerPhone });
+              // Owner, 2026-12-06: plus the same live facts a text gets (today's arrival status, a cleaner's jobs today, a
+              // pending YES confirmation), for the caller's own number only.
+              const { callerInstinctFacts } = await import("./instinct/callInstinctParity");
+              const facts = callerInstinctFacts({ phone: lcArgs.phone ?? callerPhone, callerPhone });
+              result = await handleLookupCustomer({ phone: lcArgs.phone ?? callerPhone, callerPhone: callerPhone ?? null });
+              result = { ...(result as object), ...await facts };
               break;
             }
             case "rescheduleRequest": {
@@ -241,6 +245,7 @@ export function registerVapiWebhookRoute(app: Express): void {
                 currentDate: rrArgs.currentDate,
                 preferredNewDate: rrArgs.preferredNewDate,
                 notes: rrArgs.notes,
+                callerPhone: callerPhone ?? null,
               });
               break;
             }
@@ -251,6 +256,7 @@ export function registerVapiWebhookRoute(app: Express): void {
                 phone: crArgs.phone ?? callerPhone,
                 bookingDate: crArgs.bookingDate,
                 reason: crArgs.reason,
+                callerPhone: callerPhone ?? null,
               });
               break;
             }
@@ -265,8 +271,22 @@ export function registerVapiWebhookRoute(app: Express): void {
               break;
             }
             case "requestEtaCall": {
-              const etaArgs = args as { phone?: string };
-              result = await handleRequestEtaCall({ phone: etaArgs.phone ?? callerPhone });
+              // Owner, 2026-12-06: the same Get ETA texts Instinct uses (texts the team; the answer is texted to the
+              // caller), instead of the robocall to the cleaner. Always the caller's own number.
+              const { handleCallEtaRequest } = await import("./instinct/callInstinctParity");
+              result = await handleCallEtaRequest({ callId: typeof callObj?.id === "string" ? callObj.id : "", callerPhone });
+              break;
+            }
+            case "recordCallConfirmation": {
+              const { handleCallConfirmAppointment } = await import("./instinct/callInstinctParity");
+              result = await handleCallConfirmAppointment({ callId: typeof callObj?.id === "string" ? callObj.id : "", callerPhone });
+              break;
+            }
+            case "markCleanerArrivedFromCall": {
+              const { handleCallCleanerArrived } = await import("./instinct/callInstinctParity");
+              const arrivedArgs = args as { jobKey?: string };
+              result = await handleCallCleanerArrived({ callId: typeof callObj?.id === "string" ? callObj.id : "", callerPhone,
+                jobKey: typeof arrivedArgs.jobKey === "string" ? arrivedArgs.jobKey : "" });
               break;
             }
             default: {

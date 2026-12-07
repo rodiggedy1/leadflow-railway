@@ -19,6 +19,7 @@
  */
 
 import { and, eq, gte, lt, or } from "drizzle-orm";
+import { sameCleanerPhone } from "./cleanerPhoneMatch";
 import { getDb } from "./db";
 import { cleanerJobs, cleanerProfiles, conversationSessions } from "../drizzle/schema";
 import { sendSms } from "./openphone";
@@ -389,7 +390,7 @@ export async function handleScheduleConfirmReply(
       const profileRows = await db
         .select({ id: cleanerProfiles.id })
         .from(cleanerProfiles)
-        .where(eq(cleanerProfiles.phone, fromPhone));
+        .where(sameCleanerPhone(cleanerProfiles.phone, fromPhone));
 
       if (profileRows.length > 0) {
         const profileId = profileRows[0].id;

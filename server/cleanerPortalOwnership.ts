@@ -45,7 +45,8 @@ export async function findCleanerPortalTeam(
  * - native visits belong to the team on the visit itself (its scheduling team ID), as on the Day Board and in
  *   operations, so a visit kept on a different team than the booking's is that team's (owner, 2026-11-30);
  * - only a native visit without a known team falls back to the booking's active assignment (the default team);
- * - a native visit marked unassigned is shown to no team, not even the booking's default team.
+ * - a native visit marked unassigned without a team of its own is shown to no team, not even the booking's default team;
+ *   one with a team on it is that team's (owner, 2026-12-03).
  * No job row, assignment row, or payroll value is changed by this resolver.
  */
 export function cleanerPortalJobOwnership(team: CleanerPortalTeam): SQL<unknown> {
@@ -55,12 +56,13 @@ export function cleanerPortalJobOwnership(team: CleanerPortalTeam): SQL<unknown>
   );
   if (team.schedulingTeamId === null) return importedOwnership!;
 
+  // A visit with this team on it is this team's even if an older save left it marked Unassigned (owner, 2026-12-03:
+  // assignment is per visit). "Unassigned" still keeps a visit WITHOUT a team from falling back to the booking's team.
   const nativeOwnership = and(
     isNotNull(leadflowJobs.bookingId),
-    sql`LOWER(TRIM(${leadflowJobs.bookingStatus})) <> 'unassigned'`,
     or(
       eq(leadflowJobs.teamId, team.schedulingTeamId),
-      sql`(NOT EXISTS (
+      sql`(LOWER(TRIM(${leadflowJobs.bookingStatus})) <> 'unassigned' AND NOT EXISTS (
         SELECT 1
         FROM ${schedulingTeams} AS visit_team
         WHERE visit_team.id = ${leadflowJobs.teamId}

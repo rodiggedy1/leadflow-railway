@@ -41,15 +41,28 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   const { createSmsBookingQuoteStore } = await import("./smsBookingQuoteStore");
   const { createSmsBookingQuotePlanPreparer } = await import("./smsBookingQuoteApplication");
   const reader = createAlternativeSessionReader({ getDatabase: async () => db });
-  const { createSmsCustomerRecordsReader } = await import("./smsCustomerRecords");
+  const { createSmsCustomerRecordsReader, readTodayArrivalForInstinct } = await import("./smsCustomerRecords");
   const { readVoiceCustomerBookingContext } = await import("./voiceCustomerBookingLookup");
-  const readCustomerRecords = createSmsCustomerRecordsReader(db, readVoiceCustomerBookingContext);
+  // Texts also see today's live arrival status ("where are the cleaners?", owner 2026-12-05).
+  // Cleaner texts see the cleaner's jobs today; a reply to our confirmation text sees the pending confirmation (owner, 2026-12-05).
+  const { readCleanerTodayForInstinct, readPendingConfirmationForInstinct } = await import("./instinctHandledWork");
+  const readCustomerRecords = createSmsCustomerRecordsReader(db, readVoiceCustomerBookingContext, undefined, undefined, undefined, readTodayArrivalForInstinct,
+    { readCleanerToday: (database, phone) => readCleanerTodayForInstinct(database, phone), readConfirmation: readPendingConfirmationForInstinct });
   const { sendSms } = await import("../openphone");
   const { recordSmsQualityComplaintInBackground } = await import("../teamQualitySignals");
-  const quoteStore = createSmsBookingQuoteStore(db);
+  // Owner-approved 2026-12-03: Instinct books new customers by text (Settings switch, ON unless staff turn it off).
+  const { INSTINCT_BOOKS_NEW_CUSTOMERS_SETTING } = await import("./smsQuoteBooking");
+  const quoteStore = createSmsBookingQuoteStore(db, {
+    bookNewCustomers: async () => (await (await import("../settingsRouter")).getSetting(INSTINCT_BOOKS_NEW_CUSTOMERS_SETTING, "true")).trim() !== "false",
+  });
   let linkPrepared = false;
+  let booked: import("./smsQuoteBooking").SmsQuoteBooking[] = [];
+  // "Where are the cleaners?" (owner, 2026-12-05): Instinct said it's checking with the team; asked only once the reply is sent.
+  let etaRequest: import("./claudeCustomerSmsGeneration").ClaudeCustomerSmsGenerationBinding | null = null;
+  // Cleaner texts and YES confirmations (owner, 2026-12-05): done and checked only once the reply is sent.
+  let handledWork: import("./instinctHandledWork").InstinctHandledWork | null = null;
   const taskStore = createClaudeCustomerTasksStore(db, {
-    preparePlan: createSmsBookingQuotePlanPreparer(quoteStore, Date.now, () => { linkPrepared = true; }),
+    preparePlan: createSmsBookingQuotePlanPreparer(quoteStore, Date.now, () => { linkPrepared = true; }, booking => { booked.push(booking); }),
   });
   const service = createClaudeCustomerSmsService({
     config: claudeCustomerSmsConfig,
@@ -64,17 +77,23 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
     // Owner, 2026-12-02: when nothing usable came back even after the retry (for example the AI service is down), the
     // customer gets the holding text and staff get the task, instead of silence. The checks that keep the reply with the
     // right customer and conversation, and a cancelled run, still stop it.
-    generate: (binding, session, signal) => withHoldingReply(binding.inboundText, signal, () => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
+    generate: (binding, session, signal) => (etaRequest = null, handledWork = null, withHoldingReply(binding.inboundText, signal, () => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
       signal,
       smsBookingQuote: { readState: quoteStore.read },
       readCustomerRecords: readCustomerRecords,
       runner: options => runInitialLeadDraft({ ...options, cacheTtl: "1h", signal }),
       // Phase 2: save the optional complaint label in the background; never awaited by the reply.
       onQualityComplaint: (complaint, generated) => recordSmsQualityComplaintInBackground(complaint, generated),
-    }))(binding, session)),
+      onEtaRequest: generated => { etaRequest = generated; },
+      onHandledWork: (work, generated) => { handledWork = { ...work, binding: generated }; },
+    }))(binding, session))),
     store: { ...taskStore, prepare: async (claim, plan, failure) => {
       linkPrepared = false;
+      booked = [];
       const prepared = await taskStore.prepare(claim, plan, failure);
+      // The booking Instinct made is saved (committed): on the schedule, and the office is told. The customer's
+      // confirmation with the payment link is Instinct's reply itself, sent next.
+      if (prepared) for (const booking of booked) afterSmsQuoteBooking(booking);
       if (prepared && linkPrepared) {
         // The existing task/reply transaction has committed before any refresh.
         try {
@@ -108,6 +127,18 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       try { (await import("./bookingAutopilot")).runBookingAutopilotInBackground({ sessionId: input.sessionId, providerMessageId: input.providerMessageId }); }
       catch (error) { console.error("[BookingAutopilot] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
     }
+    // Text the team for the ETA (the existing Get ETA) only after the customer's reply was accepted by the text service.
+    const askedForEta = etaRequest as import("./claudeCustomerSmsGeneration").ClaudeCustomerSmsGenerationBinding | null;
+    if (askedForEta && result?.outcome === "accepted" && askedForEta.providerMessageId === input.providerMessageId) {
+      try { (await import("./etaRequest")).startInstinctEtaRequestInBackground(askedForEta); }
+      catch (error) { console.error("[InstinctETA] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
+    } else if (askedForEta) console.warn(`[InstinctETA] session ${input.sessionId}: reply not sent (${result?.outcome ?? "error"}); team not asked`);
+    // Record the confirmation / text the customer the team has arrived, then show it (only after the reply was accepted).
+    const work = handledWork as import("./instinctHandledWork").InstinctHandledWork | null;
+    if (work && result?.outcome === "accepted" && work.binding.providerMessageId === input.providerMessageId) {
+      try { (await import("./instinctHandledWork")).startInstinctHandledWorkInBackground(work); }
+      catch (error) { console.error("[InstinctHandled] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
+    } else if (work) console.warn(`[InstinctHandled] session ${input.sessionId}: reply not sent (${result?.outcome ?? "error"}); nothing recorded or sent`);
   }
 }
 
@@ -127,6 +158,22 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | n
   return Number.isFinite(at) ? Math.max(0, at - now) : null;
 }
 type LineReaderFactory = (options: { request: typeof fetch }) => (phoneNumberId: string) => Promise<string>;
+/** After the reply transaction committed (the same steps as "Book again"). Each step stands alone; none changes the reply or its send. */
+export function afterSmsQuoteBooking(booking: import("./smsQuoteBooking").SmsQuoteBooking): void {
+  const log = (step: string) => (error: unknown) => console.error(`[SmsQuoteBooking] ${step}:`, error instanceof Error ? error.message.slice(0, 200) : "unknown");
+  void (async () => {
+    // booked = on the schedule (Unassigned). Owner, 2026-12-03: the screens refresh only after it is placed, so the new
+    // booking shows on the day view without a page refresh (the same failure message as placeOnScheduleWhenBooked).
+    const placed = (await import("../bookingSchedulePlacement")).placeBookedBookingOnSchedule(booking.bookingId).catch(error =>
+      console.error("[BookingSchedule] Could not put the booking on the schedule:", error instanceof Error ? error.message : "unknown"));
+    if (booking.created) void (await import("../bookingCompletionNotifications")).sendBookingCompletionNotifications(booking.bookingId, { customerAlreadyTexted: true }).catch(log("office notifications"));
+    await placed;
+    try { (await import("../cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh only */ }
+    try { (await import("../sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }
+    await (await import("../nativeOperationsRefresh")).refreshNativeOperations({ bookingIds: [booking.bookingId, ...booking.replacedBookingIds] }, "Instinct booked a new customer");
+  })().catch(log("after booking"));
+}
+
 export async function readReceivingLineWithRetry(input: CustomerSmsInput, phoneNumberId: string, createReader: LineReaderFactory,
   deps: { fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; apiKeyPresent?: () => boolean } = {}): Promise<string> {
   // Default: through the shared Quo gate with text priority (this check comes right before a customer reply).

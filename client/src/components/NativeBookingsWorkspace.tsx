@@ -690,6 +690,7 @@ export default function NativeBookingsWorkspace({
   const cancelBooking = trpc.bookings.cancel.useMutation();
   // "Skip this visit" on a recurring booking's appointment: the schedule continues (owner-approved 2026-11-30).
   const skipAppointment = trpc.bookings.skipAppointment.useMutation();
+  const unassignAppointment = trpc.bookings.unassignAppointment.useMutation();
   const assignBookingTeam = trpc.bookings.assignTeam.useMutation();
   const updateBookingDetails = trpc.bookings.updateDetails.useMutation();
   const updateFunnelSchedule = trpc.bookingFunnel.updateSchedule.useMutation();
@@ -716,6 +717,16 @@ export default function NativeBookingsWorkspace({
     { enabled: selectedFunnelId !== null, staleTime: 10_000 }
   );
   const hasConnectedRef = useRef(false);
+  // When the opened booking's payment status changes (e.g. Place hold / Charge in its Payment section), refresh the day
+  // list so its payment column updates without a page reload (owner, 2026-12-03). Nothing else is refetched.
+  const lastPaymentStatus = useRef<{ id: number; status: string } | null>(null);
+  useEffect(() => {
+    const detail = detailQuery.data as { id?: number; paymentStatus?: string } | undefined;
+    if (typeof detail?.id !== "number" || typeof detail.paymentStatus !== "string") return;
+    const before = lastPaymentStatus.current;
+    lastPaymentStatus.current = { id: detail.id, status: detail.paymentStatus };
+    if (before && before.id === detail.id && before.status !== detail.paymentStatus) void dayAppointmentsQuery.refetch();
+  }, [detailQuery.data]);
 
   const refreshBookingAndFunnelQueries = () => {
     void funnelListQuery.refetch();
@@ -815,6 +826,8 @@ export default function NativeBookingsWorkspace({
           assignedTeamName: appointment.teamName,
           firstCleaningTotalCents: appointment.amountCents ?? row.firstCleaningTotalCents,
           appointment: { jobId: appointment.jobId, state, bookingVisit: appointment.bookingVisit, date: appointment.date, time: appointment.time, amountCents: appointment.amountCents ?? null },
+          // This appointment's own card payment (later visits only), for the payment column.
+          visitPayment: appointment.payment ?? null,
         };
       });
     const funnelRows = funnelLeads
@@ -1380,6 +1393,19 @@ export default function NativeBookingsWorkspace({
       onError: error => setImportSummary(`Skip failed: ${error.message}`),
     });
   };
+  // Unassign one appointment (owner-approved 2026-12-06): only that appointment loses its team; nothing is sent.
+  const unassignActiveAppointment = () => {
+    if (!active || active.source !== "booking" || activeAppointmentJobId === null || unassignAppointment.isPending) return;
+    unassignAppointment.mutate({ bookingId: active.id, jobId: activeAppointmentJobId }, {
+      onSuccess: result => {
+        setImportSummary(result.changed ? `${active.customerName}'s visit on ${result.date} is now Unassigned.` : `${active.customerName}'s visit on ${result.date} was already Unassigned.`);
+        refreshBookingAndFunnelQueries();
+        void appointmentsQuery.refetch();
+        void dayAppointmentsQuery.refetch();
+      },
+      onError: error => setImportSummary(`Unassign failed: ${error.message}`),
+    });
+  };
   const cancelActiveRecord = () => {
     if (!active || cancellationPending) return;
     const onSuccess = () => {
@@ -1428,6 +1454,8 @@ export default function NativeBookingsWorkspace({
           cancelActiveRecord,
           skipActiveAppointment,
           skipAppointmentPending: skipAppointment.isPending,
+          unassignActiveAppointment,
+          unassignAppointmentPending: unassignAppointment.isPending,
           cards,
           customerMagicLink,
           date,

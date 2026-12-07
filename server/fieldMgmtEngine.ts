@@ -1030,7 +1030,9 @@ export async function runExceptionHandling(): Promise<{ checked: number; sent: n
     if (serviceMs < windowStart.getTime() || serviceMs > windowEnd.getTime()) continue;
 
     // Skip if cleaner already checked in (arrived or in_progress or completed)
+    // On the way counts as checked in (owner, 2026-12-06): no "haven't received your check-in" text then.
     if (
+      job.jobStatus === "on_the_way" ||
       job.jobStatus === "arrived" ||
       job.jobStatus === "in_progress" ||
       job.jobStatus === "completed"
@@ -2714,6 +2716,54 @@ export async function handleEtaCallEnd(params: {
     return;
   }
 
+  // ── Time → ETA → save → customer text (shared with the cleaner's text answer to Get ETA, owner 2026-12-05) ──
+  const applied = await applyCleanerArrivalTime(db, job, { arrivalTime, etaSource: "eta_call", smsStep: `eta_sms_${vapiCallId}`, fromNumberId: ENV.openPhoneCsNumberId });
+  if (applied.outcome === "unparsed" || applied.outcome === "wrong_date") {
+    await postEtaResultCard({
+      resultType: "unclear",
+      cleanerStatement: applied.outcome === "unparsed" ? `${cleanerStatement} (could not parse time: ${arrivalTime})` : `${cleanerStatement} (wrong date: ${arrivalTime})`,
+      clientNotified: false,
+      scheduledTime: scheduledTimeET ?? jobDate,
+    });
+    return;
+  }
+  // Still post a success card when there is no customer phone, so dispatchers can see the ETA was extracted; a card
+  // for a duplicate (same call) shows the customer as notified, as before.
+  const notified = applied.outcome === "sent" || applied.outcome === "already_sent";
+  await postEtaResultCard({
+    resultType: "success",
+    etaTimeStr: applied.etaTimeStr,
+    etaStatus: applied.status,
+    cleanerStatement,
+    clientNotified: notified,
+    ...(notified ? { clientSmsBody: applied.smsBody } : applied.outcome === "send_failed" ? { clientSmsBody: null } : {}),
+    scheduledTime: scheduledTimeET ?? jobDate,
+  });
+}
+
+export type CleanerArrivalResult =
+  | { outcome: "unparsed" } | { outcome: "wrong_date" }
+  | { outcome: "no_customer_phone" | "already_sent" | "sent" | "send_failed"; etaTimeStr: string; etaMs: number; status: EtaCallStatus;
+      smsBody?: string; messageId?: string; error?: string };
+
+/**
+ * The cleaner's arrival time → ETA saved on the job → the customer's ETA text (the ETA call's existing steps, moved here
+ * unchanged so the cleaner's text answer to Get ETA uses the same ones, owner 2026-12-05). The only wording change is
+ * "Maids in Black" (owner-approved 2026-12-05). The customer text is claimed once per smsStep (no duplicate).
+ */
+export async function applyCleanerArrivalTime(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  job: typeof cleanerJobs.$inferSelect,
+  params: { arrivalTime: string; etaSource: "eta_call" | "cleaner_sms"; smsStep: string; fromNumberId?: string },
+): Promise<CleanerArrivalResult> {
+  const { arrivalTime } = params;
+  const cleanerJobId = job.id;
+  const customerPhone = job.customerPhone ?? null;
+  const customerFirstName = firstName(job.customerName);
+  const scheduledMs = job.serviceDateTime ? parseServiceDateTime(job.serviceDateTime)?.getTime() ?? null : null;
+  const scheduledTimeET = scheduledMs ? formatTimeET(new Date(scheduledMs)) : null;
+  const jobDate = job.jobDate;
+
   // ── Parse arrival time ───────────────────────────────────────────────────────────────
   // One regex finds the first valid time anywhere in arrivalTime (handles "about 8:30",
   // "we'll be there at 1:15 PM", "probably 9", etc.).
@@ -2770,13 +2820,7 @@ export async function handleEtaCallEnd(params: {
 
   if (!etaDate) {
     console.error(`[EtaEngine] Could not parse arrivalTime "${arrivalTime}" for job ${cleanerJobId}`);
-    await postEtaResultCard({
-      resultType: "unclear",
-      cleanerStatement: `${cleanerStatement} (could not parse time: ${arrivalTime})`,
-      clientNotified: false,
-      scheduledTime: scheduledTimeET ?? jobDate,
-    });
-    return;
+    return { outcome: "unparsed" };
   }
 
   // Validate ETA is on the correct service date (ET)
@@ -2785,13 +2829,7 @@ export async function handleEtaCallEnd(params: {
   const jobDateFormatted = `${m}/${d}/${y}`;
   if (etaDateStr !== jobDateFormatted) {
     console.warn(`[EtaEngine] ETA date mismatch for job ${cleanerJobId}: etaDate=${etaDateStr}, jobDate=${jobDateFormatted}`);
-    await postEtaResultCard({
-      resultType: "unclear",
-      cleanerStatement: `${cleanerStatement} (wrong date: ${arrivalTime})`,
-      clientNotified: false,
-      scheduledTime: scheduledTimeET ?? jobDate,
-    });
-    return;
+    return { outcome: "wrong_date" };
   }
 
   const etaMs = etaDate.getTime();
@@ -2814,7 +2852,7 @@ export async function handleEtaCallEnd(params: {
       etaTimestamp: etaMs,
       etaTimeStr,
       etaConfidence: 85,
-      etaSource: "eta_call",
+      etaSource: params.etaSource,
       etaVerifiedAt: new Date(),
     })
     .where(eq(cleanerJobs.id, cleanerJobId));
@@ -2823,16 +2861,7 @@ export async function handleEtaCallEnd(params: {
   // ── Send customer SMS ─────────────────────────────────────────────────────
   if (!customerPhone) {
     console.warn(`[EtaEngine] No customer phone for job ${cleanerJobId} — skipping SMS`);
-    // Still post a success card so dispatchers can see the ETA was extracted
-    await postEtaResultCard({
-      resultType: "success",
-      etaTimeStr,
-      etaStatus: status,
-      cleanerStatement,
-      clientNotified: false,
-      scheduledTime: scheduledTimeET ?? jobDate,
-    });
-    return;
+    return { outcome: "no_customer_phone", etaTimeStr, etaMs, status };
   }
 
   let smsBody: string;
@@ -2843,7 +2872,7 @@ export async function handleEtaCallEnd(params: {
   } else {
     // on_time or early
     smsBody =
-      `Hi ${customerFirstName}! Your Maid in Black team is on schedule and expects to arrive around ${etaTimeStr}. ` +
+      `Hi ${customerFirstName}! Your Maids in Black team is on schedule and expects to arrive around ${etaTimeStr}. ` +
       `We'll keep you updated. 🚗`;
   }
 
@@ -2851,7 +2880,8 @@ export async function handleEtaCallEnd(params: {
   // client SMS. The old "eta_sms" key was a permanent singleton that blocked every subsequent
   // call once the first SMS was sent. Using the vapiCallId makes the dedup scoped to this
   // specific call — concurrent webhook duplicates are still blocked, but a new call is not.
-  const etaSmsStep = `eta_sms_${vapiCallId}`;
+  // (The cleaner's text answer to Get ETA uses one key per mission.)
+  const etaSmsStep = params.smsStep;
   const smsClaimed = await tryClaimStep({
     cleanerJobId,
     step: etaSmsStep,
@@ -2860,20 +2890,11 @@ export async function handleEtaCallEnd(params: {
   });
   if (!smsClaimed) {
     console.log(`[EtaEngine] ${etaSmsStep} step already claimed for job ${cleanerJobId} — skipping duplicate SMS`);
-    // Post card even if SMS was already claimed (dedup within same call)
-    await postEtaResultCard({
-      resultType: "success",
-      etaTimeStr,
-      etaStatus: status,
-      cleanerStatement,
-      clientNotified: true,
-      clientSmsBody: smsBody,
-      scheduledTime: scheduledTimeET ?? jobDate,
-    });
-    return;
+    // The caller still posts its card (dedup within same call)
+    return { outcome: "already_sent", etaTimeStr, etaMs, status, smsBody };
   }
 
-  const smsResult = await sendSms({ to: customerPhone, content: smsBody, fromNumberId: ENV.openPhoneCsNumberId });
+  const smsResult = await sendSms({ to: customerPhone, content: smsBody, fromNumberId: params.fromNumberId });
   const smsSentOk = smsResult.success;
   if (smsSentOk) {
     console.log(`[EtaEngine] ETA SMS sent to ${customerPhone} for job ${cleanerJobId} (${status}, ETA: ${etaTimeStr})`);
@@ -2883,16 +2904,9 @@ export async function handleEtaCallEnd(params: {
     console.error(`[EtaEngine] ETA SMS FAILED for job ${cleanerJobId}:`, smsResult.error);
   }
 
-  // ── Post ETA result card to Command Chat ───────────────────────────────
-  await postEtaResultCard({
-    resultType: "success",
-    etaTimeStr,
-    etaStatus: status,
-    cleanerStatement,
-    clientNotified: smsSentOk,
-    clientSmsBody: smsSentOk ? smsBody : null,
-    scheduledTime: scheduledTimeET ?? jobDate,
-  });
+  return smsSentOk
+    ? { outcome: "sent", etaTimeStr, etaMs, status, smsBody, ...(smsResult.messageId ? { messageId: smsResult.messageId } : {}) }
+    : { outcome: "send_failed", etaTimeStr, etaMs, status, smsBody, error: smsResult.error };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2933,6 +2947,8 @@ export async function runEtaCallTrigger(): Promise<void> {
           eq(cleanerJobs.bookingStatus, "assigned"),
           isNull(cleanerJobs.etaCallFiredAt),
           isNull(cleanerJobs.etaTimestamp), // skip if cleaner already provided ETA
+          // skip if the team already checked in or finished (team app Arrived / Start / Complete clears the ETA)
+          or(isNull(cleanerJobs.jobStatus), sql`${cleanerJobs.jobStatus} NOT IN ('arrived', 'in_progress', 'completed')`),
           gte(cleanerJobs.serviceDateTime, windowStart.toISOString()),
           lte(cleanerJobs.serviceDateTime, windowEnd.toISOString()),
         )

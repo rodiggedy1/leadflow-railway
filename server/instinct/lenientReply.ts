@@ -105,7 +105,9 @@ export function readInstinctAnswer(raw: string, inboundText: string): { value: R
   const template = text(answer.quoteTextTemplate);
   const language = answer.quotePresentationLanguage === "en" || answer.quotePresentationLanguage === "es" ? answer.quotePresentationLanguage : null;
   return { value: { replyText, task, bookingQuote, quoteTextTemplate: bookingQuote === null ? null : template, quotePresentationLanguage: language,
-    ...(answer.qualityComplaint !== undefined ? { qualityComplaint: answer.qualityComplaint } : {}) }, dropped };
+    ...(answer.qualityComplaint !== undefined ? { qualityComplaint: answer.qualityComplaint } : {}),
+    ...(answer.askTeamForEta === true ? { askTeamForEta: true } : {}), ...(answer.confirmAppointment === true ? { confirmAppointment: true } : {}),
+    ...(typeof answer.cleanerArrivedJob === "string" && answer.cleanerArrivedJob.trim() ? { cleanerArrivedJob: answer.cleanerArrivedJob.trim() } : {}) }, dropped };
 }
 
 /** Staff see on a task what was left out of Instinct's answer (the reply itself still goes out). */

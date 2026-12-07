@@ -267,9 +267,11 @@ describe("saved arrival windows in the real completion dispatcher, with offline 
   it("preserves the complete pre-change dispatch/ledger/recipient block byte-for-byte", () => {
     const source = readFileSync(resolve(import.meta.dirname, "bookingCompletionNotifications.ts"), "utf8");
     const digest = (text: string) => createHash("sha256").update(text).digest("hex");
-    // Fingerprints captured from untouched bc63fd6, the approved worktree baseline.
+    // Fingerprints captured from untouched bc63fd6, the approved worktree baseline. The loop's one reviewed change
+    // (owner-approved 2026-12-03, Instinct books new cleanings by text): with customerAlreadyTexted, the purchaser_sms
+    // channel is skipped (Instinct's reply was the customer's confirmation); every other caller is unchanged.
     expect(digest(source.slice(source.indexOf("  for (const channel of CHANNELS) {"))))
-      .toBe("090506397fecf950a147218ff2dbcd4a46cf02699098e7f91f85d3360b8c608c");
+      .toBe("753a02ba1a2e03e9d3cf962d48ed379a27ed5de7fcdb4516bd685cfe3fbbd5e8");
     expect(digest(source.slice(source.indexOf("const CS_SUPPORT_NUMBER"), source.indexOf("function isDuplicateEntry"))))
       .toBe("9958417070b648f5ed772419a5040494c0d0accac9ecf5f38411c4572b09ec5c");
     expect(digest(source.slice(source.indexOf("  const operationsText ="), source.indexOf("\n\n  for (const channel"))))

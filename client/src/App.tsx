@@ -65,6 +65,7 @@ const EmailInbox = lazy(() => import("./pages/EmailInbox"));
 const SenderPoliciesPage = lazy(() => import("./pages/SenderPoliciesPage"));
 const CleanerCalls = lazy(() => import("./pages/CleanerCalls"));
 const CardAuth = lazy(() => import("./pages/CardAuth"));
+const BookingPaymentLink = lazy(() => import("./pages/BookingPaymentLink"));
 const CashAppPay = lazy(() => import("./pages/CashAppPay"));
 const CashAppPayments = lazy(() => import("./pages/CashAppPayments"));
 const CleanerPortalV2 = lazy(() => import("./pages/CleanerPortalConnected"));
@@ -326,6 +327,7 @@ function Router() {
         <Route path={"/admin/ai-calls"} component={AdminAiCallsExactReviewRoute} />
         <Route path={"/admin/cleaner-calls"} component={CleanerCalls} />
         <Route path={"/pay/:token"} component={CardAuth} />
+        <Route path={"/add-payment/:token"} component={BookingPaymentLink} />
         <Route path={"/cashapp-pay/:token"} component={CashAppPay} />
         <Route path={"/admin/cashapp-pay"} component={() => <AdminPageGuard pageId="payments"><CashAppPayments /></AdminPageGuard>} />
         <Route path={"/admin/payments"} component={AdminPaymentsExactReviewRoute} />
