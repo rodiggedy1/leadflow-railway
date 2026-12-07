@@ -260,10 +260,18 @@ run("Release 1: native scheduling foundations", { timeout: 180_000 }, () => {
     await setSwitch(false);
   });
 
-  it("Skip this visit refuses the booking's own first visit, past visits and one-time bookings", async () => {
+  it("Skip this visit works on every appointment alike, the booking's own date included; refuses past visits and one-time bookings", async () => {
     const { skipNativeVisit } = await import("./bookingSkipVisitService");
     const b = await booking({ firstInDays: 3 }), past = await booking(), once = await booking({ recurrence: "one-time", firstInDays: 2 });
-    await expect(skipNativeVisit(db, { bookingId: b.id, jobId: b.firstVisitId, actorAgentId: 1 })).rejects.toThrow(/booking's own date/);
+    await extend([b.id]);
+    const before = await visitsOf(b.id);
+    const skipped = await skipNativeVisit(db, { bookingId: b.id, jobId: b.firstVisitId, actorAgentId: 1 });  // owner, 2026-12-07
+    expect(skipped).toMatchObject({ skippedJobId: b.firstVisitId, nextVisitDate: before[1].jobDate });       // the schedule continues
+    const after = await visitsOf(b.id);
+    expect(after.find((r: any) => r.id === b.firstVisitId)?.bookingStatus).toBe("cancelled");
+    expect(after.filter((r: any) => r.id !== b.firstVisitId).every((r: any) => r.bookingStatus !== "cancelled")).toBe(true);
+    const dates = after.map((r: any) => r.jobDate);
+    expect(new Set(dates).size).toBe(dates.length);
     await expect(skipNativeVisit(db, { bookingId: past.id, jobId: past.firstVisitId, actorAgentId: 1 })).rejects.toThrow(/in the past/);
     await expect(skipNativeVisit(db, { bookingId: once.id, jobId: once.firstVisitId, actorAgentId: 1 })).rejects.toThrow(/recurring booking/);
   });

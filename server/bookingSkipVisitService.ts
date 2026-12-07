@@ -26,7 +26,7 @@ export async function skipNativeVisit(db: Db, input: { bookingId: number; jobId:
     if (["cancelled", "canceled"].includes(booking.status.trim().toLowerCase())) refuse("The booking is cancelled.");
     if (booking.recurrence === "one-time" || !isRecurringBookingFrequency(job.frequency)) refuse("Only a visit of a recurring booking can be skipped. Use Cancel booking for a one-time booking.");
     if (job.jobDate < today) refuse("This visit is in the past.");
-    if (job.jobDate === booking.requestedLocalDate) refuse("This is the booking's own date (its first visit). Reschedule it, or cancel the booking.");
+    // Every appointment can be skipped alike (owner, 2026-12-07).
     const [progress] = await tx.select({ startedAt: cleanerPortalJobProgress.startedAt, jobStatus: cleanerPortalJobProgress.jobStatus })
       .from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
     if (progress && (progress.startedAt !== null || !["assigned", "new", "not_started"].includes(progress.jobStatus))) refuse("The team has already started this visit.");
