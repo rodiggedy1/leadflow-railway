@@ -160,11 +160,9 @@ run("Book again by text on a real local TiDB (fake AI texts; nothing charged)", 
     expect(run.done).toContain("Booked without a saved card (none on file).");
   });
 
-  it("stays with staff, nothing booked: no LeadFlow booking under the number; a regular schedule; a cleaning already that day; today or a past date", async () => {
+  it("stays with staff, nothing booked: no LeadFlow booking under the number; a cleaning already that day; today or a past date", async () => {
     const stranger = `+13025589${String(++seq).padStart(3, "0")}`, d = addDays(today(), 7), quote = "book again please";
     const none = await text(stranger, "Fictional Stranger", quote, ask(d, quote));
-    const regular = await customer({ frequency: "biweekly", upcoming: true });
-    const sched = await text(regular.phone, regular.name, quote, ask(d, quote));
     const busy = await customer();
     await db.insert(leadflowJobs).values({ origin: "native_booking", bookingId: busy.bookingId, jobDate: d, serviceDateTime: new Date(businessLocalDateTimeToUtcMs(d, "10:30", "America/New_York")).toISOString(),
       customerName: busy.name, customerPhone: busy.phone, jobAddress: "x", serviceName: "Deep Cleaning", bookingStatus: "assigned", teamId: team, teamName: "Fictional Team BA", jobTotalCents: 18000 } as any);
@@ -172,13 +170,27 @@ run("Book again by text on a real local TiDB (fake AI texts; nothing charged)", 
     const soon = await customer();
     const sameDay = await text(soon.phone, soon.name, quote, ask(today(), quote));
     const cases: Array<[{ id: number }, RegExp, string]> = [[none, /no earlier LeadFlow booking under this phone number/, stranger],
-      [sched, /regular biweekly schedule .+ extra cleaning/, regular.phone], [twice, /already have a cleaning on .+ second one/, busy.phone], [sameDay, /asked for today/, soon.phone]];
+      [twice, /already have a cleaning on .+ second one/, busy.phone], [sameDay, /asked for today/, soon.phone]];
     for (const [task, reason, phone] of cases) {
       const before = (await bookingsOf(phone)).length;
       expect(await runBookingAutopilot(db, task.id, fakes().deps)).toBe("not_run");
       expect((await view(task.id)).record.autopilot!.remaining.join(" ")).toMatch(reason);
       expect((await bookingsOf(phone)).length).toBe(before);
     }
+  });
+
+  // Owner, 2026-12-07: "why can't Instinct book it": a regular schedule no longer holds "book again" for staff.
+  it("a customer with a regular schedule: Instinct books the extra one-time cleaning itself; their schedule is untouched", async () => {
+    const regular = await customer({ frequency: "biweekly", upcoming: true }), d = addDays(today(), 7), quote = "book again please";
+    const { id } = await text(regular.phone, regular.name, quote, ask(d, quote));
+    const preview = (await view(id)).assessment!;
+    expect(preview).toMatchObject({ executable: true, manualReasons: [] });
+    expect(preview.warnings.join(" ")).not.toMatch(/schedule|[Cc]hoose a team/);
+    const jobsBefore = await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, regular.bookingId));
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
+    const made = (await bookingsOf(regular.phone)).find((row: any) => row.id !== regular.bookingId);
+    expect(made).toMatchObject({ requestedLocalDate: d, recurrence: "one-time" });
+    expect(await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, regular.bookingId))).toEqual(jobsBefore);
   });
 
   it("switched off: nothing happens by itself; staff Approve on the card books it the same way (once, even if pressed twice at the same time)", async () => {
@@ -207,7 +219,7 @@ run("Book again by text on a real local TiDB (fake AI texts; nothing charged)", 
   it("a booking without a team copied later still goes on the schedule (Unassigned), so the card and AI can find it", async () => {
     const c = await customer({ team: false }), date = addDays(today(), 14), quote = "please book again on the 28th";
     const { id } = await text(c.phone, c.name, quote, ask(date, quote));
-    expect((await view(id)).assessment!.warnings).toContain("The earlier booking had no team: the booking goes on as Unassigned. Choose a team.");
+    expect((await view(id)).assessment!.warnings.join(" ")).not.toMatch(/[Cc]hoose a team|no team/); // no team is normal for a new booking (owner, 2026-12-07)
     expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
     expect((await view(id)).record.autopilot!.done).toContain("On the schedule as Unassigned.");
     const made = (await bookingsOf(c.phone)).find((row: any) => row.id !== c.bookingId);
