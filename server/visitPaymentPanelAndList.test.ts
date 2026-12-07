@@ -85,6 +85,12 @@ describe("appointment payment panel: the previous green look, one place", () => 
       expect(html).toContain("bg-[#168d61]");
     }
   });
+  it("button text keeps its colour inside the Booking CRM, whose page rule sets every button's text to the drawer's near-white", () => {
+    expect(read("client/src/pages/operations-crm-review.css")).toMatch(/\.operations-crm-review button \{[^}]*color: inherit/);
+    const html = panel({ payment: { id: 5, status: "authorized", amountCents: 20000, error: null, captureBefore: null, releasable: true } }).render();
+    expect(html).toMatch(/<button[^>]*text-white![^>]*>Charge \$200\.00<\/button>/);
+    expect(html).toMatch(/<button[^>]*text-\[#276b53\]![^>]*>Release<\/button>/);
+  });
   it("no card: the previous 'Payment not started' panel", () => {
     expect(panel({}, null).render()).toContain("Payment not started");
   });

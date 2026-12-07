@@ -12,8 +12,9 @@ import { toast } from "sonner";
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const when = (ms: number | null) => ms ? new Date(ms).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 const walletLabel = (paymentMethod?: string | null) => paymentMethod === "apple_pay" ? "Apple Pay" : paymentMethod === "google_pay" ? "Google Pay" : null;
-const solid = "rounded-lg bg-[#168d61] px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50";
-const outline = "rounded-lg border border-[#a5d8c3] bg-white px-3 py-2 text-[10px] font-bold text-[#276b53] disabled:opacity-50";
+// "!" on the text colour: the Booking CRM page sets every button to the drawer's near-white text (.operations-crm-review button).
+const solid = "rounded-lg bg-[#168d61] px-3 py-2 text-[10px] font-bold text-white! disabled:opacity-50";
+const outline = "rounded-lg border border-[#a5d8c3] bg-white px-3 py-2 text-[10px] font-bold text-[#276b53]! disabled:opacity-50";
 
 export function VisitPaymentActions({ bookingId, jobId, priceCents, paymentMethod }: { bookingId: number; jobId: number; priceCents?: number | null; paymentMethod?: string | null }) {
   const utils = trpc.useUtils();
