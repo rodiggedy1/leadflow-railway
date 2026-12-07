@@ -26,6 +26,7 @@ const monthDay = (date: string, weekday = false) => new Intl.DateTimeFormat("en-
 const shortTime = (time: string) => formatBookingTime(time).replace(":00 ", " ");
 const when = (date: string, time: string | null, window: { start: string; end: string } | null = null, weekday = false) =>
   `${monthDay(date, weekday)}${window ? `, ${shortTime(window.start)}–${shortTime(window.end)}` : time ? `, ${shortTime(time)}` : ""}`;
+const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const clock = (at: number) => new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(at));
 const dayClock = (at: number) => new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
 export function instinctAge(at: number, now = Date.now()): string {
@@ -75,6 +76,70 @@ export function instinctChange(record: BookingActionRecord, weekday = false): In
   if (change?.kind === "reassign_team") return { action: "Team changed", before: change.original.teamName ?? "No team", after: change.team?.name ?? "New team",
     line: <>{change.original.teamName ? <><s>{change.original.teamName}</s> <ArrowRight aria-hidden="true" /> </> : null}<b>{change.team?.name}</b></> };
   return { action: "Booking updated", before, after: null, line: before };
+}
+
+/** "What changed" rows for the task popup (owner-approved redesign, 2026-12-07): each row names what it is, with the
+ * old value crossed out only where that value really changed (an appointment is never crossed out when only its
+ * instructions or team changed). From the record only. */
+export type InstinctChangeRow = { key: string; label: string; old: string | null; value: string; highlight?: boolean };
+export function instinctChangeRows(record: BookingActionRecord): InstinctChangeRow[] {
+  const execution = record.execution, request = record.request, type = request.type;
+  const rows: Array<InstinctChangeRow | null> = [];
+  if (type === "book_again") {
+    const after = execution ? when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow, true) : when(request.visitDate, request.newTime, null, true);
+    rows.push({ key: "booking", label: execution ? "New booking" : "Requested booking", old: null, value: execution ? `${after} · ${execution.publicBookingNumber}` : after });
+    const from = execution?.bookAgain?.sourcePublicBookingNumber ?? null;
+    if (from) rows.push({ key: "from", label: "Copied from", old: null, value: from });
+    return rows.filter(Boolean) as InstinctChangeRow[];
+  }
+  if (!execution) {
+    const appointment = when(request.visitDate, null, null, true);
+    rows.push({ key: "appointment", label: "Appointment", old: null, value: appointment });
+    if (type === "reschedule_visit" && request.newDate) rows.push({ key: "requested", label: "Requested", old: null, value: when(request.newDate, request.newTime ?? null, null, true) });
+    if (type === "cancel_visit") rows.push({ key: "requested", label: "Requested", old: null, value: "Cancel this appointment" });
+    if (type === "skip_visit") rows.push({ key: "requested", label: "Requested", old: null, value: "Skip this appointment" });
+    if (type === "update_instructions" && request.instructions) rows.push({ key: "instructions", label: "Requested instructions", old: null, value: request.instructions, highlight: true });
+    if (type === "reassign_team" && request.teamName) rows.push({ key: "team", label: "Requested team", old: null, value: request.teamName });
+    return rows.filter(Boolean) as InstinctChangeRow[];
+  }
+  const change = execution.change, before = when(execution.previous.date, execution.previous.time, null, true);
+  if (type === "reschedule_visit" && !execution.expected.cancelled) {
+    rows.push({ key: "appointment", label: "Appointment", old: before, value: when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow, true) });
+    if (execution.series) rows.push({ key: "scope", label: "Applies to", old: null, value: "This and every later appointment" });
+  } else if (type === "cancel_visit" || execution.expected.cancelled) {
+    rows.push({ key: "appointment", label: "Appointment", old: before, value: "Cancelled" });
+  } else if (change?.kind === "skip_visit") {
+    rows.push({ key: "appointment", label: "Skipped", old: null, value: before });
+    if (change.continuation) rows.push({ key: "next", label: "Next cleaning", old: null, value: when(change.continuation.date, change.continuation.time, null, true) });
+  } else if (change?.kind === "update_instructions") {
+    rows.push({ key: "appointment", label: "Appointment", old: null, value: before });
+    rows.push({ key: "instructions", label: "Cleaning instructions", old: null, value: change.instructions ?? "Instructions added", highlight: true });
+    if (change.extras) {
+      rows.push({ key: "extras", label: "Extras", old: null, value: change.extras.items.map(item => `${item.action === "add" ? "Added" : "Removed"} ${item.label}${item.quantity > 1 ? ` ×${item.quantity}` : ""}`).join(" · ") });
+      if (change.extras.beforeCents !== change.extras.afterCents) rows.push({ key: "price", label: "Price", old: money(change.extras.beforeCents), value: money(change.extras.afterCents) });
+    }
+    rows.push({ key: "scope", label: "Applies to", old: null, value: change.scope === "future" ? "This and every later appointment" : "This appointment only" });
+  } else if (change?.kind === "reassign_team") {
+    rows.push({ key: "appointment", label: "Appointment", old: null, value: before });
+    rows.push({ key: "team", label: "Team", old: change.original.teamName, value: change.team?.name ?? "New team" });
+    rows.push({ key: "scope", label: "Applies to", old: null, value: change.scope === "future" ? "This and every later appointment" : "This appointment only" });
+  } else rows.push({ key: "appointment", label: "Appointment", old: null, value: before });
+  return rows.filter(Boolean) as InstinctChangeRow[];
+}
+
+/** One plain sentence for the top of the task popup: what Instinct did, then only the follow-ups its record says happened. */
+export function instinctSummary(state: InstinctState): string {
+  const { record, run, tone } = state;
+  const change = instinctChange(record, true);
+  if (!record.execution) return tone === "failed" ? `Instinct couldn't make this change${run.remaining[0] ? `: ${run.remaining[0]}` : "."}` : `${change.action}.`;
+  const steps = instinctSteps(record);
+  const team = steps.find(step => step.key === "team"), customer = steps.find(step => step.key === "customer");
+  const target = record.request.type === "book_again" ? ` for ${change.after}` : change.before && record.request.type !== "reassign_team" ? ` for ${change.before}` : "";
+  const parts = [`${change.action}${target}.`];
+  if (team?.state === "ok") parts.push(record.request.type === "book_again" ? `Assigned to ${team.detail}.` : `${record.teamNotice?.teamName ? `${record.teamNotice.teamName}'s team` : "The team"} was texted.`);
+  if (customer?.state === "ok") parts.push(record.request.type === "book_again" ? "The customer got the booking confirmation." : "The customer got a confirmation.");
+  if (tone !== "handled" && run.remaining.length) parts.push(`Still needs staff: ${run.remaining[0]}${run.remaining.length > 1 ? ` (+${run.remaining.length - 1} more)` : ""}.`);
+  return parts.join(" ");
 }
 
 /** Execution timeline: one step per record entry that exists. ok = recorded as done; warn = may have happened / still
@@ -190,44 +255,53 @@ export function InstinctCompactCard({ task, state, placement, now = Date.now(), 
   </div>;
 }
 
-/** Expanded task: the autonomous execution, step by step, above the existing booking-change card and its controls. */
+/** Expanded task (inside the task popup; owner-approved redesign 2026-12-07): one summary sentence, what the customer
+ * said (and Instinct's reply), what changed (rows, the old value crossed out only where it changed), the steps folded
+ * into one line (opened automatically when one needs attention), and what still needs staff. Display only. */
 export function InstinctCompletionDetail({ task, state }: { task: CustomerTask; state: InstinctState }) {
   const { record, run, tone, reviewed } = state;
-  const change = instinctChange(record, true);
+  const rows = instinctChangeRows(record);
   const steps = instinctSteps(record);
   const reveal = useInstinctReveal(`detail:${task.id}:${run.at}`, run.completedAt ?? run.at);
   const request = task.sourceText?.trim();
-  const heading = tone === "handled" ? "Consider it handled." : tone === "partial" ? "Partially handled by Instinct" : "Instinct couldn't complete this";
-  return <section className={`ici-detail ici-${tone}${reveal ? " ici-reveal" : ""}`} role="status" aria-label="Instinct autonomous execution">
-    <header className="ici-detail-head">
+  const reply = task.reply?.status === "sent" ? task.reply.text.trim() : "";
+  const problems = steps.filter(step => step.state !== "ok");
+  const lastAt = steps.reduce((latest, step) => Math.max(latest, step.at ?? 0), 0);
+  const stepState: InstinctStep["state"] = problems.some(step => step.state === "fail") ? "fail" : problems.length ? "warn" : "ok";
+  const stepLine = problems.length === 0 ? `All ${steps.length} step${steps.length === 1 ? "" : "s"} done${lastAt ? ` at ${clock(lastAt)}` : ""}`
+    : `${steps.length - problems.length} of ${steps.length} steps done · ${problems.length} need${problems.length === 1 ? "s" : ""} attention`;
+  return <section className={`ici-detail ici-detail-v2 ici-${tone}${reveal ? " ici-reveal" : ""}`} role="status" aria-label="Instinct autonomous execution">
+    <header className="ici-v2-head">
       <span className="ici-detail-icon" aria-hidden="true"><Sparkles /></span>
-      <div><small>Autonomous execution</small><h4>{heading}</h4></div>
+      <div><small>{toneWord(state)}</small><p className="ici-summary">{instinctSummary(state)}</p></div>
     </header>
-    {request && <div className="ici-request"><span>Customer request</span><p>“{request}”</p></div>}
-    <div className="ici-action">
-      <span>{record.execution ? "Completed action" : "Requested action"}</span>
-      <strong>{change.action}</strong>
-      {(change.before || change.after) && <div className="ici-compare">
-        {change.before && <div className="ici-before"><small>Before</small><span>{change.before}</span></div>}
-        {change.before && change.after && <ArrowRight className="ici-compare-arrow" aria-hidden="true" />}
-        {change.after && <div className="ici-after"><small>{record.execution ? "After" : "Requested"}</small><span>{change.after}</span></div>}
-      </div>}
+    {request && <div className="ici-v2-block"><h5>Customer said</h5>
+      <p className="ici-bubble">{request}</p>
+      {reply && <p className="ici-bubble ici-bubble-out"><small>Instinct replied</small>{reply}</p>}
+    </div>}
+    <div className="ici-v2-block"><h5>{record.execution ? "What changed" : "What was requested"}</h5>
+      <dl className="ici-rows">{rows.map(row => <div key={row.key} className={`ici-row${row.highlight ? " ici-row-highlight" : ""}`}>
+        <dt>{row.label}</dt>
+        <dd>{row.old && row.old !== row.value && <s className="ici-old">{row.old}</s>}<span className="ici-new">{row.value}</span></dd>
+      </div>)}</dl>
     </div>
-    <ol className="ici-steps" aria-label="Execution timeline">
-      {steps.map((step, index) => <li key={step.key} className={`ici-step ici-step-${step.state}`} style={{ ["--i" as string]: index }}>
-        <span className="ici-step-mark"><StepIcon state={step.state} /></span>
-        <div><span>{step.label}</span>{step.detail && <small>{step.detail}</small>}</div>
-        {step.at ? <time dateTime={new Date(step.at).toISOString()} title={dayClock(step.at)}>{clock(step.at)}</time> : null}
-      </li>)}
-    </ol>
+    <details className="ici-v2-block ici-steps-box" open={problems.length > 0 || undefined}>
+      <summary><span className={`ici-step-mark ici-step-${stepState}`}><StepIcon state={stepState} /></span><b>{stepLine}</b><em>Details</em></summary>
+      <ol className="ici-steps" aria-label="Execution timeline">
+        {steps.map((step, index) => <li key={step.key} className={`ici-step ici-step-${step.state}`} style={{ ["--i" as string]: index }}>
+          <span className="ici-step-mark"><StepIcon state={step.state} /></span>
+          <div><span>{step.label}</span>{step.detail && <small>{step.detail}</small>}</div>
+          {step.at ? <time dateTime={new Date(step.at).toISOString()} title={dayClock(step.at)}>{clock(step.at)}</time> : null}
+        </li>)}
+      </ol>
+    </details>
     {run.remaining.length > 0 && <div className="ici-todo"><span>{tone === "failed" ? "Why it stopped" : "Still needs staff"}</span>
       <ul>{run.remaining.map((line, index) => <li key={index}>{line}</li>)}</ul></div>}
     <p className={`ici-review-state${reviewed ? " is-reviewed" : ""}`}>
       {reviewed ? <><Check aria-hidden="true" />Reviewed and marked done by {task.completedBy?.name ?? "staff"}{task.completedAt ? ` · ${dayClock(task.completedAt)}` : ""}</>
-        : tone === "handled" ? <>Awaiting staff review · Everything above is already done. Review it, then use Mark done. Nothing is done or sent again.</>
-        : <>Awaiting staff action · Finish the items above, then use Mark done.</>}
+        : tone === "handled" ? <>Needs your review · Everything above is already done. Check it, then use Mark done. Nothing is done or sent again.</>
+        : <>Needs staff action · Finish the items above, then use Mark done.</>}
     </p>
-    <p className="ici-signature">{run.completedAt ? `Completed ${dayClock(run.completedAt)}` : `Stopped ${dayClock(run.at)}`} · Instinct</p>
   </section>;
 }
 

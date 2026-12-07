@@ -185,7 +185,7 @@ export function ClaudeSmsConversationTasks({ sessionId, children }: { sessionId:
   return <>
     {children(afterMessage)}
     <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) setSelectedId(null); }}>
-      <DialogContent className="cct-confirm-dialog cct-related-task-dialog" onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus({ preventScroll: true }); }}><DialogTitle>Task details</DialogTitle><DialogDescription>Existing task from this SMS conversation</DialogDescription>
+      <DialogContent className="cct-task-popup cct-related-task-dialog" onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus({ preventScroll: true }); }}><DialogTitle className="sr-only">Task details</DialogTitle><DialogDescription className="sr-only">Existing task from this SMS conversation</DialogDescription>
         <TaskContext.Provider value={{ ...context, onOpenConversation: () => setSelectedId(null) }}>
           {selected && <ClaudeCustomerTaskStreamCard taskId={selected.id} defaultExpanded />}
         </TaskContext.Provider>
@@ -360,6 +360,11 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [expanded, setExpanded] = useState(defaultExpanded);
+  // Task popup (owner-approved, 2026-12-07): a card in the list or the chat opens the whole task in a popup; inside the popup
+  // (and in the conversation's task dialog) the same card is shown open ("inline"), with Claim / Take over / Mark done.
+  const inline = defaultExpanded;
+  const [popupOpen, setPopupOpen] = useState(false);
+  const open = () => { if (inline) setExpanded(true); else setPopupOpen(true); };
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -409,9 +414,29 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   ].sort((a, b) => a.at - b.at);
   const sourceLabel = call ? call.provider === "openphone" ? "Call evidence" : "Caller evidence" : "email" in task ? "Customer email" : "Customer text";
   const canOpenConversation = !call && Boolean(onOpenConversation) && ("email" in task ? Boolean(task.email.threadId) : typeof task.sessionId === "number" && Number.isSafeInteger(task.sessionId) && task.sessionId > 0);
+  // Claim / Take over / Mark done: the same buttons on the card and in the popup footer (owner, 2026-12-07: never removed).
+  const taskButtons = <>
+    {task.status === "unclaimed" && <button type="button" className="cct-primary" disabled={busy || !callerId}
+      onClick={() => void update(() => actions.claim(task.id))}>{busy ? <><Loader2 aria-hidden="true" />Claiming…</> : "Claim"}</button>}
+    {task.status === "claimed" && !mine && task.owner && <button type="button" className="cct-primary" disabled={busy || !callerId}
+      title={`Take over from ${task.owner.name}`} onClick={() => void update(() => actions.claim(task.id, task.owner!.id))}>
+      {busy ? <><Loader2 aria-hidden="true" />Taking over…</> : "Take over"}</button>}
+    {editable && <button type="button" className={inline && expanded ? "cct-primary" : undefined} disabled={busy || !canComplete} title="Confirm all actions in this task are complete"
+      onClick={() => { if (!canComplete || busy) return; setError(""); setNote(""); setConfirmOpen(true); }}>Mark done</button>}
+  </>;
+  const conversationLink = "call" in task ? <CustomerTaskCallEvidence task={task} /> : <button type="button" className="cct-conversation-link" disabled={!canOpenConversation}
+    onClick={() => { if (canOpenConversation && onOpenConversation) onOpenConversation(task); }}>Open full conversation</button>;
   return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}`} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
-    {compactInstinct ? <InstinctCompactCard task={task} state={instinct!} placement={placement} now={now} onReview={() => setExpanded(true)} />
-      : compactWork ? <InstinctWorkCard task={task} at={handledAt!} placement={placement} now={now} onReview={() => setExpanded(true)} /> : <>
+    {compactInstinct ? <InstinctCompactCard task={task} state={instinct!} placement={placement} now={now} onReview={open} />
+      : compactWork ? <InstinctWorkCard task={task} at={handledAt!} placement={placement} now={now} onReview={open} /> : inline && expanded ? <>
+    <header className="cct-popup-head">
+      <span className="cct-popup-avatar" aria-hidden="true">{initials(name)}</span>
+      <div className="cct-popup-who"><strong>{name}</strong>
+        <small>{contact ? `${contact} · ` : ""}{channel} · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></small></div>
+      <span className={`cct-popup-chip cct-popup-chip-${done ? "done" : task.owner ? "claimed" : "open"}`}>{done ? `Done · ${task.completedBy?.name || "Staff"}` : task.owner ? `Claimed by ${task.owner.name}` : "Unclaimed"}</span>
+    </header>
+    <p className="cct-popup-title">{task.title}</p>
+    </> : <>
     <header className="cct-card-heading">
       <span className="cct-task-icon" aria-hidden="true">{done ? <CheckCircle2 /> : <ClipboardList />}</span>
       <div className="cct-card-title">
@@ -419,22 +444,16 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
         <small className="cct-card-meta">{name} · {channel} · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></small>
         {expanded && contact && <small className="cct-customer-phone">{contact}</small>}
       </div>
-      <button type="button" className="cct-expand" aria-expanded={expanded} aria-label={expanded ? "Collapse task" : "Expand task"} onClick={() => setExpanded((open) => !open)}>
+      {inline ? <button type="button" className="cct-expand" aria-expanded={expanded} aria-label={expanded ? "Collapse task" : "Expand task"} onClick={() => setExpanded((value) => !value)}>
         {expanded ? <ChevronUp /> : <ChevronDown />}</button>
+        : <button type="button" className="cct-expand" aria-haspopup="dialog" aria-label="Open task" onClick={open}><ChevronDown /></button>}
     </header>
     {!expanded && status && <p className={`cbc-status cbc-status-${status.tone}`}>{status.tone === "done" ? <CheckCircle2 aria-hidden="true" /> : status.tone === "warning" ? <AlertTriangle aria-hidden="true" /> : <Clock3 aria-hidden="true" />}{status.text}</p>}
     <div className="cct-card-status">
       <span>{done ? `Completed by ${task.completedBy?.name || "Staff"}` : task.owner ? `Claimed by ${task.owner.name}` : "Unclaimed"}</span>
-      {task.status === "unclaimed" && <button type="button" className="cct-primary" disabled={busy || !callerId}
-        onClick={() => void update(() => actions.claim(task.id))}>{busy ? <><Loader2 aria-hidden="true" />Claiming…</> : "Claim"}</button>}
-      {task.status === "claimed" && !mine && task.owner && <button type="button" className="cct-primary" disabled={busy || !callerId}
-        title={`Take over from ${task.owner.name}`} onClick={() => void update(() => actions.claim(task.id, task.owner!.id))}>
-        {busy ? <><Loader2 aria-hidden="true" />Taking over…</> : "Take over"}</button>}
-      {editable && <button type="button" disabled={busy || !canComplete} title="Confirm all actions in this task are complete"
-        onClick={() => { if (!canComplete || busy) return; setError(""); setNote(""); setConfirmOpen(true); }}>Mark done</button>}
+      {taskButtons}
     </div>
-    {"call" in task ? <CustomerTaskCallEvidence task={task} /> : <button type="button" className="cct-conversation-link" disabled={!canOpenConversation}
-      onClick={() => { if (canOpenConversation && onOpenConversation) onOpenConversation(task); }}>Open full conversation</button>}
+    {conversationLink}
     </>}
     {expanded && <div className="cct-card-body">
       {showRequest && <section className="cct-block"><h5>Customer request</h5><p className="cct-verbatim cct-request">{task.sourceText}</p></section>}
@@ -465,6 +484,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       </details>
     </div>}
     {error && !confirmOpen && <p className="cct-feedback" role="alert">{error}</p>}
+    {inline && expanded && <footer className="cct-popup-foot">{conversationLink}<div className="cct-popup-actions">{taskButtons}</div></footer>}
     <Dialog open={confirmOpen} onOpenChange={(open) => { if (!busy) setConfirmOpen(open); }}>
       <DialogContent className="cct-confirm-dialog"><DialogTitle><AlertTriangle aria-hidden="true" className="cct-confirm-icon" />Confirm task completion</DialogTitle>
         <DialogDescription className="sr-only">Staff confirmation only</DialogDescription>
@@ -475,5 +495,16 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
           }} />
       </DialogContent>
     </Dialog>
+    {!inline && <Dialog open={popupOpen} onOpenChange={setPopupOpen}>
+      <DialogContent className="cct-task-popup">
+        <DialogTitle className="sr-only">Task: {task.title}</DialogTitle>
+        <DialogDescription className="sr-only">{name} · {channel}</DialogDescription>
+        {popupOpen && <TaskCard task={task} callerId={callerId} pending={pending} actions={actions} placement={placement} now={now} defaultExpanded
+          onOpenConversation={onOpenConversation ? (opened) => { setPopupOpen(false); onOpenConversation(opened); } : undefined} />}
+      </DialogContent>
+    </Dialog>}
   </article>;
 }
+
+/** Up to two initials for the popup's customer badge. */
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]!.toUpperCase()).join("") || "?";
