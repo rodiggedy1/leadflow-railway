@@ -185,7 +185,7 @@ export function ClaudeSmsConversationTasks({ sessionId, children }: { sessionId:
   return <>
     {children(afterMessage)}
     <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) setSelectedId(null); }}>
-      <DialogContent className="cct-task-popup cct-related-task-dialog" onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus({ preventScroll: true }); }}><DialogTitle className="sr-only">Task details</DialogTitle><DialogDescription className="sr-only">Existing task from this SMS conversation</DialogDescription>
+      <DialogContent className="cct-task-popup cct-related-task-dialog" onOpenAutoFocus={focusPopup} onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus({ preventScroll: true }); }}><DialogTitle className="sr-only">Task details</DialogTitle><DialogDescription className="sr-only">Existing task from this SMS conversation</DialogDescription>
         <TaskContext.Provider value={{ ...context, onOpenConversation: () => setSelectedId(null) }}>
           {selected && <ClaudeCustomerTaskStreamCard taskId={selected.id} defaultExpanded />}
         </TaskContext.Provider>
@@ -432,10 +432,11 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     <header className="cct-popup-head">
       <span className="cct-popup-avatar" aria-hidden="true">{initials(name)}</span>
       <div className="cct-popup-who"><strong>{name}</strong>
-        <small>{contact ? `${contact} · ` : ""}{channel} · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></small></div>
+        <small>{contact ? `${displayContact(contact)} · ` : ""}{channel} · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></small></div>
       <span className={`cct-popup-chip cct-popup-chip-${done ? "done" : task.owner ? "claimed" : "open"}`}>{done ? `Done · ${task.completedBy?.name || "Staff"}` : task.owner ? `Claimed by ${task.owner.name}` : "Unclaimed"}</span>
     </header>
-    <p className="cct-popup-title">{task.title}</p>
+    {/* An Instinct task's headline already says what this is about (each fact once). */}
+    {!instinct && <p className="cct-popup-title">{task.title}</p>}
     </> : <>
     <header className="cct-card-heading">
       <span className="cct-task-icon" aria-hidden="true">{done ? <CheckCircle2 /> : <ClipboardList />}</span>
@@ -472,13 +473,14 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
           </div>
         </li>;
       })}</ul></section>}
-      <details className="cct-details"><summary>{call ? sourceLabel : <>{sourceLabel} &amp; acknowledgment</>}<ChevronDown /></summary><div className="cct-details-body">
+      {/* The Instinct view already shows the customer's words. */}
+      {!instinct && <details className="cct-details"><summary>{call ? sourceLabel : <>{sourceLabel} &amp; acknowledgment</>}<ChevronDown /></summary><div className="cct-details-body">
         <section className="cct-source-message"><h5>{sourceLabel}</h5>{"email" in task && task.email.bodyFormat === "html"
           ? <div className="cct-verbatim" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(task.sourceText, { USE_PROFILES: { html: true }, FORBID_ATTR: ["style", "color", "bgcolor"] }) }} />
           : <p className="cct-verbatim">{task.sourceText}</p>}</section>
         {!call && <section className={`cct-reply cct-reply-${task.reply.status}`}><h5>Acknowledgment · {customerTaskReplyStatus(task.reply.status)}</h5>
           <p className="cct-verbatim">{task.reply.text}</p></section>}
-      </div></details>
+      </div></details>}
       <details className="cct-details"><summary><span><History aria-hidden="true" />Activity history ({history.length})</span><ChevronDown /></summary>
         <ul className="cct-log">{history.map((entry, index) => <li key={index}><time dateTime={new Date(entry.at).toISOString()}>{taskTimestamp(entry.at)}</time><span>{entry.text}</span></li>)}</ul>
       </details>
@@ -496,7 +498,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       </DialogContent>
     </Dialog>
     {!inline && <Dialog open={popupOpen} onOpenChange={setPopupOpen}>
-      <DialogContent className="cct-task-popup">
+      <DialogContent className="cct-task-popup" onOpenAutoFocus={focusPopup}>
         <DialogTitle className="sr-only">Task: {task.title}</DialogTitle>
         <DialogDescription className="sr-only">{name} · {channel}</DialogDescription>
         {popupOpen && <TaskCard task={task} callerId={callerId} pending={pending} actions={actions} placement={placement} now={now} defaultExpanded
@@ -506,5 +508,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   </article>;
 }
 
-/** Up to two initials for the popup's customer badge. */
-const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]!.toUpperCase()).join("") || "?";
+/** Up to two initials for the popup's customer badge, from words only ("Dana (Staging Test)" → "DS"). */
+const initials = (name: string) => name.split(/[^A-Za-z\u00C0-\u024F'’-]+/).filter(word => /^[A-Za-z\u00C0-\u024F]/.test(word)).slice(0, 2).map(word => word[0]!.toUpperCase()).join("") || "?";
+/** A US number reads as (202) 555-0104 in the popup header; anything else (email, other countries) as stored. */
+const displayContact = (contact: string) => { const us = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(contact); return us ? `(${us[1]}) ${us[2]}-${us[3]}` : contact; };
+/** The popup itself takes focus when it opens (not its first link or button, which would show a focus ring). */
+const focusPopup = (event: Event) => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true }); };

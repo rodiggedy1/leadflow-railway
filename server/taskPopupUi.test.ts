@@ -37,7 +37,7 @@ describe("task popup: inside the popup", () => {
   it("unclaimed: the customer at the top, Claim in the footer next to Open full conversation", async () => {
     const html = await render({ task: task(), defaultExpanded: true });
     expect(html).toContain('<span class="cct-popup-avatar" aria-hidden="true">JE</span>');
-    expect(html).toContain("<strong>Jordan Ellis</strong>"); expect(html).toContain("+12025550148 · SMS");
+    expect(html).toContain("<strong>Jordan Ellis</strong>"); expect(html).toContain("(202) 555-0148 · SMS");
     expect(html).toContain('<span class="cct-popup-chip cct-popup-chip-open">Unclaimed</span>');
     expect(html).toContain('<p class="cct-popup-title">Update parking instructions</p>');
     expect(footer(html)).toContain("Open full conversation"); expect(footer(html)).toContain(">Claim</button>");
@@ -60,6 +60,13 @@ describe("task popup: inside the popup", () => {
   });
 });
 
+describe("task popup: header details", () => {
+  it("initials from words only, and a US number written the usual way", async () => {
+    const html = await render({ task: task({ customerName: "Dana (Staging Test)", customerPhone: "+12025550104" }), defaultExpanded: true });
+    expect(html).toContain('<span class="cct-popup-avatar" aria-hidden="true">DS</span>'); expect(html).toContain("(202) 555-0104 · SMS");
+  });
+});
+
 describe("task popup: the card in the list", () => {
   it("keeps Claim and Mark done on the card; the arrow opens the popup instead of expanding in the narrow panel", async () => {
     const open = await render({ task: task() });
@@ -70,9 +77,9 @@ describe("task popup: the card in the list", () => {
   });
   it("the popup reuses the same card (same claim/complete handlers) and the conversation's task dialog uses the same popup", () => {
     const source = readFileSync("client/src/components/ClaudeCustomerTasks.tsx", "utf8");
-    expect(source).toContain('<DialogContent className="cct-task-popup">');
+    expect(source).toContain('<DialogContent className="cct-task-popup" onOpenAutoFocus={focusPopup}>');
     expect(source).toContain("{popupOpen && <TaskCard task={task} callerId={callerId} pending={pending} actions={actions} placement={placement} now={now} defaultExpanded");
-    expect(source).toContain('<DialogContent className="cct-task-popup cct-related-task-dialog"');
+    expect(source).toContain('<DialogContent className="cct-task-popup cct-related-task-dialog" onOpenAutoFocus={focusPopup}');
     // Mark done still goes through the existing confirmation (ticked box) before anything is saved.
     expect(source).toContain("<TaskCompletionConfirm task={task} note={note} pending={busy} error={error} allowed={canComplete}");
     expect(source.match(/actions\.complete\(/g)?.length).toBe(1); expect(source.match(/actions\.claim\(/g)?.length).toBe(2);
