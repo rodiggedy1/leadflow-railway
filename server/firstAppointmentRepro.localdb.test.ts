@@ -1,6 +1,6 @@
-// First-appointment audit (owner, 2026-12-06): reproductions of six reported problems, through the real staff, Day Board,
-// payment and team-app procedures. Each test asserts TODAY'S behaviour, so it passes while the problem exists; the fix
-// for each problem flips the marked assertions. Real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1 only),
+// First-appointment audit (owner, 2026-12-06): six reported problems, through the real staff, Day Board, payment and
+// team-app procedures. Problems 1–3 (payments) are fixed in Phase 1 (owner, 2026-12-07) and their tests now assert the
+// fixed behaviour (marked FIXED); problems 4–6 still assert today's behaviour (marked REPRODUCED) until Phase 2. Real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1 only),
 // invented data, a FAKE Stripe (no network), every text recorded and never sent. Skipped otherwise.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -91,6 +91,22 @@ async function weeklyCardBooking(first = addDays(today, 3)) {
   const third = await visit(addDays(first, 14), 18000);
   return { b, phone, customer: `cus_first_${n}`, first, firstVisit, second, third };
 }
+/** A payment taken BEFORE Phase 1 with the booking's own buttons (they take no new payments now): a hold or a charge,
+ * recorded against the booking's payment profile exactly as the old Place hold / Charge did. */
+async function legacyBookingPayment(s: { b: number; customer: string }, status: "authorized" | "captured" | "cancelled" | "failed", cents = 20000) {
+  const [profile] = await db.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, s.b));
+  const intent = status === "failed" ? null : await fake.stripe.paymentIntents.create({ amount: cents, customer: s.customer, capture_method: status === "captured" ? undefined : "manual",
+    metadata: { source: "leadflow_booking", bookingId: String(s.b) } }, { idempotencyKey: `legacy:${s.b}:${status}:${randomUUID()}` });
+  if (status === "cancelled") await fake.stripe.paymentIntents.cancel(intent!.id);
+  const booking = await bookingOf(s.b);
+  await db.insert(paymentAuthorizations).values({ bookingPaymentProfileId: profile.id, customerName: booking.customerName, customerPhone: booking.customerPhone,
+    stripeCustomerId: s.customer, stripePaymentMethodId: profile.stripePaymentMethodId, stripePaymentIntentId: intent?.id ?? null, amountCents: cents,
+    operation: status === "captured" ? "direct_charge" : "authorization", status } as any);
+  const profileStatus = status === "cancelled" ? "card_on_file" : status;
+  await db.update(bookingPaymentProfiles).set({ paymentStatus: profileStatus }).where(eq(bookingPaymentProfiles.id, profile.id));
+  fake.state.calls.length = 0;
+}
+const visitsOf = async (bookingId: number) => (await (await payments()).visits.forBooking({ bookingId })).visits;
 const editPrice = async (bookingId: number, date: string, from: number, to: number, revision = 0) => (await bookingsApi()).updateManualAmount({
   bookingId, expectedDate: date, expectedAmountCents: from, expectedRevision: revision, amountCents: to, scope: "visit", requestId: randomUUID() });
 
@@ -120,86 +136,208 @@ run("First-appointment problems: reproductions on a local database", { timeout: 
   afterAll(async () => { await pool?.end(); });
   beforeEach(() => { process.env.DATABASE_URL = url; fake.state.calls.length = 0; sent.sms.length = 0; });
 
-  it("1. Wrong charge amount: the booking's Charge (and Capture) take the original $200 after staff lowered the first cleaning to $150", async () => {
-    // a) Price lowered, then "Charge $…" on the booking.
+  it("1. FIXED: the charge follows the selected appointment's current price; an earlier booking hold captures no more than it", async () => {
+    // a) Price lowered to $150, then the first appointment's own Pre-authorize → Charge (the booking's Charge takes no new payment).
     const a = await weeklyCardBooking();
     await editPrice(a.b, a.first, 20000, 15000);
-    expect((await job(a.firstVisit)).jobTotalCents).toBe(15000); // the appointment's own price is $150
+    expect((await job(a.firstVisit)).jobTotalCents).toBe(15000);
     const pay = await payments();
-    await pay.chargeSavedCard({ bookingId: a.b, confirmed: true });
-    expect(creates().map(p => p.amount)).toEqual([20000]); // REPRODUCED: Stripe was asked for $200, not $150
-    expect(takenFromCard(a.customer)).toBe(20000);
+    await expect(pay.chargeSavedCard({ bookingId: a.b, confirmed: true })).rejects.toThrow(/each appointment has its own Pre-authorize button/);
+    expect(creates()).toEqual([]);
+    const held = await pay.visits.preauthorize({ bookingId: a.b, jobId: a.firstVisit, expectedAmountCents: 15000, confirmed: true });
+    await pay.visits.charge({ bookingId: a.b, paymentId: held.id, expectedAmountCents: 15000, confirmed: true });
+    expect(creates().map(p => p.amount)).toEqual([15000]); // FIXED
+    expect(takenFromCard(a.customer)).toBe(15000);
 
-    // b) Hold placed at $200, price then lowered to $150, then "Capture".
-    fake.state.calls.length = 0;
+    // b) A hold placed at $200 from the booking before Phase 1, price then lowered to $150, then "Capture".
     const b = await weeklyCardBooking();
-    await pay.placeHold({ bookingId: b.b, confirmed: true });
-    expect(creates().map(p => p.amount)).toEqual([20000]);
+    await legacyBookingPayment(b, "authorized", 20000);
     await editPrice(b.b, b.first, 20000, 15000);
-    await pay.captureHold({ bookingId: b.b, confirmed: true });
-    expect(captures()).toEqual([20000]); // REPRODUCED: captured $200 although the appointment now costs $150
-    expect(takenFromCard(b.customer)).toBe(20000);
-
-    // For comparison: a LATER appointment's Charge takes that appointment's current price.
-    fake.state.calls.length = 0;
-    const c = await weeklyCardBooking();
-    const held = await pay.visits.preauthorize({ bookingId: c.b, jobId: c.second, expectedAmountCents: 18000, confirmed: true });
-    await editPrice(c.b, addDays(c.first, 7), 18000, 15000);
-    await pay.visits.charge({ bookingId: c.b, paymentId: held.id, expectedAmountCents: 15000, confirmed: true });
-    expect(captures()).toEqual([15000]);
+    expect(await pay.getForBooking({ bookingId: b.b })).toMatchObject({ holdCaptureAmountCents: 15000, holdCaptureRefused: null });
+    await pay.captureHold({ bookingId: b.b, confirmed: true, expectedAmountCents: 15000 });
+    expect(captures()).toEqual([15000]); // FIXED
+    expect(takenFromCard(b.customer)).toBe(15000);
+    const [recorded] = await db.select().from(paymentAuthorizations).where(eq(paymentAuthorizations.stripeCustomerId, b.customer));
+    expect(recorded).toMatchObject({ status: "captured", amountCents: 15000 });
   });
 
-  it("2. Double billing: after the first appointment is moved on the Day Board, the same cleaning can be charged twice and invoiced twice", async () => {
+  it("2. FIXED: a cleaning paid or held from the booking's old buttons cannot be paid again from its appointment, even after a Day Board move", async () => {
     const s = await weeklyCardBooking();
+    await legacyBookingPayment(s, "authorized", 20000);
     const moved = addDays(s.first, 1);
     await (await dayBoard()).update({ jobId: s.firstVisit, jobDate: moved, rescheduleMode: "visit" });
-    expect(await job(s.firstVisit)).toMatchObject({ jobDate: moved, bookingStatus: "assigned" });
-    expect((await bookingOf(s.b)).requestedLocalDate).toBe(s.first); // the booking's own date did not move with it
     const pay = await payments();
-    // The appointment list now offers this same cleaning its own payment buttons ...
-    const state = await pay.visits.forBooking({ bookingId: s.b });
-    expect(state.visits.find((v: any) => v.jobId === s.firstVisit)).toMatchObject({ firstVisit: false, amountCents: 20000 });
-
-    // ... and BOTH payment systems accept it: the booking's hold (for "the first visit") and the appointment's own hold.
-    await pay.placeHold({ bookingId: s.b, confirmed: true });
-    const visitHold = await pay.visits.preauthorize({ bookingId: s.b, jobId: s.firstVisit, expectedAmountCents: 20000, confirmed: true });
-    expect(visitHold.status).toBe("authorized");
+    expect((await visitsOf(s.b)).find((v: any) => v.jobId === s.firstVisit)).toMatchObject({ paidFromBooking: expect.stringContaining("hold from the booking's payment section") });
+    await expect(pay.visits.preauthorize({ bookingId: s.b, jobId: s.firstVisit, expectedAmountCents: 20000, confirmed: true })).rejects.toThrow(/hold from the booking's payment section/); // FIXED
     await pay.captureHold({ bookingId: s.b, confirmed: true });
-    await pay.visits.charge({ bookingId: s.b, paymentId: visitHold.id, expectedAmountCents: 20000, confirmed: true });
-    expect(captures()).toEqual([20000, 20000]); // REPRODUCED: one $200 cleaning, charged twice
-    expect(takenFromCard(s.customer)).toBe(40000);
-    const recorded = await db.select().from(paymentAuthorizations).where(eq(paymentAuthorizations.status, "captured"));
-    const customerName = (await bookingOf(s.b)).customerName;
-    expect(recorded.filter((row: any) => row.customerName === customerName)).toHaveLength(2);
+    await expect(pay.visits.preauthorize({ bookingId: s.b, jobId: s.firstVisit, expectedAmountCents: 20000, confirmed: true })).rejects.toThrow(/already paid from the booking's payment section/); // FIXED
+    expect(captures()).toEqual([20000]);
+    expect(takenFromCard(s.customer)).toBe(20000); // one $200 cleaning, charged once
+    // The booking's other appointments are not affected by that earlier payment.
+    const later = await pay.visits.preauthorize({ bookingId: s.b, jobId: s.second, expectedAmountCents: 18000, confirmed: true });
+    expect(later.status).toBe("authorized");
 
-    // Invoicing (a second booking, nothing paid yet): the same cleaning is listed twice, both eligible to bill.
+    // Invoicing after a move, nothing paid: REMAINS listed twice in Phase 1 (reported obstacle: existing invoices re-read the
+    // booking line, so it is not removed). Once the appointment is paid from its own buttons, neither line can be billed.
     const t = await weeklyCardBooking();
     await (await dayBoard()).update({ jobId: t.firstVisit, jobDate: addDays(t.first, 1), rescheduleMode: "visit" });
     const { MysqlInvoiceRepository } = await import("./payableInvoiceRepository");
-    const listed = await new MysqlInvoiceRepository(async () => pool as any).lookup(t.phone, "", today, addDays(today, 30));
-    const lines = listed.services.filter((service: any) => service.date <= addDays(t.first, 1));
-    expect(lines.map((line: any) => ({ key: line.occurrenceKey, date: line.date, cents: line.amountCents, eligible: line.eligible }))).toEqual([
-      { key: `booking:${t.b}:first:${t.first}`, date: t.first, cents: 20000, eligible: true }, // the booking's "first cleaning", on a day with no appointment
-      { key: `job:${t.firstVisit}`, date: addDays(t.first, 1), cents: 20000, eligible: true }, // the same cleaning, on its real day
-    ]); // REPRODUCED: two billable lines for one cleaning
+    const lines = async () => (await new MysqlInvoiceRepository(async () => pool as any).lookup(t.phone, "", today, addDays(today, 30))).services
+      .filter((service: any) => service.date <= addDays(t.first, 1)).map((line: any) => ({ key: line.occurrenceKey, eligible: line.eligible, paid: line.paidCents }));
+    expect(await lines()).toEqual([{ key: `booking:${t.b}:first:${t.first}`, eligible: true, paid: 0 }, { key: `job:${t.firstVisit}`, eligible: true, paid: 0 }]); // REMAINS
+    const own = await pay.visits.preauthorize({ bookingId: t.b, jobId: t.firstVisit, expectedAmountCents: 20000, confirmed: true });
+    expect(await lines()).toEqual([{ key: `booking:${t.b}:first:${t.first}`, eligible: false, paid: 0 }, { key: `job:${t.firstVisit}`, eligible: false, paid: 0 }]);
+    await pay.visits.charge({ bookingId: t.b, paymentId: own.id, expectedAmountCents: 20000, confirmed: true });
+    expect(await lines()).toEqual([{ key: `booking:${t.b}:first:${t.first}`, eligible: false, paid: 20000 }, { key: `job:${t.firstVisit}`, eligible: false, paid: 20000 }]);
   });
 
-  it("3. A cancelled first appointment can still be charged; a cancelled later appointment cannot", async () => {
+  it("3. FIXED: a cancelled appointment takes no new hold or charge, the first one included; an earlier booking hold on it can only be cancelled", async () => {
     const s = await weeklyCardBooking();
     const api = await bookingsApi();
     await api.cancelByStaff({ bookingId: s.b, jobId: s.firstVisit, scope: "visit", reason: "Customer away (fictional)" });
     expect((await job(s.firstVisit)).bookingStatus).toMatch(/skipped|cancelled/);
     const pay = await payments();
-    await expect(pay.chargeSavedCard({ bookingId: s.b, confirmed: true })).resolves.toMatchObject({ paymentStatus: "captured" }); // REPRODUCED
-    expect(takenFromCard(s.customer)).toBe(20000); // $200 taken for a cleaning that will not happen
-    // Place hold is accepted the same way (fresh booking).
-    const h = await weeklyCardBooking();
-    await api.cancelByStaff({ bookingId: h.b, jobId: h.firstVisit, scope: "visit", reason: null });
-    await expect(pay.placeHold({ bookingId: h.b, confirmed: true })).resolves.toMatchObject({ paymentStatus: "authorized" }); // REPRODUCED
-
-    // For comparison: a later appointment, cancelled the same way, is refused.
+    await expect(pay.chargeSavedCard({ bookingId: s.b, confirmed: true })).rejects.toThrow(/each appointment has its own Pre-authorize button/); // FIXED
+    await expect(pay.placeHold({ bookingId: s.b, confirmed: true })).rejects.toThrow(/each appointment has its own Pre-authorize button/); // FIXED
+    await expect(pay.visits.preauthorize({ bookingId: s.b, jobId: s.firstVisit, expectedAmountCents: 20000, confirmed: true })).rejects.toThrow(/cancelled or skipped/); // FIXED
     await api.cancelByStaff({ bookingId: s.b, jobId: s.second, scope: "visit", reason: null });
     await expect(pay.visits.preauthorize({ bookingId: s.b, jobId: s.second, expectedAmountCents: 18000, confirmed: true })).rejects.toThrow(/cancelled or skipped/);
+    expect(creates()).toEqual([]);
+
+    // An earlier booking hold on a cleaning that was then cancelled: Capture is refused, Cancel hold works; nothing taken.
+    const h = await weeklyCardBooking();
+    await legacyBookingPayment(h, "authorized", 20000);
+    await api.cancelByStaff({ bookingId: h.b, jobId: h.firstVisit, scope: "visit", reason: null });
+    expect(await pay.getForBooking({ bookingId: h.b })).toMatchObject({ holdCaptureAmountCents: null, holdCaptureRefused: expect.stringContaining("cancelled or skipped") });
+    await expect(pay.captureHold({ bookingId: h.b, confirmed: true })).rejects.toThrow(/Cancel the hold instead/);
+    expect(captures()).toEqual([]);
+    await pay.cancelHold({ bookingId: h.b, confirmed: true });
+    expect(takenFromCard(h.customer)).toBe(0);
+  });
+
+  it("Phase 1: every appointment — first, middle, last — pre-authorizes at its displayed amount, charges at its current price and releases the same way", async () => {
+    const s = await weeklyCardBooking();
+    const pay = await payments();
+    const visits = await visitsOf(s.b);
+    for (const [jobId, cents] of [[s.firstVisit, 20000], [s.second, 18000], [s.third, 18000]] as const) {
+      expect(visits.find((v: any) => v.jobId === jobId)).toMatchObject({ amountCents: cents, inactive: false, paidFromBooking: null, payment: null });
+    }
+    // Pre-authorize each for the amount shown.
+    const holds = new Map<number, number>();
+    for (const [jobId, cents] of [[s.firstVisit, 20000], [s.second, 18000], [s.third, 18000]] as const) {
+      const held = await pay.visits.preauthorize({ bookingId: s.b, jobId, expectedAmountCents: cents, confirmed: true });
+      expect(held.status).toBe("authorized"); holds.set(jobId, held.id);
+      // A second hold on the same appointment is refused (no duplicates).
+      await expect(pay.visits.preauthorize({ bookingId: s.b, jobId, expectedAmountCents: cents, confirmed: true })).rejects.toThrow();
+    }
+    expect(creates().map(p => p.amount)).toEqual([20000, 18000, 18000]);
+    // A stale displayed amount is refused before Stripe.
+    const t = await weeklyCardBooking();
+    await editPrice(t.b, t.first, 20000, 19000);
+    await expect(pay.visits.preauthorize({ bookingId: t.b, jobId: t.firstVisit, expectedAmountCents: 20000, confirmed: true })).rejects.toThrow();
+    // Charge first and last at their current (lowered) prices; release the middle one.
+    await editPrice(s.b, s.first, 20000, 17000);
+    await editPrice(s.b, addDays(s.first, 14), 18000, 16000, 1);
+    await pay.visits.charge({ bookingId: s.b, paymentId: holds.get(s.firstVisit)!, expectedAmountCents: 17000, confirmed: true });
+    await pay.visits.charge({ bookingId: s.b, paymentId: holds.get(s.third)!, expectedAmountCents: 16000, confirmed: true });
+    await pay.visits.release({ bookingId: s.b, paymentId: holds.get(s.second)!, confirmed: true });
+    expect(captures()).toEqual([17000, 16000]);
+    expect(takenFromCard(s.customer)).toBe(33000);
+    // A charged appointment cannot be charged or held again.
+    await expect(pay.visits.charge({ bookingId: s.b, paymentId: holds.get(s.firstVisit)!, expectedAmountCents: 17000, confirmed: true })).rejects.toThrow();
+    await expect(pay.visits.preauthorize({ bookingId: s.b, jobId: s.firstVisit, expectedAmountCents: 17000, confirmed: true })).rejects.toThrow();
+    // A released appointment can be pre-authorized again.
+    expect((await pay.visits.preauthorize({ bookingId: s.b, jobId: s.second, expectedAmountCents: 18000, confirmed: true })).status).toBe("authorized");
+  });
+
+  it("Phase 1: the earlier-payment check blocks only real earlier payments — never unpaid, released or failed ones, and never other appointments", async () => {
+    const pay = await payments();
+    const tryFirst = async (s: { b: number; firstVisit: number }) => pay.visits.preauthorize({ bookingId: s.b, jobId: s.firstVisit, expectedAmountCents: 20000, confirmed: true });
+    // Not blocked: no earlier payment; an earlier hold that was released; an earlier attempt that failed.
+    const none = await weeklyCardBooking();
+    expect((await tryFirst(none)).status).toBe("authorized");
+    const released = await weeklyCardBooking();
+    await legacyBookingPayment(released, "authorized");
+    await pay.cancelHold({ bookingId: released.b, confirmed: true });
+    expect((await visitsOf(released.b)).find((v: any) => v.jobId === released.firstVisit)?.paidFromBooking).toBeNull();
+    expect((await tryFirst(released)).status).toBe("authorized");
+    const releasedEarlier = await weeklyCardBooking();
+    await legacyBookingPayment(releasedEarlier, "cancelled");
+    expect((await tryFirst(releasedEarlier)).status).toBe("authorized");
+    const failed = await weeklyCardBooking();
+    await legacyBookingPayment(failed, "failed");
+    await db.update(bookingPaymentProfiles).set({ paymentStatus: "card_on_file" }).where(eq(bookingPaymentProfiles.bookingId, failed.b));
+    expect((await tryFirst(failed)).status).toBe("authorized");
+    // Blocked, the first appointment only: an earlier charge, an invoice line or a staff "marked paid" on the booking's first cleaning.
+    const charged = await weeklyCardBooking();
+    await legacyBookingPayment(charged, "captured");
+    await expect(tryFirst(charged)).rejects.toThrow(/already paid from the booking's payment section/);
+    expect((await pay.visits.preauthorize({ bookingId: charged.b, jobId: charged.second, expectedAmountCents: 18000, confirmed: true })).status).toBe("authorized");
+    const invoiced = await weeklyCardBooking();
+    await pool.query("INSERT INTO payable_invoice_lines (invoiceId, sourceServiceId, occurrenceKey, serviceDate, description, address, amountCents) VALUES (1, ?, ?, ?, 'x', 'x', 20000)",
+      [`booking:${invoiced.b}:first:${invoiced.first}`, `booking:${invoiced.b}:first:${invoiced.first}`, invoiced.first]);
+    await expect(tryFirst(invoiced)).rejects.toThrow(/belongs to an invoice/);
+    const marked = await weeklyCardBooking();
+    await pool.query("INSERT INTO payable_invoice_manual_payments (occurrenceKey, sourceServiceId, accountId, serviceDate, amountCents, requestId, payloadHash, reviewHash, recordedByAgentId, recordedAtMs) VALUES (?, ?, 0, ?, 20000, ?, ?, ?, 7, 1)",
+      [`booking:${marked.b}:first:${marked.first}`, `booking:${marked.b}:first:${marked.first}`, marked.first, randomUUID(), "a".repeat(64), "b".repeat(64)]);
+    await expect(tryFirst(marked)).rejects.toThrow(/marked paid by staff/);
+    // The booking's panel takes no new holds or charges in any of these cases.
+    for (const s of [none, charged]) {
+      await expect(pay.placeHold({ bookingId: s.b, confirmed: true })).rejects.toThrow(/each appointment has its own Pre-authorize button/);
+      await expect(pay.chargeSavedCard({ bookingId: s.b, confirmed: true })).rejects.toThrow(/each appointment has its own Pre-authorize button/);
+    }
+  });
+
+  it("Phase 1: an earlier booking hold captures at no more than its own amount, and never when the appointment already has its own payment", async () => {
+    const pay = await payments();
+    const raised = await weeklyCardBooking();
+    await legacyBookingPayment(raised, "authorized", 20000);
+    await editPrice(raised.b, raised.first, 20000, 22000);
+    await pay.captureHold({ bookingId: raised.b, confirmed: true });
+    expect(captures()).toEqual([20000]); // never more than was held
+
+    // Before Phase 1, a moved first appointment could get its own hold beside a booking hold (problem 2). Capture refuses then.
+    const both = await weeklyCardBooking();
+    await (await dayBoard()).update({ jobId: both.firstVisit, jobDate: addDays(both.first, 1), rescheduleMode: "visit" });
+    const own = await pay.visits.preauthorize({ bookingId: both.b, jobId: both.firstVisit, expectedAmountCents: 20000, confirmed: true });
+    await legacyBookingPayment(both, "authorized", 20000);
+    await expect(pay.captureHold({ bookingId: both.b, confirmed: true })).rejects.toThrow(/already has its own payment/);
+    await expect(pay.visits.charge({ bookingId: both.b, paymentId: own.id, expectedAmountCents: 20000, confirmed: true })).rejects.toThrow(/hold from the booking's payment section/);
+    await pay.cancelHold({ bookingId: both.b, confirmed: true });
+    await pay.visits.charge({ bookingId: both.b, paymentId: own.id, expectedAmountCents: 20000, confirmed: true });
+    expect(takenFromCard(both.customer)).toBe(20000);
+  });
+
+  it("Phase 1: two staff pressing at once produce one payment", async () => {
+    const pay = await payments();
+    const s = await weeklyCardBooking();
+    const presses = await Promise.allSettled([1, 2, 3].map(() => pay.visits.preauthorize({ bookingId: s.b, jobId: s.firstVisit, expectedAmountCents: 20000, confirmed: true })));
+    const held = presses.filter(p => p.status === "fulfilled" && (p.value as any).status === "authorized") as PromiseFulfilledResult<any>[];
+    expect(held).toHaveLength(1);
+    const charges = await Promise.allSettled([1, 2].map(() => pay.visits.charge({ bookingId: s.b, paymentId: held[0].value.id, expectedAmountCents: 20000, confirmed: true })));
+    expect(charges.filter(c => c.status === "fulfilled" && (c.value as any).status === "captured")).toHaveLength(1);
+    expect(takenFromCard(s.customer)).toBe(20000);
+    // An earlier booking hold captured twice at once is captured once.
+    const h = await weeklyCardBooking();
+    await legacyBookingPayment(h, "authorized", 20000);
+    await Promise.allSettled([1, 2].map(() => pay.captureHold({ bookingId: h.b, confirmed: true })));
+    expect(takenFromCard(h.customer)).toBe(20000);
+  });
+
+  it("Phase 1: Book again's optional hold is the new appointment's own Pre-authorize, for the amount shown", async () => {
+    // The popup's steps after booking: read the new booking's appointments, pick the one on the booked date, pre-authorize it.
+    const s = await weeklyCardBooking(addDays(today, 5));
+    const pay = await payments();
+    const state = await pay.visits.forBooking({ bookingId: s.b });
+    const visit = state.visits.find((item: any) => item.date === s.first && !item.inactive)!;
+    expect(visit.jobId).toBe(s.firstVisit);
+    const result = await pay.visits.preauthorize({ bookingId: s.b, jobId: visit.jobId, expectedAmountCents: 20000, confirmed: true });
+    expect(result.status).toBe("authorized");
+    expect(creates().map(p => [p.amount, p.capture_method])).toEqual([[20000, "manual"]]);
+    const dialog = (await import("node:fs")).readFileSync(new URL("../client/src/components/BookAgainDialog.tsx", import.meta.url), "utf8");
+    expect(dialog).toContain("bookingPaymentAdmin.visits.preauthorize.useMutation");
+    expect(dialog).toContain("item.date === done.date && !item.inactive");
+    expect(dialog).not.toContain("placeHold");
   });
 
   it("4. Completing one appointment in the team app marks the whole recurring booking Completed while later appointments remain", async () => {

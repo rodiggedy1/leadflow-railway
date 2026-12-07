@@ -6,6 +6,7 @@ import {
   bookingPaymentProfiles,
   bookings,
   customerPortalServiceRequests,
+  leadflowJobs,
   paymentAuthorizations,
   stripeCustomers,
 } from "../drizzle/schema";
@@ -13,26 +14,21 @@ import { agentProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { getStripeClient } from "./stripeClient";
 import {
-  bookingPaymentIdempotencyKey,
-  bookingPaymentMetadata,
-} from "./bookingPaymentService";
-import {
   BOOKING_PAYMENT_CONSENT_TEXT,
   BOOKING_PAYMENT_CONSENT_VERSION,
 } from "../shared/bookingPayment";
 import { createCanonicalBookingPortalHandoff } from "./customerPortalService";
 import { TRPCError } from "@trpc/server";
-import { syncNativeBookingPaymentState } from "./bookingLifecycleService";
+import { NATIVE_BOOKING_OPERATIONAL_ORIGIN, syncNativeBookingPaymentState } from "./bookingLifecycleService";
 import { broadcastOpsUpdate } from "./sseBroadcast";
 import { finalizeCanonicalBooking, finalizeCanonicalCardOnFile, startCanonicalCardSetup } from "./bookingPaymentEngine";
 import { verifyCanonicalCardSetup } from "./bookingPaymentVerification";
-import { authorizeCanonicalBookingHold, captureCanonicalPaymentIntent, cancelCanonicalPaymentIntent, chargeCanonicalSavedCard } from "./bookingPaymentActionsEngine";
+import { captureCanonicalPaymentIntent, cancelCanonicalPaymentIntent } from "./bookingPaymentActionsEngine";
 import { withUnclaimedNativeFirstVisit } from "./payableInvoiceBookingGuard";
-import { releaseDeclinedBookingPayment } from "./bookingPaymentDeclineRetry";
 import { internalBookingHandoffRouter } from "./internalBookingHandoffRouter";
-import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";
 import { billedThroughLaunch27, LAUNCH27_BILLED_MESSAGE } from "./launch27CardMigration";
 import { visitPaymentRouter } from "./visitPaymentRouter";
+import { isInactiveVisitStatus, visitHasOwnPayment } from "./visitPaymentService";
 
 const confirmedBookingInput = z.object({
   bookingId: z.number().int().positive(),
@@ -85,6 +81,27 @@ function affectedRows(result: unknown): number {
     return result[0].affectedRows;
   return 0;
 }
+
+/**
+ * Capturing a hold placed from the booking's own buttons (owner, 2026-12-07: those buttons take no new payments; holds
+ * already placed can still be captured or cancelled). The hold covered the appointment created with the booking (its
+ * creation tag): capture takes that appointment's current price, never more than the hold, and is refused when that
+ * appointment was cancelled or skipped, or already has its own payment. Without such an appointment, the held amount.
+ */
+async function bookingHoldCapture(q: any, bookingId: number, heldCents: number, lock: boolean): Promise<{ amountCents: number } | { refused: string }> {
+  const query = q.select({ id: leadflowJobs.id, bookingStatus: leadflowJobs.bookingStatus, jobTotalCents: leadflowJobs.jobTotalCents }).from(leadflowJobs)
+    .where(and(eq(leadflowJobs.bookingId, bookingId), eq(leadflowJobs.origin, NATIVE_BOOKING_OPERATIONAL_ORIGIN))).orderBy(leadflowJobs.id);
+  const created: Array<{ id: number; bookingStatus: string; jobTotalCents: number }> = lock ? await query.for("update") : await query;
+  if (!created.length) return { amountCents: heldCents };
+  const open = created.filter(row => !isInactiveVisitStatus(row.bookingStatus));
+  if (!open.length) return { refused: "This cleaning was cancelled or skipped. Cancel the hold instead; the customer is not charged." };
+  const job = open[0];
+  if (lock ? await visitHasOwnPayment(q, bookingId, job.id) : false) return { refused: "This cleaning already has its own payment in its appointment. Cancel this hold instead." };
+  const amountCents = Math.min(heldCents, job.jobTotalCents);
+  if (!Number.isSafeInteger(amountCents) || amountCents < 50) return { refused: "This cleaning has no price to capture. Cancel the hold instead." };
+  return { amountCents };
+}
+const USE_APPOINTMENT_BUTTONS = "Pre-authorize and charge from the appointment itself: each appointment has its own Pre-authorize button.";
 
 async function portalRequestPaymentTargetOrThrow(requestId: number) {
   const db = await getDb();
@@ -439,7 +456,14 @@ export const bookingPaymentAdminRouter = router({
             .orderBy(desc(paymentAuthorizations.createdAt))
             .limit(10)
         : [];
-      return { profile: profile ?? null, authorizations };
+      const hold = authorizations.find(row => row.status === "authorized" && row.stripePaymentIntentId);
+      const capture = hold ? await bookingHoldCapture(db, input.bookingId, hold.amountCents, false) : null;
+      return {
+        profile: profile ?? null,
+        authorizations,
+        holdCaptureAmountCents: capture && "amountCents" in capture ? capture.amountCents : null,
+        holdCaptureRefused: capture && "refused" in capture ? capture.refused : null,
+      };
     }),
 
   getForPortalRequest: agentProcedure
@@ -468,151 +492,15 @@ export const bookingPaymentAdminRouter = router({
 
   placeHold: agentProcedure
     .input(confirmedBookingInput.extend({ expectedAmountCents: z.number().int().nonnegative().safe().optional() }))
-    .mutation(async ({ input, ctx }) => {
-      const { db } = await paymentTargetOrThrow(input.bookingId, true);
-      const agentName = ctx.agent?.agentName ?? "admin";
-      // Owner, 2026-12-04: after a decline, try again once Stripe confirms the earlier attempt was declined.
-      await releaseDeclinedBookingPayment(db, input.bookingId, agentName);
-      const { booking, profile, pending, amountCents } = await withUnclaimedNativeFirstVisit(db, input.bookingId, async (tx, { booking, profile }) => {
-        if (profile.paymentStatus !== "card_on_file")
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "A verified card on file is required before placing a hold.",
-          });
-        const amountCents = effectiveNativeVisitAmount(booking, booking.requestedLocalDate, { firstVisit: true });
-        if (input.expectedAmountCents !== undefined && input.expectedAmountCents !== amountCents)
-          throw new TRPCError({ code: "CONFLICT", message: "The booking amount changed. Refresh the booking and confirm the current hold amount." });
-        const existing = await tx
-          .select()
-          .from(paymentAuthorizations)
-          .where(
-            and(
-              eq(paymentAuthorizations.bookingPaymentProfileId, profile.id),
-              or(
-                eq(paymentAuthorizations.status, "authorized"),
-                eq(paymentAuthorizations.status, "pending_card")
-              )
-            )
-          )
-          .limit(1).for("update");
-        if (existing[0])
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "An active hold already exists for this booking.",
-          });
-        const [pending] = await tx.insert(paymentAuthorizations).values({
-          bookingPaymentProfileId: profile.id,
-          cleanerJobId: null,
-          jobLabel: `Booking ${booking.publicBookingNumber}`,
-          customerPhone: booking.customerPhone,
-          customerName: booking.customerName,
-          stripeCustomerId: profile.stripeCustomerId,
-          stripePaymentMethodId: profile.stripePaymentMethodId,
-          stripePaymentIntentId: null,
-          amountCents,
-          currency: "usd",
-          operation: "authorization",
-          status: "pending_card",
-          errorMessage: null,
-          createdBy: agentName,
-          authorizedAt: null,
-          notes: null,
-        }).$returningId();
-        return { booking, profile, pending, amountCents };
-      });
-      const stripe = getStripeClient();
-      let intent: Stripe.PaymentIntent;
-      try {
-        intent = await authorizeCanonicalBookingHold(stripe, {
-          bookingId: booking.id,
-          profileId: profile.id,
-          customerId: profile.stripeCustomerId,
-          paymentMethodId: profile.stripePaymentMethodId,
-          amountCents,
-          publicBookingNumber: booking.publicBookingNumber,
-          agentName,
-          attempt: profile.version,
-          authorizationAttemptId: Number(pending.id),
-        });
-      } catch (error) {
-        const message = stripeFailureMessage(error, "Stripe hold failed");
-        const statusCode = (error as Stripe.StripeRawError | undefined)?.statusCode;
-        const definitiveProviderFailure = typeof statusCode === "number" && statusCode >= 400 && statusCode < 500 && statusCode !== 409 && statusCode !== 429;
-        await db.update(paymentAuthorizations).set(
-          definitiveProviderFailure
-            ? { status: "failed", errorMessage: message }
-            : { errorMessage: `Stripe outcome is unknown; awaiting a signed webhook or explicit review. ${message}` }
-        ).where(eq(paymentAuthorizations.id, Number(pending.id)));
-        if (definitiveProviderFailure) {
-          await db.transaction(async tx => {
-            await tx.update(bookingPaymentProfiles).set({ paymentStatus: "failed", failureMessage: message, updatedAt: new Date() }).where(eq(bookingPaymentProfiles.id, profile.id));
-            await syncNativeBookingPaymentState(tx, { bookingId: booking.id, paymentStatus: "failed" });
-          });
-        }
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: definitiveProviderFailure
-            ? `Stripe hold failed: ${message}`
-            : "Stripe did not confirm the hold outcome. The local attempt remains in review to prevent a duplicate charge.",
-        });
-      }
-      if (intent.status !== "requires_capture") {
-        await db.update(paymentAuthorizations).set({
-          status: intent.status === "canceled" || intent.status === "requires_payment_method" ? "failed" : "pending_card",
-          stripePaymentIntentId: intent.id,
-          errorMessage: "PaymentIntent did not reach requires_capture",
-        }).where(eq(paymentAuthorizations.id, Number(pending.id)));
-        await db.transaction(async tx => {
-          await tx.update(bookingPaymentProfiles).set({ paymentStatus: "failed", failureMessage: "PaymentIntent did not reach requires_capture", updatedAt: new Date() }).where(eq(bookingPaymentProfiles.id, profile.id));
-          await syncNativeBookingPaymentState(tx, { bookingId: booking.id, paymentStatus: "failed" });
-        });
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "Stripe did not authorize this hold.",
-        });
-      }
-      const now = Date.now();
-      const captureBefore =
-        typeof intent.payment_method_options?.card?.capture_before === "number"
-          ? intent.payment_method_options.card.capture_before * 1000
-          : null;
-      await db.update(paymentAuthorizations).set({
-        stripePaymentIntentId: intent.id,
-        status: "authorized",
-        errorMessage: null,
-        authorizedAt: now,
-        captureBefore,
-      }).where(eq(paymentAuthorizations.id, Number(pending.id)));
-      await db
-        .update(bookingPaymentProfiles)
-        .set({
-          paymentStatus: "authorized",
-          stripePaymentIntentId: intent.id,
-          authorizedAt: now,
-          authorizationExpiresAt: captureBefore,
-          failureMessage: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(bookingPaymentProfiles.id, profile.id));
-      await db.transaction(async tx => {
-        await syncNativeBookingPaymentState(tx, {
-          bookingId: booking.id,
-          paymentStatus: "authorized",
-          stripePaymentIntentId: intent.id,
-        });
-      });
-      return {
-        authorizationId: Number(pending.id),
-        paymentStatus: "authorized" as const,
-        captureBefore,
-      };
+    .mutation(async () => {
+      throw new TRPCError({ code: "BAD_REQUEST", message: USE_APPOINTMENT_BUTTONS });
     }),
 
   captureHold: agentProcedure
-    .input(confirmedBookingInput)
+    .input(confirmedBookingInput.extend({ expectedAmountCents: z.number().int().nonnegative().safe().optional() }))
     .mutation(async ({ input, ctx }) => {
       const { db } = await paymentTargetOrThrow(input.bookingId);
-      const { booking, profile, authorization } = await withUnclaimedNativeFirstVisit(db, input.bookingId, async (tx, { booking, profile }) => {
+      const { booking, profile, authorization, amountCents } = await withUnclaimedNativeFirstVisit(db, input.bookingId, async (tx, { booking, profile }) => {
         const [authorization] = await tx
           .select()
           .from(paymentAuthorizations)
@@ -629,12 +517,18 @@ export const bookingPaymentAdminRouter = router({
             code: "BAD_REQUEST",
             message: "No active booking hold is available to capture.",
           });
-        return { booking, profile, authorization: { ...authorization, stripePaymentIntentId: authorization.stripePaymentIntentId } };
+        // Owner (2026-12-07): an existing hold captures no more than the cleaning's current price,
+        // and never for a cancelled or skipped cleaning.
+        const capture = await bookingHoldCapture(tx, booking.id, authorization.amountCents, true);
+        if ("refused" in capture) throw new TRPCError({ code: "CONFLICT", message: capture.refused });
+        if (input.expectedAmountCents !== undefined && input.expectedAmountCents !== capture.amountCents)
+          throw new TRPCError({ code: "CONFLICT", message: "The amount changed. Refresh and check the amount before capturing." });
+        return { booking, profile, amountCents: capture.amountCents, authorization: { ...authorization, stripePaymentIntentId: authorization.stripePaymentIntentId } };
       });
       const stripe = getStripeClient();
       const agentName = ctx.agent?.agentName ?? "admin";
       try {
-        await captureCanonicalPaymentIntent(stripe, authorization.stripePaymentIntentId, authorization.amountCents);
+        await captureCanonicalPaymentIntent(stripe, authorization.stripePaymentIntentId, amountCents);
       } catch (error) {
         const message = stripeFailureMessage(error, "Stripe capture failed");
         await db.transaction(async tx => {
@@ -657,7 +551,7 @@ export const bookingPaymentAdminRouter = router({
             status: "captured",
             capturedAt: now,
             actionBy: agentName,
-            amountCents: authorization.amountCents,
+            amountCents,
           })
           .where(eq(paymentAuthorizations.id, authorization.id));
         await tx
@@ -731,106 +625,12 @@ export const bookingPaymentAdminRouter = router({
       return { success: true, paymentStatus: "card_on_file" as const };
     }),
 
+  // Owner, 2026-12-07: every appointment is pre-authorized and charged from its own buttons (visits.preauthorize / charge).
+  // The booking's own Place hold and direct Charge take no new payments; a hold placed earlier is still captured or cancelled.
   chargeSavedCard: agentProcedure
     .input(confirmedBookingInput)
-    .mutation(async ({ input, ctx }) => {
-      const { db } = await paymentTargetOrThrow(input.bookingId, true);
-      const agentName = ctx.agent?.agentName ?? "admin";
-      // Owner, 2026-12-04: after a decline, try again once Stripe confirms the earlier attempt was declined.
-      await releaseDeclinedBookingPayment(db, input.bookingId, agentName);
-      const { booking, profile, pending } = await withUnclaimedNativeFirstVisit(db, input.bookingId, async (tx, { booking, profile }) => {
-        if (profile.paymentStatus !== "card_on_file")
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "A verified card on file is required before charging.",
-          });
-        const [active] = await tx.select().from(paymentAuthorizations).where(and(
-          eq(paymentAuthorizations.bookingPaymentProfileId, profile.id),
-          or(eq(paymentAuthorizations.status, "authorized"), eq(paymentAuthorizations.status, "pending_card"))
-        )).limit(1).for("update");
-        if (active) throw new TRPCError({ code: "CONFLICT", message: "An active payment attempt already exists for this booking. Review it before charging again." });
-        const [pending] = await tx.insert(paymentAuthorizations).values({
-          bookingPaymentProfileId: profile.id,
-          cleanerJobId: null,
-          jobLabel: `Booking ${booking.publicBookingNumber}`,
-          customerPhone: booking.customerPhone,
-          customerName: booking.customerName,
-          stripeCustomerId: profile.stripeCustomerId!,
-          stripePaymentMethodId: profile.stripePaymentMethodId!,
-          stripePaymentIntentId: null,
-          amountCents: booking.firstCleaningTotalCents,
-          currency: "usd",
-          operation: "direct_charge",
-          status: "pending_card",
-          errorMessage: null,
-          createdBy: agentName,
-          authorizedAt: null,
-          notes: JSON.stringify({ bookingId: booking.id, profileId: profile.id, profileVersion: profile.version, idempotencyKey: bookingPaymentIdempotencyKey(booking.id, "direct_charge", profile.version) }),
-        }).$returningId();
-        return { booking, profile, pending };
-      });
-      const stripe = getStripeClient();
-      let intent: Stripe.PaymentIntent;
-      try {
-        intent = await chargeCanonicalSavedCard(stripe, {
-          bookingId: booking.id,
-          profileId: profile.id,
-          customerId: profile.stripeCustomerId,
-          paymentMethodId: profile.stripePaymentMethodId,
-          amountCents: booking.firstCleaningTotalCents,
-          publicBookingNumber: booking.publicBookingNumber,
-          agentName,
-          profileVersion: profile.version,
-        });
-      } catch (error) {
-        const message = stripeFailureMessage(error, "Stripe charge failed");
-        // No new idempotency key or attempt may replace an unverified outcome.
-        // Explicit review/signed provider evidence is required to release it.
-        await db.update(paymentAuthorizations).set({ errorMessage: `Stripe outcome requires review. ${message}` }).where(eq(paymentAuthorizations.id, Number(pending.id)));
-        await db.transaction(async tx => {
-          await tx.update(bookingPaymentProfiles).set({ paymentStatus: "failed", failureMessage: message, updatedAt: new Date() }).where(eq(bookingPaymentProfiles.id, profile.id));
-          await syncNativeBookingPaymentState(tx, { bookingId: booking.id, paymentStatus: "failed" });
-        });
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: `Stripe charge failed: ${message}`,
-        });
-      }
-      if (intent.status !== "succeeded") {
-        await db.update(paymentAuthorizations).set({ stripePaymentIntentId: intent.id, errorMessage: "Stripe requires further action; payment outcome requires review." }).where(eq(paymentAuthorizations.id, Number(pending.id)));
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "Stripe requires further action before this card can be charged.",
-        });
-      }
-      const now = Date.now();
-      await db.transaction(async tx => {
-        await tx.update(paymentAuthorizations).set({
-          stripePaymentIntentId: intent.id,
-          status: "captured",
-          errorMessage: null,
-          actionBy: agentName,
-          authorizedAt: now,
-          capturedAt: now,
-        }).where(eq(paymentAuthorizations.id, Number(pending.id)));
-        await tx
-          .update(bookingPaymentProfiles)
-          .set({
-            paymentStatus: "captured",
-            stripePaymentIntentId: intent.id,
-            capturedAt: now,
-            failureMessage: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(bookingPaymentProfiles.id, profile.id));
-        await syncNativeBookingPaymentState(tx, {
-          bookingId: booking.id,
-          paymentStatus: "captured",
-          stripePaymentIntentId: intent.id,
-        });
-      });
-      return { success: true, paymentStatus: "captured" as const };
+    .mutation(async () => {
+      throw new TRPCError({ code: "BAD_REQUEST", message: USE_APPOINTMENT_BUTTONS });
     }),
 
   placePortalRequestHold: agentProcedure

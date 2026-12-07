@@ -23,10 +23,10 @@ function button(tree: unknown, label: string) {
   if (!found) throw new Error(`Actual button missing: ${label}`);
   return found;
 }
-type Props = { bookingId: number; totalCents: number; holdTotalCents?: number; paymentStatus: string; paymentMethod?: string | null };
+type Props = { bookingId: number; totalCents: number; holdTotalCents?: number; paymentStatus: string; paymentMethod?: string | null; holdOnly?: boolean };
 type Authorization = { id: number; status: string; amountCents: number };
 const base: Props = { bookingId: 7, totalCents: 12000, holdTotalCents: 13900, paymentStatus: "card_on_file", paymentMethod: "card" };
-function harness(options: { authorizations?: Authorization[]; source?: string; loading?: boolean; noProfile?: boolean; confirm?: boolean } = {}) {
+function harness(options: { authorizations?: Authorization[]; source?: string; loading?: boolean; noProfile?: boolean; confirm?: boolean; captureCents?: number | null; captureRefused?: string | null } = {}) {
   const confirm = vi.fn(() => options.confirm ?? true);
   const refetch = vi.fn(async () => undefined);
   const getInvalidate = vi.fn(async () => undefined);
@@ -34,7 +34,7 @@ function harness(options: { authorizations?: Authorization[]; source?: string; l
   const mutationNames = ["placeHold", "captureHold", "cancelHold", "chargeSavedCard"] as const;
   const mutations = Object.fromEntries(mutationNames.map(name => [name, { mutate: vi.fn(), isPending: false, error: null as null | { message: string } }])) as Record<typeof mutationNames[number], { mutate: ReturnType<typeof vi.fn>; isPending: boolean; error: null | { message: string } }>;
   const mutationOptions: Record<string, { onSuccess: () => void }> = {};
-  const detail = { data: { profile: options.noProfile ? null : { stripePaymentMethodId: "pm_synthetic", cardBrand: "Visa", cardLast4: "4242" }, authorizations: options.authorizations ?? [] }, isLoading: options.loading ?? false, refetch };
+  const detail = { data: { profile: options.noProfile ? null : { stripePaymentMethodId: "pm_synthetic", cardBrand: "Visa", cardLast4: "4242" }, authorizations: options.authorizations ?? [], holdCaptureAmountCents: options.captureCents ?? null, holdCaptureRefused: options.captureRefused ?? null }, isLoading: options.loading ?? false, refetch };
   const query = vi.fn(() => detail);
   const trpc = {
     useUtils: () => ({ bookings: { get: { invalidate: getInvalidate }, list: { invalidate: listInvalidate } } }),
@@ -93,71 +93,53 @@ function caller(path: string) {
   };
 }
 
-describe("actual BookingPaymentActions saved-amount hold confirmation", () => {
-  it("confirms saved $139.00 and sends 13900, while leaving Charge $120 untouched", () => {
+// Owner (2026-12-07): new holds and charges are made from each appointment's own buttons. The booking panel only finishes
+// a hold placed earlier from the booking: Capture at the server's amount (no more than the cleaning's current price) or Cancel.
+describe("actual BookingPaymentActions: finish-only for an earlier booking hold", () => {
+  it("without a hold: no Place hold or Charge button; points to the appointment buttons", () => {
     const ui = harness(); const tree = ui.render();
-    expect(button(tree, "Place hold").props.disabled).toBe(false);
-    expect(button(tree, "Charge $120")).toBeDefined();
-    expect(ui.confirm).not.toHaveBeenCalled();
-    for (const mutation of Object.values(ui.mutations)) expect(mutation.mutate).not.toHaveBeenCalled();
-    button(tree, "Place hold").props.onClick();
-    expect(ui.confirm.mock.calls).toEqual([["Place a $139.00 hold on the saved card for this booking?"]]);
-    expect(ui.mutations.placeHold.mutate.mock.calls).toEqual([[{ bookingId: 7, confirmed: true, expectedAmountCents: 13900 }]]);
-    expect(ui.mutations.chargeSavedCard.mutate).not.toHaveBeenCalled();
-    button(tree, "Charge $120").props.onClick();
-    expect(ui.confirm).toHaveBeenLastCalledWith("Charge $120 to the saved card now?");
-    expect(ui.mutations.chargeSavedCard.mutate.mock.calls).toEqual([[{ bookingId: 7, confirmed: true }]]);
-    expect(ui.mutations.captureHold.mutate).not.toHaveBeenCalled();
-    expect(ui.mutations.cancelHold.mutate).not.toHaveBeenCalled();
+    expect(elements(tree).filter(node => node.type === "button")).toHaveLength(0);
+    expect(text(tree)).toContain("Card is securely on file. Pre-authorize and charge each appointment from its own buttons.");
+    expect(ui.mutations.placeHold.mutate).not.toHaveBeenCalled(); expect(ui.mutations.chargeSavedCard.mutate).not.toHaveBeenCalled();
+    expect(read(componentPath)).not.toContain("placeHold"); expect(read(componentPath)).not.toContain("chargeSavedCard");
   });
 
-  it("preserves decimal cents in $139.75 confirmation and expectedAmountCents payload", () => {
-    const ui = harness(); const tree = ui.render({ ...base, holdTotalCents: 13975 });
-    button(tree, "Place hold").props.onClick();
-    expect(ui.confirm.mock.calls).toEqual([["Place a $139.75 hold on the saved card for this booking?"]]);
-    expect(ui.mutations.placeHold.mutate.mock.calls).toEqual([[{ bookingId: 7, confirmed: true, expectedAmountCents: 13975 }]]);
-    expect(button(tree, "Charge $120")).toBeDefined();
-  });
-
-  it("without holdTotalCents falls back to totalCents and preserves the exact old hold payload", () => {
-    const ui = harness(); const { holdTotalCents: _ignored, ...props } = base;
-    const tree = ui.render(props); button(tree, "Place hold").props.onClick();
-    expect(ui.confirm.mock.calls).toEqual([["Place a $120.00 hold on the saved card for this booking?"]]);
-    expect(ui.mutations.placeHold.mutate.mock.calls).toEqual([[{ bookingId: 7, confirmed: true }]]);
-  });
-
-  it.each([13900, 14900, 13975, undefined])("existing authorized 13725 overrides edited amount %s for active/Capture/Cancel text", holdTotalCents => {
-    const ui = harness({ authorizations: [
+  it.each([13900, 14900, 13975, undefined])("existing authorized 13725 with saved amount %s: Capture shows and sends the server amount", holdTotalCents => {
+    const ui = harness({ captureCents: 12000, authorizations: [
       { id: 1, status: "canceled", amountCents: 9100 },
       { id: 2, status: "pending_card", amountCents: 14900 },
       { id: 3, status: "authorized", amountCents: 13725 },
     ] });
     const tree = ui.render({ ...base, paymentStatus: "authorized", holdTotalCents });
     expect(text(tree)).toContain("Hold active for $137.25.");
-    expect(elements(tree).filter(node => node.type === "button").map(text)).toEqual(["Capture $137.25", "Cancel hold"]);
-    button(tree, "Capture $137.25").props.onClick();
-    expect(ui.confirm).toHaveBeenLastCalledWith("Capture $137.25 from this booking hold?");
-    expect(ui.mutations.captureHold.mutate.mock.calls).toEqual([[{ bookingId: 7, confirmed: true }]]);
+    expect(elements(tree).filter(node => node.type === "button").map(text)).toEqual(["Capture $120.00", "Cancel hold"]);
+    button(tree, "Capture $120.00").props.onClick();
+    expect(ui.confirm).toHaveBeenLastCalledWith("Capture $120.00 from this booking hold?");
+    expect(ui.mutations.captureHold.mutate.mock.calls).toEqual([[{ bookingId: 7, confirmed: true, expectedAmountCents: 12000 }]]);
     button(tree, "Cancel hold").props.onClick();
     expect(ui.confirm).toHaveBeenLastCalledWith("Cancel the $137.25 hold for this booking?");
     expect(ui.mutations.cancelHold.mutate.mock.calls).toEqual([[{ bookingId: 7, confirmed: true }]]);
-    expect(ui.mutations.placeHold.mutate).not.toHaveBeenCalled();
-    expect(ui.mutations.chargeSavedCard.mutate).not.toHaveBeenCalled();
   });
 
-  it("uses nullish, not truthy fallback for a zero saved amount and zero existing authorization", () => {
-    const ui = harness(); button(ui.render({ ...base, holdTotalCents: 0 }), "Place hold").props.onClick();
-    expect(ui.confirm).toHaveBeenLastCalledWith("Place a $0.00 hold on the saved card for this booking?");
-    expect(ui.mutations.placeHold.mutate.mock.calls).toEqual([[{ bookingId: 7, confirmed: true, expectedAmountCents: 0 }]]);
-    const active = harness({ authorizations: [{ id: 2, status: "authorized", amountCents: 0 }] });
-    expect(text(active.render())).toContain("Hold active for $0.00.");
-    expect(button(active.render(), "Capture $0.00")).toBeDefined();
+  it("a refused capture (cancelled cleaning) disables Capture, says why, and keeps Cancel hold", () => {
+    const refused = "This cleaning was cancelled or skipped. Cancel the hold instead; the customer is not charged.";
+    const ui = harness({ captureCents: null, captureRefused: refused, authorizations: [{ id: 3, status: "authorized", amountCents: 13725 }] });
+    const tree = ui.render();
+    expect(text(tree)).toContain(`Hold active for $137.25. ${refused}`);
+    expect(button(tree, "Capture ").props.disabled).toBe(true);
+    button(tree, "Capture ").props.onClick(); expect(ui.mutations.captureHold.mutate).not.toHaveBeenCalled();
+    expect(button(tree, "Cancel hold").props.disabled).toBe(false);
   });
 
-  it.each(["placeHold", "captureHold", "cancelHold", "chargeSavedCard"] as const)("declining confirmation suppresses %s", action => {
-    const active = action === "captureHold" || action === "cancelHold";
-    const ui = harness({ confirm: false, authorizations: active ? [{ id: 3, status: "authorized", amountCents: 13725 }] : [] });
-    const labels = { placeHold: "Place hold", captureHold: "Capture $137.25", cancelHold: "Cancel hold", chargeSavedCard: "Charge $120" };
+  it("hold-only: nothing without an earlier booking hold; the same Capture / Cancel hold with one", () => {
+    expect(harness().render({ ...base, holdOnly: true })).toBeNull();
+    const ui = harness({ captureCents: 13725, authorizations: [{ id: 3, status: "authorized", amountCents: 13725 }] });
+    expect(elements(ui.render({ ...base, holdOnly: true })).filter(node => node.type === "button").map(text)).toEqual(["Capture $137.25", "Cancel hold"]);
+  });
+
+  it.each(["captureHold", "cancelHold"] as const)("declining confirmation suppresses %s", action => {
+    const ui = harness({ confirm: false, captureCents: 13725, authorizations: [{ id: 3, status: "authorized", amountCents: 13725 }] });
+    const labels = { captureHold: "Capture $137.25", cancelHold: "Cancel hold" };
     button(ui.render(), labels[action]).props.onClick();
     expect(ui.confirm).toHaveBeenCalledTimes(1);
     for (const mutation of Object.values(ui.mutations)) expect(mutation.mutate).not.toHaveBeenCalled();
@@ -182,35 +164,21 @@ describe("actual BookingPaymentActions saved-amount hold confirmation", () => {
     expect(text(missing.render({ ...base, paymentStatus: "not_started" }))).toContain("Customer has not saved a card yet.");
     const ui = harness(); ui.render();
     expect(ui.query).toHaveBeenCalledWith({ bookingId: 7 }, { staleTime: 5_000 });
-    ui.mutationOptions.placeHold.onSuccess();
+    ui.mutationOptions.captureHold.onSuccess();
     expect(ui.refetch).toHaveBeenCalledTimes(1);
     expect(ui.getInvalidate.mock.calls).toEqual([[{ id: 7 }]]);
     expect(ui.listInvalidate).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps shared pending disablement and stale-amount error visible without false success", () => {
-    const ui = harness(); ui.mutations.placeHold.isPending = true;
+  it("keeps shared pending disablement and a capture error visible without false success", () => {
+    const hold = { captureCents: 13725, authorizations: [{ id: 3, status: "authorized", amountCents: 13725 }] };
+    const ui = harness(hold); ui.mutations.captureHold.isPending = true;
     expect(elements(ui.render()).filter(node => node.type === "button").every(node => node.props.disabled)).toBe(true);
-    ui.mutations.placeHold.isPending = false;
-    ui.mutations.placeHold.error = { message: "The booking amount changed. Refresh the booking and confirm the current hold amount." };
-    const tree = ui.render();
-    const alert = elements(tree).find(node => node.props.role === "alert")!;
-    expect(text(alert)).toBe(ui.mutations.placeHold.error.message);
-    expect(text(tree)).not.toContain("Hold active");
+    ui.mutations.captureHold.isPending = false;
+    ui.mutations.captureHold.error = { message: "The amount changed. Refresh and check the amount before capturing." };
+    const alert = elements(ui.render()).find(node => node.props.role === "alert")!;
+    expect(text(alert)).toBe(ui.mutations.captureHold.error.message);
     expect(ui.refetch).not.toHaveBeenCalled();
-  });
-
-  it("normalizes only the optional hold prop/amount/hold labels/optional expected payload; every other component byte equals HEAD", () => {
-    let source = read(componentPath);
-    source = source.replace("bookingId, totalCents, holdTotalCents, paymentStatus, paymentMethod", "bookingId, totalCents, paymentStatus, paymentMethod");
-    source = source.replace("totalCents: number; holdTotalCents?: number; paymentStatus", "totalCents: number; paymentStatus");
-    const amount = '  const holdAmount = `$${((activeHold?.amountCents ?? holdTotalCents ?? totalCents) / 100).toFixed(2)}`;\n';
-    expect(source.split(amount)).toHaveLength(2); source = source.replace(amount, "");
-    expect(source.match(/\$\{holdAmount\}/g)).toHaveLength(4);
-    source = source.replaceAll("${holdAmount}", "${amount}").replace("Capture {holdAmount}", "Capture {amount}");
-    const payload = ', ...(holdTotalCents !== undefined ? { expectedAmountCents: holdTotalCents } : {})';
-    expect(source.split(payload)).toHaveLength(2); source = source.replace(payload, "");
-    expect(source).toBe(head(componentPath));
   });
 });
 
@@ -224,11 +192,6 @@ describe.each([
     for (const paymentMethod of ["apple_pay", "google_pay"]) {
       expect(ui.nativeProps(ui.render({ paymentMethod }))[0]).toMatchObject({ totalCents: 12000, holdTotalCents: 13900, paymentMethod });
     }
-    const props = ui.nativeProps(ui.render())[0];
-    const payment = harness(); button(payment.render(props), "Place hold").props.onClick();
-    expect(payment.confirm).toHaveBeenLastCalledWith("Place a $139.00 hold on the saved card for this booking?");
-    expect(payment.mutations.placeHold.mutate.mock.calls).toEqual([[{ bookingId: 7, confirmed: true, expectedAmountCents: 13900 }]]);
-    expect(button(payment.render(props), "Charge $120")).toBeDefined();
   });
 
   it("keeps Cash App captured caller on original amount with no hold prop, and unpaid/invoice/null branches untouched", () => {

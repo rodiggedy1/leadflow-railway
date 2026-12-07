@@ -8,6 +8,7 @@ import { extractUSDigits, normalizePhone } from "./utils/phone";
 import { invoiceReviewHash } from "./payableInvoiceReview";
 import { invoiceOccurrence, observedCollectionReason, PRIOR_PAYMENT_REVIEW_REASON, validServiceStatus } from "./payableInvoiceCollectionPolicy";
 import { parseVisitNotes, VISIT_PAYMENT_NOTES_LIKE } from "./visitPaymentNotes";
+import { NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "./bookingLifecycleService";
 
 /** Billing contact snapshots and stable owned visit IDs identify new invoices.
  * Account zero is an invoice-owned snapshot, never a portal account identity.
@@ -199,13 +200,24 @@ export class MysqlInvoiceRepository implements InvoiceRepository {
     }
     // Per-appointment card payments (owner-approved 2026-12-02): an appointment with a card pre-authorization or charge is
     // never invoiced. The card side checks invoices under the same booking → appointment locks.
+    // Owner (2026-12-07): the appointment created with the booking also takes per-appointment card payments, so its
+    // booking line follows that appointment's card payment too (no double billing).
     const jobServices = result.filter(service => service.occurrenceKey.startsWith("job:"));
-    if (jobServices.length) {
+    const bookingServices = result.filter(service => service.occurrenceKey.startsWith("booking:"));
+    if (jobServices.length || bookingServices.length) {
       const cardRows = await rows(db, `SELECT notes, status FROM payment_authorizations WHERE notes LIKE ? AND status IN ('pending_card', 'authorized', 'captured') ORDER BY id${current ? " FOR UPDATE" : ""}`, [VISIT_PAYMENT_NOTES_LIKE]);
       const cardByJob = new Map<number, string>();
       for (const row of cardRows) { const parsed = parseVisitNotes(text(row.notes)); if (parsed) cardByJob.set(parsed.jobId, text(row.status)); }
-      for (const service of jobServices) {
-        const status = cardByJob.get(invoiceOccurrence(service.occurrenceKey).id);
+      const createdJobByBooking = new Map<number, number>();
+      if (bookingServices.length && cardByJob.size) {
+        const ids = bookingServices.map(service => invoiceOccurrence(service.occurrenceKey).id);
+        const created = await rows(db, `SELECT id, bookingId FROM leadflow_jobs WHERE origin = ? AND bookingId IN (${ids.map(() => "?").join(", ")}) ORDER BY id`, [NATIVE_BOOKING_OPERATIONAL_ORIGIN, ...ids]);
+        for (const row of created) if (!createdJobByBooking.has(integer(row.bookingId))) createdJobByBooking.set(integer(row.bookingId), integer(row.id));
+      }
+      for (const service of [...jobServices, ...bookingServices]) {
+        const source = invoiceOccurrence(service.occurrenceKey);
+        const jobId = source.kind === "job" ? source.id : createdJobByBooking.get(source.id);
+        const status = jobId == null ? undefined : cardByJob.get(jobId);
         if (!status) continue;
         service.eligible = false;
         if (status === "captured") { service.paidCents = service.amountCents; service.paymentSource = "stripe"; service.reason = "Already charged to the customer's card for this appointment."; }

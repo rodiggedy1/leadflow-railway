@@ -21,7 +21,8 @@ describe("manual booking payment actions", () => {
     const source = read("server/bookingPaymentAdminRouter.ts");
     const engine = read("server/bookingPaymentActionsEngine.ts");
     expect(source).toContain("bookingPaymentProfiles.bookingId");
-    expect(source).toContain("booking.firstCleaningTotalCents");
+    // Owner (2026-12-07): an existing hold captures at most the created appointment's current price.
+    expect(source).toContain("Math.min(heldCents, job.jobTotalCents)");
     expect(engine).toContain("bookingPaymentMetadata(input.bookingId, input.profileId)");
     expect(source).not.toMatch(/where\(eq\([^\n]*customerPhone/);
   });
@@ -39,17 +40,15 @@ describe("manual booking payment actions", () => {
     expect(lifecycle).toContain("nativeBookingHasCard");
   });
 
-  it("persists a local pending authorization before every booking or portal Stripe hold call", () => {
+  it("persists a local pending authorization before every portal Stripe hold call; the booking takes no new holds", () => {
     const source = read("server/bookingPaymentAdminRouter.ts");
     const bookingStart = source.indexOf("placeHold: agentProcedure");
-    const bookingStripeCall = source.indexOf("authorizeCanonicalBookingHold", bookingStart);
-    const bookingPending = source.indexOf('status: "pending_card"', bookingStart);
+    expect(source.slice(bookingStart, source.indexOf("captureHold: agentProcedure"))).toContain("throw new TRPCError({ code: \"BAD_REQUEST\", message: USE_APPOINTMENT_BUTTONS })");
+    expect(source).not.toContain("authorizeCanonicalBookingHold");
     const portalStart = source.indexOf("placePortalRequestHold: agentProcedure");
     const portalStripeCall = source.indexOf("stripe.paymentIntents.create", portalStart);
     const portalPending = source.indexOf('status: "pending_card"', portalStart);
 
-    expect(bookingPending).toBeGreaterThan(bookingStart);
-    expect(bookingPending).toBeLessThan(bookingStripeCall);
     expect(portalPending).toBeGreaterThan(portalStart);
     expect(portalPending).toBeLessThan(portalStripeCall);
     expect(source).toContain('eq(paymentAuthorizations.status, "pending_card")');
@@ -73,10 +72,10 @@ describe("manual booking payment actions", () => {
     expect(source).not.toContain("holdEligible");
     expect(source).not.toContain("automaticHold");
     expect(ui).toContain("window.confirm");
-    expect(ui).toContain("placeHold.mutate({ bookingId, confirmed: true })");
-    expect(ui).toContain("captureHold.mutate({ bookingId, confirmed: true })");
+    expect(ui).not.toContain("placeHold");
+    expect(ui).not.toContain("chargeSavedCard");
+    expect(ui).toContain("captureHold.mutate({ bookingId, confirmed: true, expectedAmountCents: captureCents })");
     expect(ui).toContain("cancelHold.mutate({ bookingId, confirmed: true })");
-    expect(ui).toContain("chargeCard.mutate({ bookingId, confirmed: true })");
   });
 
   it("shows the manual controls only on the native booking detail and refreshes the linked booking after an event", () => {

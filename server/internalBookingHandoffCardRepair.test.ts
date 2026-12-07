@@ -245,6 +245,8 @@ describe("marked card native payment-method repair — offline real router chain
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
+  // Owner (2026-12-07): the booking's Place hold takes no new holds; each appointment is pre-authorized from its own button,
+  // which checks invoices and marked-paid records itself (local-database tests).
   it.each(["invoice", "manual"] as const)("verified handoff card cannot bypass an existing Production %s payment owner", async owner => {
     const link = await prepare();
     await publicCard().confirmCardSaved({ token: link.token, paymentMethodId: "pm_exact" });
@@ -252,12 +254,12 @@ describe("marked card native payment-method repair — offline real router chain
     if (owner === "invoice") db.invoiceClaims = [{ id: 1, invoiceId: 9, occurrenceKey }];
     else db.manualPayments = [{ occurrenceKey }];
     const before = structuredClone(db.state);
-    await expect(staff().placeHold({ bookingId: 1, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(staff().placeHold({ bookingId: 1, confirmed: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(db.state).toEqual(before);
     expect(mocks.stripe.paymentIntents.create).not.toHaveBeenCalled();
   });
 
-  it("unpaid -> verified card -> real getForBooking/placeHold uses only the exact booking profile and actual returned attempt ID", async () => {
+  it("unpaid -> verified card -> real getForBooking shows only the exact booking profile; Place hold takes no new hold", async () => {
     const link = await prepare();
     const otherBooking = { ...structuredClone(db.state.bookings[0]), id: 8, publicBookingNumber: "BK-OTHER" };
     const otherProfile = { ...structuredClone(db.state.bookingPaymentProfiles[0]), id: 9, bookingId: 8, stripeCustomerId: "cus_other", stripePaymentMethodId: "pm_other", paymentStatus: "card_on_file" };
@@ -275,14 +277,12 @@ describe("marked card native payment-method repair — offline real router chain
     expect(detail.profile).toMatchObject({ id: 3, bookingId: 1, stripePaymentMethodId: "pm_exact", consentAcceptedAt: null });
     expect(detail.authorizations).toEqual([]);
     expect(mocks.stripe.paymentIntents.create).not.toHaveBeenCalled();
-    const held = await staff().placeHold({ bookingId: 1, confirmed: true });
-    expect(held).toMatchObject({ authorizationId: 91, paymentStatus: "authorized" });
-    expect(mocks.stripe.paymentIntents.create).toHaveBeenCalledWith(expect.objectContaining({ customer: "cus_exact", payment_method: "pm_exact", amount: native.firstCleaningTotalCents, capture_method: "manual", off_session: true, metadata: expect.objectContaining({ bookingId: "1", bookingPaymentProfileId: "3", leadflowAuthorizationAttemptId: "91" }) }), { idempotencyKey: "leadflow:booking:1:authorization:v2" });
-    expect(db.state.paymentAuthorizations[0]).toMatchObject({ id: 91, bookingPaymentProfileId: 3, stripePaymentMethodId: "pm_exact", status: "authorized" });
+    const before = structuredClone(db.state);
+    await expect(staff().placeHold({ bookingId: 1, confirmed: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.state).toEqual(before);
     expect(db.state.bookingPaymentProfiles[1]).toEqual(otherProfile);
     expect(db.state.bookings[1]).toEqual(otherBooking);
     expect(mocks.send).not.toHaveBeenCalled(); expect(mocks.notify).not.toHaveBeenCalled();
-    await expect(staff().placeHold({ bookingId: 1, confirmed: true })).rejects.toThrow();
-    expect(mocks.stripe.paymentIntents.create).toHaveBeenCalledTimes(1);
+    expect(mocks.stripe.paymentIntents.create).not.toHaveBeenCalled();
   });
 });

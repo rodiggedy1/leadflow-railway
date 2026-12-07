@@ -123,6 +123,8 @@ async function execute(source: string, options: Options = {}) {
   const stripe = Object.freeze({ synthetic: true });
   const run = loadAction(source, {
     TRPCError: OfflineTRPCError, paymentAuthorizations: authorizations, bookingPaymentProfiles: profiles,
+    // The router's own refusal text (owner, 2026-12-07), read from the actual source.
+    USE_APPOINTMENT_BUTTONS: /const USE_APPOINTMENT_BUTTONS = "([^"]+)";/.exec(source)?.[1],
     eq: (...args: unknown[]) => ["eq", ...args], and: (...args: unknown[]) => ["and", ...args], or: (...args: unknown[]) => ["or", ...args],
     paymentTargetOrThrow: async (id: number) => {
       trace.push(["preflight", id]); return { db, booking: stalePreflightBooking, profile: { ...profile } };
@@ -195,116 +197,20 @@ const declineRetryRouterChange = (source: string) => source
   .replace('import { releaseDeclinedBookingPayment } from "./bookingPaymentDeclineRetry";\n', "")
   .replaceAll("      // Owner, 2026-12-04: after a decline, try again once Stripe confirms the earlier attempt was declined.\n      await releaseDeclinedBookingPayment(db, input.bookingId, agentName);\n", "");
 
-describe("saved native first-visit amount uses the existing locked hold flow", () => {
-  it("checks for a released decline first (before the booking lock), with the booking and the staff name", async () => {
-    const actual = await execute(current(), { saved: 13900 });
-    expect(actual.releaseCalls).toEqual([[7, "Synthetic staff"]]);
-    const source = current();
-    expect(source.split("await releaseDeclinedBookingPayment(db, input.bookingId, agentName);")).toHaveLength(3);
-  });
-
-  it("persists and actually passes 13900 to canonical authorization, preserving the original complete sequence", async () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date(NOW));
-    const actual = await execute(current(), { saved: 13900, expectedAmountCents: 13900 });
-    const baseline = await execute(original());
-    expect(actual.error).toBeUndefined();
-    expect(actual.durablePending.amountCents).toBe(13900);
-    expect(actual.trace.find(entry => entry[0] === "canonical hold")[1]).toEqual({
-      bookingId: 7, profileId: 3, customerId: "cus_synthetic", paymentMethodId: "pm_synthetic",
-      amountCents: 13900, publicBookingNumber: "B-SYNTHETIC-7", agentName: "Synthetic staff", attempt: 2, authorizationAttemptId: 9,
-    });
-    expect(actual.selections).toEqual([{ date: BOOKING_DATE, identity: { firstVisit: true }, amountCents: 13900 }]);
-    expect(actual.trace).toEqual(onlyReplaceOriginalHoldAmount(baseline.trace, 13900));
-    expect(actual.result).toEqual(baseline.result);
-    const sequence = actual.trace.map(entry => Array.isArray(entry) ? entry[0] : entry);
-    expect(sequence).toEqual([
-      "preflight", "existing native first-visit lock acquired", "active-hold locking read", "pending insert",
-      "pending transaction committed", "existing Stripe client seam", "canonical hold", "update", "update",
-      "existing post-provider transaction begin", "existing native payment sync", "existing post-provider transaction commit",
-    ]);
-    expect(actual.trace.filter(entry => entry[0] === "update").map(entry => [entry[1], entry[2].status ?? entry[2].paymentStatus])).toEqual([["authorization", "authorized"], ["profile", "authorized"]]);
-  });
-
-  it("with no override retains raw 12000 and the entire original outcome", async () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date(NOW));
-    const actual = await execute(current());
-    expect(actual.durablePending.amountCents).toBe(12000);
-    expect(actual.trace.find(entry => entry[0] === "canonical hold")[1].amountCents).toBe(12000);
-    expect(behavior(actual)).toEqual(behavior(await execute(original())));
-  });
-
-  it("selects from the freshly locked booking, not stale raw preflight, and reuses that committed amount", async () => {
-    const actual = await execute(current(), { saved: 13900, editAfterCommit: true });
-    expect(actual.error).toBeUndefined();
-    expect(actual.selections).toHaveLength(1);
-    expect(actual.durablePending.amountCents).toBe(13900);
-    expect(actual.trace.find(entry => entry[0] === "canonical hold")[1].amountCents).toBe(13900);
-  });
-
-  it("reserves and authorizes the exact confirmed decimal amount 13975", async () => {
-    const actual = await execute(current(), { saved: 13975, expectedAmountCents: 13975 });
-    expect(actual.error).toBeUndefined();
-    expect(actual.durablePending.amountCents).toBe(13975);
-    expect(actual.trace.find(entry => entry[0] === "canonical hold")[1].amountCents).toBe(13975);
-    expect(actual.selections).toEqual([{ date: BOOKING_DATE, identity: { firstVisit: true }, amountCents: 13975 }]);
-  });
-
-  it("rejects stale confirmed 13900 against freshly saved 14900 before any reservation or provider seam", async () => {
-    const actual = await execute(current(), { saved: 14900, expectedAmountCents: 13900 });
-    expect(actual.error).toEqual({ code: "CONFLICT", message: "The booking amount changed. Refresh the booking and confirm the current hold amount." });
-    expect(actual.selections).toEqual([{ date: BOOKING_DATE, identity: { firstVisit: true }, amountCents: 14900 }]);
+// Owner (2026-12-07): every appointment, the first included, is pre-authorized from its own button at its own price. The
+// booking's Place hold takes no new holds: executing the actual mutation refuses before any lock, reservation or Stripe call.
+describe("the booking's Place hold takes no new holds", () => {
+  it.each([{ saved: 13900, expectedAmountCents: 13900 }, {}, { profileStatus: "not_started" }, { existingHold: true }])("refuses %j before any lock, reservation or provider seam", async options => {
+    const actual = await execute(current(), options);
+    expect(actual.error).toEqual({ code: "BAD_REQUEST", message: "Pre-authorize and charge from the appointment itself: each appointment has its own Pre-authorize button." });
+    expect(actual.trace).toEqual([]);
     expect(actual.durablePending).toBeUndefined();
-    expect(actual.result).toBeUndefined();
-    expect(actual.trace).toEqual([["preflight", 7], "existing native first-visit lock acquired"]);
-  });
-
-  it.each([{ profileStatus: "not_started" }, { existingHold: true }])("retains the original pre-provider rejection %j", async options => {
-    const actual = await execute(current(), { ...options, saved: 13900 });
-    expect(actual.error?.code).toBe(options.existingHold ? "CONFLICT" : "BAD_REQUEST");
-    expect(actual.durablePending).toBeUndefined();
-    expect(actual.trace.some(entry => entry[0] === "canonical hold")).toBe(false);
-    expect(behavior(actual)).toEqual(behavior(await execute(original(), options)));
-  });
-
-  it.each([400, 409, 429, 500, undefined])("retains original failure/review handling for synthetic provider status %s", async statusCode => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date(NOW));
-    const options = { providerFailure: { statusCode } };
-    const actual = await execute(current(), { ...options, saved: 13900 });
-    const baseline = await execute(original(), options);
-    expect(actual.trace).toEqual(onlyReplaceOriginalHoldAmount(baseline.trace, 13900));
-    expect(actual.error).toEqual(baseline.error);
+    expect(actual.selections).toEqual([]);
+    expect(actual.releaseCalls).toEqual([]);
     expect(actual.result).toBeUndefined();
   });
-
-  it.each(["canceled", "requires_payment_method", "processing"])("retains original non-authorized intent handling for %s", async intentStatus => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date(NOW));
-    const actual = await execute(current(), { saved: 13900, intentStatus });
-    const baseline = await execute(original(), { intentStatus });
-    expect(actual.trace).toEqual(onlyReplaceOriginalHoldAmount(baseline.trace, 13900));
-    expect(actual.error).toEqual(baseline.error);
-  });
-
-  it("normalizes only the authorized hold import/confirmed-amount guard/locked selection/returned amount/two amount uses; every other router byte equals HEAD", () => {
-    const source = current();
-    const { file, node } = actionNode(source);
-    let body = node.getText(file);
-    const compute = /^[ \t]*const amountCents = effectiveNativeVisitAmount\(booking, booking\.requestedLocalDate, \{ firstVisit: true \}\);\r?\n/gm;
-    expect(body.match(compute)).toHaveLength(1);
-    body = body.replace(compute, "");
-    const guard = '        if (input.expectedAmountCents !== undefined && input.expectedAmountCents !== amountCents)\n          throw new TRPCError({ code: "CONFLICT", message: "The booking amount changed. Refresh the booking and confirm the current hold amount." });\n';
-    expect(body.split(guard)).toHaveLength(2);
-    body = body.replace(guard, "");
-    expect(body.match(/booking, profile, pending, amountCents/g)).toHaveLength(2);
-    body = body.replaceAll("booking, profile, pending, amountCents", "booking, profile, pending");
-    expect(body.match(/^[ \t]*amountCents,\r?\n/gm)).toHaveLength(2);
-    body = body.replace(/^([ \t]*)amountCents,\r?\n/gm, "$1amountCents: booking.firstCleaningTotalCents,\n");
-    let normalized = source.slice(0, node.getStart(file)) + body + source.slice(node.end);
-    const inputExtension = '.input(confirmedBookingInput.extend({ expectedAmountCents: z.number().int().nonnegative().safe().optional() }))';
-    expect(normalized.split(inputExtension)).toHaveLength(2);
-    normalized = normalized.replace(inputExtension, ".input(confirmedBookingInput)");
-    const addedImport = 'import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";\n';
-    expect(normalized.split(addedImport)).toHaveLength(2);
-    normalized = normalized.replace(addedImport, "");
-    expect(launch27CardsRouterChange(declineRetryRouterChange(normalized))).toBe(original());
+  it("the original flow existed before (kept only as history in git)", () => {
+    expect(original()).toContain("authorizeCanonicalBookingHold");
+    expect(current()).not.toContain("authorizeCanonicalBookingHold");
   });
 });

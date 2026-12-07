@@ -4,9 +4,9 @@ import { toast } from "sonner";
 import "./visit-payment-actions.css";
 
 /**
- * Per-appointment Pre-authorize → Charge / Release (owner-approved 2026-12-02), on each later appointment in the Booking
- * CRM. Every press is confirmed; nothing happens automatically and nothing is sent. The booking's first visit keeps the
- * booking's own payment buttons.
+ * Per-appointment Pre-authorize → Charge / Release (owner-approved 2026-12-02), on every appointment in the Booking CRM,
+ * the first one included (owner, 2026-12-07). Every press is confirmed; nothing happens automatically and nothing is sent.
+ * An appointment already paid or held from the booking's old payment buttons shows that instead of Pre-authorize.
  */
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const when = (ms: number | null) => ms ? new Date(ms).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
@@ -33,7 +33,7 @@ export function VisitPaymentActions({ bookingId, jobId }: { bookingId: number; j
   const busy = preauthorize.isPending || checkAgain.isPending || charge.isPending || release.isPending;
   const data = state.data;
   const visit = data?.visits.find(item => item.jobId === jobId);
-  if (!data || !visit || visit.firstVisit) return null;
+  if (!data || !visit) return null;
   const payment = visit.payment;
   // A hold or a pending payment always stays visible (with Release), even if the booking's card later changed.
   const open = payment?.status === "pending_card" || payment?.status === "authorized";
@@ -68,6 +68,7 @@ export function VisitPaymentActions({ bookingId, jobId }: { bookingId: number; j
       {payment?.status === "failed" && <em className="failed">Last pre-authorization failed{payment.error ? `: ${payment.error}` : ""}</em>}
       {payment?.status === "cancelled" && <em>Released{payment.cancelledAt ? ` ${when(payment.cancelledAt)}` : ""}</em>}
       {data.billedThroughLaunch27 ? <em>Billed through Launch27</em>
+        : visit.paidFromBooking ? <em>{visit.paidFromBooking}</em>
         : <button type="button" disabled={busy || !canStart}
           onClick={() => { if (window.confirm(`Pre-authorize ${money(visit.amountCents)} on the ${card} for this appointment?\n\nThis places a hold; nothing is charged until you press Charge.`)) preauthorize.mutate({ bookingId, jobId, expectedAmountCents: visit.amountCents, confirmed: true }); }}>
           Pre-authorize {money(visit.amountCents)}</button>}

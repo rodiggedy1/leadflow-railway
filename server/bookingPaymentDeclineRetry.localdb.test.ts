@@ -1,12 +1,13 @@
 // Try again after a decline (owner-approved 2026-12-04, booking MIB-B73D5236B752): "Place hold" / "Charge" refused every new
-// try with "A verified card on file is required" after Stripe declined the card once. Through the real procedures.
+// try with "A verified card on file is required" after Stripe declined the card once. Since Phase 1 (owner, 2026-12-07) new
+// holds are made from each appointment's own Pre-authorize, which runs the same check first. Through the real procedures.
 // Real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1), invented data, a FAKE Stripe (no network), nothing sent.
 // Skipped otherwise.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { eq } from "drizzle-orm";
-import { bookingPaymentProfiles, bookings, paymentAuthorizations } from "../drizzle/schema";
+import { bookingPaymentProfiles, bookings, leadflowJobs, paymentAuthorizations } from "../drizzle/schema";
 
 // ── Fake Stripe: the same request key gives the same answer (as Stripe does); a decline creates the payment
 // (needing a new card) and then answers with an error, as Stripe does for a declined card. ──
@@ -86,8 +87,28 @@ async function cardBooking() {
   await db.insert(bookingPaymentProfiles).values({ bookingId, funnelRecordId: 700_000 + n, paymentStatus: "card_on_file", version: 1, stripeCustomerId: `cus_declined_${n}`,
     stripePaymentMethodId: `pm_declined_${n}`, cardBrand: "mastercard", cardLast4: "8032", cardExpMonth: 12, cardExpYear: new Date().getFullYear() + 3, createdAt: now, updatedAt: now } as any);
   const profile = await profileOf(bookingId);
-  return { bookingId, profileId: profile.id as number };
+  const { NATIVE_BOOKING_OPERATIONAL_ORIGIN } = await import("./bookingLifecycleService");
+  const [job] = await db.insert(leadflowJobs).values({ origin: NATIVE_BOOKING_OPERATIONAL_ORIGIN, bookingId, jobDate: date, serviceDateTime: `${date}T15:00:00.000Z`,
+    customerName: `Fictional Declined ${n}`, customerPhone: `+1302556${String(1000 + n)}`, jobAddress: `${n} Invented Way`, serviceName: "Standard cleaning",
+    bedrooms: 2, bathrooms: 1, extras: "[]", bookingStatus: "assigned", jobTotalCents: 20000 } as any);
+  return { bookingId, profileId: profile.id as number, jobId: Number((job as any).insertId), customer: `cus_declined_${n}` };
 }
+/** A booking-button attempt made BEFORE Phase 1 that Stripe declined (or whose answer was lost), left as the old code left it. */
+async function earlierAttempt(c: Awaited<ReturnType<typeof cardBooking>>, mode: "decline" | "succeed_then_drop" | "drop_before_stripe", operation: "authorization" | "direct_charge" = "authorization") {
+  const booking = await bookingOf(c.bookingId);
+  const [row] = await db.insert(paymentAuthorizations).values({ bookingPaymentProfileId: c.profileId, customerName: booking.customerName, customerPhone: booking.customerPhone,
+    stripeCustomerId: c.customer, stripePaymentMethodId: (await profileOf(c.bookingId)).stripePaymentMethodId, amountCents: 20000, operation, status: "pending_card" } as any);
+  const attemptId = Number((row as any).insertId);
+  fake.state.next.push(mode);
+  const intent = await fake.stripe.paymentIntents.create({ amount: 20000, customer: c.customer, capture_method: operation === "authorization" ? "manual" : undefined,
+    metadata: { source: "leadflow_booking", bookingId: String(c.bookingId), bookingPaymentProfileId: String(c.profileId), operation, leadflowAuthorizationAttemptId: String(attemptId) } },
+    { idempotencyKey: `leadflow:booking:${c.bookingId}:${operation}:v1` }).catch((error: any) => error.payment_intent ?? null);
+  if (intent && mode === "decline") await db.update(paymentAuthorizations).set({ stripePaymentIntentId: intent.id }).where(eq(paymentAuthorizations.id, attemptId));
+  await db.update(bookingPaymentProfiles).set({ paymentStatus: "failed" }).where(eq(bookingPaymentProfiles.id, c.profileId));
+  fake.state.calls.length = 0;
+}
+const preauthorize = async (c: Awaited<ReturnType<typeof cardBooking>>) =>
+  (await payments()).visits.preauthorize({ bookingId: c.bookingId, jobId: c.jobId, expectedAmountCents: 20000, confirmed: true });
 
 run("Try again after a decline (owner, 2026-12-04)", { timeout: 120_000 }, () => {
   beforeAll(async () => {
@@ -106,52 +127,30 @@ run("Try again after a decline (owner, 2026-12-04)", { timeout: 120_000 }, () =>
   afterAll(async () => { await pool?.end(); });
   beforeEach(() => { process.env.DATABASE_URL = url; fake.state.calls.length = 0; fake.state.next.length = 0; network.calls.length = 0; });
 
-  it("Charge declined, then Charge again: Stripe confirms the decline, the new charge goes through once; a card link can be sent after the decline", async () => {
+  it("declined earlier, then the appointment's Pre-authorize: Stripe confirms the decline, the hold is placed once; a card link can be sent after the decline", async () => {
     const c = await cardBooking();
-    const pay = await payments();
-    fake.state.next.push("decline");
-    await expect(pay.chargeSavedCard({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow(/declined/);
-    expect(await profileOf(c.bookingId)).toMatchObject({ paymentStatus: "failed", version: 1 });
+    await earlierAttempt(c, "decline");
     expect(await linkApi().then(api => api.state({ bookingId: c.bookingId }))).toMatchObject({ eligible: true, reason: "declined", card: { last4: "8032" } });
-
-    // Before: refused for good. Right after the decline (under 2 minutes) it still waits.
-    await expect(pay.chargeSavedCard({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow(/less than 2 minutes/);
+    // The appointment still offers Pre-authorize with the saved card.
+    expect((await (await payments()).visits.forBooking({ bookingId: c.bookingId })).card).toMatchObject({ last4: "8032" });
+    // Right after the decline (under 2 minutes) it still waits.
+    await expect(preauthorize(c)).rejects.toThrow(/less than 2 minutes/);
     await age(c.profileId);
-    const charged = await pay.chargeSavedCard({ bookingId: c.bookingId, confirmed: true });
-    expect(charged).toMatchObject({ success: true, paymentStatus: "captured" });
-    expect(await profileOf(c.bookingId)).toMatchObject({ paymentStatus: "captured", version: 2 });
-    expect((await bookingOf(c.bookingId)).paymentStatus).toBe("captured");
-    const attempts = (await attemptsOf(c.profileId)).sort((a: any, b: any) => a.id - b.id);
-    expect(attempts.map((a: any) => a.status)).toEqual(["failed", "captured"]);
+    expect(await preauthorize(c)).toMatchObject({ status: "authorized" });
+    expect(await profileOf(c.bookingId)).toMatchObject({ paymentStatus: "card_on_file", version: 2 });
+    const attempts = await attemptsOf(c.profileId);
+    expect(attempts.map((a: any) => a.status)).toEqual(["failed"]);
     expect(attempts[0].errorMessage).toMatch(/^Declined by Stripe \(checked when Jane Office \(fictional\) tried again\)/);
-    // A new request key (v2): Stripe did not just repeat its old "declined" answer. Exactly one payment went through.
-    expect(creates().map(call => call.args[1].idempotencyKey)).toEqual([`leadflow:booking:${c.bookingId}:direct_charge:v1`, `leadflow:booking:${c.bookingId}:direct_charge:v2`]);
-    expect([...fake.state.intents.values()].filter(i => i.metadata.bookingId === String(c.bookingId) && i.status === "succeeded")).toHaveLength(1);
+    expect(creates().map(call => call.args[0].amount)).toEqual([20000]);
     expect(network.calls).toEqual([]);
   });
 
-  it("Place hold declined, then Place hold again: the hold is placed", async () => {
+  it("unclear: the charge went through at Stripe but the answer was lost → refused, nothing changed, no new hold", async () => {
     const c = await cardBooking();
-    const pay = await payments();
-    fake.state.next.push("decline");
-    await expect(pay.placeHold({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow(/declined/);
-    expect(await profileOf(c.bookingId)).toMatchObject({ paymentStatus: "failed" });
-    await expect(pay.placeHold({ bookingId: c.bookingId, confirmed: true })).resolves.toMatchObject({ paymentStatus: "authorized" });
-    expect(await profileOf(c.bookingId)).toMatchObject({ paymentStatus: "authorized", version: 2 });
-    expect((await attemptsOf(c.profileId)).map((a: any) => a.status).sort()).toEqual(["authorized", "failed"]);
-  });
-
-  it("unclear: the charge went through at Stripe but the answer was lost → refused, nothing changed, no new charge", async () => {
-    const c = await cardBooking();
-    const pay = await payments();
-    fake.state.next.push("succeed_then_drop");
-    await expect(pay.chargeSavedCard({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow();
-    expect(await profileOf(c.bookingId)).toMatchObject({ paymentStatus: "failed" });
+    await earlierAttempt(c, "succeed_then_drop", "direct_charge");
     await age(c.profileId);
     const before = { profile: await profileOf(c.bookingId), attempts: await attemptsOf(c.profileId) };
-    fake.state.calls.length = 0;
-    await expect(pay.chargeSavedCard({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow(/already went through/);
-    await expect(pay.placeHold({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow(/already went through/);
+    await expect(preauthorize(c)).rejects.toThrow(/already went through/);
     expect(creates()).toEqual([]);
     expect(await profileOf(c.bookingId)).toEqual(before.profile);
     expect(await attemptsOf(c.profileId)).toEqual(before.attempts);
@@ -159,41 +158,32 @@ run("Try again after a decline (owner, 2026-12-04)", { timeout: 120_000 }, () =>
 
   it("unclear: Stripe has no record of the earlier attempt → refused, nothing changed", async () => {
     const c = await cardBooking();
-    const pay = await payments();
-    fake.state.next.push("drop_before_stripe");
-    await expect(pay.chargeSavedCard({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow();
+    await earlierAttempt(c, "drop_before_stripe", "direct_charge");
     await age(c.profileId);
     const before = await profileOf(c.bookingId);
-    fake.state.calls.length = 0;
-    await expect(pay.chargeSavedCard({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow(/no declined payment|no record/);
+    await expect(preauthorize(c)).rejects.toThrow(/no declined payment|no record/);
     expect(creates()).toEqual([]);
     expect(await profileOf(c.bookingId)).toEqual(before);
   });
 
   it("unclear: a hold still open in Stripe → refused", async () => {
     const c = await cardBooking();
-    const pay = await payments();
-    fake.state.next.push("decline");
-    await expect(pay.chargeSavedCard({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow(/declined/);
+    await earlierAttempt(c, "decline");
     await age(c.profileId);
-    // Another hold for this booking is open at Stripe (e.g. placed elsewhere).
-    fake.state.intents.set("pi_open_hold", { id: "pi_open_hold", status: "requires_capture", amount: 20000, customer: `cus_declined_${seq}`, created: Math.floor(Date.now() / 1000),
+    fake.state.intents.set("pi_open_hold", { id: "pi_open_hold", status: "requires_capture", amount: 20000, customer: c.customer, created: Math.floor(Date.now() / 1000),
       metadata: { source: "leadflow_booking", bookingId: String(c.bookingId), bookingPaymentProfileId: String(c.profileId), operation: "authorization" } });
-    fake.state.calls.length = 0;
-    await expect(pay.chargeSavedCard({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow(/still open/);
+    await expect(preauthorize(c)).rejects.toThrow(/still open/);
     expect(creates()).toEqual([]);
     expect(await profileOf(c.bookingId)).toMatchObject({ paymentStatus: "failed", version: 1 });
   });
 
-  it("a booking that was not declined: hold and charge work exactly as before, Stripe is not asked anything extra", async () => {
+  it("a booking that was not declined: Pre-authorize works as before, Stripe is not asked anything extra; the booking's own buttons take no new payment", async () => {
     const c = await cardBooking();
+    expect(await preauthorize(c)).toMatchObject({ status: "authorized" });
+    expect(lists()).toEqual([]);
+    expect(await profileOf(c.bookingId)).toMatchObject({ version: 1, paymentStatus: "card_on_file" });
     const pay = await payments();
-    await expect(pay.placeHold({ bookingId: c.bookingId, confirmed: true })).resolves.toMatchObject({ paymentStatus: "authorized" });
-    expect(lists()).toEqual([]);
-    expect(await profileOf(c.bookingId)).toMatchObject({ version: 1 });
-    const other = await cardBooking();
-    await expect(pay.chargeSavedCard({ bookingId: other.bookingId, confirmed: true })).resolves.toMatchObject({ paymentStatus: "captured" });
-    expect(lists()).toEqual([]);
-    expect(creates().map(call => call.args[1].idempotencyKey)).toEqual([`leadflow:booking:${c.bookingId}:authorization:v1`, `leadflow:booking:${other.bookingId}:direct_charge:v1`]);
+    await expect(pay.placeHold({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow(/each appointment has its own Pre-authorize button/);
+    await expect(pay.chargeSavedCard({ bookingId: c.bookingId, confirmed: true })).rejects.toThrow(/each appointment has its own Pre-authorize button/);
   });
 });

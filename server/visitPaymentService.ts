@@ -1,7 +1,8 @@
 /**
- * Per-appointment card payments (owner-approved 2026-12-02, step 6). Staff press, for ONE later appointment of a booking:
+ * Per-appointment card payments (owner-approved 2026-12-02, step 6). Staff press, for ONE appointment of a booking:
  * Pre-authorize (a hold for that appointment's price on the booking's saved card) → Charge (capture it) or Release.
- * Nothing is automatic and nothing is sent. The booking's own first visit keeps its existing booking-level buttons.
+ * Nothing is automatic and nothing is sent. Every appointment works the same, the booking's first one included
+ * (owner, 2026-12-07); the booking's own Place hold / Charge buttons no longer take new payments.
  *
  * Safeguards:
  * - Customers still billed through Launch27 are refused (billing switch, Settings → Migration).
@@ -17,6 +18,8 @@ import { bookingPaymentProfiles, bookings, cleanerJobs, leadflowJobs, paymentAut
 import type { getDb } from "./db";
 import { billedThroughLaunch27, LAUNCH27_BILLED_MESSAGE } from "./launch27CardMigration";
 import { parseVisitNotes, VISIT_PAYMENT_NOTES_LIKE, visitNotes, visitNotesPrefix, withoutStripeIds } from "./visitPaymentNotes";
+import { NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "./bookingLifecycleService";
+import { releaseDeclinedBookingPayment } from "./bookingPaymentDeclineRetry";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -42,6 +45,9 @@ const refuse = (code: VisitPaymentError["code"], message: string): never => { th
 const INACTIVE = new Set(["cancelled", "canceled", "rescheduled", "missing_from_launch27", "skipped"]);
 const ACTIVE_PAYMENT = ["pending_card", "authorized", "captured"];
 const CARD_STATUSES = new Set(["card_on_file", "authorized", "captured"]);
+/** Shown with Pre-authorize: also a card whose last booking-button payment was declined. Pre-authorize then runs the existing
+ * "Try again after a decline" check first, as the booking's Place hold did (owner, 2026-12-04 and 2026-12-07). */
+const CARD_SHOWN = new Set([...CARD_STATUSES, "failed"]);
 const DAY = 24 * 60 * 60 * 1000;
 
 const visitKey = (jobId: number, pendingId: number) => `leadflow:visit:${jobId}:authorization:a${pendingId}`;
@@ -67,6 +73,40 @@ async function visitPaymentsOf(q: Db | Tx, bookingId: number, lock = false): Pro
   return rows.flatMap(row => { const parsed = parseVisitNotes(row.notes); return parsed?.bookingId === bookingId ? [{ ...row, jobId: parsed.jobId }] : []; });
 }
 
+/**
+ * Legacy duplicate-charge check only (owner, 2026-12-07). A payment taken from the booking's own buttons before every
+ * appointment had its own (Place hold / Capture / Charge, a Cash App payment, or an invoice / "marked paid" on the
+ * booking's line) names no appointment: it covered the appointment created with the booking (its creation tag, which a
+ * move does not change). While such a payment is pending, held or was taken, that one appointment can't be held or charged
+ * again. A released or failed one doesn't count. Returns why, or null. Every other appointment is never affected.
+ */
+export async function bookingLevelPaymentFor(q: Db | Tx, bookingId: number, lock = false): Promise<string | null> {
+  const locked = <T>(query: T): T => (lock ? (query as unknown as { for(mode: "update"): T }).for("update") : query);
+  const [profile] = await locked(q.select({ id: bookingPaymentProfiles.id, paymentStatus: bookingPaymentProfiles.paymentStatus })
+    .from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, bookingId)).limit(1));
+  if (profile) {
+    const rows = await locked(q.select({ status: paymentAuthorizations.status }).from(paymentAuthorizations)
+      .where(and(eq(paymentAuthorizations.bookingPaymentProfileId, profile.id), inArray(paymentAuthorizations.status, ACTIVE_PAYMENT))));
+    if (rows.some(row => row.status === "captured") || ["captured", "charge_pending"].includes(profile.paymentStatus))
+      return "This cleaning was already paid from the booking's payment section.";
+    if (rows.length) return "This cleaning has a hold from the booking's payment section. Capture or cancel that hold there.";
+  }
+  const key = `booking:${bookingId}:first:%`;
+  const forUpdate = lock ? sql` FOR UPDATE` : sql``;
+  if ((await rowsOf(q as Tx, sql`SELECT id FROM payable_invoice_lines WHERE occurrenceKey LIKE ${key} LIMIT 1${forUpdate}`)).length)
+    return "This cleaning belongs to an invoice. Collect payment through that invoice.";
+  if ((await rowsOf(q as Tx, sql`SELECT occurrenceKey FROM payable_invoice_manual_payments WHERE occurrenceKey LIKE ${key} LIMIT 1${forUpdate}`)).length)
+    return "This cleaning is already marked paid by staff.";
+  return null;
+}
+const createdWithBooking = (job: { origin: string | null }) => job.origin === NATIVE_BOOKING_OPERATIONAL_ORIGIN;
+export const isInactiveVisitStatus = (status: string) => INACTIVE.has(status.trim().toLowerCase());
+
+/** Whether this appointment already has its own card payment (pending, held or charged). For the booking's hold capture. */
+export async function visitHasOwnPayment(tx: Tx, bookingId: number, jobId: number): Promise<boolean> {
+  return (await visitPaymentsOf(tx, bookingId, true)).some(row => row.jobId === jobId && ACTIVE_PAYMENT.includes(row.status));
+}
+
 /** Locks the booking and the appointment (invoice issuance's order) and checks the appointment can take a card payment. */
 async function lockVisit(tx: Tx, bookingId: number, jobId: number) {
   const [booking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1).for("update");
@@ -77,7 +117,9 @@ async function lockVisit(tx: Tx, bookingId: number, jobId: number) {
 }
 
 export type VisitPaymentView = {
-  jobId: number; date: string; amountCents: number; firstVisit: boolean; inactive: boolean;
+  jobId: number; date: string; amountCents: number; inactive: boolean;
+  /** Only for the appointment created with the booking, when a payment from the booking's own buttons covers it. */
+  paidFromBooking: string | null;
   payment: { id: number; status: string; amountCents: number; error: string | null; authorizedAt: number | null; captureBefore: number | null; capturedAt: number | null; cancelledAt: number | null; by: string | null; releasable: boolean } | null;
 };
 
@@ -86,17 +128,18 @@ export async function visitPaymentState(db: Db, bookingId: number) {
   const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
   if (!booking) return refuse("NOT_FOUND", "Booking not found.");
   const [profile] = await db.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, bookingId)).limit(1);
-  const jobs = await db.select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, jobTotalCents: leadflowJobs.jobTotalCents, bookingStatus: leadflowJobs.bookingStatus })
+  const jobs = await db.select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, jobTotalCents: leadflowJobs.jobTotalCents, bookingStatus: leadflowJobs.bookingStatus, origin: leadflowJobs.origin })
     .from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId));
+  const legacy = jobs.some(createdWithBooking) ? await bookingLevelPaymentFor(db, bookingId) : null;
   const payments = (await visitPaymentsOf(db, bookingId)).sort((a, b) => b.id - a.id);
-  const card = profile && CARD_STATUSES.has(profile.paymentStatus) && profile.stripePaymentMethodId && profile.cardLast4 ? { brand: profile.cardBrand, last4: profile.cardLast4 } : null;
+  const card = profile && CARD_SHOWN.has(profile.paymentStatus) && profile.stripePaymentMethodId && profile.cardLast4 ? { brand: profile.cardBrand, last4: profile.cardLast4 } : null;
   const launch27 = await billedThroughLaunch27(db, booking);
   return {
     card, billedThroughLaunch27: launch27,
     visits: jobs.map(job => {
       const latest = payments.find(payment => payment.jobId === job.id) ?? null;
-      return { jobId: job.id, date: job.jobDate, amountCents: job.jobTotalCents, firstVisit: job.jobDate === booking.requestedLocalDate,
-        inactive: INACTIVE.has(job.bookingStatus.trim().toLowerCase()),
+      return { jobId: job.id, date: job.jobDate, amountCents: job.jobTotalCents,
+        inactive: INACTIVE.has(job.bookingStatus.trim().toLowerCase()), paidFromBooking: createdWithBooking(job) ? legacy : null,
         payment: latest ? { id: latest.id, status: latest.status, amountCents: latest.amountCents, error: latest.errorMessage, authorizedAt: latest.authorizedAt,
           captureBefore: latest.captureBefore, capturedAt: latest.capturedAt, cancelledAt: latest.cancelledAt, by: latest.actionBy ?? latest.createdBy,
           // A hold, or a Stripe payment that never became one (e.g. the bank wants confirmation), can be released from here.
@@ -110,8 +153,11 @@ type Actor = { agentName: string };
 /** Why this appointment can't take a new card hold right now (null = it can). Runs under lockVisit's locks. */
 async function holdBlocker(tx: Tx, booking: typeof bookings.$inferSelect, job: typeof leadflowJobs.$inferSelect, ignorePaymentId?: number): Promise<{ code: VisitPaymentError["code"]; message: string } | null> {
   if (await billedThroughLaunch27(tx, booking)) return { code: "PRECONDITION_FAILED", message: LAUNCH27_BILLED_MESSAGE };
-  if (job.jobDate === booking.requestedLocalDate) return { code: "BAD_REQUEST", message: "This is the booking's first visit: use the booking's own Pre-authorize button." };
   if (INACTIVE.has(job.bookingStatus.trim().toLowerCase())) return { code: "BAD_REQUEST", message: "This appointment is cancelled or skipped." };
+  if (createdWithBooking(job)) {
+    const legacy = await bookingLevelPaymentFor(tx, booking.id, true);
+    if (legacy) return { code: "CONFLICT", message: legacy };
+  }
   const key = `job:${job.id}`;
   if ((await rowsOf(tx, sql`SELECT id FROM payable_invoice_lines WHERE occurrenceKey = ${key} LIMIT 1 FOR UPDATE`)).length)
     return { code: "CONFLICT", message: "This appointment belongs to an invoice. Collect payment through that invoice." };
@@ -130,6 +176,8 @@ async function holdBlocker(tx: Tx, booking: typeof bookings.$inferSelect, job: t
 
 /** Pre-authorize one appointment at its price. Returns the record's final status. */
 export async function preauthorizeVisit(db: Db, stripe: VisitStripe, input: { bookingId: number; jobId: number; expectedAmountCents: number }, actor: Actor) {
+  // After a declined booking-button payment, first confirm the decline with Stripe (does nothing otherwise).
+  await releaseDeclinedBookingPayment(db, input.bookingId, actor.agentName);
   const reserved = await db.transaction(async tx => {
     const { booking, job } = await lockVisit(tx, input.bookingId, input.jobId);
     const amountCents = job.jobTotalCents;
@@ -261,6 +309,9 @@ export async function chargeVisit(db: Db, stripe: VisitStripe, input: { bookingI
     if (row.status !== "authorized" || !row.stripePaymentIntentId) refuse("BAD_REQUEST", "There's no pre-authorization to charge for this appointment.");
     if (await billedThroughLaunch27(tx, booking)) refuse("PRECONDITION_FAILED", LAUNCH27_BILLED_MESSAGE);
     if (INACTIVE.has(job.bookingStatus.trim().toLowerCase())) refuse("BAD_REQUEST", "This appointment is cancelled or skipped. Release the hold, or review it in Payments.");
+    // A hold placed here before 2026-12-07 while the booking's own buttons also held or charged this same cleaning.
+    const legacy = createdWithBooking(job) ? await bookingLevelPaymentFor(tx, booking.id, true) : null;
+    if (legacy) refuse("CONFLICT", `${legacy} Release this appointment's pre-authorization instead.`);
     const amountCents = job.jobTotalCents;
     if (amountCents !== input.expectedAmountCents) refuse("CONFLICT", "The appointment's price changed. Refresh and confirm the current amount.");
     if (amountCents > row.amountCents) refuse("CONFLICT", "The appointment's price is now higher than the pre-authorization. Release it and pre-authorize again.");

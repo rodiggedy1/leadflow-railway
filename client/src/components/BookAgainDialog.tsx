@@ -43,7 +43,8 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking }: { booking
   const draft = trpc.bookings.bookAgainDraft.useQuery({ bookingId }, { staleTime: 0, refetchOnWindowFocus: false, retry: false });
   const book = trpc.bookings.bookAgain.useMutation({ retry: false });
   const assign = trpc.bookings.assignTeam.useMutation({ retry: false });
-  const hold = trpc.bookingPaymentAdmin.placeHold.useMutation({ retry: false });
+  // Owner (2026-12-07): the optional hold is the new appointment's own Pre-authorize, like every other appointment.
+  const hold = trpc.bookingPaymentAdmin.visits.preauthorize.useMutation({ retry: false });
   const utils = trpc.useUtils();
   const [details, setDetails] = useState<Details | null>(null);
   const [price, setPrice] = useState<string>("");
@@ -96,7 +97,15 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking }: { booking
   const preauthorize = async () => {
     if (!done) return;
     setHeld("busy");
-    try { await hold.mutateAsync({ bookingId: done.bookingId, confirmed: true, expectedAmountCents: done.totalCents }); setHeld("yes"); void utils.bookings.invalidate(); }
+    try {
+      const state = await utils.bookingPaymentAdmin.visits.forBooking.fetch({ bookingId: done.bookingId });
+      const visit = state.visits.find(item => item.date === done.date && !item.inactive);
+      if (!visit) throw new Error("The new appointment is not on the schedule yet. Pre-authorize it from the booking.");
+      const result = await hold.mutateAsync({ bookingId: done.bookingId, jobId: visit.jobId, expectedAmountCents: done.totalCents, confirmed: true });
+      void utils.bookings.invalidate(); void utils.bookingPaymentAdmin.visits.forBooking.invalidate({ bookingId: done.bookingId });
+      if (result.status !== "authorized") throw new Error(result.message ?? "The card could not be pre-authorized.");
+      setHeld("yes");
+    }
     catch (failure) { setHeld((failure as Error).message || "The card could not be pre-authorized."); }
   };
 
