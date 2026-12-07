@@ -78,68 +78,61 @@ export function instinctChange(record: BookingActionRecord, weekday = false): In
   return { action: "Booking updated", before, after: null, line: before };
 }
 
-/** "What changed" rows for the task popup (owner-approved redesign, 2026-12-07): each row names what it is, with the
- * old value crossed out only where that value really changed (an appointment is never crossed out when only its
- * instructions or team changed). From the record only. */
-export type InstinctChangeRow = { key: string; label: string; old: string | null; value: string; highlight?: boolean };
-export function instinctChangeRows(record: BookingActionRecord): InstinctChangeRow[] {
+/** The task popup's headline (owner, 2026-12-07: "think of what is required to be there"): what Instinct did in a few words,
+ * one quiet line of context, and only the details the headline cannot carry (the full new instructions, extras, price).
+ * Each fact appears once. From the record only. */
+export type InstinctChangeRow = { key: string; label: string; old: string | null; value: string };
+export type InstinctHeadline = { title: string; sub: string | null; instructions: { label: string; text: string } | null; rows: InstinctChangeRow[] };
+export function instinctHeadline(record: BookingActionRecord, tone: InstinctTone): InstinctHeadline {
   const execution = record.execution, request = record.request, type = request.type;
-  const rows: Array<InstinctChangeRow | null> = [];
-  if (type === "book_again") {
-    const after = execution ? when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow, true) : when(request.visitDate, request.newTime, null, true);
-    rows.push({ key: "booking", label: execution ? "New booking" : "Requested booking", old: null, value: execution ? `${after} · ${execution.publicBookingNumber}` : after });
-    const from = execution?.bookAgain?.sourcePublicBookingNumber ?? null;
-    if (from) rows.push({ key: "from", label: "Copied from", old: null, value: from });
-    return rows.filter(Boolean) as InstinctChangeRow[];
-  }
   if (!execution) {
-    const appointment = when(request.visitDate, null, null, true);
-    rows.push({ key: "appointment", label: "Appointment", old: null, value: appointment });
-    if (type === "reschedule_visit" && request.newDate) rows.push({ key: "requested", label: "Requested", old: null, value: when(request.newDate, request.newTime ?? null, null, true) });
-    if (type === "cancel_visit") rows.push({ key: "requested", label: "Requested", old: null, value: "Cancel this appointment" });
-    if (type === "skip_visit") rows.push({ key: "requested", label: "Requested", old: null, value: "Skip this appointment" });
-    if (type === "update_instructions" && request.instructions) rows.push({ key: "instructions", label: "Requested instructions", old: null, value: request.instructions, highlight: true });
-    if (type === "reassign_team" && request.teamName) rows.push({ key: "team", label: "Requested team", old: null, value: request.teamName });
-    return rows.filter(Boolean) as InstinctChangeRow[];
+    const change = instinctChange(record, true);
+    const target = type === "book_again" ? change.after : `${change.before}${change.after ? ` → ${change.after}` : ""}`;
+    const instructions = type === "update_instructions" && request.instructions ? { label: "Requested instructions", text: request.instructions } : null;
+    const team = type === "reassign_team" && request.teamName ? ` · ${request.teamName}` : "";
+    return tone === "failed"
+      ? { title: "Instinct couldn't make this change", sub: `${change.action} · ${target}${team}`, instructions, rows: [] }
+      : { title: change.action, sub: `${target}${team}`, instructions, rows: [] };
   }
   const change = execution.change, before = when(execution.previous.date, execution.previous.time, null, true);
+  const later = change?.scope === "future";
+  if (type === "book_again") {
+    const from = execution.bookAgain?.sourcePublicBookingNumber ?? null;
+    return { title: `Booked again for ${when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow, true)}`,
+      sub: `${execution.publicBookingNumber}${from ? ` · copy of ${from}` : ""}`, instructions: null, rows: [] };
+  }
   if (type === "reschedule_visit" && !execution.expected.cancelled) {
-    rows.push({ key: "appointment", label: "Appointment", old: before, value: when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow, true) });
-    if (execution.series) rows.push({ key: "scope", label: "Applies to", old: null, value: "This and every later appointment" });
-  } else if (type === "cancel_visit" || execution.expected.cancelled) {
-    rows.push({ key: "appointment", label: "Appointment", old: before, value: "Cancelled" });
-  } else if (change?.kind === "skip_visit") {
-    rows.push({ key: "appointment", label: "Skipped", old: null, value: before });
-    if (change.continuation) rows.push({ key: "next", label: "Next cleaning", old: null, value: when(change.continuation.date, change.continuation.time, null, true) });
-  } else if (change?.kind === "update_instructions") {
-    rows.push({ key: "appointment", label: "Appointment", old: null, value: before });
-    rows.push({ key: "instructions", label: "Cleaning instructions", old: null, value: change.instructions ?? "Instructions added", highlight: true });
+    const after = when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow, true);
+    return { title: `${execution.series ? "Recurring schedule moved" : "Rescheduled"} to ${after}`, sub: `Was ${before}${execution.series ? " · every later appointment moves too" : ""}`, instructions: null, rows: [] };
+  }
+  if (type === "cancel_visit" || execution.expected.cancelled) return { title: `Cancelled ${before}`, sub: null, instructions: null, rows: [] };
+  if (change?.kind === "skip_visit") return { title: `Skipped ${before}`, sub: change.continuation ? `Next cleaning ${when(change.continuation.date, change.continuation.time, null, true)}` : null, instructions: null, rows: [] };
+  if (change?.kind === "update_instructions") {
+    const rows: InstinctChangeRow[] = [];
     if (change.extras) {
       rows.push({ key: "extras", label: "Extras", old: null, value: change.extras.items.map(item => `${item.action === "add" ? "Added" : "Removed"} ${item.label}${item.quantity > 1 ? ` ×${item.quantity}` : ""}`).join(" · ") });
       if (change.extras.beforeCents !== change.extras.afterCents) rows.push({ key: "price", label: "Price", old: money(change.extras.beforeCents), value: money(change.extras.afterCents) });
     }
-    rows.push({ key: "scope", label: "Applies to", old: null, value: change.scope === "future" ? "This and every later appointment" : "This appointment only" });
-  } else if (change?.kind === "reassign_team") {
-    rows.push({ key: "appointment", label: "Appointment", old: null, value: before });
-    rows.push({ key: "team", label: "Team", old: change.original.teamName, value: change.team?.name ?? "New team" });
-    rows.push({ key: "scope", label: "Applies to", old: null, value: change.scope === "future" ? "This and every later appointment" : "This appointment only" });
-  } else rows.push({ key: "appointment", label: "Appointment", old: null, value: before });
-  return rows.filter(Boolean) as InstinctChangeRow[];
+    return { title: "Cleaning instructions updated", sub: later ? `${before} and every later appointment` : before,
+      instructions: change.instructions ? { label: "New instructions", text: change.instructions } : null, rows };
+  }
+  if (change?.kind === "reassign_team") return { title: `Team changed to ${change.team?.name ?? "a new team"}`,
+    sub: `${before}${later ? " and every later appointment" : ""}${change.original.teamName ? ` · was ${change.original.teamName}` : ""}`, instructions: null, rows: [] };
+  return { title: "Booking updated", sub: before, instructions: null, rows: [] };
 }
 
-/** One plain sentence for the top of the task popup: what Instinct did, then only the follow-ups its record says happened. */
-export function instinctSummary(state: InstinctState): string {
-  const { record, run, tone } = state;
-  const change = instinctChange(record, true);
-  if (!record.execution) return tone === "failed" ? `Instinct couldn't make this change${run.remaining[0] ? `: ${run.remaining[0]}` : "."}` : `${change.action}.`;
-  const steps = instinctSteps(record);
-  const team = steps.find(step => step.key === "team"), customer = steps.find(step => step.key === "customer");
-  const target = record.request.type === "book_again" ? ` for ${change.after}` : change.before && record.request.type !== "reassign_team" ? ` for ${change.before}` : "";
-  const parts = [`${change.action}${target}.`];
-  if (team?.state === "ok") parts.push(record.request.type === "book_again" ? `Assigned to ${team.detail}.` : `${record.teamNotice?.teamName ? `${record.teamNotice.teamName}'s team` : "The team"} was texted.`);
-  if (customer?.state === "ok") parts.push(record.request.type === "book_again" ? "The customer got the booking confirmation." : "The customer got a confirmation.");
-  if (tone !== "handled" && run.remaining.length) parts.push(`Still needs staff: ${run.remaining[0]}${run.remaining.length > 1 ? ` (+${run.remaining.length - 1} more)` : ""}.`);
-  return parts.join(" ");
+/** The follow-ups as a short receipt ("Verified · Team texted · Confirmation sent"), each only when its record exists. */
+export type InstinctOutcome = { key: string; text: string; state: InstinctStep["state"] };
+export function instinctOutcomes(record: BookingActionRecord): InstinctOutcome[] {
+  const bookAgain = record.request.type === "book_again";
+  return instinctSteps(record).flatMap((step): InstinctOutcome[] => {
+    if (step.key === "verified") return [{ key: step.key, state: step.state, text: step.state === "ok" ? "Verified" : "Not verified" }];
+    // A new booking without a team is in the to-do list already; a team it got is worth saying.
+    if (step.key === "team" && bookAgain) return [{ key: step.key, state: step.state, text: `Team: ${step.detail}` }];
+    if (step.key === "team") return [{ key: step.key, state: step.state, text: step.state === "ok" ? "Team texted" : step.state === "warn" ? "Team may have been texted" : "Team not texted" }];
+    if (step.key === "customer") return [{ key: step.key, state: step.state, text: step.state === "ok" ? "Confirmation sent" : step.state === "warn" ? "Confirmation may have been sent" : "Confirmation not sent" }];
+    return [];
+  });
 }
 
 /** Execution timeline: one step per record entry that exists. ok = recorded as done; warn = may have happened / still
@@ -255,38 +248,37 @@ export function InstinctCompactCard({ task, state, placement, now = Date.now(), 
   </div>;
 }
 
-/** Expanded task (inside the task popup; owner-approved redesign 2026-12-07): one summary sentence, what the customer
- * said (and Instinct's reply), what changed (rows, the old value crossed out only where it changed), the steps folded
- * into one line (opened automatically when one needs attention), and what still needs staff. Display only. */
+/** Expanded task (inside the task popup; owner 2026-12-07): the headline, the receipt, what is left to do, the full new
+ * instructions where there are any, and what the customer said. The individual steps sit behind "Show steps" (opened
+ * automatically when one of them needs attention). Display only. */
 export function InstinctCompletionDetail({ task, state }: { task: CustomerTask; state: InstinctState }) {
-  const { record, run, tone, reviewed } = state;
-  const rows = instinctChangeRows(record);
+  const { record, run, tone } = state;
+  const headline = instinctHeadline(record, tone);
+  const outcomes = instinctOutcomes(record);
   const steps = instinctSteps(record);
   const reveal = useInstinctReveal(`detail:${task.id}:${run.at}`, run.completedAt ?? run.at);
   const request = task.sourceText?.trim();
-  const reply = task.reply?.status === "sent" ? task.reply.text.trim() : "";
-  const problems = steps.filter(step => step.state !== "ok");
-  const lastAt = steps.reduce((latest, step) => Math.max(latest, step.at ?? 0), 0);
-  const stepState: InstinctStep["state"] = problems.some(step => step.state === "fail") ? "fail" : problems.length ? "warn" : "ok";
-  const stepLine = problems.length === 0 ? `All ${steps.length} step${steps.length === 1 ? "" : "s"} done${lastAt ? ` at ${clock(lastAt)}` : ""}`
-    : `${steps.length - problems.length} of ${steps.length} steps done · ${problems.length} need${problems.length === 1 ? "s" : ""} attention`;
-  return <section className={`ici-detail ici-detail-v2 ici-${tone}${reveal ? " ici-reveal" : ""}`} role="status" aria-label="Instinct autonomous execution">
-    <header className="ici-v2-head">
-      <span className="ici-detail-icon" aria-hidden="true"><Sparkles /></span>
-      <div><small>{toneWord(state)}</small><p className="ici-summary">{instinctSummary(state)}</p></div>
+  const problems = steps.some(step => step.state !== "ok");
+  const finished = run.completedAt ?? (record.execution ? record.execution.at : null);
+  return <section className={`ici-detail ici-detail-v3 ici-${tone}${reveal ? " ici-reveal" : ""}`} role="status" aria-label={toneWord(state)}>
+    <header className="ici-v3-head">
+      <span className="ici-v3-icon" aria-hidden="true"><Sparkles /></span>
+      <div><h4 className="ici-v3-title">{headline.title}</h4>{headline.sub && <p className="ici-v3-sub">{headline.sub}</p>}</div>
     </header>
-    {request && <div className="ici-v2-block"><h5>Customer said</h5>
-      <p className="ici-bubble">{request}</p>
-      {reply && <p className="ici-bubble ici-bubble-out"><small>Instinct replied</small>{reply}</p>}
+    {(outcomes.length > 0 || finished) && <ul className="ici-v3-receipt" aria-label="What Instinct did">
+      {outcomes.map(outcome => <li key={outcome.key} className={`ici-v3-${outcome.state}`}><StepIcon state={outcome.state} />{outcome.text}</li>)}
+      {finished && <li className="ici-v3-time"><time dateTime={new Date(finished).toISOString()} title={dayClock(finished)}>{clock(finished)}</time></li>}
+    </ul>}
+    {run.remaining.length > 0 && <div className={`ici-v3-todo${tone === "failed" ? " is-stopped" : ""}`}>
+      <h5>{tone === "failed" ? "Why it stopped" : "To do"}</h5>
+      <ul>{run.remaining.map((line, index) => <li key={index}>{line}</li>)}</ul>
     </div>}
-    <div className="ici-v2-block"><h5>{record.execution ? "What changed" : "What was requested"}</h5>
-      <dl className="ici-rows">{rows.map(row => <div key={row.key} className={`ici-row${row.highlight ? " ici-row-highlight" : ""}`}>
-        <dt>{row.label}</dt>
-        <dd>{row.old && row.old !== row.value && <s className="ici-old">{row.old}</s>}<span className="ici-new">{row.value}</span></dd>
-      </div>)}</dl>
-    </div>
-    <details className="ici-v2-block ici-steps-box" open={problems.length > 0 || undefined}>
-      <summary><span className={`ici-step-mark ici-step-${stepState}`}><StepIcon state={stepState} /></span><b>{stepLine}</b><em>Details</em></summary>
+    {headline.instructions && <div className="ici-v3-instructions"><h5>{headline.instructions.label}</h5><p>{headline.instructions.text}</p></div>}
+    {headline.rows.length > 0 && <dl className="ici-v3-rows">{headline.rows.map(row => <div key={row.key}>
+      <dt>{row.label}</dt><dd>{row.old && row.old !== row.value && <s>{row.old}</s>}<span>{row.value}</span></dd></div>)}</dl>}
+    {request && <figure className="ici-v3-said"><figcaption>{task.customerName || "Customer"} wrote</figcaption><blockquote>{request}</blockquote></figure>}
+    <details className="ici-v3-steps" open={problems || undefined}>
+      <summary>{problems ? "Steps" : `Show steps (${steps.length})`}</summary>
       <ol className="ici-steps" aria-label="Execution timeline">
         {steps.map((step, index) => <li key={step.key} className={`ici-step ici-step-${step.state}`} style={{ ["--i" as string]: index }}>
           <span className="ici-step-mark"><StepIcon state={step.state} /></span>
@@ -295,13 +287,6 @@ export function InstinctCompletionDetail({ task, state }: { task: CustomerTask; 
         </li>)}
       </ol>
     </details>
-    {run.remaining.length > 0 && <div className="ici-todo"><span>{tone === "failed" ? "Why it stopped" : "Still needs staff"}</span>
-      <ul>{run.remaining.map((line, index) => <li key={index}>{line}</li>)}</ul></div>}
-    <p className={`ici-review-state${reviewed ? " is-reviewed" : ""}`}>
-      {reviewed ? <><Check aria-hidden="true" />Reviewed and marked done by {task.completedBy?.name ?? "staff"}{task.completedAt ? ` · ${dayClock(task.completedAt)}` : ""}</>
-        : tone === "handled" ? <>Needs your review · Everything above is already done. Check it, then use Mark done. Nothing is done or sent again.</>
-        : <>Needs staff action · Finish the items above, then use Mark done.</>}
-    </p>
   </section>;
 }
 
