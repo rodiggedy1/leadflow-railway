@@ -125,6 +125,8 @@ function workspace(source: Source = "booking", recurrence: string | null = "one-
     companyNotes: null, paymentStatus: "not_started" };
   queries["bookings.list"] = source === "booking" ? [common] : [];
   queries["bookings.get"] = source === "booking" ? common : undefined;
+  // A booking with no appointment records yet (Phase 2: the booking's own date is moved only then).
+  queries["bookings.appointments"] = source === "booking" ? { appointments: [] } : undefined;
   const funnel = { ...common, stage: "booked", source: "staff", bookingId: null };
   queries["bookingFunnel.list"] = source === "funnel" ? [funnel] : [];
   queries["bookingFunnel.get"] = source === "funnel" ? funnel : undefined;
