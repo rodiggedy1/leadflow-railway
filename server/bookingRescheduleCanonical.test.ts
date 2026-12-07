@@ -235,8 +235,11 @@ describe("canonical BookingCRM schedule saves through real routers (offline)", (
   it("combined commercial and schedule saves project selected details without any extra date/time/frequency write", async () => {
     db.state.bookingAssignments = [{ bookingId: 7, status: "assigned", teamId: 3, teamName: "Test team" }];
     db.state.leadflowJobs.push({ id: 71, bookingId: 7, jobDate: "2026-11-17", frequency: "Weekly", serviceDateTime: "2026-11-17T14:00:00.000Z", jobTotalCents: 16000 });
+    const price = db.state.leadflowJobs[0].jobTotalCents;
     await native().updateDetails({ bookingId: 7, requestedLocalDate: "2026-11-12", requestedLocalTime: "13:30", rescheduleMode: "visit", companyNotes: "Updated", firstCleaningTotalCents: 22000, extras: [{ id: "custom-extra", quantity: 2 }] });
-    expect(db.state.leadflowJobs[0]).toMatchObject({ jobDate: "2026-11-12", jobTotalCents: 22000, customerNotes: "Keep this customer note\nUpdated" });
+    // A booking save never changes a recurring booking's appointment prices; Edit price does (owner, 2026-12-07).
+    expect(db.state.leadflowJobs[0]).toMatchObject({ jobDate: "2026-11-12", jobTotalCents: price, customerNotes: "Keep this customer note\nUpdated" });
+    expect(db.state.leadflowJobs[1]).toMatchObject({ jobTotalCents: 16000 });
     // Same extras (only the quantity changed): the appointment's extras are not rewritten (owner, 2026-12-07).
     expect(db.state.leadflowJobs[0]).not.toHaveProperty("extras");
     expect(db.state.leadflowJobs[1]).toMatchObject({ jobDate: "2026-11-17", serviceDateTime: "2026-11-17T14:00:00.000Z", frequency: "Weekly" });

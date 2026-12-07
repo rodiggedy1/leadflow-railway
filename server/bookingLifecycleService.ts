@@ -193,14 +193,12 @@ type ProjectionRow = { id: number; jobDate: string; jobTotalCents: number | null
   teamName: string | null; extras: string | null; customerNotes: string | null; frequency: string | null; hasStripeCard: number | null };
 export type PreviousBookingProjection = { booking: BookingRow; assignment: OperationalAssignment | null };
 /**
- * Owner, 2026-12-07: a booking save or a booking-wide team assignment changes only what was changed, and only on the
- * appointments still following the booking's previous value. An appointment with its own team, extras or price keeps it
- * (its own instructions are kept by keepingAppointmentInstructions). Dates and times are never written here (only a reschedule moves an appointment). The first-cleaning
- * price goes only to the one appointment on the booking's own date (when there is exactly one); the others follow the
- * future-visit price. A booking with manual amounts keeps every appointment's price (as before).
+ * Owner, 2026-12-07: a booking save writes only the fields it changed to the upcoming appointments, and never a date, time
+ * or (on a recurring booking) a price; "Assign team" gives every upcoming appointment the team, as before. Appointments
+ * with their own extras keep them (their own instructions are kept by keepingAppointmentInstructions).
  */
 async function writeChangedFields(tx: TransactionClient, booking: BookingRow, previous: PreviousBookingProjection,
-  assignment: OperationalAssignment | null, rows: ProjectionRow[], firstId: number | null, now: Date): Promise<void> {
+  assignment: OperationalAssignment | null, rows: ProjectionRow[], now: Date): Promise<void> {
   const before = previous.booking;
   const oldExtras = nativeBookingExtras(before), newExtras = nativeBookingExtras(booking);
   const oldNotes = nativeBookingCustomerNotes(before), newNotes = nativeBookingCustomerNotes(booking);
@@ -211,21 +209,18 @@ async function writeChangedFields(tx: TransactionClient, booking: BookingRow, pr
   const priced = booking.manualAmountOverrides == null && before.manualAmountOverrides == null;
   for (const row of rows) {
     const values: Partial<typeof leadflowJobs.$inferInsert> = {};
-    if (teamChanged && (row.teamId ?? null) === oldTeamId) Object.assign(values, { teamId: assignment!.teamId, teamName: assignment!.teamName, bookingStatus: "assigned" });
+    // Assign team: every upcoming appointment gets the team, as before (nothing else is reset by it).
+    if (teamChanged) Object.assign(values, { teamId: assignment!.teamId, teamName: assignment!.teamName, bookingStatus: "assigned" });
     if (newExtras !== oldExtras && (row.extras == null || row.extras === oldExtras)) values.extras = newExtras;
     // Changed instructions reach every upcoming appointment, as before; keepingAppointmentInstructions puts each
     // appointment's own lines back.
     if (newNotes !== oldNotes) values.customerNotes = newNotes;
     if (newFrequency !== oldFrequency) values.frequency = newFrequency;
     if (Number(row.hasStripeCard) !== card) values.hasStripeCard = card;
-    if (priced) {
-      // A one-time booking's cleaning takes the booking's price wherever its day is (owner, 2026-12-03).
-      const first = row.id === firstId || (before.recurrence === "one-time" && booking.recurrence === "one-time");
-      const oldPrice = first ? before.firstCleaningTotalCents : before.futureVisitTotalCents ?? before.firstCleaningTotalCents;
-      // A one-time booking has no future-visit price: the appointments it keeps keep their own price.
-      const newPrice = first ? booking.firstCleaningTotalCents : booking.futureVisitTotalCents;
-      if (newPrice !== null && newPrice !== oldPrice && row.jobTotalCents === oldPrice) values.jobTotalCents = newPrice;
-    }
+    // A booking save never changes a recurring booking's appointment prices: those change only through Edit price ("This
+    // appointment" / "This and all future"). A one-time booking's cleaning follows the booking's price, as before.
+    if (priced && before.recurrence === "one-time" && booking.recurrence === "one-time" && booking.firstCleaningTotalCents !== before.firstCleaningTotalCents)
+      values.jobTotalCents = booking.firstCleaningTotalCents;
     if (Object.keys(values).length) await tx.update(leadflowJobs).set({ ...values, updatedAt: now }).where(eq(leadflowJobs.id, row.id));
   }
 }
@@ -272,7 +267,7 @@ export async function syncNativeBookingOperationalProjection(
     if (previous) {
       const futureIds = new Set(options.futureJobIds);
       await writeChangedFields(tx, booking, previous, null,
-        currentRows.filter(row => row.id === current?.id || (futureIds.has(row.id) && row.id !== current?.id)), current?.id ?? null, now);
+        currentRows.filter(row => row.id === current?.id || (futureIds.has(row.id) && row.id !== current?.id)), now);
       return;
     }
     if (booking.manualAmountOverrides != null) {
@@ -345,8 +340,7 @@ export async function syncNativeBookingOperationalProjection(
   }
 
   if (previous && currentRows.length) {
-    await writeChangedFields(tx, booking, previous, assignment, currentRows.filter(row => isOpenVisit(row, today)),
-      matchingRows.length === 1 ? matchingRows[0].id : null, now);
+    await writeChangedFields(tx, booking, previous, assignment, currentRows.filter(row => isOpenVisit(row, today)), now);
     // A one-time booking keeps no appointments after its own date (as before; when no single visit is on that date,
     // nothing is cancelled, as before).
     if (booking.futureVisitTotalCents === null && !unclear) for (const row of currentRows)

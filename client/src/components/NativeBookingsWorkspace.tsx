@@ -1024,6 +1024,14 @@ export default function NativeBookingsWorkspace({
   // in the Booking CRM moves like on the Day Board, and the booking and its other appointments stay as they are.
   const movableAppointmentJobId = (booking: { recurrence?: string | null }) =>
     isRecurringBookingFrequency(booking.recurrence ?? "one-time") && activeAppointment?.state === "scheduled" ? activeAppointmentJobId : null;
+  // No first-appointment fallback (owner, 2026-12-07): a recurring booking's date or time is changed on the appointment staff
+  // opened, never on whichever appointment sits on the booking's original date. Only a booking without appointments yet
+  // keeps the booking's own schedule save.
+  const bookingMoveRefusal = (booking: { recurrence?: string | null }) => {
+    if (!isRecurringBookingFrequency(booking.recurrence ?? "one-time")) return null;
+    if (activeAppointment) return "Completed or inactive visits cannot be rescheduled.";
+    return appointmentsQuery.data?.appointments?.length === 0 ? null : "Choose the appointment to move: open it from its day, then change its date or time.";
+  };
 
   const active = useMemo<WorkspaceRow | null>(() => {
     if (selectedBookingId !== null && detailQuery.data) {
@@ -1292,6 +1300,8 @@ export default function NativeBookingsWorkspace({
     const targetDate = rescheduleDate;
     const targetTime = rescheduleTime;
     const changed = targetDate !== booking.requestedLocalDate || targetTime !== booking.requestedLocalTime;
+    const refusal = changed && movableAppointmentJobId(booking) === null ? bookingMoveRefusal(booking) : null;
+    if (refusal) { setImportSummary(refusal); return; }
     const submit = async (rescheduleMode?: BookingRescheduleMode) => {
       if (bookingSaveInFlight.current || activeSaveSelection.current?.key !== booking.key ||
           activeSaveSelection.current.requestedLocalDate !== booking.requestedLocalDate ||
@@ -1356,6 +1366,8 @@ export default function NativeBookingsWorkspace({
     const targetTime = input.requestedLocalTime ?? booking.requestedLocalTime;
     const changed = targetDate !== booking.requestedLocalDate || targetTime !== booking.requestedLocalTime;
     const appointmentJobId = changed && targetDate && targetTime && input.recurrence === undefined ? movableAppointmentJobId(booking) : null;
+    const refusal = changed && input.recurrence === undefined && appointmentJobId === null ? bookingMoveRefusal(booking) : null;
+    if (refusal) { setImportSummary(refusal); return; }
     const submit = (rescheduleMode?: BookingRescheduleMode) => appointmentJobId !== null && targetDate && targetTime ? updateLeadflowJob.mutate(
       { jobId: appointmentJobId, jobDate: targetDate, jobTime: targetTime, rescheduleMode, source: "booking_crm" },
       {

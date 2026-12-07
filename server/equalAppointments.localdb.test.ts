@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { and, eq } from "drizzle-orm";
-import { bookingAssignments, bookings, bookingSeries, cleanerProfiles, leadflowJobs, opsChatMessages, schedulingTeams } from "../drizzle/schema";
+import { bookingAssignments, bookings, bookingSeries, cleanerProfiles, leadflowJobs, opsChatMessages, paymentAuthorizations, schedulingTeams } from "../drizzle/schema";
 import type { Launch27Booking } from "./launch27";
 import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "./leadflowJobsService";
 import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "./bookingLifecycleService";
@@ -130,6 +130,22 @@ run("Phase 2: every appointment is operationally equal (native and migrated book
     expect(await lastActivity(c.b)).toMatchObject({ source: "day_board" });
   });
 
+  it("2. \"This and subsequent\" from any appointment moves it and the later ones; earlier ones stay (the existing choice)", async () => {
+    for (const c of await both()) for (const [index, target] of c.visits.entries()) {
+      const fresh = index === 0 ? c : (c.kind === "native" ? await nativeCustomer() : await migratedCustomer());
+      const id = fresh.visits[index];
+      const earlier = await Promise.all(fresh.visits.slice(0, index).map(fixed));
+      const later = await Promise.all(fresh.visits.slice(index + 1).map(async other => (await job(other)).jobDate));
+      const from = (await job(id)).jobDate;
+      await (await dayBoard()).update({ jobId: id, jobDate: addDays(from, 1), jobTime: "10:00", rescheduleMode: "subsequent", source: "booking_crm" });
+      expect((await job(id)).jobDate, `${c.kind} #${index}`).toBe(addDays(from, 1));
+      expect(await Promise.all(fresh.visits.slice(index + 1).map(async other => (await job(other)).jobDate)), `${c.kind} #${index}`).toEqual(later.map(date => addDays(date, 1)));
+      expect(await Promise.all(fresh.visits.slice(0, index).map(fixed)), `${c.kind} #${index}`).toEqual(earlier);
+      expect(await lastActivity(fresh.b)).toMatchObject({ source: "booking_crm", scope: "schedule", jobId: id });
+      void target;
+    }
+  });
+
   it("3. Every appointment's price stays editable after the first appointment was moved", async () => {
     for (const c of await both()) {
       const first = await job(c.visits[0]);
@@ -142,7 +158,7 @@ run("Phase 2: every appointment is operationally equal (native and migrated book
     }
   });
 
-  it("4/7. A booking save changes only what was changed: dates, times, own prices, own teams and own extras stay", async () => {
+  it("4/7. A booking save changes only what was changed: dates, times, prices and teams stay; Assign team gives every upcoming appointment the team", async () => {
     for (const c of await both()) {
       const [first, second, third] = c.visits;
       // Appointment-level changes made earlier: the first moved to 14:00, the second has its own team and extras.
@@ -163,12 +179,12 @@ run("Phase 2: every appointment is operationally equal (native and migrated book
       expect((await job(second)).extras, c.kind).toBe('["inside-fridge"]');
       expect(await timeOf(first)).toBe("14:00");
 
-      // Booking-wide team: appointments with the booking's team take the new one; the one with its own team keeps it.
+      // Assign team (as before): every upcoming appointment gets the team; nothing else is reset.
       const team3 = Number(((await db.insert(schedulingTeams).values({ name: `Third Team ${c.kind} (fictional)` } as any))[0] as any).insertId);
       await (await api()).assignTeam({ bookingId: c.b, teamId: team3 });
-      expect((await job(first)).teamId).toBe(team3);
-      expect((await job(third)).teamId).toBe(team3);
-      expect((await job(second)).teamId, c.kind).toBe(team2);
+      for (const id of c.visits) expect(await job(id), c.kind).toMatchObject({ teamId: team3, bookingStatus: "assigned" });
+      expect((await job(c.past)).teamId).not.toBe(team3);
+      expect((await job(second)).extras, c.kind).toBe('["inside-fridge"]');
       expect(await timeOf(first), c.kind).toBe("14:00");
       for (const id of c.visits) expect((await job(id)).jobDate).toBe(before[c.visits.indexOf(id)].date);
       expect(await Promise.all(c.visits.map(async id => (await job(id)).jobTotalCents))).toEqual(before.map(row => row.price));
@@ -176,15 +192,24 @@ run("Phase 2: every appointment is operationally equal (native and migrated book
     }
   });
 
-  it("4/7. A booking price change reaches only appointments still at the booking's price; an appointment with its own price keeps it", async () => {
+  it("4/7. A booking save never changes a recurring booking's appointment prices (Edit price does); a one-time booking's follows it", async () => {
     const c = await nativeCustomer();
     const [first, second, third] = c.visits;
-    await db.update(leadflowJobs).set({ jobTotalCents: 20000 }).where(eq(leadflowJobs.id, first)); // the first at the first-cleaning price
+    await db.update(leadflowJobs).set({ jobTotalCents: 20000 }).where(eq(leadflowJobs.id, first));
     await db.update(leadflowJobs).set({ jobTotalCents: 16500 }).where(eq(leadflowJobs.id, third)); // its own price, set earlier
     await (await api()).updateDetails({ bookingId: c.b, firstCleaningTotalCents: 21000 });
-    expect((await job(first)).jobTotalCents).toBe(21000);
-    expect((await job(second)).jobTotalCents).toBe(18000);
-    expect((await job(third)).jobTotalCents).toBe(16500);
+    expect([(await job(first)).jobTotalCents, (await job(second)).jobTotalCents, (await job(third)).jobTotalCents]).toEqual([20000, 18000, 16500]);
+    // Edit price keeps its two choices exactly: this appointment, or this and all future.
+    await editPrice(c.b, (await job(second)).jobDate, 18000, 17000, "visit");
+    expect([(await job(first)).jobTotalCents, (await job(second)).jobTotalCents, (await job(third)).jobTotalCents]).toEqual([20000, 17000, 16500]);
+    await editPrice(c.b, (await job(second)).jobDate, 17000, 15000, "subsequent");
+    expect([(await job(first)).jobTotalCents, (await job(second)).jobTotalCents, (await job(third)).jobTotalCents]).toEqual([20000, 15000, 15000]);
+    // A one-time booking's cleaning follows the booking's price, as before.
+    const one = await nativeCustomer();
+    await db.update(bookings).set({ recurrence: "one-time", futureVisitTotalCents: null }).where(eq(bookings.id, one.b));
+    await db.update(leadflowJobs).set({ jobTotalCents: 20000 }).where(eq(leadflowJobs.id, one.visits[0]));
+    await (await api()).updateDetails({ bookingId: one.b, firstCleaningTotalCents: 21000 });
+    expect((await job(one.visits[0])).jobTotalCents).toBe(21000);
   });
 
   it("5. Extras on the selected appointment only (default), or this and future, with the price changed by the extras' list price", async () => {
@@ -201,17 +226,17 @@ run("Phase 2: every appointment is operationally equal (native and migrated book
       expect(await lastActivity(c.b)).toMatchObject({ source: "booking_crm_extras", scope: "visit", jobId: second });
       // Someone else's change meanwhile is never overwritten.
       await expect((await api()).updateAppointmentExtras({ bookingId: c.b, jobId: second, previous: [], extras: [{ id: "basement", quantity: 1 }], scope: "visit" })).rejects.toThrow(/changed by someone else/);
-      // This and future, from the middle one: Inside Oven ($45) added to it and the last; the last keeps nothing else, the first is untouched.
+      // This and future, from the middle one: Inside Oven ($45) added to it and the last, each on its own price; the first is untouched.
       await (await api()).updateAppointmentExtras({ bookingId: c.b, jobId: second, previous: [{ id: "inside-fridge", quantity: 1 }],
         extras: [{ id: "inside-fridge", quantity: 1 }, { id: "inside-oven", quantity: 1 }], scope: "future" });
       expect((await job(second)).extras).toBe('["inside-fridge","inside-oven"]');
       expect((await job(third)).extras).toBe('["inside-oven"]');
       expect((await job(second)).jobTotalCents, c.kind).toBe(prices[1] + 9000);
-      expect((await job(third)).jobTotalCents, c.kind).toBe(prices[1] + 9000); // as Edit price "This and all future"
+      expect((await job(third)).jobTotalCents, c.kind).toBe(prices[2] + 4500);
       expect(await fixed(first)).toEqual(firstBefore);
       // Removing on one appointment lowers only its price.
       await (await api()).updateAppointmentExtras({ bookingId: c.b, jobId: third, previous: [{ id: "inside-oven", quantity: 1 }], extras: [], scope: "visit" });
-      expect(await job(third)).toMatchObject({ extras: "[]", jobTotalCents: prices[1] + 4500 });
+      expect(await job(third)).toMatchObject({ extras: "[]", jobTotalCents: prices[2] });
       expect((await job(second)).jobTotalCents).toBe(prices[1] + 9000);
     }
     // A past or completed appointment, or a one-time booking, is refused.
@@ -219,6 +244,63 @@ run("Phase 2: every appointment is operationally equal (native and migrated book
     await expect((await api()).updateAppointmentExtras({ bookingId: c.b, jobId: c.past, previous: [], extras: [{ id: "basement", quantity: 1 }], scope: "visit" })).rejects.toThrow(/upcoming/);
     await db.update(bookings).set({ recurrence: "one-time" }).where(eq(bookings.id, c.b));
     await expect((await api()).updateAppointmentExtras({ bookingId: c.b, jobId: c.visits[0], previous: [], extras: [{ id: "basement", quantity: 1 }], scope: "visit" })).rejects.toThrow(/one-time/);
+  });
+
+  it("5. This and future: each appointment keeps its own price and other extras, an extra it has is not charged twice, removal only where it is, appointments added later included", async () => {
+    for (const c of await both()) {
+      const [first, second, third] = c.visits;
+      // The last already has Inside Oven at its own price; the middle has Basement of its own.
+      await db.update(leadflowJobs).set({ extras: '["inside-oven"]', jobTotalCents: 16500 }).where(eq(leadflowJobs.id, third));
+      await db.update(leadflowJobs).set({ extras: '["basement"]', jobTotalCents: 18000 }).where(eq(leadflowJobs.id, second));
+      const firstBefore = await fixed(first);
+      // Add Inside Oven and Inside Fridge ($45 each) from the middle one, this and future.
+      await (await api()).updateAppointmentExtras({ bookingId: c.b, jobId: second, previous: [{ id: "basement", quantity: 1 }],
+        extras: [{ id: "basement", quantity: 1 }, { id: "inside-fridge", quantity: 1 }, { id: "inside-oven", quantity: 1 }], scope: "future" });
+      expect(await job(second), c.kind).toMatchObject({ extras: '["basement","inside-fridge","inside-oven"]', jobTotalCents: 27000 });
+      expect(await job(third), c.kind).toMatchObject({ extras: '["inside-fridge","inside-oven"]', jobTotalCents: 21000 }); // Oven not charged twice
+      expect(await fixed(first)).toEqual(firstBefore);
+      // Remove Basement and Inside Oven, this and future: off only where each was.
+      await (await api()).updateAppointmentExtras({ bookingId: c.b, jobId: second, previous: [{ id: "basement", quantity: 1 }, { id: "inside-fridge", quantity: 1 }, { id: "inside-oven", quantity: 1 }],
+        extras: [{ id: "inside-fridge", quantity: 1 }], scope: "future" });
+      const basement = 100 * (await import("../shared/publicBookingPricing")).PUBLIC_BOOKING_PRICED_EXTRAS["basement"].unitPrice;
+      expect(await job(second), c.kind).toMatchObject({ extras: '["inside-fridge"]', jobTotalCents: 27000 - basement - 4500 });
+      expect(await job(third), c.kind).toMatchObject({ extras: '["inside-fridge"]', jobTotalCents: 16500 });
+      expect(await fixed(first)).toEqual(firstBefore);
+    }
+
+    // Payment holds and charges are never touched by an extras change (the Charge rules of Phase 1 read the new price).
+    {
+      const p = await nativeCustomer();
+      const hold = { customerPhone: "+13025550000", stripeCustomerId: "cus_fictional", stripePaymentMethodId: "pm_fictional", operation: "authorization" };
+      await db.insert(paymentAuthorizations).values({ ...hold, jobLabel: `visit ${p.visits[1]}`, amountCents: 18000, status: "authorized", stripePaymentIntentId: "pi_hold_fictional" } as any);
+      await db.insert(paymentAuthorizations).values({ ...hold, jobLabel: `visit ${p.visits[2]}`, amountCents: 18000, status: "captured", stripePaymentIntentId: "pi_paid_fictional" } as any);
+      const payments = await db.select().from(paymentAuthorizations);
+      await (await api()).updateAppointmentExtras({ bookingId: p.b, jobId: p.visits[1], previous: [], extras: [{ id: "inside-fridge", quantity: 1 }], scope: "future" });
+      expect(await db.select().from(paymentAuthorizations)).toEqual(payments);
+      expect([(await job(p.visits[1])).jobTotalCents, (await job(p.visits[2])).jobTotalCents]).toEqual([22500, 22500]);
+    }
+
+    // Appointments the schedule adds later get the same extras and the same difference on their normal price.
+    const c = await nativeCustomer();
+    await db.update(leadflowJobs).set({ nextOccurrenceCreatedAt: new Date() }).where(eq(leadflowJobs.id, c.past)); // a past visit that already continued
+    await db.update(leadflowJobs).set({ extras: '["inside-oven"]', jobTotalCents: 16500 }).where(eq(leadflowJobs.id, c.visits[2]));
+    await (await api()).updateAppointmentExtras({ bookingId: c.b, jobId: c.visits[1], previous: [],
+      extras: [{ id: "inside-fridge", quantity: 1 }, { id: "inside-oven", quantity: 1 }], scope: "future" });
+    expect((await job(c.visits[2])).jobTotalCents).toBe(21000);
+    const { extendNativeRecurrenceHorizon } = await import("./nativeRecurrenceHorizon");
+    const run1 = await extendNativeRecurrenceHorizon(db, { bookingIds: [c.b] });
+    expect(run1.visitsCreated).toBeGreaterThan(0);
+    for (const id of run1.createdJobIds) expect(await job(id)).toMatchObject({ extras: '["inside-fridge","inside-oven"]', jobTotalCents: 18000 + 4500 });
+    // The existing appointments keep their own prices.
+    expect([(await job(c.visits[0])).jobTotalCents, (await job(c.visits[1])).jobTotalCents, (await job(c.visits[2])).jobTotalCents]).toEqual([18000, 27000, 21000]);
+    // "This appointment only" never reaches appointments added later.
+    const d = await nativeCustomer();
+    await db.update(leadflowJobs).set({ nextOccurrenceCreatedAt: new Date() }).where(eq(leadflowJobs.id, d.past));
+    await (await api()).updateAppointmentExtras({ bookingId: d.b, jobId: d.visits[2], previous: [], extras: [{ id: "inside-fridge", quantity: 1 }], scope: "visit" });
+    const run2 = await extendNativeRecurrenceHorizon(db, { bookingIds: [d.b] });
+    expect(run2.visitsCreated).toBeGreaterThan(0);
+    // (New visits copy the last visit's extras, as they always have; the price stays the booking's normal price.)
+    for (const id of run2.createdJobIds) expect((await job(id)).jobTotalCents).toBe(18000);
   });
 
   it("6. Switching to one-time keeps the chosen appointment as it is, cancels the other upcoming ones and leaves history untouched", async () => {

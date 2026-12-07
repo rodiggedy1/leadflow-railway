@@ -484,7 +484,7 @@ describe("pre-write rejection, real permission middleware and synthetic rollback
     await expect(caller().assignTeam({ bookingId: 7, teamId: 13 })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
     expect(fixture.attempts).toHaveLength(5);
     expect(fixture.attempts[3].sql).toContain("where `leadflow_jobs`.`id` = ?");
-    // Each appointment is written on its own (owner, 2026-12-07: only those still with the booking's previous team).
+    // Every upcoming appointment gets the team, as before, each written on its own (owner, 2026-12-07).
     expect(fixture.attempts[4].sql).toContain("where `leadflow_jobs`.`id` = ?");
     expect(fixture.state).toEqual(before);
     expect(fixture.writes).toEqual([]);
