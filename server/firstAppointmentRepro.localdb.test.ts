@@ -340,6 +340,26 @@ run("First-appointment problems: reproductions on a local database", { timeout: 
     expect(dialog).not.toContain("placeHold");
   });
 
+  it("List (owner, 2026-12-07): every appointment shows its own hold or charge, the first included; the creation tag stays with the appointment after a move", async () => {
+    const s = await weeklyCardBooking();
+    const pay = await payments(), api = await bookingsApi();
+    const row = async (jobId: number) => { const j = await job(jobId); return (await api.dayAppointments({ date: j.jobDate })).appointments.find((a: any) => a.jobId === jobId) as any; };
+    expect(await row(s.firstVisit)).toMatchObject({ createdWithBooking: true, payment: null });
+    expect(await row(s.second)).toMatchObject({ createdWithBooking: false, payment: null });
+    const held = await pay.visits.preauthorize({ bookingId: s.b, jobId: s.firstVisit, expectedAmountCents: 20000, confirmed: true });
+    expect((await row(s.firstVisit)).payment).toEqual({ status: "authorized", amountCents: 20000 });
+    await pay.visits.charge({ bookingId: s.b, paymentId: held.id, expectedAmountCents: 20000, confirmed: true });
+    expect((await row(s.firstVisit)).payment).toEqual({ status: "captured", amountCents: 20000 });
+    expect((await row(s.second)).payment).toBeNull();
+    // Moves: the first appointment off the booking's date and another one onto it. The tag (not the date) still marks the
+    // appointment created with the booking, so an older booking-level status can't land on the other one.
+    const t = await weeklyCardBooking();
+    await (await dayBoard()).update({ jobId: t.firstVisit, jobDate: addDays(t.first, 1), rescheduleMode: "visit" });
+    await (await dayBoard()).update({ jobId: t.second, jobDate: t.first, rescheduleMode: "visit" });
+    expect(await row(t.firstVisit)).toMatchObject({ createdWithBooking: true, bookingVisit: false });
+    expect(await row(t.second)).toMatchObject({ createdWithBooking: false, bookingVisit: true });
+  });
+
   it("4. Completing one appointment in the team app marks the whole recurring booking Completed while later appointments remain", async () => {
     const s = await weeklyCardBooking(today);
     const { cleanerPortalSignoffRouter } = await import("./cleanerPortalSignoffRouter");

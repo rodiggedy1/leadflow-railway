@@ -14,7 +14,7 @@ const root = resolve(import.meta.dirname, "..");
 const page = readFileSync(resolve(root, "client/src/pages/BookingsCRMExactLive.tsx"), "utf8");
 const noop = () => null;
 // The two existing payment controls render a marker, so the test sees which one the drawer chose and with what.
-const VisitPaymentActions = (props: any) => React.createElement("i", { "data-visit-payment": `${props.bookingId}:${props.jobId}` });
+const VisitPaymentActions = (props: any) => React.createElement("i", { "data-visit-payment": `${props.bookingId}:${props.jobId}`, "data-price": String(props.priceCents) });
 const BookingPaymentActions = (props: any) => React.createElement("i", { "data-booking-payment": `${props.bookingId}:${props.totalCents}${props.holdOnly ? ":hold-only" : ""}` });
 const kept = new Set<unknown>([VisitPaymentActions, BookingPaymentActions]);
 const childModules: Record<string, unknown> = {
@@ -60,7 +60,7 @@ const appointments = [
   { jobId: 8, date: "2026-12-01", state: "completed", bookingVisit: true, amountCents: 19100 },
   { jobId: 9, date: "2026-12-15", state: "scheduled", bookingVisit: false, amountCents: 16500 },
 ];
-function markup({ openJobId, billedThroughLaunch27 = false, source = "booking", paymentMethod = "card", paymentStatus = "card_on_file" }: { openJobId: number | null; billedThroughLaunch27?: boolean; source?: string; paymentMethod?: string; paymentStatus?: string }) {
+function markup({ openJobId, billedThroughLaunch27 = false, source = "booking", paymentMethod = "card", paymentStatus = "card_on_file", records = appointments }: { openJobId: number | null; billedThroughLaunch27?: boolean; source?: string; paymentMethod?: string; paymentStatus?: string; records?: typeof appointments }) {
   const active = {
     source, key: `${source}:701`, id: 701, publicNumber: "B-900701", customerName: "Synthetic Customer",
     status: "assigned", requestedLocalDate: "2026-12-01", requestedLocalTime: "10:30", address: "701 Test Avenue",
@@ -79,7 +79,7 @@ function markup({ openJobId, billedThroughLaunch27 = false, source = "booking", 
     customerMagicLink: mutation, beforePhotos: [], afterPhotos: [], staffMessages: [],
     rescheduleDate: "2026-12-01", rescheduleTime: "10:30", teamPortalLinkVersion: { current: 0 },
     activeAppointmentJobId: openJobId, activeAppointment: opened,
-    appointmentsQuery: { ...query, data: { today: "2026-12-06", appointments } },
+    appointmentsQuery: { ...query, data: { today: "2026-12-06", appointments: records } },
   };
   return renderToStaticMarkup(React.createElement(drawer(), { model }));
 }
@@ -117,8 +117,16 @@ describe("Booking CRM drawer: payment follows the open date", () => {
     expect(html).toContain('data-billed-through-launch27="true"');
     expect(html).toContain('data-visit-payment="701:9"');
   });
-  it("the drawer only chooses which existing control to show", () => {
-    expect(page).toContain("<VisitPaymentActions bookingId={active.id} jobId={openDatePaymentJobId} />");
-    expect(page).toContain("<VisitPaymentActions bookingId={bookingId} jobId={appointment.jobId} />"); // the Appointments list keeps its buttons
+  it("payment buttons appear once: in the Payment section only, not in the appointment box (owner, 2026-12-07)", () => {
+    expect(page.match(/<VisitPaymentActions\b/g)).toHaveLength(1);
+    const item = page.slice(page.indexOf("function AppointmentItem("), page.indexOf("\n}\n", page.indexOf("function AppointmentItem(")));
+    expect(item).not.toContain("VisitPaymentActions");
+  });
+  it("the panel gets the selected appointment's own current price, first or any later one (owner, 2026-12-07)", () => {
+    expect(markup({ openJobId: 8 })).toContain('data-visit-payment="701:8" data-price="19100"');
+    expect(markup({ openJobId: 9 })).toContain('data-visit-payment="701:9" data-price="16500"');
+    // After Edit price the appointment's own record is reloaded first; the list row it was opened from may still be older.
+    const saved = appointments.map(appointment => appointment.jobId === 9 ? { ...appointment, amountCents: 20000 } : appointment);
+    expect(markup({ openJobId: 9, records: saved })).toContain('data-visit-payment="701:9" data-price="20000"');
   });
 });

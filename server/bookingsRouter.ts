@@ -401,8 +401,8 @@ function mapAdminBooking(
 
 
 /** Once billing is switched to LeadFlow (Settings → Migration, owner 2026-12-02), migrated bookings no longer show "Billed through Launch27". */
-/** Each later appointment's latest card payment (hold, charge, pending or failed) for the day list's payment column
- * (owner-approved 2026-12-03). Reads only; if it can't be read, the column shows what it showed before. */
+/** Each appointment's latest card payment (hold, charge, pending or failed) for the day list's payment column
+ * (owner-approved 2026-12-03; the first appointment too, 2026-12-07). Reads only; if it can't be read, the column shows what it showed before. */
 async function visitPaymentsForDay(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, bookingIds: number[]): Promise<Map<number, { status: string; amountCents: number }>> {
   const result = new Map<number, { status: string; amountCents: number }>();
   if (!bookingIds.length) return result;
@@ -1028,9 +1028,12 @@ export const bookingsRouter = router({
       });
       const billed = await withLaunch27Billing(db, appointments.map(item => item.booking));
       const visitPayments = await visitPaymentsForDay(db, bookingRows.map(row => row.id));
-      return { appointments: appointments.map((item, index) => ({ ...item, booking: billed[index],
-        // A later appointment's own card payment; the booking's first visit uses the booking's payment status.
-        payment: item.bookingVisit ? null : visitPayments.get(item.jobId) ?? null })), bookingIdsWithAppointments: withAppointments };
+      // The appointment created with the booking (its creation tag, not its date): the only one an older booking-level
+      // hold or charge belongs to (owner, 2026-12-07), so a reschedule can't move that status onto another appointment.
+      const createdWithBooking = new Set(jobs.filter(job => job.origin === NATIVE_BOOKING_OPERATIONAL_ORIGIN).map(job => job.id));
+      return { appointments: appointments.map((item, index) => ({ ...item, booking: billed[index], createdWithBooking: createdWithBooking.has(item.jobId),
+        // Each appointment's own card payment, the booking's first visit included (owner, 2026-12-07).
+        payment: visitPayments.get(item.jobId) ?? null })), bookingIdsWithAppointments: withAppointments };
     }),
 
   standardTimeCounts: bookingsAgentProcedure
