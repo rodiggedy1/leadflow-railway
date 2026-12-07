@@ -7,7 +7,7 @@ import { BookingPaymentLinkActions } from "@/components/BookingPaymentLinkAction
 import { PortalRequestPaymentActions } from "@/components/PortalRequestPaymentActions";
 import { trpc } from "@/lib/trpc";
 import { BookingTeamMagicLink } from "@/components/BookingTeamMagicLink";
-import { CancelBookingDialog, CancelledPanel, ReinstateDialog } from "@/components/BookingCancelReinstate";
+import { CancelBookingDialog, CancelledPanel, Modal, ReinstateDialog } from "@/components/BookingCancelReinstate";
 import { BookingActivityPanel } from "@/components/BookingActivity";
 import { EditPriceDialog } from "@/components/EditPriceDialog";
 import { BookingCrmSearch } from "@/components/BookingCrmSearch";
@@ -653,10 +653,18 @@ function NativeBookingCommercialEditor({
     firstCleaningTotalCents: number | null;
     extras: Array<{ id: string; label: string; quantity: number }>;
     isSaveable: boolean;
+    appointment?: { jobId: number; previous: Array<{ id: string; quantity: number }>; scope: "visit" | "future" } | null;
   }) => void;
 }) {
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [finalPrice, setFinalPrice] = useState("");
+  // Extras follow the open appointment (owner, 2026-12-07): on a recurring booking, the upcoming appointment open in the
+  // drawer starts from its own extras, and a change goes to that appointment only unless staff choose this and future.
+  const opened = openedAppointment(active, model) as { jobId: number; state: string; extras?: string[] | null } | null;
+  const appointmentExtras = active.recurrence !== "one-time" && opened?.state === "scheduled" && Array.isArray(opened.extras)
+    ? opened.extras.map(id => ({ id, quantity: active.extras.find((extra: any) => extra.id === id)?.quantity ?? 1 })) : null;
+  const appointmentExtrasKey = appointmentExtras ? JSON.stringify(appointmentExtras) : null;
+  const [extrasScope, setExtrasScope] = useState<"visit" | "future">("visit");
   // The legacy extras/notes save must never write an effective manual override
   // into the original creation price. Extras retain their existing raw delta.
   const originalFirstCleaningTotalCents =
@@ -665,14 +673,16 @@ function NativeBookingCommercialEditor({
   useEffect(() => {
     setQuantities(
       Object.fromEntries(
-        active.extras.map((extra: any) => [extra.id, extra.quantity])
+        (appointmentExtras ?? active.extras).map((extra: any) => [extra.id, extra.quantity])
       )
     );
     setFinalPrice(((originalFirstCleaningTotalCents ?? 0) / 100).toFixed(2));
+    setExtrasScope("visit");
   }, [
     active.extras,
     originalFirstCleaningTotalCents,
     active.key,
+    appointmentExtrasKey,
   ]);
   const updateQuantity = (id: string, nextQuantity: number) => {
     const currentQuantity = quantities[id] ?? 0;
@@ -717,8 +727,11 @@ function NativeBookingCommercialEditor({
           extra.id,
       })),
       isSaveable: finalPriceIsValid,
+      appointment: appointmentExtras && opened ? { jobId: opened.jobId, previous: appointmentExtras, scope: extrasScope } : null,
     });
   }, [
+    appointmentExtrasKey,
+    extrasScope,
     active.extras,
     originalFirstCleaningTotalCents,
     active.key,
@@ -795,6 +808,10 @@ function NativeBookingCommercialEditor({
           );
         })}
       </div>}
+      {appointmentExtras && <fieldset className="bcr-extras-scope" aria-label="Which appointments get these extras" disabled={isPending}>
+        <label><input type="radio" name="bcr-extras-scope" checked={extrasScope === "visit"} onChange={() => setExtrasScope("visit")} /> This appointment only</label>
+        <label><input type="radio" name="bcr-extras-scope" checked={extrasScope === "future"} onChange={() => setExtrasScope("future")} /> This and future appointments</label>
+      </fieldset>}
       <NativeBookingAmountEditor
         key={active.key}
         active={active}
@@ -1048,6 +1065,34 @@ function BookingAppointmentsSection({ model, onReinstate }: { model: any; onRein
   );
 }
 
+// Switching a recurring booking to one-time (owner, 2026-12-07): staff choose which upcoming appointment stays (the next
+// one unless they pick another). The other upcoming appointments are cancelled; past and completed ones stay as they are.
+const upcomingAppointments = (model: any): Array<{ jobId: number; date: string; time: string | null; teamName: string | null; amountCents: number | null }> =>
+  (model.appointmentsQuery?.data?.appointments ?? []).filter((appointment: any) => appointment.state === "scheduled" && appointment.date >= (model.appointmentsQuery?.data?.today ?? ""));
+function OneTimeDialog({ model, onClose }: { model: any; onClose: () => void }) {
+  const upcoming = upcomingAppointments(model);
+  const [jobId, setJobId] = useState<number | null>(upcoming[0]?.jobId ?? null);
+  const others = upcoming.filter(appointment => appointment.jobId !== jobId).length;
+  return (
+    <Modal label="Switch to one-time?" onClose={onClose}>
+      <label className="bcx-field">Appointment to keep
+        <select value={jobId ?? ""} disabled={model.scheduleSavePending} onChange={event => setJobId(Number(event.target.value))}>
+          {upcoming.map(appointment => <option key={appointment.jobId} value={appointment.jobId}>
+            {appointmentLabel(appointment.date, appointment.time)}{appointment.teamName ? ` · ${appointment.teamName}` : ""}{appointment.amountCents != null ? ` · ${formatCents(appointment.amountCents)}` : ""}</option>)}
+        </select>
+      </label>
+      <p className="bcx-consequence ends" role="note">
+        {others ? `The other ${others} upcoming appointment${others === 1 ? " is" : "s are"} cancelled. ` : ""}This appointment keeps its date, time and price. Past and completed appointments stay as they are.
+      </p>
+      <footer className="bcx-actions">
+        <button type="button" onClick={onClose}>Keep recurring</button>
+        <button type="button" className="danger" disabled={jobId === null || model.scheduleSavePending}
+          onClick={() => { model.updateActiveBookingSchedule({ recurrence: "one-time", keepJobId: jobId! }); onClose(); }}>Switch to one-time</button>
+      </footer>
+    </Modal>
+  );
+}
+
 function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void }) {
   const { active } = model;
   const [commercialDraft, setCommercialDraft] = useState<{
@@ -1055,6 +1100,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
     firstCleaningTotalCents: number | null;
     extras: Array<{ id: string; label: string; quantity: number }>;
     isSaveable: boolean;
+    appointment?: { jobId: number; previous: Array<{ id: string; quantity: number }>; scope: "visit" | "future" } | null;
   } | null>(null);
   const amountSaveControlRef = useRef<NativeBookingAmountSaveControl | null>(null);
   const [amountSaveState, setAmountSaveState] = useState<NativeBookingAmountSaveState | null>(null);
@@ -1062,6 +1108,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
   const [drawerTab, setDrawerTab] = useState<{ key: string | null; tab: "details" | "activity" }>({ key: null, tab: "details" });
   const activityShown = Boolean(active) && active.source === "booking" && drawerTab.key === active.key && drawerTab.tab === "activity";
   const [editPriceFor, setEditPriceFor] = useState<string | null>(null);   // "Edit price" popup (owner, 2026-12-01)
+  const [oneTimeFor, setOneTimeFor] = useState<string | null>(null);   // "Switch to one-time" popup (owner, 2026-12-07)
   if (!active) return null;
   const draftMatchesActiveBooking =
     active.source === "booking" && commercialDraft?.bookingKey === active.key;
@@ -1074,6 +1121,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
             active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents,
           extras: active.extras,
           isSaveable: true,
+          appointment: null,
         }
       : null;
   const opened = openedAppointment(active, model);
@@ -1254,7 +1302,9 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                         active.recurrence === frequency ? "choice-active" : ""
                       }
                       onClick={() =>
-                        model.updateActiveBookingSchedule({
+                        frequency === "one-time" && active.recurrence !== "one-time" && upcomingAppointments(model).length
+                          ? setOneTimeFor(active.key)
+                          : model.updateActiveBookingSchedule({
                           recurrence: frequency,
                         })
                       }
@@ -1772,6 +1822,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
           </section>
           </>}
         </div>
+        {oneTimeFor === active.key && active.source === "booking" && <OneTimeDialog model={model} onClose={() => setOneTimeFor(null)} />}
         {editPriceFor === active.key && active.source === "booking" && (
           <EditPriceDialog active={active} appointment={openedAppointment(active, model)} onClose={() => setEditPriceFor(null)}
             onSaved={message => { setEditPriceFor(null); model.setImportSummary?.(`Price saved. ${message}`); model.refreshBookingAndFunnelQueries?.(); }} />
@@ -1799,7 +1850,9 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                 if (!amountControl || amountControl.identity !== amountIdentity || (amountControl.dirty && !amountControl.canSave)) return;
                 const extrasKey = (extras: Array<{ id: string; quantity: number }>) =>
                   JSON.stringify(extras.map(({ id, quantity }) => ({ id, quantity })).sort((a, b) => a.id.localeCompare(b.id)));
-                const detailsChanged = activeCommercialDraft.firstCleaningTotalCents !== (active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents) ||
+                const appointment = activeCommercialDraft.appointment;
+                const detailsChanged = appointment ? extrasKey(activeCommercialDraft.extras) !== extrasKey(appointment.previous)
+                  : activeCommercialDraft.firstCleaningTotalCents !== (active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents) ||
                   extrasKey(activeCommercialDraft.extras) !== extrasKey(active.extras);
                 model.updateActiveBookingDetails({
                   extras: activeCommercialDraft.extras.map(extra => ({
@@ -1810,6 +1863,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                     activeCommercialDraft.firstCleaningTotalCents ?? 0,
                 }, {
                   detailsChanged,
+                  appointmentExtras: appointment ? { jobId: appointment.jobId, previous: appointment.previous, scope: appointment.scope,
+                    extras: activeCommercialDraft.extras.map(extra => ({ id: extra.id, quantity: extra.quantity })) } : undefined,
                   beforeSubmit: amountControl.dirty
                     ? () => amountControl.save({ deferRefresh: true })
                     : undefined,

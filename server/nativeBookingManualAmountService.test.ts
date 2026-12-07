@@ -488,18 +488,21 @@ describe("native manual amount transactions", () => {
     expect(f.state).toEqual(before);
     expect(f.queries.filter(query => /^update /.test(query.sql))).toHaveLength(writes);
   });
-  it("rejects missing booking/date, missing first identity and duplicate future dates instead of choosing another local booking", async () => {
+  it("rejects missing booking/date and duplicate future dates instead of choosing another local booking", async () => {
     const before = structuredClone(f.state);
     await expect(f.run(command({ bookingId: 70 }))).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(f.run(command({ expectedDate: "2026-11-21" }))).rejects.toMatchObject({ code: "CONFLICT" });
-    f.state.leadflow_jobs = f.state.leadflow_jobs.filter(row => row.id !== 10);
-    await expect(f.run(command({ expectedDate: "2026-11-27", expectedAmountCents: 10000 }))).rejects.toMatchObject({ code: "CONFLICT" });
     f.state = structuredClone(before);
     f.state.leadflow_jobs.push(job(61, "2026-12-04"));
     await expect(f.run(command({ scope: "subsequent" }))).rejects.toMatchObject({ code: "CONFLICT" });
     expect(f.queries.filter(query => /^update /.test(query.sql))).toHaveLength(0);
     f.state.leadflow_jobs = [];
     await expect(f.run(command({ expectedDate: "2026-11-21" }))).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+  it("no appointment on the booking's own date (it was moved): every appointment's price stays editable from its own row (owner, 2026-12-07)", async () => {
+    f.state.leadflow_jobs = f.state.leadflow_jobs.filter(row => row.id !== 10);
+    expect(await f.run(command({ expectedDate: "2026-11-27", expectedAmountCents: 10000 }))).toMatchObject({ selectedJobId: 50, selectedChanged: true });
+    expect(f.state.leadflow_jobs.find(row => row.id === 50)?.jobTotalCents).toBe(15500);
   });
   it("allows visit-only scope despite a duplicate unselected future date and never crosses booking IDs", async () => {
     f.state.leadflow_jobs.push(job(61, "2026-12-04"));

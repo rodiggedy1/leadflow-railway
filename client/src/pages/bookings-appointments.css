@@ -41,3 +41,6 @@
 /* Shorter booking drawer (owner, 2026-12-01). */
 .bcr-extras-toggle { justify-self: start; margin: 2px 0 8px; height: 30px; padding: 0 12px; border: 1px dashed #4a4a4a; border-radius: 6px; background: transparent; color: #c9c0ff; font-size: 12px; font-weight: 600; cursor: pointer; }
 .bcr-extras-toggle:hover { border-color: #6c59fa; background: rgba(108, 89, 250, .08); }
+/* Which appointments get the extras (owner, 2026-12-07): this appointment only (default) or this and future. */
+.bcr-extras-scope { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 10px; padding: 0; border: 0; color: #c9c0ff; font-size: 12px; }
+.bcr-extras-scope label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }

@@ -40,8 +40,10 @@ export async function updateNativeBookingManualAmount(tx: NativeBookingManualAmo
   if (selectedRows.length > 1 || (!selectedRows.length && jobs.length)) conflict("The exact requested cleaning cannot be selected unambiguously. Refresh before saving.");
   if (!jobs.length && input.expectedDate !== booking.requestedLocalDate) conflict("The booking cleaning date changed. Refresh before saving.");
   const selectedJob = selectedRows[0];
-  const firstRows = jobs.filter(job => job.jobDate === booking.requestedLocalDate);
-  if (firstRows.length > 1 || jobs.length && !firstRows.length) conflict("The linked first-cleaning identity needs review.");
+  // Every appointment's price stays editable (owner, 2026-12-07): when no single appointment is on the booking's own date
+  // (it was moved, or two share it), no appointment gets the first-cleaning rule and each is priced from its own row.
+  const onBookingDate = jobs.filter(job => job.jobDate === booking.requestedLocalDate);
+  const firstRows = onBookingDate.length === 1 ? onBookingDate : [];
   if (input.scope === "subsequent" && new Set(jobs.filter(job => job.jobDate >= input.expectedDate).map(job => job.jobDate)).size !== jobs.filter(job => job.jobDate >= input.expectedDate).length) conflict("Multiple linked visits share a future date. No amounts were changed.");
   const visits: Visit[] = jobs.map(job => ({ jobId: job.id, date: job.jobDate, firstVisit: job.id === firstRows[0]?.id, amountCents: job.id === firstRows[0]?.id ? effectiveNativeVisitAmount(booking, job.jobDate, { jobId: job.id, firstVisit: true }) : job.jobTotalCents, job }));
   if (!jobs.length) visits.push({ jobId: null, date: booking.requestedLocalDate, firstVisit: true, amountCents: effectiveNativeVisitAmount(booking, booking.requestedLocalDate, { firstVisit: true }) });

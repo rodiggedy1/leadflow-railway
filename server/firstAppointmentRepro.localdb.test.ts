@@ -1,6 +1,6 @@
 // First-appointment audit (owner, 2026-12-06): six reported problems, through the real staff, Day Board, payment and
-// team-app procedures. Problems 1–3 (payments) are fixed in Phase 1 (owner, 2026-12-07) and their tests now assert the
-// fixed behaviour (marked FIXED); problems 4–6 still assert today's behaviour (marked REPRODUCED) until Phase 2. Real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1 only),
+// team-app procedures. Problems 1–3 (payments) are fixed in Phase 1 and problems 4–6 in Phase 2 (owner, 2026-12-07); their
+// tests now assert the fixed behaviour (marked FIXED). Real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1 only),
 // invented data, a FAKE Stripe (no network), every text recorded and never sent. Skipped otherwise.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -354,29 +354,36 @@ run("First-appointment problems: reproductions on a local database", { timeout: 
     expect((await row(s.third)).payment).toBeNull();
   });
 
-  it("4. Completing one appointment in the team app marks the whole recurring booking Completed while later appointments remain", async () => {
+  it("4. FIXED: completing one appointment in the team app completes that appointment only; a one-time booking still reads Completed", async () => {
     const s = await weeklyCardBooking(today);
     const { cleanerPortalSignoffRouter } = await import("./cleanerPortalSignoffRouter");
     const app = cleanerPortalSignoffRouter.createCaller(ctx);
     await app.saveNotHome({ portalJobKey: `leadflow:${s.firstVisit}` });
     await app.completeAfterSignoff({ portalJobKey: `leadflow:${s.firstVisit}` });
     await new Promise(resolve => setTimeout(resolve, 300)); // background work settles (nothing is sent: texts are recorded)
-    expect((await bookingOf(s.b)).status).toBe("completed"); // REPRODUCED: the whole booking reads Completed
-    expect((await job(s.second)).bookingStatus).toBe("assigned"); // ... while next week's cleaning is still scheduled
+    expect((await bookingOf(s.b)).status).toBe("confirmed"); // FIXED: the recurring booking goes on
+    expect((await job(s.second)).bookingStatus).toBe("assigned");
     expect((await job(s.third)).bookingStatus).toBe("assigned");
 
     // Not only the first: a booking that started last week (first cleaning done), completing today's second cleaning.
     const later = await weeklyCardBooking(addDays(today, -7));
     await db.update(leadflowJobs).set({ bookingStatus: "completed" }).where(eq(leadflowJobs.id, later.firstVisit));
-    expect((await bookingOf(later.b)).status).toBe("confirmed");
     await app.saveNotHome({ portalJobKey: `leadflow:${later.second}` });
     await app.completeAfterSignoff({ portalJobKey: `leadflow:${later.second}` });
     await new Promise(resolve => setTimeout(resolve, 300));
-    expect((await bookingOf(later.b)).status).toBe("completed"); // REPRODUCED
+    expect((await bookingOf(later.b)).status).toBe("confirmed"); // FIXED
     expect((await job(later.third)).bookingStatus).toBe("assigned");
+
+    // A one-time booking: its only cleaning done, the booking reads Completed as before.
+    const once = await weeklyCardBooking(today);
+    await db.update(bookings).set({ recurrence: "one-time", futureVisitTotalCents: null }).where(eq(bookings.id, once.b));
+    await app.saveNotHome({ portalJobKey: `leadflow:${once.firstVisit}` });
+    await app.completeAfterSignoff({ portalJobKey: `leadflow:${once.firstVisit}` });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect((await bookingOf(once.b)).status).toBe("completed");
   });
 
-  it("5. Saving the booking silently puts the first appointment back to the booking's time; a later appointment keeps its own time", async () => {
+  it("5. FIXED: saving the booking or assigning its team keeps every appointment's own time", async () => {
     const s = await weeklyCardBooking();
     const board = await dayBoard();
     await board.update({ jobId: s.firstVisit, jobTime: "14:00", rescheduleMode: "visit" });
@@ -386,23 +393,25 @@ run("First-appointment problems: reproductions on a local database", { timeout: 
 
     // An unrelated booking save (a new gate code) ...
     await (await bookingsApi()).updateDetails({ bookingId: s.b, companyNotes: "New gate code 4321 (fictional)" });
-    expect(localTimeOf((await job(s.firstVisit)).serviceDateTime)).toBe("10:00"); // REPRODUCED: back to 10:00, nobody told
-    expect(localTimeOf((await job(s.second)).serviceDateTime)).toBe("14:00"); // the later appointment kept its time
+    expect(localTimeOf((await job(s.firstVisit)).serviceDateTime)).toBe("14:00"); // FIXED: stays at 14:00
+    expect(localTimeOf((await job(s.second)).serviceDateTime)).toBe("14:00");
 
     // Assigning the booking's team does the same.
     await board.update({ jobId: s.firstVisit, jobTime: "15:00", rescheduleMode: "visit" });
     await (await bookingsApi()).assignTeam({ bookingId: s.b, teamId: team });
-    expect(localTimeOf((await job(s.firstVisit)).serviceDateTime)).toBe("10:00"); // REPRODUCED
+    expect(localTimeOf((await job(s.firstVisit)).serviceDateTime)).toBe("15:00"); // FIXED
   });
 
-  it("6. After the first appointment is moved on the Day Board, no appointment on the booking can have its price edited", async () => {
+  it("6. FIXED: after the first appointment is moved on the Day Board, every appointment's price stays editable", async () => {
     const s = await weeklyCardBooking();
     await (await dayBoard()).update({ jobId: s.firstVisit, jobDate: addDays(s.first, 1), rescheduleMode: "visit" });
-    await expect(editPrice(s.b, addDays(s.first, 7), 18000, 17000)).rejects.toThrow(/linked first-cleaning identity needs review/); // REPRODUCED
-    await expect(editPrice(s.b, addDays(s.first, 1), 20000, 19000)).rejects.toThrow(); // the moved appointment itself: also refused
-    expect((await job(s.second)).jobTotalCents).toBe(18000);
+    await editPrice(s.b, addDays(s.first, 7), 18000, 17000); // FIXED
+    expect((await job(s.second)).jobTotalCents).toBe(17000);
+    await editPrice(s.b, addDays(s.first, 1), 20000, 19000, 1); // the moved appointment itself
+    expect((await job(s.firstVisit)).jobTotalCents).toBe(19000);
+    expect((await job(s.third)).jobTotalCents).toBe(18000);
 
-    // For comparison: moving a LATER appointment the same way leaves price edits working.
+    // Moving a LATER appointment the same way leaves price edits working, as before.
     const t = await weeklyCardBooking();
     await (await dayBoard()).update({ jobId: t.second, jobDate: addDays(t.first, 8), rescheduleMode: "visit" });
     await expect(editPrice(t.b, addDays(t.first, 14), 18000, 17000)).resolves.toMatchObject({ selectedAmountCents: 17000 });

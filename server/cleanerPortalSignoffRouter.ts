@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { bookings, cleanerPortalJobProgress, cleanerPortalJobSignoffs, leadflowJobs } from "../drizzle/schema";
 import { cleanerProcedure, router } from "./_core/trpc";
@@ -183,8 +183,10 @@ export const cleanerPortalSignoffRouter = router({
       startedAt: progress.startedAt,
       updatedAt: progress.updatedAt,
     } });
+    // Completing an appointment completes that appointment only (owner, 2026-12-07): a one-time booking reads Completed as
+    // before; a recurring booking stays as it is, with its other appointments.
     if (job.bookingId !== null) {
-      await db.update(bookings).set({ status: "completed", updatedAt: now }).where(eq(bookings.id, job.bookingId));
+      await db.update(bookings).set({ status: "completed", updatedAt: now }).where(and(eq(bookings.id, job.bookingId), eq(bookings.recurrence, "one-time")));
     }
     // Completed on the visit's field job too, so no check-in, no-show or mid-job texts follow (sends nothing).
     await mirrorTeamAppStatus(job, "completed");

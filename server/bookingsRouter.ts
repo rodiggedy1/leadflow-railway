@@ -48,7 +48,7 @@ import {
   bookingDateShiftDays,
   shiftBookingDate,
 } from "../shared/bookingReschedule";
-import { rescheduleOperationalBooking } from "./bookingRescheduleService";
+import { operationalBookingLocalTime, rescheduleOperationalBooking } from "./bookingRescheduleService";
 import {
   NativeBookingIdempotencyConflictError,
   NativeBookingInputError,
@@ -82,6 +82,7 @@ import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { getUnifiedBookingDetails } from "./unifiedBookingMetrics";
 import { appointmentOf, bookingAppointments, bookingChangeRecords, bookingIdsWithAppointments, changesByJob, nativeJobsOnDate } from "./bookingAppointmentsService";
 import { getEasternBusinessDate } from "./leadflowJobsService";
+import { updateAppointmentExtras, updateAppointmentExtrasInputSchema } from "./bookingAppointmentExtrasService";
 import {
   APPOINTMENT_INSTRUCTIONS_MAX, BookingNotesError, GENERAL_INSTRUCTIONS_MAX, OFFICE_NOTE_MAX, addAppointmentInstructions, addOfficeNote, bookingNotes,
   keepingAppointmentInstructions, saveGeneralInstructions,
@@ -94,6 +95,7 @@ import {
   nativeBookingExtras,
   nativeBookingFrequency,
   nativeBookingServiceDateTime,
+  isOpenVisit,
   syncNativeBookingOperationalProjection,
 } from "./bookingLifecycleService";
 
@@ -443,6 +445,8 @@ const updateCanonicalBookingDetailsInputSchema = z
     requestedLocalTime: bookingRescheduleTimeSchema.optional(),
     rescheduleMode: bookingRescheduleModeSchema.optional(),
     recurrence: z.enum(NATIVE_BOOKING_RECURRENCES).optional(),
+    // Switching a recurring booking to one-time (owner, 2026-12-07): the upcoming appointment staff chose to keep.
+    keepJobId: z.number().int().positive().optional(),
   })
   .refine(
     (value) =>
@@ -599,15 +603,33 @@ export async function updateCanonicalBookingDetails(
     }
   }
   const now = new Date();
+  // Switching to one-time (owner, 2026-12-07): the appointment staff chose stays as it is (its date, time and price) and
+  // becomes the booking's date; the other upcoming appointments are cancelled. Past and completed appointments are untouched.
+  let bookingDate = requestedLocalDate, bookingTime = requestedLocalTime, bookingFirstCents = firstCleaningTotalCents;
+  if (input.keepJobId !== undefined) {
+    if (recurrence !== "one-time" || booking.recurrence === "one-time" || scheduleChanged)
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Choose the appointment to keep only when switching a recurring booking to one-time." });
+    const today = getEasternBusinessDate();
+    const visits = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, booking.id)).for("update");
+    const kept = visits.find(visit => visit.id === input.keepJobId);
+    if (!kept || !isOpenVisit(kept, today))
+      throw new TRPCError({ code: "CONFLICT", message: "That appointment is no longer upcoming. Reload the booking and choose again." });
+    bookingDate = kept.jobDate;
+    bookingTime = operationalBookingLocalTime(kept.serviceDateTime, booking.requestedTimeZone || BOOKING_TIME_ZONE) ?? booking.requestedLocalTime;
+    requestedStartAt = businessLocalDateTimeToUtcMs(bookingDate, bookingTime, booking.requestedTimeZone);
+    if (input.firstCleaningTotalCents === undefined && kept.jobTotalCents !== null) bookingFirstCents = kept.jobTotalCents;
+    for (const visit of visits) if (visit.id !== kept.id && isOpenVisit(visit, today))
+      await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", updatedAt: now }).where(eq(leadflowJobs.id, visit.id));
+  }
 
   await tx
     .update(bookings)
     .set({
       extras,
-      firstCleaningTotalCents,
+      firstCleaningTotalCents: bookingFirstCents,
       companyNotes,
-      requestedLocalDate,
-      requestedLocalTime,
+      requestedLocalDate: bookingDate,
+      requestedLocalTime: bookingTime,
       requestedStartAt,
       recurrence,
       recurringIntentStatus:
@@ -682,10 +704,10 @@ export async function updateCanonicalBookingDetails(
   const nextBooking = {
     ...booking,
     extras,
-    firstCleaningTotalCents,
+    firstCleaningTotalCents: bookingFirstCents,
     companyNotes,
-    requestedLocalDate,
-    requestedLocalTime,
+    requestedLocalDate: bookingDate,
+    requestedLocalTime: bookingTime,
     requestedStartAt,
     recurrence,
     futureVisitTotalCents,
@@ -697,19 +719,16 @@ export async function updateCanonicalBookingDetails(
   // back into the future cadence. Combined saves project commercial fields only.
   // Instructions added to single appointments are kept when the booking's details are re-copied (owner, 2026-11-30).
   // An appointment staff unassigned stays Unassigned too (owner, 2026-12-06).
+  // Only the fields this save changed reach the appointments, and only those still following the booking (owner, 2026-12-07).
+  const bookingTeam = activeAssignment && activeAssignment.teamId !== null && activeAssignment.teamName !== null
+    ? { teamId: activeAssignment.teamId, teamName: activeAssignment.teamName } : null;
   if (!scheduleChanged || hasCommercialChanges)
     await keepingUnassignedVisits(tx, booking.id, getEasternBusinessDate(), () => keepingAppointmentInstructions(tx as never, booking.id, getEasternBusinessDate(), () => syncNativeBookingOperationalProjection(
       tx,
       nextBooking,
-      activeAssignment &&
-        activeAssignment.teamId !== null &&
-        activeAssignment.teamName !== null
-        ? {
-            teamId: activeAssignment.teamId,
-            teamName: activeAssignment.teamName,
-          }
-        : null,
+      bookingTeam,
       scheduleChanged ? { commercialOnly: true, selectedJobId, futureJobIds: commercialFutureJobIds } : undefined,
+      { booking, assignment: bookingTeam },
     )));
   // A new frequency on a recurring booking: its not-yet-happened future visits move to the new schedule (only while
   // recurring visits are switched on; otherwise unchanged, as before). Owner, 2026-11-30.
@@ -718,11 +737,11 @@ export async function updateCanonicalBookingDetails(
   return {
     bookingId: booking.id,
     extras,
-    firstCleaningTotalCents,
+    firstCleaningTotalCents: bookingFirstCents,
     futureVisitTotalCents,
     companyNotes,
-    requestedLocalDate,
-    requestedLocalTime,
+    requestedLocalDate: bookingDate,
+    requestedLocalTime: bookingTime,
     recurrence,
   };
 }
@@ -1239,6 +1258,11 @@ export const bookingsRouter = router({
             message: "Active team not found.",
           });
 
+        // The team the booking had: only appointments still with that team take the new one (owner, 2026-12-07).
+        const [previousTeam] = await tx.select({ teamId: bookingAssignments.teamId, teamName: bookingAssignments.teamName })
+          .from(bookingAssignments)
+          .where(and(eq(bookingAssignments.bookingId, input.bookingId), eq(bookingAssignments.status, "assigned")))
+          .limit(1);
         const now = new Date();
         await tx
           .update(bookingAssignments)
@@ -1266,7 +1290,7 @@ export const bookingsRouter = router({
         await keepingAppointmentInstructions(tx as never, booking.id, getEasternBusinessDate(), () => syncNativeBookingOperationalProjection(tx, booking, {
           teamId: team.id,
           teamName: team.name,
-        }));
+        }, undefined, { booking, assignment: previousTeam?.teamId != null && previousTeam.teamName ? { teamId: previousTeam.teamId, teamName: previousTeam.teamName } : null }));
         // Upcoming appointments that were waiting without a team (e.g. the next appointment after a cancelled first one,
         // owner 2026-11-30) and now carry this team are assigned too, so the team sees them. Nothing else changes.
         const waiting = (await tx.select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate }).from(leadflowJobs)
@@ -1392,6 +1416,22 @@ export const bookingsRouter = router({
       });
       await publishNativeBookingRefresh(input.bookingId);
       return updatedBooking;
+    }),
+  /** Extras on one appointment, or this and future appointments (owner, 2026-12-07). Recorded in the activity history. */
+  updateAppointmentExtras: bookingsAgentProcedure
+    .input(updateAppointmentExtrasInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const saved = await db.transaction(async tx => {
+        const before = await snapshotBooking(tx, input.bookingId);
+        const result = await updateAppointmentExtras(tx as never, input, { id: String(ctx.agent.agentId), name: ctx.agent.agentName }, getEasternBusinessDate());
+        await recordBookingChangeSafely(tx, { bookingId: input.bookingId, source: "booking_crm_extras", actor: staffActor(ctx),
+          scope: input.scope === "future" ? "schedule" : "visit", jobId: input.jobId, before, after: await snapshotBooking(tx, input.bookingId) });
+        return result;
+      });
+      await publishNativeBookingRefresh(input.bookingId);
+      return saved;
     }),
   updateManualAmount: bookingsAgentProcedure
     .input(updateNativeBookingManualAmountInputSchema)
