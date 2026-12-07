@@ -306,7 +306,7 @@ function RequestTop({ task, record, assessment }: { task: CustomerTask; record: 
 /** What Instinct did on its own: done (with the follow-ups), part done (what is left), or stopped (why). */
 function InstinctCallout({ state }: { state: InstinctState }) {
   const { record, run, tone } = state;
-  if (tone === "handled") return <PopupCallout tone="done" title="Done by Instinct"
+  if (tone === "handled") return <PopupCallout tone="instinct" title="Completed by Instinct"
     lines={[[instinctHeadline(record, tone).title, ...instinctOutcomes(record).map(outcome => outcome.text)].join(" · ")]} />;
   if (tone === "partial") return <PopupCallout tone="todo" title="Instinct did part of this · still to do" lines={run.remaining.length ? run.remaining : ["Check the booking."]} />;
   return <PopupCallout tone="stopped" title="Instinct couldn't make this change" lines={run.remaining} />;
@@ -436,7 +436,8 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
         {top}
         {callout ?? (confirmation.status === "uncertain"
           ? <PopupCallout tone="todo" title="The confirmation may have been sent" lines={["Check the conversation before choosing."]} />
-          : <PopupCallout tone="todo" title="Send the customer a confirmation" lines={[`${action.done} · Verified · approved by ${record.execution!.by.name}`]} />)}
+          : <PopupCallout tone="todo" title={`${action.done} by ${record.execution!.by.name} · customer not texted yet`}
+            lines={["Done and verified. Send the customer the confirmation below, or choose No confirmation needed."]} />)}
         {details}
         {teamLine}
         {confirmation.status === "ready" && <section className="tp-confirm" aria-label="Customer confirmation">
@@ -457,7 +458,7 @@ function BookingChangeCard({ task, manual, data, fetching, onCancelSetup }: {
     const notice = record.teamNotice;
     return <section className="tp-booking" aria-label="Booking change">
       {top}
-      {callout ?? <PopupCallout tone="done" title={`Done · approved by ${record.execution!.by.name}`}
+      {callout ?? <PopupCallout tone="done" title={`Completed by ${record.execution!.by.name}`}
         lines={[[action.done, "Verified", notice ? teamNoticeWord(notice.status) : null, confirmation?.status === "sent" ? "Confirmation sent" : "No confirmation needed"].filter(Boolean).join(" · ")]} />}
       {details}
       {notice && notice.status !== "sent" && teamLine}
@@ -490,7 +491,7 @@ function BookAgainChange({ task, data, record, top, callout, busy, run, main, ap
     </section>;
     return <section className="tp-booking" aria-label="Booking change">
       {top}
-      {callout ?? <PopupCallout tone="done" title={`Done · booked by ${execution.by.name}`} lines={["Booked again · Verified · Usual booking confirmation to the customer"]} />}
+      {callout ?? <PopupCallout tone="done" title={`Completed by ${execution.by.name}`} lines={["Booked again · Verified · Usual booking confirmation to the customer"]} />}
       {details}
     </section>;
   }

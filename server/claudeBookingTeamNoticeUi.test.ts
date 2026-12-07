@@ -112,7 +112,7 @@ describe("the unified card", () => {
       messageId: "M1", error: null, attempts: 1, approvedBy: { id: "11", name: "Ana" }, approvedAt: 1, by: { id: "11", name: "Ana" }, at: 2, ...notice }, ...extra } });
   it("after approval: instructions saved, team text sent / failed / uncertain / not sent are clearly different; never 'acknowledged'", async () => {
     const sent = await render(after("verified"));
-    expect(sent).toContain('<p class="tp-callout-text">Instructions updated · Verified · approved by Ana</p>');
+    expect(sent).toContain('aria-label="Instructions updated by Ana · customer not texted yet"');
     expect(sent).toContain("Text sent to Equipo Uno · phone ending 0901"); expect(sent).toContain("Customer confirmation");
     const failed = await render(after("verified", { status: "failed", error: "OpenPhone API returned 402: no credits" }));
     expect(failed).toContain("Team text not sent: the text service refused it (error 402)."); expect(failed).not.toContain("no credits"); expect(failed).toContain("Send again");

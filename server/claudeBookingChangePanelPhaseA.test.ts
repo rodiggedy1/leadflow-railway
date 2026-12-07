@@ -116,12 +116,13 @@ it("after approval every action shares the same states: not verified → verifie
   ] as const) {
     const html = render({ enabled: true, visits: [], assessment: null, record: record({ type: kind }, { status: "verified", execution: execution({ ...base, kind, ...extra }), verification: verified,
       confirmation: { text: "Hi Maya, thank you!", status: "ready", by: null, at: null } }) });
-    expect(html).toContain('aria-label="Send the customer a confirmation"'); expect(html).toContain(`<p class="tp-callout-text">${word} · Verified · approved by Ana</p>`);
+    expect(html).toContain(`<section class="tp-callout tp-callout-todo" aria-label="${word} by Ana · customer not texted yet">`);
+    expect(html).toContain('<p class="tp-callout-text">Done and verified. Send the customer the confirmation below, or choose No confirmation needed.</p>');
     expect(noIcons(html)).toContain(text);
     expect(html).toContain("Customer confirmation"); expect(noIcons(html)).toContain(approve("Send confirmation")); expect(html).toContain("No confirmation needed");
     const done = render({ enabled: true, visits: [], assessment: null, record: record({ type: kind }, { status: "closed", execution: execution({ ...base, kind, ...extra }), verification: verified,
       confirmation: { text: "x", status: "sent", by: { id: "11", name: "Ana" }, at: 3 } }) });
-    expect(done).toContain('<section class="tp-callout tp-callout-done" aria-label="Done · approved by Ana">');
+    expect(done).toContain('<section class="tp-callout tp-callout-done" aria-label="Completed by Ana">');
     expect(done).toContain(`<p class="tp-callout-text">${word} · Verified · Confirmation sent</p>`); expect(done).not.toMatch(/<button/);
   }
 });
