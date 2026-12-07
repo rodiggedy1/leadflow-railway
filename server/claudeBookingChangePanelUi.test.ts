@@ -65,29 +65,36 @@ it("renders every booking-change state with the right controls; nothing for call
     ["8. Closed", { enabled: true, visits: [], assessment: null, record: { ...base, status: "closed", execution, verification: verified,
       confirmation: { text: "Hi Maya…", status: "sent", by: { id: "11", name: "Ana" }, at: Date.parse("2026-11-26T19:16:00Z") } } }],
   ];
-  const out = Object.fromEntries(states.map(([title, data]) => [title.slice(0, 1), html(data, task)]));
+  const out = Object.fromEntries(states.map(([title, data]) => [title.slice(0, 1), html(data, task).replace(/<svg[\s\S]*?<\/svg>/g, "")]));
+  const button = (label: string, disabled = false) => `<button type="button" class="cct-primary"${disabled ? ' disabled=""' : ""}>${label}</button>`;
   expect(out["1"]).toContain("Set up booking change");
   expect(html(null, { ...task, status: "done" })).toBe("");
   expect(html(null, { ...task, call: {} })).toBe("");
   expect(html(null, { ...task, email: {} })).toBe("");
-  // Approved unified card (2026-11-29; replaces the 2026-11-27 layout): one approval button with action wording (no
-  // availability checkbox), the appointment before and after, fields edited on the card (no separate Edit change), Dismiss;
-  // every other state keeps its safeguards.
-  expect(out["2"]).toContain("Proposed by Claude");
-  expect(out["2"]).toMatch(/<button type="button" class="cbc-primary">Approve reschedule<\/button>/); // enabled: the click is the approval
+  // Approved unified card (2026-11-29), laid out as the task popup (owner, 2026-12-07): the request, one callout, a short
+  // list of details with the fields behind Edit (same card, same auto-save), Dismiss, and one approval button with action
+  // wording (no availability checkbox) in the footer; every other state keeps its safeguards.
+  expect(out["2"]).toContain('<p class="tp-kicker">Reschedule</p><h3 class="tp-title">Move a cleaning</h3>');
+  expect(out["2"]).toContain("<dt>Now</dt><dd><span>Friday, December 4 · 9:00 AM</span></dd></div><div class=\"tp-row\"><dt>Move to</dt><dd><span>Saturday, December 5 · 2:00 PM</span></dd>");
+  expect(out["2"]).toContain(`<div class="tp-actions">${button("Approve reschedule")}</div>`); // enabled: the click is the approval
   expect(out["2"]).not.toContain("I confirmed a team is available"); expect(out["2"]).not.toContain("team availability");
   expect(out["2"]).toContain("<s>Fri, Dec 4 · 9:00 AM</s> → Sat, Dec 5 · 2:00 PM");
   expect(out["2"]).toContain(">Reschedule</option>"); expect(out["2"]).toContain("Fri, Dec 4 · 9:00 AM</option>"); // action and appointment on the card
-  expect(out["2"]).toContain(">Dismiss</button>"); expect(out["2"]).not.toContain("Edit change");
+  expect(out["2"]).toContain('<button type="button">Edit</button><button type="button" class="tp-link-muted">Dismiss</button>'); expect(out["2"]).not.toContain("Edit change");
   expect(out["2"]).toContain("late-reschedule fee may apply. Staff decide; nothing is charged.");
-  expect(out["3"]).toContain("Keeps the 8:00 AM–12:00 PM window"); expect(out["3"]).toContain("Arrival window kept");
-  expect(out["4"]).toContain("Needs attention"); expect(out["4"]).toContain("For a recurring cleaning, use Skip appointment for one visit.");
-  expect(out["4"]).toMatch(/<button type="button" class="cbc-primary" disabled="">Approve cancellation<\/button>/);
-  expect(out["5"]).toContain("Changed · not verified"); expect(out["5"]).toContain("Check again"); expect(out["5"]).toContain("will not be made again");
-  expect(out["5"]).not.toContain("Approve");
-  expect(out["6"]).toContain("✓ Verified"); expect(out["6"]).toContain("Rescheduled"); expect(out["6"]).toContain("Send confirmation"); expect(out["6"]).toContain("No confirmation needed"); expect(out["6"]).toContain("Hi Maya, you&#x27;re all set!");
-  expect(out["7"]).toContain("may have been sent"); expect(out["7"]).toContain("It was sent"); expect(out["7"]).toContain("It was not sent"); expect(out["7"]).not.toContain("Send confirmation");
-  expect(out["8"]).toContain("Rescheduled · Verified · Confirmation sent"); expect(out["8"]).toContain("Sat, Dec 5 · 2:00 PM"); expect(out["8"]).not.toMatch(/<button/);
+  // The arrival window is kept: both rows show the window, never a single time.
+  expect(out["3"]).toContain("<dt>Move to</dt><dd><span>Saturday, December 5 · 8:00 AM–12:00 PM</span></dd>"); expect(out["3"]).toContain("Arrival window kept");
+  expect(out["4"]).toContain('aria-label="Needs attention"'); expect(out["4"]).toContain('<p class="tp-callout-text">For a recurring cleaning, use Skip appointment for one visit.</p>');
+  expect(out["4"]).toContain(button("Approve cancellation", true));
+  expect(out["5"]).toContain('<section class="tp-callout tp-callout-stopped" aria-label="Changed · not verified">'); expect(out["5"]).toContain(button("Check again"));
+  expect(out["5"]).toContain("will not be made again"); expect(out["5"]).not.toContain("Approve");
+  expect(out["6"]).toContain('<p class="tp-callout-text">Rescheduled · Verified · approved by Ana</p>'); expect(out["6"]).toContain(button("Send confirmation"));
+  expect(out["6"]).toContain("No confirmation needed"); expect(out["6"]).toContain("Hi Maya, you&#x27;re all set!");
+  expect(out["7"]).toContain('aria-label="The confirmation may have been sent"'); expect(out["7"]).toContain('<button type="button">It was not sent</button>' + button("It was sent"));
+  expect(out["7"]).not.toContain("Send confirmation");
+  expect(out["8"]).toContain('<p class="tp-callout-text">Rescheduled · Verified · Confirmation sent</p>');
+  expect(out["8"]).toContain("<dt>Was</dt><dd><span>Friday, December 4 · 9:00 AM</span></dd>"); expect(out["8"]).toContain("<dt>Now</dt><dd><span>Saturday, December 5 · 2:00 PM</span></dd>");
+  expect(out["8"]).not.toMatch(/<button/);
 });
 
 // Staff never see raw database errors (staging, 2026-11-26: a failed staff-record lookup showed its SQL text).

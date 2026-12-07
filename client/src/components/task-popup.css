@@ -1,0 +1,56 @@
+/* Task popup layout (owner, 2026-12-07): the request, the customer's message, one callout (done / still to do / stopped),
+ * the details, then Activity. The main action is in the popup's fixed footer. */
+.tp-request { display: grid; gap: 4px; min-width: 0; }
+.tp-kicker { margin: 0; color: #9a98a6; font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; }
+.tp-title { margin: 0; font-family: inherit; color: #f5f4f8; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.tp-when { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; color: #ecebf2; font-size: 15px; font-weight: 600; line-height: 1.35; }
+.tp-when svg { width: 16px; height: 16px; flex: none; color: #a99bf0; }
+
+.tp-message { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 12px 16px; border-radius: 12px; background: #26242c; }
+.tp-message figcaption { color: #9a98a6; font-size: 12.5px; }
+.tp-message blockquote { margin: 0; color: #ecebf2; font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tp-message blockquote > div { white-space: normal; }
+
+.tp-callout { display: grid; gap: 6px; min-width: 0; }
+.tp-callout-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
+.tp-callout-title svg { width: 17px; height: 17px; flex: none; }
+.tp-callout-done .tp-callout-title { color: #5fd9a5; }
+.tp-callout-todo .tp-callout-title { color: #f2c66b; }
+.tp-callout-stopped .tp-callout-title { color: #f59e9e; }
+.tp-callout-text, .tp-callout-list { margin: 0 0 0 25px; color: #d9d7e0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.tp-callout-list { display: grid; gap: 4px; padding: 0 0 0 16px; list-style: disc; }
+.tp-callout > .cct-items, .tp-callout > .tp-callout-body { margin-left: 25px; }
+
+.tp-details { display: grid; gap: 14px; min-width: 0; padding-top: 18px; border-top: 1px solid #2e2b37; }
+.tp-details-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tp-details-head h4 { margin: 0; font-family: inherit; color: #f5f4f8; font-size: 15px; font-weight: 600; }
+.tp-details-head strong { color: #f5f4f8; font-size: 18px; font-weight: 600; white-space: nowrap; }
+.tp-rows { display: grid; gap: 14px; margin: 0; }
+.tp-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; font-size: 14px; line-height: 1.4; }
+.tp-row dt { display: inline-flex; flex: none; align-items: center; gap: 10px; color: #aeacb8; }
+.tp-row dt svg { width: 17px; height: 17px; }
+.tp-row dd { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; min-width: 0; margin: 0; color: #ecebf2; text-align: right; overflow-wrap: anywhere; }
+.tp-row dd s { color: #77748a; }
+.tp-row-long { display: grid; align-items: start; justify-content: stretch; gap: 8px; }
+.tp-row-long dd { justify-content: flex-start; padding: 10px 12px; border-radius: 10px; background: #26242c; text-align: left; white-space: pre-wrap; }
+.tp-more > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #b9a3f0; font-size: 14px; cursor: pointer; list-style: none; }
+.tp-more > summary::-webkit-details-marker { display: none; }
+.tp-more > summary svg { width: 16px; height: 16px; flex: none; color: #9a98a6; transition: transform .15s ease; }
+.tp-more[open] > summary svg { transform: rotate(180deg); }
+.tp-more > .tp-rows { margin-top: 14px; }
+.tp-links { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.tp-links button { padding: 0; border: 0; background: none; color: #b9a3f0; font: inherit; font-size: 14px; cursor: pointer; }
+.tp-links button.tp-link-muted { color: #9a98a6; }
+.tp-links button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+.tp-links button:disabled { opacity: .5; cursor: default; }
+.tp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tp-editor { display: grid; gap: 10px; min-width: 0; }
+.tp-editor[hidden] { display: none; }
+.tp-steps { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.tp-steps li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: start; gap: 8px; color: #d6d3de; font-size: 13px; }
+.tp-steps li svg { width: 14px; height: 14px; margin-top: 2px; }
+.tp-steps li small { display: block; color: #8f8c9a; font-size: 12px; }
+.tp-steps time { color: #7d7a88; font-size: 12px; }
+.tp-step-ok svg { color: #34d399; }
+.tp-step-warn svg { color: #f3cf8a; }
+.tp-step-fail svg { color: #fca5a5; }

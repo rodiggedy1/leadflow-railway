@@ -145,7 +145,9 @@ describe("scope, permissions and switches", () => {
     // The booking panel never completes or gates the task: no completion call and no Mark done button (it may tell staff,
     // in words, to use the existing Mark done; owner, 2026-11-29).
     expect(panel).not.toMatch(/actions\.complete|completeTask|complete\.mutate|>Mark done<|name: "Mark done"/);
-    expect(panel).toContain("Review it, then use Mark done. Nothing is done or sent again.");
+    // Task popup layout (owner, 2026-12-07): the "Review it, then use Mark done" box was removed; a handled change shows
+    // "Done by Instinct" with no buttons, and the task's own Mark done is the popup's main button.
+    expect(panel).toContain('<PopupCallout tone="done" title="Done by Instinct"');
   });
   it("Activity history includes dismissed proposals through a read-only lookup used only by an open card", () => {
     const fn = module.slice(module.indexOf("export async function dismissedBookingActions"), module.indexOf("export async function bookingActionVersions"));

@@ -69,24 +69,26 @@ const done = ["Skipped Friday, December 4 at 9:00 AM; next cleaning Friday, Dece
   "Confirmation sent to the customer: “Hi Nora, your cleaning has been skipped.”"];
 
 describe("the existing task card shows everything AI did", () => {
-  // Instinct completion experience (owner, 2026-12-01); task popup slimmed (owner, 2026-12-07: "too much redundant stuff"):
-  // a headline, a one-line receipt, what is left to do, the customer's words, the steps behind "Show steps". Each fact once.
-  it("Handled by Instinct: headline, receipt, the customer's words, steps folded; no buttons", async () => {
+  // Task popup layout (owner, 2026-12-07): the request and the customer's words at the top, then ONE callout saying what
+  // Instinct did / what is still to do / why it stopped, then the details. Instinct's steps are under Activity (the task card).
+  it("Handled by Instinct: the request, the customer's words, one 'Done by Instinct' line, the details; no buttons", async () => {
     const { bookingChangeStatus } = await import("../client/src/components/ClaudeBookingChangePanel");
     const data = { enabled: true, visits: [], assessment: null, record: record({ autopilot: { outcome: "resolved", at: 4, done, remaining: [], completedAt: Date.UTC(2026, 11, 1, 15, 5) } }) };
     expect(bookingChangeStatus(data as any)).toEqual({ tone: "done", text: "Handled by Instinct · Awaiting review" });
     expect(bookingChangeStatus(data as any, true)).toEqual({ tone: "done", text: "Handled by Instinct · Reviewed" });
     const html = await render(data, { ...task, status: "unclaimed", completedBy: null, completedAt: null });
-    expect(html).toContain('class="ici-detail ici-detail-v3 ici-handled"'); expect(html).toContain('aria-label="Handled by Instinct"');
-    expect(html).toContain('<h4 class="ici-v3-title">Skipped Fri, Dec 4, 9 AM</h4><p class="ici-v3-sub">Next cleaning Fri, Dec 11, 9 AM</p>');
-    expect(html).toMatch(/<li class="ici-v3-ok">.*?Verified<\/li><li class="ici-v3-ok">.*?Confirmation sent<\/li><li class="ici-v3-time">/);
+    expect(html).toContain('<p class="tp-kicker">Skip</p><h3 class="tp-title">Skip a cleaning</h3>');
+    expect(html).toContain("Friday, December 4 · 9:00 AM</p></header>");
+    expect(html).toContain("<figcaption>Customer message</figcaption><blockquote>“Can we skip next week&#x27;s cleaning?”</blockquote>");
+    expect(html).toContain('<section class="tp-callout tp-callout-done" aria-label="Done by Instinct">');
+    expect(html).toContain('<p class="tp-callout-text">Skipped Fri, Dec 4, 9 AM · Verified · Confirmation sent</p>');
+    expect(html).toContain("Skipped</dt><dd><span>Friday, December 4 · 9:00 AM</span></dd>");
+    expect(html).toContain("Next cleaning</dt><dd><span>Friday, December 11 · 9:00 AM</span></dd>");
+    // The booking number is folded away, not in the main view.
+    expect(html).toMatch(/<details class="tp-more"><summary>View extras &amp; booking details[\s\S]*?Booking<\/dt><dd><span>B-1<\/span>/);
     expect(html).not.toMatch(/<button/); // reviewing can never execute or send anything
-    expect(html).toContain("Nora Lane wrote"); expect(html).toContain("Can we skip next week&#x27;s cleaning?");
-    // The steps, one per record entry (never invented), behind "Show steps"; folded because nothing needs attention.
-    for (const step of ["Customer request understood", "Booking independently verified", "Customer confirmation sent"]) expect(html).toContain(step);
-    expect(html).not.toContain("Cleaning team notified"); expect(html).not.toContain("Team texted"); // no team text was recorded for this change
-    expect(html).toContain("Show steps (4)"); expect(html).not.toMatch(/<details[^>]*open/);
-    expect(html).not.toContain("To do"); expect(html).not.toContain("Needs your review");
+    expect(html).not.toContain("Team texted"); // no team text was recorded for this change
+    expect(html).not.toMatch(/tp-callout-todo|tp-callout-stopped|Needs your approval/);
   });
   it("Open: what AI already did and what staff still need to do; the existing controls stay", async () => {
     const { bookingChangeStatus } = await import("../client/src/components/ClaudeBookingChangePanel");
@@ -94,11 +96,11 @@ describe("the existing task card shows everything AI did", () => {
       autopilot: { outcome: "open", at: 4, done: done.slice(0, 2), remaining: ["The customer confirmation was not sent: send it from the card.", "Still to do: Add fridge"], completedAt: null } }) };
     expect(bookingChangeStatus(data as any)).toEqual({ tone: "warning", text: "Partially handled by Instinct · staff action needed" });
     const html = await render(data, { ...task, status: "unclaimed" });
-    expect(html).toContain('class="ici-detail ici-detail-v3 ici-partial"'); expect(html).toContain('aria-label="Partially handled by Instinct"');
-    expect(html).toMatch(/<details[^>]*open/); expect(html).toContain("<summary>Steps</summary>"); // opened: a step needs attention
-    expect(html).toMatch(/<li class="ici-v3-fail">.*?Confirmation not sent<\/li>/); expect(html).toContain("Customer confirmation not sent");
-    expect(html).toContain("<h5>To do</h5><ul><li>The customer confirmation was not sent: send it from the card.</li><li>Still to do: Add fridge</li></ul>");
-    expect(html).toContain("Send confirmation"); // the existing next step
+    expect(html).toContain('<section class="tp-callout tp-callout-todo" aria-label="Instinct did part of this · still to do">');
+    expect(html).toContain('<ul class="tp-callout-list"><li>The customer confirmation was not sent: send it from the card.</li><li>Still to do: Add fridge</li></ul>');
+    expect(html).not.toContain("Done by Instinct");
+    expect(html).toContain('<textarea class="cbc-textarea" aria-label="Confirmation to the customer" maxLength="1600">Hi Nora</textarea>');
+    expect(html).toContain("Send confirmation</button>"); // the existing next step
   });
   it("Not completed by Instinct: the failure, never a success", async () => {
     const { bookingChangeStatus } = await import("../client/src/components/ClaudeBookingChangePanel");
@@ -107,12 +109,12 @@ describe("the existing task card shows everything AI did", () => {
       autopilot: { outcome: "open", at: 4, done: [], remaining: ["The change could not be made (conflict). Review it and approve it on the card."], completedAt: null } }) };
     expect(bookingChangeStatus(data as any)).toEqual({ tone: "warning", text: "Instinct couldn't make this change · staff needed" });
     const html = await render(data, { ...task, status: "unclaimed", items: [{ ...task.items[0], completedBy: null, completedAt: null }] });
-    expect(html).toContain('class="ici-detail ici-detail-v3 ici-failed"'); expect(html).toContain('aria-label="Not completed by Instinct"');
-    expect(html).toContain('<h4 class="ici-v3-title">Instinct couldn&#x27;t make this change</h4><p class="ici-v3-sub">Skip requested · Fri, Dec 4</p>');
-    expect(html).toContain("<h5>Why it stopped</h5><ul><li>The change could not be made (conflict). Review it and approve it on the card.</li></ul>");
-    expect(html).toContain("The change could not be made"); expect(html).not.toContain("Handled by Instinct"); expect(html).not.toContain("Verified");
+    expect(html).toContain('<section class="tp-callout tp-callout-stopped" aria-label="Instinct couldn&#x27;t make this change">');
+    expect(html).toContain('<p class="tp-callout-text">The change could not be made (conflict). Review it and approve it on the card.</p>');
+    expect(html).not.toContain("Done by Instinct"); expect(html).not.toContain("Verified");
+    expect(html).toContain("Approve skip</button>"); // the existing approval stays
   });
-  it("Not done automatically: the reasons, then the existing approval card; no 'Let AI handle it' anywhere", async () => {
+  it("Not done automatically: the reasons in the approval callout, then the existing approval; no 'Let AI handle it' anywhere", async () => {
     const proposal = (extra: any = {}, assessment: any = {}) => ({ enabled: true, visits: [{ jobId: 601, bookingId: 77, publicBookingNumber: "B-1", date: "2026-12-04", time: "09:00", arrivalWindow: null,
       serviceName: "S", address: "A", teamName: "T", recurrence: "weekly", canonicalVisit: false, continuation: true }],
       record: record({ status: "proposed", execution: null, verification: null, confirmation: null, ...extra }),
@@ -123,7 +125,9 @@ describe("the existing task card shows everything AI did", () => {
     const fresh = await render(proposal(), open);
     expect(fresh).not.toContain("Let AI handle it"); expect(fresh).toContain("Approve skip");
     const notRun = await render(proposal({ autopilot: { outcome: "not_run", at: 4, done: [], remaining: ["The customer sent another message after this request. Read it before changing the booking."], completedAt: null } }), open);
-    expect(notRun).toContain("Not done automatically"); expect(notRun).toContain("<li>The customer sent another message after this request. Read it before changing the booking.</li>");
+    expect(notRun).toContain('<section class="tp-callout tp-callout-todo" aria-label="Needs your approval">');
+    expect(notRun).toContain('<p class="tp-callout-text">The customer sent another message after this request. Read it before changing the booking.</p>');
+    expect(fresh).toContain('<p class="tp-callout-text">Check the change, then approve it.</p>');
     expect(notRun).toContain("Approve skip"); expect(notRun).not.toContain("Let AI handle it");
     expect(await render(proposal({ source: "staff" }), open)).not.toContain("Let AI handle it");
     expect(await render(proposal({ request: { ...record({}).request, type: "reassign_team", teamId: 2, teamName: "Team Two" } }, { change: { scope: "visit", recurring: true, laterVisitCount: 0, nextVisit: null, team: { id: 2, name: "Team Two" }, currentTeamName: "T" } }), open)).not.toContain("Let AI handle it");
@@ -168,7 +172,9 @@ describe("task popup: headline", () => {
     const r = base("update_instructions", { kind: "update_instructions", instructions: text, continuation: null });
     const data = { enabled: true, visits: [], assessment: null, record: { ...r, autopilot: { outcome: "resolved", at: 4, done: [], remaining: [], completedAt: 5 } } };
     const html = await render(data, { ...task, status: "unclaimed", completedBy: null, completedAt: null });
-    expect(html).toContain(`<div class="ici-v3-instructions"><h5>New instructions</h5><p>${text}</p></div>`);
+    expect(html).toContain(`<div class="tp-row tp-row-long"><dt>`); expect(html).toContain(`New instructions</dt><dd><span>${text}</span></dd>`);
     expect(html.split(text).length - 1).toBe(1); expect(html).not.toContain("<s>");
+    // The cleaning's date is shown once, under the title.
+    expect(html.split("Monday, December 7 · 2:30 PM").length - 1).toBe(1);
   });
 });

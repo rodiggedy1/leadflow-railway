@@ -1,13 +1,14 @@
 import React, { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import DOMPurify from "dompurify";
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardList, Clock3, History, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardList, Clock3, History, Loader2, MessageCircle, RefreshCw } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import "./claude-customer-tasks.css";
 import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
-import { InstinctWorkCard, instinctHandledAt } from "./InstinctCompletion";
+import { InstinctStepsList, InstinctWorkCard, instinctHandledAt } from "./InstinctCompletion";
+import { PopupCallout, PopupFooterSlot, PopupMessage, PopupRequest } from "./TaskPopupLayout";
 
 export type CustomerTaskView = "open" | "mine" | "done";
 export type CustomerTaskActions = {
@@ -398,9 +399,13 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   // Instinct handled it without a booking change (cleaner texts, YES confirmations; owner 2026-12-05): same green card.
   const handledAt = !booking.sms || booking.versions.data !== undefined ? (booking.hasRecord ? null : instinctHandledAt(task)) : null;
   const compactWork = handledAt !== null && !expanded;
-  // Booking-related cards focus on the appointment once it has changed; others show the request and checklist.
-  const showRequest = !call && !("email" in task) && !record;
-  const showChecklist = !record || task.items.length > 1;
+  // Task popup (owner's mockup, 2026-12-07): a booking change leads the popup with its own request, message, callout and
+  // details; every other task gets the same layout from the task itself. The footer holds the main action.
+  const bookingLed = booking.hasRecord && !booking.view.isError && (!call || call.provider === "vapi") && !("email" in task);
+  const confirmationStatus = record?.confirmation?.status;
+  const bookingStep = bookingLed && (record?.status === "proposed" || record?.status === "executed" || record?.status === "verification_failed"
+    || (record?.status === "verified" && (confirmationStatus === "ready" || confirmationStatus === "uncertain")));
+  const [footerSlot, setFooterSlot] = useState<HTMLElement | null>(null);
   const created = task.activity.find((entry) => entry.action === "created")?.at ?? task.receivedAt;
   // Audit trail. Activity notes can hold internal ids (item ids, owner ids), so only human text is shown.
   const history = [
@@ -412,18 +417,30 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     ...bookingChangeHistory(record),
     ...(booking.dismissed ?? []).flatMap((dismissed) => bookingChangeHistory(dismissed)),
   ].sort((a, b) => a.at - b.at);
-  const sourceLabel = call ? call.provider === "openphone" ? "Call evidence" : "Caller evidence" : "email" in task ? "Customer email" : "Customer text";
   const canOpenConversation = !call && Boolean(onOpenConversation) && ("email" in task ? Boolean(task.email.threadId) : typeof task.sessionId === "number" && Number.isSafeInteger(task.sessionId) && task.sessionId > 0);
   // Claim / Take over / Mark done: the same buttons on the card and in the popup footer (owner, 2026-12-07: never removed).
-  const taskButtons = <>
+  const taskButtons = (footer = false) => <>
     {task.status === "unclaimed" && <button type="button" className="cct-primary" disabled={busy || !callerId}
-      onClick={() => void update(() => actions.claim(task.id))}>{busy ? <><Loader2 aria-hidden="true" />Claiming…</> : "Claim"}</button>}
+      onClick={() => void update(() => actions.claim(task.id))}>{busy ? <><Loader2 aria-hidden="true" />Claiming…</> : footer ? "Claim task" : "Claim"}</button>}
     {task.status === "claimed" && !mine && task.owner && <button type="button" className="cct-primary" disabled={busy || !callerId}
       title={`Take over from ${task.owner.name}`} onClick={() => void update(() => actions.claim(task.id, task.owner!.id))}>
       {busy ? <><Loader2 aria-hidden="true" />Taking over…</> : "Take over"}</button>}
-    {editable && <button type="button" className={inline && expanded ? "cct-primary" : undefined} disabled={busy || !canComplete} title="Confirm all actions in this task are complete"
+    {editable && <button type="button" className={footer && !bookingStep ? "cct-primary" : undefined} disabled={busy || !canComplete} title="Confirm all actions in this task are complete"
       onClick={() => { if (!canComplete || busy) return; setError(""); setNote(""); setConfirmOpen(true); }}>Mark done</button>}
   </>;
+  const checklist = <ul className="cct-items">{task.items.map((item) => {
+    const confirmed = item.completedBy !== null && item.completedAt !== null;
+    return <li key={item.id}>
+      {confirmed ? <span className="cct-check cct-check-done" role="img" aria-label="Item human-confirmed"><Check /></span>
+        : editable ? <button type="button" className="cct-check" disabled={busy} aria-label={`Confirm completed item: ${item.title}`}
+          onClick={() => void update(() => actions.completeItem(task.id, item.id))} />
+        : <span className="cct-check" role="img" aria-label="Not confirmed" />}
+      <div><span>{item.title}</span>
+        {call && <blockquote>{item.evidenceQuote}</blockquote>}
+        {"email" in task && task.email.bodyFormat === "html" && <div className="cct-verbatim" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(item.evidenceQuote, { USE_PROFILES: { html: true }, FORBID_ATTR: ["style", "color", "bgcolor"] }) }} />}
+      </div>
+    </li>;
+  })}</ul>;
   const conversationLink = "call" in task ? <CustomerTaskCallEvidence task={task} /> : <button type="button" className="cct-conversation-link" disabled={!canOpenConversation}
     onClick={() => { if (canOpenConversation && onOpenConversation) onOpenConversation(task); }}>Open full conversation</button>;
   return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}`} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
@@ -432,11 +449,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     <header className="cct-popup-head">
       <span className="cct-popup-avatar" aria-hidden="true">{initials(name)}</span>
       <div className="cct-popup-who"><strong>{name}</strong>
-        <small>{contact ? `${displayContact(contact)} · ` : ""}{channel} · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></small></div>
+        <small>{contact ? `${displayContact(contact)} · ` : ""}{channel} · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{popupAge(task.receivedAt, now)}</time></small></div>
       <span className={`cct-popup-chip cct-popup-chip-${done ? "done" : task.owner ? "claimed" : "open"}`}>{done ? `Done · ${task.completedBy?.name || "Staff"}` : task.owner ? `Claimed by ${task.owner.name}` : "Unclaimed"}</span>
     </header>
-    {/* An Instinct task's headline already says what this is about (each fact once). */}
-    {!instinct && <p className="cct-popup-title">{task.title}</p>}
     </> : <>
     <header className="cct-card-heading">
       <span className="cct-task-icon" aria-hidden="true">{done ? <CheckCircle2 /> : <ClipboardList />}</span>
@@ -452,41 +467,36 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     {!expanded && status && <p className={`cbc-status cbc-status-${status.tone}`}>{status.tone === "done" ? <CheckCircle2 aria-hidden="true" /> : status.tone === "warning" ? <AlertTriangle aria-hidden="true" /> : <Clock3 aria-hidden="true" />}{status.text}</p>}
     <div className="cct-card-status">
       <span>{done ? `Completed by ${task.completedBy?.name || "Staff"}` : task.owner ? `Claimed by ${task.owner.name}` : "Unclaimed"}</span>
-      {taskButtons}
+      {taskButtons()}
     </div>
     {conversationLink}
     </>}
-    {expanded && <div className="cct-card-body">
-      {showRequest && <section className="cct-block"><h5>Customer request</h5><p className="cct-verbatim cct-request">{task.sourceText}</p></section>}
+    {expanded && <PopupFooterSlot.Provider value={inline ? footerSlot : null}><div className="cct-card-body">
+      {!bookingLed && <>
+        <PopupRequest kicker={call ? call.provider === "openphone" ? "Phone call" : "AI call" : "email" in task ? "Email" : "Customer request"} title={task.title} />
+        {!call && task.sourceText?.trim() && <PopupMessage label={"email" in task ? "Customer email" : "Customer message"}>{"email" in task && task.email.bodyFormat === "html"
+          ? <div className="cct-verbatim" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(task.sourceText, { USE_PROFILES: { html: true }, FORBID_ATTR: ["style", "color", "bgcolor"] }) }} />
+          : `“${task.sourceText.trim()}”`}</PopupMessage>}
+        <PopupCallout tone={handledAt !== null || done ? "done" : "todo"}
+          title={handledAt !== null ? "Done by Instinct" : done ? `Done by ${task.completedBy?.name || "staff"}` : "Needs staff · not handled by Instinct"}
+          lines={done && task.completionNote ? [task.completionNote] : []}>{checklist}</PopupCallout>
+      </>}
       {manual && <ManualBookingNotice task={task} manual={manual} />}
       {(!call || call.provider === "vapi") && !("email" in task) && <ClaudeBookingChangePanel task={task} manual={manual} />}
-      {showChecklist && <section className="cct-block"><h5>Checklist</h5><ul className="cct-items">{task.items.map((item) => {
-        const confirmed = item.completedBy !== null && item.completedAt !== null;
-        return <li key={item.id}>
-          {confirmed ? <span className="cct-check cct-check-done" role="img" aria-label="Item human-confirmed"><Check /></span>
-            : editable ? <button type="button" className="cct-check" disabled={busy} aria-label={`Confirm completed item: ${item.title}`}
-              onClick={() => void update(() => actions.completeItem(task.id, item.id))} />
-            : <span className="cct-check" role="img" aria-label="Not confirmed" />}
-          <div><span>{item.title}</span>
-            {call && <blockquote>{item.evidenceQuote}</blockquote>}
-            {"email" in task && task.email.bodyFormat === "html" && <div className="cct-verbatim" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(item.evidenceQuote, { USE_PROFILES: { html: true }, FORBID_ATTR: ["style", "color", "bgcolor"] }) }} />}
-          </div>
-        </li>;
-      })}</ul></section>}
-      {/* The Instinct view already shows the customer's words. */}
-      {!instinct && <details className="cct-details"><summary>{call ? sourceLabel : <>{sourceLabel} &amp; acknowledgment</>}<ChevronDown /></summary><div className="cct-details-body">
-        <section className="cct-source-message"><h5>{sourceLabel}</h5>{"email" in task && task.email.bodyFormat === "html"
-          ? <div className="cct-verbatim" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(task.sourceText, { USE_PROFILES: { html: true }, FORBID_ATTR: ["style", "color", "bgcolor"] }) }} />
-          : <p className="cct-verbatim">{task.sourceText}</p>}</section>
-        {!call && <section className={`cct-reply cct-reply-${task.reply.status}`}><h5>Acknowledgment · {customerTaskReplyStatus(task.reply.status)}</h5>
-          <p className="cct-verbatim">{task.reply.text}</p></section>}
-      </div></details>}
-      <details className="cct-details"><summary><span><History aria-hidden="true" />Activity history ({history.length})</span><ChevronDown /></summary>
-        <ul className="cct-log">{history.map((entry, index) => <li key={index}><time dateTime={new Date(entry.at).toISOString()}>{taskTimestamp(entry.at)}</time><span>{entry.text}</span></li>)}</ul>
+      {bookingLed && task.items.length > 1 && <section className="cct-block"><h5>Everything in this request</h5>{checklist}</section>}
+      <details className="cct-details cct-activity"><summary><span><History aria-hidden="true" />Activity ({history.length})</span><ChevronDown /></summary>
+        <div className="cct-activity-body">
+          {instinct && <InstinctStepsList record={instinct.record} />}
+          <ul className="cct-log">{history.map((entry, index) => <li key={index}><time dateTime={new Date(entry.at).toISOString()}>{taskTimestamp(entry.at)}</time><span>{entry.text}</span></li>)}</ul>
+          {!call && <p className="cct-activity-reply"><b>Reply to the customer · {customerTaskReplyStatus(task.reply.status)}</b>{"\n"}{task.reply.text}</p>}
+        </div>
       </details>
-    </div>}
+    </div></PopupFooterSlot.Provider>}
     {error && !confirmOpen && <p className="cct-feedback" role="alert">{error}</p>}
-    {inline && expanded && <footer className="cct-popup-foot">{conversationLink}<div className="cct-popup-actions">{taskButtons}</div></footer>}
+    {inline && expanded && <footer className="cct-popup-foot">{"call" in task ? <CustomerTaskCallEvidence task={task} />
+      : <button type="button" className="cct-conversation-link" disabled={!canOpenConversation} onClick={() => { if (canOpenConversation && onOpenConversation) onOpenConversation(task); }}>
+        <MessageCircle aria-hidden="true" />Open conversation</button>}
+      <div className="cct-popup-actions"><span className="cct-popup-slot" ref={setFooterSlot} />{taskButtons(true)}</div></footer>}
     <Dialog open={confirmOpen} onOpenChange={(open) => { if (!busy) setConfirmOpen(open); }}>
       <DialogContent className="cct-confirm-dialog"><DialogTitle><AlertTriangle aria-hidden="true" className="cct-confirm-icon" />Confirm task completion</DialogTitle>
         <DialogDescription className="sr-only">Staff confirmation only</DialogDescription>
@@ -508,6 +518,12 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   </article>;
 }
 
+/** The popup header's age in words ("6 days ago"; the list keeps its short "6d"). */
+function popupAge(value: number, now: number): string {
+  const minutes = Math.floor(Math.max(0, now - value) / 60_000);
+  const say = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+  return minutes < 1 ? "Just now" : minutes < 60 ? say(minutes, "minute") : minutes < 1440 ? say(Math.floor(minutes / 60), "hour") : say(Math.floor(minutes / 1440), "day");
+}
 /** Up to two initials for the popup's customer badge, from words only ("Dana (Staging Test)" → "DS"). */
 const initials = (name: string) => name.split(/[^A-Za-z\u00C0-\u024F'’-]+/).filter(word => /^[A-Za-z\u00C0-\u024F]/.test(word)).slice(0, 2).map(word => word[0]!.toUpperCase()).join("") || "?";
 /** A US number reads as (202) 555-0104 in the popup header; anything else (email, other countries) as stored. */

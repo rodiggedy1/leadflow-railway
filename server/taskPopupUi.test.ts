@@ -34,13 +34,15 @@ const render = async (props: any) => {
 const footer = (html: string) => html.match(/<footer class="cct-popup-foot">[\s\S]*?<\/footer>/)?.[0] ?? "";
 
 describe("task popup: inside the popup", () => {
-  it("unclaimed: the customer at the top, Claim in the footer next to Open full conversation", async () => {
+  it("unclaimed: the customer at the top, Claim task in the footer next to Open conversation", async () => {
     const html = await render({ task: task(), defaultExpanded: true });
     expect(html).toContain('<span class="cct-popup-avatar" aria-hidden="true">JE</span>');
-    expect(html).toContain("<strong>Jordan Ellis</strong>"); expect(html).toContain("(202) 555-0148 · SMS");
+    expect(html).toContain("<strong>Jordan Ellis</strong>"); expect(html).toContain("(202) 555-0148 · SMS · ");
+    expect(html).toContain(">19 minutes ago</time>");
     expect(html).toContain('<span class="cct-popup-chip cct-popup-chip-open">Unclaimed</span>');
-    expect(html).toContain('<p class="cct-popup-title">Update parking instructions</p>');
-    expect(footer(html)).toContain("Open full conversation"); expect(footer(html)).toContain(">Claim</button>");
+    // Layout (owner, 2026-12-07): the request is the title of the body, not a second header line.
+    expect(html).toContain('<h3 class="tp-title">Update parking instructions</h3>'); expect(html).not.toContain("cct-popup-title");
+    expect(footer(html)).toContain("Open conversation</button>"); expect(footer(html)).toContain('<button type="button" class="cct-primary">Claim task</button>');
     expect(footer(html)).not.toContain("Mark done");
   });
   it("claimed by me: Mark done in the footer (the existing confirmation popup)", async () => {

@@ -248,46 +248,16 @@ export function InstinctCompactCard({ task, state, placement, now = Date.now(), 
   </div>;
 }
 
-/** Expanded task (inside the task popup; owner 2026-12-07): the headline, the receipt, what is left to do, the full new
- * instructions where there are any, and what the customer said. The individual steps sit behind "Show steps" (opened
- * automatically when one of them needs attention). Display only. */
-export function InstinctCompletionDetail({ task, state }: { task: CustomerTask; state: InstinctState }) {
-  const { record, run, tone } = state;
-  const headline = instinctHeadline(record, tone);
-  const outcomes = instinctOutcomes(record);
-  const steps = instinctSteps(record);
-  const reveal = useInstinctReveal(`detail:${task.id}:${run.at}`, run.completedAt ?? run.at);
-  const request = task.sourceText?.trim();
-  const problems = steps.some(step => step.state !== "ok");
-  const finished = run.completedAt ?? (record.execution ? record.execution.at : null);
-  return <section className={`ici-detail ici-detail-v3 ici-${tone}${reveal ? " ici-reveal" : ""}`} role="status" aria-label={toneWord(state)}>
-    <header className="ici-v3-head">
-      <span className="ici-v3-icon" aria-hidden="true"><Sparkles /></span>
-      <div><h4 className="ici-v3-title">{headline.title}</h4>{headline.sub && <p className="ici-v3-sub">{headline.sub}</p>}</div>
-    </header>
-    {(outcomes.length > 0 || finished) && <ul className="ici-v3-receipt" aria-label="What Instinct did">
-      {outcomes.map(outcome => <li key={outcome.key} className={`ici-v3-${outcome.state}`}><StepIcon state={outcome.state} />{outcome.text}</li>)}
-      {finished && <li className="ici-v3-time"><time dateTime={new Date(finished).toISOString()} title={dayClock(finished)}>{clock(finished)}</time></li>}
-    </ul>}
-    {run.remaining.length > 0 && <div className={`ici-v3-todo${tone === "failed" ? " is-stopped" : ""}`}>
-      <h5>{tone === "failed" ? "Why it stopped" : "To do"}</h5>
-      <ul>{run.remaining.map((line, index) => <li key={index}>{line}</li>)}</ul>
-    </div>}
-    {headline.instructions && <div className="ici-v3-instructions"><h5>{headline.instructions.label}</h5><p>{headline.instructions.text}</p></div>}
-    {headline.rows.length > 0 && <dl className="ici-v3-rows">{headline.rows.map(row => <div key={row.key}>
-      <dt>{row.label}</dt><dd>{row.old && row.old !== row.value && <s>{row.old}</s>}<span>{row.value}</span></dd></div>)}</dl>}
-    {request && <figure className="ici-v3-said"><figcaption>{task.customerName || "Customer"} wrote</figcaption><blockquote>{request}</blockquote></figure>}
-    <details className="ici-v3-steps" open={problems || undefined}>
-      <summary>{problems ? "Steps" : `Show steps (${steps.length})`}</summary>
-      <ol className="ici-steps" aria-label="Execution timeline">
-        {steps.map((step, index) => <li key={step.key} className={`ici-step ici-step-${step.state}`} style={{ ["--i" as string]: index }}>
-          <span className="ici-step-mark"><StepIcon state={step.state} /></span>
-          <div><span>{step.label}</span>{step.detail && <small>{step.detail}</small>}</div>
-          {step.at ? <time dateTime={new Date(step.at).toISOString()} title={dayClock(step.at)}>{clock(step.at)}</time> : null}
-        </li>)}
-      </ol>
-    </details>
-  </section>;
+/** Instinct's steps, one line each, for the task popup's Activity section (owner, 2026-12-07: execution history out of the
+ * main view). Display only: a step is listed only when its record says it happened; a failed or uncertain one as such. */
+export function InstinctStepsList({ record }: { record: BookingActionRecord }) {
+  return <ol className="tp-steps" aria-label="What Instinct did, step by step">
+    {instinctSteps(record).map(step => <li key={step.key} className={`tp-step-${step.state}`}>
+      <StepIcon state={step.state} />
+      <div><span>{step.label}</span>{step.detail && <small>{step.detail}</small>}</div>
+      {step.at ? <time dateTime={new Date(step.at).toISOString()} title={dayClock(step.at)}>{clock(step.at)}</time> : <span />}
+    </li>)}
+  </ol>;
 }
 
 /** Work Instinct did and checked without a booking change (cleaner texts, YES confirmations; owner 2026-12-05): every item
