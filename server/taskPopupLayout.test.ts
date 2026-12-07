@@ -164,3 +164,9 @@ describe("layout pieces", () => {
     expect(details).toBe('<section class="tp-details" aria-label="Change"><div class="tp-details-head"><h4>Change</h4></div><dl class="tp-rows"><div class="tp-row"><dt>Team</dt><dd><s>A</s><span>B</span></dd></div></dl></section>');
   });
 });
+
+// Owner, 2026-12-07 ("approve booking does nothing"): a footer button that can't be used looks switched off, not like a live button.
+it("a disabled footer button (even the main one) looks switched off", () => {
+  const css = readFileSync("client/src/components/claude-customer-tasks.css", "utf8");
+  expect(css).toContain(".cct-popup-actions button:disabled, .cct-popup-actions button.cct-primary:disabled { border-color: #2e2b37; background: transparent; color: #6f6c7a; opacity: 1; cursor: not-allowed; }");
+});

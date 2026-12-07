@@ -175,7 +175,8 @@
 .cct-popup-slot { display: contents; }
 .cct-popup-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 10px 18px; border: 1px solid #3a3746; border-radius: 12px; background: #24222a; color: #ecebf2; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
 .cct-popup-actions button.cct-primary { border-color: transparent; background: #f3f2f7; color: #17151c; }
-.cct-popup-actions button:disabled { opacity: .5; cursor: default; }
+/* A button that can't be used looks switched off (owner, 2026-12-07: "approve booking does nothing"); the reason is in the callout. */
+.cct-popup-actions button:disabled, .cct-popup-actions button.cct-primary:disabled { border-color: #2e2b37; background: transparent; color: #6f6c7a; opacity: 1; cursor: not-allowed; }
 .cct-popup-actions button svg { width: 16px; height: 16px; }
 /* Activity: what happened, step by step, folded away. */
 .cct-task-popup .cct-activity { border-top: 1px solid #2e2b37; }

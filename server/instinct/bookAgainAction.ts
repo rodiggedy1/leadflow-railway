@@ -64,16 +64,14 @@ export async function assessBookAgain(db: Db, customerPhone: string | null | und
   const today = getEasternBusinessDate(now), date = request.visitDate;
   const phone = customerPhone ? normalizePhone(customerPhone) : null;
   if (!phone) return { manual: ["This task has no usable customer phone number."], warnings, plan: null };
-  const { booking: source, all, visits } = await templateBooking(db, phone, today);
+  const { booking: source, visits } = await templateBooking(db, phone, today);
   if (!source) return { manual: ["There's no earlier LeadFlow booking under this phone number to copy. Book it from the Booking CRM, or send the quote link."], warnings, plan: null };
   if (date <= today) manual.push(date === today ? "The customer asked for today: check availability and book it by hand." : "The date has already passed: ask the customer for a new date.");
   if (date > addDays(today, MAX_DAYS_AHEAD)) manual.push("The date is more than a year ahead: check it with the customer.");
   const sameDay = visits.filter(visit => visit.jobDate === date && visitActive(visit.bookingStatus) && visit.bookingStatus.trim().toLowerCase() !== "completed");
   if (sameDay.length) manual.push(`They already have a cleaning on ${formatBookingDate(date)}. Check whether they want a second one.`);
-  // An active regular schedule: "book again" usually means an extra cleaning. Staff confirm it (owner, 2026-12-01).
-  const schedule = all.find(row => row.recurrence !== "one-time" && !ENDED_BOOKING.has(row.status)
-    && visits.some(visit => visit.bookingId === row.id && visit.jobDate > today && visitActive(visit.bookingStatus)));
-  if (schedule) manual.push(`They have a regular ${schedule.recurrence} schedule (${schedule.publicBookingNumber}). Check whether they want an extra cleaning, then use Book again.`);
+  // A regular schedule no longer holds the booking for staff (owner, 2026-12-07: "why can't Instinct book it"): "book
+  // again" with a date is an extra one-time cleaning, booked like any other.
 
   let draft: Awaited<ReturnType<typeof bookAgainDraft>>;
   try { draft = await bookAgainDraft(db, source.id, today); }
@@ -102,8 +100,10 @@ export async function assessBookAgain(db: Db, customerPhone: string | null | und
   if (team) {
     const [active] = await db.select({ id: schedulingTeams.id }).from(schedulingTeams)
       .where(and(eq(schedulingTeams.id, team.id), eq(schedulingTeams.isActive, 1), eq(schedulingTeams.isArchived, 0))).limit(1);
-    if (!active) { warnings.push(`${team.name} is no longer active: the booking goes on as Unassigned. Choose a team.`); team = null; }
-  } else warnings.push("The earlier booking had no team: the booking goes on as Unassigned. Choose a team.");
+    if (!active) team = null;
+  }
+  // No team (none before, or that team is no longer active): the booking simply goes on as Unassigned, which is normal for a
+  // new booking; no "choose a team" note (owner, 2026-12-07).
   if (!draft.card) warnings.push("No saved card: the booking is made without one. Send the card link.");
   const extras = Object.entries(details.extras).map(([id, quantity]) => `${PUBLIC_BOOKING_PRICED_EXTRAS[id]?.label ?? id}${quantity > 1 ? ` × ${quantity}` : ""}`);
   return { manual, warnings, plan: {
@@ -127,7 +127,7 @@ export async function makeBookAgain(db: Db, plan: BookAgainPlan, key: string, ac
     const time = plan.preview.time;
     const conflicts = await teamConflictsOn(db, { teamId: team.id, teamName: team.name, date: plan.input.requestedLocalDate, leadflowTeam: true, jobId: null,
       serviceDateTime: new Date(businessLocalDateTimeToUtcMs(plan.input.requestedLocalDate, time, TIME_ZONE)).toISOString() });
-    if (conflicts.length) { teamNote = `${conflicts[0]} The booking is Unassigned: choose a team.`; team = null; }
+    if (conflicts.length) { teamNote = conflicts[0]!; team = null; } // why it is Unassigned; no "choose a team" (owner, 2026-12-07)
   }
   const { placeNativeBookingOnSchedule } = await import("../bookingLifecycleService");
   await db.transaction(async tx => {
