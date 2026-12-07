@@ -145,8 +145,11 @@
    (done / still to do), the details and Activity; the footer (Open conversation + the main action) stays put and only the
    middle scrolls, with a thin scrollbar inside the rounded edge. Full screen on a phone. ── */
 .cct-task-popup[data-slot="dialog-content"] { z-index: 10000; display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-width: 560px;
-  max-height: min(760px, calc(100dvh - 64px)); overflow: hidden; padding: 0; gap: 0; border: 1px solid #34313f; border-radius: 20px; background: #161519;
-  color: #ecebf2; box-shadow: 0 24px 70px rgba(0, 0, 0, .5); outline: none; }
+  max-height: min(760px, calc(100dvh - 64px)); overflow: hidden; padding: 0; gap: 0; border: 1px solid #46424f; border-radius: 20px; background: #1c1b21;
+  color: #ecebf2; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 28px 80px rgba(0, 0, 0, .7); outline: none; }
+/* The page behind the popup is dimmed and softened so the task stands out (owner, 2026-12-07: "the task blends into the
+   background"). Above the page's own panels, just under the popup. */
+[data-slot="dialog-overlay"]:has(+ .cct-task-popup) { z-index: 9999; background: rgba(6, 5, 9, .72); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
 .cct-task-popup[data-slot="dialog-content"] > [data-slot="dialog-close"] { top: 26px; right: 20px; z-index: 2; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: transparent; color: #c9c6d3; opacity: 1; }
 .cct-task-popup > .cct-card { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: 14px; overflow: hidden; }
 /* The Instinct card's own open style (padding, tinted background) is for the list; the popup is the card. */
@@ -167,7 +170,7 @@
 .cct-popup-chip-open { background: rgba(234, 108, 52, .16); color: #f08a5d; }
 .cct-popup-chip-claimed { background: rgba(138, 180, 255, .14); color: #a9c6ff; }
 .cct-popup-chip-done { background: rgba(60, 207, 145, .13); color: #5fd9a5; }
-.cct-popup-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 20px; padding: 14px 0 16px; border-top: 1px solid #2e2b37; background: #161519; }
+.cct-popup-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 20px; padding: 14px 0 16px; border-top: 1px solid #2e2b37; background: #1c1b21; }
 .cct-popup-foot .cct-conversation-link { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0; background: none; color: #b9a3f0; font-size: 14px; font-weight: 500; text-decoration: none; }
 .cct-popup-foot .cct-conversation-link svg { width: 16px; height: 16px; }
 .cct-popup-foot .cct-conversation-link:hover:not(:disabled) { color: #ddd0ff; text-decoration: underline; }

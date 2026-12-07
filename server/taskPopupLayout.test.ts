@@ -170,3 +170,10 @@ it("a disabled footer button (even the main one) looks switched off", () => {
   const css = readFileSync("client/src/components/claude-customer-tasks.css", "utf8");
   expect(css).toContain(".cct-popup-actions button:disabled, .cct-popup-actions button.cct-primary:disabled { border-color: #2e2b37; background: transparent; color: #6f6c7a; opacity: 1; cursor: not-allowed; }");
 });
+
+// Owner, 2026-12-07 ("the task blends into the background"): the page behind the popup is dimmed and blurred, above the page's panels.
+it("the task popup has a dimmed, blurred backdrop and a lighter surface than the page", () => {
+  const css = readFileSync("client/src/components/claude-customer-tasks.css", "utf8");
+  expect(css).toContain('[data-slot="dialog-overlay"]:has(+ .cct-task-popup) { z-index: 9999; background: rgba(6, 5, 9, .72); backdrop-filter: blur(3px);');
+  expect(css).toContain("border: 1px solid #46424f; border-radius: 20px; background: #1c1b21;");
+});
