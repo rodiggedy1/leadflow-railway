@@ -1,6 +1,6 @@
 // Owner, 2026-12-07: the appointment's payment panel in the previous green look, its amount refreshed after a price change,
-// and the Booking CRM list's payment column showing each appointment's own hold or charge (the first one included), with an
-// older booking-level status only on the appointment created with the booking. Offline, invented data.
+// and the Booking CRM list's payment column showing each appointment's own hold or charge, every appointment alike.
+// Offline, invented data.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -75,6 +75,16 @@ describe("appointment payment panel: the previous green look, one place", () => 
     expect(html).toContain("already paid from the booking");
     expect(buttons(html)).toEqual([]);
   });
+  it("buttons keep the green look: the panel never carries the old class that styles buttons as purple outlines", () => {
+    const css = read("client/src/components/visit-payment-actions.css");
+    expect(css).toMatch(/\.bcr-visit-payment button \{[^}]*border: 1px solid #6c59fa/);
+    for (const visit of [{}, { payment: { id: 5, status: "authorized", amountCents: 20000, error: null, captureBefore: null, releasable: true } },
+      { payment: { id: 5, status: "cancelled", amountCents: 20000, error: null, cancelledAt: null } }]) {
+      const html = panel(visit).render();
+      expect(html).not.toContain("bcr-visit-payment");
+      expect(html).toContain("bg-[#168d61]");
+    }
+  });
   it("no card: the previous 'Payment not started' panel", () => {
     expect(panel({}, null).render()).toContain("Payment not started");
   });
@@ -100,25 +110,19 @@ describe("Booking CRM list: payment column", () => {
   source.forEachChild(node => { if (ts.isFunctionDeclaration(node) && node.name?.text === "rowPaymentStatus") fn = node.getText(source); });
   const rowPaymentStatus = runInNewContext(`${ts.transpileModule(fn, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}; rowPaymentStatus`) as (row: any) => { label: string } | null;
   const booking = { source: "booking", paymentMethod: "card", paymentStatus: "card_on_file", paymentBrand: "Visa", paymentLast4: "4242", billedThroughLaunch27: false };
-  const first = { jobId: 8, bookingVisit: true, createdWithBooking: true };
-  const later = { jobId: 9, bookingVisit: false, createdWithBooking: false };
+  const appointment = (jobId: number) => ({ jobId, bookingVisit: jobId === 8 });
 
-  it("the first appointment shows its own hold and charge, like every other appointment", () => {
-    expect(rowPaymentStatus({ ...booking, appointment: first, visitPayment: { status: "authorized", amountCents: 20000 } })?.label).toBe("On hold $200");
-    expect(rowPaymentStatus({ ...booking, appointment: first, visitPayment: { status: "captured", amountCents: 20000 } })?.label).toBe("Charged $200");
-    expect(rowPaymentStatus({ ...booking, appointment: later, visitPayment: { status: "captured", amountCents: 18000 } })?.label).toBe("Charged $180");
-    expect(rowPaymentStatus({ ...booking, appointment: first, visitPayment: { status: "pending_card", amountCents: 20000 } })?.label).toBe("Hold pending – check");
-    expect(rowPaymentStatus({ ...booking, appointment: first, visitPayment: { status: "failed", amountCents: 20000 } })?.label).toBe("Hold failed");
+  it("every appointment shows its own hold and charge, all alike", () => {
+    for (const jobId of [8, 9, 10]) {
+      expect(rowPaymentStatus({ ...booking, appointment: appointment(jobId), visitPayment: { status: "authorized", amountCents: 20000 } })?.label).toBe("On hold $200");
+      expect(rowPaymentStatus({ ...booking, appointment: appointment(jobId), visitPayment: { status: "captured", amountCents: 20000 } })?.label).toBe("Charged $200");
+      expect(rowPaymentStatus({ ...booking, appointment: appointment(jobId), visitPayment: { status: "pending_card", amountCents: 20000 } })?.label).toBe("Hold pending – check");
+      expect(rowPaymentStatus({ ...booking, appointment: appointment(jobId), visitPayment: { status: "failed", amountCents: 20000 } })?.label).toBe("Hold failed");
+    }
   });
-  it("an older booking-level hold shows only on the appointment created with the booking, even after it was moved", () => {
-    const held = { ...booking, paymentStatus: "authorized" };
-    expect(rowPaymentStatus({ ...held, appointment: { ...first, bookingVisit: false }, visitPayment: null })?.label).toBe("On hold");
-    // Another appointment now on the booking's original date is not the one that was held.
-    expect(rowPaymentStatus({ ...held, appointment: { ...later, bookingVisit: true }, visitPayment: null })?.label).not.toBe("On hold");
-  });
-  it("an older booking-level charge never makes another appointment read Paid", () => {
-    const charged = { ...booking, paymentStatus: "captured" };
-    expect(rowPaymentStatus({ ...charged, appointment: { ...later, bookingVisit: true }, visitPayment: null })?.label).toBe("Visa •••• 4242");
-    expect(rowPaymentStatus({ ...charged, appointment: first, visitPayment: null })).toBeNull(); // the column's existing "Paid"
+  it("an appointment without its own payment never shows the booking's hold or charge, whichever appointment it is", () => {
+    for (const jobId of [8, 9, 10]) for (const paymentStatus of ["authorized", "captured"]) {
+      expect(rowPaymentStatus({ ...booking, paymentStatus, appointment: appointment(jobId), visitPayment: null })?.label).toBe("Visa •••• 4242");
+    }
   });
 });

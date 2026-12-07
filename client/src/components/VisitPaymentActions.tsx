@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 /**
  * Per-appointment Pre-authorize → Charge / Release (owner-approved 2026-12-02), for the appointment open in the Booking
- * CRM's Payment section, the first one included (owner, 2026-12-07). Shown in the booking payment panel's look
+ * CRM's Payment section, every appointment alike (owner, 2026-12-07). Shown in the booking payment panel's look
  * (owner, 2026-12-07). Every press is confirmed; nothing happens automatically and nothing is sent.
  * An appointment already paid or held from the booking's old payment buttons shows that instead of Pre-authorize.
  */
@@ -90,7 +90,8 @@ export function VisitPaymentActions({ bookingId, jobId, priceCents, paymentMetho
         Pre-authorize {money(visit.amountCents)}</button>;
     }
   }
-  return <div className="bcr-visit-payment space-y-3 rounded-xl border border-[#cfe9df] bg-[#f3fbf7] p-3.5">
+  // No "bcr-visit-payment" class here: visit-payment-actions.css would turn these buttons into purple outlines.
+  return <div className="space-y-3 rounded-xl border border-[#cfe9df] bg-[#f3fbf7] p-3.5">
     <div className="flex items-start gap-3"><CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-[#168d61]" />
       <div><strong className="text-[12px] text-[#2a4539]">{title}</strong><p className="mt-1 text-[10px] leading-5 text-[#41695a]">{status}</p></div></div>
     {buttons && <div className="grid grid-cols-2 gap-2">{buttons}</div>}

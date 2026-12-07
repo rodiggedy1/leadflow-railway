@@ -182,22 +182,20 @@ function MibReviewLogo() {
 }
 
 /**
- * The payment column's hold/charge status for one row (owner-approved 2026-12-03): every appointment, the first one
- * included (owner, 2026-12-07), shows its own card payment. Without one, only the appointment created with the booking
- * (its creation tag, not its date, so a reschedule can't move it) or a booking row shows the booking's older hold or
- * charge. Null = the column as before.
+ * The payment column's hold/charge status for one row (owner-approved 2026-12-03): an appointment shows only its own
+ * card payment, every appointment alike (owner, 2026-12-07: never the booking's). A booking row without appointments
+ * shows the booking's hold. Null = the column as before.
  */
 function rowPaymentStatus(row: any): { label: string; tone: "ok" | "pending" | "failed" } | null {
   const money = (cents: unknown) => typeof cents === "number" && cents > 0 ? ` $${(cents / 100).toFixed(cents % 100 ? 2 : 0)}` : "";
-  const visit = (row.appointment ? row.visitPayment : null) as { status: string; amountCents: number } | null | undefined;
-  if (visit?.status === "captured") return { label: `Charged${money(visit.amountCents)}`, tone: "ok" };
-  if (visit?.status === "authorized") return { label: `On hold${money(visit.amountCents)}`, tone: "ok" };
-  if (visit?.status === "pending_card") return { label: "Hold pending – check", tone: "pending" };
-  if (visit?.status === "failed") return { label: "Hold failed", tone: "failed" };
-  const laterVisit = row.appointment && !row.appointment.createdWithBooking;
-  if (laterVisit) {
-    // No payment of its own yet: the booking's first-visit charge doesn't mean this appointment is paid.
-    if (row.paymentStatus === "captured" && !row.billedThroughLaunch27 && row.source === "booking" && row.paymentMethod !== "cashapp" && row.paymentMethod !== "invoice")
+  if (row.appointment) {
+    const visit = row.visitPayment as { status: string; amountCents: number } | null | undefined;
+    if (visit?.status === "captured") return { label: `Charged${money(visit.amountCents)}`, tone: "ok" };
+    if (visit?.status === "authorized") return { label: `On hold${money(visit.amountCents)}`, tone: "ok" };
+    if (visit?.status === "pending_card") return { label: "Hold pending – check", tone: "pending" };
+    if (visit?.status === "failed") return { label: "Hold failed", tone: "failed" };
+    // No payment of its own: the card, never the booking's hold or charge.
+    if ((row.paymentStatus === "captured" || row.paymentStatus === "authorized") && !row.billedThroughLaunch27 && row.source === "booking" && row.paymentMethod !== "cashapp" && row.paymentMethod !== "invoice")
       return { label: row.paymentLast4 ? `${row.paymentBrand ?? "Card"} •••• ${row.paymentLast4}` : "Card on file", tone: "ok" };
     return null;
   }
@@ -1824,7 +1822,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
             </button>
           )}
           {active.source === "booking" && active.recurrence !== "one-time" && model.activeAppointmentJobId != null
-            && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && appointment.state === "scheduled" && !appointment.bookingVisit) && (
+            && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && appointment.state === "scheduled") && (
             <button
               type="button"
               className="bcr-cancel-booking bcr-skip-visit"

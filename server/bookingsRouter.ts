@@ -1028,10 +1028,7 @@ export const bookingsRouter = router({
       });
       const billed = await withLaunch27Billing(db, appointments.map(item => item.booking));
       const visitPayments = await visitPaymentsForDay(db, bookingRows.map(row => row.id));
-      // The appointment created with the booking (its creation tag, not its date): the only one an older booking-level
-      // hold or charge belongs to (owner, 2026-12-07), so a reschedule can't move that status onto another appointment.
-      const createdWithBooking = new Set(jobs.filter(job => job.origin === NATIVE_BOOKING_OPERATIONAL_ORIGIN).map(job => job.id));
-      return { appointments: appointments.map((item, index) => ({ ...item, booking: billed[index], createdWithBooking: createdWithBooking.has(item.jobId),
+      return { appointments: appointments.map((item, index) => ({ ...item, booking: billed[index],
         // Each appointment's own card payment, the booking's first visit included (owner, 2026-12-07).
         payment: visitPayments.get(item.jobId) ?? null })), bookingIdsWithAppointments: withAppointments };
     }),

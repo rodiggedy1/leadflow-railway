@@ -117,6 +117,10 @@ describe("Booking CRM drawer: payment follows the open date", () => {
     expect(html).toContain('data-billed-through-launch27="true"');
     expect(html).toContain('data-visit-payment="701:9"');
   });
+  it("Skip this visit shows on every scheduled appointment alike, the booking's own date included (owner, 2026-12-07)", () => {
+    const scheduled = [{ ...appointments[0], state: "scheduled" }, appointments[1]];
+    for (const openJobId of [8, 9]) expect(markup({ openJobId, records: scheduled })).toContain("bcr-skip-visit");
+  });
   it("payment buttons appear once: in the Payment section only, not in the appointment box (owner, 2026-12-07)", () => {
     expect(page.match(/<VisitPaymentActions\b/g)).toHaveLength(1);
     const item = page.slice(page.indexOf("function AppointmentItem("), page.indexOf("\n}\n", page.indexOf("function AppointmentItem(")));
