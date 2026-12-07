@@ -23,6 +23,12 @@ describe("Booking CRM: every appointment changed on its own", () => {
     // The existing "this visit / this and subsequent" choice is still asked for every recurring change.
     expect(workspace).toContain("if (changed && isRecurringBookingFrequency(active.recurrence)) {");
   });
+  it("extras have one way in: on a recurring booking only through the opened upcoming appointment, otherwise staff are asked to choose it", () => {
+    expect(workspace).toContain(`if (activeAppointment && activeAppointment.state !== "scheduled") return "Only an upcoming appointment's extras can be changed.";`);
+    expect(workspace).toContain(`return appointmentsQuery.data?.appointments?.length === 0 ? null : "Choose the appointment to change: open it from its day, then change its extras.";`);
+    expect(workspace).toContain("const throughAppointment = options?.appointmentExtras !== undefined && options.appointmentExtras.jobId === movableAppointmentJobId(booking);");
+    expect(workspace).toContain("if (extrasRefusal) { setImportSummary(extrasRefusal); return; }");
+  });
   it("extras start from the open appointment's own extras, default to this appointment only, and save through the appointment", () => {
     expect(drawer).toContain(`const [extrasScope, setExtrasScope] = useState<"visit" | "future">("visit")`);
     expect(drawer).toContain("This appointment only");

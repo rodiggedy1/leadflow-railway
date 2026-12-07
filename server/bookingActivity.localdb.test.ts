@@ -136,20 +136,21 @@ run("Booking activity history (native and migrated bookings)", { timeout: 300_00
       expect(moved, c.kind).toMatchObject({ actorType: "staff", actor: "Jane Office (fictional)", scope: "This appointment only", source: "Booking CRM" });
       expect(moved.lines.join(" | "), c.kind).toMatch(/→/);
       expect(moved.appointment?.date, c.kind).toBe(addDays(today(), 2));
-      // Extras and price.
-      await bookingsApi.updateDetails({ bookingId: c.b, extras: [{ id: "inside-fridge", quantity: 1 }], firstCleaningTotalCents: 24500 } as any);
+      // Price. (A recurring booking's extras change on an opened appointment, owner 2026-12-07: covered in
+      // equalAppointments.localdb.test.ts, with its own activity entry.)
+      await bookingsApi.updateDetails({ bookingId: c.b, firstCleaningTotalCents: 24500 } as any);
       entries = (await activity(c.b)).entries;
-      const priced = entries.find((entry: any) => entry.title === "Price updated" || entry.title === "Extras updated")!;
+      const priced = entries.find((entry: any) => entry.title === "Price updated")!;
       expect(priced.lines.join(" | "), c.kind).toContain("First visit price:");
       expect(priced.lines.join(" | "), c.kind).toContain("→ $245.00");
-      expect(priced.lines.join(" | "), c.kind).toContain("Extras: none → Inside Fridge");
-      // A change that fails (an extra that does not exist) records nothing.
+      // A change that fails (an extra that does not exist; extras through the booking) records nothing.
       const count = await changeRows(c.b);
       await expect(bookingsApi.updateDetails({ bookingId: c.b, extras: [{ id: "no-such-extra", quantity: 1 }], firstCleaningTotalCents: 99900 } as any), c.kind).rejects.toBeTruthy();
+      await expect(bookingsApi.updateDetails({ bookingId: c.b, extras: [{ id: "inside-fridge", quantity: 1 }], firstCleaningTotalCents: 29000 } as any), c.kind).rejects.toThrow(/Choose the appointment to change/);
       expect((await bookingOf(c.b)).firstCleaningTotalCents, c.kind).toBe(24500);
       expect(await changeRows(c.b), c.kind).toBe(count);
       // Nothing changed: nothing recorded.
-      await bookingsApi.updateDetails({ bookingId: c.b, extras: [{ id: "inside-fridge", quantity: 1 }], firstCleaningTotalCents: 24500 } as any);
+      await bookingsApi.updateDetails({ bookingId: c.b, firstCleaningTotalCents: 24500 } as any);
       expect(await changeRows(c.b), c.kind).toBe(count);
     }
     expect(network.calls).toEqual([]);

@@ -541,12 +541,18 @@ export async function updateCanonicalBookingDetails(
   const futureVisitTotalCents = scheduleChanged && recurrence === booking.recurrence
     ? booking.futureVisitTotalCents
     : nativeBookingFutureVisitTotalCents(booking, recurrence);
+  const extrasChanged = extras.length !== booking.extras.length || extras.some(extra => {
+    const existing = existingExtrasById.get(extra.id);
+    return !existing || existing.quantity !== extra.quantity;
+  });
   const hasCommercialChanges = firstCleaningTotalCents !== booking.firstCleaningTotalCents ||
-    companyNotes !== booking.companyNotes || recurrence !== booking.recurrence ||
-    extras.length !== booking.extras.length || extras.some(extra => {
-      const existing = existingExtrasById.get(extra.id);
-      return !existing || existing.quantity !== extra.quantity;
-    });
+    companyNotes !== booking.companyNotes || recurrence !== booking.recurrence || extrasChanged;
+  // Extras have one way in (owner, 2026-12-07): a recurring booking's extras change on the appointment staff open (its own
+  // scope choice and price difference), never through the booking. Only a booking without appointments yet saves them here.
+  if (extrasChanged && booking.recurrence !== "one-time") {
+    const [appointment] = await tx.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.bookingId, booking.id)).limit(1);
+    if (appointment) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose the appointment to change: open it from its day, then change its extras." });
+  }
   let selectedJobId: number | null = null;
   let commercialFutureJobIds: number[] = [];
   if (

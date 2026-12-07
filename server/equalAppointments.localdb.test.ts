@@ -158,7 +158,7 @@ run("Phase 2: every appointment is operationally equal (native and migrated book
     }
   });
 
-  it("4/7. A booking save changes only what was changed: dates, times, prices and teams stay; Assign team gives every upcoming appointment the team", async () => {
+  it("4/7. A booking save changes only what was changed: dates, times, prices, teams and extras stay; Assign team gives every upcoming appointment the team", async () => {
     for (const c of await both()) {
       const [first, second, third] = c.visits;
       // Appointment-level changes made earlier: the first moved to 14:00, the second has its own team and extras.
@@ -172,12 +172,13 @@ run("Phase 2: every appointment is operationally equal (native and migrated book
       for (const id of c.visits) expect((await job(id)).customerNotes, c.kind).toContain("New gate code 4321 (fictional)");
       expect((await job(c.past)).customerNotes).toBe("Gate code on file\nLast week's own note");
 
-      // Booking extras: appointments still following the booking get them; the one with its own extras keeps them.
-      await (await api()).updateDetails({ bookingId: c.b, extras: [{ id: "inside-oven", quantity: 1 }] });
-      expect((await job(first)).extras).toBe('["inside-oven"]');
-      expect((await job(third)).extras).toBe('["inside-oven"]');
-      expect((await job(second)).extras, c.kind).toBe('["inside-fridge"]');
-      expect(await timeOf(first)).toBe("14:00");
+      // Extras have one way in: on a recurring booking, never through the booking (staff open the appointment and use its
+      // extras save, with its scope choice and price difference). Refused; nothing changes.
+      const bookingBefore = await bookingOf(c.b);
+      await expect((await api()).updateDetails({ bookingId: c.b, extras: [{ id: "inside-oven", quantity: 1 }] }))
+        .rejects.toThrow("Choose the appointment to change: open it from its day, then change its extras.");
+      expect(await Promise.all(c.visits.map(fixed)), c.kind).toEqual(before);
+      expect((await bookingOf(c.b)).extras, c.kind).toEqual(bookingBefore.extras);
 
       // Assign team (as before): every upcoming appointment gets the team; nothing else is reset.
       const team3 = Number(((await db.insert(schedulingTeams).values({ name: `Third Team ${c.kind} (fictional)` } as any))[0] as any).insertId);
@@ -210,6 +211,9 @@ run("Phase 2: every appointment is operationally equal (native and migrated book
     await db.update(leadflowJobs).set({ jobTotalCents: 20000 }).where(eq(leadflowJobs.id, one.visits[0]));
     await (await api()).updateDetails({ bookingId: one.b, firstCleaningTotalCents: 21000 });
     expect((await job(one.visits[0])).jobTotalCents).toBe(21000);
+    // A one-time booking's extras are saved with the booking, with its price, as before.
+    await (await api()).updateDetails({ bookingId: one.b, extras: [{ id: "inside-oven", quantity: 1 }], firstCleaningTotalCents: 25500 });
+    expect(await job(one.visits[0])).toMatchObject({ extras: '["inside-oven"]', jobTotalCents: 25500 });
   });
 
   it("5. Extras on the selected appointment only (default), or this and future, with the price changed by the extras' list price", async () => {

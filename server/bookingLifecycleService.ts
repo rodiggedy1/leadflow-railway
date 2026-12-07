@@ -194,8 +194,8 @@ type ProjectionRow = { id: number; jobDate: string; jobTotalCents: number | null
 export type PreviousBookingProjection = { booking: BookingRow; assignment: OperationalAssignment | null };
 /**
  * Owner, 2026-12-07: a booking save writes only the fields it changed to the upcoming appointments, and never a date, time
- * or (on a recurring booking) a price; "Assign team" gives every upcoming appointment the team, as before. Appointments
- * with their own extras keep them (their own instructions are kept by keepingAppointmentInstructions).
+ * or (on a recurring booking) a price or extras; "Assign team" gives every upcoming appointment the team, as before.
+ * Appointments' own instructions are kept by keepingAppointmentInstructions.
  */
 async function writeChangedFields(tx: TransactionClient, booking: BookingRow, previous: PreviousBookingProjection,
   assignment: OperationalAssignment | null, rows: ProjectionRow[], now: Date): Promise<void> {
@@ -207,11 +207,14 @@ async function writeChangedFields(tx: TransactionClient, booking: BookingRow, pr
   const oldTeamId = previous.assignment?.teamId ?? null;
   const teamChanged = assignment !== null && (oldTeamId !== assignment.teamId || (previous.assignment?.teamName ?? null) !== assignment.teamName);
   const priced = booking.manualAmountOverrides == null && before.manualAmountOverrides == null;
+  const oneTime = before.recurrence === "one-time" && booking.recurrence === "one-time";
   for (const row of rows) {
     const values: Partial<typeof leadflowJobs.$inferInsert> = {};
     // Assign team: every upcoming appointment gets the team, as before (nothing else is reset by it).
     if (teamChanged) Object.assign(values, { teamId: assignment!.teamId, teamName: assignment!.teamName, bookingStatus: "assigned" });
-    if (newExtras !== oldExtras && (row.extras == null || row.extras === oldExtras)) values.extras = newExtras;
+    // Extras: a one-time booking's cleaning follows the booking, as before. A recurring booking's appointments change their
+    // extras only through the appointment's own extras save (with its price difference), never through a booking save.
+    if (oneTime && newExtras !== oldExtras) values.extras = newExtras;
     // Changed instructions reach every upcoming appointment, as before; keepingAppointmentInstructions puts each
     // appointment's own lines back.
     if (newNotes !== oldNotes) values.customerNotes = newNotes;
@@ -219,7 +222,7 @@ async function writeChangedFields(tx: TransactionClient, booking: BookingRow, pr
     if (Number(row.hasStripeCard) !== card) values.hasStripeCard = card;
     // A booking save never changes a recurring booking's appointment prices: those change only through Edit price ("This
     // appointment" / "This and all future"). A one-time booking's cleaning follows the booking's price, as before.
-    if (priced && before.recurrence === "one-time" && booking.recurrence === "one-time" && booking.firstCleaningTotalCents !== before.firstCleaningTotalCents)
+    if (priced && oneTime && booking.firstCleaningTotalCents !== before.firstCleaningTotalCents)
       values.jobTotalCents = booking.firstCleaningTotalCents;
     if (Object.keys(values).length) await tx.update(leadflowJobs).set({ ...values, updatedAt: now }).where(eq(leadflowJobs.id, row.id));
   }
