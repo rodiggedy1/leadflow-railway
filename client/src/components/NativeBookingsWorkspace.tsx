@@ -666,6 +666,7 @@ export default function NativeBookingsWorkspace({
   const refreshLeadflowJobDetails =
     trpc.leadflowJobs.refreshImportedDetails.useMutation();
   const updateLeadflowJob = trpc.leadflowJobs.update.useMutation();
+  const updateAppointmentExtras = trpc.bookings.updateAppointmentExtras.useMutation();
   const customerMagicLink = trpc.bookings.staffMagicLink.useMutation({
     onSuccess: ({ url }) => {
       if (!navigator.clipboard?.writeText) {
@@ -825,7 +826,7 @@ export default function NativeBookingsWorkspace({
           assignedTeamId: appointment.teamId,
           assignedTeamName: appointment.teamName,
           firstCleaningTotalCents: appointment.amountCents ?? row.firstCleaningTotalCents,
-          appointment: { jobId: appointment.jobId, state, bookingVisit: appointment.bookingVisit, date: appointment.date, time: appointment.time, amountCents: appointment.amountCents ?? null },
+          appointment: { jobId: appointment.jobId, state, bookingVisit: appointment.bookingVisit, date: appointment.date, time: appointment.time, amountCents: appointment.amountCents ?? null, extras: appointment.extras ?? null },
           // This appointment's own card payment (every appointment, the first included), for the payment column.
           visitPayment: appointment.payment ?? null,
         };
@@ -1019,6 +1020,10 @@ export default function NativeBookingsWorkspace({
   // The appointment the opened row stands for (highlighted in the booking's Appointments section).
   const activeAppointment = (rows.find(row => row.key === activeKey) as WorkspaceRow | undefined)?.appointment ?? null;
   const activeAppointmentJobId = activeAppointment?.jobId ?? null;
+  // Every appointment is rescheduled on its own (owner, 2026-12-07): on a recurring booking, the upcoming appointment open
+  // in the Booking CRM moves like on the Day Board, and the booking and its other appointments stay as they are.
+  const movableAppointmentJobId = (booking: { recurrence?: string | null }) =>
+    isRecurringBookingFrequency(booking.recurrence ?? "one-time") && activeAppointment?.state === "scheduled" ? activeAppointmentJobId : null;
 
   const active = useMemo<WorkspaceRow | null>(() => {
     if (selectedBookingId !== null && detailQuery.data) {
@@ -1279,7 +1284,9 @@ export default function NativeBookingsWorkspace({
     extras: Array<{ id: string; quantity: number }>;
     firstCleaningTotalCents: number;
     companyNotes?: string | null;
-  }, options?: { detailsChanged: boolean; beforeSubmit?: () => Promise<boolean> }) => {
+  }, options?: { detailsChanged: boolean; beforeSubmit?: () => Promise<boolean>;
+    // Extras of the open appointment of a recurring booking (owner, 2026-12-07), instead of the booking's extras.
+    appointmentExtras?: { jobId: number; previous: Array<{ id: string; quantity: number }>; extras: Array<{ id: string; quantity: number }>; scope: "visit" | "future" } }) => {
     if (!active || active.source !== "booking" || scheduleSavePending || pendingReschedule || bookingSaveInFlight.current) return;
     const booking = active;
     const targetDate = rescheduleDate;
@@ -1310,7 +1317,15 @@ export default function NativeBookingsWorkspace({
           refreshBookingAndFunnelQueries();
           return;
         }
-        if (!options || options.detailsChanged || changed) {
+        const appointmentExtras = options?.appointmentExtras;
+        const appointmentJobId = changed || appointmentExtras ? movableAppointmentJobId(booking) : null;
+        if (appointmentJobId !== null) {
+          if (!options || options.detailsChanged) {
+            if (appointmentExtras?.jobId === appointmentJobId) await updateAppointmentExtras.mutateAsync({ bookingId: booking.id, ...appointmentExtras });
+            else await updateBookingDetails.mutateAsync({ bookingId: booking.id, ...input });
+          }
+          if (changed) await updateLeadflowJob.mutateAsync({ jobId: appointmentJobId, jobDate: targetDate, jobTime: targetTime, rescheduleMode, source: "booking_crm" });
+        } else if (!options || options.detailsChanged || changed) {
           await updateBookingDetails.mutateAsync({ bookingId: booking.id, ...input,
             ...(changed ? { requestedLocalDate: targetDate, requestedLocalTime: targetTime, rescheduleMode } : {}),
           });
@@ -1333,13 +1348,21 @@ export default function NativeBookingsWorkspace({
     requestedLocalDate?: string;
     requestedLocalTime?: string;
     recurrence?: "one-time" | "weekly" | "biweekly" | "triweekly" | "fourweekly" | "monthly";
+    keepJobId?: number;
   }) => {
     if (!active || active.source !== "booking" || scheduleSavePending || pendingReschedule) return;
     const booking = active;
     const targetDate = input.requestedLocalDate ?? booking.requestedLocalDate;
     const targetTime = input.requestedLocalTime ?? booking.requestedLocalTime;
     const changed = targetDate !== booking.requestedLocalDate || targetTime !== booking.requestedLocalTime;
-    const submit = (rescheduleMode?: BookingRescheduleMode) => updateBookingDetails.mutate(
+    const appointmentJobId = changed && targetDate && targetTime && input.recurrence === undefined ? movableAppointmentJobId(booking) : null;
+    const submit = (rescheduleMode?: BookingRescheduleMode) => appointmentJobId !== null && targetDate && targetTime ? updateLeadflowJob.mutate(
+      { jobId: appointmentJobId, jobDate: targetDate, jobTime: targetTime, rescheduleMode, source: "booking_crm" },
+      {
+        onSuccess: () => scheduleSaved(booking.customerName, targetDate, targetTime),
+        onError: error => setImportSummary(`Booking schedule could not be saved: ${error.message}`),
+      },
+    ) : updateBookingDetails.mutate(
       { bookingId: booking.id, ...input, ...(changed ? { rescheduleMode } : {}) },
       {
         onSuccess: () => {

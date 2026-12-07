@@ -236,7 +236,9 @@ describe("canonical BookingCRM schedule saves through real routers (offline)", (
     db.state.bookingAssignments = [{ bookingId: 7, status: "assigned", teamId: 3, teamName: "Test team" }];
     db.state.leadflowJobs.push({ id: 71, bookingId: 7, jobDate: "2026-11-17", frequency: "Weekly", serviceDateTime: "2026-11-17T14:00:00.000Z", jobTotalCents: 16000 });
     await native().updateDetails({ bookingId: 7, requestedLocalDate: "2026-11-12", requestedLocalTime: "13:30", rescheduleMode: "visit", companyNotes: "Updated", firstCleaningTotalCents: 22000, extras: [{ id: "custom-extra", quantity: 2 }] });
-    expect(db.state.leadflowJobs[0]).toMatchObject({ jobDate: "2026-11-12", jobTotalCents: 22000, extras: '["custom-extra"]', customerNotes: "Keep this customer note\nUpdated" });
+    expect(db.state.leadflowJobs[0]).toMatchObject({ jobDate: "2026-11-12", jobTotalCents: 22000, customerNotes: "Keep this customer note\nUpdated" });
+    // Same extras (only the quantity changed): the appointment's extras are not rewritten (owner, 2026-12-07).
+    expect(db.state.leadflowJobs[0]).not.toHaveProperty("extras");
     expect(db.state.leadflowJobs[1]).toMatchObject({ jobDate: "2026-11-17", serviceDateTime: "2026-11-17T14:00:00.000Z", frequency: "Weekly" });
     for (const write of db.writes.filter(row => row.table === "leadflowJobs")) {
       for (const field of ["jobDate", "serviceDateTime", "frequency", "nextOccurrenceCreatedAt"]) expect(write.values).not.toHaveProperty(field);

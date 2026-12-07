@@ -20,6 +20,8 @@ export interface AppointmentChange { kind: string; label: string; at: number; by
 export interface BookingAppointment {
   jobId: number; bookingId: number; date: string; time: string | null; state: AppointmentState; status: string;
   teamId: number | null; teamName: string | null; instructions: string | null; amountCents: number | null;
+  /** The appointment's own extras (IDs). */
+  extras: string[];
   /** The booking's own (first) appointment: the one the booking's date, time and payment refer to. */
   bookingVisit: boolean;
   changes: AppointmentChange[];
@@ -77,6 +79,10 @@ export function changesByJob(records: BookingActionRecord[]): Map<number, Appoin
   return byJob;
 }
 
+/** The appointment's own extras (their IDs, as saved on the visit). */
+function extraIdsOf(value: string | null): string[] {
+  try { const list = JSON.parse(value ?? "[]"); return Array.isArray(list) ? list.filter((id): id is string => typeof id === "string") : []; } catch { return []; }
+}
 export function appointmentOf(job: LeadflowJob, booking: { requestedLocalDate: string; requestedTimeZone: string | null },
   changes: AppointmentChange[], today: string): BookingAppointment {
   const status = job.bookingStatus.trim().toLowerCase();
@@ -85,7 +91,7 @@ export function appointmentOf(job: LeadflowJob, booking: { requestedLocalDate: s
     : status === "cancelled" || status === "canceled" ? (skipped ? "skipped" : "cancelled")
     : status === "rescheduled" ? "rescheduled" : job.jobDate < today ? "past" : "scheduled";
   return { jobId: job.id, bookingId: job.bookingId!, date: job.jobDate, time: operationalBookingLocalTime(job.serviceDateTime, booking.requestedTimeZone || "America/New_York"),
-    state, status: job.bookingStatus, teamId: job.teamId, teamName: job.teamName, instructions: job.customerNotes, amountCents: job.jobTotalCents,
+    state, status: job.bookingStatus, teamId: job.teamId, teamName: job.teamName, instructions: job.customerNotes, amountCents: job.jobTotalCents, extras: extraIdsOf(job.extras),
     bookingVisit: job.jobDate === booking.requestedLocalDate, changes: [...changes].sort((a, b) => b.at - a.at) };
 }
 

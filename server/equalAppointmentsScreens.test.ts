@@ -1,0 +1,31 @@
+// Phase 2 (owner, 2026-12-07): the Booking CRM sends each appointment change to that appointment. Offline source checks
+// of the screen wiring (the server side is covered by equalAppointments.localdb.test.ts).
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const read = (path: string) => readFileSync(resolve(import.meta.dirname, "..", path), "utf8");
+const workspace = read("client/src/components/NativeBookingsWorkspace.tsx");
+const drawer = read("client/src/pages/BookingsCRMExactLive.tsx");
+
+describe("Booking CRM: every appointment changed on its own", () => {
+  it("rescheduling an upcoming appointment of a recurring booking moves that appointment (as on the Day Board), not the booking", () => {
+    expect(workspace).toMatch(/isRecurringBookingFrequency\(booking\.recurrence \?\? "one-time"\) && activeAppointment\?\.state === "scheduled" \? activeAppointmentJobId : null/);
+    expect(workspace).toMatch(/updateLeadflowJob\.mutate\(\s*\{ jobId: appointmentJobId, jobDate: targetDate, jobTime: targetTime, rescheduleMode, source: "booking_crm" \}/);
+    expect(workspace).toContain(`await updateLeadflowJob.mutateAsync({ jobId: appointmentJobId, jobDate: targetDate, jobTime: targetTime, rescheduleMode, source: "booking_crm" })`);
+    // A frequency change still goes through the booking.
+    expect(workspace).toContain(`input.recurrence === undefined ? movableAppointmentJobId(booking) : null`);
+  });
+  it("extras start from the open appointment's own extras, default to this appointment only, and save through the appointment", () => {
+    expect(drawer).toContain(`const [extrasScope, setExtrasScope] = useState<"visit" | "future">("visit")`);
+    expect(drawer).toContain("This appointment only");
+    expect(drawer).toContain("This and future appointments");
+    expect(drawer).toContain("(appointmentExtras ?? active.extras).map");
+    expect(workspace).toContain("await updateAppointmentExtras.mutateAsync({ bookingId: booking.id, ...appointmentExtras })");
+  });
+  it("switching to one-time asks which upcoming appointment to keep, the next one preselected", () => {
+    expect(drawer).toContain(`frequency === "one-time" && active.recurrence !== "one-time" && upcomingAppointments(model).length`);
+    expect(drawer).toContain("useState<number | null>(upcoming[0]?.jobId ?? null)");
+    expect(drawer).toContain(`model.updateActiveBookingSchedule({ recurrence: "one-time", keepJobId: jobId! })`);
+  });
+});

@@ -114,6 +114,8 @@ function commercialHarness(selection: any = active) {
   const module = { exports: {} as { Editor: (props: any) => Element } };
   runInNewContext(compile(`${componentSource("NativeBookingCommercialEditor")}\nexports.Editor = NativeBookingCommercialEditor;`), {
     module, exports: module.exports, React, ...runtime.hooks, PUBLIC_BOOKING_PRICED_EXTRAS, NativeBookingAmountEditor,
+    // No open upcoming appointment: the booking's own extras, as before (Phase 2, owner 2026-12-07).
+    openedAppointment: () => null,
     formatCents: (cents: number) => `$${(cents / 100).toFixed(2)}`,
   });
   const props = { active: selection, model, onDraftChange, amountSaveControlRef, onAmountSaveStateChange };

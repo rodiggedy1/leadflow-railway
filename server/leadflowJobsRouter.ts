@@ -28,6 +28,8 @@ const updateInput = z.object({
   jobTime: bookingRescheduleTimeSchema.optional(),
   rescheduleMode: bookingRescheduleModeSchema.optional(),
   frequency: z.enum(["One time", "Weekly", "Bi-weekly", "Tri-weekly", "Four-weekly", "Monthly"]).optional(),
+  // Where staff moved the appointment, for its activity history (owner, 2026-12-07: Booking CRM moves one appointment too).
+  source: z.enum(["day_board", "booking_crm"]).optional(),
 }).refine((value) => value.jobDate !== undefined || value.jobTime !== undefined || value.frequency !== undefined, "Choose a date, time, or frequency to update.");
 const bookingPhotoReferenceInput = z.object({
   bookingKey: z.string().regex(/^(leadflow|booking|funnel|portal):\d+$/, "Invalid booking reference."),
@@ -1320,7 +1322,7 @@ export const leadflowJobsRouter = router({
       }
       if (input.frequency) await tx.update(leadflowJobs).set({ frequency: input.frequency }).where(eq(leadflowJobs.id, job.id));
       // Activity history (owner, 2026-11-30): a LeadFlow booking's appointment changed on the Day Board, in this transaction.
-      if (activity && job.bookingId) await activity.recordBookingChangeSafely(tx, { bookingId: job.bookingId, source: "day_board", jobId: job.id,
+      if (activity && job.bookingId) await activity.recordBookingChangeSafely(tx, { bookingId: job.bookingId, source: input.source ?? "day_board", jobId: job.id,
         scope: input.rescheduleMode === "subsequent" ? "schedule" : "visit", actor: { type: "staff", id: String(ctx.agent.agentId), name: ctx.agent.agentName },
         before, after: await activity.snapshotBooking(tx, job.bookingId) });
       return { id: job.id, jobDate, jobTime, frequency: input.frequency ?? job.frequency };
