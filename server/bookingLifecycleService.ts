@@ -219,7 +219,8 @@ async function writeChangedFields(tx: TransactionClient, booking: BookingRow, pr
     if (newFrequency !== oldFrequency) values.frequency = newFrequency;
     if (Number(row.hasStripeCard) !== card) values.hasStripeCard = card;
     if (priced) {
-      const first = row.id === firstId;
+      // A one-time booking's cleaning takes the booking's price wherever its day is (owner, 2026-12-03).
+      const first = row.id === firstId || (before.recurrence === "one-time" && booking.recurrence === "one-time");
       const oldPrice = first ? before.firstCleaningTotalCents : before.futureVisitTotalCents ?? before.firstCleaningTotalCents;
       // A one-time booking has no future-visit price: the appointments it keeps keep their own price.
       const newPrice = first ? booking.firstCleaningTotalCents : booking.futureVisitTotalCents;
@@ -346,8 +347,9 @@ export async function syncNativeBookingOperationalProjection(
   if (previous && currentRows.length) {
     await writeChangedFields(tx, booking, previous, assignment, currentRows.filter(row => isOpenVisit(row, today)),
       matchingRows.length === 1 ? matchingRows[0].id : null, now);
-    // A one-time booking keeps no appointments after its own date (as before).
-    if (booking.futureVisitTotalCents === null) for (const row of currentRows)
+    // A one-time booking keeps no appointments after its own date (as before; when no single visit is on that date,
+    // nothing is cancelled, as before).
+    if (booking.futureVisitTotalCents === null && !unclear) for (const row of currentRows)
       if (row.jobDate > booking.requestedLocalDate && isOpenVisit(row, today)) await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", updatedAt: now }).where(eq(leadflowJobs.id, row.id));
     return;
   }

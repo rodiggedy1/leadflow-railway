@@ -71,9 +71,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
-function workspaceHarness(selection = { ...active }) {
+// openAppointmentJobId: the upcoming appointment open in the drawer (Phase 2, owner 2026-12-07). Without one, a save
+// goes through the booking as before.
+function workspaceHarness(selection = { ...active }, openAppointmentJobId: number | null = null) {
   const events: string[] = [];
   const details = { isPending: false, mutateAsync: vi.fn(async (_command: any) => { events.push("details"); return {}; }) };
+  const job = { isPending: false, mutateAsync: vi.fn(async (_command: any) => { events.push("appointment"); return {}; }) };
   const refresh = vi.fn(() => { events.push("refresh"); });
   const summary = vi.fn();
   const module = { exports: {} as { save: (input: any, options?: any) => void; confirm: (mode: string) => void; cancel: () => void } };
@@ -82,7 +85,8 @@ function workspaceHarness(selection = { ...active }) {
     exports: module.exports, Error, React, active: selection, activeSaveSelection: { current: selection },
     rescheduleDate: selection.requestedLocalDate, rescheduleTime: selection.requestedLocalTime,
     scheduleSavePending: false, pendingReschedule: null, bookingSaveInFlight: { current: false },
-    updateBookingDetails: details, bookingRescheduleDateSchema, bookingRescheduleTimeSchema, isRecurringBookingFrequency,
+    updateBookingDetails: details, updateLeadflowJob: job, updateAppointmentExtras: { isPending: false, mutateAsync: vi.fn() },
+    movableAppointmentJobId: () => openAppointmentJobId, bookingRescheduleDateSchema, bookingRescheduleTimeSchema, isRecurringBookingFrequency,
     setBookingSavePending: vi.fn((pending: boolean) => { context.scheduleSavePending = pending; }),
     setPendingReschedule: vi.fn((pending: any) => { pendingState = { value: pending }; }),
     setImportSummary: summary, setDate: vi.fn(), refreshBookingAndFunnelQueries: refresh,
@@ -95,7 +99,7 @@ function workspaceHarness(selection = { ...active }) {
   };
   return { save: (input: any, options?: any) => event(module.exports.save, input, options),
     confirm: (mode: string) => event(module.exports.confirm, mode), cancel: () => event(module.exports.cancel),
-    context, details, refresh, summary, events,
+    context, details, job, refresh, summary, events,
     setTarget: (date: string, time: string) => { context.rescheduleDate = date; context.rescheduleTime = time; },
     select: (patch: Record<string, unknown>) => {
       context.active = { ...context.active, ...patch }; context.activeSaveSelection.current = context.active;
@@ -280,6 +284,25 @@ describe("one footer save executes actual workspace source", () => {
     expect(h.events).toEqual(["amount", "details", "refresh"]);
     expect(h.context.setDate).toHaveBeenCalledWith("2026-11-23");
     expect(h.summary).toHaveBeenLastCalledWith("Synthetic customer's schedule was saved: 2026-11-23 at 14:30.");
+  });
+});
+
+describe("Phase 2: rescheduling the open appointment of a recurring booking (owner, 2026-12-07)", () => {
+  it.each(["visit", "subsequent"])("approved %s moves that appointment (as on the Day Board), amount first; the booking's date is not sent", async mode => {
+    const h = workspaceHarness({ ...active }, 501); const amount = vi.fn(async () => { h.events.push("amount"); return true; });
+    h.setTarget("2026-11-23", "14:30"); h.save(input, { detailsChanged: false, beforeSubmit: amount });
+    expect(h.events).toEqual([]);
+    h.setTarget("2026-12-01", "18:00"); h.confirm(mode); await flush();
+    expect(h.details.mutateAsync).not.toHaveBeenCalled();
+    expect(h.job.mutateAsync).toHaveBeenCalledOnce();
+    expect(h.job.mutateAsync).toHaveBeenCalledWith({ jobId: 501, jobDate: "2026-11-23", jobTime: "14:30", rescheduleMode: mode, source: "booking_crm" });
+    expect(h.events).toEqual(["amount", "appointment", "refresh"]);
+  });
+  it("details changed too: the details are saved without any date, then the appointment is moved", async () => {
+    const h = workspaceHarness({ ...active }, 501);
+    h.setTarget("2026-11-23", "14:30"); h.save(input, { detailsChanged: true }); h.confirm("visit"); await flush();
+    expect(h.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, ...input });
+    expect(h.events).toEqual(["details", "appointment", "refresh"]);
   });
 });
 
