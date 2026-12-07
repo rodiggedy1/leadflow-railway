@@ -134,3 +134,39 @@
 @media (prefers-reduced-motion: reduce) {
   .ici-reveal, .ici-reveal * { animation: none !important; }
 }
+
+/* ── Task popup layout (owner-approved redesign, 2026-12-07): summary, customer said, what changed, steps in one line ── */
+.ici-detail.ici-detail-v2 { gap: 18px; padding: 18px; border-radius: 14px; }
+.ici-v2-head { display: flex; align-items: flex-start; gap: 12px; }
+.ici-v2-head small { display: block; color: #6ee7b7; font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
+.ici-detail.ici-partial .ici-v2-head small { color: #f3cf8a; }
+.ici-detail.ici-failed .ici-v2-head small { color: #fca5a5; }
+.ici-summary { margin: 3px 0 0; color: #eef1ef; font-size: 15.5px; line-height: 1.5; letter-spacing: -.005em; overflow-wrap: anywhere; }
+.ici-v2-block { display: grid; gap: 8px; min-width: 0; }
+.ici-v2-block > h5 { margin: 0; color: #87918c; font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
+.ici-bubble { justify-self: start; max-width: min(100%, 560px); max-height: 220px; overflow-y: auto; margin: 0; padding: 10px 14px; border-radius: 16px 16px 16px 5px;
+  background: rgba(255, 255, 255, .06); color: #e6ebe8; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ici-bubble-out { justify-self: end; border-radius: 16px 16px 5px 16px; background: rgba(52, 211, 153, .1); color: #d7f5e8; }
+.ici-bubble small { display: block; margin-bottom: 2px; color: #7fd6ae; font-size: 11px; font-weight: 600; }
+.ici-rows { display: grid; margin: 0; border: 1px solid #2a312e; border-radius: 12px; overflow: hidden; }
+.ici-row { display: grid; grid-template-columns: minmax(110px, 160px) minmax(0, 1fr); gap: 14px; padding: 12px 14px; font-size: 14px; line-height: 1.5; }
+.ici-row + .ici-row { border-top: 1px solid #2a312e; }
+.ici-row dt { color: #98a29d; }
+.ici-row dd { display: grid; gap: 6px; margin: 0; min-width: 0; color: #f1f4f2; overflow-wrap: anywhere; }
+.ici-old { color: #79837e; text-decoration-color: rgba(152, 162, 157, .7); }
+.ici-row-highlight .ici-new { padding: 9px 12px; border-left: 3px solid #34d399; border-radius: 6px; background: rgba(52, 211, 153, .1); color: #e3fbef; white-space: pre-wrap; }
+.ici-steps-box { padding: 0; border: 1px solid #2a312e; border-radius: 12px; }
+.ici-steps-box > summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; cursor: pointer; list-style: none; font-size: 14px; }
+.ici-steps-box > summary::-webkit-details-marker { display: none; }
+.ici-steps-box > summary b { font-weight: 600; color: #eef1ef; }
+.ici-steps-box > summary em { margin-left: auto; color: #8ab4ff; font-size: 13px; font-style: normal; }
+.ici-steps-box[open] > summary em::after { content: " ▴"; }
+.ici-steps-box:not([open]) > summary em::after { content: " ▾"; }
+.ici-steps-box > .ici-steps { padding: 2px 14px 10px; }
+.ici-steps-box > summary .ici-step-mark.ici-step-warn { background: #f3cf8a; color: #2a1d05; }
+.ici-steps-box > summary .ici-step-mark.ici-step-fail { background: #f87171; color: #2a0b0b; }
+@media (max-width: 560px) {
+  .ici-detail.ici-detail-v2 { padding: 14px; }
+  .ici-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .ici-bubble { max-width: 100%; }
+}

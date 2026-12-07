@@ -140,3 +140,43 @@
 .cct-confirm-body footer { border-top: 1px solid #3a3a44; padding-top: 12px; }
 @media (max-width: 640px) { .cct-confirm-dialog { width: calc(100vw - 24px); max-width: calc(100vw - 24px); } }
 .cct-confirm-body label.cct-confirm-check span { color: #ededf3; }
+
+/* ── Task popup (owner-approved redesign, 2026-12-07): the whole task in a centred popup (full screen on a phone),
+   with the customer at the top and Open conversation / Claim / Take over / Mark done in a footer that stays visible. ── */
+.cct-task-popup[data-slot="dialog-content"] { z-index: 10000; display: block; width: min(720px, calc(100vw - 32px)); max-width: 720px; max-height: calc(100dvh - 48px);
+  overflow-y: auto; padding: 0; gap: 0; border: 1px solid #3a3746; border-radius: 18px; background: #1d1b23; color: #ecebf2; box-shadow: 0 30px 80px rgba(0, 0, 0, .55); }
+.cct-task-popup[data-slot="dialog-content"] > [data-slot="dialog-close"] { top: 22px; right: 20px; z-index: 2; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #2c2935; color: #c9c6d4; opacity: 1; }
+.cct-task-popup .cct-card { padding: 0; border: 0; border-radius: 0; background: transparent; font-size: 14px; }
+/* The Instinct card hides overflow in the list; inside the popup that would stop the footer from staying in view. */
+.cct-task-popup .cct-card, .cct-task-popup .cct-card.cct-card-instinct { overflow: visible; }
+.cct-task-popup .cct-card-body { gap: 18px; margin: 0; padding: 4px 24px 8px; border-top: 0; }
+.cct-task-popup .cct-feedback { margin: 8px 24px; font-size: 12.5px; }
+.cct-popup-head { display: flex; align-items: center; gap: 14px; padding: 22px 64px 6px 24px; }
+.cct-popup-avatar { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; border-radius: 50%; background: #2f3b4c; color: #d3e4ff; font-size: 15px; font-weight: 600; }
+.cct-popup-who { display: grid; min-width: 0; }
+.cct-popup-who strong { color: #f5f4f8; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.cct-popup-who small { color: #a3a0b0; font-size: 13px; }
+.cct-popup-chip { margin-left: auto; padding: 6px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.cct-popup-chip-open { background: rgba(242, 184, 75, .14); color: #f2c66b; }
+.cct-popup-chip-claimed { background: rgba(138, 180, 255, .14); color: #a9c6ff; }
+.cct-popup-chip-done { background: rgba(60, 207, 145, .13); color: #5fd9a5; }
+.cct-popup-title { margin: 8px 24px 16px; color: #d9d7e2; font-size: 15px; font-weight: 600; line-height: 1.45; }
+.cct-popup-foot { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; padding: 14px 24px 18px;
+  border-top: 1px solid #34313f; background: #1d1b23; }
+.cct-popup-foot .cct-conversation-link { margin: 0; padding: 10px 14px; border: 1px solid #3a3746; border-radius: 10px; background: #2a2732; color: #ecebf2; font-size: 14px; font-weight: 600; text-decoration: none; }
+.cct-popup-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-left: auto; }
+.cct-popup-actions button { min-height: 42px; padding: 10px 18px; border: 1px solid #3a3746; border-radius: 10px; background: #2a2732; color: #ecebf2; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.cct-popup-actions button.cct-primary { border-color: transparent; background: #f3f2f7; color: #17151c; }
+.cct-popup-actions button:disabled { opacity: .55; cursor: default; }
+.cct-popup-actions button svg { width: 15px; height: 15px; margin-right: 6px; vertical-align: -2px; }
+@media (max-width: 640px) {
+  .cct-task-popup[data-slot="dialog-content"] { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
+  .cct-popup-head { flex-wrap: wrap; padding: 18px 60px 4px 18px; }
+  .cct-popup-chip { margin-left: 58px; }
+  .cct-popup-title { margin: 8px 18px 14px; }
+  .cct-task-popup .cct-card-body { padding: 4px 18px 8px; }
+  .cct-popup-foot { padding: 12px 18px calc(16px + env(safe-area-inset-bottom)); }
+  .cct-popup-actions { width: 100%; order: -1; margin-left: 0; }
+  .cct-popup-actions button { flex: 1; }
+  .cct-popup-foot .cct-conversation-link { flex: 1; text-align: center; }
+}

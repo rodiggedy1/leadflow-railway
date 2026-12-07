@@ -69,24 +69,27 @@ const done = ["Skipped Friday, December 4 at 9:00 AM; next cleaning Friday, Dece
   "Confirmation sent to the customer: “Hi Nora, your cleaning has been skipped.”"];
 
 describe("the existing task card shows everything AI did", () => {
-  // Instinct completion experience (owner, 2026-12-01): the same records, shown as "Consider it handled." with a timeline.
-  it("Handled by Instinct: 'Consider it handled.' with the request, before/after, recorded steps and completion time; no buttons", async () => {
+  // Instinct completion experience (owner, 2026-12-01), task popup layout (owner, 2026-12-07): summary sentence, what the
+  // customer said, what changed, the steps in one line.
+  it("Handled by Instinct: summary, the request, what changed, recorded steps; no buttons", async () => {
     const { bookingChangeStatus } = await import("../client/src/components/ClaudeBookingChangePanel");
     const data = { enabled: true, visits: [], assessment: null, record: record({ autopilot: { outcome: "resolved", at: 4, done, remaining: [], completedAt: Date.UTC(2026, 11, 1, 15, 5) } }) };
     expect(bookingChangeStatus(data as any)).toEqual({ tone: "done", text: "Handled by Instinct · Awaiting review" });
     expect(bookingChangeStatus(data as any, true)).toEqual({ tone: "done", text: "Handled by Instinct · Reviewed" });
     const html = await render(data, { ...task, status: "unclaimed", completedBy: null, completedAt: null });
-    expect(html).toContain('class="ici-detail ici-handled"'); expect(html).toContain("Autonomous execution"); expect(html).toContain("Consider it handled.");
-    expect(html).toContain("Awaiting staff review · Everything above is already done. Review it, then use Mark done. Nothing is done or sent again.");
+    expect(html).toContain('class="ici-detail ici-detail-v2 ici-handled"'); expect(html).toContain("Handled by Instinct");
+    expect(html).toContain("Recurring cleaning skipped for Fri, Dec 4, 9 AM. The customer got a confirmation.");
+    expect(html).toContain("Needs your review · Everything above is already done. Check it, then use Mark done. Nothing is done or sent again.");
     expect(html).not.toMatch(/<button/); // reviewing can never execute or send anything
     const reviewed = await render(data, { ...task, status: "done", completedBy: { id: "11", name: "Ana" }, completedAt: Date.UTC(2026, 11, 1, 16, 0) });
-    expect(reviewed).toContain("Reviewed and marked done by Ana · Dec 1, 11:00 AM"); expect(reviewed).not.toContain("Awaiting staff review");
-    expect(html).toContain("“Can we skip next week&#x27;s cleaning?”");
-    // Before / after and one step per record entry, each from the record (never invented).
-    expect(html).toContain("Recurring cleaning skipped"); expect(html).toContain("Fri, Dec 4, 9 AM"); expect(html).toContain("Next cleaning · Fri, Dec 11, 9 AM");
+    expect(reviewed).toContain("Reviewed and marked done by Ana · Dec 1, 11:00 AM"); expect(reviewed).not.toContain("Needs your review");
+    expect(html).toContain("Customer said"); expect(html).toContain("Can we skip next week&#x27;s cleaning?");
+    // What changed and one step per record entry, each from the record (never invented).
+    expect(html).toContain("<dt>Skipped</dt><dd><span class=\"ici-new\">Fri, Dec 4, 9 AM</span></dd>");
+    expect(html).toContain("<dt>Next cleaning</dt><dd><span class=\"ici-new\">Fri, Dec 11, 9 AM</span></dd>");
     for (const step of ["Customer request understood", "Booking independently verified", "Customer confirmation sent"]) expect(html).toContain(step);
     expect(html).not.toContain("Cleaning team notified"); // no team text was recorded for this change
-    expect(html).toContain("Completed Dec 1, 10:05 AM · Instinct");
+    expect(html).toContain("All 4 steps done at"); expect(html).not.toMatch(/<details[^>]*open/); // folded: nothing needs attention
     expect(html).toContain("Skipped · Verified · Confirmation sent"); expect(html).toContain("approved by LeadFlow AI"); // the existing card stays
     expect(html).not.toContain("Still needs staff");
   });
@@ -96,7 +99,8 @@ describe("the existing task card shows everything AI did", () => {
       autopilot: { outcome: "open", at: 4, done: done.slice(0, 2), remaining: ["The customer confirmation was not sent: send it from the card.", "Still to do: Add fridge"], completedAt: null } }) };
     expect(bookingChangeStatus(data as any)).toEqual({ tone: "warning", text: "Partially handled by Instinct · staff action needed" });
     const html = await render(data, { ...task, status: "unclaimed" });
-    expect(html).toContain('class="ici-detail ici-partial"'); expect(html).toContain("Partially handled by Instinct"); expect(html).not.toContain("Consider it handled.");
+    expect(html).toContain('class="ici-detail ici-detail-v2 ici-partial"'); expect(html).toContain("Partially handled by Instinct"); expect(html).not.toContain("Needs your review");
+    expect(html).toMatch(/<details[^>]*open/); expect(html).toContain("3 of 4 steps done · 1 needs attention"); // opened: a step needs attention
     expect(html).toContain("Booking independently verified"); expect(html).toContain("Customer confirmation not sent"); expect(html).toContain("Still needs staff");
     expect(html).toContain("<li>Still to do: Add fridge</li>"); expect(html).toContain("Send confirmation"); // the existing next step
   });
@@ -107,8 +111,9 @@ describe("the existing task card shows everything AI did", () => {
       autopilot: { outcome: "open", at: 4, done: [], remaining: ["The change could not be made (conflict). Review it and approve it on the card."], completedAt: null } }) };
     expect(bookingChangeStatus(data as any)).toEqual({ tone: "warning", text: "Instinct couldn't make this change · staff needed" });
     const html = await render(data, { ...task, status: "unclaimed", items: [{ ...task.items[0], completedBy: null, completedAt: null }] });
-    expect(html).toContain('class="ici-detail ici-failed"'); expect(html).toContain("Instinct couldn&#x27;t complete this"); expect(html).toContain("The change could not be made");
-    expect(html).toContain("Why it stopped"); expect(html).not.toContain("Consider it handled."); expect(html).not.toContain("verified");
+    expect(html).toContain('class="ici-detail ici-detail-v2 ici-failed"'); expect(html).toContain("Not completed by Instinct"); expect(html).toContain("The change could not be made");
+    expect(html).toContain("Instinct couldn&#x27;t make this change: The change could not be made (conflict)."); expect(html).toContain("What was requested");
+    expect(html).toContain("Why it stopped"); expect(html).not.toContain("Handled by Instinct"); expect(html).not.toContain("verified");
   });
   it("Not done automatically: the reasons, then the existing approval card; no 'Let AI handle it' anywhere", async () => {
     const proposal = (extra: any = {}, assessment: any = {}) => ({ enabled: true, visits: [{ jobId: 601, bookingId: 77, publicBookingNumber: "B-1", date: "2026-12-04", time: "09:00", arrivalWindow: null,
@@ -125,5 +130,54 @@ describe("the existing task card shows everything AI did", () => {
     expect(notRun).toContain("Approve skip"); expect(notRun).not.toContain("Let AI handle it");
     expect(await render(proposal({ source: "staff" }), open)).not.toContain("Let AI handle it");
     expect(await render(proposal({ request: { ...record({}).request, type: "reassign_team", teamId: 2, teamName: "Team Two" } }, { change: { scope: "visit", recurring: true, laterVisitCount: 0, nextVisit: null, team: { id: 2, name: "Team Two" }, currentTeamName: "T" } }), open)).not.toContain("Let AI handle it");
+  });
+});
+
+// Task popup (owner, 2026-12-07): "What changed" names each value and crosses out only a value that really changed. The
+// old card crossed out the appointment when only the instructions changed.
+describe("task popup: what changed", () => {
+  const base = (type: string, change: any, extra: any = {}) => {
+    const r: any = record({});
+    return { ...r, request: { ...r.request, type }, execution: { ...r.execution, previous: { date: "2026-12-07", time: "14:30" },
+      expected: { date: "2026-12-07", time: "14:30", arrivalWindow: null, cancelled: false }, change: change === null ? undefined : { ...r.execution.change, ...change }, ...extra } };
+  };
+  it("instructions: the appointment is plain, the full instructions text is shown, and who it applies to", async () => {
+    const { instinctChangeRows } = await import("../client/src/components/InstinctCompletion");
+    const text = "Please park on the street. Do not leave your car in the roundabout unless you leave the keys with the front desk.";
+    expect(instinctChangeRows(base("update_instructions", { kind: "update_instructions", instructions: text, continuation: null }))).toEqual([
+      { key: "appointment", label: "Appointment", old: null, value: "Mon, Dec 7, 2:30 PM" },
+      { key: "instructions", label: "Cleaning instructions", old: null, value: text, highlight: true },
+      { key: "scope", label: "Applies to", old: null, value: "This appointment only" }]);
+    const future = instinctChangeRows(base("update_instructions", { kind: "update_instructions", scope: "future", instructions: text, continuation: null }));
+    expect(future.find(row => row.key === "scope")!.value).toBe("This and every later appointment");
+  });
+  it("instructions with extras: the extras and the price before and after", async () => {
+    const { instinctChangeRows } = await import("../client/src/components/InstinctCompletion");
+    const rows = instinctChangeRows(base("update_instructions", { kind: "update_instructions", instructions: "Extras: Inside oven", continuation: null,
+      extras: { items: [{ id: "inside-oven", label: "Inside oven", action: "add", quantity: 1, unitPriceCents: 3500 }], jobId: 601, date: "2026-12-07", beforeCents: 21500, afterCents: 25000, method: "appointment" } }));
+    expect(rows.find(row => row.key === "extras")).toEqual({ key: "extras", label: "Extras", old: null, value: "Added Inside oven" });
+    expect(rows.find(row => row.key === "price")).toEqual({ key: "price", label: "Price", old: "$215.00", value: "$250.00" });
+  });
+  it("team: the old team crossed out, the appointment plain", async () => {
+    const { instinctChangeRows } = await import("../client/src/components/InstinctCompletion");
+    const rows = instinctChangeRows(base("reassign_team", { kind: "reassign_team", team: { id: 2, name: "Martha Calderon" }, original: { teamId: 1, teamName: "Onilda", notesSha: "x" }, continuation: null }));
+    expect(rows[0]).toEqual({ key: "appointment", label: "Appointment", old: null, value: "Mon, Dec 7, 2:30 PM" });
+    expect(rows[1]).toEqual({ key: "team", label: "Team", old: "Onilda", value: "Martha Calderon" });
+  });
+  it("reschedule and cancel: the appointment's old time crossed out", async () => {
+    const { instinctChangeRows } = await import("../client/src/components/InstinctCompletion");
+    expect(instinctChangeRows(base("reschedule_visit", null, { expected: { date: "2026-12-09", time: "10:00", arrivalWindow: null, cancelled: false } }))).toEqual([
+      { key: "appointment", label: "Appointment", old: "Mon, Dec 7, 2:30 PM", value: "Wed, Dec 9, 10 AM" }]);
+    expect(instinctChangeRows(base("cancel_visit", null, { expected: { date: null, time: null, arrivalWindow: null, cancelled: true } }))).toEqual([
+      { key: "appointment", label: "Appointment", old: "Mon, Dec 7, 2:30 PM", value: "Cancelled" }]);
+  });
+  it("the popup shows the instructions in full, in the highlighted row, never crossed out", async () => {
+    const text = "Please park on the street. Do not leave your car in the roundabout unless you leave the keys with the front desk.";
+    const r = base("update_instructions", { kind: "update_instructions", instructions: text, continuation: null });
+    const data = { enabled: true, visits: [], assessment: null, record: { ...r, autopilot: { outcome: "resolved", at: 4, done: [], remaining: [], completedAt: 5 } } };
+    const html = await render(data, { ...task, status: "unclaimed", completedBy: null, completedAt: null });
+    expect(html).toContain(`<div class="ici-row ici-row-highlight"><dt>Cleaning instructions</dt><dd><span class="ici-new">${text}</span></dd></div>`);
+    expect(html).toContain('<dt>Appointment</dt><dd><span class="ici-new">Mon, Dec 7, 2:30 PM</span></dd>');
+    expect(html).not.toContain("ici-before"); expect(html).not.toMatch(/<s class="ici-old">Mon, Dec 7/);
   });
 });
