@@ -85,8 +85,11 @@ describe("the unified card", () => {
     expect(html).toContain(">Maids in Black: nuevas instrucciones de Fiona para el vie 4 dic a las 9:00 AM: Por favor usen la puerta lateral.</textarea>");
     expect(html).toContain("To Equipo Uno · Spanish · phone ending 0901 · portal link added when sent");
     expect(html).toContain("Translated by Claude from the instructions.");
-    expect(html).toMatch(/<button type="button" class="cbc-primary">Approve instructions &amp; notify team<\/button>/);
-    expect(html.match(/class="cbc-primary"/g)).toHaveLength(1);
+    // Task popup layout (owner, 2026-12-07): the short list says the team will be texted; the message itself stays on the
+    // card behind Edit (same field, same auto-save), and the one approve button is in the footer.
+    expect(html.replace(/<svg[\s\S]*?<\/svg>/g, "")).toContain("<dt>Team text</dt><dd><span>Sent to Equipo Uno when approved</span></dd>");
+    expect(html).toContain('<div class="tp-actions"><button type="button" class="cct-primary">Approve instructions &amp; notify team</button></div>');
+    expect(html.match(/<button type="button" class="cct-primary"/g)).toHaveLength(1);
     expect(html).not.toMatch(/Send to team|Send again/); // no separate send button
   });
   it("edited instructions: the outdated translation is not used; no phone: says so and approves the instructions only", async () => {
@@ -109,7 +112,7 @@ describe("the unified card", () => {
       messageId: "M1", error: null, attempts: 1, approvedBy: { id: "11", name: "Ana" }, approvedAt: 1, by: { id: "11", name: "Ana" }, at: 2, ...notice }, ...extra } });
   it("after approval: instructions saved, team text sent / failed / uncertain / not sent are clearly different; never 'acknowledged'", async () => {
     const sent = await render(after("verified"));
-    expect(sent).toContain("✓ Verified"); expect(sent).toContain("Instructions updated");
+    expect(sent).toContain('<p class="tp-callout-text">Instructions updated · Verified · approved by Ana</p>');
     expect(sent).toContain("Text sent to Equipo Uno · phone ending 0901"); expect(sent).toContain("Customer confirmation");
     const failed = await render(after("verified", { status: "failed", error: "OpenPhone API returned 402: no credits" }));
     expect(failed).toContain("Team text not sent: the text service refused it (error 402)."); expect(failed).not.toContain("no credits"); expect(failed).toContain("Send again");

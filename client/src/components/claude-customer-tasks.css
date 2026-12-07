@@ -141,49 +141,53 @@
 @media (max-width: 640px) { .cct-confirm-dialog { width: calc(100vw - 24px); max-width: calc(100vw - 24px); } }
 .cct-confirm-body label.cct-confirm-check span { color: #ededf3; }
 
-/* ── Task popup (owner, 2026-12-07; slimmed the same day): a compact sheet. The header and the Claim / Take over / Mark done
-   footer stay put; only the middle scrolls, with a thin scrollbar inside the rounded edge. Full screen on a phone. ── */
+/* ── Task popup (owner, 2026-12-07, owner's mockup): the customer at the top, then the request, their message, one callout
+   (done / still to do), the details and Activity; the footer (Open conversation + the main action) stays put and only the
+   middle scrolls, with a thin scrollbar inside the rounded edge. Full screen on a phone. ── */
 .cct-task-popup[data-slot="dialog-content"] { z-index: 10000; display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-width: 560px;
-  max-height: min(720px, calc(100dvh - 64px)); overflow: hidden; padding: 0; gap: 0; border: 1px solid #34313f; border-radius: 16px; background: #1c1a22;
+  max-height: min(760px, calc(100dvh - 64px)); overflow: hidden; padding: 0; gap: 0; border: 1px solid #34313f; border-radius: 20px; background: #161519;
   color: #ecebf2; box-shadow: 0 24px 70px rgba(0, 0, 0, .5); outline: none; }
-.cct-task-popup[data-slot="dialog-content"] > [data-slot="dialog-close"] { top: 16px; right: 16px; z-index: 2; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #2a2732; color: #b9b6c4; opacity: 1; }
-.cct-task-popup > .cct-card { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: 13.5px; overflow: hidden; }
+.cct-task-popup[data-slot="dialog-content"] > [data-slot="dialog-close"] { top: 26px; right: 20px; z-index: 2; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: transparent; color: #c9c6d3; opacity: 1; }
+.cct-task-popup > .cct-card { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: 14px; overflow: hidden; }
 /* The Instinct card's own open style (padding, tinted background) is for the list; the popup is the card. */
 .cct-task-popup > .cct-card.cct-card-instinct, .cct-task-popup > .cct-card.cct-card-instinct.cct-card-open { padding: 0; border: 0; background: transparent; overflow: hidden; }
-.cct-task-popup .cct-card-body { flex: 1 1 auto; gap: 16px; min-height: 0; margin: 0; padding: 4px 20px 18px; border-top: 0; overflow-y: auto; overscroll-behavior: contain;
+.cct-task-popup .cct-card-body { display: grid; flex: 1 1 auto; align-content: start; gap: 20px; min-height: 0; margin: 0; padding: 20px 20px 20px; border-top: 0; overflow-y: auto; overscroll-behavior: contain;
   scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .14) transparent; }
 .cct-task-popup .cct-card-body::-webkit-scrollbar { width: 6px; }
 .cct-task-popup .cct-card-body::-webkit-scrollbar-thumb { border-radius: 3px; background: rgba(255, 255, 255, .14); }
 .cct-task-popup .cct-card-body::-webkit-scrollbar-track { background: transparent; }
 .cct-task-popup .cct-feedback { flex: none; margin: 8px 20px; font-size: 12.5px; }
-.cct-popup-head { display: flex; flex: none; align-items: center; gap: 12px; padding: 16px 56px 12px 20px; }
-.cct-popup-avatar { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px; border-radius: 50%; background: #2f3b4c; color: #d3e4ff; font-size: 13px; font-weight: 600; }
-.cct-popup-who { display: grid; min-width: 0; }
-.cct-popup-who strong { overflow: hidden; color: #f5f4f8; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.cct-popup-who small { color: #9a98a6; font-size: 12.5px; }
-.cct-popup-chip { flex: none; margin-left: auto; padding: 4px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.cct-popup-chip-open { background: rgba(242, 184, 75, .14); color: #f2c66b; }
+.cct-task-popup .tp-booking { display: grid; align-content: start; gap: 20px; min-width: 0; }
+.cct-popup-head { display: flex; flex: none; align-items: center; gap: 14px; margin: 0 20px; padding: 20px 40px 18px 0; border-bottom: 1px solid #2e2b37; }
+.cct-popup-avatar { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; border-radius: 50%; background: #2f3b4c; color: #d3e4ff; font-size: 15px; font-weight: 600; }
+.cct-popup-who { display: grid; gap: 2px; min-width: 0; }
+.cct-popup-who strong { overflow: hidden; color: #f5f4f8; font-size: 16px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.cct-popup-who small { color: #9a98a6; font-size: 13px; }
+.cct-popup-chip { flex: none; margin-left: auto; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.cct-popup-chip-open { background: rgba(234, 108, 52, .16); color: #f08a5d; }
 .cct-popup-chip-claimed { background: rgba(138, 180, 255, .14); color: #a9c6ff; }
 .cct-popup-chip-done { background: rgba(60, 207, 145, .13); color: #5fd9a5; }
-.cct-popup-title { flex: none; margin: 0 20px 12px; color: #dddbe5; font-size: 14px; font-weight: 600; line-height: 1.4; }
-.cct-popup-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid #2e2b37; background: #1c1a22; }
-.cct-popup-foot .cct-conversation-link { margin: 0; padding: 0; border: 0; background: none; color: #b9a3f0; font-size: 13px; font-weight: 500; text-decoration: none; }
+.cct-popup-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 20px; padding: 14px 0 16px; border-top: 1px solid #2e2b37; background: #161519; }
+.cct-popup-foot .cct-conversation-link { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0; background: none; color: #b9a3f0; font-size: 14px; font-weight: 500; text-decoration: none; }
+.cct-popup-foot .cct-conversation-link svg { width: 16px; height: 16px; }
 .cct-popup-foot .cct-conversation-link:hover:not(:disabled) { color: #ddd0ff; text-decoration: underline; }
-.cct-popup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
-.cct-popup-actions button { min-height: 34px; padding: 7px 14px; border: 1px solid #3a3746; border-radius: 8px; background: #2a2732; color: #ecebf2; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.cct-popup-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.cct-popup-slot { display: contents; }
+.cct-popup-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 10px 18px; border: 1px solid #3a3746; border-radius: 12px; background: #24222a; color: #ecebf2; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
 .cct-popup-actions button.cct-primary { border-color: transparent; background: #f3f2f7; color: #17151c; }
-.cct-popup-actions button:disabled { opacity: .55; cursor: default; }
-.cct-popup-actions button svg { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
-/* On a tall (phone) popup the content stays at the top instead of spreading out to fill the height. */
-.cct-task-popup .cct-card-body, .cct-task-popup .cbc-card, .cct-task-popup .ici-detail-v3, .ici-v3-said, .ici-v3-todo, .ici-v3-instructions { align-content: start; }
-/* Instinct tasks: no box around the Instinct view, and no repeat of what it already says (its done line and booking line). */
-.cct-task-popup .cbc-card:has(> .ici-detail-v3) { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
-.cct-task-popup .cbc-card-done > .ici-detail-v3 ~ .cbc-done-line, .cct-task-popup .cbc-card-done > .ici-detail-v3 ~ .cbc-muted { display: none; }
+.cct-popup-actions button:disabled { opacity: .5; cursor: default; }
+.cct-popup-actions button svg { width: 16px; height: 16px; }
+/* Activity: what happened, step by step, folded away. */
+.cct-task-popup .cct-activity { border-top: 1px solid #2e2b37; }
+.cct-task-popup .cct-activity > summary { padding-top: 16px; color: #b0abbc; font-size: 14px; }
+.cct-activity-body { display: grid; gap: 14px; margin-top: 12px; }
+.cct-activity-reply { margin: 0; color: #aeacb8; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+.cct-activity-reply b { color: #d6d3de; font-weight: 600; }
 @media (max-width: 640px) {
   .cct-task-popup[data-slot="dialog-content"] { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
-  .cct-popup-head { padding: 14px 52px 10px 16px; }
-  .cct-popup-title { margin: 0 16px 10px; }
-  .cct-task-popup .cct-card-body { padding: 4px 16px 16px; }
-  .cct-popup-foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
-  .cct-popup-actions button { min-height: 40px; }
+  .cct-popup-head { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 12px; margin: 0 16px; padding: 16px 36px 14px 0; }
+  .cct-popup-chip { grid-column: 2; justify-self: start; margin-left: 0; }
+  .cct-task-popup[data-slot="dialog-content"] > [data-slot="dialog-close"] { top: 22px; right: 14px; }
+  .cct-task-popup .cct-card-body { padding: 16px; }
+  .cct-popup-foot { margin: 0 16px; padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); }
 }
