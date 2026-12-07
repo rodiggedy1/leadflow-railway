@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import DOMPurify from "dompurify";
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardList, Clock3, History, Loader2, MessageCircle, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardList, Clock3, History, Info, Loader2, MessageCircle, RefreshCw } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -462,7 +462,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       </div>
       {inline ? <button type="button" className="cct-expand" aria-expanded={expanded} aria-label={expanded ? "Collapse task" : "Expand task"} onClick={() => setExpanded((value) => !value)}>
         {expanded ? <ChevronUp /> : <ChevronDown />}</button>
-        : <button type="button" className="cct-expand" aria-haspopup="dialog" aria-label="Open task" onClick={open}><ChevronDown /></button>}
+        : <button type="button" className="cct-open" aria-haspopup="dialog" aria-label={`Task details: ${task.title}`} onClick={open}><Info aria-hidden="true" />Details</button>}
     </header>
     {!expanded && status && <p className={`cbc-status cbc-status-${status.tone}`}>{status.tone === "done" ? <CheckCircle2 aria-hidden="true" /> : status.tone === "warning" ? <AlertTriangle aria-hidden="true" /> : <Clock3 aria-hidden="true" />}{status.text}</p>}
     <div className="cct-card-status">

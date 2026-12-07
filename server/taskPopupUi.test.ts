@@ -72,7 +72,7 @@ describe("task popup: header details", () => {
 describe("task popup: the card in the list", () => {
   it("keeps Claim and Mark done on the card; the arrow opens the popup instead of expanding in the narrow panel", async () => {
     const open = await render({ task: task() });
-    expect(open).toContain(">Claim</button>"); expect(open).toContain('aria-haspopup="dialog" aria-label="Open task"');
+    expect(open).toContain(">Claim</button>"); expect(open).toContain('<button type="button" class="cct-open" aria-haspopup="dialog" aria-label="Task details: '); expect(open).toContain('</svg>Details</button>');
     expect(open).not.toContain("cct-popup-foot"); expect(open).not.toContain('aria-label="Expand task"');
     const mine = await render({ task: task({ status: "claimed", owner: actor("11", "Ana"), claimedAt: 2 }) });
     expect(mine).toContain(">Mark done</button>");

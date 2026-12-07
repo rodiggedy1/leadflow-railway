@@ -186,3 +186,12 @@ it("Instinct's work is a green band that says Completed by Instinct; staff work 
   expect(css).toContain('.cct-task-popup[data-slot="dialog-content"]:has(.tp-callout-instinct) { border-color: #2f6b52;');
   expect(css).toContain(".tp-callout-todo { border-color: #4a3d22;");
 });
+
+// Owner, 2026-12-07: the down-arrow was "a weird way to open a card popup"; not click-anywhere either ("put a standard ui spot
+// to click"): an "ⓘ Details" button, Apple's info button for more about an item.
+it("a card in the list opens the popup from its ⓘ Details button only (no down-arrow, no click-anywhere)", () => {
+  const source = readFileSync("client/src/components/ClaudeCustomerTasks.tsx", "utf8");
+  expect(source).toContain('className="cct-open" aria-haspopup="dialog" aria-label={`Task details: ${task.title}`} onClick={open}><Info aria-hidden="true" />Details</button>');
+  expect(source).not.toContain('aria-label="Open task" onClick={open}><ChevronDown /></button>');
+  expect(source).not.toContain("openFromCard");
+});
