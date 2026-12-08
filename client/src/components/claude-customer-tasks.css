@@ -201,3 +201,7 @@
   .cct-task-popup .cct-card-body { padding: 16px; }
   .cct-popup-foot { margin: 0 16px; padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); }
 }
+/* An editor opened from the popup (Edit booking) covers the popup and fits inside it, so its title, Close button and
+   buttons stay visible; it scrolls on its own when taller. */
+.cct-task-popup .bcx-backdrop { z-index: 20; border-radius: 20px; }
+.cct-task-popup .bcx-modal { max-height: 100%; }
