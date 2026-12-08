@@ -952,18 +952,23 @@ export const bookingsRouter = router({
    * by name, phone in any format, email, address or booking number; at most 20 results, each with the appointment to open. */
   /** Book again (owner-approved 2026-12-01): the popup's starting values (details, kept price, team, saved card). Read-only. */
   bookAgainDraft: bookingsAgentProcedure
-    .input(z.object({ bookingId: z.number().int().positive() }))
+    // The source: a LeadFlow booking, or (owner-approved 2026-12-08) a Launch27 visit with no LeadFlow booking; exactly one.
+    .input(z.object({ bookingId: z.number().int().positive().optional(), launch27JobId: z.number().int().positive().optional() })
+      .refine(input => (input.bookingId === undefined) !== (input.launch27JobId === undefined), { message: "Choose the booking or the Launch27 visit to book again." }))
     .query(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
-      const { bookAgainDraft } = await import("./bookAgainService");
-      return bookAgainDraft(db, input.bookingId, getEasternBusinessDate());
+      const { bookAgainDraft, bookAgainDraftFromLaunch27 } = await import("./bookAgainService");
+      return input.bookingId !== undefined
+        ? bookAgainDraft(db, input.bookingId, getEasternBusinessDate())
+        : bookAgainDraftFromLaunch27(db, input.launch27JobId!, getEasternBusinessDate());
     }),
   /** Book again: one new booking from the confirmed popup, with the saved card attached (nothing charged), then the usual
    * booking confirmation to the customer. The same request twice creates one booking. */
   bookAgain: bookingsAgentProcedure
     .input(z.object({
-      sourceBookingId: z.number().int().positive(),
+      sourceBookingId: z.number().int().positive().optional(),
+      sourceLaunch27JobId: z.number().int().positive().optional(),
       idempotencyKey: z.string().uuid(),
       requestedLocalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       details: z.object({
@@ -980,7 +985,8 @@ export const bookingsRouter = router({
       }).strict(),
       priceCents: z.number().int().min(1).max(1_000_000).nullable(),
       expectedTotalCents: z.number().int().min(0).max(10_000_000),
-    }).strict())
+    }).strict()
+      .refine(input => (input.sourceBookingId === undefined) !== (input.sourceLaunch27JobId === undefined), { message: "Choose the booking or the Launch27 visit to book again." }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });

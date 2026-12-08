@@ -11,7 +11,7 @@ import { CancelBookingDialog, CancelledPanel, Modal, ReinstateDialog } from "@/c
 import { BookingActivityPanel } from "@/components/BookingActivity";
 import { EditPriceDialog } from "@/components/EditPriceDialog";
 import { BookingCrmSearch } from "@/components/BookingCrmSearch";
-import { BookAgainDialog } from "@/components/BookAgainDialog";
+import { BookAgainDialog, type BookAgainSource } from "@/components/BookAgainDialog";
 import { NativeBookingAmountEditor, type NativeBookingAmountSaveControl, type NativeBookingAmountSaveState } from "@/components/NativeBookingAmountEditor";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "@shared/publicBookingPricing";
 import { getBookingArrivalWindowLabel } from "@/lib/bookingArrivalDisplay";
@@ -1093,7 +1093,7 @@ function OneTimeDialog({ model, onClose }: { model: any; onClose: () => void }) 
   );
 }
 
-function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void }) {
+function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (source: BookAgainSource) => void }) {
   const { active } = model;
   const [commercialDraft, setCommercialDraft] = useState<{
     bookingKey: string;
@@ -1829,7 +1829,9 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
         )}
         <footer className="bcr-workspace-detail-footer">
           {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup; with the other booking buttons. */}
-          {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
+          {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain({ bookingId: active.id })}>Book again</button>}
+          {/* Owner-approved 2026-12-08: a Launch27 visit (no LeadFlow booking) can be booked again as a new LeadFlow booking; the visit itself is unchanged. */}
+          {active.source === "leadflow" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain({ launch27JobId: active.id })}>Book again</button>}
           {active.source === "booking" && activeCommercialDraft && (
             <button
               type="button"
@@ -1959,7 +1961,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
   // Cancelled tab and the cancel / reinstate popups (owner, 2026-11-30).
   const [showCancelled, setShowCancelled] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [bookAgainFor, setBookAgainFor] = useState<number | null>(null);
+  const [bookAgainFor, setBookAgainFor] = useState<BookAgainSource | null>(null);
   const [reinstateFor, setReinstateFor] = useState<{ bookingId: number; jobId: number | null } | null>(null);
   const {
     view,
@@ -2407,7 +2409,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
       )}
       <PhotoLightbox model={model} />
       {newBookingOpen && <InternalBooking onClose={() => setNewBookingOpen(false)} />}
-      {bookAgainFor !== null && <BookAgainDialog bookingId={bookAgainFor} onClose={() => setBookAgainFor(null)}
+      {bookAgainFor !== null && <BookAgainDialog {...bookAgainFor} onClose={() => setBookAgainFor(null)}
         onOpenBooking={(bookingId, date) => { model.setView("bookings"); model.setStatus("All"); model.setQuery(""); model.setDate(date); model.setActiveKey(`booking:${bookingId}`); }} />}
       {newQuoteOpen && (
         <div className="bcr-quote-modal-backdrop" role="dialog" aria-modal="true" aria-label="Create customer quote" onClick={() => setNewQuoteOpen(false)}>
