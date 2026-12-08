@@ -83,39 +83,76 @@ export const NORMAL_CONDITION_NOTE = {
   es: "Este precio es para una casa en condiciones normales. Si necesita más trabajo, avísame y lo actualizo.",
 } as const;
 
-/** Price only (owner, 2026-12-08): the price a customer asked for, with no link and no booking. When they haven't decided
- * how often, the first-cleaning price (the same either way) plus the existing recurring prices for the visits after it.
- * When the condition isn't known, the price is for normal condition and says so. */
-export function renderSmsBookingPriceOnlyText(base: string, presentation: string | null | undefined,
-  snapshot: PublicBookingPriceSnapshot, recurrenceUndecided: boolean, conditionAssumed = false): string {
-  const language = presentation === createSmsBookingQuotePresentation(snapshot, false, "es") ? "es" : "en";
-  const note = conditionAssumed ? `\n${NORMAL_CONDITION_NOTE[language]}` : "";
-  if (!recurrenceUndecided) return renderSmsBookingQuoteText(base, presentation, snapshot, null) + note;
-  const facts = bookingQuoteFacts(snapshot, language, true);
-  const future = (["weekly", "biweekly", "monthly"] as const).map(recurrence => {
-    const cents = createPublicBookingPriceSnapshot({ ...snapshot.input, recurrence }).breakdown.futureVisitTotalCents;
-    return { recurrence, price: cents === null ? null : money(cents) };
-  }).filter((entry): entry is { recurrence: "weekly" | "biweekly" | "monthly"; price: string } => entry.price !== null);
+/** What the customer has already told us for booking, shown in the quote and used for its closing question. */
+export type SmsQuoteKnownDetails = { requestedLocalDate?: string; requestedLocalTime?: string; address?: string; notes?: readonly string[] };
+
+/** The quote's closing question (owner, 2026-12-08): a natural sales question that invites them to book. It always names
+ * booking, so a customer who answers it with a day or time has said yes (the existing booking consent check). */
+export function smsQuoteClosingQuestion(language: BookingQuotePresentationLanguage, date: string | null, time: string | null): string {
   if (language === "es") {
-    const names = { weekly: "semanal", biweekly: "cada dos semanas", monthly: "mensual" } as const;
-    return `${base}
-
-Tu cotización para la primera limpieza es ${facts.firstCleaningPrice}.`
-      + (future.length ? `
-Con limpieza regular, cada visita después de la primera: ${future.map(entry => `${names[entry.recurrence]} ${entry.price}`).join(", ")}.` : "")
-      + `
-Servicios adicionales:
-${facts.extras}` + note;
+    // The time comes first: "10:00 a. m." has periods, and the question must stay one sentence that names reserving.
+    if (date && time) return `Para el ${date} a las ${time}, ¿reservo tu primera limpieza? 🗓️`;
+    if (date) return `¿A qué hora te gustaría reservar tu primera limpieza el ${date}? ⏰`;
+    return "¿Qué día te queda mejor para reservar tu primera limpieza? 🗓️";
   }
-  const names = { weekly: "weekly", biweekly: "every 2 weeks", monthly: "monthly" } as const;
-  return `${base}
+  if (date && time) return `Shall I go ahead and book your first cleaning for ${date} at ${time}? 🗓️`;
+  if (date) return `What time works best to book your first cleaning on ${date}? ⏰`;
+  return "What day works best to book your first cleaning? 🗓️";
+}
 
-Your first-cleaning quote is ${facts.firstCleaningPrice}.`
-    + (future.length ? `
-With regular cleaning, each visit after the first is ${future.map(entry => `${entry.price} ${names[entry.recurrence]}`).join(", ")}.` : "")
-    + `
-Extras:
-${facts.extras}` + note;
+/** Price only (owner, 2026-12-08): the quote a customer asked for, with no link and no booking. Laid out like the
+ * "You're booked" text (emoji lines, spacing), with only what applies: extras only when there are some, the requested day,
+ * time and address only when known, and the recurring savings from the price list's own discounts. When they haven't
+ * decided how often, the first-cleaning price (the same either way) plus each regular-cleaning price. When the condition
+ * isn't known, the price is for normal condition and says so. It ends with a closing question that invites them to book. */
+export function renderSmsBookingPriceOnlyText(base: string, presentation: string | null | undefined,
+  snapshot: PublicBookingPriceSnapshot, recurrenceUndecided: boolean, conditionAssumed = false, known: SmsQuoteKnownDetails = {}): string {
+  const language = presentation === createSmsBookingQuotePresentation(snapshot, false, "es") ? "es" : "en";
+  const es = language === "es";
+  const locale = es ? "es-US" : "en-US";
+  const input = snapshot.input, breakdown = snapshot.breakdown;
+  const date = known.requestedLocalDate ? new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })
+    .format(new Date(`${known.requestedLocalDate}T12:00:00Z`)) : null;
+  const time = known.requestedLocalTime ? new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" })
+    .format(new Date(`2000-01-01T${known.requestedLocalTime}:00Z`)) : null;
+  // Same order as the "You're booked" text: the requested day, time and address (when known), then the cleaning and price.
+  const lines: string[] = [];
+  if (date) lines.push(`📅 ${es ? "Fecha solicitada" : "Requested date"}: ${date}`);
+  if (time) lines.push(`⏰ ${es ? "Hora solicitada" : "Requested time"}: ${time}`);
+  if (known.address) lines.push(`📍 ${es ? "Dirección" : "Address"}: ${known.address}`);
+  lines.push(`🧹 ${es ? "Servicio" : "Service"}: ${snapshot.serviceName}`);
+  if (input.pricingMode === "hourly") {
+    lines.push(es ? `👥 Equipo: ${input.maidCount} ${input.maidCount === 1 ? "limpiadora" : "limpiadoras"} por ${input.hourCount} ${input.hourCount === 1 ? "hora" : "horas"}`
+      : `👥 Team: ${input.maidCount} ${input.maidCount === 1 ? "cleaner" : "cleaners"} for ${input.hourCount} ${input.hourCount === 1 ? "hour" : "hours"}`);
+  } else {
+    const size = input.bedrooms === 0 ? es ? "Estudio" : "Studio" : es ? `${input.bedrooms} habitaciones` : `${input.bedrooms} bed`;
+    lines.push(`🛏️ ${es ? "Tamaño" : "Home size"}: ${size} / ${bathroomsShown(input.bathrooms, known.notes)} ${es ? "baños" : "bath"}`);
+  }
+  lines.push(`💵 ${es ? "Primera limpieza" : "First cleaning"}: ${money(breakdown.firstCleaningTotalCents)}`);
+  const percentOff = (percent: number) => percent > 0 ? es ? ` (${percent}% de descuento)` : ` (${percent}% off)` : "";
+  const names = es ? { weekly: "Semanal", biweekly: "Cada 2 semanas", monthly: "Mensual" } as const
+    : { weekly: "Weekly", biweekly: "Every 2 weeks", monthly: "Monthly" } as const;
+  const sections = [lines.join("\n")];
+  if (!recurrenceUndecided && input.recurrence !== "one-time" && breakdown.futureVisitTotalCents !== null) {
+    sections[0] += `\n🔁 ${es ? `${names[input.recurrence]} después de la primera` : `${names[input.recurrence]} after that`}: ${money(breakdown.futureVisitTotalCents)}${es ? " por limpieza" : " per cleaning"}${percentOff(breakdown.discountPercent)}`;
+  }
+  if (breakdown.extras.length) sections[0] += `\n✨ ${es ? "Servicios adicionales" : "Extras"}:\n${bookingQuoteFacts(snapshot, language, true).extras}`;
+  if (recurrenceUndecided) {
+    // Each regular-cleaning price and its discount, straight from the price list (no new price math).
+    const options = (["weekly", "biweekly", "monthly"] as const).map(recurrence => {
+      const option = createPublicBookingPriceSnapshot({ ...input, recurrence }).breakdown;
+      return option.futureVisitTotalCents === null ? null
+        : `${names[recurrence]}: ${money(option.futureVisitTotalCents)}${percentOff(option.discountPercent)}`;
+    }).filter((line): line is string => line !== null);
+    if (options.length) sections.push(`🔁 ${es ? "Ahorra con limpieza regular (cada limpieza después de la primera)" : "Save with regular cleaning (each cleaning after the first)"}:\n${options.join("\n")}`);
+  } else if (input.recurrence === "one-time") {
+    const best = Math.max(...(["weekly", "biweekly", "monthly"] as const).map(recurrence => createPublicBookingPriceSnapshot({ ...input, recurrence }).breakdown.discountPercent));
+    if (best > 0) sections.push(es ? `💡 Con limpieza regular ahorras hasta un ${best}% en cada limpieza después de la primera.`
+      : `💡 Regular cleaning saves up to ${best}% on every cleaning after the first.`);
+  }
+  if (conditionAssumed) sections.push(`📝 ${NORMAL_CONDITION_NOTE[language]}`);
+  sections.push(smsQuoteClosingQuestion(language, date, time));
+  return `${base}\n\n${sections.join("\n\n")}`;
 }
 
 /** Said in the booking text when the customer hadn't decided how often (owner, 2026-12-08). */

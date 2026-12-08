@@ -19,7 +19,9 @@ const candidates: Record<string, string> = {
   // new-quote instructions word for word (smsProductionQuoteInstructions.ts); new leads, an existing customer's new quote in
   // progress and the answer-again step get the sales instructions. Nothing else changed. (This pin had been stale since
   // 2026-11-24; it now pins the reviewed bytes again.)
-  "server/instinct/smsBookingQuoteGeneration.ts": "797bd59e74800eeca4695da0002bcdc8968cb9feae70a74a7a497d36ae5596b6",
+  // Owner-approved 2026-12-08 (sales v5, restore the sales qualification): the price lead-in is one friendly line and the
+  // quote itself ends with the closing question that invites them to book. Nothing else changed.
+  "server/instinct/smsBookingQuoteGeneration.ts": "10b0f447811040c56eb47941df4796261e426a84c01693d961a1153efa846452",
   "server/instinct/claudeInitialLead.ts": "2e33c4f9d5aeb307517fe5ed5ed5ff0fa439e2f2115d27444a8a0b96da4cc391",
   "server/instinct/claudeSmsAlternative.ts": "a9f2e906787cfda63d32a9d9612e7b0a7b8555d1ee2249ba8698dd3947979ee6",
   "server/instinct/generationRecovery.ts": "17aa260660577dcc59c5d99f1d7d24e765205f82cb3885620b6580a7b395e3ea",
@@ -100,7 +102,10 @@ describe("one-extra-generation recovery exact local scope", () => {
     // switch. Call (Madison) texts are unchanged.
     // Owner-approved 2026-12-08 (booking confirmation scope): the booking texts' home-size line shows half bathrooms from the
     // confirmed quote's notes ("1 bed / 1.5 bath"); display only, pricing unchanged (the same line in the call booking text).
-    "server/instinct/bookingQuotePresentation.ts": "d4675d1868546c5269e0c41ac9146f36d69dac88517c87019a9dd5fe7d1c76ed",
+    // Owner-approved 2026-12-08 (sales v5): the price text is laid out like the "You're booked" text (emoji lines, extras only
+    // when there are some, recurring savings from the price list) and ends with a closing question inviting them to book.
+    // Display only: prices come from the unchanged price list.
+    "server/instinct/bookingQuotePresentation.ts": "053de9db3449b3ab57ab0e86e7ba920db5f86031446bb77f3d0ceb7d4ac5a99c",
     // Phase 1 booking changes (2026-11-26): optional bookingAction on the reply plan (never stored in the task) and
     // attaching a proposal to its own private record when the task is created. Nothing else changed.
     // Receiving-line reliability (2026-11-27): reportUnverifiedLineFailure creates the existing failure-review task when

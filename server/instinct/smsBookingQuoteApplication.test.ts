@@ -6,7 +6,7 @@ import { CLAUDE_CUSTOMER_REPLY_CAPABILITY as capability, CLAUDE_CUSTOMER_TASK_AC
 import { createPublicBookingPriceSnapshot } from "../../shared/publicBookingPricing";
 import { createCustomerBookingLink } from "../customerBookingLinkService";
 import { previewCallBookingQuote, type CallBookingQuotePricing } from "./callBookingQuote";
-import { renderSmsBookingPriceOnlyText, renderSmsBookingQuoteSummary, renderSmsBookingQuoteText } from "./bookingQuotePresentation";
+import { renderSmsBookingPriceOnlyText, renderSmsBookingQuoteSummary } from "./bookingQuotePresentation";
 import { createClaudeCustomerSmsService, type CustomerSmsInput } from "./claudeCustomerSms";
 import { CLAUDE_KNOWLEDGE_BASE_HEADING, createClaudeCustomerSmsGeneratorWithReply } from "./claudeCustomerSmsGeneration";
 import { createClaudeCustomerTasksStore, type CustomerSmsBinding } from "./claudeCustomerTasksStore";
@@ -383,7 +383,8 @@ describe("SMS new-booking quote application: real generator → qualification �
     expect(next.result.outcome).toBe("accepted");
     const preview = previewCallBookingQuote({ pricing, extrasConfirmed: true });
     if (!preview.success) throw Error("Expected canonical price");
-    expect(h.send.mock.calls[1][0].content).toBe(renderSmsBookingQuoteText("Here's your price.", null, createPublicBookingPriceSnapshot(pricing), null));
+    // Owner, 2026-12-08 (sales v5): the quote is laid out like the booking confirmation and ends by inviting them to book.
+    expect(h.send.mock.calls[1][0].content).toBe(renderSmsBookingPriceOnlyText("Here's your price.", null, createPublicBookingPriceSnapshot(pricing), false));
     expect(h.send.mock.calls[1][0].content).toContain(preview.priceFormatted);
     expect(h.send.mock.calls[1][0].content).not.toMatch(/https?:|\/book\//);
     expect(h.send.mock.calls[1][0].content).not.toContain("couldn't finish");
@@ -434,7 +435,7 @@ describe("SMS new-booking quote application: real generator → qualification �
     const preview = previewCallBookingQuote({ pricing: selections, extrasConfirmed: true });
     if (!preview.success) throw Error("Expected synthetic canonical price");
     const response = h.send.mock.calls[1][0].content;
-    expect(response).toBe(renderSmsBookingQuoteText("Here's your price.", null, createPublicBookingPriceSnapshot(selections), null));
+    expect(response).toBe(renderSmsBookingPriceOnlyText("Here's your price.", null, createPublicBookingPriceSnapshot(selections), false));
     expect(response).not.toMatch(/https?:|\/book\//);
     expect(response).toContain(preview.priceFormatted); expect(response).toContain(preview.futureVisitPriceFormatted!);
     expect(response).not.toContain("couldn't finish"); expect(h.tasks()).toEqual([]); expect(h.state().funnels).toEqual([]);
@@ -469,7 +470,10 @@ describe("SMS new-booking quote application: real generator → qualification �
       expect(value.result).toEqual({ outcome: "accepted" }); expect(h.send).toHaveBeenCalledTimes(1);
       const content = h.send.mock.calls[0][0].content;
       // Owner, 2026-12-08: a price request gets the price even without booking details; booking asks for the missing one.
-      expect(content).toBe(action === "quote" ? renderSmsBookingQuoteText(replyText, null, createPublicBookingPriceSnapshot(pricing), null) : question);
+      // Sales v5: the quote shows the day, time and address the customer already gave (a time only with its day).
+      const known = { ...(fields.address ? { address: fields.address } : {}), ...(fields.requestedLocalDate ? { requestedLocalDate: fields.requestedLocalDate,
+        ...(fields.requestedLocalTime ? { requestedLocalTime: fields.requestedLocalTime } : {}) } : {}) };
+      expect(content).toBe(action === "quote" ? renderSmsBookingPriceOnlyText(replyText, null, createPublicBookingPriceSnapshot(pricing), false, false, known) : question);
       if (action === "link") { expect(content.match(/\?/g)).toHaveLength(1); expect(content).not.toMatch(/\$/); }
       expect(content).not.toMatch(/https?:|\/book\/|\{\{|complete your booking/i);
       expect(h.quote()?.fields).not.toHaveProperty(field); expect(h.quote()?.link).toBeNull();
@@ -1609,12 +1613,14 @@ describe("price only: a price request never books (owner, 2026-12-08)", () => {
     expect(value.result).toEqual({ outcome: "accepted" });
     const content = h.send.mock.calls[0][0].content;
     expect(content).toBe(renderSmsBookingPriceOnlyText("Thanks! Here's your price for the deep cleaning.", null, snapshot, true));
-    expect(content).toContain(`Your first-cleaning quote is $${snapshot.breakdown.firstCleaningTotalCents / 100}.`);
+    expect(content).toContain(`💵 First cleaning: $${snapshot.breakdown.firstCleaningTotalCents / 100}`);
     for (const recurrence of ["weekly", "biweekly", "monthly"] as const) {
       const future = createPublicBookingPriceSnapshot({ ...snapshot.input, recurrence }).breakdown.futureVisitTotalCents!;
       expect(content).toContain(`$${future / 100}`);
     }
-    expect(content).toContain("No add-ons selected");
+    // Owner, 2026-12-08 (sales v5): no empty extras section, and never a claim that they declined extras.
+    expect(content).not.toMatch(/No add-ons|Extras:|declin/i);
+    expect(content.endsWith("What day works best to book your first cleaning? 🗓️")).toBe(true);
     expect(content).not.toMatch(/https?:|\/book\/|booked|reserved/i);
     expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]); expect(h.quote()?.link).toBeNull();
     // Undecided frequency is not saved as the customer's choice.
@@ -1642,7 +1648,7 @@ describe("price only: a price request never books (owner, 2026-12-08)", () => {
     expect(withFridge.breakdown.firstCleaningTotalCents).toBeGreaterThan(snapshot.breakdown.firstCleaningTotalCents); // the extra is priced (existing price list)
     const content = h.send.mock.calls[0][0].content;
     expect(content).toBe(renderSmsBookingPriceOnlyText("Here's your price!", null, withFridge, true));
-    expect(content).toContain(`Your first-cleaning quote is $${withFridge.breakdown.firstCleaningTotalCents / 100}.`);
+    expect(content).toContain(`💵 First cleaning: $${withFridge.breakdown.firstCleaningTotalCents / 100}`);
     expect(content).toContain("Inside Fridge");
     expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]);
   });
@@ -1650,8 +1656,8 @@ describe("price only: a price request never books (owner, 2026-12-08)", () => {
     const h = harness();
     await h.turn("Deep clean 1 bed 1 bath, about a 7, and 16 windows please. How much?", { ...priceFacts, extras: [{ id: "interior-windows", quantity: 16 }] }, "quote", { replyText: "Here's your price!" });
     const content = h.send.mock.calls[0][0].content;
-    expect(content).toContain("Your first-cleaning quote is $432.");
-    expect(content).toContain("Extras:\n16 × Interior Windows at $10 each: $160");
+    expect(content).toContain("💵 First cleaning: $432");
+    expect(content).toContain("✨ Extras:\n16 × Interior Windows at $10 each: $160");
     expect(h.state().funnels).toEqual([]);
   });
   it("condition not known yet: the price is for normal condition and says so; nothing is saved as the customer's condition (owner, 2026-12-08)", async () => {
@@ -1659,8 +1665,8 @@ describe("price only: a price request never books (owner, 2026-12-08)", () => {
     const { condition: _condition, ...noCondition } = priceFacts;
     await h.turn("How much for a deep clean of my 1 bed 1 bath?", noCondition, "quote", { replyText: "Happy to help! Here's your price:" });
     const content = h.send.mock.calls[0][0].content;
-    expect(content).toMatch(/^Happy to help! Here's your price:\n\nYour first-cleaning quote is \$227\./);
-    expect(content.endsWith("This price is for a home in normal condition. If it needs more work, let me know and I'll update it.")).toBe(true);
+    expect(content).toMatch(/^Happy to help! Here's your price:\n\n🧹 Service: Deep Cleaning\n🛏️ Home size: 1 bed \/ 1 bath\n💵 First cleaning: \$227\n/);
+    expect(content).toContain("\n\n📝 This price is for a home in normal condition. If it needs more work, let me know and I'll update it.\n\n");
     expect(h.quote()!.fields.condition).toBeUndefined();
     expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]);
   });
