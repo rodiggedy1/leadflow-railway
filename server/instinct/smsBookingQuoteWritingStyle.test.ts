@@ -131,7 +131,9 @@ describe("SMS-only writing instructions", () => {
     const instructions = SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS;
     for (const rule of ["short heading", "each listed extra on its own line", "starting with a relevant emoji as the bullet",
       "plain SMS text, not Markdown, asterisks or dash bullets", "preserve its labels and quantity units",
-      "ask how many", "short option to choose no extras", "with a blank line, not one long paragraph",
+      // Owner, 2026-12-08: the condition question and the extras menu are separate texts now (one sales question per
+      // text), so "Separate the condition question and extras list with a blank line, not one long paragraph" was removed.
+      "ask how many", "short option to choose no extras",
       "Do not re-offer the full extras menu", "actual selections and quantities", "every supported service and both pricing modes",
       "explicit positive whole numbers (1-50)", "no duplicate IDs", "never assume no extras without the customer saying so",
       "don't ask them to confirm again"]) expect(instructions).toContain(rule);
