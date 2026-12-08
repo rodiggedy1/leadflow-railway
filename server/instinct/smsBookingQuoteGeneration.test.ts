@@ -401,10 +401,11 @@ describe("SMS-only additive quote generation", () => {
     expect(JSON.stringify(input)).toBe(before); expect(h.runner).toHaveBeenCalledTimes(1);
     const invalid = structuredClone(result.smsBookingQuote!.update);
     for (const evidence of Object.values(invalid.evidence)) if (evidence) evidence.turnIndex += 1;
-    // Owner, 2026-12-02: evidence pointing at Instinct's own messages is still never used; the quote is left out, the reply kept.
+    // Owner, 2026-12-08: evidence pointing at Instinct's own messages (or nowhere) is still never used; each such fact is
+    // left out on its own and the reply kept (a "collect" answer asks its own next question).
     const kept = await harness({ replyText: result.replyText, task: null, bookingQuote: invalid }).generate(input);
-    expect(kept).not.toHaveProperty("smsBookingQuote"); expect(kept.replyText).toBe(result.replyText);
-    expect(kept.task?.items.some(item => item.title.includes("SMS_QUOTE_EVIDENCE_NOT_CUSTOMER"))).toBe(true);
+    expect(kept.smsBookingQuote?.update.fields).toEqual({}); expect(kept.smsBookingQuote?.update.evidence).toEqual({});
+    expect(kept.replyText).toBe(result.replyText); expect(kept.task).toBeNull();
     expect(JSON.stringify(input)).toBe(before);
   });
 
@@ -635,7 +636,7 @@ describe("SMS-only additive quote generation", () => {
     const h = harness(result), plan = await h.generate(fixture());
     expect(plan.replyText).toBe("Hello"); expect(plan).not.toHaveProperty("smsBookingQuote"); expect(plan).not.toHaveProperty("send");
     expect(h.runner).toHaveBeenCalledTimes(1);
-    if (result.bookingQuote) expect(plan.task?.items.some(item => item.title.includes("was left out"))).toBe(true);
+    if (result.bookingQuote) expect(plan.task?.items.some(item => item.title.includes("No quote was sent"))).toBe(true);
   });
   it.each([
     { replyText: " \n\t", task: null, bookingQuote: null }, { task: null, bookingQuote: null },
@@ -662,7 +663,7 @@ describe("SMS-only additive quote generation", () => {
       const bookingQuote = update(input);
       bookingQuote.evidence.bedrooms = { turnIndex: 1, quote: "service and home details" };
       return active(input, { bookingQuote });
-    }, outcome: "left-out" },
+    }, outcome: "quote" }, // Owner, 2026-12-08: only that fact is left out (below).
     // Owner, 2026-12-01: a non-literal task quote, a price and a web address are no longer invalid (removed from this list).
     { name: "literal field evidence", output: (input: ClaudeCustomerReplyInput) => {
       const bookingQuote = update(input);
@@ -862,15 +863,35 @@ describe("SMS-only additive quote generation", () => {
     Object.assign(bookingQuote.fields, { [key]: "untrusted" });
     Object.assign(bookingQuote.evidence, { [key]: { turnIndex: 2, quote: input.incomingMessage } });
     const plan = await harness(active(input, { bookingQuote })).generate(input);
-    expect(plan).not.toHaveProperty("smsBookingQuote"); expect(JSON.stringify(plan)).not.toContain("untrusted"); expect(plan.task?.items.some(item => item.title.includes("was left out"))).toBe(true);
+    expect(plan).not.toHaveProperty("smsBookingQuote"); expect(JSON.stringify(plan)).not.toContain("untrusted"); expect(plan.task?.items.some(item => item.title.includes("No quote was sent"))).toBe(true);
   });
 
-  // Owner, 2026-12-02: Instinct's own messages are still never quote evidence; the quote is left out and the reply kept.
+  // Owner, 2026-12-08: Instinct's own messages are still never quote evidence. Only that fact is left out (never used or
+  // saved); the rest of the quote is kept and the customer is asked for the missing fact instead of being promised a quote.
   it("never uses assistant-origin field evidence even when the quote is literal", async () => {
     const input = fixture(), bookingQuote = update(input);
     bookingQuote.evidence.bedrooms = { turnIndex: 1, quote: "service and home details" };
     const plan = await harness(active(input, { bookingQuote })).generate(input);
-    expect(plan).not.toHaveProperty("smsBookingQuote"); expect(plan.task?.items.some(item => item.title.includes("SMS_QUOTE_EVIDENCE_NOT_CUSTOMER"))).toBe(true);
+    expect(plan.smsBookingQuote?.update.fields.bedrooms).toBeUndefined(); expect(plan.smsBookingQuote?.update.evidence.bedrooms).toBeUndefined();
+    expect(plan.smsBookingQuote?.update.fields.address).toBe(bookingQuote.fields.address);
+    expect(plan.replyText).toBe("How many bedrooms are there, or is it a studio?"); expect(plan.task).toBeNull();
+  });
+  // Owner, 2026-12-08 (the Destiny Bugg case): a Thumbtack lead where Instinct's first text repeated the request details. The
+  // customer then answers; Instinct cites its own first text for the address. The quote is kept, the address is left out
+  // and asked for, and nothing goes to staff as a failure.
+  it("Thumbtack-style: a detail only Instinct said is left out and asked for; the rest of the quote is kept", async () => {
+    const text = "No extras. 9am arrival is great. And I'd say 5";
+    const history = [
+      { role: "assistant", content: "Hi Destiny! Thanks for your Thumbtack request for a standard cleaning of your 2 bed, 2 bath home at 123 Synthetic Street. Any extras, what arrival time works, and how dirty is it 1-10?" },
+      { role: "customer", content: text, opMsgId: "msg-current", direction: "incoming" },
+    ];
+    const input = fixture(text, history), bookingQuote = update(input, { ...fields, extras: [], extrasConfirmed: true, condition: 5 }, { action: "quote" });
+    bookingQuote.evidence.address = { turnIndex: 0, quote: "123 Synthetic Street" };
+    const plan = await harness(active(input, { bookingQuote, replyText: "Perfect! Let me put your quote together now." })).generate(input);
+    expect(plan.smsBookingQuote?.update.fields.address).toBeUndefined();
+    expect(plan.smsBookingQuote?.update.fields.condition).toBe(5); expect(plan.smsBookingQuote?.update.fields.extrasConfirmed).toBe(true);
+    expect(plan.replyText).toBe("What is the address for your cleaning?"); expect(plan.task).toBeNull();
+    expect(JSON.stringify(plan.smsBookingQuote?.update)).not.toContain("123 Synthetic Street");
   });
   // Owner, 2026-12-02 (#16): the reason quote and each fact's quote no longer have to be word for word.
   it("accepts a fact quote and a reason quote that aren't word for word", async () => {
@@ -885,7 +906,8 @@ describe("SMS-only additive quote generation", () => {
     const input = fixture();
     (input.context.originalConversation as any[])[2].fromPhone = "+12025550124";
     const plan = await harness(active(input)).generate(input);
-    expect(plan).not.toHaveProperty("smsBookingQuote"); expect(plan.task?.items.some(item => item.title.includes("SMS_QUOTE_TURN_IDENTITY_MISMATCH"))).toBe(true);
+    expect(plan).not.toHaveProperty("smsBookingQuote"); expect(plan.task?.items.some(item => item.title === "No quote was sent: the quote didn't match this customer's number. Check the conversation and send the quote by hand.")).toBe(true);
+    expect(JSON.stringify(plan.task)).not.toContain("SMS_QUOTE");
   });
   it("rejects mismatched saved-state identity before knowledge or runner invocation", async () => {
     const input = fixture(), state = advanceSmsBookingQuote(null, update(input), { binding: input.context.binding as ClaudeCustomerSmsGenerationBinding,

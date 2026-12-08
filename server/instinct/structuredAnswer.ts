@@ -9,7 +9,7 @@
  * back into the shape the rest of LeadFlow already uses. When an answer can't be read this way (a refusal or a cut-off answer),
  * the caller falls back to today's lenient reading.
  */
-import { UnusableReplyError } from "./lenientReply";
+import { quoteNotSentNote, UnusableReplyError } from "./lenientReply";
 import { smsBookingQuoteUpdateSchema } from "./smsBookingQuote";
 
 const DATE_OR_EMPTY = "^(\\d{4}-\\d{2}-\\d{2})?$";
@@ -162,7 +162,7 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
       intentEvidenceQuote: answer.bookingQuote.intentEvidenceQuote, fields, evidence };
     const parsed = smsBookingQuoteUpdateSchema.safeParse(update);
     if (parsed.success) bookingQuote = parsed.data;
-    else dropped.push("the quote update (it couldn't be read)");
+    else dropped.push(quoteNotSentNote("unreadable"));
   }
 
   const language = answer.quotePresentationLanguage === "en" || answer.quotePresentationLanguage === "es" ? answer.quotePresentationLanguage : null;

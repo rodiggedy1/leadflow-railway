@@ -218,7 +218,7 @@ function transactionalDb() {
   return { db, queries, writes, events, unhandled, state: () => state, transactions: () => depth, setFault: (value: Fault) => { fault = value; } };
 }
 const memories: ReturnType<typeof transactionalDb>[] = [];
-const leftOut = (h: { tasks: () => Array<{ items: Array<{ title: string }> }> }) => h.tasks().some(task => task.items.some(item => item.title.includes("was left out")));
+const leftOut = (h: { tasks: () => Array<{ items: Array<{ title: string }> }> }) => h.tasks().some(task => task.items.some(item => item.title.includes("No quote was sent")));
 function harness(reuseFactories = false) {
   const memory = transactionalDb(); memories.push(memory);
   let sequence = 0, queued: any = null, afterModel: (() => void) | undefined;
@@ -1317,10 +1317,14 @@ describe("SMS booking quote original intake gates, atomic rollback and submissio
       output.bookingQuote.evidence.bedrooms = { turnIndex: 0, quote: "3 bedrooms" };
     }
     // Owner, 2026-12-02: the reply always goes out. A quote isn't word for word (#16) is accepted; evidence from
-    // Instinct itself or from another customer, phone, conversation or line is still never used (the quote is left out).
+    // Instinct itself or from another customer, phone, conversation or line is still never used.
+    // Owner, 2026-12-08: only that fact is left out; the rest of the quote is saved, no link is made and the customer is
+    // asked for the missing fact (no staff task).
     h.queue(output); expect(await h.run(input)).toEqual({ outcome: "accepted" }); expect(h.send).toHaveBeenCalledTimes(1);
     if (corruption === "nonliteral-evidence" || corruption === "historical-intent") { expect(h.state().funnels).toHaveLength(1); return; }
-    expect(h.state().funnels).toEqual([]); expect(h.quoteRows()).toEqual([]); expect(leftOut(h)).toBe(true);
+    expect(h.state().funnels).toEqual([]); expect(h.quote()?.fields).not.toHaveProperty("bedrooms"); expect(h.quote()?.link).toBeNull();
+    expect(h.quote()?.fields.address).toBe(fullFields.address);
+    expect(h.send.mock.calls[0][0].content).toBe("How many bedrooms are there, or is it a studio?"); expect(leftOut(h)).toBe(false);
   });
 
   it.each(["funnel", "state-insert", "state-save", "task-insert", "task-save", "receipt-prepare", "receipt-insert"] as Fault[])("rolls back all quote/link/task effects when %s persistence fails before submission", async fault => {

@@ -15,7 +15,7 @@ import { createGenerationRecovery } from "./generationRecovery";
 import { createSmsBookingQuotePresentation } from "./bookingQuotePresentation";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import { historyWindowStart } from "./claudeHistoryWindow";
-import { readInstinctAnswer, withDroppedNote } from "./lenientReply";
+import { quoteNotSentNote, readInstinctAnswer, withDroppedNote } from "./lenientReply";
 import { fromStructuredAnswer, SMS_ANSWER_SCHEMA } from "./structuredAnswer";
 import type { SmsCustomerRecords } from "./smsCustomerRecords";
 import {
@@ -246,10 +246,17 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       return withDroppedNote(plan, dropped, binding.inboundText);
     }
-    const update = output.bookingQuote;
+    let update = output.bookingQuote;
     try {
     // Pure validation now; the durable preparation transaction repeats it later.
     const advanced = advanceSmsBookingQuote(previous, update, { binding, originalConversation, nowMs });
+    // Owner, 2026-12-08: a fact that didn't point at the customer's own message is left out of what is saved too; the
+    // customer is asked for it below when it is still needed.
+    if (advanced.unbacked.length) {
+      const fields = { ...update.fields }, evidence = { ...update.evidence };
+      for (const key of advanced.unbacked as (keyof typeof fields)[]) { delete fields[key]; delete evidence[key]; }
+      update = { ...update, fields, evidence };
+    }
     // Owner, 2026-12-01: a price, %, "total", "fee" or web address in Instinct's own words no longer rejects the reply.
     // Owner, 2026-12-02: the old template is only a language hint now; its shape never fails the reply (the quote text
     // itself is always the server's own).
@@ -273,7 +280,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       const code = error instanceof Error ? error.message.slice(0, 60) : "unknown";
       console.warn("[SmsBookingQuote] quote update left out; reply kept", { code });
-      return withDroppedNote(plan, [...dropped, `the quote update (${code})`], binding.inboundText);
+      return withDroppedNote(plan, [...dropped, quoteNotSentNote(code)], binding.inboundText);
     }
     });
     reportQualityComplaint(qualityLabel, binding, options.onQualityComplaint);

@@ -24,7 +24,10 @@ const questions: Partial<Record<keyof SmsBookingQuoteFields, Record<BookingQuote
  * Ordinary collection and fulfilled canonical quotes/links retain their existing copy. */
 export function createSmsBookingQuoteMissingQuestion(advanced: SmsBookingQuoteAdvanceResult,
   action: SmsBookingQuoteUpdate["action"], language: BookingQuotePresentationLanguage = "en"): string | null {
-  if (action === "collect" || (action === "quote" && advanced.preview?.success)
+  // Owner, 2026-12-08: when a fact was just left out (it didn't point at the customer's own message), a quote needs the
+  // full booking facts too, so the customer is asked for it instead of being promised a quote that never comes.
+  const quoteReady = advanced.preview?.success && (advanced.input !== null || !advanced.unbacked?.length);
+  if (action === "collect" || (action === "quote" && quoteReady)
     || (action === "link" && advanced.input !== null && advanced.preview?.success)) return null;
   const field = advanced.missing[0] as keyof SmsBookingQuoteFields | undefined;
   const questionField = field === "extrasConfirmed" && advanced.state.fields.extras?.length === 0 ? "extras" : field;

@@ -109,8 +109,9 @@ describe("saving: a quote that can't be saved is left out, the reply still goes 
     const plan = await prepare(tx, { binding } as any, { replyText: reply, task: null,
       smsBookingQuote: { previous: null, update, originalConversation: input.context.originalConversation, quoteTextTemplate: null } } as any);
     expect(savepoints).toEqual(["open", "closed"]);
-    expect(plan).toEqual({ replyText: reply, task: { title: "Check Instinct's reply (a part was left out)",
-      items: [{ title: "Instinct's answer had a problem, so the quote (SMS_QUOTE_STATE_CONFLICT) was left out. Check the conversation and do it by hand if needed.", evidenceQuote: inbound }] } });
+    // Owner, 2026-12-08: plain words, no codes.
+    expect(plan).toEqual({ replyText: reply, task: { title: "No quote was sent \u2014 send it by hand",
+      items: [{ title: "No quote was sent: the quote couldn't be saved. Check the conversation and send the quote by hand.", evidenceQuote: inbound }] } });
   });
   it("without savepoint support it keeps failing exactly as before (nothing half-saved can remain)", async () => {
     const input = fixture(), binding = input.context.binding as ClaudeCustomerSmsGenerationBinding;

@@ -305,12 +305,17 @@ describe("literal inbound evidence and exact identity binding", () => {
   it("accepts a paraphrased fact quote that still points at a customer message", () => {
     expect(run({ bedrooms: 2 }, { evidence: { bedrooms: { turnIndex: 0, quote: "TWO BEDROOMS" } } }).state.fields.bedrooms).toBe(2);
   });
+  // Owner, 2026-12-08: such a fact is left out on its own (never used); the rest of the quote is kept.
+  const leftOutAlone = (result: ReturnType<typeof advanceSmsBookingQuote>) => {
+    expect(result.state.fields.bedrooms).toBeUndefined(); expect(result.state.evidence?.bedrooms).toBeUndefined();
+    expect(result.unbacked).toEqual(["bedrooms"]); expect(result.missing).toContain("bedrooms");
+  };
   it.each(["assistant", "agent", "office", "system", "tool"])("does not trust %s statements as field evidence", role => {
     const ctx = context(fullText, { originalConversation: [{ role, content: "2 bedrooms" }, { role: "user", content: fullText, opMsgId: "inbound-1" }] });
-    expect(() => advanceSmsBookingQuote(null, update({ bedrooms: 2 }, { evidence: { bedrooms: { turnIndex: 0, quote: "2 bedrooms" } } }), ctx)).toThrow("SMS_QUOTE_EVIDENCE_NOT_CUSTOMER");
+    leftOutAlone(advanceSmsBookingQuote(null, update({ bedrooms: 2 }, { evidence: { bedrooms: { turnIndex: 0, quote: "2 bedrooms" } } }), ctx));
   });
   it.each([1, 999])("rejects nonexistent evidence index %s", turnIndex => {
-    expect(() => run({ bedrooms: 2 }, { evidence: { bedrooms: { turnIndex, quote: "2 bedrooms" } } })).toThrow();
+    leftOutAlone(run({ bedrooms: 2 }, { evidence: { bedrooms: { turnIndex, quote: "2 bedrooms" } } }));
   });
   it("accepts old customer facts at original indices across staff turns", () => {
     const text = "Please send my new cleaning quote.";
@@ -332,7 +337,7 @@ describe("literal inbound evidence and exact identity binding", () => {
         { role: "user", content: "2 bedrooms", ...part },
         { role: "user", content: fullText, opMsgId: "inbound-1" },
       ] });
-      expect(() => advanceSmsBookingQuote(null, update({ bedrooms: 2 }, { evidence: { bedrooms: { turnIndex: 0, quote: "2 bedrooms" } } }), ctx)).toThrow();
+      leftOutAlone(advanceSmsBookingQuote(null, update({ bedrooms: 2 }, { evidence: { bedrooms: { turnIndex: 0, quote: "2 bedrooms" } } }), ctx));
     }
   });
   it.each([

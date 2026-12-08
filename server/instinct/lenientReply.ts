@@ -100,7 +100,7 @@ export function readInstinctAnswer(raw: string, inboundText: string): { value: R
   let bookingQuote: unknown = answer.bookingQuote ?? null;
   if (bookingQuote !== null) {
     const parsed = smsBookingQuoteUpdateSchema.safeParse(bookingQuote);
-    if (!parsed.success) { bookingQuote = null; dropped.push("the quote update (it couldn't be read)"); } else bookingQuote = parsed.data;
+    if (!parsed.success) { bookingQuote = null; dropped.push(quoteNotSentNote("unreadable")); } else bookingQuote = parsed.data;
   }
   const template = text(answer.quoteTextTemplate);
   const language = answer.quotePresentationLanguage === "en" || answer.quotePresentationLanguage === "es" ? answer.quotePresentationLanguage : null;
@@ -110,11 +110,25 @@ export function readInstinctAnswer(raw: string, inboundText: string): { value: R
     ...(typeof answer.cleanerArrivedJob === "string" && answer.cleanerArrivedJob.trim() ? { cleanerArrivedJob: answer.cleanerArrivedJob.trim() } : {}) }, dropped };
 }
 
+const QUOTE_NOT_SENT = "No quote was sent: ";
+/** Plain words for staff when the quote was left out (owner, 2026-12-08): why, and what to do. No codes. */
+export function quoteNotSentNote(code: string): string {
+  const reason = code === "SMS_QUOTE_MISSING_QUESTION" ? "Instinct couldn't tell what to ask the customer next"
+    : /STATE_CONFLICT|BOOKING_IN_USE|BOOKING_CLOSED|BOOKING_LINK_MISSING|INBOUND_ALREADY_ANSWERED/.test(code) ? "the quote couldn't be saved"
+    : /IDENTITY_MISMATCH|BINDING_MISMATCH|INBOUND_MISMATCH/.test(code) ? "the quote didn't match this customer's number"
+    : /MODEL_PRICE|MODEL_URL/.test(code) ? "Instinct tried to set a price or link itself"
+    : "Instinct's quote details couldn't be read";
+  return `${QUOTE_NOT_SENT}${reason}. Check the conversation and send the quote by hand.`;
+}
+
 /** Staff see on a task what was left out of Instinct's answer (the reply itself still goes out). */
 export function withDroppedNote<T extends Pick<CustomerReplyPlan, "task">>(plan: T, dropped: string[], inboundText: string): T {
   if (!dropped.length) return plan;
-  const items = dropped.map(part => ({ title: `Instinct's answer had a problem, so ${part} was left out. Check the conversation and do it by hand if needed.`, evidenceQuote: inboundText }));
-  const task = plan.task ? { ...plan.task, items: [...plan.task.items, ...items] } : { title: "Check Instinct's reply (a part was left out)", items };
+  const items = dropped.map(part => ({ title: part.startsWith(QUOTE_NOT_SENT) ? part
+    : `Instinct's answer had a problem, so ${part} was left out. Check the conversation and do it by hand if needed.`, evidenceQuote: inboundText }));
+  const onlyQuote = dropped.every(part => part.startsWith(QUOTE_NOT_SENT));
+  const task = plan.task ? { ...plan.task, items: [...plan.task.items, ...items] }
+    : { title: onlyQuote ? "No quote was sent — send it by hand" : "Check Instinct's reply (a part was left out)", items };
   return { ...plan, task };
 }
 

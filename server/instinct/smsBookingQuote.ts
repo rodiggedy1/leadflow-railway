@@ -97,6 +97,8 @@ export interface SmsBookingQuoteAdvanceResult {
   input: CreateCustomerBookingLinkInput | null;
   /** Flat field names, suitable for selecting the next natural question. */
   missing: string[];
+  /** Facts in this update left out because they didn't point at one of the customer's own messages (owner, 2026-12-08). */
+  unbacked: string[];
 }
 
 const bindingSchema = z.object({
@@ -183,15 +185,20 @@ export function advanceSmsBookingQuote(
   update: SmsBookingQuoteUpdate,
   context: SmsBookingQuoteContext,
 ): SmsBookingQuoteAdvanceResult {
-  const patch = smsBookingQuoteUpdateSchema.parse(update);
+  const checked = smsBookingQuoteUpdateSchema.parse(update);
   validateConversation(context);
   const { binding, originalConversation } = context;
   // Owner, 2026-12-02 (#16): the quotes no longer have to be word for word (the reason quote and each fact's quote). Each
   // fact must still point at a message from this customer in this conversation.
-  for (const source of Object.values(patch.evidence)) {
+  // Owner, 2026-12-08: a fact that doesn't (for example one Instinct only read in its own earlier message) is left out on
+  // its own; the rest of the quote is kept and the customer is asked for what is still missing. It is never used.
+  const patch: SmsBookingQuoteUpdate = { ...checked, fields: { ...checked.fields }, evidence: { ...checked.evidence } };
+  const unbacked: (keyof SmsBookingQuoteFields)[] = [];
+  for (const key of Object.keys(checked.evidence) as (keyof SmsBookingQuoteFields)[]) {
+    const source = checked.evidence[key];
     if (!source) return fail("SMS_QUOTE_INVALID_EVIDENCE");
-    const turn = originalConversation[source.turnIndex];
-    validateCustomerTurn(turn, binding);
+    try { validateCustomerTurn(originalConversation[source.turnIndex], binding); }
+    catch { unbacked.push(key); delete patch.fields[key]; delete patch.evidence[key]; }
   }
   const previous = state === null ? null : smsBookingQuoteStateSchema.parse(state);
   if (previous && (previous.sessionId !== binding.sessionId || previous.customerPhone !== binding.fromPhone
@@ -273,7 +280,7 @@ export function advanceSmsBookingQuote(
     const { extrasConfirmed: _extras, smsNumberConfirmed: _confirmed, ...canonicalInput } = parsed;
     input = canonicalInput;
   }
-  return { state: next, preview, input, missing: Array.from(new Set(missing)) };
+  return { state: next, preview, input, missing: Array.from(new Set(missing)), unbacked };
 }
 
 /** One text contract for generation AND durable preparation. Email addresses are
