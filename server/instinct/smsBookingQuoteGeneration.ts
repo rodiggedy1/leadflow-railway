@@ -17,6 +17,7 @@ import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQu
 import { historyWindowStart } from "./claudeHistoryWindow";
 import { quoteNotSentNote, readInstinctAnswer, withDroppedNote, withoutQuotePromise } from "./lenientReply";
 import { fromStructuredAnswer, SMS_ANSWER_SCHEMA } from "./structuredAnswer";
+import { conversationSoFar, smsLeadflowFeedback, type SmsLeadflowFeedback } from "./smsSalesContext";
 import type { SmsCustomerRecords } from "./smsCustomerRecords";
 import {
   advanceSmsBookingQuote,
@@ -68,7 +69,8 @@ const extendedReplySchema = customerReplyPlanSchema.extend({
 }).strict();
 type ExtendedReply = z.infer<typeof extendedReplySchema>;
 const fail = (code: string): never => { throw new Error(code); };
-/** Sent above the price when Instinct wanted to book but the customer's agreement didn't check out (owner, 2026-12-08). */
+/** Last resort only (owner, 2026-12-08, sales v3): sent above the price when Instinct, after being told why, still tried to
+ * book without the customer's agreement. Normally Instinct answers in its own words (leadflowFeedback). */
 export const BOOKING_OFFER_TEXT = { en: "Here's your price. Want me to book it for you?", es: "Aquí tienes tu precio. ¿Quieres que te la reserve?" } as const;
 
 const TEMPLATE_INSTRUCTIONS = `SMS BOOKING QUOTE OUTPUT CONTRACT (highest priority, SMS only):
@@ -149,7 +151,9 @@ function modelSmsTurn(turn: any, turnIndex: number): Record<string, unknown> {
 
 /** Passive SMS-only wrapper. The caller must first verify exactConversation.
  * All captures are invocation-local. One saved-agent call plus at most one
- * content recovery; no persistence, sends, classifier or price math. */
+ * content recovery, and at most one feedback round (owner, 2026-12-08: when a
+ * booking or price couldn't be done, Instinct answers again with leadflowFeedback);
+ * no persistence, sends, classifier or price math. */
 export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGenerationOptions) {
   return async function generateSmsBookingQuoteReply(input: ClaudeCustomerReplyInput): Promise<SmsBookingQuoteReplyPlan> {
     const recovery = createGenerationRecovery(options.signal);
@@ -168,7 +172,9 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     let askTeam = false;
     // Confirmation / cleaner-arrived flags from that same final answer (same rule).
     let handled: { confirm: boolean; arrivedJob: string | null } = { confirm: false, arrivedJob: null };
-    const result = await recovery.run(async () => {
+    // Owner, 2026-12-08 (sales v3): what LeadFlow couldn't do with Instinct's first answer, given back to Instinct once.
+    let leadflowFeedback: SmsLeadflowFeedback | null = null;
+    const operation = async (): Promise<SmsBookingQuoteReplyPlan> => {
     if (!recordsLoaded && options.readCustomerRecords) {
       recordsLoaded = true;
       try { records = await options.readCustomerRecords(binding); }
@@ -216,6 +222,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
         // each with its ORIGINAL turnIndex. Evidence is still validated against the full stored history.
         const currentInbound = conversation.findLastIndex(turn => ["user", "customer"].includes(String(turn?.role)));
         const windowStart = historyWindowStart(conversation.length, currentInbound);
+        const awareness = conversationSoFar(conversation);
         // The Thumbtack request is always shown, even in a long conversation.
         const pinned = shift > 0 && windowStart > 0 ? [modelSmsTurn(conversation[0], 0)] : [];
         const indexedPayload = { ...payload, context: { ...modelContext,
@@ -224,6 +231,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
           ...(windowStart - pinned.length > 0 ? { earlierMessagesOmitted: windowStart - pinned.length } : {}),
           originalConversation: [...pinned, ...conversation.slice(windowStart).map((turn, offset) => modelSmsTurn(turn, windowStart + offset))],
           ...(records ? { bookingContext: records.bookingContext, openStaffTasks: records.openStaffTasks, unavailableRecords: records.unavailableRecords } : {}),
+          ...(awareness ? { conversationSoFar: awareness } : {}),
+          ...(leadflowFeedback ? { leadflowFeedback } : {}),
         } };
         request = { ...runnerOptions,
           systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.cleanerToday ? `${SMS_CLEANER_TEXT_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.appointmentConfirmation ? `${SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS}\n\n` : ""}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
@@ -282,15 +291,34 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     const presentation = complete && advanced.preview?.success
       ? createSmsBookingQuotePresentation(advanced.preview.priceSnapshot, true, language)
       : advanced.priceOnly ? createSmsBookingQuotePresentation(advanced.priceOnly.preview.priceSnapshot, false, language) : null;
-    const missingQuestion = createSmsBookingQuoteMissingQuestion(advanced, update.action, language);
-    // Owner, 2026-12-08: Instinct wanted to book but the customer's agreement didn't check out. Nothing is booked; Instinct's
-    // words (written for a booking) are replaced by the price with a plain offer to book, which the customer can say yes to.
+    // Owner, 2026-12-08 (sales v3): Instinct leads the conversation. When it tried to book or price and LeadFlow couldn't
+    // (details still missing, or the customer's agreement didn't check out), nothing is sent: Instinct is told why and answers
+    // the same message again, once, in its own words.
+    const feedback = smsLeadflowFeedback(advanced, update.action);
     if (advanced.bookingBlocked) console.warn(`[SmsBookingQuote] booking not made for session ${binding.sessionId}: ${advanced.bookingBlocked}`);
-    const offerInstead = advanced.bookingBlocked && advanced.priceOnly && missingQuestion === null ? BOOKING_OFFER_TEXT[language] : null;
-    qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
-    return withDroppedNote({ ...plan, replyText: missingQuestion ?? offerInstead ?? plan.replyText,
-      smsBookingQuote: { previous, update, originalConversation: conversation, quoteTextTemplate: presentation,
-        ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } }, dropped, binding.inboundText);
+    // Last resort only: after being told, Instinct still tried to book or price without what that needs (or its second
+    // answer couldn't be had). Its words were written for a booking or a price that isn't coming, so the existing plain
+    // question (or the price with an offer to book) is sent instead.
+    const finish = (): SmsBookingQuoteReplyPlan => {
+      const missingQuestion = createSmsBookingQuoteMissingQuestion(advanced, update.action, language);
+      const offerInstead = advanced.bookingBlocked && advanced.priceOnly && missingQuestion === null ? BOOKING_OFFER_TEXT[language] : null;
+      qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
+      return withDroppedNote({ ...plan, replyText: missingQuestion ?? offerInstead ?? plan.replyText,
+        smsBookingQuote: { previous, update, originalConversation: conversation, quoteTextTemplate: presentation,
+          ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } }, dropped, binding.inboundText);
+    };
+    if (feedback && leadflowFeedback === null) {
+      console.info(`[SmsBookingQuote] ${feedback.notDone} not done for session ${binding.sessionId} (${feedback.reason}); Instinct answers again`);
+      leadflowFeedback = feedback; request = undefined;
+      try { return await operation(); }
+      catch (error) {
+        if (options.signal?.aborted) throw error;
+        console.warn(`[SmsBookingQuote] second answer unavailable for session ${binding.sessionId}; last-resort text used`, { error: error instanceof Error ? error.name : "unknown" });
+        return finish();
+      }
+    }
+    if (feedback) console.warn(`[SmsBookingQuote] ${feedback.notDone} still not possible after feedback for session ${binding.sessionId}; last-resort text used`);
+    return finish();
     } catch (error) {
       // A quote update that can't be used is left out; the reply still goes out (owner, 2026-12-02).
       if (options.signal?.aborted) throw error;
@@ -301,7 +329,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       const promised = update.action === "quote" || update.action === "link";
       return withDroppedNote(promised ? withoutQuotePromise(plan) : plan, [...dropped, quoteNotSentNote(code)], binding.inboundText);
     }
-    });
+    };
+    const result = await recovery.run(operation);
     reportQualityComplaint(qualityLabel, binding, options.onQualityComplaint);
     reportEtaRequest(askTeam, records, binding, options.onEtaRequest);
     reportHandledWork(handled, records, binding, result.task !== null, options.onHandledWork);
