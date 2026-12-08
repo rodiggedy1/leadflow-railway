@@ -20,7 +20,8 @@ import {
   type ClaudeCustomerSmsGenerationBinding,
 } from "./claudeCustomerSmsGeneration";
 import { advanceSmsBookingQuote, SMS_BOOKING_QUOTE_INSTRUCTIONS, type SmsBookingQuoteFields, type SmsBookingQuoteState, type SmsBookingQuoteUpdate } from "./smsBookingQuote";
-import { createSmsBookingQuoteReplyGenerator, SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS, SMS_CUSTOMER_CARD_INSTRUCTIONS, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_ACCESS_INFO_INSTRUCTION, SMS_QUALITY_COMPLAINT_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
+import { PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS } from "./smsProductionQuoteInstructions";
+import { createSmsBookingQuoteReplyGenerator, usesSalesInstructions, SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS, SMS_CUSTOMER_CARD_INSTRUCTIONS, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_ACCESS_INFO_INSTRUCTION, SMS_QUALITY_COMPLAINT_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
 
 const NOW = Date.parse("2026-11-17T17:00:00.000Z");
 const FUTURE_DATE = new Date(NOW + 86400000).toISOString().split("T")[0];
@@ -1342,5 +1343,85 @@ describe("sales v3: Instinct leads, LeadFlow gives feedback (owner, 2026-12-08)"
       { about: "how much cleaning it needs", times: 1, customerTextsSince: 2 },
       { about: "an offer to book", times: 1, customerTextsSince: 1 },
     ] });
+  });
+});
+
+// Owner, 2026-12-08: the sales instructions are isolated. An existing customer's text gets today's production instructions
+// word for word; new leads, an existing customer's new quote in progress, and the answer-again step get the sales instructions.
+describe("existing customers keep the production instructions (owner, 2026-12-08)", () => {
+  type Unavailable = Array<"openStaffTasks" | "bookings">;
+  const records = (bookingContext: Record<string, unknown> | null, extra: Record<string, unknown> = {}) =>
+    ({ openStaffTasks: [], bookingContext, unavailableRecords: [] as Unavailable, ...extra });
+  const existing = records({ customerFound: true, upcomingBooking: { status: "confirmed", date: "2026-11-20" }, mostRecentPastBooking: null });
+  const lead = records({ customerFound: false, upcomingBooking: null, mostRecentPastBooking: null });
+  const quoteState = (link: SmsBookingQuoteState["link"]): SmsBookingQuoteState => ({ version: 1, revision: 1, sessionId: 42, customerPhone: "+12025550123",
+    receivingPhoneNumberId: "PN-actual", quoteId: "quote-1", fields: {}, evidence: {}, link });
+  const BOOKED = { fingerprint: "fingerprint", token: "token", urlPath: "/book/token", firstCleaningTotalCents: 17500 };
+  const OVERLAY = "=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n";
+  const run = async (customer: ReturnType<typeof records>, state: SmsBookingQuoteState | null = null) => {
+    const text = "Hi! For my next cleaning, please use the side door - the front door lock is broken. Thanks!";
+    const input = fixture(text, [{ role: "assistant", content: "Want me to book it for you?" }, { role: "user", content: text, opMsgId: "msg-current" }]);
+    const runner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify({ replyText: "Thanks! I'm adding a note now.", task: null, bookingQuote: null }) }));
+    await createSmsBookingQuoteReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner,
+      smsBookingQuote: { readState: async () => state }, readCustomerRecords: async () => customer })(input);
+    return { system: runner.mock.calls[0][0].systemPrompt, context: JSON.parse(runner.mock.calls[0][0].userPrompt).context };
+  };
+
+  it("the production copy is word for word today's production instructions (main 1d1bb07c)", () => {
+    // Fingerprint of SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS on main 1d1bb07c (15,745 characters).
+    expect(createHash("sha256").update(PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).digest("hex"))
+      .toBe("b3dd41ff452466dfaf28f522dfd9a3d52384799a44558b60a4044bef59849a98");
+    expect(PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).toHaveLength(15745);
+    expect(PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).not.toMatch(/SALES JUDGMENT|bookingIntent|conversationSoFar|leadflowFeedback/);
+    expect(SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).toContain("SALES JUDGMENT");
+  });
+
+  it("who gets which instructions: existing customers production, new leads and new quotes sales", () => {
+    expect(usesSalesInstructions(lead, null, false)).toBe(true);
+    expect(usesSalesInstructions(undefined, null, false)).toBe(true);
+    // A contact without a booking is not an existing customer.
+    expect(usesSalesInstructions(records({ customerFound: true, upcomingBooking: null, mostRecentPastBooking: null }), null, false)).toBe(true);
+    expect(usesSalesInstructions(existing, null, false)).toBe(false);
+    expect(usesSalesInstructions(records({ upcomingBooking: null, mostRecentPastBooking: { status: "completed" } }), null, false)).toBe(false);
+    expect(usesSalesInstructions(records({ upcomingBooking: null, scheduledVisits: [{ date: "2026-11-20" }] }), null, false)).toBe(false);
+    expect(usesSalesInstructions(records({ upcomingBooking: null, customerCard: { bookings: [] } }), null, false)).toBe(false);
+    expect(usesSalesInstructions(records({ upcomingBooking: null }, { returningCustomer: true }), null, false)).toBe(false);
+    // Bookings couldn't be read: today's production instructions.
+    expect(usesSalesInstructions(records(null, { unavailableRecords: ["bookings"] }), null, false)).toBe(false);
+    // An existing customer's new quote in progress, or answering again: sales. A finished (booked) quote isn't in progress.
+    expect(usesSalesInstructions(existing, quoteState(null), false)).toBe(true);
+    expect(usesSalesInstructions(existing, quoteState(BOOKED), false)).toBe(false);
+    expect(usesSalesInstructions(existing, null, true)).toBe(true);
+  });
+
+  it("an existing customer's service text gets the production instructions word for word and no conversationSoFar; the rest of the prompt is unchanged", async () => {
+    const customer = await run(existing), newLead = await run(lead);
+    expect(customer.system.startsWith(`${OVERLAY}${PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}`)).toBe(true);
+    expect(customer.system).not.toContain(SMS_BOOKING_QUOTE_INSTRUCTIONS);
+    expect(customer.system).not.toContain("SALES JUDGMENT");
+    expect(customer.context).not.toHaveProperty("conversationSoFar");
+    expect(newLead.system.startsWith(`${OVERLAY}${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}`)).toBe(true);
+    expect(newLead.context).toHaveProperty("conversationSoFar");
+    // Everything after the quote instructions (access info, book again, customer card, task and booking-change rules) is the same text.
+    const after = (system: string, overlay: string) => system.slice(OVERLAY.length + overlay.length);
+    const leadAsCustomer = await run(records({ ...lead.bookingContext, upcomingBooking: { status: "confirmed", date: "2026-11-20" } }));
+    expect(after(customer.system, PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS)).toBe(after(leadAsCustomer.system, PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS));
+    expect(after(customer.system, PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS)).toBe(after((await run(existing, quoteState(null))).system, SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS));
+  });
+
+  it("an existing customer with a new quote in progress gets the sales instructions; once it is booked, production again", async () => {
+    expect((await run(existing, quoteState(null))).system.startsWith(`${OVERLAY}${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n`)).toBe(true);
+    expect((await run(existing, quoteState(BOOKED))).system.startsWith(`${OVERLAY}${PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n`)).toBe(true);
+  });
+
+  it("an existing customer booking a new cleaning: the answer-again step uses the sales instructions (booking intent), the first answer production", async () => {
+    const input = fixture();
+    const { bookingIntent: _intent, ...withoutIntent } = update(input);
+    const runner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify(active(input, { bookingQuote: withoutIntent })) }));
+    await createSmsBookingQuoteReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner,
+      smsBookingQuote: { readState: async () => null }, readCustomerRecords: async () => existing })(input);
+    expectFeedbackRound(runner);
+    expect(runner.mock.calls[0][0].systemPrompt.startsWith(`${OVERLAY}${PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n`)).toBe(true);
+    expect(runner.mock.calls[1][0].systemPrompt.startsWith(`${OVERLAY}${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n`)).toBe(true);
   });
 });
