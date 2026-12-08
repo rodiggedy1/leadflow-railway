@@ -186,7 +186,7 @@ export function ClaudeSmsConversationTasks({ sessionId, children }: { sessionId:
   return <>
     {children(afterMessage)}
     <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) setSelectedId(null); }}>
-      <DialogContent className="cct-task-popup cct-related-task-dialog" onOpenAutoFocus={focusPopup} onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus({ preventScroll: true }); }}><DialogTitle className="sr-only">Task details</DialogTitle><DialogDescription className="sr-only">Existing task from this SMS conversation</DialogDescription>
+      <DialogContent className="cct-task-popup cct-related-task-dialog" onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor} onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus({ preventScroll: true }); }}><DialogTitle className="sr-only">Task details</DialogTitle><DialogDescription className="sr-only">Existing task from this SMS conversation</DialogDescription>
         <TaskContext.Provider value={{ ...context, onOpenConversation: () => setSelectedId(null) }}>
           {selected && <ClaudeCustomerTaskStreamCard taskId={selected.id} defaultExpanded />}
         </TaskContext.Provider>
@@ -474,9 +474,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     {expanded && <PopupFooterSlot.Provider value={inline ? footerSlot : null}><div className="cct-card-body">
       {!bookingLed && <>
         <PopupRequest kicker={call ? call.provider === "openphone" ? "Phone call" : "AI call" : "email" in task ? "Email" : "Customer request"} title={task.title} />
-        {!call && task.sourceText?.trim() && <PopupMessage label={"email" in task ? "Customer email" : "Customer message"}>{"email" in task && task.email.bodyFormat === "html"
+        {task.sourceText?.trim() && <PopupMessage label={call ? call.provider === "openphone" ? "Call evidence" : "Caller evidence" : "email" in task ? "Customer email" : "Customer message"}>{"email" in task && task.email.bodyFormat === "html"
           ? <div className="cct-verbatim" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(task.sourceText, { USE_PROFILES: { html: true }, FORBID_ATTR: ["style", "color", "bgcolor"] }) }} />
-          : `“${task.sourceText.trim()}”`}</PopupMessage>}
+          : call ? <span className="cct-verbatim">{task.sourceText}</span> : `“${task.sourceText.trim()}”`}</PopupMessage>}
         <PopupCallout tone={handledAt !== null ? "instinct" : done ? "done" : "todo"}
           title={handledAt !== null ? "Completed by Instinct" : done ? `Completed by ${task.completedBy?.name || "staff"}` : "Needs staff · not handled by Instinct"}
           lines={done && task.completionNote ? [task.completionNote] : []}>{checklist}</PopupCallout>
@@ -508,7 +508,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       </DialogContent>
     </Dialog>
     {!inline && <Dialog open={popupOpen} onOpenChange={setPopupOpen}>
-      <DialogContent className="cct-task-popup" onOpenAutoFocus={focusPopup}>
+      <DialogContent className="cct-task-popup" onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor}>
         <DialogTitle className="sr-only">Task: {task.title}</DialogTitle>
         <DialogDescription className="sr-only">{name} · {channel}</DialogDescription>
         {popupOpen && <TaskCard task={task} callerId={callerId} pending={pending} actions={actions} placement={placement} now={now} defaultExpanded
@@ -530,3 +530,5 @@ const initials = (name: string) => name.split(/[^A-Za-z\u00C0-\u024F'’-]+/).fi
 const displayContact = (contact: string) => { const us = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(contact); return us ? `(${us[1]}) ${us[2]}-${us[3]}` : contact; };
 /** The popup itself takes focus when it opens (not its first link or button, which would show a focus ring). */
 const focusPopup = (event: Event) => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true }); };
+/** An editor opened from the popup (Edit booking) closes on Escape by itself; Escape then leaves the task popup open, as before the popup. */
+const keepPopupForEditor = (event: KeyboardEvent) => { if (document.querySelector(".cct-task-popup .bcx-backdrop")) event.preventDefault(); };

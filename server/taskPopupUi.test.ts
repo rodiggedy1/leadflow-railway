@@ -79,9 +79,9 @@ describe("task popup: the card in the list", () => {
   });
   it("the popup reuses the same card (same claim/complete handlers) and the conversation's task dialog uses the same popup", () => {
     const source = readFileSync("client/src/components/ClaudeCustomerTasks.tsx", "utf8");
-    expect(source).toContain('<DialogContent className="cct-task-popup" onOpenAutoFocus={focusPopup}>');
+    expect(source).toContain('<DialogContent className="cct-task-popup" onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor}>');
     expect(source).toContain("{popupOpen && <TaskCard task={task} callerId={callerId} pending={pending} actions={actions} placement={placement} now={now} defaultExpanded");
-    expect(source).toContain('<DialogContent className="cct-task-popup cct-related-task-dialog" onOpenAutoFocus={focusPopup}');
+    expect(source).toContain('<DialogContent className="cct-task-popup cct-related-task-dialog" onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor}');
     // Mark done still goes through the existing confirmation (ticked box) before anything is saved.
     expect(source).toContain("<TaskCompletionConfirm task={task} note={note} pending={busy} error={error} allowed={canComplete}");
     expect(source.match(/actions\.complete\(/g)?.length).toBe(1); expect(source.match(/actions\.claim\(/g)?.length).toBe(2);

@@ -195,3 +195,59 @@ it("a card in the list opens the popup from its ⓘ Details button only (no down
   expect(source).not.toContain('aria-label="Open task" onClick={open}><ChevronDown /></button>');
   expect(source).not.toContain("openFromCard");
 });
+
+// Release check (2026-12-08): the popup must not hide anything staff saw on the card before it. Instinct's summary is shown
+// IN ADDITION to the current warnings, never instead of them.
+describe("nothing staff saw before the popup is hidden", () => {
+  const stopped = { outcome: "open", at: now - 3600_000, done: [], remaining: ["Instinct stopped: the new time is outside the team's hours."], completedAt: null };
+  const skipWith = (record: any, assessment: any = assess()) => [scenarios.skip[0], { ...scenarios.skip[1], record: base({ ...scenarios.skip[1].record, ...record }), assessment }] as [any, any];
+  const render = async (key: string, pair: [any, any], extra: any = {}) => { scenarios[key] = pair; try { return await renderCard(key as any, extra); } finally { delete scenarios[key]; } };
+  it("waiting for approval after Instinct stopped: Instinct's reason AND the current reasons and notes", async () => {
+    const html = await render("x1", skipWith({ autopilot: stopped }, assess({ executable: false, manualReasons: ["The customer has no saved card."], warnings: ["Short gap: the team has another cleaning right before this one."] })));
+    expect(html).toContain('<section class="tp-callout tp-callout-stopped" aria-label="Instinct couldn&#x27;t make this change">');
+    expect(html).toContain("Instinct stopped: the new time is outside the team&#x27;s hours.");
+    expect(html).toContain('<p class="cbc-block-box">The customer has no saved card.</p>');
+    expect(html).toContain('<p class="cbc-note-box">Short gap: the team has another cleaning right before this one.</p>');
+  });
+  it("a book-again request Instinct stopped on still shows why it can't be approved", async () => {
+    const [t, data] = scenarios.again;
+    const html = await render("x2", [t, { ...data, record: { ...data.record, autopilot: stopped } }]);
+    expect(html).toContain('<section class="tp-callout tp-callout-stopped"');
+    expect(html).toContain('<p class="cbc-block-box">Customer has an existing monthly schedule. Confirm whether this is an additional cleaning.</p>');
+  });
+  it("changed but not verified, after Instinct: both Instinct's part AND the not-verified warning", async () => {
+    const html = await render("x3", skipWith({ status: "verification_failed", execution: exec(chg({ kind: "skip_visit" })),
+      verification: { outcome: "mismatch", method: "direct_readback", explanation: "The appointment still shows as scheduled.", checkedAt: now, attempts: 1 },
+      autopilot: { ...stopped, remaining: ["Check the booking."] } }));
+    expect(html).toContain('aria-label="Instinct did part of this · still to do"');
+    expect(html).toContain('aria-label="Changed · not verified"');
+    expect(html).toContain("The appointment still shows as scheduled.");
+  });
+  it("a confirmation that may have been sent, after Instinct: both callouts", async () => {
+    const html = await render("x4", skipWith({ status: "verified", execution: exec(chg({ kind: "skip_visit" })), verification: verified,
+      confirmation: { text: "x", status: "uncertain", by: AI, at: now }, autopilot: { ...stopped, remaining: ["Check whether the confirmation was sent."] } }));
+    expect(html).toContain('aria-label="Instinct did part of this · still to do"');
+    expect(html).toContain('aria-label="The confirmation may have been sent"');
+  });
+  it("why Instinct didn't do it stays visible after staff made the change", async () => {
+    const html = await render("x5", skipWith({ status: "closed", execution: exec(chg({ kind: "skip_visit" }), { by: { id: "11", name: "Ana" } }), verification: verified,
+      confirmation: { text: "x", status: "sent", by: { id: "11", name: "Ana" }, at: now },
+      autopilot: { outcome: "not_run", at: now - 7200_000, done: [], remaining: ["Automatic skips are switched off."], completedAt: null } }));
+    expect(html).toContain('aria-label="Completed by Ana"');
+    expect(html).toContain('aria-label="Not done automatically by Instinct"');
+    expect(html).toContain("Automatic skips are switched off.");
+  });
+  it("a phone-call task shows the caller's words in the popup, as the card's Call evidence did", async () => {
+    const html = await render("x6", [task({ id: 903, sessionId: null, title: "Add the oven", sourceText: "Caller: Please add the oven to Friday.",
+      call: { provider: "openphone", providerCallId: "SYNTHETIC", voiceCallId: 77, transcript: "Caller: Please add the oven to Friday.", recordingUrl: null, callbackTaskIds: [] },
+      reply: { text: "", status: "not_applicable", providerMessageId: null } }), null]);
+    expect(html).toContain('<figure class="tp-message"><figcaption>Call evidence</figcaption><blockquote><span class="cct-verbatim">Caller: Please add the oven to Friday.</span></blockquote></figure>');
+  });
+  it("Edit booking opens on top of the popup and fits inside it; Escape closes the editor first, then the popup", () => {
+    const css = readFileSync("client/src/components/claude-customer-tasks.css", "utf8"), source = readFileSync("client/src/components/ClaudeCustomerTasks.tsx", "utf8");
+    expect(css).toContain(".cct-task-popup .bcx-backdrop { z-index: 20; border-radius: 20px; }");
+    expect(css).toContain(".cct-task-popup .bcx-modal { max-height: 100%; }");
+    expect(source).toContain('const keepPopupForEditor = (event: KeyboardEvent) => { if (document.querySelector(".cct-task-popup .bcx-backdrop")) event.preventDefault(); };');
+    expect(count(source, "onEscapeKeyDown={keepPopupForEditor}")).toBe(2);
+  });
+});
