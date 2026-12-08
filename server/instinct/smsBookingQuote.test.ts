@@ -711,7 +711,14 @@ describe("additive SMS overlay and side-effect-free dependency surface", () => {
       // every quote ends with a natural closing question that invites them to book. Replaces "a price needs no name, address,
       // date, time, frequency or extras".
       "it doesn't need a name, address, date or time", "the condition is part of every price", "offer the full extras menu once",
-      "Never silently assume no extras", "ask whether the customer wants one-time, weekly, biweekly (every 2 weeks) or monthly cleaning rather than defaulting",
+      "Never silently assume no extras", "always ask whether the customer wants one-time, weekly, biweekly (every 2 weeks) or monthly cleaning, unless they've already said",
+      // Owner, 2026-12-08 (sales v5 rehearsal ①): asking about frequency is mandatory; an answer is not. Showing the regular-
+      // cleaning prices is no substitute. Replaces "...monthly cleaning rather than defaulting" and "Ask once; don't hold back a
+      // price the customer asked for right away to ask it first (that quote shows the regular-cleaning options and savings)".
+      "Asking is a required part of every sales conversation (we actively sell regular cleaning); getting an answer is not.",
+      "Showing the regular-cleaning prices in the quote is never a substitute for asking.",
+      "if they're undecided, don't know or don't want to answer, that's fine; never ask about frequency again, leave recurrence out, and continue without holding back the price.",
+      "settled and you've asked about frequency, send the quote",
       "Removing repetition never means skipping a useful sales question", "use the customer's first name", "send the quote (its closing question asks for the day), then get the rest and book", "is booked right away (the booking text shows the price)",
       "What day works best to book your first cleaning?",
       // Owner, 2026-12-08 (sales v5 rehearsal): once the customer has agreed, the remaining details are collected and the
