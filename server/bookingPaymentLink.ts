@@ -6,11 +6,10 @@
  * Safeguards:
  *  - The link carries the booking and payment-record ids plus 24 random bytes; it works only while its stored row exists,
  *    is unused and unexpired, and the booking's phone still matches.
- *  - Only booked appointments (needs_attention / confirmed / completed) paid by card, with no card or an expired card, and
- *    no hold or charge in progress. A working card is never replaced. Bookings marked Check (invoice) can get a link too
- *    (owner, 2026-12-04: Check is sometimes chosen to book first and collect the card later); once the card is saved the
- *    booking is a card booking, as for any card saved through this link. Cash App bookings cannot. A card Stripe declined
- *    can be replaced through the link too (owner, 2026-12-04).
+ *  - Every booking can get a link, whatever its status, payment method or card (owner, 2026-12-08: "a payment link should
+ *    not be dependent on anything"). The new card replaces the booking's card for future pre-authorizations; nothing is
+ *    charged. A hold or charge already in progress is left exactly as it is: it stays on the card it was placed on, and
+ *    the booking's payment status and method are not touched while it is in progress. A paid (captured) booking stays paid.
  *  - Stripe objects carry their own labels (never bookingId / bookingPaymentProfileId), so the Stripe webhook's booking
  *    handler ignores them: no booking status change and no booking-confirmation messages.
  *  - The card is saved only after Stripe proves the SetupIntent for THIS link succeeded with THIS card.
@@ -19,11 +18,10 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, gt, like, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { bookingFunnelRecords, bookingPaymentProfiles, bookings, cardAuthTokens, leadflowJobs, paymentAuthorizations, stripeCustomers } from "../drizzle/schema";
+import { bookingFunnelRecords, bookingPaymentProfiles, bookings, cardAuthTokens, leadflowJobs, stripeCustomers } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { syncNativeBookingPaymentState } from "./bookingLifecycleService";
 import { cardExpired, LAUNCH27_CARD_CONSENT_VERSION } from "./launch27CardMigration";
-import { parseVisitNotes, visitNotesPrefix } from "./visitPaymentNotes";
 
 type Db = NonNullable<Awaited<ReturnType<typeof import("./db").getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -34,11 +32,7 @@ export const PAYMENT_LINK_PREFIX = "bp1_";
 export const PAYMENT_LINK_SOURCE = "leadflow_booking_payment_link";
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const REUSE_MIN_LEFT_MS = 24 * 60 * 60 * 1000;
-const BOOKED = new Set(["needs_attention", "confirmed", "completed"]);
 const IN_PROGRESS = new Set(["authorized", "charge_pending", "authorization_pending", "capture_pending", "action_required"]);
-const NO_CARD_STATUSES = new Set(["not_started", "failed", "setup_pending"]);
-// "invoice" is the Check option (owner, 2026-12-04): book first, collect the card later with this link.
-const CARD_METHODS = new Set(["card", "apple_pay", "google_pay", "invoice"]);
 
 export class PaymentLinkError extends Error {
   constructor(public code: "NOT_FOUND" | "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN", message: string) { super(message); }
@@ -79,41 +73,50 @@ export function paymentLinkOrigin(): string {
 }
 export const paymentLinkUrl = (token: string) => `${paymentLinkOrigin()}/add-payment/${token}`;
 
-// ── Who can get a link ────────────────────────────────────────────────────────
-export type LinkEligibility = { ok: true; reason: "no_card" | "expired" | "declined" } | { ok: false; reason: string };
-export function linkEligibility(booking: Pick<Booking, "status" | "paymentStatus" | "paymentMethod">, profile: Profile | null | undefined, activeVisitPayment: boolean, now = new Date()): LinkEligibility {
-  if (!profile) return { ok: false, reason: "This booking has no payment record; it needs review." };
-  if (!BOOKED.has(booking.status)) return { ok: false, reason: booking.status === "pending_payment" ? "The customer never finished this booking." : "Only active bookings can get a payment link." };
-  if (!CARD_METHODS.has(booking.paymentMethod)) return { ok: false, reason: "This booking is paid with Cash App." };
-  if (IN_PROGRESS.has(profile.paymentStatus) || IN_PROGRESS.has(booking.paymentStatus)) return { ok: false, reason: "A hold or charge is in progress on this booking." };
-  if (activeVisitPayment) return { ok: false, reason: "An appointment of this booking has a hold or charge in progress." };
-  if (profile.stripePaymentMethodId) {
-    // Owner, 2026-12-04: after a decline the customer can be sent a link to put in another card.
-    if (profile.paymentStatus === "failed") return { ok: true, reason: "declined" };
-    if (!cardExpired({ expMonth: profile.cardExpMonth, expYear: profile.cardExpYear }, now)) return { ok: false, reason: "This booking already has a working card." };
-    return profile.paymentStatus === "card_on_file" || profile.paymentStatus === "captured" ? { ok: true, reason: "expired" } : { ok: false, reason: "The booking's payment record needs review." };
-  }
-  return NO_CARD_STATUSES.has(profile.paymentStatus) ? { ok: true, reason: "no_card" } : { ok: false, reason: "The booking's payment record needs review." };
+// ── Every booking can get a link (owner, 2026-12-08) ─────────────────────────
+/** What the booking's card looks like now: only a label for staff and the customer page, never a reason to refuse. */
+export type LinkReason = "no_card" | "expired" | "declined" | "card_on_file";
+export type LinkEligibility = { ok: true; reason: LinkReason };
+export function linkEligibility(_booking: Pick<Booking, "status" | "paymentStatus" | "paymentMethod">, profile: Profile | null | undefined, now = new Date()): LinkEligibility {
+  if (!profile?.stripePaymentMethodId) return { ok: true, reason: "no_card" };
+  if (profile.paymentStatus === "failed") return { ok: true, reason: "declined" };
+  if (cardExpired({ expMonth: profile.cardExpMonth, expYear: profile.cardExpYear }, now)) return { ok: true, reason: "expired" };
+  return { ok: true, reason: "card_on_file" };
 }
 
-async function hasActiveVisitPayment(q: Db | Tx, bookingId: number): Promise<boolean> {
-  const rows = await q.select({ notes: paymentAuthorizations.notes, status: paymentAuthorizations.status }).from(paymentAuthorizations)
-    .where(like(paymentAuthorizations.notes, `${visitNotesPrefix(bookingId)}%`));
-  return rows.some(row => parseVisitNotes(row.notes)?.bookingId === bookingId && (row.status === "pending_card" || row.status === "authorized"));
-}
+/** A hold or charge in progress on the booking itself: the saved card's details change, its payment status and method don't. */
+export const paymentInProgress = (booking: Pick<Booking, "paymentStatus">, profile: Pick<Profile, "paymentStatus">) =>
+  IN_PROGRESS.has(profile.paymentStatus) || IN_PROGRESS.has(booking.paymentStatus);
 async function loadTarget(q: Db | Tx, bookingId: number, lock = false) {
   const bookingQuery = q.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
   const [booking] = await (lock ? bookingQuery.for("update") : bookingQuery);
   if (!booking) return refuse("NOT_FOUND", "Booking not found.");
   const profileQuery = q.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, bookingId)).limit(1);
   const [profile] = await (lock ? profileQuery.for("update") : profileQuery);
-  return { booking, profile: profile ?? null, activeVisitPayment: await hasActiveVisitPayment(q, bookingId) };
+  return { booking, profile: profile ?? null };
+}
+
+/** The booking's payment record, created like the payment buttons do if it is missing (every booking normally has one). */
+async function ensureProfile(db: Db, booking: Booking): Promise<Profile> {
+  const find = async () => (await db.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1))[0];
+  const existing = await find();
+  if (existing) return existing;
+  const [funnel] = await db.select({ id: bookingFunnelRecords.id }).from(bookingFunnelRecords).where(eq(bookingFunnelRecords.bookingId, booking.id)).limit(1);
+  if (!funnel) return refuse("CONFLICT", "This booking is missing its payment record. Please tell the developer which booking this is.");
+  const now = new Date();
+  try {
+    await db.insert(bookingPaymentProfiles).values({ bookingId: booking.id, funnelRecordId: funnel.id, paymentStatus: "not_started", version: 1, createdAt: now, updatedAt: now });
+  } catch (error) {
+    const candidate = error as { code?: string; errno?: number; message?: string };
+    if (!(candidate.code === "ER_DUP_ENTRY" || candidate.errno === 1062 || candidate.message?.includes("Duplicate entry") === true)) throw error;
+  }
+  return (await find()) ?? refuse("CONFLICT", "This booking's payment record couldn't be created. Please try again.");
 }
 
 /** Staff view: can this booking get a link, and why not. */
 export async function paymentLinkState(db: Db, bookingId: number, now = new Date()) {
   const target = await loadTarget(db, bookingId);
-  const eligibility = linkEligibility(target.booking, target.profile, target.activeVisitPayment, now);
+  const eligibility = linkEligibility(target.booking, target.profile, now);
   return { bookingId, eligible: eligibility.ok, reason: eligibility.reason,
     card: target.profile?.stripePaymentMethodId && target.profile.cardLast4 ? { brand: target.profile.cardBrand, last4: target.profile.cardLast4 } : null };
 }
@@ -135,10 +138,9 @@ export function paymentLinkMessage(customerName: string, url: string): string {
 }
 
 export async function createPaymentLink(db: Db, bookingId: number, now = Date.now()) {
-  const target = await loadTarget(db, bookingId);
-  const eligibility = linkEligibility(target.booking, target.profile, target.activeVisitPayment, new Date(now));
-  if (!eligibility.ok) return refuse("CONFLICT", eligibility.reason);
-  const { booking, profile } = target as { booking: Booking; profile: Profile };
+  const { booking } = await loadTarget(db, bookingId);
+  const profile = await ensureProfile(db, booking);
+  const eligibility = linkEligibility(booking, profile, new Date(now));
   const start = linkTokenStart(booking.id, profile.id);
   const open = (await db.select().from(cardAuthTokens).where(and(like(cardAuthTokens.token, `${start}%`),
     eq(cardAuthTokens.used, 0), gt(cardAuthTokens.expiresAt, now + REUSE_MIN_LEFT_MS), eq(cardAuthTokens.customerPhone, booking.customerPhone))).limit(5))
@@ -165,8 +167,6 @@ export async function sendPaymentLink(db: Db, input: { bookingId: number; token:
   if (row.expiresAt <= now) return refuse("CONFLICT", "This link has expired. Create it again.");
   const target = await loadTarget(db, input.bookingId);
   if (target.profile?.id !== decoded.profileId || target.booking.customerPhone !== row.customerPhone) return refuse("CONFLICT", "The booking's customer or payment record changed. Create the link again.");
-  const eligibility = linkEligibility(target.booking, target.profile, target.activeVisitPayment, new Date(now));
-  if (!eligibility.ok) return refuse("CONFLICT", eligibility.reason);
   const { assertReviewedHandoffMessage, submitReviewedHandoffSms } = await import("./internalBookingHandoffRouter");
   try { assertReviewedHandoffMessage(input.message, paymentLinkUrl(input.token)); }
   catch (error) { return refuse("BAD_REQUEST", (error as Error).message); }
@@ -197,9 +197,7 @@ async function openLink(q: Db | Tx, token: string, lock = false) {
 function assertUsable(link: Awaited<ReturnType<typeof openLink>>, now: number) {
   if (link.row.used) return refuse("CONFLICT", "This link has already been used. Your card is saved.");
   if (link.row.expiresAt <= now) return refuse("FORBIDDEN", "This link has expired. Please ask us for a new link.");
-  const eligibility = linkEligibility(link.booking, link.profile, link.activeVisitPayment, new Date(now));
-  if (!eligibility.ok) return refuse("CONFLICT", "This booking doesn't need a card right now. Please contact us if you think this is wrong.");
-  return eligibility;
+  return linkEligibility(link.booking, link.profile, new Date(now));
 }
 const todayEastern = (now: number) => new Date(now).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 
@@ -262,7 +260,10 @@ export async function confirmPaymentLink(db: Db, stripe: LinkStripe, input: { to
     const link = await openLink(tx, input.token, true);
     assertUsable(link, now);
     const { booking, profile } = link;
-    const paymentStatus = profile.paymentStatus === "captured" ? "captured" : "card_on_file";
+    // A hold or charge in progress is left exactly as it is (it stays on the card it was placed on); a paid booking stays paid.
+    const inProgress = paymentInProgress(booking, profile);
+    const paymentStatus = inProgress ? profile.paymentStatus : profile.paymentStatus === "captured" ? "captured" : "card_on_file";
+    const bookingPaymentStatus = inProgress || booking.paymentStatus === "captured" ? booking.paymentStatus : paymentStatus;
     const at = new Date(now);
     // Like the /pay card link, this page shows no booking agreement, so none is recorded. A replaced Launch27 card's label is cleared.
     const consent = profile.consentVersion === LAUNCH27_CARD_CONSENT_VERSION ? { consentVersion: null, consentText: null, consentAcceptedAt: null } : {};
@@ -272,8 +273,9 @@ export async function confirmPaymentLink(db: Db, stripe: LinkStripe, input: { to
       version: sql`${bookingPaymentProfiles.version} + 1`, updatedAt: at }).where(and(eq(bookingPaymentProfiles.id, profile.id), eq(bookingPaymentProfiles.version, profile.version)));
     if (Number((updated as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? (updated as unknown as { affectedRows?: number }).affectedRows ?? 0) !== 1)
       refuse("CONFLICT", "The booking changed while saving. Please try again.");
-    await syncNativeBookingPaymentState(tx, { bookingId: booking.id, paymentStatus, paymentBrand: card.brand, paymentLast4: card.last4 });
-    if (booking.paymentMethod !== wallet) await tx.update(bookings).set({ paymentMethod: wallet, updatedAt: at }).where(eq(bookings.id, booking.id));
+    await syncNativeBookingPaymentState(tx, { bookingId: booking.id, paymentStatus: bookingPaymentStatus, paymentBrand: card.brand, paymentLast4: card.last4 });
+    const keepMethod = inProgress || (booking.paymentMethod === "cashapp" && booking.paymentStatus === "captured");
+    if (!keepMethod && booking.paymentMethod !== wallet) await tx.update(bookings).set({ paymentMethod: wallet, updatedAt: at }).where(eq(bookings.id, booking.id));
     await tx.update(bookingFunnelRecords).set({ stripeCustomerId: customerId, stripePaymentMethodId: pm.id, paymentBrand: card.brand, paymentLast4: card.last4, updatedAt: at })
       .where(eq(bookingFunnelRecords.bookingId, booking.id));
     const saved = { phone: booking.customerPhone, name: booking.customerName, stripeCustomerId: customerId, stripePaymentMethodId: pm.id,

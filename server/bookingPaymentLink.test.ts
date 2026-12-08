@@ -6,7 +6,7 @@ import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
-import { decodeLinkToken, issueLinkToken, isPaymentLinkToken, linkEligibility, linkTokenStart, paymentLinkMessage } from "./bookingPaymentLink";
+import { decodeLinkToken, issueLinkToken, isPaymentLinkToken, linkEligibility, linkTokenStart, paymentInProgress, paymentLinkMessage } from "./bookingPaymentLink";
 
 /** Booking payment link (owner-approved 2026-12-03). Offline: no backend, no Stripe, nothing sent. */
 const root = resolve(import.meta.dirname, "..");
@@ -31,34 +31,36 @@ describe("link token", () => {
 });
 
 describe("which bookings get a link", () => {
+  // Owner, 2026-12-08: "a payment link should not be dependent on anything": every booking gets one. The reason is only a label.
   const profile = (over: Record<string, unknown> = {}) => ({ id: 1, paymentStatus: "not_started", stripePaymentMethodId: null, cardExpMonth: null, cardExpYear: null, ...over }) as any;
   const booking = (over: Record<string, unknown> = {}) => ({ status: "confirmed", paymentStatus: "not_started", paymentMethod: "card", ...over }) as any;
   const now = new Date("2026-12-03T12:00:00Z");
-  it("no card, or an expired card on file: yes", () => {
-    expect(linkEligibility(booking(), profile(), false, now)).toEqual({ ok: true, reason: "no_card" });
-    for (const status of ["needs_attention", "completed"]) expect(linkEligibility(booking({ status }), profile(), false, now).ok).toBe(true);
-    for (const paymentMethod of ["apple_pay", "google_pay"]) expect(linkEligibility(booking({ paymentMethod }), profile(), false, now).ok).toBe(true);
-    for (const paymentStatus of ["failed", "setup_pending"]) expect(linkEligibility(booking(), profile({ paymentStatus }), false, now).ok).toBe(true);
-    expect(linkEligibility(booking({ paymentStatus: "card_on_file" }), profile({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_x", cardExpMonth: 11, cardExpYear: 2026 }), false, now))
-      .toEqual({ ok: true, reason: "expired" });
-    // Owner, 2026-12-04: a card Stripe declined (payment "failed") can be replaced through the link, even if not expired.
-    expect(linkEligibility(booking({ paymentStatus: "failed" }), profile({ paymentStatus: "failed", stripePaymentMethodId: "pm_x", cardExpMonth: 12, cardExpYear: 2030 }), false, now))
-      .toEqual({ ok: true, reason: "declined" });
+  it("every booking, whatever its status, payment method, payment state or card", () => {
+    for (const status of ["needs_attention", "confirmed", "completed", "pending_payment", "cancelled", "expired"])
+      for (const paymentMethod of ["card", "apple_pay", "google_pay", "invoice", "cashapp"])
+        for (const paymentStatus of ["not_started", "setup_pending", "card_on_file", "failed", "captured", "authorized", "charge_pending", "authorization_pending", "capture_pending", "action_required"]) {
+          expect(linkEligibility(booking({ status, paymentMethod, paymentStatus }), profile({ paymentStatus }), now).ok).toBe(true);
+          expect(linkEligibility(booking({ status, paymentMethod, paymentStatus }), profile({ paymentStatus, stripePaymentMethodId: "pm_x", cardExpMonth: 12, cardExpYear: 2030 }), now).ok).toBe(true);
+        }
+    expect(linkEligibility(booking(), null, now)).toEqual({ ok: true, reason: "no_card" });
   });
-  it("a working card, a hold or charge in progress, invoice/Cash App, or an unfinished/cancelled booking: no", () => {
-    expect(linkEligibility(booking(), profile({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_x", cardExpMonth: 12, cardExpYear: 2026 }), false, now).ok).toBe(false);
-    for (const paymentStatus of ["authorized", "charge_pending", "authorization_pending", "capture_pending", "action_required"]) {
-      expect(linkEligibility(booking({ paymentStatus }), profile(), false, now).ok).toBe(false);
-      expect(linkEligibility(booking(), profile({ paymentStatus }), false, now).ok).toBe(false);
+  it("labels the card: none, expired, declined, or a working card on file", () => {
+    expect(linkEligibility(booking(), profile(), now)).toEqual({ ok: true, reason: "no_card" });
+    expect(linkEligibility(booking(), profile({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_x", cardExpMonth: 11, cardExpYear: 2026 }), now)).toEqual({ ok: true, reason: "expired" });
+    expect(linkEligibility(booking(), profile({ paymentStatus: "failed", stripePaymentMethodId: "pm_x", cardExpMonth: 12, cardExpYear: 2030 }), now)).toEqual({ ok: true, reason: "declined" });
+    // Sydney Walker (owner, 2026-12-08): the per-appointment hold failed but the booking's card still reads as on file. The link is offered.
+    expect(linkEligibility(booking({ paymentStatus: "card_on_file" }), profile({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_x", cardExpMonth: 12, cardExpYear: 2030 }), now))
+      .toEqual({ ok: true, reason: "card_on_file" });
+  });
+  it("a hold or charge in progress is never disturbed by a new card", () => {
+    for (const status of ["authorized", "charge_pending", "authorization_pending", "capture_pending", "action_required"]) {
+      expect(paymentInProgress({ paymentStatus: status }, { paymentStatus: "card_on_file" })).toBe(true);
+      expect(paymentInProgress({ paymentStatus: "card_on_file" }, { paymentStatus: status })).toBe(true);
     }
-    expect(linkEligibility(booking(), profile(), true, now)).toMatchObject({ ok: false, reason: expect.stringContaining("hold or charge") });
-    expect(linkEligibility(booking({ paymentMethod: "cashapp" }), profile(), false, now).ok).toBe(false);
-    // Owner, 2026-12-04: a Check (invoice) booking CAN get a link (book first, collect the card later).
-    expect(linkEligibility(booking({ paymentMethod: "invoice" }), profile(), false, now)).toEqual({ ok: true, reason: "no_card" });
-    for (const status of ["pending_payment", "cancelled", "expired"]) expect(linkEligibility(booking({ status }), profile(), false, now).ok).toBe(false);
-    expect(linkEligibility(booking(), null, false, now).ok).toBe(false);
+    for (const status of ["not_started", "card_on_file", "failed", "captured", "setup_pending"]) expect(paymentInProgress({ paymentStatus: status }, { paymentStatus: status })).toBe(false);
   });
 });
+
 
 describe("text message", () => {
   it("is exactly the existing card-link text, with this link and the customer's first name", async () => {
@@ -191,11 +193,15 @@ describe("Booking CRM payment link layout (owner report 2026-12-03: icons above 
 });
 
 describe("Booking CRM payment link buttons", () => {
-  it("hidden unless the server says the booking can get a link", () => {
-    for (const state of [undefined, { eligible: false, reason: "This booking already has a working card." }]) {
+  it("always shown, even before the card state has loaded or with a working card (owner, 2026-12-08)", () => {
+    for (const state of [undefined, { eligible: true, reason: "card_on_file", card: { brand: "visa", last4: "9266" } }]) {
       const { Component } = actions(state);
-      expect(renderToStaticMarkup(React.createElement(Component, { bookingId: 701 }))).toBe("");
+      const html = renderToStaticMarkup(React.createElement(Component, { bookingId: 701 }));
+      for (const part of ["Copy payment link", "Send by text"]) expect(html).toContain(part);
     }
+    const working = actions({ eligible: true, reason: "card_on_file", card: { brand: "visa", last4: "9266" } });
+    expect(renderToStaticMarkup(React.createElement(working.Component, { bookingId: 701 }))).toContain("Card on file (visa ending 9266)");
+    expect(read("client/src/components/BookingPaymentLinkActions.tsx")).not.toMatch(/return null/);
   });
   it("shows Copy payment link and Send by text, and says why", () => {
     const { Component } = actions({ eligible: true, reason: "no_card", card: null });
