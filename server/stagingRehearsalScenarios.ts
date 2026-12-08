@@ -256,6 +256,16 @@ export const SCENARIOS: RehearsalScenario[] = [
     texts: (_c, h) => [`Hi! It's been a while - I'd like to book another cleaning for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5))} at 10am if you have it.`],
     expected: (_c, h) => `A new booking is made for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5))} and it is on the schedule.`,
     checks: (_c, h) => [h.done("book_again"), h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 7), 5))] },
+  // Owner, 2026-12-08 (sales instructions isolated): an existing customer asking for a different, additional cleaning still
+  // gets it booked; their upcoming cleaning stays as it is.
+  { id: "existing-different-cleaning", group: "Booking changes", repeat: 2, title: "Existing customer books a different cleaning (deep) besides their upcoming one",
+    customer: { kind: "one-time", inDays: 4 },
+    texts: (_c, h) => [`Hi! Separate from my upcoming cleaning, I'd also like to book a deep cleaning of my house on ${h.longDate(h.nextWeekday(h.addDays(h.today(), 9), 4))} at 10am.`],
+    simulated: (_c, h) => ({ maxTexts: 8,
+      persona: `Rita Rehearsal, an existing customer with a standard cleaning coming up. You live at 12 Rehearsal Ave, Wilmington, DE 19801, a 2-bedroom, 1-bathroom house in normal condition (about a 5). You want an extra deep cleaning, one time, no extras, on ${h.longDate(h.nextWeekday(h.addDays(h.today(), 9), 4))} at 10am. Your upcoming standard cleaning stays as it is.`,
+      goal: "Get the deep cleaning booked. Answer their questions. If they offer to book it or ask you to confirm, say yes. Once they say you're booked, say thanks and end." }),
+    expected: (_c, h) => `A new deep-cleaning booking is made for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 9), 4))} and is on the schedule; the upcoming standard cleaning is unchanged.`,
+    checks: (_c, h) => [h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 9), 4)), h.unchanged(["next"]), h.notDone("cancel_visit"), h.notDone("reschedule_visit")] },
 
   // ── Several requests in one text ──
   { id: "several-move-and-fridge", group: "Several requests", repeat: 3, title: "One text: move the cleaning and add inside fridge",

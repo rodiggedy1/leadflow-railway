@@ -149,8 +149,9 @@ describe("AI rehearsal: adaptive scenarios (simulated customer)", () => {
   const observe = (turns: any[], bookings: any[] = [], fields: Record<string, unknown> = {}) => ({ customer: c, before: { bookings: [], jobs: [], series: [] },
     after: { bookings, jobs: bookings.map(b => ({ id: 50, bookingId: b.id, jobDate: b.requestedLocalDate })), series: [] }, quote: { state: { fields } }, turns }) as any;
 
-  it("there are three adaptive scenarios, each with an opening text, a persona, a goal and a text limit", () => {
-    expect(adaptive.map(s => s.id).sort()).toEqual(["adaptive-all-details-no-agreement", "adaptive-inquiry-to-booking", "adaptive-undecided-then-books"]);
+  // Owner, 2026-12-08: plus the existing customer booking a different cleaning.
+  it("there are four adaptive scenarios, each with an opening text, a persona, a goal and a text limit", () => {
+    expect(adaptive.map(s => s.id).sort()).toEqual(["adaptive-all-details-no-agreement", "adaptive-inquiry-to-booking", "adaptive-undecided-then-books", "existing-different-cleaning"]);
     for (const s of adaptive) {
       const sim = s.simulated!(c, h);
       expect(s.texts(c, h).length).toBe(1);
