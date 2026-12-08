@@ -142,8 +142,9 @@ run("Booking payment link", { timeout: 300_000 }, () => {
     await expect(api.confirm({ token: link.token, paymentMethodId: "pm_other" })).rejects.toThrow(/already been used/);
     expect(await api.open({ token: link.token })).toMatchObject({ status: "done", card: { last4: "4242" } });
     await expect(api.startSetup({ token: link.token })).rejects.toThrow(/already been used/);
-    expect(await api.state({ bookingId: c.b })).toMatchObject({ eligible: false });
-    await expect(api.create({ bookingId: c.b })).rejects.toThrow(/working card/);
+    // Owner, 2026-12-08: the link is still offered with a working card, and a fresh one can be made to replace it.
+    expect(await api.state({ bookingId: c.b })).toMatchObject({ eligible: true, reason: "card_on_file", card: { last4: "4242" } });
+    expect((await api.create({ bookingId: c.b })).token).not.toBe(link.token);
     // Launch27 "Undo" has nothing to undo here (this card wasn't brought over).
     expect((await (await migration()).undoCards({ bookingIds: [c.b], confirmed: true }))[0].result).toBe("refused");
   });
@@ -191,23 +192,90 @@ run("Booking payment link", { timeout: 300_000 }, () => {
     expect(await profileOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_check_1", cardLast4: "1881" });
     expect(await bookingOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", paymentMethod: "card", status: bookingBefore.status, firstCleaningTotalCents: bookingBefore.firstCleaningTotalCents });
     expect(await db.select().from(paymentAuthorizations)).toEqual([]); // nothing charged or held
-    expect(await api.state({ bookingId: c.b })).toMatchObject({ eligible: false }); // a working card is never replaced
+    expect(await api.state({ bookingId: c.b })).toMatchObject({ eligible: true, reason: "card_on_file" }); // still offered (owner, 2026-12-08)
   });
 
-  it("refuses: working card, Cash App, a hold in progress, unfinished booking, wrong/expired/changed links, and Stripe proof for another link", async () => {
+  // Owner, 2026-12-08: "a payment link should not be dependent on anything".
+  const saveCard = async (bookingId: number, pm: string, last4: string) => {
     const api = await linkApi();
+    expect(await api.state({ bookingId })).toMatchObject({ eligible: true });
+    const link = await api.create({ bookingId });
+    expect(await api.open({ token: link.token })).toMatchObject({ status: "open" });
+    const { clientSecret } = await api.startSetup({ token: link.token });
+    fake.succeed(clientSecret, pm, last4);
+    expect(await api.confirm({ token: link.token, paymentMethodId: pm })).toEqual({ cardBrand: "visa", cardLast4: last4 });
+  };
+  it("every booking gets a link: working card after a failed hold (Sydney), Cash App, unfinished, cancelled; nothing charged", async () => {
+    // Sydney Walker: a working card on file, the appointment's pre-authorization failed. The link replaces the card.
+    fake.state.customers.set("cus_syd", { id: "cus_syd" });
+    const sydney = await booking();
+    await db.update(bookingPaymentProfiles).set({ paymentStatus: "card_on_file", stripeCustomerId: "cus_syd", stripePaymentMethodId: "pm_syd_old", cardBrand: "visa", cardLast4: "9266",
+      cardExpMonth: 12, cardExpYear: new Date().getFullYear() + 3 }).where(eq(bookingPaymentProfiles.bookingId, sydney.b));
+    await db.update(bookings).set({ paymentStatus: "card_on_file" }).where(eq(bookings.id, sydney.b));
+    const { visitNotes } = await import("./visitPaymentNotes");
+    const sydneyVisit = (await visitsOf(sydney.b))[0];
+    await db.insert(paymentAuthorizations).values({ customerPhone: sydney.phone, stripeCustomerId: "cus_syd", stripePaymentMethodId: "pm_syd_old", amountCents: 15215, status: "failed",
+      notes: visitNotes(sydney.b, sydneyVisit.id, {}) } as any);
+    expect(await (await linkApi()).state({ bookingId: sydney.b })).toMatchObject({ eligible: true, reason: "card_on_file", card: { last4: "9266" } });
+    await saveCard(sydney.b, "pm_syd_new", "4111");
+    expect(await profileOf(sydney.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_syd_new", cardLast4: "4111" });
+    // Cash App, not yet paid: the card is saved and it becomes a card booking.
     const cashApp = await booking();
     await db.update(bookings).set({ paymentMethod: "cashapp" }).where(eq(bookings.id, cashApp.b));
-    await expect(api.create({ bookingId: cashApp.b })).rejects.toThrow(/Cash App/);
-    const unfinished = await booking();
-    await db.update(bookings).set({ status: "pending_payment" }).where(eq(bookings.id, unfinished.b));
-    expect(await api.state({ bookingId: unfinished.b })).toMatchObject({ eligible: false });
+    await saveCard(cashApp.b, "pm_cash_1", "1001");
+    expect(await bookingOf(cashApp.b)).toMatchObject({ paymentMethod: "card", paymentStatus: "card_on_file" });
+    // Cash App, already paid: the card is saved for later; the booking stays paid by Cash App.
+    const paid = await booking();
+    await db.update(bookings).set({ paymentMethod: "cashapp", paymentStatus: "captured" }).where(eq(bookings.id, paid.b));
+    await saveCard(paid.b, "pm_cash_2", "1002");
+    expect(await bookingOf(paid.b)).toMatchObject({ paymentMethod: "cashapp", paymentStatus: "captured" });
+    expect(await profileOf(paid.b)).toMatchObject({ stripePaymentMethodId: "pm_cash_2", cardLast4: "1002" });
+    // An unfinished or cancelled booking: card saved, the booking's status is never changed.
+    for (const status of ["pending_payment", "cancelled"]) {
+      const other = await booking();
+      await db.update(bookings).set({ status }).where(eq(bookings.id, other.b));
+      await saveCard(other.b, `pm_${status}`, "2002");
+      expect(await bookingOf(other.b)).toMatchObject({ status, paymentStatus: "card_on_file" });
+    }
+    expect((await db.select().from(paymentAuthorizations)).map(row => row.status)).toEqual(["failed"]); // nothing charged or held
+    expect(network.calls).toEqual([]);
+  });
+
+  it("a hold in progress stays exactly as it was when the customer saves a new card", async () => {
+    // A held appointment: the hold row is untouched and stays on the card it was placed on.
+    for (const id of ["cus_held", "cus_bh"]) fake.state.customers.set(id, { id });
     const held = await booking();
+    await db.update(bookingPaymentProfiles).set({ paymentStatus: "card_on_file", stripeCustomerId: "cus_held", stripePaymentMethodId: "pm_held", cardBrand: "visa", cardLast4: "5555",
+      cardExpMonth: 12, cardExpYear: new Date().getFullYear() + 3 }).where(eq(bookingPaymentProfiles.bookingId, held.b));
+    await db.update(bookings).set({ paymentStatus: "card_on_file" }).where(eq(bookings.id, held.b));
     const visit = (await visitsOf(held.b))[1];
     const { visitNotes } = await import("./visitPaymentNotes");
     await db.insert(paymentAuthorizations).values({ customerPhone: held.phone, stripeCustomerId: "cus_held", stripePaymentMethodId: "pm_held", amountCents: 18000, status: "authorized",
-      notes: visitNotes(held.b, visit.id, {}) } as any);
-    expect(await api.state({ bookingId: held.b })).toMatchObject({ eligible: false, reason: expect.stringContaining("hold or charge") });
+      stripePaymentIntentId: "pi_held", notes: visitNotes(held.b, visit.id, {}) } as any);
+    const holdBefore = (await db.select().from(paymentAuthorizations))[0];
+    await saveCard(held.b, "pm_after_hold", "6006");
+    expect((await db.select().from(paymentAuthorizations))[0]).toEqual(holdBefore);
+    expect(await profileOf(held.b)).toMatchObject({ stripePaymentMethodId: "pm_after_hold", cardLast4: "6006", paymentStatus: "card_on_file" });
+    // A booking-level hold in progress: the new card's details are saved, the hold's status and the payment method are not touched.
+    const bookingHold = await booking();
+    await db.update(bookingPaymentProfiles).set({ paymentStatus: "authorized", stripeCustomerId: "cus_bh", stripePaymentMethodId: "pm_bh", stripePaymentIntentId: "pi_bh", cardBrand: "visa",
+      cardLast4: "7007", cardExpMonth: 12, cardExpYear: new Date().getFullYear() + 3 }).where(eq(bookingPaymentProfiles.bookingId, bookingHold.b));
+    await db.update(bookings).set({ paymentStatus: "authorized", paymentMethod: "apple_pay" }).where(eq(bookings.id, bookingHold.b));
+    await saveCard(bookingHold.b, "pm_bh_new", "8008");
+    expect(await profileOf(bookingHold.b)).toMatchObject({ paymentStatus: "authorized", stripePaymentIntentId: "pi_bh", stripePaymentMethodId: "pm_bh_new", cardLast4: "8008" });
+    expect(await bookingOf(bookingHold.b)).toMatchObject({ paymentStatus: "authorized", paymentMethod: "apple_pay" });
+  });
+
+  it("a booking missing its payment record gets one, then a link", async () => {
+    const c = await booking();
+    await db.delete(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, c.b));
+    expect(await (await linkApi()).state({ bookingId: c.b })).toMatchObject({ eligible: true, reason: "no_card" });
+    await saveCard(c.b, "pm_new_record", "3003");
+    expect(await profileOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_new_record" });
+  });
+
+  it("refuses only broken links: wrong/expired/changed links, and Stripe proof for another link", async () => {
+    const api = await linkApi();
 
     // Links: tampered, another booking's id, expired, phone changed.
     const c = await booking(), other = await booking();

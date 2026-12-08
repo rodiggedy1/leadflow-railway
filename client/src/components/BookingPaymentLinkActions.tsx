@@ -6,11 +6,18 @@ import "./visit-payment-actions.css";
 import "./booking-payment-link-actions.css";
 
 /**
- * Payment link in the Booking CRM's Payment section (owner-approved 2026-12-03), for any booking with no card or an
- * expired card. "Copy payment link" only copies. "Send by text" shows the existing card-link message for review and sends
+ * Payment link in the Booking CRM's Payment section (owner-approved 2026-12-03), on EVERY booking, whatever its card or
+ * payment state (owner, 2026-12-08). "Copy payment link" only copies. "Send by text" shows the existing card-link message for review and sends
  * it only after "Confirm & send". The customer's card (or Apple Pay / Google Pay) is saved onto this booking; nothing is charged.
  */
 type Link = { token: string; url: string; message: string; customerPhone: string };
+type LinkState = { reason: string; card: { brand: string | null; last4: string } | null };
+const cardLabel = (data: LinkState | undefined) => {
+  if (!data) return "Card link";
+  const card = data.card ? `${data.card.brand ?? "card"} ending ${data.card.last4}` : "";
+  if (data.reason === "expired" || data.reason === "declined") return `Card ${data.reason}${card ? ` (${card})` : ""}`;
+  return data.reason === "card_on_file" && card ? `Card on file (${card}) · send a link to replace it` : "No card on file";
+};
 
 export function BookingPaymentLinkActions({ bookingId }: { bookingId: number }) {
   const state = trpc.bookingPaymentLink.state.useQuery({ bookingId }, { retry: false, staleTime: 15_000 });
@@ -18,8 +25,8 @@ export function BookingPaymentLinkActions({ bookingId }: { bookingId: number }) 
   const send = trpc.bookingPaymentLink.send.useMutation({ onError: error => toast.error(error.message) });
   const [review, setReview] = useState<Link | null>(null);
   const [message, setMessage] = useState("");
+  // Always shown (owner, 2026-12-08); the card state is only a label.
   const data = state.data;
-  if (!data?.eligible) return null;
   const busy = create.isPending || send.isPending;
 
   const copy = async () => {
@@ -41,7 +48,7 @@ export function BookingPaymentLinkActions({ bookingId }: { bookingId: number }) 
 
   return <div className="bpl-actions" data-payment-link="true">
     <p className="bcr-visit-payment">
-      <em>{data.reason === "expired" || data.reason === "declined" ? `Card ${data.reason}${data.card ? ` (${data.card.brand ?? "card"} ending ${data.card.last4})` : ""}` : "No card on file"}</em>
+      <em>{cardLabel(data)}</em>
       <button type="button" disabled={busy} onClick={() => { void copy().catch(() => undefined); }}><Copy size={12} /> Copy payment link</button>
       <button type="button" disabled={busy || review !== null} onClick={() => { void startText().catch(() => undefined); }}><MessageSquare size={12} /> Send by text</button>
     </p>
