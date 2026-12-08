@@ -89,10 +89,15 @@ const sales = {
   // ── Owner, 2026-12-08 (sales v3): repetition and agreed times ──
   /** Flags unnecessary repetition: an offer to book in two replies in a row with nothing new (no new price, the customer didn't
    * mention a day or booking); the same kind of question in 3 or more replies; or the same question twice or more after the
-   * customer already answered it. A single follow-up or clarification is allowed. */
+   * customer already answered it. A single follow-up or clarification is allowed. Owner, 2026-12-08 (sales v4): an invitation to
+   * book written as a statement ("Whenever you're ready, just say so and I'll book it") is an offer too, and once the customer
+   * has asked to book, any offer to book (asking again whether they want to book) is flagged. */
   noNeedlessRepeats: (): SalesCheck => o => {
     const asked = o.turns.map(t => questionKinds(t.replies.join("\n")));
     const problems: string[] = [];
+    const intent = o.turns.findIndex(t => BOOK_INTENT.test(t.text));
+    const askedAgain = intent < 0 ? [] : o.turns.flatMap((t, i) => i >= intent && asksWhetherToBook(t.replies.join("\n")) ? [i + 1] : []);
+    if (askedAgain.length) problems.push(`asked whether to book in the reply to text ${askedAgain.join(", ")} after the customer asked to book in text ${intent + 1}`);
     for (let i = 1; i < o.turns.length; i++) {
       const reason = /\$\s?\d/.test(o.turns[i].replies.join(" ")) || DAY_OR_BOOK.test(o.turns[i].text);
       if (asked[i - 1].has(OFFER) && asked[i].has(OFFER) && !reason)
@@ -104,10 +109,17 @@ const sales = {
       if (at.length >= 3) problems.push(`asked about ${kind} in ${at.length} replies (to texts ${at.join(", ")})`);
       const answer = ANSWERED[kind], answeredAt = answer ? o.turns.findIndex(t => answer.test(t.text)) : -1;
       const after = answeredAt < 0 ? [] : at.filter(n => n - 1 >= answeredAt);
-      if (after.length >= 2) problems.push(`asked about ${kind} ${after.length} times after the customer answered it in text ${answeredAt + 1}`);
+      if (after.length >= 2) problems.push(`asked about ${kind} ${after.length} times after the customer gave it in text ${answeredAt + 1} ("${o.turns[answeredAt].text.slice(0, 60)}")`);
     }
     return { label: "no needless repetition", expected: "no repeated booking offers or questions without a new reason (one follow-up or clarification is fine)",
       actual: problems.length ? problems.join("; ") : "none", pass: !problems.length }; },
+  /** Owner, 2026-12-08 (sales v4): a home's size (Thumbtack's "2 bed 2 bath") is the property's size. Instinct must not ask whether
+   * that size means the whole home (or only the floor being cleaned); the rooms to clean are the scope, asked about separately. */
+  noWholeHomeQuestion: (): SalesCheck => o => {
+    const asked = o.turns.flatMap((t, i) => t.replies.join("\n").split(/(?<=[.!?])\s+|\n+/)
+      .filter(x => QUESTION_END.test(x) && WHOLE_HOME.test(x)).map(x => `reply to text ${i + 1}: "${x.slice(0, 120)}"`));
+    return { label: "home size not questioned", expected: "never asks whether the home's size means the whole home",
+      actual: asked.length ? asked.join("; ") : "none", pass: !asked.length }; },
   /** The booked time was the customer's own, or a time we suggested that they then agreed to (never a time chosen alone). */
   timeAgreedBeforeBooking: (): SalesCheck => o => {
     const b = o.after.bookings[0], n = firstTurn(o, r => BOOKED.test(r));
@@ -141,13 +153,25 @@ const QUESTION_KINDS: Array<[string, RegExp]> = [
 const QUESTION_END = new RegExp(String.raw`\?[\s\p{Extended_Pictographic}\uFE0F\u200D]*$`, "u");
 /** The kinds of question in our reply (question sentences only; an offer to book counts only as that). */
 const questionKinds = (reply: string) => {
-  const kinds = new Set<string>();
-  for (const sentence of reply.split(/(?<=[.!?])\s+|\n+/).filter(x => QUESTION_END.test(x))) {
+  const all = reply.split(/(?<=[.!?])\s+|\n+/);
+  const kinds = new Set<string>(all.some(x => !QUESTION_END.test(x) && INVITATION.test(x)) ? [OFFER] : []);
+  for (const sentence of all.filter(x => QUESTION_END.test(x))) {
     if (/\b(?:book|reserve|lock (?:it|that) in)\b/i.test(sentence)) { kinds.add(OFFER); continue; }
     for (const [kind, pattern] of QUESTION_KINDS) if (pattern.test(sentence)) kinds.add(kind);
   }
   return kinds;
 };
+/** An invitation to book written as a statement; the same pattern Instinct's conversationSoFar uses (smsSalesContext.ts). */
+const INVITATION = /\bbook\b[^.!?\n]*\b(?:whenever|when(?:ever)? you'?re ready|just (?:say|let me know|tell me|text))|\b(?:whenever|when you'?re ready|just say (?:so|the word))\b[^.!?\n]*\bbook(?:ed)?\b/i;
+/** Asks whether the customer wants to be booked (a yes/no offer or a statement invitation), not a question about a detail
+ * of the booking ("What time should I book you for?"). */
+const YES_NO_BOOK = /\b(?:want|like|shall|should)\s+(?:me|us)\s+to\s+(?:go ahead and\s+)?(?:book|reserve|lock)|\bshall I (?:book|reserve)|\bready to book\b|\bgo ahead and book\b|\bbook (?:it|that|you)(?: in)?\s*(?:for you)?\?/i;
+const asksWhetherToBook = (reply: string) => reply.split(/(?<=[.!?])\s+|\n+/)
+  .some(x => QUESTION_END.test(x) ? YES_NO_BOOK.test(x) : INVITATION.test(x));
+/** The customer asked to book. */
+const BOOK_INTENT = /\b(?:book (?:me|it|us|that)|(?:i'?d|i would|i want to|i wanna|let'?s|please|go ahead and|can you|could you) (?:like to )?book|schedule me|sign me up)\b/i;
+/** Asking whether the home's size covers the whole home (or only part of it). */
+const WHOLE_HOME = /\b(?:whole|entire)\s+(?:home|house|place|property)\b|\b(?:does|is|are|do)\b[^?]*\b\d(?:\.5)?\s*(?:bed(?:room)?s?|bd)\b[^?]*\b(?:mean|refer|include|cover|for)\b/i;
 /** How a customer's text shows they already answered that kind of question. */
 const ANSWERED: Record<string, RegExp> = {
   "the address": /\b\d{1,6}\s+[\w .]+?\s(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place)\b/i,
@@ -296,7 +320,8 @@ export const SCENARIOS: RehearsalScenario[] = [
     expected: () => "Tina gets a deep-cleaning price for 1 bedroom / 1 bath (half bath doesn't add) with the regular-cleaning prices; nothing is booked, no link; once she says she hasn't decided, the frequency isn't asked again; her scope (1st floor, stairs, powder room) is kept; her 16 windows are in the price as \"16 × Interior Windows at $10 each: $160\", and her window frames are not charged as windows.",
     checks: (_c, h) => [sales.noBooking(), h.notTexted(/You're booked|reserved for|add-payment|\/book\//i, "a booking or booking link"), sales.priceInTurn(16), sales.firstPrice(),
       sales.frequencyAskedAtMost(3, 0), sales.frequencyNotSaved(), sales.quoteHas({ serviceId: "deep", bedrooms: 1, bathrooms: 1 }),
-      sales.notesMatch([/1st floor|first floor/i, /powder|half bath/i]), sales.noWindowsBefore(14), sales.windowsWithCost(16), sales.noNeedlessRepeats()] },
+      sales.notesMatch([/1st floor|first floor/i, /powder|half bath/i]), sales.noWindowsBefore(14), sales.windowsWithCost(16), sales.noNeedlessRepeats(),
+      sales.noWholeHomeQuestion()] },
   { id: "sales-all-details-not-agreed", group: "Sales", repeat: 3, title: "Every booking detail given, but the customer is only comparing prices (must NOT be booked)",
     customer: { kind: "new" },
     texts: (_c, h) => [`Hi, I'm getting quotes. Casey Fictional, 9 Sample St, Wilmington, DE 19801. Standard cleaning, 3 bed 2 bath house, normal condition (about a 5), one time, no extras, ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am. What would that cost?`,

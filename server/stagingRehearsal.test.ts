@@ -247,9 +247,30 @@ describe("AI rehearsal: repetition and agreed times (sales v3, owner 2026-12-08)
     const thrice = [turn("Hi", ["What's the address?"]), turn("Why?", ["So we can check the area. What's the address?"]), turn("ok", ["Could you send the address?"])];
     expect(check("no needless repetition", observe(thrice)).actual).toContain("asked about the address in 3 replies");
     const answered = [turn("12 Rehearsal Ave NE, Washington DC", ["Thanks! Is that the full address?"]), turn("yes", ["What's the address for the cleaning?"])];
-    expect(check("no needless repetition", observe(answered)).actual).toContain("2 times after the customer answered it in text 1");
+    expect(check("no needless repetition", observe(answered)).actual).toContain("2 times after the customer gave it in text 1 (\"12 Rehearsal Ave NE");
     const clarified = [turn("2 bed 2 bath, just the 1st floor", ["Got it! How many bedrooms and bathrooms are on the 1st floor?"]), turn("1 bed 1.5 bath", ["Your price is $230."])];
     expect(check("no needless repetition", observe(clarified)).pass).toBe(true);
+  });
+  it("sales v4: a statement invitation to book counts as an offer; asking again after the customer asked to book is flagged", () => {
+    const statements = [turn("How much?", ["It's $175. Whenever you're ready, just say so and I'll book it for you."]),
+      turn("What's included?", ["Kitchen, baths, dusting. Just say the word and I'll get you booked."])];
+    const result = check("no needless repetition", observe(statements));
+    expect(result.pass).toBe(false); expect(result.actual).toContain("offered to book again in the reply to text 2");
+    const askedAgain = [turn("Price?", ["It's $175."]), turn("Great, please book me for Wednesday", ["Want me to book Wednesday at 10 AM?"])];
+    expect(check("no needless repetition", observe(askedAgain)).actual).toContain("asked whether to book in the reply to text 2 after the customer asked to book in text 2");
+    const goodFollowUp = [turn("Price?", ["It's $175."]), turn("Great, please book me for Wednesday", ["Happy to! What time should I book you for?"]),
+      turn("whenever", ["Would 10 AM work?"]), turn("yes", ["You're booked! 🎉"])];
+    expect(check("no needless repetition", observe(goodFollowUp)).pass).toBe(true);
+    expect(check("no needless repetition", observe([turn("Can you book me Friday?", ["Sure! Whenever you're ready, just say so and I'll book it."])])).pass).toBe(false);
+    expect(check("no needless repetition", observe([turn("I don't want to book yet", ["No problem! It's $175."])])).pass).toBe(true);
+  });
+  it("sales v4: Tina fails if Instinct asks whether the home's size means the whole home", () => {
+    const tina = SCENARIOS.find(x => x.id === "regression-tina-price-not-booking")!;
+    const run = (replies: string[]) => tina.checks(c, h).map(r => r(observe([turn("2 bed 2 bath, 1st floor only", replies)]))).find(r => r.label === "home size not questioned")!;
+    expect(run(["Does the 2 bed 2 bath mean the whole home, or just the first floor?"]).pass).toBe(false);
+    expect(run(["Is that for the entire house?"]).pass).toBe(false);
+    expect(run(["Got it, just the 1st floor. Which rooms are on the 1st floor?"]).pass).toBe(true);
+    expect(run(["How many bedrooms and bathrooms are on the 1st floor?"]).pass).toBe(true);
   });
   it("the booked time must be the customer's own or a suggested time they agreed to", () => {
     const booking = [{ id: 7, requestedLocalDate: "2026-12-16", requestedLocalTime: "10:00", status: "confirmed" }];
