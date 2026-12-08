@@ -149,9 +149,10 @@ describe("AI rehearsal: adaptive scenarios (simulated customer)", () => {
   const observe = (turns: any[], bookings: any[] = [], fields: Record<string, unknown> = {}) => ({ customer: c, before: { bookings: [], jobs: [], series: [] },
     after: { bookings, jobs: bookings.map(b => ({ id: 50, bookingId: b.id, jobDate: b.requestedLocalDate })), series: [] }, quote: { state: { fields } }, turns }) as any;
 
-  // Owner, 2026-12-08: plus the existing customer booking a different cleaning.
-  it("there are four adaptive scenarios, each with an opening text, a persona, a goal and a text limit", () => {
-    expect(adaptive.map(s => s.id).sort()).toEqual(["adaptive-all-details-no-agreement", "adaptive-inquiry-to-booking", "adaptive-undecided-then-books", "existing-different-cleaning"]);
+  // Owner, 2026-12-08: plus the existing customer booking a different cleaning, and the five sales v5 example conversations.
+  it("the adaptive scenarios each have an opening text, a persona, a goal and a text limit", () => {
+    expect(adaptive.map(s => s.id).sort()).toEqual(["adaptive-all-details-no-agreement", "adaptive-inquiry-to-booking", "adaptive-undecided-then-books", "existing-different-cleaning",
+      "sales5-details-up-front", "sales5-impatient", "sales5-not-sure-frequency", "sales5-quick-price", "sales5-wants-to-book"]);
     for (const s of adaptive) {
       const sim = s.simulated!(c, h);
       expect(s.texts(c, h).length).toBe(1);
@@ -185,7 +186,7 @@ describe("AI rehearsal: adaptive scenarios (simulated customer)", () => {
     expect(calls).toBe(1);
     await expect(nextSimulatedCustomerText(sim, [] as any, { create: async () => ({ stop_reason: "max_tokens", content: [] }) as any })).rejects.toThrow(/stopped early/);
   });
-  it("inquiry -> booking: passes only when a price came first and a booking was really made within 6 texts", () => {
+  it("inquiry -> booking: passes only when a price came first and a booking was really made within 7 texts", () => {
     const s = SCENARIOS.find(x => x.id === "adaptive-inquiry-to-booking")!;
     const date = h.nextWeekday(h.addDays(h.today(), 5), 2);
     const turns = [turn("Hi! How much?", ["What size is it?"]), turn("2 bed 1 bath", ["Your first-cleaning quote is $175. Want me to book it for you?"]),
@@ -345,5 +346,58 @@ describe("how many times a scenario runs", () => {
     expect(rehearsalRunsFor({ repeat: 10 }, { mode: "quick", withRepeats: true })).toBe(10);
     expect(rehearsalRunsFor({ repeat: 10 }, { mode: "full" })).toBe(10);
     expect(rehearsalRunsFor({ repeat: 0 }, { mode: "quick", withRepeats: true })).toBe(1);
+  });
+});
+
+// Owner, 2026-12-08 (sales v5): the normal sales qualification is back. The five example conversations check that the
+// condition, the extras menu and the frequency come before the quote (unless already given), and that the quote is laid out
+// like the booking confirmation and ends with a closing question inviting them to book.
+describe("AI rehearsal: sales v5 conversations", () => {
+  const c: TestCustomer = { kind: "new", phone: "+14455550103", name: "Rohan Rehearsal (Fictional)", bookingId: null, jobs: {}, next: "", next2: "", next3: "", price: 0 };
+  const h = helpers({ current: c });
+  const turn = (text: string, replies: string[]) => ({ text, replyStatus: "SENT", replyError: null, replies, teamTexts: [], changes: [], tasks: [], seconds: 1 });
+  const observe = (turns: any[], fields: Record<string, unknown> = {}, bookings: any[] = []) => ({ customer: c, before: { bookings: [], jobs: [], series: [] },
+    after: { bookings, jobs: [], series: [] }, quote: { state: { fields } }, turns }) as any;
+  const menu = "How much cleaning does it need (1 to 10)? 1 = already clean, 5 = normal, 10 = heavy buildup.\n\nWould you like any extras?\n🗄️ Inside Cabinets\n🧊 Inside Fridge\n🔥 Inside Oven\n"
+    + "🪟 Interior Windows (how many?)\n🏠 Basement\n📦 One Hour of Organizing\n🧺 Laundry (how many loads?)\n🧽 Wipe Walls\n🚗 Sweep Garage\nOr no extras, that's fine too!";
+  const quote = "Perfect, thanks Morgan! 😊 Here's your quote:\n\n🧹 Service: Deep Cleaning\n🛏️ Home size: 3 bed / 2 bath\n💵 First cleaning: $459\n\n"
+    + "🔁 Save with regular cleaning (each cleaning after the first):\nWeekly: $306 (20% off)\nEvery 2 weeks: $325 (15% off)\nMonthly: $345 (10% off)\n\nWhat day works best to book your first cleaning? 🗓️";
+  const results = (id: string, o: any) => SCENARIOS.find(s => s.id === id)!.checks(c, h).map(check => check(o));
+  const failed = (id: string, o: any) => results(id, o).filter(r => !r.pass).map(r => r.label);
+
+  it("quick price: passes with the condition + extras menu first, then the confirmation-style quote", () => {
+    const good = observe([turn("How much for a deep clean of a 3 bed 2 bath?", [menu]), turn("about a 7, no extras", [quote]), turn("Thanks, I'll think about it", ["Of course! Text me anytime. 😊"])],
+      { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 7 });
+    expect(failed("sales5-quick-price", good)).toEqual([]);
+  });
+  it("quick price: fails when the price comes first, says no add-ons, or doesn't end by inviting them to book (the v4 behavior)", () => {
+    const v4 = observe([turn("How much for a deep clean of a 3 bed 2 bath?", ["Here's your price:\n\n💵 First cleaning: $447\nExtras:\nNo add-ons selected\nWant me to book it for you?"])],
+      { serviceId: "deep", bedrooms: 3, bathrooms: 2 });
+    expect(failed("sales5-quick-price", v4)).toEqual(expect.arrayContaining(["the condition question before the quote", "the extras menu before the quote", "quote layout"]));
+    const noClose = observe([turn("How much?", [menu]), turn("7, no extras", [quote.replace(/\n\nWhat day works best.*$/, "")])]);
+    expect(results("sales5-quick-price", noClose).find(r => r.label === "quote layout")?.pass).toBe(false);
+  });
+  it("quick price: asking for the address or day before the quote fails", () => {
+    const o = observe([turn("How much?", [`${menu}\n\nWhat's the address?`]), turn("7, none", [quote])], { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 7 });
+    expect(failed("sales5-quick-price", o)).toEqual(["no booking details before the quote"]);
+  });
+  it("details up front: the full extras menu must not be sent again; windows are priced with their cost", () => {
+    const fields = { extras: [{ id: "inside-oven", quantity: 1 }, { id: "interior-windows", quantity: 16 }] };
+    const withWindows = quote.replace("💵 First cleaning: $459", "💵 First cleaning: $524\n✨ Extras:\nInside Oven: $45\n16 × Interior Windows at $10 each: $160");
+    const resent = results("sales5-details-up-front", observe([turn("Need a standard cleaning...", [menu]), turn("5", [withWindows])], fields));
+    expect(resent.find(r => r.label === "extras menu not resent")?.pass).toBe(false);
+    const fine = results("sales5-details-up-front", observe([turn("Need a standard cleaning...", ["Thanks! How much cleaning does it need (1 to 10)?"]), turn("5", [withWindows])], fields));
+    for (const label of ["extras menu not resent", "16 interior windows with their cost", "the condition question before the quote", "quote layout"])
+      expect(fine.find(r => r.label === label)?.pass, label).toBe(true);
+  });
+  it("impatient: passes with the price by the second reply at normal condition; fails if it never comes", () => {
+    const priced = quote.replace("\n\nWhat day works", "\n\n📝 This price is for a home in normal condition. If it needs more work, let me know and I'll update it.\n\nWhat day works");
+    expect(failed("sales5-impatient", observe([turn("How much for a deep clean of a 2 bed 2 bath house?", [menu]), turn("just give me a ballpark", [priced])]))).toEqual([]);
+    expect(failed("sales5-impatient", observe([turn("How much?", [menu]), turn("ballpark!", [menu]), turn("ugh", [priced])]))).toEqual(expect.arrayContaining(["quote in time"]));
+  });
+  it("wants to book: the frequency must be asked before the quote, and the booking must really be made", () => {
+    const o = observe([turn("Hi would like to book service", ["Hi Rohan! 😊 What type of cleaning, and how many bedrooms and bathrooms?"]), turn("standard, 2 bed 2 bath", [menu]),
+      turn("6, inside fridge", [quote])]);
+    expect(failed("sales5-wants-to-book", o)).toEqual(expect.arrayContaining(["the frequency question before the quote", "booked"]));
   });
 });

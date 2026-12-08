@@ -27,6 +27,12 @@ const box: React.CSSProperties = { border: "1px solid rgba(127,127,127,.3)", bor
 const color = (status: string) => status === "pass" ? "#15803d" : status === "fail" ? "#b91c1c" : status === "running" ? "#1d4ed8" : "#6b7280";
 const label = (status: string) => ({ pass: "PASS", fail: "FAIL", running: "running…", waiting: "waiting", not_run: "not run" } as Record<string, string>)[status] ?? status;
 
+/** A text in the report: its own line breaks kept, continuation lines indented under the speaker (owner, 2026-12-08: the full
+ * SMS conversations, not only pass/fail). */
+export function reportText(prefix: string, text: string): string {
+  return `${prefix}${text.split("\n").join(`\n${" ".repeat(prefix.length)}`)}`;
+}
+
 export function rehearsalReport(run: Run): string {
   const passed = run.items.filter(i => i.status === "pass").length;
   const lines = [`AI REHEARSAL ${run.mode === "full" ? "FULL" : "QUICK"} (${run.id}) by ${run.startedBy}, ${run.startedAt} to ${run.finishedAt ?? "still running"}`,
@@ -39,10 +45,10 @@ export function rehearsalReport(run: Run): string {
     if (item.expected) lines.push(`  Expected: ${item.expected}`);
     if (item.simulatedCustomer) lines.push(`  Simulated customer (played by Claude): ${item.simulatedCustomer}`);
     item.turns.forEach((t, n) => {
-      lines.push(`  Customer ${n + 1}${t.simulated ? " (simulated)" : ""}: ${t.text}`);
-      t.replies.forEach(r => lines.push(`  AI: ${r}`));
+      lines.push(reportText(`  Customer ${n + 1}${t.simulated ? " (simulated)" : ""}: `, t.text));
+      t.replies.forEach(r => lines.push(reportText("  AI: ", r)));
       if (!t.replies.length) lines.push(`  AI: (nothing sent; reply ${t.replyStatus}${t.replyError ? ` ${t.replyError}` : ""})`);
-      t.teamTexts.forEach(r => lines.push(`  To team: ${r}`));
+      t.teamTexts.forEach(r => lines.push(reportText("  To team: ", r)));
       (t as { aiActions?: Array<Array<string | null>> }).aiActions?.forEach(a => lines.push(`  Instinct's answer asked for: ${a.length ? a.map(x => x ?? "no change").join(" + ") : "no task"}`));
       t.changes.forEach(c => lines.push(`  Booking change: ${c.type} -> ${c.outcome}${c.notes.length ? ` (${c.notes.join("; ")})` : ""}`));
     });
@@ -61,6 +67,8 @@ export default function StagingRehearsalPanel() {
   const cleanup = trpc.settings.rehearsalCleanup.useMutation({ onSuccess: r => { toast.success(`Removed ${r.deleted} test records${r.leftovers.length ? `; left: ${r.leftovers.join(", ")}` : ""}`); refresh(); }, onError: e => toast.error(e.message) });
   const [chosen, setChosen] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  // Owner, 2026-12-08: show every scenario's whole SMS conversation at once, not only pass/fail.
+  const [showAll, setShowAll] = useState(false);
   const data = status.data as any;
   const scenarios: Array<{ id: string; title: string; group: string; repeat: number }> = data?.scenarios ?? [];
   const groups = useMemo(() => Array.from(new Set(scenarios.map(s => s.group))), [scenarios]);
@@ -91,6 +99,7 @@ export default function StagingRehearsalPanel() {
         {failedIds.length > 0 && <button type="button" className="settings-quiet" disabled={busy} onClick={() => go("quick", failedIds)}>Rerun failed ({failedIds.length})</button>}
         <button type="button" className="settings-quiet" disabled={busy || cleanup.isPending} onClick={() => cleanup.mutate()}>Clean up test records</button>
         {run && <button type="button" className="settings-quiet" onClick={() => void copy()}>Copy report</button>}
+        {run && <button type="button" className="settings-quiet" onClick={() => setShowAll(value => !value)}>{showAll ? "Hide conversations" : "Show all conversations"}</button>}
       </div>
       {run && <div style={box}>
         <b>{data.running ? <><Loader2 size={14} className="animate-spin" style={{ display: "inline" }} /> Running</> : run.status === "stopped" ? "Stopped" : "Last run"}: </b>
@@ -105,15 +114,15 @@ export default function StagingRehearsalPanel() {
               <b style={{ color: color(item.status) }}>{label(item.status)}</b> {item.title}{item.rep > 1 ? ` #${item.rep}` : ""} <small>({item.seconds}s)</small></button>
             {!data.running && item.status !== "pass" && <button type="button" className="settings-quiet" disabled={busy} onClick={() => go("quick", [item.scenarioId])}>Rerun</button>}
           </div>
-          {item.status === "fail" && open !== item.key && <small style={{ color: "#b91c1c" }}>{item.failures[0]}</small>}
-          {open === item.key && <div style={{ fontSize: 13, marginTop: 6 }}>
+          {item.status === "fail" && !showAll && open !== item.key && <small style={{ color: "#b91c1c" }}>{item.failures[0]}</small>}
+          {(showAll || open === item.key) && <div style={{ fontSize: 13, marginTop: 6 }}>
             {item.expected && <p><b>Expected:</b> {item.expected}</p>}
             {item.simulatedCustomer && <p><b>Simulated customer (played by Claude):</b> {item.simulatedCustomer}</p>}
             {item.turns.map((t, n) => <div key={n} style={{ margin: "6px 0" }}>
-              <div><b>{t.simulated ? "Customer (simulated):" : "Customer:"}</b> {t.text}</div>
-              {t.replies.map((r, k) => <div key={k}><b>AI reply:</b> {r}</div>)}
+              <div style={{ whiteSpace: "pre-wrap" }}><b>{t.simulated ? "Customer (simulated):" : "Customer:"}</b> {t.text}</div>
+              {t.replies.map((r, k) => <div key={k} style={{ whiteSpace: "pre-wrap", marginTop: 2 }}><b>AI reply:</b> {r}</div>)}
               {!t.replies.length && <div style={{ color: "#b91c1c" }}><b>AI reply:</b> nothing sent ({t.replyStatus}{t.replyError ? ` ${t.replyError}` : ""})</div>}
-              {t.teamTexts.map((r, k) => <div key={k}><b>To team:</b> {r}</div>)}
+              {t.teamTexts.map((r, k) => <div key={k} style={{ whiteSpace: "pre-wrap" }}><b>To team:</b> {r}</div>)}
               {t.changes.map((c, k) => <div key={k}><b>Booking change:</b> {c.type.replace(/_/g, " ")} → {c.outcome}{c.notes.length ? ` (${c.notes.join("; ")})` : ""}</div>)}
             </div>)}
             <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}><thead><tr><th align="left">Check</th><th align="left">Expected</th><th align="left">Actual</th></tr></thead>
