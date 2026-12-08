@@ -6,7 +6,7 @@ import type { createSmsBookingQuoteStore } from "./smsBookingQuoteStore";
 import type { SmsQuoteBooking } from "./smsQuoteBooking";
 import type { CustomerSmsClaim } from "./claudeCustomerTasksStore";
 import { appendBookingQuoteFollowup } from "./callBookingQuoteTask";
-import { withDroppedNote } from "./lenientReply";
+import { quoteNotSentNote, withDroppedNote, withoutQuotePromise } from "./lenientReply";
 
 const preparationSchema = z.object({
   previous: smsBookingQuoteStateSchema.nullable(),
@@ -44,7 +44,11 @@ export function createSmsBookingQuotePlanPreparer(store: Store, nowMs: () => num
       // Owner, 2026-12-02: a quote that can't be saved is left out; the reply still goes out and staff see it on a task.
       const code = error instanceof Error ? error.message.slice(0, 60) : "unknown";
       console.warn("[SmsBookingQuote] quote left out while saving; reply kept", { code });
-      return customerReplyPlanSchema.parse(withDroppedNote({ replyText: plan.replyText, task: plan.task }, [`the quote (${code})`], claim.binding.inboundText));
+      // Owner, 2026-12-08: a reply that was to carry the quote is not sent without it; the customer gets the holding text.
+      // (A reply asking for a missing detail is kept.)
+      const promised = (plan.smsBookingQuote.update.action === "quote" || plan.smsBookingQuote.update.action === "link") && !plan.smsBookingQuote.missingQuestionLanguage;
+      const kept = { replyText: plan.replyText, task: plan.task };
+      return customerReplyPlanSchema.parse(withDroppedNote(promised ? withoutQuotePromise(kept) : kept, [quoteNotSentNote(code)], claim.binding.inboundText));
     }
     if (prepared.linkCreated) onLinkPrepared?.();
     if (prepared.booking) onBooked?.(prepared.booking);

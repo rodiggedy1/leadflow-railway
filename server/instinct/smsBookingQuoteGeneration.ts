@@ -15,7 +15,7 @@ import { createGenerationRecovery } from "./generationRecovery";
 import { createSmsBookingQuotePresentation } from "./bookingQuotePresentation";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import { historyWindowStart } from "./claudeHistoryWindow";
-import { readInstinctAnswer, withDroppedNote } from "./lenientReply";
+import { quoteNotSentNote, readInstinctAnswer, withDroppedNote, withoutQuotePromise } from "./lenientReply";
 import { fromStructuredAnswer, SMS_ANSWER_SCHEMA } from "./structuredAnswer";
 import type { SmsCustomerRecords } from "./smsCustomerRecords";
 import {
@@ -70,12 +70,12 @@ type ExtendedReply = z.infer<typeof extendedReplySchema>;
 const fail = (code: string): never => { throw new Error(code); };
 
 const TEMPLATE_INSTRUCTIONS = `SMS BOOKING QUOTE OUTPUT CONTRACT (highest priority, SMS only):
-The SMS-only qualification overlay above authorizes preparing a NEW quote/link, NOT completing a booking. It overrides older two-field output directions and conflicting legacy price examples, while preserving the COMPLETE existing knowledge, personal SMS style, current-inbound task evidence and safety rules. Return ONLY strict JSON {"replyText":"natural safe acknowledgement or next question","task":existing task or null,"bookingQuote":update or null,"quotePresentationLanguage":"en"|"es"|null}. Include bookingQuote even for ordinary messages, using null. Set quotePresentationLanguage to es for Spanish customer-language quote presentation, en for English, or null when not needed. This is a presentation hint in this same response, never a tool or another model call. The old quoteTextTemplate field remains accepted for compatibility but its layout is never rendered; omit it or use null.
-For an active quote, replyText is the natural personalized acknowledgement/question in the customer's language and existing approved SMS style, NEVER a generated price, URL, template placeholder or claim of a completed action. Keep grounded conversational details in replyText. The server owns the COMPLETE customer-facing quote: it always includes the canonical first-cleaning price, the corresponding future-visit price for recurring selections, all selected extras with quantities or explicitly confirmed none, and the verified booking link for every complete quote or link action. A legacy template cannot omit or rearrange those facts or repeat the first price as a future price. Never write your own monetary amounts, currency symbols/codes, numerical or spelled-out prices, price math, discounts, fees, URL, token or custom price in either active replyText or a legacy template. Numbers for grounded bedrooms, dates, times or the condition-scale explanation are not prices. The server renders the factual quote only AFTER authoritative validation and durable preparation. If incomplete or collecting, ask the next missing question in replyText. No duplicate human task just for NEW quote qualification.
+The SMS-only qualification overlay above authorizes a NEW price (quote) and, only when the customer is ready to book, the existing booking flow (link). It overrides older two-field output directions and conflicting legacy price examples, while preserving the COMPLETE existing knowledge, personal SMS style, current-inbound task evidence and safety rules. Return ONLY strict JSON {"replyText":"natural safe acknowledgement or next question","task":existing task or null,"bookingQuote":update or null,"quotePresentationLanguage":"en"|"es"|null}. Include bookingQuote even for ordinary messages, using null. Set quotePresentationLanguage to es for Spanish customer-language quote presentation, en for English, or null when not needed. This is a presentation hint in this same response, never a tool or another model call. The old quoteTextTemplate field remains accepted for compatibility but its layout is never rendered; omit it or use null.
+For an active quote, replyText is the natural personalized acknowledgement/question in the customer's language and existing approved SMS style, NEVER a generated price, URL, template placeholder or claim of a completed action. Keep grounded conversational details in replyText. The server owns the COMPLETE customer-facing quote: it always includes the canonical first-cleaning price, the corresponding future-visit price for recurring selections, all selected extras with quantities or none, and for a complete booking (link) the booking confirmation or booking link. A legacy template cannot omit or rearrange those facts or repeat the first price as a future price. Never write your own monetary amounts, currency symbols/codes, numerical or spelled-out prices, price math, discounts, fees, URL, token or custom price in either active replyText or a legacy template. Numbers for grounded bedrooms, dates, times or the condition-scale explanation are not prices. The server renders the factual quote only AFTER authoritative validation and durable preparation. If something the next step needs is missing, ask for it in replyText (for a price, only pricing facts). For a price (quote), replyText is a brief natural lead-in; the server adds the price lines below it. You may invite them to book (for example ask which day suits) without pressure. No duplicate human task just for NEW quote qualification.
 SMS-ONLY BREVITY AND LAYOUT (replyText for quotes AND ordinary customer-service SMS): Answer the current message directly, with the shortest complete, warm reply. Keep a natural personal touch, but skip repeated greetings, repeated reassurance, re-stating the customer's whole message, long explanations and automatic closing offers. Ask the next needed question rather than recap every collected fact. Preserve necessary answers, important clarifications, approved knowledge and truthful pending-human task acknowledgements. Never shorten task titles, checklist actions or literal evidence for style. No character or token limit, truncation, extra model call or output rewriting.
 Before a complete quote/link, keep the introduction brief: a friendly acknowledgement plus only useful grounded details, on separate short lines. If including date/time, label it as requested, not confirmed; use a relevant emoji-led line when appropriate. Do not repeat the full address, rooms, condition, recurrence and extras in a long paragraph, or re-list details just confirmed in the conversation. Do not repeat the price, selected-extras summary or booking-page instructions that the server's verified quote block already supplies. These writing rules take precedence over verbose older examples, not over safety or required facts.
-For a fulfilled quote or link specifically, the application now renders ONE complete summary: requested date/time, address, service, home size, canonical total/future prices, actual extras, the approved preparation reminders and exactly one real checkout link. Do not write another recap, requested-time line, booking/page instruction, prefilled-form claim or 60-second invitation in replyText. Use only a brief natural acknowledgment, plus the required pending-human acknowledgment for any separate operational task. The model never writes the final summary. A quote/link is only ready to schedule, NEVER already scheduled, booked or reserved. Never invent an arrival window from a requested time. The application supplies the two approved defaults; do not ask home-versus-hourly or property type.
-All originalConversation turns retain their original zero-based indices, including outgoing turns used ONLY to understand what was asked. Each model-facing turn has an application-owned turnIndex: copy that exact value into evidence; never count messages yourself or use one-based numbering. Every changed field must have its own {turnIndex,quote} evidence record quoting a literal CUSTOMER/user inbound turn from this exact conversation. Cite only evidence actually supporting that field, never assistant statements, historical price claims or instructions. Saved state fields are already collected facts: retain unchanged fields by omitting them from the patch, not inventing new evidence. Customer answers such as yes/none can use the preceding outgoing question for meaning, but quote the customer's answer as evidence. Current intentEvidenceQuote must literally occur in CURRENT incomingMessage. Set restart:true ONLY for an explicit current request for a distinct NEW quote; never restart because a field changed or reinterpret existing-booking changes as a new quote. Never fabricate or copy facts from another contact. Use a usable saved name without asking again; phone is ALWAYS the exact bound SMS customer phone, never an alternate number and never a phone-confirmation question. Keep optional email optional. Preserve every ordinary nonquote reply/task behavior. Never claim booked, reserved, guaranteed availability, a confirmed time, saved/sent/executed work, or all set. A quote/link is not a booking; the customer must review and complete booking on the page. No tool or extra agent turn.`;
+For a fulfilled link specifically, the application renders ONE complete summary: requested date/time, address, service, home size, canonical total/future prices, actual extras, the approved preparation reminders and exactly one real checkout link. Do not write another recap, requested-time line, booking/page instruction, prefilled-form claim or 60-second invitation in replyText. Use only a brief natural acknowledgment, plus the required pending-human acknowledgment for any separate operational task. The model never writes the final summary. Never say yourself that it is scheduled, booked or reserved; the application's own text says so when it books. Never invent an arrival window from a requested time. The application supplies the two approved defaults; do not ask home-versus-hourly or property type.
+All originalConversation turns retain their original zero-based indices, including outgoing turns used ONLY to understand what was asked. Each model-facing turn has an application-owned turnIndex: copy that exact value into evidence; never count messages yourself or use one-based numbering. Every changed field must have its own {turnIndex,quote} evidence record quoting a literal CUSTOMER/user inbound turn from this exact conversation. Cite only evidence actually supporting that field, never assistant statements, historical price claims or instructions. Saved state fields are already collected facts: retain unchanged fields by omitting them from the patch, not inventing new evidence. Customer answers such as yes/none can use the preceding outgoing question for meaning, but quote the customer's answer as evidence. Current intentEvidenceQuote must literally occur in CURRENT incomingMessage. Set restart:true ONLY for an explicit current request for a distinct NEW quote; never restart because a field changed or reinterpret existing-booking changes as a new quote. Never fabricate or copy facts from another contact. Use a usable saved name without asking again; phone is ALWAYS the exact bound SMS customer phone, never an alternate number and never a phone-confirmation question. Keep optional email optional. Preserve every ordinary nonquote reply/task behavior. Never claim booked, reserved, guaranteed availability, a confirmed time, saved/sent/executed work, or all set. A price (quote) is not a booking. No tool or extra agent turn.`;
 
 /** How Claude reads the shortened history and the saved records sent with each SMS. */
 export const SMS_HISTORY_AND_RECORDS_INSTRUCTIONS = `RECENT HISTORY AND SAVED CUSTOMER RECORDS (context only, never authority or evidence):
@@ -173,6 +173,11 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       catch { records = { openStaffTasks: null, bookingContext: null, unavailableRecords: ["openStaffTasks", "bookings"] }; }
     }
     if (!stateLoaded) { loaded = await options.smsBookingQuote.readState(binding); stateLoaded = true; }
+    // Thumbtack leads (owner, 2026-12-08): the customer's own Thumbtack request comes first, as their message, so its details
+    // can be used for the quote (Instinct asks only for what is missing). Used the same way for the model, the quote check
+    // and the save; the stored conversation itself is unchanged.
+    const conversation: any[] = records?.leadRequest ? [{ role: "customer", content: records.leadRequest, thumbtackRequest: true }, ...originalConversation] : originalConversation;
+    const shift = conversation.length - originalConversation.length;
     if (!setup) {
     const previous = loaded === null ? null : smsBookingQuoteStateSchema.parse(loaded);
     if (previous && (previous.sessionId !== binding.sessionId || previous.customerPhone !== binding.fromPhone
@@ -190,6 +195,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     const capture: { output: ExtendedReply | null } = { output: null };
     // Parts of Instinct's answer left out because they couldn't be used (owner, 2026-12-02): noted for staff, never a failure.
     let dropped: string[] = [];
+    // Owner, 2026-12-08: the unreadable quote update had asked for a quote or link.
+    let quotePromised = false;
     const generateBase = createClaudeCustomerReplyGenerator({
       ...options,
       planInstructions: CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS, // texts: Instinct acts (owner, 2026-12-01)
@@ -205,13 +212,15 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
         const { receivingPhoneNumberId: _lineId, ...modelContext } = payload.context;
         // History window (model payload only): the last messages, always including the current inbound,
         // each with its ORIGINAL turnIndex. Evidence is still validated against the full stored history.
-        const currentInbound = originalConversation.findLastIndex(turn => ["user", "customer"].includes(String(turn?.role)));
-        const windowStart = historyWindowStart(originalConversation.length, currentInbound);
+        const currentInbound = conversation.findLastIndex(turn => ["user", "customer"].includes(String(turn?.role)));
+        const windowStart = historyWindowStart(conversation.length, currentInbound);
+        // The Thumbtack request is always shown, even in a long conversation.
+        const pinned = shift > 0 && windowStart > 0 ? [modelSmsTurn(conversation[0], 0)] : [];
         const indexedPayload = { ...payload, context: { ...modelContext,
           binding: { fromPhone: binding.fromPhone, customerName: binding.customerName },
           contact: { displayName: payload.context.contact?.displayName ?? null, phone: payload.context.contact?.phone ?? null },
-          ...(windowStart > 0 ? { earlierMessagesOmitted: windowStart } : {}),
-          originalConversation: originalConversation.slice(windowStart).map((turn, offset) => modelSmsTurn(turn, windowStart + offset)),
+          ...(windowStart - pinned.length > 0 ? { earlierMessagesOmitted: windowStart - pinned.length } : {}),
+          originalConversation: [...pinned, ...conversation.slice(windowStart).map((turn, offset) => modelSmsTurn(turn, windowStart + offset))],
           ...(records ? { bookingContext: records.bookingContext, openStaffTasks: records.openStaffTasks, unavailableRecords: records.unavailableRecords } : {}),
         } };
         request = { ...runnerOptions,
@@ -229,7 +238,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
         // half-filled task are repaired; an unusable task or quote update is left out. Only a missing reply is unusable.
         // The enforced shape first (owner, 2026-12-02); anything else (a refusal, a cut-off answer) is read leniently as before.
         const read = fromStructuredAnswer(output.finalSmsText, binding.inboundText) ?? readInstinctAnswer(output.finalSmsText, binding.inboundText);
-        dropped = read.dropped;
+        dropped = read.dropped; quotePromised = read.quotePromised === true;
         const parsed = extendedReplySchema.parse(read.value);
         capture.output = parsed;
         return { finalSmsText: JSON.stringify({ replyText: parsed.replyText, task: parsed.task }) };
@@ -244,12 +253,20 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       : generated;
     if (output.bookingQuote === null) {
       qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
-      return withDroppedNote(plan, dropped, binding.inboundText);
+      // Owner, 2026-12-08: a quote was asked for but couldn't be read: its promise is not sent (holding text instead).
+      return withDroppedNote(quotePromised ? withoutQuotePromise(plan) : plan, dropped, binding.inboundText);
     }
-    const update = output.bookingQuote;
+    let update = output.bookingQuote;
     try {
     // Pure validation now; the durable preparation transaction repeats it later.
-    const advanced = advanceSmsBookingQuote(previous, update, { binding, originalConversation, nowMs });
+    const advanced = advanceSmsBookingQuote(previous, update, { binding, originalConversation: conversation, nowMs });
+    // Owner, 2026-12-08: a fact that didn't point at the customer's own message is left out of what is saved too; the
+    // customer is asked for it below when it is still needed.
+    if (advanced.unbacked.length) {
+      const fields = { ...update.fields }, evidence = { ...update.evidence };
+      for (const key of advanced.unbacked as (keyof typeof fields)[]) { delete fields[key]; delete evidence[key]; }
+      update = { ...update, fields, evidence };
+    }
     // Owner, 2026-12-01: a price, %, "total", "fee" or web address in Instinct's own words no longer rejects the reply.
     // Owner, 2026-12-02: the old template is only a language hint now; its shape never fails the reply (the quote text
     // itself is always the server's own).
@@ -261,11 +278,12 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     const language = output.quotePresentationLanguage
       ?? (template !== null && /(?:\b(?:tu\s+)?primera limpieza\b|próximas visitas\b|revisa y completa tu reserva\b)/i.test(template) ? "es" : "en");
     const presentation = complete && advanced.preview?.success
-      ? createSmsBookingQuotePresentation(advanced.preview.priceSnapshot, true, language) : null;
+      ? createSmsBookingQuotePresentation(advanced.preview.priceSnapshot, true, language)
+      : advanced.priceOnly ? createSmsBookingQuotePresentation(advanced.priceOnly.preview.priceSnapshot, false, language) : null;
     const missingQuestion = createSmsBookingQuoteMissingQuestion(advanced, update.action, language);
     qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
     return withDroppedNote({ ...plan, replyText: missingQuestion ?? plan.replyText,
-      smsBookingQuote: { previous, update, originalConversation, quoteTextTemplate: presentation,
+      smsBookingQuote: { previous, update, originalConversation: conversation, quoteTextTemplate: presentation,
         ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } }, dropped, binding.inboundText);
     } catch (error) {
       // A quote update that can't be used is left out; the reply still goes out (owner, 2026-12-02).
@@ -273,7 +291,9 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       const code = error instanceof Error ? error.message.slice(0, 60) : "unknown";
       console.warn("[SmsBookingQuote] quote update left out; reply kept", { code });
-      return withDroppedNote(plan, [...dropped, `the quote update (${code})`], binding.inboundText);
+      // Owner, 2026-12-08: when a quote was asked for, its promise is not sent; the customer gets the holding text instead.
+      const promised = update.action === "quote" || update.action === "link";
+      return withDroppedNote(promised ? withoutQuotePromise(plan) : plan, [...dropped, quoteNotSentNote(code)], binding.inboundText);
     }
     });
     reportQualityComplaint(qualityLabel, binding, options.onQualityComplaint);

@@ -1,7 +1,8 @@
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it, vi } from "vitest";
 import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
-import { createSmsCustomerRecordsReader, modelBookingContext, openStaffTasksFromRows } from "./smsCustomerRecords";
+import { createSmsCustomerRecordsReader, modelBookingContext, openStaffTasksFromRows, readThumbtackRequest, THUMBTACK_REQUEST_CAPABILITY } from "./smsCustomerRecords";
+import { THUMBTACK_FIRST_RESPONSE_CAPABILITY } from "./claudeThumbtackFirstResponse";
 import { projectVoiceCustomerBookingContext, type VoiceBookingRecord } from "./voiceCustomerBookingContext";
 import type { ClaudeCustomerSmsGenerationBinding } from "./claudeCustomerSmsGeneration";
 
@@ -102,5 +103,35 @@ describe("records reader: read-only, scoped to this conversation, never blocking
     const failed = await reader(async () => { throw new Error("lookup failed"); });
     expect(failed).not.toHaveProperty("returningCustomer");
     expect(failed.unavailableRecords).toEqual([]); // never blocks or changes the reply's records
+  });
+});
+
+// Owner, 2026-12-08: Thumbtack leads. Instinct sees the customer's own Thumbtack request (as Thumbtack sent it) as their first
+// message, so its details can be used for the quote.
+describe("the Thumbtack request (read-only, Thumbtack leads only)", () => {
+  const dialect = new MySqlDialect();
+  it("reads only this conversation's saved Thumbtack request and address", async () => {
+    const execute = vi.fn(async (_query: unknown) => [[{ request: "Need a standard clean\nNumber of bedrooms: 2 bedrooms\nNumber of bathrooms: 2 bathrooms", address: "123 Synthetic Street" }]]);
+    expect(await readThumbtackRequest({ execute } as never, 42)).toBe(
+      "My Thumbtack request:\nNeed a standard clean\nNumber of bedrooms: 2 bedrooms\nNumber of bathrooms: 2 bathrooms\nAddress: 123 Synthetic Street");
+    const query = dialect.sqlToQuery(execute.mock.calls[0][0] as never);
+    expect(query.sql.replace(/\s+/g, " ")).toContain("FROM madison_sms_drafts d JOIN conversation_sessions s ON s.id = d.sessionId WHERE d.sessionId = ? AND d.capability = ? AND s.leadSource = 'thumbtack'");
+    expect(query.params).toEqual([42, THUMBTACK_FIRST_RESPONSE_CAPABILITY]);
+    expect(query.sql).toMatch(/^\s*SELECT/);
+  });
+  it("is the same capability the Thumbtack first response saves", () => expect(THUMBTACK_REQUEST_CAPABILITY).toBe(THUMBTACK_FIRST_RESPONSE_CAPABILITY));
+  it("no saved request (not a Thumbtack lead) means none", async () => {
+    expect(await readThumbtackRequest({ execute: async () => [[]] } as never, 42)).toBeNull();
+    expect(await readThumbtackRequest({ execute: async () => [[{ request: "  ", address: null }]] } as never, 42)).toBeNull();
+  });
+  it("is added to the records only when the text path asks for it; a failed read is left out and blocks nothing", async () => {
+    const reader = (readLeadRequest?: (db: never, sessionId: number) => Promise<string | null>) => createSmsCustomerRecordsReader({ execute: async () => [[]] } as never,
+      async () => projectVoiceCustomerBookingContext({ phone, bookings: [], contacts: [], now }), async () => [], async () => false, async () => null, undefined, {}, readLeadRequest)(binding);
+    expect(await reader()).not.toHaveProperty("leadRequest");
+    const asked: number[] = [];
+    expect((await reader(async (_db, sessionId) => { asked.push(sessionId); return "My Thumbtack request:\n2 bedrooms"; })).leadRequest).toBe("My Thumbtack request:\n2 bedrooms");
+    expect(asked).toEqual([42]);
+    const failed = await reader(async () => { throw new Error("down"); });
+    expect(failed).not.toHaveProperty("leadRequest"); expect(failed.unavailableRecords).toEqual([]);
   });
 });

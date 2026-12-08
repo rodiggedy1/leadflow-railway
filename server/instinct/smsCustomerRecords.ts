@@ -14,6 +14,24 @@ export interface SmsCustomerRecords {
   /** This number has an earlier LeadFlow booking (book again by text, owner 2026-12-01): only then does the AI get the
    * book-again instruction. Not sent to the AI as data. A failed or missing read means no. */
   returningCustomer?: boolean;
+  /** The customer's own Thumbtack request (owner, 2026-12-08): their description and answers exactly as Thumbtack sent
+   * them, plus the address they gave. Shown to Instinct as the customer's first message, so its details can be used for
+   * the quote; anything missing is still asked. Only for leads that came in through Thumbtack. */
+  leadRequest?: string;
+}
+
+/** Same value as THUMBTACK_FIRST_RESPONSE_CAPABILITY (claudeThumbtackFirstResponse.ts; a test keeps them equal). */
+export const THUMBTACK_REQUEST_CAPABILITY = "claude_thumbtack_first_response_v1";
+/** Read-only: the Thumbtack request saved when the lead came in (no AI-filled or default values), or null. */
+export async function readThumbtackRequest(db: Db, sessionId: number): Promise<string | null> {
+  const result = await db.execute(sql`SELECT d.originalMessage AS request, s.address AS address FROM madison_sms_drafts d
+    JOIN conversation_sessions s ON s.id = d.sessionId WHERE d.sessionId = ${sessionId} AND d.capability = ${THUMBTACK_REQUEST_CAPABILITY}
+    AND s.leadSource = 'thumbtack' ORDER BY d.id ASC LIMIT 1`);
+  const row = ((result as any)[0] ?? [])[0] as { request?: unknown; address?: unknown } | undefined;
+  const request = typeof row?.request === "string" ? row.request.trim() : "";
+  const address = typeof row?.address === "string" ? row.address.trim() : "";
+  if (!request && !address) return null;
+  return ["My Thumbtack request:", request, address ? `Address: ${address}` : ""].filter(Boolean).join("\n").slice(0, 4000);
 }
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -125,9 +143,11 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
   readArrival: (db: Db, phone: string) => Promise<Record<string, unknown> | null> = async () => null,
   /** Cleaner texts and YES confirmations (owner, 2026-12-05): read for texts only (the text path passes both readers). */
   handled: { readCleanerToday?: (db: Db, phone: string) => Promise<Record<string, unknown> | null>;
-    readConfirmation?: (db: Db, phone: string) => Promise<Record<string, unknown> | null> } = {}) {
+    readConfirmation?: (db: Db, phone: string) => Promise<Record<string, unknown> | null> } = {},
+  /** The Thumbtack request (owner, 2026-12-08): read for texts only (the text path passes readThumbtackRequest). */
+  readLeadRequest: (db: Db, sessionId: number) => Promise<string | null> = async () => null) {
   return async function readSmsCustomerRecords(binding: ClaudeCustomerSmsGenerationBinding): Promise<SmsCustomerRecords> {
-    const [tasks, bookings, visits, returning, card, arrival, cleanerToday, confirmation] = await Promise.allSettled([
+    const [tasks, bookings, visits, returning, card, arrival, cleanerToday, confirmation, leadRequest] = await Promise.allSettled([
       db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}
         AND sessionId = ${binding.sessionId} ORDER BY id DESC LIMIT 200`).then(result => openStaffTasksFromRows((result as any)[0] ?? [])),
       readBookings(db, binding.fromPhone).then(modelBookingContext),
@@ -137,7 +157,10 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
       readArrival(db, binding.fromPhone),
       (handled.readCleanerToday ?? (async () => null))(db, binding.fromPhone),
       (handled.readConfirmation ?? (async () => null))(db, binding.fromPhone),
+      readLeadRequest(db, binding.sessionId),
     ]);
+    // A failed read is logged and left out (Instinct then asks the customer for the details, as before).
+    if (leadRequest.status === "rejected") console.warn(`[InstinctQuote] Thumbtack request unavailable for session ${binding.sessionId}: ${String((leadRequest.reason as Error)?.message ?? leadRequest.reason).slice(0, 200)}`);
     // "Where are the cleaners?" (owner, 2026-12-05): today's live arrival status, only when there is a cleaning today.
     // A failed read is logged and left out (Instinct then has no live status and hands the question to staff).
     if (arrival.status === "rejected") console.warn(`[InstinctETA] today's arrival status unavailable for session ${binding.sessionId}: ${String((arrival.reason as Error)?.message ?? arrival.reason).slice(0, 200)}`);
@@ -156,6 +179,7 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
         ...(arrival.status === "fulfilled" && arrival.value ? { todayArrival: arrival.value } : {}),
         ...(cleanerToday.status === "fulfilled" && cleanerToday.value ? { cleanerToday: cleanerToday.value } : {}),
         ...(confirmation.status === "fulfilled" && confirmation.value ? { appointmentConfirmation: confirmation.value } : {}) } : null, unavailableRecords,
-      ...(returning.status === "fulfilled" && returning.value ? { returningCustomer: true } : {}) };
+      ...(returning.status === "fulfilled" && returning.value ? { returningCustomer: true } : {}),
+      ...(leadRequest.status === "fulfilled" && leadRequest.value ? { leadRequest: leadRequest.value } : {}) };
   };
 }

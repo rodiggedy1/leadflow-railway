@@ -9,7 +9,7 @@
  * back into the shape the rest of LeadFlow already uses. When an answer can't be read this way (a refusal or a cut-off answer),
  * the caller falls back to today's lenient reading.
  */
-import { UnusableReplyError } from "./lenientReply";
+import { promisedQuote, quoteNotSentNote, UnusableReplyError } from "./lenientReply";
 import { smsBookingQuoteUpdateSchema } from "./smsBookingQuote";
 
 const DATE_OR_EMPTY = "^(\\d{4}-\\d{2}-\\d{2})?$";
@@ -134,7 +134,7 @@ export function taskWithBookingChanges(rawTask: unknown, inboundText: string, dr
  * The structured answer in today's internal shape, or null when the text isn't a structured answer (then the caller reads
  * it leniently, as before). Several booking changes: task.bookingAction is a list of { itemIndex, action }.
  */
-export function fromStructuredAnswer(raw: string, inboundText: string): { value: Json; dropped: string[] } | null {
+export function fromStructuredAnswer(raw: string, inboundText: string): { value: Json; dropped: string[]; quotePromised?: true } | null {
   let answer: unknown;
   try { answer = JSON.parse(raw.trim()); } catch { return null; }
   // Only an answer in exactly the enforced shape is read here; anything else (today's shape) goes to the lenient reader.
@@ -149,7 +149,7 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
 
   const task = taskWithBookingChanges(answer.task, inboundText, dropped);
 
-  let bookingQuote: unknown = null;
+  let bookingQuote: unknown = null, quotePromised = false;
   if (isObj(answer.bookingQuote)) {
     const fields: Json = {}, evidence: Json = {};
     for (const change of Array.isArray(answer.bookingQuote.changes) ? answer.bookingQuote.changes.filter(isObj) : []) {
@@ -162,12 +162,13 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
       intentEvidenceQuote: answer.bookingQuote.intentEvidenceQuote, fields, evidence };
     const parsed = smsBookingQuoteUpdateSchema.safeParse(update);
     if (parsed.success) bookingQuote = parsed.data;
-    else dropped.push("the quote update (it couldn't be read)");
+    else { dropped.push(quoteNotSentNote("unreadable")); if (promisedQuote(update)) quotePromised = true; }
   }
 
   const language = answer.quotePresentationLanguage === "en" || answer.quotePresentationLanguage === "es" ? answer.quotePresentationLanguage : null;
   const complaint = isObj(answer.qualityComplaint) ? { ...answer.qualityComplaint, serviceDate: orNull(answer.qualityComplaint.serviceDate) } : null;
   return { value: { replyText, task, bookingQuote, quoteTextTemplate: null, quotePresentationLanguage: language,
     ...(complaint ? { qualityComplaint: complaint } : {}), ...(answer.askTeamForEta === true ? { askTeamForEta: true } : {}),
-    ...(answer.confirmAppointment === true ? { confirmAppointment: true } : {}), ...(text(answer.cleanerArrivedJob) ? { cleanerArrivedJob: text(answer.cleanerArrivedJob) } : {}) }, dropped };
+    ...(answer.confirmAppointment === true ? { confirmAppointment: true } : {}), ...(text(answer.cleanerArrivedJob) ? { cleanerArrivedJob: text(answer.cleanerArrivedJob) } : {}) }, dropped,
+    ...(quotePromised ? { quotePromised: true as const } : {}) };
 }

@@ -109,8 +109,37 @@ describe("saving: a quote that can't be saved is left out, the reply still goes 
     const plan = await prepare(tx, { binding } as any, { replyText: reply, task: null,
       smsBookingQuote: { previous: null, update, originalConversation: input.context.originalConversation, quoteTextTemplate: null } } as any);
     expect(savepoints).toEqual(["open", "closed"]);
-    expect(plan).toEqual({ replyText: reply, task: { title: "Check Instinct's reply (a part was left out)",
-      items: [{ title: "Instinct's answer had a problem, so the quote (SMS_QUOTE_STATE_CONFLICT) was left out. Check the conversation and do it by hand if needed.", evidenceQuote: inbound }] } });
+    // Owner, 2026-12-08: plain words, no codes.
+    expect(plan).toEqual({ replyText: reply, task: { title: "No quote was sent \u2014 send it by hand",
+      items: [{ title: "No quote was sent: the quote couldn't be saved. Check the conversation and send the quote by hand.", evidenceQuote: inbound }] } });
+  });
+  // Owner, 2026-12-08: a reply that was to carry the quote is never sent without it: the customer gets the holding text and
+  // staff the "No quote was sent" task. A reply asking for a missing detail is still sent.
+  it.each([["link", false, true], ["quote", false, true], ["link", true, false], ["collect", false, false]] as const)(
+    "a %s reply (asking for a missing detail: %s) whose quote can't be saved: holding text instead of the promise = %s", async (action, asking, holding) => {
+    const input = fixture(), binding = input.context.binding as ClaudeCustomerSmsGenerationBinding;
+    const update = { action, fields: { bedrooms: 2 }, intentEvidenceQuote: inbound, evidence: { bedrooms: { turnIndex: 2, quote: inbound } } } as any;
+    const store = { prepare: vi.fn(async () => { throw new Error("SMS_QUOTE_STATE_CONFLICT"); }), read: vi.fn() } as any;
+    const tx = { transaction: async (run: (inner: unknown) => Promise<unknown>) => run({}) } as any;
+    const promise = "Perfect! Let me put your quote together now.";
+    const plan = await createSmsBookingQuotePlanPreparer(store, () => NOW)(tx, { binding } as any, { replyText: promise, task: null,
+      smsBookingQuote: { previous: null, update, originalConversation: input.context.originalConversation, quoteTextTemplate: null,
+        ...(asking ? { missingQuestionLanguage: "en" } : {}) } } as any);
+    expect(plan!.replyText).toBe(holding ? HOLDING_REPLY_TEXT : promise);
+    expect(plan!.task?.items.map(item => item.title)).toEqual(["No quote was sent: the quote couldn't be saved. Check the conversation and send the quote by hand."]);
+  });
+  it("a quote that can't be used at all: holding text instead of the promise, plus the staff task; a collect reply is kept", async () => {
+    const promise = "Perfect! Let me put your quote together now.";
+    for (const action of ["link", "quote", "collect"] as const) {
+      const input = fixture();
+      const bookingQuote = { action, intentEvidenceQuote: inbound, fields: { bedrooms: 2, price: 99 }, evidence: { bedrooms: { turnIndex: 2, quote: inbound }, price: { turnIndex: 2, quote: inbound } } };
+      const plan = await createSmsBookingQuoteReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, smsBookingQuote: { readState: async () => null },
+        runner: async () => ({ finalSmsText: JSON.stringify({ replyText: promise, task: null, bookingQuote }) }) })(input);
+      expect(plan).not.toHaveProperty("smsBookingQuote");
+      expect(plan.replyText).toBe(action === "collect" ? promise : HOLDING_REPLY_TEXT);
+      expect(plan.task?.title).toBe("No quote was sent \u2014 send it by hand");
+      expect(JSON.stringify(plan.task)).not.toContain("SMS_QUOTE");
+    }
   });
   it("without savepoint support it keeps failing exactly as before (nothing half-saved can remain)", async () => {
     const input = fixture(), binding = input.context.binding as ClaudeCustomerSmsGenerationBinding;
