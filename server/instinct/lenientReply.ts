@@ -6,7 +6,7 @@
  * (then the existing one retry runs, and after it the customer gets the holding text).
  */
 import { proposedCustomerTaskSchema, type CustomerReplyPlan, type ProposedCustomerTask } from "../../shared/claudeCustomerTasks";
-import { smsBookingQuoteUpdateSchema } from "./smsBookingQuote";
+import { smsBookingIntentSchema, smsBookingQuoteUpdateSchema } from "./smsBookingQuote";
 
 export const NO_USABLE_REPLY = "NO_USABLE_REPLY";
 /** No reply could be found; keeps the start of what Instinct sent so staff (and we) can see why. */
@@ -104,6 +104,14 @@ export function readInstinctAnswer(raw: string, inboundText: string): { value: R
   if (rawTask !== null && task === null) dropped.push("the staff task (it couldn't be read)");
   let bookingQuote: unknown = answer.bookingQuote ?? null, quotePromised = false;
   if (bookingQuote !== null) {
+    // Booking intent (owner, 2026-12-08): a "none" or unreadable one is left out on its own (then LeadFlow never books).
+    const quote = object(bookingQuote);
+    if (quote && "bookingIntent" in quote) {
+      const intent = object(quote.bookingIntent);
+      const { bookingIntent: _intent, ...rest } = quote;
+      const cleaned = intent && intent.kind !== "accepted_offer" ? (({ offerTurnIndex: _offer, ...kept }) => kept)(intent) : intent;
+      bookingQuote = smsBookingIntentSchema.safeParse(cleaned).success ? { ...rest, bookingIntent: cleaned } : rest;
+    }
     const parsed = smsBookingQuoteUpdateSchema.safeParse(bookingQuote);
     if (!parsed.success) { quotePromised = promisedQuote(bookingQuote); bookingQuote = null; dropped.push(quoteNotSentNote("unreadable")); } else bookingQuote = parsed.data;
   }

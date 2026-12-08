@@ -15,10 +15,13 @@ const context = {
   originalConversation: [{ role: "user", content: "Please prepare this new cleaning quote using my supplied details.", opMsgId: "msg-current" }], nowMs: NOW,
 };
 function qualify(patch: SmsBookingQuoteFields, action: SmsBookingQuoteUpdate["action"] = "link") {
+  // Owner, 2026-12-08: a booking needs the customer's own request to book (here: the current text).
   return advanceSmsBookingQuote(null, { action, fields: patch, intentEvidenceQuote: context.binding.inboundText,
+    bookingIntent: { kind: "asked_to_book", customerTurnIndex: 0 },
     evidence: Object.fromEntries(Object.keys(patch).map(key => [key, { turnIndex: 0, quote: context.binding.inboundText }])) }, context);
 }
-const requiredFields = [...Object.keys(callBookingQuotePricingSchema.shape).filter(key => key !== "pricingMode" && key !== "homeType"), "extrasConfirmed", "customerName", "address", "requestedLocalDate", "requestedLocalTime"] as (keyof SmsBookingQuoteFields)[];
+// Owner, 2026-12-08: frequency is never asked for by LeadFlow (an undecided customer's first cleaning is booked one-time).
+const requiredFields = [...Object.keys(callBookingQuotePricingSchema.shape).filter(key => key !== "pricingMode" && key !== "homeType" && key !== "recurrence"), "extrasConfirmed", "customerName", "address", "requestedLocalDate", "requestedLocalTime"] as (keyof SmsBookingQuoteFields)[];
 beforeEach(() => { vi.stubGlobal("fetch", vi.fn(() => { throw Error("OFFLINE_ONLY"); })); });
 afterEach(() => { expect(globalThis.fetch).not.toHaveBeenCalled(); vi.unstubAllGlobals(); });
 
