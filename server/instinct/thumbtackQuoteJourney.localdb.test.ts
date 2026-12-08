@@ -138,7 +138,10 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
           address: cite(req.turnIndex, "45 Invented Lane"), bedrooms: cite(now.turnIndex, "3 bedrooms, not 2"),
           requestedLocalDate: cite(now.turnIndex, date), requestedLocalTime: cite(now.turnIndex, "9am"), condition: cite(now.turnIndex, "about a 5") } } };
     }, 1);
-    expect(first.reply).toMatch(/^Here's your price\. Want me to book it for you\?\n\nYour first-cleaning quote is \$\d/);
+    // Owner, 2026-12-08 (sales v5): the quote is laid out like the booking confirmation, shows what the customer already gave,
+    // and ends with a natural closing question that invites them to book (the "yes" below answers it).
+    expect(first.reply).toMatch(/^Here's your quote! 😊\n\n📅 Requested date: .+\n⏰ Requested time: 9:00 AM\n📍 Address: 45 Invented Lane, Testville, DE 19901\n🧹 Service: Standard Cleaning\n🛏️ Home size: 3 bed \/ 2 bath\n💵 First cleaning: \$\d/);
+    expect(first.reply).toMatch(/\n\nShall I go ahead and book your first cleaning for .+ at 9:00 AM\? 🗓️$/);
     expect(first.reply).not.toMatch(/booked|reserved|\/book\//i);
     expect(first.booked).toBeNull(); expect(first.task).toBeNull();
     const [[{ none }]] = await pool.query("SELECT COUNT(*) AS none FROM bookings WHERE customerPhone = ?", [lead.phone]) as any;
@@ -199,8 +202,9 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
             condition: cite(now.turnIndex, "Some spots are pretty heavy, otherwise normal"), notes: cite(now.turnIndex, "first floor and the stairs") } } };
     }, 1);
     // A price, the regular-cleaning prices, no link, no booking, no staff task, and nothing asked about date/address/frequency.
-    expect(priced.reply).toMatch(/^Thanks Rosa! Here's your price for the first floor and stairs:\n\nYour first-cleaning quote is \$\d/);
-    expect(priced.reply).toMatch(/With regular cleaning, each visit after the first is \$\d+(\.\d\d)? weekly, \$\d+(\.\d\d)? every 2 weeks, \$\d+(\.\d\d)? monthly\./);
+    expect(priced.reply).toMatch(/^Thanks Rosa! Here's your price for the first floor and stairs:\n\n🧹 Service: Deep Cleaning\n🛏️ Home size: 1 bed \/ 1\.5 bath\n💵 First cleaning: \$\d/);
+    expect(priced.reply).toMatch(/🔁 Save with regular cleaning \(each cleaning after the first\):\nWeekly: \$\d+(\.\d\d)? \(20% off\)\nEvery 2 weeks: \$\d+(\.\d\d)? \(15% off\)\nMonthly: \$\d+(\.\d\d)? \(10% off\)/);
+    expect(priced.reply).toMatch(/\n\nWhat day works best to book your first cleaning\? 🗓️$/);
     expect(priced.reply).not.toMatch(/\/book\/|booked|reserved/i);
     expect(priced.booked).toBeNull(); expect(priced.task).toBeNull();
     expect(priced.quote?.fields).toMatchObject({ serviceId: "deep", bedrooms: 1, bathrooms: 1, condition: 7, notes });

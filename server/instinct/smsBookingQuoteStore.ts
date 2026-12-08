@@ -9,7 +9,7 @@ import { createCustomerBookingLink } from "../customerBookingLinkService";
 import type { getDb } from "../db";
 import { normalizePhone } from "../utils/phone";
 import { smsBookingQuoteSendInputSchema } from "./smsBookingQuoteSendSchema";
-import { createSmsBookingQuotePresentation, renderSmsBookingPriceOnlyText, renderSmsBookingQuoteText, renderSmsBookingQuoteSummary, renderSmsBookingReservedSummary } from "./bookingQuotePresentation";
+import { createSmsBookingQuotePresentation, renderSmsBookingPriceOnlyText, type SmsQuoteKnownDetails, renderSmsBookingQuoteText, renderSmsBookingQuoteSummary, renderSmsBookingReservedSummary } from "./bookingQuotePresentation";
 import { bookSmsQuote, quoteLinkBookingClosed, type SmsQuoteBooking } from "./smsQuoteBooking";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import type { CustomerSmsBinding } from "./claudeCustomerTasksStore";
@@ -202,8 +202,9 @@ function renderQuoteText(base: string, template: string | null | undefined, snap
   if (/[{}]/.test(reply) || (bookingLink && reply.split(bookingLink).length - 1 !== 1)) throw new Error("SMS_QUOTE_INVALID_RENDERED_TEXT");
   return reply;
 }
-function renderPriceOnlyText(base: string, template: string | null | undefined, snapshot: PublicBookingPriceSnapshot, recurrenceUndecided: boolean, conditionAssumed = false): string {
-  const reply = claudeSmsAlternativeReplySchema.parse({ replyText: renderSmsBookingPriceOnlyText(base, template, snapshot, recurrenceUndecided, conditionAssumed) }).replyText;
+function renderPriceOnlyText(base: string, template: string | null | undefined, snapshot: PublicBookingPriceSnapshot, recurrenceUndecided: boolean, conditionAssumed = false,
+  known: SmsQuoteKnownDetails = {}): string {
+  const reply = claudeSmsAlternativeReplySchema.parse({ replyText: renderSmsBookingPriceOnlyText(base, template, snapshot, recurrenceUndecided, conditionAssumed, known) }).replyText;
   if (/[{}]/.test(reply) || reply.includes("/book/")) throw new Error("SMS_QUOTE_INVALID_RENDERED_TEXT");
   return reply;
 }
@@ -335,7 +336,16 @@ export function createSmsBookingQuoteStore(db: Db, storeOptions: SmsBookingQuote
         // Price only (owner, 2026-12-08): the customer asked for a price. No link, no booking, no follow-up task.
         const snapshot = createPublicBookingPriceSnapshot(advanced.priceOnly.preview.priceSnapshot.input);
         if (advanced.priceOnly.preview.firstCleaningTotalCents !== snapshot.breakdown.firstCleaningTotalCents) return conflict();
-        planReplyText = renderPriceOnlyText(base, options.quoteTextTemplate, snapshot, advanced.priceOnly.recurrenceUndecided, advanced.priceOnly.conditionAssumed === true);
+        // What the customer already told us for booking (owner, 2026-12-08): shown in the quote and used for its closing
+        // question; a day or time that is no longer valid is left out.
+        const fields = state.fields, stillValid = (key: string) => !advanced.missing.includes(key);
+        planReplyText = renderPriceOnlyText(base, options.quoteTextTemplate, snapshot, advanced.priceOnly.recurrenceUndecided, advanced.priceOnly.conditionAssumed === true, {
+          ...(fields.requestedLocalDate !== undefined && stillValid("requestedLocalDate") ? { requestedLocalDate: fields.requestedLocalDate } : {}),
+          ...(fields.requestedLocalDate !== undefined && stillValid("requestedLocalDate") && fields.requestedLocalTime !== undefined && stillValid("requestedLocalTime")
+            ? { requestedLocalTime: fields.requestedLocalTime } : {}),
+          ...(fields.address !== undefined ? { address: fields.address } : {}),
+          ...(fields.notes !== undefined ? { notes: fields.notes } : {}),
+        });
       }
       state = smsBookingQuoteStateSchema.parse(state);
       verifyState(state, identity);

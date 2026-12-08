@@ -5,9 +5,11 @@ import { createPublicBookingPriceSnapshot, PUBLIC_BOOKING_PRICED_EXTRAS } from "
 import { callBookingQuoteSendInputSchema, type CallBookingQuotePricing } from "./callBookingQuote";
 import { smsBookingQuoteSendInputSchema } from "./smsBookingQuoteSendSchema";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
+import { renderSmsBookingPriceOnlyText, smsQuoteClosingQuestion } from "./bookingQuotePresentation";
 import {
   advanceSmsBookingQuote,
   assertSmsBookingQuoteModelText,
+  isBookingOffer,
   SMS_BOOKING_QUOTE_INSTRUCTIONS,
   smsBookingQuoteFieldsSchema,
   smsBookingQuoteStateSchema,
@@ -329,6 +331,21 @@ describe("booking intent is checked in code (owner, 2026-12-08)", () => {
   it("a Spanish offer to book counts too", () => {
     const offered = [...asked.slice(0, 2), { role: "assistant", content: "¿Quieres que te reserve el miércoles a las 10?" }];
     expect(reply("Sí", offered, { kind: "accepted_offer", customerTurnIndex: current, offerTurnIndex: 2 }).input).not.toBeNull();
+  });
+  // Owner, 2026-12-08 (sales v5): every quote ends with a natural closing question that invites them to book. Answering it with
+  // a day or time is a yes, through the same unchanged consent check; each wording (English and Spanish) is one.
+  it("answering the quote's closing question with a day books; each closing question counts as an offer to book", () => {
+    const snapshot = createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 2, homeType: "House", condition: 5,
+      maidCount: 1, hourCount: 1, extras: [], recurrence: "one-time" });
+    const quoteText = renderSmsBookingPriceOnlyText("Perfect, thanks Maya! 😊 Here's your quote:", null, snapshot, true);
+    const quoted = [...asked.slice(0, 2), { role: "assistant", content: quoteText }];
+    const result = reply("Wednesday at 10 works", quoted, { kind: "accepted_offer", customerTurnIndex: current, offerTurnIndex: 2 });
+    expect(result.bookingBlocked).toBeNull(); expect(result.action).toBe("link"); expect(result.input).not.toBeNull();
+    for (const language of ["en", "es"] as const) {
+      for (const [date, time] of [[null, null], ["Wednesday, December 16", null], ["Wednesday, December 16", language === "es" ? "10:00 a.m." : "10:00 AM"]] as const) {
+        expect(isBookingOffer(smsQuoteClosingQuestion(language, date, time))).toBe(true);
+      }
+    }
   });
   it("the customer asking to book books right away", () => {
     const result = reply("Let's book it for Wednesday at 10", asked, { kind: "asked_to_book", customerTurnIndex: current });
@@ -673,7 +690,15 @@ describe("additive SMS overlay and side-effect-free dependency surface", () => {
       // valid frequency answer, and only a customer who is ready to book gets the booking flow. These replace the old
       // clauses "there is no price-only SMS quote", "Use collect until ALL required quote/link details are known", the
       // forced "one-time, weekly, biweekly or monthly" question and "quote with its booking link" / "complete booking on the page".
-      "Asking for a price is never permission to book", "a price needs no name, address, date, time, frequency or extras",
+      "Asking for a price is never permission to book",
+      // Owner, 2026-12-08 (sales v5): the normal sales qualification is back. Condition, the extras menu and frequency are
+      // asked before a price (a customer who insists gets it right away); a price still needs no name, address, date or time;
+      // every quote ends with a natural closing question that invites them to book. Replaces "a price needs no name, address,
+      // date, time, frequency or extras".
+      "it doesn't need a name, address, date or time", "the condition is part of every price", "offer the full extras menu once",
+      "Never silently assume no extras", "ask whether the customer wants one-time, weekly, biweekly (every 2 weeks) or monthly cleaning rather than defaulting",
+      "Removing repetition never means skipping a useful sales question", "use the customer's first name", "send the quote (its closing question asks for the day), then get the rest and book", "is booked right away (the booking text shows the price)",
+      "What day works best to book your first cleaning?",
       "\"not sure yet\" is a valid answer", "no special phrase or extra confirmation is needed",
       "The server appends the verified price for quote (no link)", "don't ask them to confirm again", "source turn timing",
       "MUST NOT contain ANY dollar price",
