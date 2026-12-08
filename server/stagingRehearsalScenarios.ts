@@ -186,7 +186,7 @@ const sales5Checks = {
 const OFFER = "an offer to book";
 const QUESTION_KINDS: Array<[string, RegExp]> = [
   ["the day", /\b(?:what|which) day\b|\bwhen\b|\bdate\b/i],
-  ["the time", /\b(?:what|which) time\b|\btime\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\bmorning\b|\bafternoon\b/i],
+  ["the time", /\b(?:what|which) time\b|(?<!\bone[- ])\btime\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\bmorning\b|\bafternoon\b/i],
   ["the address", /\baddress\b/i],
   ["their name", /\bname\b/i],
   ["how much cleaning it needs", /\b1 to 10\b|\bcondition\b|how much cleaning/i],

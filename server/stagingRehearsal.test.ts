@@ -253,6 +253,16 @@ describe("AI rehearsal: repetition and agreed times (sales v3, owner 2026-12-08)
     const clarified = [turn("2 bed 2 bath, just the 1st floor", ["Got it! How many bedrooms and bathrooms are on the 1st floor?"]), turn("1 bed 1.5 bath", ["Your price is $230."])];
     expect(check("no needless repetition", observe(clarified)).pass).toBe(true);
   });
+  // Owner, 2026-12-08 (sales v5 rehearsal ③): "one-time" in the frequency question is not a question about the time of day.
+  it("a one-time/regular question is not a question about the time; asking the time in 3 replies is still flagged", () => {
+    const undecided = [turn("How much for a standard 2 bed 1 bath?", ["How much cleaning does it need (1 to 10)?\n\nAnd is this a one-time clean, or would you like weekly, biweekly or monthly?"]),
+      turn("About a 5, no extras, not sure yet", ["Here's your quote! What day works best to book your first cleaning? 🗓️"]),
+      turn("Tuesday morning please", ["What exact time would you like that morning, and what's the address for the cleaning?"]),
+      turn("No exact time. 45 Sample Rd", ["Would 10 AM work for you?"])];
+    expect(check("no needless repetition", observe(undecided)).pass).toBe(true);
+    const thrice = [turn("Hi", ["What time works for you?"]), turn("Why?", ["What time would you like?"]), turn("ok", ["Would 10 AM work?"])];
+    expect(check("no needless repetition", observe(thrice)).actual).toContain("asked about the time in 3 replies");
+  });
   it("sales v4: a statement invitation to book counts as an offer; asking again after the customer asked to book is flagged", () => {
     const statements = [turn("How much?", ["It's $175. Whenever you're ready, just say so and I'll book it for you."]),
       turn("What's included?", ["Kitchen, baths, dusting. Just say the word and I'll get you booked."])];
