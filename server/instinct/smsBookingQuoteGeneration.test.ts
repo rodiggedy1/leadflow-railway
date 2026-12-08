@@ -876,6 +876,50 @@ describe("SMS-only additive quote generation", () => {
     expect(plan.smsBookingQuote?.update.fields.address).toBe(bookingQuote.fields.address);
     expect(plan.replyText).toBe("How many bedrooms are there, or is it a studio?"); expect(plan.task).toBeNull();
   });
+  // Owner, 2026-12-08: Thumbtack leads. The customer's own Thumbtack request is their first message, so Instinct can use its
+  // details (here the address, size and service), ask only for what is missing, and send the quote/booking.
+  it("Thumbtack request: its details count as the customer's words for the quote", async () => {
+    const text = "No extras. 9am arrival is great. And I'd say 5";
+    const history = [
+      { role: "assistant", content: "Hi Destiny! Thanks for your Thumbtack request. Any extras, what arrival time works, and how dirty is it 1-10?" },
+      { role: "customer", content: text, opMsgId: "msg-current", direction: "incoming" },
+    ];
+    const leadRequest = `My Thumbtack request:\nStandard cleaning, one time, ${FUTURE_DATE}\nNumber of bedrooms: 2 bedrooms\nNumber of bathrooms: 2 bathrooms\nAddress: 123 Synthetic Street, Washington DC`;
+    const input = fixture(text, history), before = JSON.stringify(input);
+    const fromRequest = ["pricingMode", "serviceId", "bedrooms", "bathrooms", "homeType", "recurrence", "address", "requestedLocalDate"];
+    const bookingQuote: SmsBookingQuoteUpdate = { action: "link", fields: structuredClone(fields), intentEvidenceQuote: text,
+      evidence: Object.fromEntries(Object.keys(fields).map(key => [key, fromRequest.includes(key) ? { turnIndex: 0, quote: "Thumbtack request" } : { turnIndex: 2, quote: text }])) };
+    const runner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify(active(input, { bookingQuote })) }));
+    const generate = createSmsBookingQuoteReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner,
+      smsBookingQuote: { readState: async () => null },
+      readCustomerRecords: async () => ({ openStaffTasks: null, bookingContext: null, unavailableRecords: [], leadRequest }) });
+    const plan = await generate(input);
+    const turns = JSON.parse(runner.mock.calls[0][0].userPrompt).context.originalConversation;
+    expect(turns.map((turn: any) => [turn.turnIndex, turn.role])).toEqual([[0, "customer"], [1, "assistant"], [2, "customer"]]);
+    expect(turns[0].content).toBe(leadRequest);
+    expect(plan.smsBookingQuote?.update).toEqual(bookingQuote); expect(plan.task).toBeNull();
+    expect(plan.smsBookingQuote?.quoteTextTemplate).not.toBeNull(); // complete: the server's own quote text
+    expect(plan.smsBookingQuote?.originalConversation[0]).toEqual({ role: "customer", content: leadRequest, thumbtackRequest: true });
+    expect(plan.smsBookingQuote?.originalConversation.slice(1)).toEqual(history);
+    expect(JSON.stringify(input)).toBe(before); // the stored conversation itself is unchanged
+    // Instinct's own first text still never counts.
+    const ownText = structuredClone(bookingQuote); ownText.evidence.address = { turnIndex: 1, quote: "Thumbtack request" };
+    runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: ownText })) });
+    const asked = await generate(input);
+    expect(asked.smsBookingQuote?.update.fields.address).toBeUndefined(); expect(asked.replyText).toBe("What is the address for your cleaning?");
+  });
+  it("Thumbtack request stays visible in a long conversation", async () => {
+    const history = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `message ${i}`, opMsgId: `m${i}` }));
+    history.push({ role: "customer", content: fullText, opMsgId: "msg-current", direction: "incoming" } as any);
+    const input = fixture(fullText, history);
+    const runner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify({ replyText: "Hello", task: null, bookingQuote: null }) }));
+    await createSmsBookingQuoteReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner, smsBookingQuote: { readState: async () => null },
+      readCustomerRecords: async () => ({ openStaffTasks: null, bookingContext: null, unavailableRecords: [], leadRequest: "My Thumbtack request:\n2 bedrooms" }) })(input);
+    const context = JSON.parse(runner.mock.calls[0][0].userPrompt).context;
+    expect(context.originalConversation[0]).toMatchObject({ turnIndex: 0, role: "customer", content: "My Thumbtack request:\n2 bedrooms" });
+    expect(context.originalConversation.at(-1)).toMatchObject({ turnIndex: 41, content: fullText });
+    expect(context.originalConversation[1].turnIndex).toBe(context.earlierMessagesOmitted + 1);
+  });
   // Owner, 2026-12-08 (the Destiny Bugg case): a Thumbtack lead where Instinct's first text repeated the request details. The
   // customer then answers; Instinct cites its own first text for the address. The quote is kept, the address is left out
   // and asked for, and nothing goes to staff as a failure.
@@ -1020,7 +1064,8 @@ describe("SMS-only additive quote generation", () => {
     // length of the error code noted when a quote update is left out.
     expect(source.match(/\.slice\(/g)).toEqual([".slice(", ".slice("]);
     expect(source).toContain("error.message.slice(0, 60)");
-    expect(source).toContain("originalConversation.slice(windowStart)");
+    // Owner, 2026-12-08: the same window over the conversation with the customer's Thumbtack request first (when there is one).
+    expect(source).toContain("conversation.slice(windowStart)");
     for (const instruction of ["CURRENT incomingMessage", "zero-based", "restart:true ONLY", "phone is ALWAYS", "never a phone-confirmation question", "COMPLETE customer-facing quote", "quotePresentationLanguage", "its layout is never rendered"]) {
       expect(SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).toContain(instruction);
     }

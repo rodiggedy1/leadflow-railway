@@ -71,7 +71,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // usual confirmation: Instinct's reply is it). The reply, its send and its acceptance are unchanged.
     // New booking shows without a page refresh (owner-approved 2026-12-03): after Instinct books, the screens refresh once the
     // booking is on the schedule (the same placement, now awaited; office alerts still start right away). Nothing else changed.
-    "server/instinct/claudeCustomerSmsApplication.ts": "c0c573be3da1cee1b6fe342c55c6077bcaf0816fb2d915c4f35d6d41a49dfbd1",
+    // Thumbtack leads (owner-approved 2026-12-08): the text path also reads the customer's own Thumbtack request (read-only) for
+    // Instinct. Nothing else changed.
+    "server/instinct/claudeCustomerSmsApplication.ts": "0c4e2ab5b20d8bda8d05ba4c1be07b87e155f774be80a89909c7089378335bd5",
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
     // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): the preparer also passes the booking Instinct made
     // to the caller (onBooked), used only after the reply is saved. Nothing else changed.
@@ -123,7 +125,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // 3 hours or "Pause AI") and makes no booking change then. The reply, its send and its acceptance are otherwise unchanged.
     // New booking shows without a page refresh (owner-approved 2026-12-03): after Instinct books, the screens refresh once the
     // booking is on the schedule (the same placement, now awaited; office alerts still start right away). Nothing else changed.
-    "server/instinct/claudeCustomerSmsApplication.ts": "c0c573be3da1cee1b6fe342c55c6077bcaf0816fb2d915c4f35d6d41a49dfbd1",
+    // Thumbtack leads (owner-approved 2026-12-08): the text path also reads the customer's own Thumbtack request (read-only) for
+    // Instinct. Nothing else changed.
+    "server/instinct/claudeCustomerSmsApplication.ts": "0c4e2ab5b20d8bda8d05ba4c1be07b87e155f774be80a89909c7089378335bd5",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.

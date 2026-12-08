@@ -41,13 +41,15 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   const { createSmsBookingQuoteStore } = await import("./smsBookingQuoteStore");
   const { createSmsBookingQuotePlanPreparer } = await import("./smsBookingQuoteApplication");
   const reader = createAlternativeSessionReader({ getDatabase: async () => db });
-  const { createSmsCustomerRecordsReader, readTodayArrivalForInstinct } = await import("./smsCustomerRecords");
+  const { createSmsCustomerRecordsReader, readTodayArrivalForInstinct, readThumbtackRequest } = await import("./smsCustomerRecords");
   const { readVoiceCustomerBookingContext } = await import("./voiceCustomerBookingLookup");
   // Texts also see today's live arrival status ("where are the cleaners?", owner 2026-12-05).
   // Cleaner texts see the cleaner's jobs today; a reply to our confirmation text sees the pending confirmation (owner, 2026-12-05).
   const { readCleanerTodayForInstinct, readPendingConfirmationForInstinct } = await import("./instinctHandledWork");
   const readCustomerRecords = createSmsCustomerRecordsReader(db, readVoiceCustomerBookingContext, undefined, undefined, undefined, readTodayArrivalForInstinct,
-    { readCleanerToday: (database, phone) => readCleanerTodayForInstinct(database, phone), readConfirmation: readPendingConfirmationForInstinct });
+    { readCleanerToday: (database, phone) => readCleanerTodayForInstinct(database, phone), readConfirmation: readPendingConfirmationForInstinct },
+    // Thumbtack leads: Instinct sees the customer's own Thumbtack request as their first message (owner, 2026-12-08).
+    readThumbtackRequest);
   const { sendSms } = await import("../openphone");
   const { recordSmsQualityComplaintInBackground } = await import("../teamQualitySignals");
   // Owner-approved 2026-12-03: Instinct books new customers by text (Settings switch, ON unless staff turn it off).

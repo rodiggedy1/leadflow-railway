@@ -173,6 +173,11 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       catch { records = { openStaffTasks: null, bookingContext: null, unavailableRecords: ["openStaffTasks", "bookings"] }; }
     }
     if (!stateLoaded) { loaded = await options.smsBookingQuote.readState(binding); stateLoaded = true; }
+    // Thumbtack leads (owner, 2026-12-08): the customer's own Thumbtack request comes first, as their message, so its details
+    // can be used for the quote (Instinct asks only for what is missing). Used the same way for the model, the quote check
+    // and the save; the stored conversation itself is unchanged.
+    const conversation: any[] = records?.leadRequest ? [{ role: "customer", content: records.leadRequest, thumbtackRequest: true }, ...originalConversation] : originalConversation;
+    const shift = conversation.length - originalConversation.length;
     if (!setup) {
     const previous = loaded === null ? null : smsBookingQuoteStateSchema.parse(loaded);
     if (previous && (previous.sessionId !== binding.sessionId || previous.customerPhone !== binding.fromPhone
@@ -205,13 +210,15 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
         const { receivingPhoneNumberId: _lineId, ...modelContext } = payload.context;
         // History window (model payload only): the last messages, always including the current inbound,
         // each with its ORIGINAL turnIndex. Evidence is still validated against the full stored history.
-        const currentInbound = originalConversation.findLastIndex(turn => ["user", "customer"].includes(String(turn?.role)));
-        const windowStart = historyWindowStart(originalConversation.length, currentInbound);
+        const currentInbound = conversation.findLastIndex(turn => ["user", "customer"].includes(String(turn?.role)));
+        const windowStart = historyWindowStart(conversation.length, currentInbound);
+        // The Thumbtack request is always shown, even in a long conversation.
+        const pinned = shift > 0 && windowStart > 0 ? [modelSmsTurn(conversation[0], 0)] : [];
         const indexedPayload = { ...payload, context: { ...modelContext,
           binding: { fromPhone: binding.fromPhone, customerName: binding.customerName },
           contact: { displayName: payload.context.contact?.displayName ?? null, phone: payload.context.contact?.phone ?? null },
-          ...(windowStart > 0 ? { earlierMessagesOmitted: windowStart } : {}),
-          originalConversation: originalConversation.slice(windowStart).map((turn, offset) => modelSmsTurn(turn, windowStart + offset)),
+          ...(windowStart - pinned.length > 0 ? { earlierMessagesOmitted: windowStart - pinned.length } : {}),
+          originalConversation: [...pinned, ...conversation.slice(windowStart).map((turn, offset) => modelSmsTurn(turn, windowStart + offset))],
           ...(records ? { bookingContext: records.bookingContext, openStaffTasks: records.openStaffTasks, unavailableRecords: records.unavailableRecords } : {}),
         } };
         request = { ...runnerOptions,
@@ -249,7 +256,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     let update = output.bookingQuote;
     try {
     // Pure validation now; the durable preparation transaction repeats it later.
-    const advanced = advanceSmsBookingQuote(previous, update, { binding, originalConversation, nowMs });
+    const advanced = advanceSmsBookingQuote(previous, update, { binding, originalConversation: conversation, nowMs });
     // Owner, 2026-12-08: a fact that didn't point at the customer's own message is left out of what is saved too; the
     // customer is asked for it below when it is still needed.
     if (advanced.unbacked.length) {
@@ -272,7 +279,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     const missingQuestion = createSmsBookingQuoteMissingQuestion(advanced, update.action, language);
     qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
     return withDroppedNote({ ...plan, replyText: missingQuestion ?? plan.replyText,
-      smsBookingQuote: { previous, update, originalConversation, quoteTextTemplate: presentation,
+      smsBookingQuote: { previous, update, originalConversation: conversation, quoteTextTemplate: presentation,
         ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } }, dropped, binding.inboundText);
     } catch (error) {
       // A quote update that can't be used is left out; the reply still goes out (owner, 2026-12-02).
