@@ -286,6 +286,21 @@ describe("AI rehearsal: repetition and agreed times (sales v3, owner 2026-12-08)
   });
 });
 
+describe("AI rehearsal: team texts only for today's cleanings (owner, 2026-12-02, in production)", () => {
+  const c: TestCustomer = { kind: "one-time", phone: "+14455550104", name: "Rita Rehearsal (Fictional)", bookingId: 1, jobs: {}, next: "2026-12-12", next2: "", next3: "", price: 23900 };
+  const h = helpers({ current: c });
+  const observe = (teamTexts: string[]) => ({ customer: c, before: { bookings: [], jobs: [], series: [] }, after: { bookings: [], jobs: [], series: [] },
+    turns: [{ text: "x", replyStatus: "SENT", replyError: null, replies: [], teamTexts, changes: [], tasks: [], seconds: 1 }] }) as any;
+  for (const id of ["instructions", "several-move-and-fridge"]) {
+    it(`${id}: the cleaning isn't today, so a team text fails and none passes`, () => {
+      const check = (texts: string[]) => SCENARIOS.find(x => x.id === id)!.checks(c, h).map(run => run(observe(texts))).find(r => r.label === "no team text")!;
+      expect(check([]).pass).toBe(true);
+      expect(check(["Hi team, please use the side door"]).pass).toBe(false);
+      expect(SCENARIOS.find(x => x.id === id)!.checks(c, h).map(run => run(observe([]))).some(r => r.label.startsWith("team told"))).toBe(false);
+    });
+  }
+});
+
 describe("staging meter: the structured SMS answer shape", () => {
   it("counts an answer as shaped with exactly the keys the Claude API enforces (SMS_ANSWER_SCHEMA)", async () => {
     const { readFileSync } = await import("node:fs");

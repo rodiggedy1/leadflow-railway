@@ -126,6 +126,10 @@ export function helpers(customerRef: { current: TestCustomer | null }) {
     teamTexted: (pattern?: RegExp, what?: string): Check => o => { const all = o.turns.flatMap(t => t.teamTexts), hit = pattern ? all.find(x => pattern.test(x)) : all[0];
       return { label: what ? `team told: ${what}` : "team told", expected: what ?? "a text to the team",
         actual: hit ? `"${hit.slice(0, 200)}"` : all.length ? `not in: "${all[0].slice(0, 200)}"` : "no text to the team", pass: !!hit }; },
+    /** No text to the team: instructions for a cleaning that isn't today are saved on the appointment only (owner, 2026-12-02,
+     * already in production). */
+    notTeamTexted: (why: string): Check => o => { const all = o.turns.flatMap(t => t.teamTexts);
+      return { label: "no team text", expected: `no text to the team (${why})`, actual: all.length ? `"${all[0].slice(0, 200)}"` : "none", pass: !all.length }; },
     /** No customer text matches (e.g. an old date after a move). */
     notTexted: (pattern: RegExp, what: string): Check => o => { const hit = o.turns.flatMap(t => t.replies).find(x => pattern.test(x));
       return { label: `no text: ${what}`, expected: `no text ${what}`, actual: hit ? `"${hit.slice(0, 200)}"` : "none", pass: !hit }; },
