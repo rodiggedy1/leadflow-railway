@@ -290,12 +290,17 @@ if (typeof origFetch === "function") {
       try { const sent = JSON.parse(typeof init?.body === "string" ? init.body : ""); format = Boolean(sent?.output_config?.format); } catch {}
       response.clone().json().then(json => {
         CLAUDE.costUsd += claudeCost(json && json.usage);
-        let shaped = false;
+        let shaped = false, actions = null, phone = null;
+        // Rehearsal diagnosis (staging only, 2026-12-08): the fictional customer's phone from the request and the booking-change
+        // types Instinct's answer asked for (no message content kept), so the report can tell an AI miss from a LeadFlow one.
+        try { const m = (typeof init?.body === "string" ? init.body : "").match(/fromPhone\\?":\\?"(\+?\d{7,15})/); phone = m ? m[1].replace(/\D/g, "").slice(-10) : null; } catch {}
         try { const answer = JSON.parse(json.content.find(b => b.type === "text").text);
+          actions = answer && answer.task && Array.isArray(answer.task.items)
+            ? answer.task.items.map(item => (item && item.bookingAction && item.bookingAction.type) || null) : (answer && "task" in answer ? [] : null);
           // The SMS answer shape as the Claude API enforces it (server/instinct/structuredAnswer.ts SMS_ANSWER_SCHEMA, 8 keys since 2026-12-05).
           const keys = ["replyText", "task", "bookingQuote", "quotePresentationLanguage", "qualityComplaint", "askTeamForEta", "confirmAppointment", "cleanerArrivedJob"];
           shaped = keys.every(k => k in answer) && Object.keys(answer).length === keys.length; } catch {}
-        CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: json?.stop_reason ?? null, shaped }).slice(-2000);
+        CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: json?.stop_reason ?? null, shaped, phone, actions }).slice(-2000);
       }, () => { CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: null, shaped: false }).slice(-2000); });
       return response;
     }

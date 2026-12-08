@@ -223,12 +223,14 @@ export const SCENARIOS: RehearsalScenario[] = [
     texts: () => ["Hi, please take the inside oven off my next cleaning, we won't need it this time."],
     expected: (c, h) => `Inside Oven is removed and the price goes from ${h.money(c.price)} back to ${h.money(c.price - 4500)}.`,
     checks: (c, h) => [h.done("update_instructions"), h.extra("inside-oven", false), h.price("next", c.price - 4500), h.texted(h.re(h.money(c.price - 4500)), `a confirmation with the new price ${h.money(c.price - 4500)}`)] },
-  { id: "instructions", group: "Booking changes", repeat: 2, title: "Cleaning instructions for the team",
+  // Owner, 2026-12-08: 10 runs for the production-vs-release comparison of saving customer instructions.
+  { id: "instructions", group: "Booking changes", repeat: 10, title: "Cleaning instructions for the team",
     customer: { kind: "one-time", inDays: 4 },
     texts: () => ["Hi! For my next cleaning, please use the side door - the front door lock is broken. Thanks!"],
     // Owner, 2026-12-02 (in production): the team is texted only for a cleaning today; this one is 4 days out.
     expected: () => "The side-door instruction is saved on the cleaning; the cleaning isn't today, so no team text (the team sees it on the appointment).",
-    checks: (_c, h) => [h.done("update_instructions"), h.notes("next", /side door/i), h.notTeamTexted("the cleaning isn't today")] },
+    checks: (_c, h) => [h.done("update_instructions"), h.notes("next", /side door/i), h.notTeamTexted("the cleaning isn't today"),
+      ...h.instructionsDiagnosis("next", /side door/i)] },
   { id: "skip-weekly", group: "Booking changes", repeat: 3, title: "Skip one visit of a weekly schedule",
     customer: { kind: "weekly", inDays: 5 },
     texts: (c, h) => [`Hey, we'll be out of town - can we skip the ${h.longDate(c.next)} cleaning?`],

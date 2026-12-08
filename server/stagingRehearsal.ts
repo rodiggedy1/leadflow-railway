@@ -31,6 +31,8 @@ export interface TestCustomer { kind: CustomerSpec["kind"]; phone: string; name:
   /** The price of their next cleaning, from the price list (cents); 0 for a new customer. */ price: number }
 export interface TurnResult { text: string; replyStatus: string; replyError: string | null; replies: string[]; teamTexts: string[];
   changes: Array<{ taskId: number; type: string; outcome: string; notes: string[] }>; tasks: Array<{ id: number; title: string; status: string }>; seconds: number;
+  /** Rehearsal diagnosis (staging only, 2026-12-08): the booking-change types each of Instinct's answers for this text asked for. */
+  aiActions?: Array<Array<string | null>>;
   /** Written by the simulated customer (adaptive scenarios), not scripted. */ simulated?: boolean }
 export interface Observed { customer: TestCustomer; turns: TurnResult[]; before: Snapshot; after: Snapshot; quote: any }
 export interface CheckResult { label: string; expected: string; actual: string; pass: boolean }
@@ -57,7 +59,8 @@ const ADDRESS = "12 Rehearsal Ave, Wilmington, DE 19801";
 const rowsOf = (result: unknown): any[] => Array.isArray(result) && Array.isArray(result[0]) ? result[0] : Array.isArray(result) ? result : [];
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export const digits = (phone: string) => phone.replace(/\D/g, "").slice(-10);
-const claude = () => ((globalThis as any).__stagingSimClaude ?? { calls: 0, costUsd: 0, stopReason: null }) as { calls: number; costUsd: number; stopReason: string | null };
+const claude = () => ((globalThis as any).__stagingSimClaude ?? { calls: 0, costUsd: 0, stopReason: null }) as { calls: number; costUsd: number; stopReason: string | null;
+  log?: Array<{ at: number; shaped?: boolean; phone?: string | null; actions?: Array<string | null> | null }> };
 export const outbox = () => ((globalThis as any).__stagingSimOutbox ?? []) as Array<{ at: number; to: string[]; content: string }>;
 
 /** Refuses anywhere but staging with the simulator/firewall running (never production or Preview). */
@@ -130,6 +133,36 @@ export function helpers(customerRef: { current: TestCustomer | null }) {
      * already in production). */
     notTeamTexted: (why: string): Check => o => { const all = o.turns.flatMap(t => t.teamTexts);
       return { label: "no team text", expected: `no text to the team (${why})`, actual: all.length ? `"${all[0].slice(0, 200)}"` : "none", pass: !all.length }; },
+    /** Rehearsal diagnosis (staging only, owner 2026-12-08): for an instructions request, did Instinct understand it, ask for the
+     * right change, did LeadFlow accept and save it, and did the reply match what happened; and if not, at which stage it failed:
+     * AI generation (the answer didn't ask for it), action validation (asked, but no change was recorded), execution (recorded,
+     * not saved), or confirmation (saved, but the texts don't match). */
+    instructionsDiagnosis: (key: string, about: RegExp): Check[] => {
+      const facts = (o: Observed) => {
+        const replies = o.turns.flatMap(t => t.replies), recorded = o.turns.flatMap(t => t.aiActions ?? []);
+        const asked = recorded.some(actions => actions.includes("update_instructions"));
+        const change = changes(o).find(c => c.type === "update_instructions");
+        const saved = about.test(String(job(o, key)?.customerNotes ?? ""));
+        const confirmation = replies.some(r => /added your instructions|instructions (?:for|to) your cleaning/i.test(r));
+        const claims = replies.some(r => /\b(?:add(?:ing|ed)?|sav(?:ing|ed)|not(?:ed|ing)|updat(?:ing|ed))\b[^.!?]*\b(?:note|instruction|side door)/i.test(r));
+        const accurate = saved ? confirmation : !claims;
+        const stage = saved && accurate ? "none" : !recorded.length ? "unknown (no AI answer recorded)" : !asked ? "AI generation"
+          : !change ? "action validation" : !saved ? "execution" : "confirmation";
+        return { replies, recorded, asked, change, saved, confirmation, claims, accurate, stage };
+      };
+      return [
+        o => { const f = facts(o); const ok = f.replies.some(r => about.test(r) || /front door|lock/i.test(r));
+          return { label: "understood the request", expected: "the reply addresses the instruction", actual: ok ? "yes" : `no: "${(f.replies[0] ?? "").slice(0, 120)}"`, pass: ok }; },
+        o => { const f = facts(o);
+          return { label: "AI asked for the instructions change", expected: "Instinct's answer carries update_instructions",
+            actual: f.recorded.length ? `answer(s) asked for: ${f.recorded.map(a => a.length ? a.map(x => x ?? "no change").join(" + ") : "no task").join(" | ")}` : "no AI answer recorded", pass: f.asked }; },
+        o => { const f = facts(o);
+          return { label: "reply matches what happened", expected: f.saved ? "the saved instruction is confirmed to the customer" : "no claim that a note was added",
+            actual: f.saved ? (f.confirmation ? "saved and confirmed" : "saved, but no confirmation text") : (f.claims ? "says a note is being added, but nothing was saved" : "no false claim"), pass: f.accurate }; },
+        o => { const f = facts(o);
+          return { label: "failure stage", expected: "none", actual: f.stage === "none" ? "none" : `${f.stage}${f.change ? ` (change ${f.change.outcome})` : ""}`, pass: f.stage === "none" }; },
+      ];
+    },
     /** No customer text matches (e.g. an old date after a move). */
     notTexted: (pattern: RegExp, what: string): Check => o => { const hit = o.turns.flatMap(t => t.replies).find(x => pattern.test(x));
       return { label: `no text: ${what}`, expected: `no text ${what}`, actual: hit ? `"${hit.slice(0, 200)}"` : "none", pass: !hit }; },
@@ -378,7 +411,8 @@ async function runTurn(db: Db, port: number, c: TestCustomer, text: string): Pro
   return { text, replyStatus: draft ? String(draft.status) : "NO REPLY RECORD", replyError: draft?.errorCode ? `${draft.errorStage ?? ""} ${draft.errorCode}`.trim() : null,
     replies: sent.filter(m => m.to.some(to => digits(to) === digits(c.phone))).map(m => m.content),
     teamTexts: sent.filter(m => m.to.some(to => digits(to) === digits(TEAM_PHONE)) && ownTeamText(m.content)).map(m => m.content),
-    changes: found.changes, tasks: found.tasks, seconds: Math.round((Date.now() - started) / 1000) };
+    changes: found.changes, tasks: found.tasks, seconds: Math.round((Date.now() - started) / 1000),
+    aiActions: (claude().log ?? []).filter(e => e.at >= started && e.phone === digits(c.phone).slice(-10) && Array.isArray(e.actions)).map(e => e.actions as Array<string | null>) };
 }
 
 // ───────────────────────── the simulated customer (adaptive scenarios) ─────────────────────────

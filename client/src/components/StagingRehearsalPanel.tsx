@@ -43,6 +43,7 @@ export function rehearsalReport(run: Run): string {
       t.replies.forEach(r => lines.push(`  AI: ${r}`));
       if (!t.replies.length) lines.push(`  AI: (nothing sent; reply ${t.replyStatus}${t.replyError ? ` ${t.replyError}` : ""})`);
       t.teamTexts.forEach(r => lines.push(`  To team: ${r}`));
+      (t as { aiActions?: Array<Array<string | null>> }).aiActions?.forEach(a => lines.push(`  Instinct's answer asked for: ${a.length ? a.map(x => x ?? "no change").join(" + ") : "no task"}`));
       t.changes.forEach(c => lines.push(`  Booking change: ${c.type} -> ${c.outcome}${c.notes.length ? ` (${c.notes.join("; ")})` : ""}`));
     });
     item.checks.forEach(c => lines.push(`  ${c.pass ? "ok  " : "FAIL"} ${c.label}: expected ${c.expected}; actual ${c.actual}`));

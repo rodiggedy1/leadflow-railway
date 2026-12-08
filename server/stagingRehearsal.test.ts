@@ -310,3 +310,29 @@ describe("staging meter: the structured SMS answer shape", () => {
     expect(keys).toEqual(Object.keys((SMS_ANSWER_SCHEMA as any).properties));
   });
 });
+
+describe("AI rehearsal: instructions diagnosis (staging only, owner 2026-12-08)", () => {
+  const c: TestCustomer = { kind: "one-time", phone: "+14455550105", name: "Rita Rehearsal (Fictional)", bookingId: 1, jobs: { next: 7 }, next: "2026-12-12", next2: "", next3: "", price: 23900 };
+  const h = helpers({ current: c });
+  const observe = (replies: string[], aiActions: Array<Array<string | null>>, change: string | null, notes: string | null) => ({ customer: c,
+    before: { bookings: [], jobs: [], series: [] }, after: { bookings: [], jobs: [{ id: 7, customerNotes: notes }], series: [] },
+    turns: [{ text: "use the side door", replyStatus: "SENT", replyError: null, replies, teamTexts: [], tasks: [], seconds: 1, aiActions,
+      changes: change ? [{ taskId: 1, type: "update_instructions", outcome: change, notes: [] }] : [] }] }) as any;
+  const stage = (o: any) => SCENARIOS.find(x => x.id === "instructions")!.checks(c, h).map(run => run(o)).find(r => r.label === "failure stage")!.actual;
+  const confirm = "Hi Rita, thank you! We've added your instructions for your cleaning on Saturday, December 12. – Maids in Black";
+  it("names the stage where it failed", () => {
+    expect(stage(observe(["I'm adding a note: side door.", confirm], [["update_instructions"]], "resolved", "Use the side door"))).toBe("none");
+    expect(stage(observe(["I'm adding a note so the team uses the side door."], [["no-such" as any].map(() => null)], null, null))).toBe("AI generation");
+    expect(stage(observe(["I'm adding a note so the team uses the side door."], [[]], null, null))).toBe("AI generation");
+    expect(stage(observe(["Noted, side door."], [["update_instructions"]], null, null))).toBe("action validation");
+    expect(stage(observe(["Noted, side door."], [["update_instructions"]], "open", null))).toBe("execution (change open)");
+    expect(stage(observe(["I'm adding a note: side door."], [["update_instructions"]], "resolved", "Use the side door"))).toBe("confirmation (change resolved)");
+    expect(stage(observe(["Side door, got it."], [], null, null))).toBe("unknown (no AI answer recorded)");
+  });
+  it("a reply saying a note is being added when nothing was saved is not accurate", () => {
+    const accurate = (o: any) => SCENARIOS.find(x => x.id === "instructions")!.checks(c, h).map(run => run(o)).find(r => r.label === "reply matches what happened")!;
+    expect(accurate(observe(["I'm adding a note for your cleaning so the team uses the side door."], [[]], null, null)).actual).toBe("says a note is being added, but nothing was saved");
+    expect(accurate(observe(["Thanks! I've passed the side door request to our staff."], [[]], null, null)).pass).toBe(true);
+    expect(SCENARIOS.find(x => x.id === "instructions")!.repeat).toBe(10);
+  });
+});
