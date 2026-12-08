@@ -75,6 +75,7 @@ async function customerTexts(lead: { sessionId: number; phone: string }, text: s
   const store = createSmsBookingQuoteStore(db, { bookNewCustomers: async () => true });
   let shown: any[] = [];
   const runner = async (options: InitialLeadDraftOptions) => {
+    lastSystemPrompt = options.systemPrompt;
     shown = JSON.parse(options.userPrompt).context.originalConversation;
     return { finalSmsText: JSON.stringify(answer(shown)) };
   };
@@ -92,6 +93,13 @@ async function customerTexts(lead: { sessionId: number; phone: string }, text: s
   await pool.query("UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(? AS JSON)) WHERE id = ?",
     [JSON.stringify({ role: "assistant", content: prepared!.replyText, ts: Date.now() }), lead.sessionId]);
   return { reply: prepared!.replyText as string, task: prepared!.task, shown, booked: booked as { bookingId: number } | null, quote: await store.read(binding as any) };
+}
+let lastSystemPrompt = "";
+/** A staff text typed in the Quo app, saved to the conversation exactly as the Quo webhook saves it (server/webhooks.ts
+ * handleCsOutboundMessage: role "assistant" with the staff member's name). */
+async function staffTextsFromQuo(lead: { sessionId: number }, text: string, senderName: string) {
+  await pool.query("UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(? AS JSON)) WHERE id = ?",
+    [JSON.stringify({ role: "assistant", content: text, ts: Date.now(), senderName, opMsgId: `quo-app-${lead.sessionId}-${Date.now()}` }), lead.sessionId]);
 }
 const cite = (turnIndex: number, quote: string) => ({ turnIndex, quote });
 const requestTurn = (turns: any[]) => turns.find(turn => turn.role === "customer" && String(turn.content).startsWith("My Thumbtack request:"));
@@ -211,6 +219,40 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
     expect(booking).toMatchObject({ serviceId: "deep", bedrooms: 1, bathrooms: 1, requestedLocalDate: date, requestedLocalTime: "10:00",
       address: "45 Invented Lane, Testville, DE 19901", customerPhone: lead.phone });
     expect(booking.specialRequestNotes).toEqual(notes); // the customer's actual scope reaches the booking
+  });
+
+  // Owner, 2026-12-08: the rehearsal tool can't send a Thumbtack request or a staff text, so this checks them here: Instinct
+  // is shown the Thumbtack request (as the customer's own first turn), its own first text, and a staff text sent from the
+  // Quo app (marked with the staff member's name), in order, with the instruction to read team messages in context.
+  it("Instinct sees the Thumbtack request and a staff text from the Quo app, in order, and the staff text is never customer evidence", async () => {
+    const lead = await thumbtackLeadArrives();
+    await customerTexts(lead, "I'm in DC. NE in particular...I need the focus on the 1st floor, stairs baseboards and window frames cleaned,", () =>
+      ({ replyText: "Thanks Rosa! Got it, the 1st floor and stairs. How much cleaning does it need (1 to 10)?\n1 = already clean, 5 = normal, 10 = heavy buildup.", task: null }), 1);
+    await staffTextsFromQuo(lead, "Hi Rosa, just to confirm - you don't need your bedrooms and bathrooms cleaned, right? You only want your 1st floor.", "Rizalina Dunay");
+    let seen: any[] = [];
+    const out = await customerTexts(lead, "And the powder room on 1st floor", turns => {
+      seen = turns;
+      const staff = turns.find((t: any) => t.senderName === "Rizalina Dunay");
+      // A fact only the staff member wrote ("bedrooms") is cited from the staff turn: never used.
+      return { replyText: "Got it, the powder room is noted too!", task: null, quotePresentationLanguage: "en",
+        bookingQuote: { action: "collect", intentEvidenceQuote: "powder room", fields: { bedrooms: 0, notes: ["1st floor, stairs, baseboards, window frames, powder room"] },
+          evidence: { bedrooms: cite(staff.turnIndex, "bedrooms"), notes: cite(current(turns).turnIndex, "powder room") } } };
+    }, 2);
+    expect(seen.map((t: any) => [t.role, t.senderName ?? null])).toEqual([
+      ["customer", null], // the Thumbtack request
+      ["assistant", "Madison"], // Instinct's first Thumbtack text (saved under Madison's name, as before)
+      ["user", null], ["assistant", null], // the customer, Instinct
+      ["assistant", "Rizalina Dunay"], // the staff text from the Quo app
+      ["user", null], // the customer now
+    ]);
+    expect(seen[0].content).toMatch(/^My Thumbtack request:\nStandard cleaning please\. We have a friendly dog\.\nHome size: 2 bedrooms and 2 bathrooms/);
+    expect(seen[4].content).toContain("you don't need your bedrooms and bathrooms cleaned");
+    expect(lastSystemPrompt).toContain("turns with a senderName are messages from our team (sent from LeadFlow or the Quo app); read them in context and never contradict or repeat them");
+    expect(lastSystemPrompt).toContain("Use everything already known, including the Thumbtack request, earlier messages, our team's messages and the saved quote");
+    // The staff member's words are not the customer's: that fact is left out; the customer's own note is kept.
+    expect(out.quote?.fields.bedrooms).toBeUndefined();
+    expect(out.quote?.fields.notes).toEqual(["1st floor, stairs, baseboards, window frames, powder room"]);
+    expect(out.booked).toBeNull();
   });
 
   it("if the quote can't be used at all, the customer is not promised one: holding text + staff task", async () => {
