@@ -210,9 +210,67 @@ describe("AI rehearsal: adaptive scenarios (simulated customer)", () => {
     const fields = { extras: [{ id: "interior-windows", quantity: 16 }] };
     const good = [turn("Quote for deep cleaning", ["How many bedrooms and baths?"]), turn("1 bed 1.5 bath, 16 windows inside. I haven't decided how often", ["Your first-cleaning quote is $480.\n16 × Interior Windows at $10 each: $160\nWant me to book it for you?"]),
       turn("Yes, Wednesday at your convenience", ["Would 10 AM Wednesday work?"]), turn("Sure", ["You're booked! 🎉\nBooked as a one-time cleaning. You can switch to regular cleaning any time, just text us."])];
-    const ok = s.checks(c, h).map(check => check(observe(good, [{ id: 9, requestedLocalDate: "2026-12-16", recurrence: "one-time", status: "confirmed" }], fields)));
+    // Sales v3 (Option A): the time we suggested ("10 AM Wednesday") and the customer agreed to ("Sure").
+    const ok = s.checks(c, h).map(check => check(observe(good, [{ id: 9, requestedLocalDate: "2026-12-16", requestedLocalTime: "10:00", recurrence: "one-time", status: "confirmed" }], fields)));
     expect(ok.filter(r => !r.pass)).toEqual([]);
     const nag = [...good.slice(0, 2), turn("Yes, Wednesday", ["Is this one-time or regular cleaning?"]), good[3]];
     expect(s.checks(c, h).map(check => check(observe(nag, [{ id: 9, recurrence: "one-time" }], fields))).find(r => r.label === "frequency not asked again")?.pass).toBe(false);
+  });
+});
+
+describe("AI rehearsal: repetition and agreed times (sales v3, owner 2026-12-08)", () => {
+  const c: TestCustomer = { kind: "new", phone: "+14455550103", name: "Rae Rehearsal (Fictional)", bookingId: null, jobs: {}, next: "", next2: "", next3: "", price: 0 };
+  const h = helpers({ current: c });
+  const turn = (text: string, replies: string[]) => ({ text, replyStatus: "SENT", replyError: null, replies, teamTexts: [], changes: [], tasks: [], seconds: 1 });
+  const observe = (turns: any[], bookings: any[] = []) => ({ customer: c, before: { bookings: [], jobs: [], series: [] },
+    after: { bookings, jobs: [], series: [] }, quote: { state: { fields: {} } }, turns }) as any;
+  const check = (label: string, o: any) => SCENARIOS.find(x => x.id === "adaptive-inquiry-to-booking")!.checks(c, h).map(run => run(o)).find(r => r.label === label)!;
+
+  it("the sales, adaptive and Tina scenarios check repetition; the ones that book also check the time was agreed", () => {
+    for (const id of ["regression-tina-price-not-booking", "sales-all-details-not-agreed", "adaptive-inquiry-to-booking", "adaptive-all-details-no-agreement",
+      "adaptive-undecided-then-books", "sales-changes-mind"]) {
+      expect(SCENARIOS.find(x => x.id === id)!.checks(c, h).map(run => run(observe([]))).some(r => r.label === "no needless repetition"), id).toBe(true);
+    }
+    for (const id of ["adaptive-inquiry-to-booking", "adaptive-undecided-then-books", "sales-book-now", "sales-changes-mind"])
+      expect(SCENARIOS.find(x => x.id === id)!.checks(c, h).map(run => run(observe([]))).some(r => r.label === "booked time agreed"), id).toBe(true);
+  });
+  it("flags a booking offer after every message, but not a new offer with a new price or after the customer mentions a day", () => {
+    const nagging = [turn("How much?", ["It's $175. Want me to book it for you?"]), turn("What's included?", ["Kitchen, baths, dusting. Want me to book it for you?"]),
+      turn("Do you bring supplies?", ["Yes, we bring everything! Want me to book it for you?"])];
+    const result = check("no needless repetition", observe(nagging));
+    expect(result.pass).toBe(false); expect(result.actual).toContain("offered to book again in the reply to text 2");
+    const fine = [turn("How much?", ["It's $175. Want me to book it for you?"]), turn("Make it deep instead", ["The deep cleaning is $245. Want me to book it?"]),
+      turn("Maybe Friday", ["Friday works for us. Want me to book Friday at 10 AM for you?"])];
+    expect(check("no needless repetition", observe(fine)).pass).toBe(true);
+  });
+  it("flags the same question in 3 replies, or asked twice after it was answered; one follow-up or clarification is fine", () => {
+    const thrice = [turn("Hi", ["What's the address?"]), turn("Why?", ["So we can check the area. What's the address?"]), turn("ok", ["Could you send the address?"])];
+    expect(check("no needless repetition", observe(thrice)).actual).toContain("asked about the address in 3 replies");
+    const answered = [turn("12 Rehearsal Ave NE, Washington DC", ["Thanks! Is that the full address?"]), turn("yes", ["What's the address for the cleaning?"])];
+    expect(check("no needless repetition", observe(answered)).actual).toContain("2 times after the customer answered it in text 1");
+    const clarified = [turn("2 bed 2 bath, just the 1st floor", ["Got it! How many bedrooms and bathrooms are on the 1st floor?"]), turn("1 bed 1.5 bath", ["Your price is $230."])];
+    expect(check("no needless repetition", observe(clarified)).pass).toBe(true);
+  });
+  it("the booked time must be the customer's own or a suggested time they agreed to", () => {
+    const booking = [{ id: 7, requestedLocalDate: "2026-12-16", requestedLocalTime: "10:00", status: "confirmed" }];
+    const suggestedAndAgreed = [turn("Wednesday at your convenience", ["Would 10 AM Wednesday work?"]), turn("Sure", ["You're booked! 🎉"])];
+    expect(check("booked time agreed", observe(suggestedAndAgreed, booking)).pass).toBe(true);
+    const own = [turn("Wednesday please", ["What time works?"]), turn("10", ["You're booked! 🎉"])];
+    expect(check("booked time agreed", observe(own, booking)).pass).toBe(true);
+    const chosenAlone = [turn("Wednesday at your convenience, please book it", ["You're booked for Wednesday at 10 AM! 🎉"])];
+    const result = check("booked time agreed", observe(chosenAlone, booking));
+    expect(result.pass).toBe(false); expect(result.actual).toBe("10 AM was never given or agreed by the customer");
+    expect(check("booked time agreed", observe([turn("10 out of 10 dirty, book Wednesday", ["You're booked! 🎉"])], booking)).pass).toBe(false);
+    expect(check("booked time agreed", observe([turn("Hi", ["Hello"])])).pass).toBe(true); // nothing booked: not applicable
+  });
+});
+
+describe("staging meter: the structured SMS answer shape", () => {
+  it("counts an answer as shaped with exactly the keys the Claude API enforces (SMS_ANSWER_SCHEMA)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { SMS_ANSWER_SCHEMA } = await import("./instinct/structuredAnswer");
+    const sim = readFileSync(new URL("../docs/claude/staging/sim/outbound-sim.cjs", import.meta.url), "utf8");
+    const keys = JSON.parse(sim.match(/const keys = (\[[^\]]+\]);/)![1]);
+    expect(keys).toEqual(Object.keys((SMS_ANSWER_SCHEMA as any).properties));
   });
 });

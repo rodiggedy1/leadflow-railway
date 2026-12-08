@@ -292,7 +292,9 @@ if (typeof origFetch === "function") {
         CLAUDE.costUsd += claudeCost(json && json.usage);
         let shaped = false;
         try { const answer = JSON.parse(json.content.find(b => b.type === "text").text);
-          shaped = ["replyText", "task", "bookingQuote", "quotePresentationLanguage", "qualityComplaint"].every(k => k in answer) && Object.keys(answer).length === 5; } catch {}
+          // The SMS answer shape as the Claude API enforces it (server/instinct/structuredAnswer.ts SMS_ANSWER_SCHEMA, 8 keys since 2026-12-05).
+          const keys = ["replyText", "task", "bookingQuote", "quotePresentationLanguage", "qualityComplaint", "askTeamForEta", "confirmAppointment", "cleanerArrivedJob"];
+          shaped = keys.every(k => k in answer) && Object.keys(answer).length === keys.length; } catch {}
         CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: json?.stop_reason ?? null, shaped }).slice(-2000);
       }, () => { CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: null, shaped: false }).slice(-2000); });
       return response;
