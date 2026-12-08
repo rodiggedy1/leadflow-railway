@@ -719,6 +719,15 @@ describe("additive SMS overlay and side-effect-free dependency surface", () => {
       "Showing the regular-cleaning prices in the quote is never a substitute for asking.",
       "if they're undecided, don't know or don't want to answer, that's fine; never ask about frequency again, leave recurrence out, and continue without holding back the price.",
       "settled and you've asked about frequency, send the quote",
+      // Owner, 2026-12-08 (after the sales v5 release): one meaningful sales question per text, waiting for each answer:
+      // condition, then the extras menu, then how often. Replaces "the condition and extras (one text)", "ask one or two
+      // related questions per text", "in the same text as the condition question", "in the same text as the condition and
+      // extras questions" and "Separate the condition question and extras list with a blank line".
+      "the condition, then the extras, then how often",
+      "Ask one meaningful sales question per text and wait for the answer: a natural conversation, not a questionnaire (simple related questions, like bedrooms and bathrooms, can go together).",
+      "accept everything the customer volunteers without asking it again",
+      "offer the full extras menu once (layout below), in its own text after the condition",
+      "Ask it in its own text, after the extras, before the quote.",
       "Removing repetition never means skipping a useful sales question", "use the customer's first name", "send the quote (its closing question asks for the day), then get the rest and book", "is booked right away (the booking text shows the price)",
       "What day works best to book your first cleaning?",
       // Owner, 2026-12-08 (sales v5 rehearsal): once the customer has agreed, the remaining details are collected and the
@@ -731,6 +740,8 @@ describe("additive SMS overlay and side-effect-free dependency surface", () => {
       "MUST NOT contain ANY dollar price",
       "Never claim anything was saved, sent, booked", "same-day future", "never default tomorrow/noon", "zero-based",
     ]) expect(SMS_BOOKING_QUOTE_INSTRUCTIONS).toContain(clause);
+    for (const bundled of ["(one text)", "one or two related questions per text", "in the same text as the condition",
+      "Separate the condition question and extras list"]) expect(SMS_BOOKING_QUOTE_INSTRUCTIONS).not.toContain(bundled);
     for (const id of Object.keys(PUBLIC_BOOKING_PRICED_EXTRAS)) expect(SMS_BOOKING_QUOTE_INSTRUCTIONS).toContain(id);
   });
   it("imports only passive canonical schemas/pricing/normalizer and contains no execution capability", () => {
