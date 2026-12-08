@@ -1628,6 +1628,19 @@ describe("price only: a price request never books (owner, 2026-12-08)", () => {
     expect(h.send.mock.calls[1][0].content).toBe(renderSmsBookingQuoteSummary(canonicalInput(), createPublicBookingPriceSnapshot(pricing), url));
     expect(h.tasks()).toHaveLength(1); expect(h.tasks()[0].title).toBe(FOLLOWUP_TITLE);
   });
+  it("includes a paid extra the customer clearly asked for in the price, without the rest of the extras questions (owner, 2026-12-08)", async () => {
+    const h = harness();
+    const facts: SmsBookingQuoteFields = { ...priceFacts, extras: [{ id: "inside-fridge", quantity: 1 }] };
+    const value = await h.turn("How much for a deep clean of 1 bed 1 bath, about a 7, and please do inside the fridge too?", facts, "quote", { replyText: "Here's your price!" });
+    expect(value.result).toEqual({ outcome: "accepted" });
+    const withFridge = createPublicBookingPriceSnapshot({ ...snapshot.input, extras: [{ id: "inside-fridge", quantity: 1 }] });
+    expect(withFridge.breakdown.firstCleaningTotalCents).toBeGreaterThan(snapshot.breakdown.firstCleaningTotalCents); // the extra is priced (existing price list)
+    const content = h.send.mock.calls[0][0].content;
+    expect(content).toBe(renderSmsBookingPriceOnlyText("Here's your price!", null, withFridge, true));
+    expect(content).toContain(`Your first-cleaning quote is $${withFridge.breakdown.firstCleaningTotalCents / 100}.`);
+    expect(content).toContain("Inside Fridge");
+    expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]);
+  });
   it("asks only for a missing pricing fact, never booking details, to give a price", async () => {
     const h = harness();
     const value = await h.turn("How much for a deep cleaning of my 2 bedroom?", { serviceId: "deep", bedrooms: 2 }, "quote", { replyText: "What's your address?" });
