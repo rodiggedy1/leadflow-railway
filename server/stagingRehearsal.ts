@@ -8,7 +8,12 @@
  * real Claude answers (STAGING_ALLOW_ANTHROPIC); the real reply, tasks and automatic booking changes run; then the checks read
  * the database, the simulated outgoing texts (simulator outbox) and the task results. Afterwards every record tied to the
  * run's phone numbers is deleted, and a leftover check confirms it. Nothing else is read for deletion.
+ *
+ * Adaptive scenarios (owner, 2026-12-08): after the scripted opening text, a second Claude call plays the customer (a persona
+ * and a goal) and answers what Instinct actually wrote, one text at a time, until it ends the conversation or reaches the
+ * scenario's limit. Its calls go through the same staging meter and spending cap; they are counted separately in the report.
  */
+import Anthropic from "@anthropic-ai/sdk";
 import { sql } from "drizzle-orm";
 import { bookingAssignments, bookings, bookingSeries, cleanerProfiles, leadflowJobs, schedulingTeams } from "../drizzle/schema";
 import { createPublicBookingPriceSnapshot } from "../shared/publicBookingPricing";
@@ -25,15 +30,20 @@ export type CustomerSpec =
 export interface TestCustomer { kind: CustomerSpec["kind"]; phone: string; name: string; bookingId: number | null; jobs: Record<string, number>; next: string; next2: string; next3: string;
   /** The price of their next cleaning, from the price list (cents); 0 for a new customer. */ price: number }
 export interface TurnResult { text: string; replyStatus: string; replyError: string | null; replies: string[]; teamTexts: string[];
-  changes: Array<{ taskId: number; type: string; outcome: string; notes: string[] }>; tasks: Array<{ id: number; title: string; status: string }>; seconds: number }
+  changes: Array<{ taskId: number; type: string; outcome: string; notes: string[] }>; tasks: Array<{ id: number; title: string; status: string }>; seconds: number;
+  /** Written by the simulated customer (adaptive scenarios), not scripted. */ simulated?: boolean }
 export interface Observed { customer: TestCustomer; turns: TurnResult[]; before: Snapshot; after: Snapshot; quote: any }
 export interface CheckResult { label: string; expected: string; actual: string; pass: boolean }
 type Check = (o: Observed) => CheckResult;
+/** A customer played by Claude: who they are, what they want, and the most texts they send in all (scripted ones included). */
+export interface SimulatedCustomer { persona: string; goal: string; maxTexts: number }
 export interface RehearsalScenario {
   id: string; title: string; group: string; repeat: number; customer: CustomerSpec;
+  /** The scripted texts (for an adaptive scenario: the opening text; the simulated customer writes the rest). */
   texts: (c: TestCustomer, h: Helpers) => string[];
   expected: (c: TestCustomer, h: Helpers) => string;
   checks: (c: TestCustomer, h: Helpers) => Check[];
+  simulated?: (c: TestCustomer, h: Helpers) => SimulatedCustomer;
 }
 interface Snapshot { bookings: any[]; jobs: any[]; series: any[] }
 
@@ -138,9 +148,12 @@ export type Helpers = ReturnType<typeof helpers>;
 
 // ───────────────────────── run state ─────────────────────────
 export interface RunItem { key: string; scenarioId: string; title: string; group: string; rep: number; status: "waiting" | "running" | "pass" | "fail" | "not_run";
-  phone: string | null; customerKind: string; expected: string; turns: TurnResult[]; checks: CheckResult[]; failures: string[]; seconds: number }
+  phone: string | null; customerKind: string; expected: string; turns: TurnResult[]; checks: CheckResult[]; failures: string[]; seconds: number;
+  /** Adaptive scenarios: who the simulated customer is and what they want (shown on the report). */ simulatedCustomer?: string | null }
 export interface RehearsalRun { id: string; mode: "quick" | "full"; status: "running" | "finished" | "stopped"; startedAt: string; finishedAt: string | null; startedBy: string;
   capUsd: number; spentUsd: number; claudeCalls: number; warnings: string[]; items: RunItem[]; cleanup: { deleted: number; leftovers: string[] } | null;
+  /** Claude calls made by the simulated customer (included in claudeCalls and spentUsd, left out of the structured-output figures). */
+  simulatedCustomerCalls?: number;
   /** Claude calls during the run: with the enforced answer format, accepted by the API (200), finished normally, answered in exactly the structured shape;
    * format rejected (400, then sent once without it); refusals or cut-off answers. */
   structured: { calls: number; withFormat: number; accepted: number; endTurn: number; shaped: number; rejected: number; withoutFormat: number; otherStops: string[] } | null }
@@ -364,6 +377,49 @@ async function runTurn(db: Db, port: number, c: TestCustomer, text: string): Pro
     changes: found.changes, tasks: found.tasks, seconds: Math.round((Date.now() - started) / 1000) };
 }
 
+// ───────────────────────── the simulated customer (adaptive scenarios) ─────────────────────────
+export const SIMULATED_CUSTOMER_MODEL = "claude-sonnet-5-5";
+const END = "[END]";
+/** The simulated customer's instructions and the conversation so far (Instinct's actual texts). */
+export function simulatedCustomerPrompt(sim: SimulatedCustomer, turns: Array<Pick<TurnResult, "text" | "replies">>): { system: string; user: string } {
+  const system = [
+    "You are playing a customer in a test of a house-cleaning company's text-message assistant. You are texting Maids in Black, a cleaning company. Stay in character the whole time.",
+    "", "WHO YOU ARE:", sim.persona, "", "WHAT YOU WANT:", sim.goal, "",
+    "HOW TO WRITE:",
+    "- Write only your next text message: short and natural, the way a real person texts (usually one or two sentences). No quotation marks, no labels, no notes.",
+    "- Answer what the company actually asked in its last message. Give facts from WHO YOU ARE when asked or when it comes up naturally; don't recite everything at once unless WHO YOU ARE says you do.",
+    "- Never contradict WHO YOU ARE. If you're asked something it doesn't cover, give a short, ordinary answer that fits.",
+    "- Agree to book only if WHAT YOU WANT says you would. Never pretend something happened that the company didn't say.",
+    "- If the company asks something you already answered, react the way a real customer would.",
+    `- When the conversation is over for you (you got what you wanted, you were booked, or you decided to stop), write exactly ${END}`,
+  ].join("\n");
+  const lines = turns.flatMap(t => [`You: ${t.text}`, ...(t.replies.length ? t.replies.map(r => `Maids in Black: ${r}`) : ["Maids in Black: (no reply)"])]);
+  const user = `The conversation so far, oldest first:\n\n${lines.join("\n\n")}\n\nWrite your next text message now, or ${END} if the conversation is over for you.`;
+  return { system, user };
+}
+/** The simulated customer's answer: the text to send (none when it only ended the conversation), and whether it ended it. */
+export function readSimulatedCustomerText(raw: string): { text: string | null; end: boolean } {
+  const end = raw.includes(END);
+  const text = raw.split(END).join(" ").trim().replace(/^(?:You|Customer)\s*:\s*/i, "").replace(/^["“]([\s\S]*)["”]$/, "$1").trim().slice(0, 600);
+  return { text: text || null, end };
+}
+type CreateMessage = (body: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message>;
+/** One Claude call for the customer's next text. Its cost goes through the staging meter (spending cap). */
+export async function nextSimulatedCustomerText(sim: SimulatedCustomer, turns: TurnResult[], deps: { create?: CreateMessage; onCall?: () => void } = {}) {
+  const create: CreateMessage = deps.create ?? (body => {
+    const key = process.env.ANTHROPIC_API_KEY;
+    if (!key?.trim()) throw new Error("ANTHROPIC_API_KEY is not set on staging.");
+    return new Anthropic({ apiKey: key, baseURL: "https://api.anthropic.com", maxRetries: 0 }).messages.create(body);
+  });
+  const { system, user } = simulatedCustomerPrompt(sim, turns);
+  let message: Anthropic.Message;
+  try { message = await create({ model: SIMULATED_CUSTOMER_MODEL, max_tokens: 1024, output_config: { effort: "low" }, system, messages: [{ role: "user", content: user }] } as any); }
+  catch (error) { if (!(error instanceof Error && /REHEARSAL_SPENDING_CAP_REACHED/.test(error.message))) deps.onCall?.(); throw error; }
+  deps.onCall?.();
+  if (message.stop_reason !== "end_turn") throw new Error(`the simulated customer's answer stopped early (${message.stop_reason})`);
+  return readSimulatedCustomerText(message.content.flatMap(block => block.type === "text" ? [block.text] : []).join(""));
+}
+
 // ───────────────────────── runs ─────────────────────────
 export function rehearsalScenarioList(scenarios: RehearsalScenario[]) {
   return scenarios.map(s => ({ id: s.id, title: s.title, group: s.group, repeat: s.repeat }));
@@ -392,7 +448,8 @@ export async function startRehearsal(db: Db, scenarios: RehearsalScenario[], inp
   const off: string[] = [];
   for (const key of AUTOPILOT_SWITCH_KEYS) if ((await getSetting(key, autopilotSettingDefault(key))).trim() !== "true") off.push(key);
   const run: RehearsalRun = { id: `run-${Date.now()}`, mode: input.mode, status: "running", startedAt: new Date().toISOString(), finishedAt: null, startedBy, capUsd: CAP_USD[input.mode],
-    spentUsd: 0, claudeCalls: 0, warnings: off.length ? [`These AI booking action switches are off on staging, so those changes will stay with staff: ${off.join(", ")}.`] : [], items, cleanup: null, structured: null };
+    spentUsd: 0, claudeCalls: 0, warnings: off.length ? [`These AI booking action switches are off on staging, so those changes will stay with staff: ${off.join(", ")}.`] : [], items, cleanup: null, structured: null,
+    simulatedCustomerCalls: 0 };
   current = run;
   void execute(db, scenarios, run, port).catch(error => { run.warnings.push(`The rehearsal stopped: ${error instanceof Error ? error.message : String(error)}`); run.status = "stopped"; })
     .finally(() => { run.finishedAt = new Date().toISOString(); if (run.status === "running") run.status = "finished"; last = run; current = null;
@@ -426,8 +483,20 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: RehearsalRun
           const ref = { current: null as TestCustomer | null }, h = helpers(ref);
           const customer = await makeCustomer(db, scenario.customer, phone, teamId); ref.current = customer;
           item.expected = scenario.expected(customer, h);
+          const sim = scenario.simulated?.(customer, h) ?? null;
+          item.simulatedCustomer = sim ? `${sim.persona} WANTS: ${sim.goal}` : null;
           const before = await snapshot(db, phone), turns: TurnResult[] = [];
           for (const text of scenario.texts(customer, h)) { const turn = await runTurn(db, port, customer, text); turns.push(turn); item.turns = [...turns]; }
+          // Adaptive: the simulated customer answers what Instinct actually wrote, until it ends the conversation or the limit.
+          let simProblem: string | null = null;
+          for (let ended = false; sim && !ended && turns.length < sim.maxTexts && !meter.stopReason;) {
+            let next: { text: string | null; end: boolean };
+            try { next = await nextSimulatedCustomerText(sim, turns, { onCall: () => { run.simulatedCustomerCalls = (run.simulatedCustomerCalls ?? 0) + 1; } }); }
+            catch (error) { simProblem = `The simulated customer could not answer: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`; break; }
+            ended = next.end;
+            if (!next.text) break;
+            const turn = await runTurn(db, port, customer, next.text); turn.simulated = true; turns.push(turn); item.turns = [...turns];
+          }
           const sessionId = (await q(db, sql`SELECT id FROM conversation_sessions WHERE leadPhone = ${phone} ORDER BY id DESC LIMIT 1`))[0]?.id;
           const [quote] = sessionId ? await q(db, sql`SELECT metadata FROM ops_chat_messages WHERE quickAction = 'sms_booking_quote_state' AND sessionId = ${Number(sessionId)} ORDER BY id DESC LIMIT 1`) : [];
           const observed: Observed = { customer, turns, before, after: await snapshot(db, phone), quote: quote?.metadata ?? null };
@@ -437,6 +506,7 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: RehearsalRun
           item.checks = [...always, ...scenario.checks(customer, h).map(check => { try { return check(observed); } catch (error) {
             return { label: "check", expected: "", actual: `check failed: ${error instanceof Error ? error.message : String(error)}`, pass: false }; } })];
           item.failures = item.checks.filter(c => !c.pass).map(c => `${c.label}: expected ${c.expected}; actual ${c.actual}`);
+          if (simProblem) item.failures.push(simProblem);
           if (meter.stopReason) item.failures.push("Stopped by the spending cap during this scenario.");
           item.status = item.failures.length ? "fail" : "pass";
         } catch (error) {
@@ -447,7 +517,7 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: RehearsalRun
     };
     await Promise.all([worker(), worker(), worker()]);
     update();
-    run.structured = structuredSummary(started);
+    run.structured = structuredSummary(started, run.simulatedCustomerCalls ?? 0);
     run.cleanup = await cleanupRehearsalRecords(db, owned);
     if (!run.cleanup.leftovers.length) await saveOwnedPhones(db, []);
   } finally {
@@ -456,11 +526,12 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: RehearsalRun
     update();
   }
 }
-function structuredSummary(since: number): RehearsalRun["structured"] {
+/** Instinct's calls only: the simulated customer's calls (sent without an answer format) are left out. */
+function structuredSummary(since: number, simulatedCustomerCalls = 0): RehearsalRun["structured"] {
   const log = (((globalThis as any).__stagingSimClaude?.log ?? []) as Array<{ at: number; format: boolean; status: number; stopReason: string | null; shaped: boolean }>).filter(e => e.at >= since);
-  const formatted = log.filter(e => e.format);
-  return { calls: log.length, withFormat: formatted.length, accepted: formatted.filter(e => e.status === 200).length, endTurn: formatted.filter(e => e.stopReason === "end_turn").length,
-    shaped: formatted.filter(e => e.shaped).length, rejected: formatted.filter(e => e.status === 400).length, withoutFormat: log.length - formatted.length,
+  const formatted = log.filter(e => e.format), customer = Math.min(simulatedCustomerCalls, log.length - formatted.length);
+  return { calls: log.length - customer, withFormat: formatted.length, accepted: formatted.filter(e => e.status === 200).length, endTurn: formatted.filter(e => e.stopReason === "end_turn").length,
+    shaped: formatted.filter(e => e.shaped).length, rejected: formatted.filter(e => e.status === 400).length, withoutFormat: log.length - formatted.length - customer,
     otherStops: formatted.filter(e => e.status === 200 && e.stopReason !== "end_turn").map(e => String(e.stopReason)) };
 }
 /** "Clean up test records": removes anything left by an interrupted run (only this tool's recorded numbers). */

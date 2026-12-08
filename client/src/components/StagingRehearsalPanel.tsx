@@ -9,10 +9,11 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 
 type Item = { key: string; scenarioId: string; title: string; group: string; rep: number; status: string; phone: string | null; expected: string; seconds: number; failures: string[];
-  turns: Array<{ text: string; replyStatus: string; replyError: string | null; replies: string[]; teamTexts: string[]; changes: Array<{ type: string; outcome: string; notes: string[] }>; seconds: number }>;
+  simulatedCustomer?: string | null;
+  turns: Array<{ text: string; simulated?: boolean; replyStatus: string; replyError: string | null; replies: string[]; teamTexts: string[]; changes: Array<{ type: string; outcome: string; notes: string[] }>; seconds: number }>;
   checks: Array<{ label: string; expected: string; actual: string; pass: boolean }> };
 type Run = { id: string; mode: string; status: string; startedAt: string; finishedAt: string | null; startedBy: string; capUsd: number; spentUsd: number; claudeCalls: number;
-  warnings: string[]; items: Item[]; cleanup: { deleted: number; leftovers: string[] } | null;
+  warnings: string[]; items: Item[]; cleanup: { deleted: number; leftovers: string[] } | null; simulatedCustomerCalls?: number;
   structured?: { calls: number; withFormat: number; accepted: number; endTurn: number; shaped: number; rejected: number; withoutFormat: number; otherStops: string[] } | null };
 /** Structured outputs during the run, from the API's own answers (staging simulator meter). */
 export function structuredLine(s: Run["structured"]): string {
@@ -29,15 +30,16 @@ const label = (status: string) => ({ pass: "PASS", fail: "FAIL", running: "runni
 export function rehearsalReport(run: Run): string {
   const passed = run.items.filter(i => i.status === "pass").length;
   const lines = [`AI REHEARSAL ${run.mode === "full" ? "FULL" : "QUICK"} (${run.id}) by ${run.startedBy}, ${run.startedAt} to ${run.finishedAt ?? "still running"}`,
-    `Result: ${passed} of ${run.items.length} passed. Claude: ${run.claudeCalls} calls, $${run.spentUsd.toFixed(2)} of $${run.capUsd} cap.`,
+    `Result: ${passed} of ${run.items.length} passed. Claude: ${run.claudeCalls} calls${run.simulatedCustomerCalls ? ` (${run.simulatedCustomerCalls} by the simulated customer)` : ""}, $${run.spentUsd.toFixed(2)} of $${run.capUsd} cap.`,
     structuredLine(run.structured),
     ...run.warnings.map(w => `WARNING: ${w}`),
     run.cleanup ? `Cleanup: ${run.cleanup.deleted} test records removed${run.cleanup.leftovers.length ? `; LEFT: ${run.cleanup.leftovers.join(", ")}` : "; nothing left"}.` : "Cleanup: not done yet.", ""];
   for (const item of run.items) {
     lines.push(`[${label(item.status)}] ${item.title} #${item.rep} (${item.scenarioId}, ${item.seconds}s)`);
     if (item.expected) lines.push(`  Expected: ${item.expected}`);
+    if (item.simulatedCustomer) lines.push(`  Simulated customer (played by Claude): ${item.simulatedCustomer}`);
     item.turns.forEach((t, n) => {
-      lines.push(`  Customer ${n + 1}: ${t.text}`);
+      lines.push(`  Customer ${n + 1}${t.simulated ? " (simulated)" : ""}: ${t.text}`);
       t.replies.forEach(r => lines.push(`  AI: ${r}`));
       if (!t.replies.length) lines.push(`  AI: (nothing sent; reply ${t.replyStatus}${t.replyError ? ` ${t.replyError}` : ""})`);
       t.teamTexts.forEach(r => lines.push(`  To team: ${r}`));
@@ -103,8 +105,9 @@ export default function StagingRehearsalPanel() {
           {item.status === "fail" && open !== item.key && <small style={{ color: "#b91c1c" }}>{item.failures[0]}</small>}
           {open === item.key && <div style={{ fontSize: 13, marginTop: 6 }}>
             {item.expected && <p><b>Expected:</b> {item.expected}</p>}
+            {item.simulatedCustomer && <p><b>Simulated customer (played by Claude):</b> {item.simulatedCustomer}</p>}
             {item.turns.map((t, n) => <div key={n} style={{ margin: "6px 0" }}>
-              <div><b>Customer:</b> {t.text}</div>
+              <div><b>{t.simulated ? "Customer (simulated):" : "Customer:"}</b> {t.text}</div>
               {t.replies.map((r, k) => <div key={k}><b>AI reply:</b> {r}</div>)}
               {!t.replies.length && <div style={{ color: "#b91c1c" }}><b>AI reply:</b> nothing sent ({t.replyStatus}{t.replyError ? ` ${t.replyError}` : ""})</div>}
               {t.teamTexts.map((r, k) => <div key={k}><b>To team:</b> {r}</div>)}
