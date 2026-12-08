@@ -18,6 +18,7 @@ import { historyWindowStart } from "./claudeHistoryWindow";
 import { quoteNotSentNote, readInstinctAnswer, withDroppedNote, withoutQuotePromise } from "./lenientReply";
 import { fromStructuredAnswer, SMS_ANSWER_SCHEMA } from "./structuredAnswer";
 import { conversationSoFar, smsLeadflowFeedback, type SmsLeadflowFeedback } from "./smsSalesContext";
+import { PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS } from "./smsProductionQuoteInstructions";
 import type { SmsCustomerRecords } from "./smsCustomerRecords";
 import {
   advanceSmsBookingQuote,
@@ -149,6 +150,21 @@ function modelSmsTurn(turn: any, turnIndex: number): Record<string, unknown> {
   };
 }
 
+/** Owner, 2026-12-08: a customer with a booking on record (an upcoming or past booking, scheduled visits, the customer card
+ * or an earlier LeadFlow booking). When their bookings couldn't be read, they are treated as existing too. */
+export function isExistingCustomer(records: SmsCustomerRecords | undefined): boolean {
+  if (!records) return false;
+  if (records.returningCustomer === true || records.unavailableRecords.includes("bookings")) return true;
+  const context = records.bookingContext;
+  return !!context && !!(context.upcomingBooking || context.mostRecentPastBooking || context.scheduledVisits || context.customerCard);
+}
+/** Owner, 2026-12-08: the sales instructions are for new customers and new quotes. An existing customer's text gets the
+ * production instructions word for word, unless a new quote is in progress or Instinct is answering again after a price or
+ * booking couldn't be done. */
+export function usesSalesInstructions(records: SmsCustomerRecords | undefined, previous: SmsBookingQuoteState | null, answeringAgain: boolean): boolean {
+  return !isExistingCustomer(records) || (previous !== null && previous.link === null) || answeringAgain;
+}
+
 /** Passive SMS-only wrapper. The caller must first verify exactConversation.
  * All captures are invocation-local. One saved-agent call plus at most one
  * content recovery, and at most one feedback round (owner, 2026-12-08: when a
@@ -222,7 +238,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
         // each with its ORIGINAL turnIndex. Evidence is still validated against the full stored history.
         const currentInbound = conversation.findLastIndex(turn => ["user", "customer"].includes(String(turn?.role)));
         const windowStart = historyWindowStart(conversation.length, currentInbound);
-        const awareness = conversationSoFar(conversation);
+        const sales = usesSalesInstructions(records, previous, leadflowFeedback !== null);
+        const awareness = sales ? conversationSoFar(conversation) : null;
         // The Thumbtack request is always shown, even in a long conversation.
         const pinned = shift > 0 && windowStart > 0 ? [modelSmsTurn(conversation[0], 0)] : [];
         const indexedPayload = { ...payload, context: { ...modelContext,
@@ -235,7 +252,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
           ...(leadflowFeedback ? { leadflowFeedback } : {}),
         } };
         request = { ...runnerOptions,
-          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.cleanerToday ? `${SMS_CLEANER_TEXT_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.appointmentConfirmation ? `${SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS}\n\n` : ""}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
+          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${sales ? SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS : PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.cleanerToday ? `${SMS_CLEANER_TEXT_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.appointmentConfirmation ? `${SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS}\n\n` : ""}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
           userPrompt: JSON.stringify(indexedPayload),
           // The answer's shape is enforced by the Claude API (owner, 2026-12-02); the instructions are unchanged by it.
           outputSchema: SMS_ANSWER_SCHEMA,
