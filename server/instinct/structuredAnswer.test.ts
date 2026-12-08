@@ -126,6 +126,14 @@ describe("reading an answer in the enforced shape", () => {
     expect(read.value.bookingQuote).toBeNull();
     expect(read.dropped).toEqual(["No quote was sent: Instinct's quote details couldn't be read. Check the conversation and send the quote by hand."]);
   });
+  // Owner, 2026-12-08: remembered when that quote update had asked for a quote or link (its promise is then not sent).
+  it("an unusable quote update that asked for a quote or link is flagged; a collect one isn't", () => {
+    for (const action of ["quote", "link", "collect"] as const) {
+      const read = fromStructuredAnswer(answer({ bookingQuote: { action, restart: false, intentEvidenceQuote: "", changes: [] } }), "hi")!;
+      expect(read.value.bookingQuote).toBeNull();
+      if (action === "collect") expect(read).not.toHaveProperty("quotePromised"); else expect(read.quotePromised).toBe(true);
+    }
+  });
 
   it("a quality complaint label keeps its shape (an empty service date = not stated)", () => {
     const read = fromStructuredAnswer(answer({ qualityComplaint: { category: "cleaning_quality", severity: "medium", evidenceQuotes: ["they missed the bathroom"],

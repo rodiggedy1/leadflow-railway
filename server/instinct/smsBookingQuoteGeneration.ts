@@ -15,7 +15,7 @@ import { createGenerationRecovery } from "./generationRecovery";
 import { createSmsBookingQuotePresentation } from "./bookingQuotePresentation";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import { historyWindowStart } from "./claudeHistoryWindow";
-import { quoteNotSentNote, readInstinctAnswer, withDroppedNote } from "./lenientReply";
+import { quoteNotSentNote, readInstinctAnswer, withDroppedNote, withoutQuotePromise } from "./lenientReply";
 import { fromStructuredAnswer, SMS_ANSWER_SCHEMA } from "./structuredAnswer";
 import type { SmsCustomerRecords } from "./smsCustomerRecords";
 import {
@@ -195,6 +195,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     const capture: { output: ExtendedReply | null } = { output: null };
     // Parts of Instinct's answer left out because they couldn't be used (owner, 2026-12-02): noted for staff, never a failure.
     let dropped: string[] = [];
+    // Owner, 2026-12-08: the unreadable quote update had asked for a quote or link.
+    let quotePromised = false;
     const generateBase = createClaudeCustomerReplyGenerator({
       ...options,
       planInstructions: CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS, // texts: Instinct acts (owner, 2026-12-01)
@@ -236,7 +238,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
         // half-filled task are repaired; an unusable task or quote update is left out. Only a missing reply is unusable.
         // The enforced shape first (owner, 2026-12-02); anything else (a refusal, a cut-off answer) is read leniently as before.
         const read = fromStructuredAnswer(output.finalSmsText, binding.inboundText) ?? readInstinctAnswer(output.finalSmsText, binding.inboundText);
-        dropped = read.dropped;
+        dropped = read.dropped; quotePromised = read.quotePromised === true;
         const parsed = extendedReplySchema.parse(read.value);
         capture.output = parsed;
         return { finalSmsText: JSON.stringify({ replyText: parsed.replyText, task: parsed.task }) };
@@ -251,7 +253,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       : generated;
     if (output.bookingQuote === null) {
       qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
-      return withDroppedNote(plan, dropped, binding.inboundText);
+      // Owner, 2026-12-08: a quote was asked for but couldn't be read: its promise is not sent (holding text instead).
+      return withDroppedNote(quotePromised ? withoutQuotePromise(plan) : plan, dropped, binding.inboundText);
     }
     let update = output.bookingQuote;
     try {
@@ -287,7 +290,9 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       const code = error instanceof Error ? error.message.slice(0, 60) : "unknown";
       console.warn("[SmsBookingQuote] quote update left out; reply kept", { code });
-      return withDroppedNote(plan, [...dropped, quoteNotSentNote(code)], binding.inboundText);
+      // Owner, 2026-12-08: when a quote was asked for, its promise is not sent; the customer gets the holding text instead.
+      const promised = update.action === "quote" || update.action === "link";
+      return withDroppedNote(promised ? withoutQuotePromise(plan) : plan, [...dropped, quoteNotSentNote(code)], binding.inboundText);
     }
     });
     reportQualityComplaint(qualityLabel, binding, options.onQualityComplaint);

@@ -77,8 +77,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
     // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): the preparer also passes the booking Instinct made
     // to the caller (onBooked), used only after the reply is saved. Nothing else changed.
-    // Owner-approved 2026-12-08: the staff task for a quote that couldn't be saved says so in plain words (no codes). Nothing else changed.
-    "server/instinct/smsBookingQuoteApplication.ts": "fa4f90c45d498b9286ad39eaa96ef000989087dc2d0d6e0545994554f83d91cb",
+    // Owner-approved 2026-12-08: the staff task for a quote that couldn't be saved says so in plain words (no codes), and the
+    // customer is not told a quote is coming when it couldn't be saved (holding text instead). Nothing else changed.
+    "server/instinct/smsBookingQuoteApplication.ts": "388ae04e56be29908f3902183374243e572065615a62131d747bdddd85a4a93a",
     // Owner-approved 2026-12-08: when a quote fact was just left out (it didn't point at the customer's own message), a
     // "quote" answer asks the customer for it (the existing question) instead of promising a quote. Nothing else changed.
     "server/instinct/smsBookingQuoteMissingQuestion.ts": "e4dc7e5aa3379af726802e9504c80b1053828faf56cb52ab3474a658f522f672",

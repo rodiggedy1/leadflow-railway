@@ -1,0 +1,183 @@
+// Thumbtack lead → text conversation → quote → booking (owner, 2026-12-08), on a real local throwaway TiDB
+// (BOOKING_ACTIONS_TEST_DB on 127.0.0.1). Invented data. Nothing is sent: the Thumbtack first text goes to a fake sender,
+// Instinct's answers are scripted (no AI call), and the quote store never sends. Skipped otherwise.
+//
+// The real parts: the Thumbtack first-response intake and its saved request, the records reader, the SMS quote generator,
+// the quote check, the quote store with its booking step and payment link.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
+import { eq, sql } from "drizzle-orm";
+import { bookings } from "../../drizzle/schema";
+import { MAIDS_IN_BLACK_KNOWLEDGE_BASE } from "../knowledgeBase";
+import type { InitialLeadDraftOptions } from "./claudeAgentClient";
+import type { ClaudeCustomerSmsGenerationBinding } from "./claudeCustomerSmsGeneration";
+import { HOLDING_REPLY_TEXT } from "./lenientReply";
+
+const url = process.env.BOOKING_ACTIONS_TEST_DB;
+const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
+const run = local ? describe : describe.skip;
+let pool: mysql.Pool, db: any;
+const LINE = "PN-synthetic-thumbtack-journey", BUSINESS = "+12028885362";
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+let leadSeq = 0;
+
+/** A Thumbtack lead as Thumbtack sends it (invented). */
+function thumbtackPayload(phone: string, negotiationId: string) {
+  return { event: { eventType: "NegotiationCreatedV4", webhookID: `delivery-${negotiationId}`, triggeredAt: new Date().toISOString() },
+    data: { negotiationID: negotiationId, createdAt: new Date().toISOString(), customer: { firstName: "Rosa", lastName: "Prueba", phone },
+      request: { category: { name: "House Cleaning" }, description: "Standard cleaning please. We have a friendly dog.",
+        location: { address1: "45 Invented Lane", city: "Testville", state: "DE", zipCode: "19901" },
+        details: [{ question: "Home size", answer: "2 bedrooms and 2 bathrooms" }, { question: "Cleaning type", answer: "Standard cleaning" },
+          { question: "Frequency", answer: "One time" }] } } };
+}
+
+/** Real intake: the capture is saved, then the real Thumbtack first-response service claims it, writes Instinct's first
+ * text (scripted) and "sends" it to a fake sender. Returns the new conversation. */
+async function thumbtackLeadArrives() {
+  const n = ++leadSeq, phone = `+1302558${String(1000 + n)}`, negotiationId = `neg-journey-${n}-${Date.now()}`;
+  const startAt = Date.now() - 60_000;
+  await pool.query("INSERT INTO webhook_events (source, event_type, event_id, from_phone, to_phone, raw_payload, processed, created_at) VALUES ('thumbtack', 'NegotiationCreatedV4', ?, NULL, NULL, ?, 0, NOW())",
+    [negotiationId, JSON.stringify(thumbtackPayload(phone, negotiationId))]);
+  const [[capture]] = await pool.query("SELECT id FROM webhook_events WHERE event_id = ?", [negotiationId]) as any;
+  const { createClaudeThumbtackFirstResponseService } = await import("./claudeThumbtackFirstResponse");
+  const { createClaudeThumbtackFirstResponseStore } = await import("./claudeThumbtackFirstResponseStore");
+  const firstText = "Hi Rosa! Thanks for your Thumbtack request for a standard cleaning of your 2 bed / 2 bath home. What day and time work, how dirty is it from 1 to 10, and would you like any extras?";
+  const sent: string[] = [];
+  await createClaudeThumbtackFirstResponseService({
+    config: () => ({ startAt, fromNumberId: LINE }),
+    store: createClaudeThumbtackFirstResponseStore(db, () => "180"),
+    generate: async input => ({ kind: "initial_lead" as const, requestId: input.requestId, sessionId: input.sessionId, customerPhone: input.customerPhone,
+      contextHash: "a".repeat(64), replyText: firstText, mode: "review_only" as const, smsSent: false as const, actionsExecuted: false as const,
+      agentId: "scripted", agentSessionId: "scripted" }),
+    send: async message => { sent.push(message.content); return { success: true, messageId: `fake-first-${n}` }; },
+  })(Number(capture.id));
+  expect(sent).toEqual([firstText]);
+  const [[session]] = await pool.query("SELECT id FROM conversation_sessions WHERE leadPhone = ? AND leadSource = 'thumbtack'", [phone]) as any;
+  return { sessionId: Number(session.id), phone, firstText };
+}
+
+/** One customer text through the real generator (Instinct's answer scripted from the turns it is shown) and the real
+ * quote store. `answer` gets the model's view of the conversation and returns Instinct's answer. */
+async function customerTexts(lead: { sessionId: number; phone: string }, text: string, answer: (turns: any[]) => Record<string, unknown>, n: number) {
+  const providerMessageId = `journey-${lead.sessionId}-${n}`;
+  await pool.query("UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(? AS JSON)) WHERE id = ?",
+    [JSON.stringify({ role: "user", content: text, ts: Date.now(), opMsgId: providerMessageId, receivingPhoneNumberId: LINE }), lead.sessionId]);
+  const [[row]] = await pool.query("SELECT messageHistory FROM conversation_sessions WHERE id = ?", [lead.sessionId]) as any;
+  const originalConversation = typeof row.messageHistory === "string" ? JSON.parse(row.messageHistory) : row.messageHistory;
+  const binding = { sessionId: lead.sessionId, fromPhone: lead.phone, receivingPhoneNumberId: LINE, receivingPhoneNumber: BUSINESS, providerMessageId,
+    inboundText: text, createdAt: Date.now() - 1, receivedAt: Date.now(), customerName: "Rosa Prueba", historyHash: "synthetic" } as ClaudeCustomerSmsGenerationBinding;
+  const { createSmsBookingQuoteStore } = await import("./smsBookingQuoteStore");
+  const { createSmsBookingQuoteReplyGenerator } = await import("./smsBookingQuoteGeneration");
+  const { createSmsBookingQuotePlanPreparer } = await import("./smsBookingQuoteApplication");
+  const { createSmsCustomerRecordsReader, readThumbtackRequest } = await import("./smsCustomerRecords");
+  const { projectVoiceCustomerBookingContext } = await import("./voiceCustomerBookingContext");
+  const store = createSmsBookingQuoteStore(db, { bookNewCustomers: async () => true });
+  let shown: any[] = [];
+  const runner = async (options: InitialLeadDraftOptions) => {
+    shown = JSON.parse(options.userPrompt).context.originalConversation;
+    return { finalSmsText: JSON.stringify(answer(shown)) };
+  };
+  const plan = await createSmsBookingQuoteReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner,
+    smsBookingQuote: { readState: b => store.read(b as any) },
+    readCustomerRecords: createSmsCustomerRecordsReader(db, async () => projectVoiceCustomerBookingContext({ phone: lead.phone, bookings: [], contacts: [] }),
+      async () => [], async () => false, async () => null, undefined, {}, readThumbtackRequest),
+  })({ incomingMessage: text, protectedIds: [providerMessageId, LINE], context: { binding, contact: { sessionId: String(lead.sessionId), displayName: "Rosa Prueba", phone: lead.phone },
+    originalConversation, receivingPhoneNumberId: LINE, receivingPhoneNumber: BUSINESS, bookingContext: null } } as any);
+  let booked: { bookingId: number } | null = null;
+  const prepared = "smsBookingQuote" in plan
+    ? await db.transaction((tx: any) => createSmsBookingQuotePlanPreparer(store, () => Date.now(), undefined, b => { booked = b; })(tx, { binding } as any, plan as any))
+    : plan;
+  // The reply Instinct sends becomes part of the conversation, as it does live.
+  await pool.query("UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(? AS JSON)) WHERE id = ?",
+    [JSON.stringify({ role: "assistant", content: prepared!.replyText, ts: Date.now() }), lead.sessionId]);
+  return { reply: prepared!.replyText as string, task: prepared!.task, shown, booked: booked as { bookingId: number } | null, quote: await store.read(binding as any) };
+}
+const cite = (turnIndex: number, quote: string) => ({ turnIndex, quote });
+const requestTurn = (turns: any[]) => turns.find(turn => turn.role === "customer" && String(turn.content).startsWith("My Thumbtack request:"));
+const current = (turns: any[]) => turns.at(-1);
+
+run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 }, () => {
+  beforeAll(async () => {
+    pool = mysql.createPool({ uri: url! }); db = drizzle(pool); process.env.DATABASE_URL = url;
+    await pool.query(`CREATE TABLE IF NOT EXISTS webhook_events (id BIGINT AUTO_INCREMENT PRIMARY KEY, source VARCHAR(32), event_type VARCHAR(64),
+      event_id VARCHAR(255), from_phone VARCHAR(32), to_phone VARCHAR(32), raw_payload LONGTEXT, processed TINYINT DEFAULT 0, created_at DATETIME)`);
+    for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "booking_funnel_records", "booking_payment_profiles",
+      "booking_notification_deliveries", "ops_chat_messages", "app_settings", "madison_sms_drafts", "conversation_sessions", "webhook_events"])
+      await pool.query(`DELETE FROM \`${table}\``);
+  });
+  afterAll(async () => { await pool?.end(); });
+
+  it("uses the Thumbtack details, takes the customer's correction, asks only what is missing, then books", async () => {
+    const lead = await thumbtackLeadArrives();
+    // The Thumbtack request is saved exactly as Thumbtack sent it (no filled-in defaults).
+    const { readThumbtackRequest } = await import("./smsCustomerRecords");
+    const request = await readThumbtackRequest(db, lead.sessionId);
+    expect(request).toBe("My Thumbtack request:\nStandard cleaning please. We have a friendly dog.\nHome size: 2 bedrooms and 2 bathrooms\nCleaning type: Standard cleaning\nFrequency: One time\nAddress: 45 Invented Lane");
+
+    // Text 1: the customer gives day/time/condition and CORRECTS the bedrooms from Thumbtack (2 → 3). Instinct uses the
+    // Thumbtack details for the rest; extras are still open, so instead of a quote the customer is asked about extras.
+    const date = day(10);
+    const first = await customerTexts(lead, `Hi! ${date} at 9am works. Actually it's 3 bedrooms, not 2. I'd say about a 5.`, turns => {
+      const req = requestTurn(turns), now = current(turns);
+      expect(req.turnIndex).toBe(0); expect(turns.map((t: any) => t.role)).toEqual(["customer", "assistant", "user"]);
+      return { replyText: "Perfect, Rosa! Let me put your quote together now.", task: null, quotePresentationLanguage: "en",
+        bookingQuote: { action: "link", intentEvidenceQuote: "works", fields: {
+          serviceId: "standard", bathrooms: 2, recurrence: "one-time", address: "45 Invented Lane, Testville, DE 19901",
+          bedrooms: 3, requestedLocalDate: date, requestedLocalTime: "09:00", condition: 5 },
+        evidence: { serviceId: cite(req.turnIndex, "Standard cleaning"), bathrooms: cite(req.turnIndex, "2 bathrooms"), recurrence: cite(req.turnIndex, "One time"),
+          address: cite(req.turnIndex, "45 Invented Lane"), bedrooms: cite(now.turnIndex, "3 bedrooms, not 2"),
+          requestedLocalDate: cite(now.turnIndex, date), requestedLocalTime: cite(now.turnIndex, "9am"), condition: cite(now.turnIndex, "about a 5") } } };
+    }, 1);
+    expect(first.reply).toBe("Would you like any extras, or no extras?"); // never the quote promise
+    expect(first.booked).toBeNull(); expect(first.task).toBeNull();
+    expect(first.quote?.fields).toMatchObject({ bedrooms: 3, bathrooms: 2, serviceId: "standard", address: "45 Invented Lane, Testville, DE 19901" });
+
+    // Text 2: no extras → the quote is complete from Thumbtack + texts, and Instinct books it.
+    const second = await customerTexts(lead, "No extras, thanks!", turns => {
+      const now = current(turns);
+      expect(requestTurn(turns).turnIndex).toBe(0);
+      return { replyText: "Great, booking it now!", task: null, quotePresentationLanguage: "en",
+        bookingQuote: { action: "link", intentEvidenceQuote: "No extras", fields: { extras: [], extrasConfirmed: true },
+          evidence: { extras: cite(now.turnIndex, "No extras"), extrasConfirmed: cite(now.turnIndex, "No extras") } } };
+    }, 2);
+    // Unchanged existing behavior: a booking link always gets the usual staff follow-up card (payment link completion).
+    expect(second.task).toEqual({ title: "Follow up on cleaning booking link",
+      items: [{ title: "Review the customer's booking-link completion", evidenceQuote: "No extras, thanks!" }] });
+    expect(second.booked).not.toBeNull();
+    expect(second.reply).toMatch(/^You're booked! 🎉 Your cleaning is reserved for .+ at 9:00 AM\./);
+    const [booking] = await db.select().from(bookings).where(eq(bookings.id, second.booked!.bookingId));
+    expect(booking).toMatchObject({ bedrooms: 3, bathrooms: 2, serviceId: "standard", address: "45 Invented Lane, Testville, DE 19901",
+      requestedLocalDate: date, requestedLocalTime: "09:00", customerName: "Rosa Prueba", customerPhone: lead.phone, status: "needs_attention" });
+  });
+
+  it("a detail only Instinct said is never used; it is dropped on its own and the rest still books", async () => {
+    const lead = await thumbtackLeadArrives();
+    const date = day(11);
+    const out = await customerTexts(lead, `${date} at 10am, no extras, it's a 4.`, turns => {
+      const req = requestTurn(turns), now = current(turns);
+      return { replyText: "Perfect! Let me put your quote together now.", task: null, quotePresentationLanguage: "en",
+        bookingQuote: { action: "link", intentEvidenceQuote: "no extras", fields: {
+          serviceId: "standard", bedrooms: 2, bathrooms: 2, recurrence: "one-time", homeType: "Condo",
+          requestedLocalDate: date, requestedLocalTime: "10:00", condition: 4, extras: [], extrasConfirmed: true, address: "45 Invented Lane, Testville, DE 19901" },
+        evidence: { serviceId: cite(req.turnIndex, "Standard"), bedrooms: cite(req.turnIndex, "2 bedrooms"), bathrooms: cite(req.turnIndex, "2 bathrooms"),
+          recurrence: cite(req.turnIndex, "One time"), address: cite(req.turnIndex, "45 Invented Lane"),
+          homeType: cite(1, "your home"), // Instinct's own first text: never counts
+          requestedLocalDate: cite(now.turnIndex, date), requestedLocalTime: cite(now.turnIndex, "10am"), condition: cite(now.turnIndex, "a 4"),
+          extras: cite(now.turnIndex, "no extras"), extrasConfirmed: cite(now.turnIndex, "no extras") } } };
+    }, 1);
+    // homeType left out (the approved default "House" applies, as for every text quote); nothing invented by Instinct is used.
+    expect(out.quote?.fields.homeType).toBe("House");
+    expect(out.reply).toMatch(/^You're booked!/);
+  });
+
+  it("if the quote can't be used at all, the customer is not promised one: holding text + staff task", async () => {
+    const lead = await thumbtackLeadArrives();
+    const out = await customerTexts(lead, "Tomorrow at 9 please", turns => ({ replyText: "Perfect! Let me put your quote together now.", task: null,
+      bookingQuote: { action: "link", intentEvidenceQuote: "please", fields: { bedrooms: 2, customerPhone: "+19999999999" },
+        evidence: { bedrooms: cite(0, "2 bedrooms"), customerPhone: cite(current(turns).turnIndex, "please") } } }), 1);
+    expect(out.reply).toBe(HOLDING_REPLY_TEXT);
+    expect(out.task?.title).toBe("No quote was sent — send it by hand");
+    expect(out.booked).toBeNull();
+  });
+});

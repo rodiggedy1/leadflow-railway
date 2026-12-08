@@ -85,7 +85,12 @@ function repairTask(raw: unknown, inboundText: string): ProposedCustomerTask | n
   return parsed.success ? parsed.data : null;
 }
 
-export function readInstinctAnswer(raw: string, inboundText: string): { value: Record<string, unknown>; dropped: string[] } {
+/** Owner, 2026-12-08: an unreadable quote update that asked for a quote or link (its promise must not be sent). */
+export const promisedQuote = (value: unknown): boolean => {
+  const action = object(value)?.action;
+  return action === "quote" || action === "link";
+};
+export function readInstinctAnswer(raw: string, inboundText: string): { value: Record<string, unknown>; dropped: string[]; quotePromised?: true } {
   const dropped: string[] = [], answer = answerObject(raw, dropped);
   const replyText = text(answer.replyText) ?? text(answer.reply) ?? text(answer.message) ?? text(answer.text);
   if (!replyText) throw new UnusableReplyError(raw.slice(0, 300));
@@ -97,17 +102,18 @@ export function readInstinctAnswer(raw: string, inboundText: string): { value: R
   }
   const task = rawTask === null ? null : repairTask(rawTask, inboundText);
   if (rawTask !== null && task === null) dropped.push("the staff task (it couldn't be read)");
-  let bookingQuote: unknown = answer.bookingQuote ?? null;
+  let bookingQuote: unknown = answer.bookingQuote ?? null, quotePromised = false;
   if (bookingQuote !== null) {
     const parsed = smsBookingQuoteUpdateSchema.safeParse(bookingQuote);
-    if (!parsed.success) { bookingQuote = null; dropped.push(quoteNotSentNote("unreadable")); } else bookingQuote = parsed.data;
+    if (!parsed.success) { quotePromised = promisedQuote(bookingQuote); bookingQuote = null; dropped.push(quoteNotSentNote("unreadable")); } else bookingQuote = parsed.data;
   }
   const template = text(answer.quoteTextTemplate);
   const language = answer.quotePresentationLanguage === "en" || answer.quotePresentationLanguage === "es" ? answer.quotePresentationLanguage : null;
   return { value: { replyText, task, bookingQuote, quoteTextTemplate: bookingQuote === null ? null : template, quotePresentationLanguage: language,
     ...(answer.qualityComplaint !== undefined ? { qualityComplaint: answer.qualityComplaint } : {}),
     ...(answer.askTeamForEta === true ? { askTeamForEta: true } : {}), ...(answer.confirmAppointment === true ? { confirmAppointment: true } : {}),
-    ...(typeof answer.cleanerArrivedJob === "string" && answer.cleanerArrivedJob.trim() ? { cleanerArrivedJob: answer.cleanerArrivedJob.trim() } : {}) }, dropped };
+    ...(typeof answer.cleanerArrivedJob === "string" && answer.cleanerArrivedJob.trim() ? { cleanerArrivedJob: answer.cleanerArrivedJob.trim() } : {}) }, dropped,
+    ...(quotePromised ? { quotePromised: true as const } : {}) };
 }
 
 const QUOTE_NOT_SENT = "No quote was sent: ";
@@ -134,6 +140,11 @@ export function withDroppedNote<T extends Pick<CustomerReplyPlan, "task">>(plan:
 
 /** Holding text (owner-approved wording, 2026-12-02) when nothing usable came back after the retry. */
 export const HOLDING_REPLY_TEXT = "Thanks! Got your message, we'll get right back to you.";
+/** Owner, 2026-12-08: a quote was asked for but none can be sent, so its promise isn't sent either: the customer gets the
+ * holding text (staff get the "No quote was sent" task). A reply that also confirms a booking change is kept. */
+export function withoutQuotePromise<T extends Pick<CustomerReplyPlan, "replyText" | "task">>(plan: T): T {
+  return plan.task?.bookingAction != null ? plan : { ...plan, replyText: HOLDING_REPLY_TEXT };
+}
 export function holdingPlan(inboundText: string, code: string, rawAnswer?: string): CustomerReplyPlan {
   const sent = rawAnswer?.trim() ? ` What Instinct sent: "${rawAnswer.trim().replace(/\s+/g, " ").slice(0, 200)}"` : "";
   return { replyText: HOLDING_REPLY_TEXT, task: { title: "Reply to the customer (Instinct couldn't write a reply)",
