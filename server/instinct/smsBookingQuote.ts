@@ -33,11 +33,21 @@ const evidenceItemSchema = z.object({ turnIndex: z.number().int().nonnegative(),
 const evidenceSchema = z.partialRecord(z.enum(fieldNames), evidenceItemSchema);
 export type SmsBookingQuoteEvidence = z.infer<typeof evidenceSchema>;
 
+/** Why Instinct says the customer wants to book (owner, 2026-12-08): they asked to book (their message), or said yes to our
+ * own offer to book (our offer, then their reply). Checked by advanceSmsBookingQuote; without it nothing is booked. */
+export const smsBookingIntentSchema = z.object({
+  kind: z.enum(["asked_to_book", "accepted_offer"]),
+  customerTurnIndex: z.number().int().nonnegative(),
+  offerTurnIndex: z.number().int().nonnegative().optional(),
+}).strict();
+export type SmsBookingIntent = z.infer<typeof smsBookingIntentSchema>;
+
 /** A null bookingQuote belongs to the surrounding CS plan, not this update schema. */
 export const smsBookingQuoteUpdateSchema = z.object({
   action: z.enum(["collect", "quote", "link"]),
   restart: z.boolean().optional(),
   intentEvidenceQuote: nonemptyQuote,
+  bookingIntent: smsBookingIntentSchema.optional(),
   fields: smsBookingQuoteFieldsSchema,
   evidence: evidenceSchema,
 }).strict().superRefine((update, context) => {
@@ -102,9 +112,47 @@ export interface SmsBookingQuoteAdvanceResult {
   /** Price only (owner, 2026-12-08): a "quote" is priced from the pricing facts alone and never books or creates a link.
    * Frequency not decided yet: priced as the first cleaning (the same price either way), never saved as the customer's
    * choice. Extras not chosen yet: none. Null unless the action is "quote" and the pricing facts are known. */
-  priceOnly: { preview: Extract<CallBookingQuotePreview, { success: true }>; recurrenceUndecided: boolean } | null;
+  priceOnly: { preview: Extract<CallBookingQuotePreview, { success: true }>; recurrenceUndecided: boolean; conditionAssumed?: boolean } | null;
   /** The pricing facts a price needs that are still unknown (the price-only question asks for these, never booking details). */
   priceMissing: string[];
+  /** The action actually carried out: a "link" whose booking intent didn't check out is handled as "quote" (a price). */
+  action?: SmsBookingQuoteUpdate["action"];
+  /** Why a "link" was not allowed to book (null when it was, or when no booking was asked for). */
+  bookingBlocked?: string | null;
+  /** Frequency not decided at booking: the first cleaning is booked as one-time (owner, 2026-12-08). */
+  recurrenceDefaulted?: boolean;
+}
+
+/** Condition used for a price when the customer hasn't said (owner, 2026-12-08): normal. Never saved as their answer. */
+export const NORMAL_CONDITION = 5;
+const OUR_ROLES = ["assistant", "agent", "office"];
+// Our own question offering to book (Instinct's or staff's), in English or Spanish. "What time works?" is not one.
+const BOOKING_OFFER = /\b(?:book|booking|reserve|reservation|lock (?:it|that|this|you) in|put you down|get you (?:booked|scheduled|on the (?:calendar|schedule))|schedule (?:it|that|this|you|your cleaning))\b|\b(?:reserv|agend|programar)/i;
+const ENDS_AS_QUESTION = new RegExp(String.raw`\?[\s\p{Extended_Pictographic}\uFE0F\u200D]*$`, "u");
+export function isBookingOffer(text: string): boolean {
+  return text.split(/(?<=[.!?])\s+|\n+/).some(sentence => ENDS_AS_QUESTION.test(sentence) && BOOKING_OFFER.test(sentence));
+}
+
+/**
+ * Booking intent, checked in code (owner, 2026-12-08). Having every booking detail is not a request to book, and answering
+ * our question about a day or time is not agreeing to book. A "link" books only when Instinct points at:
+ *  - asked_to_book: one of the customer's own texts (never our message, a staff text or the Thumbtack request); or
+ *  - accepted_offer: our latest message before the customer's reply, which must actually ask whether to book.
+ * Returns why the booking isn't allowed, or null when it is.
+ */
+function bookingIntentProblem(update: SmsBookingQuoteUpdate, conversation: any[], binding: SmsBookingQuoteContext["binding"]): string | null {
+  const intent = update.bookingIntent;
+  if (!intent) return "Instinct didn't point at the customer asking to book";
+  const reply = conversation[intent.customerTurnIndex];
+  try { validateCustomerTurn(reply, binding); } catch { return "the message cited as the request to book isn't the customer's own text"; }
+  if (reply.thumbtackRequest === true) return "a Thumbtack request asks for a quote, not a booking";
+  if (intent.kind === "asked_to_book") return null;
+  const at = intent.offerTurnIndex;
+  const offer = at === undefined ? undefined : object(conversation[at]);
+  if (at === undefined || at >= intent.customerTurnIndex || !offer || !OUR_ROLES.includes(offer.role)) return "the offer to book that the customer answered wasn't found";
+  if (conversation.slice(at + 1, intent.customerTurnIndex).some(turn => OUR_ROLES.includes(turn?.role))) return "the customer's text doesn't answer our latest message";
+  if (!isBookingOffer(String(offer.content))) return "our message before it didn't offer to book (answering a question about a day or time isn't agreeing to book)";
+  return null;
 }
 
 const bindingSchema = z.object({
@@ -241,6 +289,34 @@ export function advanceSmsBookingQuote(
     delete evidence.extrasConfirmed;
   }
 
+  const pricingKeys = Object.keys(pricingShape) as (keyof typeof pricingShape)[];
+  const clock = localClock(context.nowMs ?? Date.now());
+  // Frequency is never asked for by LeadFlow (owner, 2026-12-08): it is not a missing detail. At booking, a customer who
+  // hasn't decided gets the first cleaning booked as one-time (below).
+  const missingFor = (facts: SmsBookingQuoteFields): string[] => {
+    const result: string[] = pricingKeys.filter(key => key !== "recurrence" && facts[key] === undefined);
+    if (facts.extrasConfirmed !== true) result.push("extrasConfirmed");
+    for (const key of ["customerName", "address", "requestedLocalDate", "requestedLocalTime"] as const) {
+      if (facts[key] === undefined) result.push(key);
+    }
+    if (facts.requestedLocalDate !== undefined && facts.requestedLocalDate < clock.currentLocalDate) {
+      result.push("requestedLocalDate");
+    } else if (facts.requestedLocalDate === clock.currentLocalDate && facts.requestedLocalTime !== undefined
+      && facts.requestedLocalTime < clock.currentLocalTime) {
+      result.push("requestedLocalTime");
+    }
+    return Array.from(new Set(result));
+  };
+  // Owner, 2026-12-08: booking intent is checked here, in code. A "link" whose intent doesn't check out never books: it is
+  // handled as a price request instead.
+  const bookingBlocked = patch.action === "link" ? bookingIntentProblem(patch, originalConversation, binding) : null;
+  const action: SmsBookingQuoteUpdate["action"] = bookingBlocked !== null ? "quote" : patch.action;
+  let recurrenceDefaulted = false;
+  if (action === "link" && fields.recurrence === undefined && missingFor(fields).length === 0) {
+    fields.recurrence = "one-time"; // the booking's frequency; no customer evidence is claimed for it
+    recurrenceDefaulted = true;
+  }
+
   const next: SmsBookingQuoteState = {
     version: 1, revision: (previous?.revision ?? 0) + 1,
     sessionId: binding.sessionId, customerPhone: binding.fromPhone,
@@ -251,41 +327,31 @@ export function advanceSmsBookingQuote(
   };
   smsBookingQuoteStateSchema.parse(next);
 
-  const pricingKeys = Object.keys(pricingShape) as (keyof typeof pricingShape)[];
-  const missing: string[] = pricingKeys.filter(key => fields[key] === undefined);
-  if (fields.extrasConfirmed !== true) missing.push("extrasConfirmed");
-  const clock = localClock(context.nowMs ?? Date.now());
+  const missing = missingFor(fields);
   let preview: CallBookingQuotePreview | null = null;
   let pricing: z.infer<typeof callBookingQuotePricingSchema> | null = null;
-  if (missing.length === 0) {
+  if (pricingKeys.every(key => fields[key] !== undefined) && fields.extrasConfirmed === true) {
     pricing = callBookingQuotePricingSchema.parse(Object.fromEntries(pricingKeys.map(key => [key, fields[key]])));
     const result = previewCallBookingQuote({ pricing, extrasConfirmed: true });
     preview = result.success ? { ...result, ...clock } : result;
   }
 
-  for (const key of ["customerName", "address", "requestedLocalDate", "requestedLocalTime"] as const) {
-    if (fields[key] === undefined) missing.push(key);
-  }
-  if (fields.requestedLocalDate !== undefined && fields.requestedLocalDate < clock.currentLocalDate) {
-    missing.push("requestedLocalDate");
-  } else if (fields.requestedLocalDate === clock.currentLocalDate && fields.requestedLocalTime !== undefined
-    && fields.requestedLocalTime < clock.currentLocalTime) {
-    missing.push("requestedLocalTime");
-  }
-
   // Owner, 2026-12-08: asking for a price is not asking to book. Only "link" (the customer is ready to book) books.
-  const priceMissing: string[] = pricingKeys.filter(key => key !== "extras" && key !== "recurrence" && fields[key] === undefined);
+  // Condition not known yet: the price is for a home in normal condition, says so, and the condition stays unknown.
+  const priceMissing: string[] = pricingKeys.filter(key => key !== "extras" && key !== "recurrence" && key !== "condition" && fields[key] === undefined);
   let priceOnly: SmsBookingQuoteAdvanceResult["priceOnly"] = null;
-  if (patch.action === "quote" && priceMissing.length === 0) {
+  if (action === "quote" && priceMissing.length === 0) {
     const recurrenceUndecided = fields.recurrence === undefined;
+    const conditionAssumed = fields.condition === undefined;
     const quotePricing = callBookingQuotePricingSchema.safeParse(Object.fromEntries(pricingKeys.map(key => [key,
-      key === "extras" ? fields.extras ?? [] : key === "recurrence" ? fields.recurrence ?? "one-time" : fields[key]])));
+      key === "extras" ? fields.extras ?? [] : key === "recurrence" ? fields.recurrence ?? "one-time"
+        : key === "condition" ? fields.condition ?? NORMAL_CONDITION : fields[key]])));
     const result = quotePricing.success ? previewCallBookingQuote({ pricing: quotePricing.data, extrasConfirmed: true }) : null;
-    if (result?.success) priceOnly = { preview: { ...result, ...clock }, recurrenceUndecided };
+    if (result?.success) priceOnly = { preview: { ...result, ...clock }, recurrenceUndecided, conditionAssumed };
   }
 
   let input: CreateCustomerBookingLinkInput | null = null;
-  if (patch.action === "link" && missing.length === 0 && pricing !== null && preview?.success) {
+  if (action === "link" && missing.length === 0 && pricing !== null && preview?.success) {
     const parsed = smsBookingQuoteSendInputSchema.parse({
       customerName: fields.customerName, customerPhone: binding.fromPhone,
       ...(fields.customerEmail != null ? { customerEmail: fields.customerEmail } : {}),
@@ -297,7 +363,7 @@ export function advanceSmsBookingQuote(
     const { extrasConfirmed: _extras, smsNumberConfirmed: _confirmed, ...canonicalInput } = parsed;
     input = canonicalInput;
   }
-  return { state: next, preview, input, missing: Array.from(new Set(missing)), unbacked, priceOnly, priceMissing };
+  return { state: next, preview, input, missing, unbacked, priceOnly, priceMissing, action, bookingBlocked, recurrenceDefaulted };
 }
 
 /** One text contract for generation AND durable preparation. Email addresses are
@@ -320,12 +386,12 @@ Prioritize a customer's NEW cleaning quote or booking inquiry with a natural mul
 User-approved SMS defaults: the application uses home pricing unless the customer explicitly requests hourly or an existing durable quote is already hourly. Never ask home versus hourly. The application uses House only when property type is unknown; retain any customer-supplied House/Apartment/Townhome/Condo, but never ask for property type. Omit these defaulted fields and their evidence from the model patch unless the customer actually supplied or corrected them. Never fabricate evidence for a default or describe the property as a house merely because of that default. All other price-affecting facts, extras confirmation and requested date/time still require the existing customer evidence. Explicit hourly requests still require actual maid and hour counts. These defaults apply to all supported cleaning services.
 This overlay extends the existing strict JSON output to {"replyText":"the SMS reply","task":existing task or null,"bookingQuote":update or null}. For unrelated ordinary customer service, FAQ, existing-booking reschedule/cancel, complaint or ETA requests, use bookingQuote:null and preserve ALL existing reply/task/checklist behavior. A NEW quote must not trigger duplicate legacy lead/task work solely for qualification. Mixed unrelated operational work still uses the existing task rules and current-inbound evidence. The link action is only for a requested NEW cleaning quote/booking, NEVER reschedule or cancellation.
 PRICE OBJECTIONS (ordinary customer-service SMS, including when a quote already exists): When the customer says they received a better or lower price from another service, or will choose that service because of its price, acknowledge their message warmly and say we will consult with our team to see if we can match their quote and get back to them. Keep this as a possible price match pending team review, never a promise that we can or will match it. Do not change our price, offer an unapproved discount or claim the team has already reviewed or approved anything. A competing quote alone is not a cancellation request: do not suggest cancelling, assume cancellation or simply say goodbye instead of offering the team review. For this price objection alone, use bookingQuote:null rather than restarting or repricing the existing quote; preserve the existing task rules and current-inbound evidence. If the customer explicitly requests cancellation or other staff work as well, preserve that separate request under the existing rules. Apply this guidance naturally in the customer's language, not as a fixed script.
-For an active NEW quote, bookingQuote is {"action":"collect"|"quote"|"link","restart":optional boolean,"intentEvidenceQuote":"exact nonempty literal quote from CURRENT incomingMessage","fields":{only supplied or corrected flat fields},"evidence":{each supplied field:{"turnIndex":zero-based originalConversation index,"quote":"exact nonempty literal substring of that customer message"}}}. Actions: quote = the customer wants a price. The server texts the verified price from the pricing facts alone (service, bedrooms, bathrooms, condition) and never books or sends a link; a price needs no name, address, date, time, frequency or extras. link = the customer is ready to book (they ask to book or schedule, or give their details in order to book; once that is clear no special phrase or extra confirmation is needed). The server then uses the existing booking flow once every booking detail is known, and otherwise asks for the next missing one. collect = gathering details with neither. Asking for a price is never permission to book. Preserve the quote across turns; restart:true only when the customer explicitly requests starting a distinct NEW quote, never automatically. Cite every changed field, including extrasConfirmed and notes, from an actual inbound user/customer message in the same session, customer phone and receiving line. Assistant/staff statements are not customer evidence, but they are part of the conversation: turns with a senderName are messages from our team (sent from LeadFlow or the Quo app); read them in context and never contradict or repeat them. No orphan evidence and no evidence for unchanged omitted fields. Historical customer facts are allowed, current intent must be literal CURRENT incomingMessage. Do not infer completion from any history.
+For an active NEW quote, bookingQuote is {"action":"collect"|"quote"|"link","restart":optional boolean,"intentEvidenceQuote":"exact nonempty literal quote from CURRENT incomingMessage","bookingIntent":{"kind":"asked_to_book"|"accepted_offer","customerTurnIndex":turnIndex of the customer's text,"offerTurnIndex":turnIndex of our offer (accepted_offer only)} (link only),"fields":{only supplied or corrected flat fields},"evidence":{each supplied field:{"turnIndex":zero-based originalConversation index,"quote":"exact nonempty literal substring of that customer message"}}}. Actions: quote = the customer wants a price. The server texts the verified price from the pricing facts alone (service, bedrooms, bathrooms, condition) and never books or sends a link; a price needs no name, address, date, time, frequency or extras. link = book it now, ONLY when the customer wants to book: they asked to book (bookingIntent asked_to_book, citing that text of theirs), or said yes to our own question offering to book (accepted_offer, citing our offer and their reply to it). Once that is clear, no special phrase or extra confirmation is needed: book right away. Having every booking detail is not a request to book. Answering our question about a day or time is not agreeing to book, and a Thumbtack request asks for a quote, not a booking. When it isn't clear, give the price and offer once, plainly, as a question with the word book (for example "Want me to book Wednesday at 10 AM for you?"). LeadFlow checks the cited messages and never books without them. The server then uses the existing booking flow once every booking detail is known, and otherwise asks for the next missing one. collect = gathering details with neither. Asking for a price is never permission to book. Preserve the quote across turns; restart:true only when the customer explicitly requests starting a distinct NEW quote, never automatically. Cite every changed field, including extrasConfirmed and notes, from an actual inbound user/customer message in the same session, customer phone and receiving line. Assistant/staff statements are not customer evidence, but they are part of the conversation: turns with a senderName are messages from our team (sent from LeadFlow or the Quo app); read them in context and never contradict or repeat them. No orphan evidence and no evidence for unchanged omitted fields. Historical customer facts are allowed, current intent must be literal CURRENT incomingMessage. Do not infer completion from any history.
 Allowed flat fields ONLY: customerName, customerEmail, address, requestedLocalDate, requestedLocalTime, notes (array of strings; send the complete list whenever you change it), pricingMode (home/hourly), serviceId (standard/deep/moveout), bedrooms (0-7), bathrooms (1-5), homeType (House/Apartment/Townhome/Condo), condition (1-10), maidCount (1-4), hourCount (1-8), extras (array of {id,quantity}), recurrence (one-time/weekly/biweekly/monthly), extrasConfirmed (boolean). Every numeric value is a whole number. Never provide customerPhone, sender, recipient, price, customPriceCents, fees, URL, token, booking execution or extra fields. For home mode the server supplies structural maidCount:1/hourCount:1, ignored by pricing, not a staffing promise; do not ask home customers for staffing. Preserve supported hourly requests only with actual customer-provided maid and hour counts and all other canonical facts; never carry structural home counts into hourly or invent unsupported office facts.
-Condition scale meaning remains: 1 = already clean; 5 = light / normal; 10 = severe buildup / needs a serious reset. Higher means more work, not a cleaner home. When the customer describes the condition in their own words (for example "mostly normal, a few heavy spots"), choose the number that fits and cite their words; ask with the scale only when you genuinely can't tell. Ask succinctly on two lines, in the customer's language. English example: "How much cleaning does it need (1 to 10)?" then "1 = already clean, 5 = normal, 10 = heavy buildup." Do not add a second paragraph repeating the scale explanation.
-Never invent a price-affecting fact the customer hasn't given. Frequency: "not sure yet" is a valid answer. Leave recurrence out and don't ask again; the price is then shown for the first cleaning (the same either way) with the regular-cleaning prices, and the customer has not chosen one-time. At booking, if they're still undecided, book the first cleaning as one-time and mention they can switch to regular cleaning any time. Supported public extras ONLY: ${Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS).map(([id, extra]) => `${id} (${extra.label}${extra.quantityUnit ? `; quantity in ${extra.quantityUnit}s` : ""})`).join(", ")}. Quantities must be explicit positive whole numbers (1-50), no duplicate IDs, custom prices, pet/green fees, legacy IDs or post-booking upsells. A price never waits for the extras questions: include in the price (fields extras, with their quantity) every paid extra the customer has already clearly asked for, and price the rest without extras. To book: extras:[] requires explicit customer confirmation of none. Confirm the complete selected extras, setting extrasConfirmed:true with customer evidence not predating the latest extras change. Never silently assume no extras when booking. Paid extras versus what a cleaning already includes: use the knowledge base. For example deep cleaning already includes baseboards, window sills and light fixtures, so "baseboards" or "window frames" is part of the cleaning and goes in notes, never a paid extra. Add a paid extra only when the customer clearly asks for that extra; if what they mean is ambiguous (for example "16 windows" after mentioning window frames), ask one short question instead of adding it.
+Condition scale meaning remains: 1 = already clean; 5 = light / normal; 10 = severe buildup / needs a serious reset. Higher means more work, not a cleaner home. When the customer describes the condition in their own words (for example "mostly normal, a few heavy spots"), choose the number that fits and cite their words; ask with the scale only when you genuinely can't tell. Condition unknown and the customer wants a price: you can give it now (quote): the server prices a home in normal condition and says so under the price. Never put an assumed condition in fields; only the customer's own answer is saved. Ask succinctly on two lines, in the customer's language. English example: "How much cleaning does it need (1 to 10)?" then "1 = already clean, 5 = normal, 10 = heavy buildup." Do not add a second paragraph repeating the scale explanation.
+Never invent a price-affecting fact the customer hasn't given. Frequency: "not sure yet" is a valid answer. Once they say they haven't decided, never ask about frequency again; leave recurrence out. The price is then shown for the first cleaning (the same either way) with the regular-cleaning prices, and the customer has not chosen one-time. If they then want to book, book it (link) with recurrence left out: LeadFlow books the first cleaning as one-time and tells them they can switch to regular cleaning any time. LeadFlow never asks about frequency itself; if it hasn't come up, you may ask once when they're ready to book, never as a condition for a price or a booking. Supported public extras ONLY: ${Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS).map(([id, extra]) => `${id} (${extra.label}${extra.quantityUnit ? `; quantity in ${extra.quantityUnit}s` : ""})`).join(", ")}. Quantities must be explicit positive whole numbers (1-50), no duplicate IDs, custom prices, pet/green fees, legacy IDs or post-booking upsells. A price never waits for the extras questions: include in the price (fields extras, with their quantity) every paid extra the customer has already clearly asked for, and price the rest without extras. To book: extras:[] requires explicit customer confirmation of none. Confirm the complete selected extras, setting extrasConfirmed:true with customer evidence not predating the latest extras change. Never silently assume no extras when booking. Paid extras versus what a cleaning already includes: use the knowledge base. For example deep cleaning already includes baseboards, window sills and light fixtures, so "baseboards" or "window frames" is part of the cleaning and goes in notes, never a paid extra. Add a paid extra only when the customer clearly asks for that extra (for example "16 windows" = 16 interior windows; "window frames" or "sills" alone never are, they go in notes); if what they mean is genuinely ambiguous, ask one short question instead of adding it. The server shows each paid extra's own price in the quote.
 When offering extras, use a short heading and put each listed extra on its own line, starting with a relevant emoji as the bullet. Use plain SMS text, not Markdown, asterisks or dash bullets. Use only the supported catalog above, preserve its labels and quantity units, and ask how many where a quantity is needed. End with a short option to choose no extras. Separate the condition question and extras list with a blank line, not one long paragraph. Do not re-offer the full extras menu after the customer has already selected or declined; briefly confirm the actual selections and quantities instead. Apply this layout to every supported service and both pricing modes.
-Booking (link) needs a preferred local calendar date AND time and the actual address; a price never does. Resolve relative customer wording (today/tomorrow/Friday) into a real YYYY-MM-DD using current New York context and source turn timing; cite the original relative wording as evidence, never require a literal ISO date from the customer. Resolve time into HH:mm, ask about ambiguity; never default tomorrow/noon. Do not re-resolve an already durable absolute date when the calendar day changes. Ask for a replacement date/time if the requested preference is past, but allow a same-day future time. These are requested preferences, never verified availability. A bare number answering a time question means that hour of the working day (for example "10" = 10:00). When the customer is flexible, acknowledge it and suggest a specific time as their requested time (never claim it is available), or ask what suits; don't keep asking.
+Booking (link) needs a preferred local calendar date AND time and the actual address; a price never does. Resolve relative customer wording (today/tomorrow/Friday) into a real YYYY-MM-DD using current New York context and source turn timing; cite the original relative wording as evidence, never require a literal ISO date from the customer. Resolve time into HH:mm, ask about ambiguity; never default tomorrow/noon. Do not re-resolve an already durable absolute date when the calendar day changes. Ask for a replacement date/time if the requested preference is past, but allow a same-day future time. These are requested preferences, never verified availability. A bare number answering a time question means that hour of the working day (for example "10" = 10:00). When the customer is flexible (for example "Wednesday at your convenience"), they mean any time that day suits them: record the day, note they're flexible on time, and don't demand an exact time. When they want to book, suggest a specific time as their requested time in your offer to book (never claim it is available). Scheduling never holds up a price.
 Handle partial scheduling answers component by component before drafting replyText. For "Wednesday in the morning", acknowledge Wednesday morning as the customer's preference, record the resolved date with literal customer evidence, and clarify only the exact time within that morning and any other still-missing detail, such as the address. Morning is a usable broad preference, not an exact HH:mm time: do not discard it or invent a specific hour. Read that preference from the complete customer conversation even when it is not the latest message, and retain a usable date already in durable state. If the date is known, do not ask which day again; if the exact time is known, do not ask for it again. Changing room counts or repricing the same quote does not erase scheduling answers. Apply this component-by-component handling in the customer's language, subject to the existing ambiguity and past-preference rules above.
 For ANY active bookingQuote, replyText MUST NOT contain ANY dollar price, quoted amount in another notation, or booking URL. Never do price arithmetic, use legacy price tables, fabricate fees, discounts, availability or a link. The server appends the verified price for quote (no link), and for link the existing booking text (a booking confirmation with the payment link, or the booking-page link). If facts are missing, ask for the returned missing facts naturally. Never claim anything was saved, sent, booked, reserved, confirmed or completed by generation; only the server's own text says the cleaning is booked.
-SALES JUDGMENT (how to use the rules above; this is a friendly, experienced salesperson, not a form): Use everything already known, including the Thumbtack request, earlier messages, our team's messages and the saved quote, and never ask for something already answered, even if it was answered in a different way. Understand natural answers by what they mean. Ask only what the next step needs; for a price, that is only missing pricing facts. If the customer is frustrated, impatient or asks for the price again, give the price now (quote) with what is known instead of another question. Partial-home requests (for example "just the first floor and the stairs"): price the areas they actually want with the existing price list (the bedrooms and bathrooms in those areas) and record the scope in notes; if that can't reasonably be priced with our price list, say a team member will confirm the price and add a task. Half bathrooms: count bathrooms as our price list does (a half bath doesn't add one; 1.5 baths = 1), and write the actual layout in notes (for example "1 full bath + 1 half bath"). Record the customer's own cleaning scope and instructions (areas, focus spots, what to skip, access, pets) in notes, close to their words, so the team sees exactly what was requested. Existing task acknowledgement means pending human work, not completed business action. No tools, network, sends or booking execution by the model.`;
+SALES JUDGMENT (how to use the rules above; this is a friendly, experienced salesperson, not a form): Use everything already known, including the Thumbtack request, earlier messages, our team's messages and the saved quote, and never ask for something already answered, even if it was answered in a different way. Understand natural answers by what they mean. Ask only what the next step needs; for a price, that is only missing pricing facts. If the customer is frustrated, impatient or asks for the price again, give the price now (quote) with what is known instead of another question. Don't repeat a question that isn't getting answered: repeating it is not productive. Move the conversation forward: answer their questions, give useful information (such as the price for normal condition), and come back to the missing detail later, in a natural way, when it matters. Partial-home requests (for example "just the first floor and the stairs"): price the areas they actually want with the existing price list (the bedrooms and bathrooms in those areas) and record the scope in notes; if that can't reasonably be priced with our price list, say a team member will confirm the price and add a task. Half bathrooms: count bathrooms as our price list does (a half bath doesn't add one; 1.5 baths = 1), and write the actual layout in notes (for example "1 full bath + 1 half bath"). Record the customer's own cleaning scope and instructions (areas, focus spots, what to skip, access, pets) in notes, close to their words, so the team sees exactly what was requested. Existing task acknowledgement means pending human work, not completed business action. No tools, network, sends or booking execution by the model.`;

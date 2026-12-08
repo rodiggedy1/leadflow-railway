@@ -116,15 +116,16 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
   });
   afterAll(async () => { await pool?.end(); });
 
-  it("uses the Thumbtack details, takes the customer's correction, asks only what is missing, then books", async () => {
+  it("uses the Thumbtack details, takes the customer's correction, gives the price, and books only when the customer says yes", async () => {
     const lead = await thumbtackLeadArrives();
     // The Thumbtack request is saved exactly as Thumbtack sent it (no filled-in defaults).
     const { readThumbtackRequest } = await import("./smsCustomerRecords");
     const request = await readThumbtackRequest(db, lead.sessionId);
     expect(request).toBe("My Thumbtack request:\nStandard cleaning please. We have a friendly dog.\nHome size: 2 bedrooms and 2 bathrooms\nCleaning type: Standard cleaning\nFrequency: One time\nAddress: 45 Invented Lane");
 
-    // Text 1: the customer gives day/time/condition and CORRECTS the bedrooms from Thumbtack (2 → 3). Instinct uses the
-    // Thumbtack details for the rest; extras are still open, so instead of a quote the customer is asked about extras.
+    // Text 1: the customer answers the Thumbtack questions (day/time/condition) and CORRECTS the bedrooms (2 → 3). Every
+    // booking detail but extras is known, but answering our questions is not asking to book (owner, 2026-12-08): even when
+    // Instinct wrongly tries to book here (no booking intent given), LeadFlow gives the price and a plain offer to book.
     const date = day(10);
     const first = await customerTexts(lead, `Hi! ${date} at 9am works. Actually it's 3 bedrooms, not 2. I'd say about a 5.`, turns => {
       const req = requestTurn(turns), now = current(turns);
@@ -137,21 +138,25 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
           address: cite(req.turnIndex, "45 Invented Lane"), bedrooms: cite(now.turnIndex, "3 bedrooms, not 2"),
           requestedLocalDate: cite(now.turnIndex, date), requestedLocalTime: cite(now.turnIndex, "9am"), condition: cite(now.turnIndex, "about a 5") } } };
     }, 1);
-    expect(first.reply).toBe("Would you like any extras, or no extras?"); // never the quote promise
+    expect(first.reply).toMatch(/^Here's your price\. Want me to book it for you\?\n\nYour first-cleaning quote is \$\d/);
+    expect(first.reply).not.toMatch(/booked|reserved|\/book\//i);
     expect(first.booked).toBeNull(); expect(first.task).toBeNull();
+    const [[{ none }]] = await pool.query("SELECT COUNT(*) AS none FROM bookings WHERE customerPhone = ?", [lead.phone]) as any;
+    expect(Number(none)).toBe(0);
     expect(first.quote?.fields).toMatchObject({ bedrooms: 3, bathrooms: 2, serviceId: "standard", address: "45 Invented Lane, Testville, DE 19901" });
 
-    // Text 2: no extras → the quote is complete from Thumbtack + texts, and Instinct books it.
-    const second = await customerTexts(lead, "No extras, thanks!", turns => {
-      const now = current(turns);
-      expect(requestTurn(turns).turnIndex).toBe(0);
+    // Text 2: "yes" to that offer, no extras → booked right away (no extra confirmation step).
+    const second = await customerTexts(lead, "Yes please! No extras, thanks!", turns => {
+      const now = current(turns), offer = turns.at(-2);
+      expect(requestTurn(turns).turnIndex).toBe(0); expect(offer.role).toBe("assistant");
       return { replyText: "Great, booking it now!", task: null, quotePresentationLanguage: "en",
-        bookingQuote: { action: "link", intentEvidenceQuote: "No extras", fields: { extras: [], extrasConfirmed: true },
+        bookingQuote: { action: "link", intentEvidenceQuote: "Yes please", fields: { extras: [], extrasConfirmed: true },
+          bookingIntent: { kind: "accepted_offer", customerTurnIndex: now.turnIndex, offerTurnIndex: offer.turnIndex },
           evidence: { extras: cite(now.turnIndex, "No extras"), extrasConfirmed: cite(now.turnIndex, "No extras") } } };
     }, 2);
     // Unchanged existing behavior: a booking link always gets the usual staff follow-up card (payment link completion).
     expect(second.task).toEqual({ title: "Follow up on cleaning booking link",
-      items: [{ title: "Review the customer's booking-link completion", evidenceQuote: "No extras, thanks!" }] });
+      items: [{ title: "Review the customer's booking-link completion", evidenceQuote: "Yes please! No extras, thanks!" }] });
     expect(second.booked).not.toBeNull();
     expect(second.reply).toMatch(/^You're booked! 🎉 Your cleaning is reserved for .+ at 9:00 AM\./);
     const [booking] = await db.select().from(bookings).where(eq(bookings.id, second.booked!.bookingId));
@@ -162,10 +167,10 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
   it("a detail only Instinct said is never used; it is dropped on its own and the rest still books", async () => {
     const lead = await thumbtackLeadArrives();
     const date = day(11);
-    const out = await customerTexts(lead, `${date} at 10am, no extras, it's a 4.`, turns => {
+    const out = await customerTexts(lead, `Please book me for ${date} at 10am, no extras, it's a 4.`, turns => {
       const req = requestTurn(turns), now = current(turns);
       return { replyText: "Perfect! Let me put your quote together now.", task: null, quotePresentationLanguage: "en",
-        bookingQuote: { action: "link", intentEvidenceQuote: "no extras", fields: {
+        bookingQuote: { action: "link", intentEvidenceQuote: "Please book me", bookingIntent: { kind: "asked_to_book", customerTurnIndex: now.turnIndex }, fields: {
           serviceId: "standard", bedrooms: 2, bathrooms: 2, recurrence: "one-time", homeType: "Condo",
           requestedLocalDate: date, requestedLocalTime: "10:00", condition: 4, extras: [], extrasConfirmed: true, address: "45 Invented Lane, Testville, DE 19901" },
         evidence: { serviceId: cite(req.turnIndex, "Standard"), bedrooms: cite(req.turnIndex, "2 bedrooms"), bathrooms: cite(req.turnIndex, "2 bathrooms"),
@@ -208,12 +213,15 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
     const booked = await customerTexts(lead, `Ok let's book it, ${date} at 10, 45 Invented Lane, Testville, DE 19901. No extras. Still not sure how often.`, turns => {
       const now = current(turns);
       return { replyText: "Great, booking it now!", task: null, quotePresentationLanguage: "en",
-        bookingQuote: { action: "link", intentEvidenceQuote: "let's book it", fields: { requestedLocalDate: date, requestedLocalTime: "10:00",
-          address: "45 Invented Lane, Testville, DE 19901", extras: [], extrasConfirmed: true, recurrence: "one-time" },
+        bookingQuote: { action: "link", intentEvidenceQuote: "let's book it", bookingIntent: { kind: "asked_to_book", customerTurnIndex: now.turnIndex },
+          // Frequency still undecided: left out (owner, 2026-12-08); LeadFlow books the first cleaning as one-time.
+          fields: { requestedLocalDate: date, requestedLocalTime: "10:00", address: "45 Invented Lane, Testville, DE 19901", extras: [], extrasConfirmed: true },
         evidence: { requestedLocalDate: cite(now.turnIndex, date), requestedLocalTime: cite(now.turnIndex, "at 10"), address: cite(now.turnIndex, "45 Invented Lane, Testville, DE 19901"),
-          extras: cite(now.turnIndex, "No extras"), extrasConfirmed: cite(now.turnIndex, "No extras"), recurrence: cite(now.turnIndex, "Still not sure how often") } } };
+          extras: cite(now.turnIndex, "No extras"), extrasConfirmed: cite(now.turnIndex, "No extras") } } };
     }, 2);
     expect(booked.reply).toMatch(/^You're booked! 🎉 Your cleaning is reserved for .+ at 10:00 AM\./);
+    expect(booked.reply).toContain("Booked as a one-time cleaning. You can switch to regular cleaning any time, just text us.");
+    expect(booked.reply).not.toMatch(/follow-up cleaning price/);
     expect(booked.booked).not.toBeNull();
     const [booking] = await db.select().from(bookings).where(eq(bookings.id, booked.booked!.bookingId));
     expect(booking).toMatchObject({ serviceId: "deep", bedrooms: 1, bathrooms: 1, requestedLocalDate: date, requestedLocalTime: "10:00",

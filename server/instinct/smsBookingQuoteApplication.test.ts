@@ -304,6 +304,7 @@ function harness(reuseFactories = false) {
     const turns = history(input.sessionId), index = turns.findIndex(turn => turn.opMsgId === input.providerMessageId);
     return { replyText: "Thanks, María. Here are the details for your review.", task: null, bookingQuote: {
       action, intentEvidenceQuote: input.inboundText, fields: structuredClone(fields),
+      bookingIntent: { kind: "asked_to_book", customerTurnIndex: index }, // Owner, 2026-12-08: a booking needs the customer's own request to book (here: the current text).
       evidence: Object.fromEntries(Object.keys(fields).map(key => [key, { turnIndex: index, quote: input.inboundText }])),
     }, ...extra };
   }
@@ -1054,7 +1055,8 @@ describe("SMS new-booking quote application: real generator → qualification �
       + `📍 Address: ${ADDRESS}\n🧹 Service: ${snapshot.serviceName}\n`
       + `🛏️ Home size: ${bedrooms === 0 ? "Studio" : "3 bed"} / 2 bath\n💵 Total: ${preview.priceFormatted}`
       + `\nYour weekly follow-up cleaning price is ${preview.futureVisitPriceFormatted}.`
-      + "\nExtras:\n2 × Inside Fridge\nInside Oven\n\nBefore we arrive:\n"
+      // Owner, 2026-12-08: each paid extra shows its own price.
+      + "\nExtras:\n2 × Inside Fridge at $45 each: $90\nInside Oven: $45\n\nBefore we arrive:\n"
       + "Please clear personal items off counters and floors\nLet us know about pets or any entry instructions 🧼\n\n"
       + "Last step to complete your booking: 👇\nWe’ve added your info to this quick link, so you can finish in about 60 seconds ⏱️\n"
       + `🔗 ${url}`);
@@ -1639,6 +1641,24 @@ describe("price only: a price request never books (owner, 2026-12-08)", () => {
     expect(content).toBe(renderSmsBookingPriceOnlyText("Here's your price!", null, withFridge, true));
     expect(content).toContain(`Your first-cleaning quote is $${withFridge.breakdown.firstCleaningTotalCents / 100}.`);
     expect(content).toContain("Inside Fridge");
+    expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]);
+  });
+  it("shows each paid extra's own price: 16 interior windows at $10 each: $160 (owner, 2026-12-08)", async () => {
+    const h = harness();
+    await h.turn("Deep clean 1 bed 1 bath, about a 7, and 16 windows please. How much?", { ...priceFacts, extras: [{ id: "interior-windows", quantity: 16 }] }, "quote", { replyText: "Here's your price!" });
+    const content = h.send.mock.calls[0][0].content;
+    expect(content).toContain("Your first-cleaning quote is $432.");
+    expect(content).toContain("Extras:\n16 × Interior Windows at $10 each: $160");
+    expect(h.state().funnels).toEqual([]);
+  });
+  it("condition not known yet: the price is for normal condition and says so; nothing is saved as the customer's condition (owner, 2026-12-08)", async () => {
+    const h = harness();
+    const { condition: _condition, ...noCondition } = priceFacts;
+    await h.turn("How much for a deep clean of my 1 bed 1 bath?", noCondition, "quote", { replyText: "Happy to help! Here's your price:" });
+    const content = h.send.mock.calls[0][0].content;
+    expect(content).toMatch(/^Happy to help! Here's your price:\n\nYour first-cleaning quote is \$227\./);
+    expect(content.endsWith("This price is for a home in normal condition. If it needs more work, let me know and I'll update it.")).toBe(true);
+    expect(h.quote()!.fields.condition).toBeUndefined();
     expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]);
   });
   it("asks only for a missing pricing fact, never booking details, to give a price", async () => {

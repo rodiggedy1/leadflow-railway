@@ -61,7 +61,9 @@ function modelPayload(input: ClaudeCustomerReplyInput, smsBookingQuote: Record<s
 }
 function update(input: ClaudeCustomerReplyInput, patch: SmsBookingQuoteFields = fields, options: Partial<SmsBookingQuoteUpdate> = {}): SmsBookingQuoteUpdate {
   const turnIndex = (input.context.originalConversation as any[]).length - 1;
+  // Owner, 2026-12-08: a booking needs the customer's own request to book (here: the current text).
   return { action: "link", fields: structuredClone(patch), intentEvidenceQuote: input.incomingMessage,
+    bookingIntent: { kind: "asked_to_book", customerTurnIndex: turnIndex },
     evidence: Object.fromEntries(Object.keys(patch).map(key => [key, { turnIndex, quote: input.incomingMessage }])), ...options };
 }
 function harness(result: unknown, state: SmsBookingQuoteState | null = null, options: { signal?: AbortSignal } = {}) {
@@ -530,6 +532,15 @@ describe("SMS-only additive quote generation", () => {
         const replyText = language === "es" ? "Revisa los detalles y completa tu reserva en la página." : "Please review the details and complete your booking on the page to lock it in.";
         const h = harness(active(input, { bookingQuote, replyText, quoteTextTemplate: null, quotePresentationLanguage: language }), previous);
         const before = JSON.stringify(previous), plan = await h.generate(input);
+        if (action === "quote") {
+          // Owner, 2026-12-08: an unknown condition no longer holds up a price: Instinct's own words go out with the price
+          // for normal condition (the condition stays unknown and is asked for before booking).
+          expect(plan.replyText).toBe(replyText); expect(plan.smsBookingQuote?.missingQuestionLanguage).toBeUndefined();
+          const priced = advanceSmsBookingQuote(previous, plan.smsBookingQuote!.update, {
+            binding: input.context.binding as ClaudeCustomerSmsGenerationBinding, originalConversation: input.context.originalConversation as any[], nowMs: NOW });
+          expect(priced.priceOnly?.conditionAssumed).toBe(true); expect(priced.state.fields).not.toHaveProperty("condition");
+          continue;
+        }
         expect(plan.replyText).toBe(language === "es"
           ? "¿Cuánta limpieza necesita (del 1 al 10)?\n1 = limpio, 5 = normal, 10 = mucha suciedad."
           : "How much cleaning does it need (1 to 10)?\n1 = already clean, 5 = normal, 10 = heavy buildup.");
@@ -905,6 +916,7 @@ describe("SMS-only additive quote generation", () => {
     const input = fixture(text, history), before = JSON.stringify(input);
     const fromRequest = ["pricingMode", "serviceId", "bedrooms", "bathrooms", "homeType", "recurrence", "address", "requestedLocalDate"];
     const bookingQuote: SmsBookingQuoteUpdate = { action: "link", fields: structuredClone(fields), intentEvidenceQuote: text,
+      bookingIntent: { kind: "asked_to_book", customerTurnIndex: 2 },
       evidence: Object.fromEntries(Object.keys(fields).map(key => [key, fromRequest.includes(key) ? { turnIndex: 0, quote: "Thumbtack request" } : { turnIndex: 2, quote: text }])) };
     const runner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify(active(input, { bookingQuote })) }));
     const generate = createSmsBookingQuoteReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner,
@@ -1163,7 +1175,7 @@ describe("server-owned booking quote presentation", () => {
       extras: [{ id: "inside-fridge", quantity: 1 }, { id: "interior-windows", quantity: 3 }] }));
     const rendered = renderSmsBookingQuoteText(plan.replyText, plan.smsBookingQuote?.quoteTextTemplate, snapshot, url);
     expect(plan.replyText).toBe(replyText);
-    expect(rendered).toBe(`${replyText}\n\nTu cotización para la primera limpieza es $344.\nPróximas visitas (cada dos semanas): $229.\nServicios adicionales:\nInterior del refrigerador\n3 × Ventanas interiores\nRevisa los detalles, elige tu horario y completa tu reserva en esta página:\n${url}`);
+    expect(rendered).toBe(`${replyText}\n\nTu cotización para la primera limpieza es $344.\nPróximas visitas (cada dos semanas): $229.\nServicios adicionales:\nInterior del refrigerador: $45\n3 × Ventanas interiores a $10 c/u: $30\nRevisa los detalles, elige tu horario y completa tu reserva en esta página:\n${url}`);
     expect(rendered.match(/https?:\/\/[^\s]+/g)).toEqual([url]);
     expect(h.runner).toHaveBeenCalledTimes(1);
     expect(h.readKnowledge).toHaveBeenCalledTimes(1);

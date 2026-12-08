@@ -84,12 +84,17 @@ describe("one-extra-generation recovery exact local scope", () => {
     // "quote" answer asks the customer for it (the existing question) instead of promising a quote. Nothing else changed.
     // Owner-approved 2026-12-08 (price only): a price request asks only for a missing pricing fact, and asks nothing once
     // the price can be given (the server adds the price). Booking questions are unchanged.
-    "server/instinct/smsBookingQuoteMissingQuestion.ts": "5279af37153bd4780a38a0580acf8e20072ee9e9ca505a6181d59520fccd3b94",
+    // Owner-approved 2026-12-08 (sales flow): LeadFlow no longer asks the frequency question itself, and a booking whose
+    // intent check failed is treated as a price request. The other questions are unchanged.
+    "server/instinct/smsBookingQuoteMissingQuestion.ts": "1c74a8b8b266082442a4342fd5abd3eac906097a8d03d6bcf486088326936ef9",
     // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): a new "You're booked" text with the payment link,
     // beside the existing texts (which are unchanged).
     // Owner-approved 2026-12-08 (price only): a new price-only text (first-cleaning price plus the regular-cleaning prices when
     // the frequency isn't decided). The existing texts are unchanged.
-    "server/instinct/bookingQuotePresentation.ts": "4f9502e7548f77aa3b630772ca25e18527db4fbdae008404424fc4aaa98d30f9",
+    // Owner-approved 2026-12-08 (sales flow): text quotes show each extra's cost ("16 × Interior Windows at $10 each: $160"),
+    // a price at assumed normal condition says so, and a one-time booking made while frequency is undecided says they can
+    // switch. Call (Madison) texts are unchanged.
+    "server/instinct/bookingQuotePresentation.ts": "2249aaf4a93f1beb6f6d25fc85901e49fd86ee482c0715461e869e36db71e4f4",
     // Phase 1 booking changes (2026-11-26): optional bookingAction on the reply plan (never stored in the task) and
     // attaching a proposal to its own private record when the task is created. Nothing else changed.
     // Receiving-line reliability (2026-11-27): reportUnverifiedLineFailure creates the existing failure-review task when

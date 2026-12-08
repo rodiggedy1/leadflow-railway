@@ -12,7 +12,6 @@ const questions: Partial<Record<keyof SmsBookingQuoteFields, Record<BookingQuote
   hourCount: { en: "How many hours would you like for your hourly cleaning?", es: "¿Cuántas horas quieres para tu limpieza por horas?" },
   extras: { en: "Would you like any extras, or no extras?", es: "¿Quieres algún servicio adicional o ninguno?" },
   extrasConfirmed: { en: "Are the extras you've selected correct, or would you like to change them?", es: "¿Son correctos los servicios adicionales que seleccionaste o quieres cambiarlos?" },
-  recurrence: { en: "Would you like one-time, weekly, biweekly or monthly cleaning?", es: "¿Quieres una limpieza única, semanal, cada dos semanas o mensual?" },
   customerName: { en: "What name would you like to use for your cleaning quote?", es: "¿Qué nombre quieres usar para tu cotización de limpieza?" },
   address: { en: "What is the address for your cleaning?", es: "¿Cuál es la dirección para tu limpieza?" },
   requestedLocalDate: { en: "Which upcoming date would you prefer for your cleaning?", es: "¿Qué próxima fecha prefieres para tu limpieza?" },
@@ -23,7 +22,10 @@ const questions: Partial<Record<keyof SmsBookingQuoteFields, Record<BookingQuote
  * A premature quote/link asks one missing fact instead of passing through page prose.
  * Ordinary collection and fulfilled canonical quotes/links retain their existing copy. */
 export function createSmsBookingQuoteMissingQuestion(advanced: SmsBookingQuoteAdvanceResult,
-  action: SmsBookingQuoteUpdate["action"], language: BookingQuotePresentationLanguage = "en"): string | null {
+  requestedAction: SmsBookingQuoteUpdate["action"], language: BookingQuotePresentationLanguage = "en"): string | null {
+  // Owner, 2026-12-08: there is no fixed frequency question any more (frequency is never a missing detail), and a "link"
+  // whose booking intent didn't check out is answered as a price request.
+  const action = requestedAction === "link" && advanced.bookingBlocked ? "quote" : requestedAction;
   // Owner, 2026-12-08: when a fact was just left out (it didn't point at the customer's own message), a quote needs the
   // full booking facts too, so the customer is asked for it instead of being promised a quote that never comes.
   // Owner, 2026-12-08: a price ("quote") needs only the pricing facts, so only those are ever asked for here; booking
