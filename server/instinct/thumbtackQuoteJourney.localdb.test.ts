@@ -171,6 +171,48 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
     expect(out.reply).toMatch(/^You're booked!/);
   });
 
+  // Owner, 2026-12-08 (the Tina conversation): a price request is answered with a price and never books; an undecided
+  // frequency gets the first-cleaning price plus the regular prices; the customer's own scope is kept on the booking.
+  it("price only first (undecided frequency, partial home, half bath), then books with the customer's scope in the notes", async () => {
+    const lead = await thumbtackLeadArrives();
+    const ask = "Honestly I just need the first floor and the stairs, baseboards and window frames especially. Down there it's 1 bedroom and 1.5 baths. "
+      + "Some spots are pretty heavy, otherwise normal. I haven't decided how often yet. How much for a deep clean?";
+    const notes = ["Only the first floor and the stairs; baseboards and window frames especially", "1 full bath + 1 half bath", "Some spots heavy, otherwise normal"];
+    const priced = await customerTexts(lead, ask, turns => {
+      const now = current(turns);
+      return { replyText: "Thanks Rosa! Here's your price for the first floor and stairs:", task: null, quotePresentationLanguage: "en",
+        bookingQuote: { action: "quote", intentEvidenceQuote: "How much for a deep clean?", fields: { serviceId: "deep", bedrooms: 1, bathrooms: 1, condition: 7, notes },
+          evidence: { serviceId: cite(now.turnIndex, "deep clean"), bedrooms: cite(now.turnIndex, "1 bedroom"), bathrooms: cite(now.turnIndex, "1.5 baths"),
+            condition: cite(now.turnIndex, "Some spots are pretty heavy, otherwise normal"), notes: cite(now.turnIndex, "first floor and the stairs") } } };
+    }, 1);
+    // A price, the regular-cleaning prices, no link, no booking, no staff task, and nothing asked about date/address/frequency.
+    expect(priced.reply).toMatch(/^Thanks Rosa! Here's your price for the first floor and stairs:\n\nYour first-cleaning quote is \$\d/);
+    expect(priced.reply).toMatch(/With regular cleaning, each visit after the first is \$\d+(\.\d\d)? weekly, \$\d+(\.\d\d)? every 2 weeks, \$\d+(\.\d\d)? monthly\./);
+    expect(priced.reply).not.toMatch(/\/book\/|booked|reserved/i);
+    expect(priced.booked).toBeNull(); expect(priced.task).toBeNull();
+    expect(priced.quote?.fields).toMatchObject({ serviceId: "deep", bedrooms: 1, bathrooms: 1, condition: 7, notes });
+    expect(priced.quote?.fields.recurrence).toBeUndefined(); // undecided is not saved as "one-time"
+    const [[{ count }]] = await pool.query("SELECT COUNT(*) AS count FROM bookings WHERE customerPhone = ?", [lead.phone]) as any;
+    expect(Number(count)).toBe(0);
+
+    // Later the customer is ready: one text with the rest. Booked right away, no extra confirmation step.
+    const date = day(12);
+    const booked = await customerTexts(lead, `Ok let's book it, ${date} at 10, 45 Invented Lane, Testville, DE 19901. No extras. Still not sure how often.`, turns => {
+      const now = current(turns);
+      return { replyText: "Great, booking it now!", task: null, quotePresentationLanguage: "en",
+        bookingQuote: { action: "link", intentEvidenceQuote: "let's book it", fields: { requestedLocalDate: date, requestedLocalTime: "10:00",
+          address: "45 Invented Lane, Testville, DE 19901", extras: [], extrasConfirmed: true, recurrence: "one-time" },
+        evidence: { requestedLocalDate: cite(now.turnIndex, date), requestedLocalTime: cite(now.turnIndex, "at 10"), address: cite(now.turnIndex, "45 Invented Lane, Testville, DE 19901"),
+          extras: cite(now.turnIndex, "No extras"), extrasConfirmed: cite(now.turnIndex, "No extras"), recurrence: cite(now.turnIndex, "Still not sure how often") } } };
+    }, 2);
+    expect(booked.reply).toMatch(/^You're booked! 🎉 Your cleaning is reserved for .+ at 10:00 AM\./);
+    expect(booked.booked).not.toBeNull();
+    const [booking] = await db.select().from(bookings).where(eq(bookings.id, booked.booked!.bookingId));
+    expect(booking).toMatchObject({ serviceId: "deep", bedrooms: 1, bathrooms: 1, requestedLocalDate: date, requestedLocalTime: "10:00",
+      address: "45 Invented Lane, Testville, DE 19901", customerPhone: lead.phone });
+    expect(booking.specialRequestNotes).toEqual(notes); // the customer's actual scope reaches the booking
+  });
+
   it("if the quote can't be used at all, the customer is not promised one: holding text + staff task", async () => {
     const lead = await thumbtackLeadArrives();
     const out = await customerTexts(lead, "Tomorrow at 9 please", turns => ({ replyText: "Perfect! Let me put your quote together now.", task: null,

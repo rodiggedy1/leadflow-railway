@@ -427,8 +427,9 @@ describe("SMS-only additive quote generation", () => {
     expect(JSON.parse(h.runner.mock.calls[0][0].userPrompt).context.smsBookingQuote).toMatchObject({ currentLocalDate: "2026-11-17", currentLocalTime: "12:00" });
   });
 
-  it("accepts a complete legacy quote action and adds the canonical booking-link presentation despite a price-only legacy template", async () => {
-    const input = fixture(), bookingQuote = update(input, fields, { action: "quote" });
+  // Owner, 2026-12-08: only "link" (the customer is ready to book) gets the booking presentation; "quote" is price only.
+  it("accepts a complete link action and adds the canonical booking-link presentation despite a price-only legacy template", async () => {
+    const input = fixture(), bookingQuote = update(input, fields, { action: "link" });
     const h = harness(active(input, { bookingQuote, quoteTextTemplate: quoteTemplate }));
     const plan = await h.generate(input);
     expect(plan.smsBookingQuote?.update.fields).toEqual(fields);
@@ -447,12 +448,25 @@ describe("SMS-only additive quote generation", () => {
       quoteTextTemplate: null, missingQuestionLanguage: "en" });
   });
 
+  it("price only (owner, 2026-12-08): a complete quote action keeps Instinct's reply and gets the price-only presentation (no link)", async () => {
+    const input = fixture(), bookingQuote = update(input, fields, { action: "quote" });
+    const replyText = "Thanks, Maya! Here's your price.";
+    const plan = await harness(active(input, { bookingQuote, replyText, quoteTextTemplate: quoteTemplate })).generate(input);
+    expect(plan.replyText).toBe(replyText);
+    const advanced = advanceSmsBookingQuote(null, bookingQuote, { binding: input.context.binding as ClaudeCustomerSmsGenerationBinding,
+      originalConversation: input.context.originalConversation as any[], nowMs: NOW });
+    expect(advanced.input).toBeNull();
+    expect(plan.smsBookingQuote?.quoteTextTemplate).toBe(createSmsBookingQuotePresentation(advanced.priceOnly!.preview.priceSnapshot, false, "en"));
+    expect(plan.smsBookingQuote?.quoteTextTemplate).not.toContain("{{bookingLink}}");
+    expect(plan.smsBookingQuote).not.toHaveProperty("missingQuestionLanguage");
+  });
+
   it.each([
     { field: "customerName", question: "What name would you like to use for your cleaning quote?" },
     { field: "address", question: "What is the address for your cleaning?" },
     { field: "requestedLocalDate", question: "Which upcoming date would you prefer for your cleaning?" },
     { field: "requestedLocalTime", question: "What time would you prefer for your cleaning?" },
-  ] as const)("withholds price/link and asks only $field for incomplete quote and link actions despite successful internal pricing", async ({ field, question }) => {
+  ] as const)("price only for a quote; a link withholds price/link and asks only $field (owner, 2026-12-08)", async ({ field, question }) => {
     for (const action of ["quote", "link"] as const) {
       const input = fixture(fullText, undefined, { customerName: null });
       const patch: SmsBookingQuoteFields = { ...fields, customerName: "Maya Lane" }; delete patch[field];
@@ -466,7 +480,9 @@ describe("SMS-only additive quote generation", () => {
       expect(advanced.preview?.success).toBe(true); expect(advanced.input).toBeNull(); expect(advanced.missing).toEqual([field]);
       expect(plan.replyText).toBe(action === "quote" ? replyText : question); expect(plan.replyText.match(/\?/g)).toHaveLength(1);
       expect(plan.replyText).not.toMatch(/\$|https?:|\/book\/|\{\{|booking page/i);
-      expect(plan.smsBookingQuote?.quoteTextTemplate).toBeNull();
+      // A price request gets the price (no link); a booking request asks for the missing detail.
+      if (action === "quote") expect(plan.smsBookingQuote?.quoteTextTemplate).toBe(createSmsBookingQuotePresentation(advanced.priceOnly!.preview.priceSnapshot, false, "en"));
+      else expect(plan.smsBookingQuote?.quoteTextTemplate).toBeNull();
       if (action === "quote") expect(plan.smsBookingQuote).not.toHaveProperty("missingQuestionLanguage");
       else expect(plan.smsBookingQuote?.missingQuestionLanguage).toBe("en");
       expect(h.runner).toHaveBeenCalledTimes(1);
@@ -483,9 +499,10 @@ describe("SMS-only additive quote generation", () => {
       const input = fixture(fullText, undefined, { customerName: null });
       const patch: SmsBookingQuoteFields = { ...fields, customerName: "Maya Lane" }; delete patch[field];
       const replyText = `Got it, Maya. ${question}`;
-      const h = harness(active(input, { bookingQuote: update(input, patch, { action: "quote" }), quoteTextTemplate: legacy, replyText }));
+      // Owner, 2026-12-08: booking ("link") is the action that still needs every booking detail.
+      const h = harness(active(input, { bookingQuote: update(input, patch, { action: "link" }), quoteTextTemplate: legacy, replyText }));
       const plan = await h.generate(input);
-      expect(plan.replyText).toBe(replyText); expect(plan.smsBookingQuote?.quoteTextTemplate).toBeNull();
+      expect(plan.replyText).toBe(question); expect(plan.smsBookingQuote?.quoteTextTemplate).toBeNull();
       expect(plan.replyText).not.toMatch(/\$|https?:|\/book\/|\{\{/); expect(h.runner).toHaveBeenCalledTimes(1);
     }
   });
@@ -543,7 +560,7 @@ describe("SMS-only additive quote generation", () => {
   });
 
   it("supports distinct authoritative first/future placeholders for recurring quotes", async () => {
-    const input = fixture(), bookingQuote = update(input, { ...fields, recurrence: "weekly" }, { action: "quote" });
+    const input = fixture(), bookingQuote = update(input, { ...fields, recurrence: "weekly" }, { action: "link" });
     const template = "First cleaning: {{firstCleaningPrice}}. Weekly future visits: {{futureVisitPrice}}. {{extras}}.";
     expect((await harness(active(input, { bookingQuote, quoteTextTemplate: template })).generate(input)).smsBookingQuote?.quoteTextTemplate).toBe(canonicalPresentation(input, bookingQuote));
   });
@@ -929,7 +946,8 @@ describe("SMS-only additive quote generation", () => {
       { role: "assistant", content: "Hi Destiny! Thanks for your Thumbtack request for a standard cleaning of your 2 bed, 2 bath home at 123 Synthetic Street. Any extras, what arrival time works, and how dirty is it 1-10?" },
       { role: "customer", content: text, opMsgId: "msg-current", direction: "incoming" },
     ];
-    const input = fixture(text, history), bookingQuote = update(input, { ...fields, extras: [], extrasConfirmed: true, condition: 5 }, { action: "quote" });
+    // The customer is answering the booking questions, so this is a booking ("link"); a price request would just get the price.
+    const input = fixture(text, history), bookingQuote = update(input, { ...fields, extras: [], extrasConfirmed: true, condition: 5 }, { action: "link" });
     bookingQuote.evidence.address = { turnIndex: 0, quote: "123 Synthetic Street" };
     const plan = await harness(active(input, { bookingQuote, replyText: "Perfect! Let me put your quote together now." })).generate(input);
     expect(plan.smsBookingQuote?.update.fields.address).toBeUndefined();
@@ -1138,7 +1156,7 @@ describe("server-owned booking quote presentation", () => {
 
   it("preserves personalized Spanish acknowledgement and complete localized facts using one structured language hint", async () => {
     const input = fixture("Quiero una cotización para una limpieza nueva."), bookingQuote = update(input, { ...fields,
-      recurrence: "biweekly", extras: [{ id: "inside-fridge", quantity: 1 }, { id: "interior-windows", quantity: 3 }] }, { action: "quote" });
+      recurrence: "biweekly", extras: [{ id: "inside-fridge", quantity: 1 }, { id: "interior-windows", quantity: 3 }] }, { action: "link" });
     const replyText = "¡Gracias, Maya! Qué alegría que estés emocionada por tu hogar. 🧹";
     const h = harness(active(input, { replyText, bookingQuote, quoteTextTemplate: null, quotePresentationLanguage: "es" }));
     const plan = await h.generate(input), snapshot = createPublicBookingPriceSnapshot(pricing({ recurrence: "biweekly",

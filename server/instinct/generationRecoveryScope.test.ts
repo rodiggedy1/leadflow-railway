@@ -82,10 +82,14 @@ describe("one-extra-generation recovery exact local scope", () => {
     "server/instinct/smsBookingQuoteApplication.ts": "388ae04e56be29908f3902183374243e572065615a62131d747bdddd85a4a93a",
     // Owner-approved 2026-12-08: when a quote fact was just left out (it didn't point at the customer's own message), a
     // "quote" answer asks the customer for it (the existing question) instead of promising a quote. Nothing else changed.
-    "server/instinct/smsBookingQuoteMissingQuestion.ts": "e4dc7e5aa3379af726802e9504c80b1053828faf56cb52ab3474a658f522f672",
+    // Owner-approved 2026-12-08 (price only): a price request asks only for a missing pricing fact, and asks nothing once
+    // the price can be given (the server adds the price). Booking questions are unchanged.
+    "server/instinct/smsBookingQuoteMissingQuestion.ts": "5279af37153bd4780a38a0580acf8e20072ee9e9ca505a6181d59520fccd3b94",
     // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): a new "You're booked" text with the payment link,
     // beside the existing texts (which are unchanged).
-    "server/instinct/bookingQuotePresentation.ts": "9a554a201745ba3d9e0f85074c56dc84802167eb3a0a1018110a7756168198eb",
+    // Owner-approved 2026-12-08 (price only): a new price-only text (first-cleaning price plus the regular-cleaning prices when
+    // the frequency isn't decided). The existing texts are unchanged.
+    "server/instinct/bookingQuotePresentation.ts": "4f9502e7548f77aa3b630772ca25e18527db4fbdae008404424fc4aaa98d30f9",
     // Phase 1 booking changes (2026-11-26): optional bookingAction on the reply plan (never stored in the task) and
     // attaching a proposal to its own private record when the task is created. Nothing else changed.
     // Receiving-line reliability (2026-11-27): reportUnverifiedLineFailure creates the existing failure-review task when
@@ -112,7 +116,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     "server/webhooks.ts": "ba625d0669ae8ea3f840ea5d59a461e17f8f69487760d83a4c0f91e75655e6f6",
     // Quo gate (owner, 2026-12-02): every Quo request goes through the shared gate (paced, texts first, retried only on
     // "too many requests", which means nothing was sent); failures reach the caller exactly as before. Nothing else changed.
-    "server/openphone.ts": "6649800688f7f2d87899f2c211850a17a12cc6cd7aaef26ed4fa0739bad17b8f",
+    // Owner-approved 2026-12-08 (Quo-app staff texts pause Instinct): sendSms notes each text LeadFlow sends (in memory only)
+    // so it is never mistaken for a staff text. The send itself is unchanged.
+    "server/openphone.ts": "829f42aa6fe4cc967aed6900a6bb2bba06fd6b777e7262176987ac4e8983e13b",
     "shared/claudeCustomerTasks.ts": "57ce1ad7fefe44da89a92986fdb0fd951029263794a705a383c408ff31972e10",
     // Quality complaint label (Phase 2, 2026-11-28): the SMS generator is given onQualityComplaint, which saves an
     // independently validated label in the background (never awaited, never changes the reply/task/booking/send).

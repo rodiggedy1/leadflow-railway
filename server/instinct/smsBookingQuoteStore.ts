@@ -9,7 +9,7 @@ import { createCustomerBookingLink } from "../customerBookingLinkService";
 import type { getDb } from "../db";
 import { normalizePhone } from "../utils/phone";
 import { smsBookingQuoteSendInputSchema } from "./smsBookingQuoteSendSchema";
-import { createSmsBookingQuotePresentation, renderSmsBookingQuoteText, renderSmsBookingQuoteSummary, renderSmsBookingReservedSummary } from "./bookingQuotePresentation";
+import { createSmsBookingQuotePresentation, renderSmsBookingPriceOnlyText, renderSmsBookingQuoteText, renderSmsBookingQuoteSummary, renderSmsBookingReservedSummary } from "./bookingQuotePresentation";
 import { bookSmsQuote, quoteLinkBookingClosed, type SmsQuoteBooking } from "./smsQuoteBooking";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import type { CustomerSmsBinding } from "./claudeCustomerTasksStore";
@@ -202,6 +202,11 @@ function renderQuoteText(base: string, template: string | null | undefined, snap
   if (/[{}]/.test(reply) || (bookingLink && reply.split(bookingLink).length - 1 !== 1)) throw new Error("SMS_QUOTE_INVALID_RENDERED_TEXT");
   return reply;
 }
+function renderPriceOnlyText(base: string, template: string | null | undefined, snapshot: PublicBookingPriceSnapshot, recurrenceUndecided: boolean): string {
+  const reply = claudeSmsAlternativeReplySchema.parse({ replyText: renderSmsBookingPriceOnlyText(base, template, snapshot, recurrenceUndecided) }).replyText;
+  if (/[{}]/.test(reply) || reply.includes("/book/")) throw new Error("SMS_QUOTE_INVALID_RENDERED_TEXT");
+  return reply;
+}
 /** The booked quote (owner-approved 2026-12-03): confirmation with the payment link, never the /book link. */
 function renderBookedText(base: string, template: string | null | undefined, snapshot: PublicBookingPriceSnapshot,
   link: NonNullable<SmsBookingQuoteState["link"]>, input: CreateCustomerBookingLinkInput, paymentUrl: string, preserveTaskAcknowledgment: boolean): string {
@@ -289,8 +294,9 @@ export function createSmsBookingQuoteStore(db: Db, storeOptions: SmsBookingQuote
       let booking: SmsQuoteBooking | null = null;
       // A preference can become past between generation and this transaction.
       // Reuse only the exact server-owned presentation's locale, never model prose.
-      const missingQuestionLanguage = options.missingQuestionLanguage ?? (advanced.preview?.success
-        && options.quoteTextTemplate === createSmsBookingQuotePresentation(advanced.preview.priceSnapshot, true, "es") ? "es" : "en");
+      const missingQuestionLanguage = options.missingQuestionLanguage ?? ((advanced.preview?.success
+        && options.quoteTextTemplate === createSmsBookingQuotePresentation(advanced.preview.priceSnapshot, true, "es"))
+        || (advanced.priceOnly && options.quoteTextTemplate === createSmsBookingQuotePresentation(advanced.priceOnly.preview.priceSnapshot, false, "es")) ? "es" : "en");
       let planReplyText = createSmsBookingQuoteMissingQuestion(advanced, update.action, missingQuestionLanguage) ?? base;
       if ((update.action === "quote" || update.action === "link") && advanced.input && advanced.preview?.success) {
         const input = normalizeInput(advanced.input);
@@ -320,6 +326,11 @@ export function createSmsBookingQuoteStore(db: Db, storeOptions: SmsBookingQuote
           planReplyText = renderBookedText(base, options.quoteTextTemplate, snapshot, state.link!, input, booking.paymentUrl, options.preserveTaskAcknowledgment === true);
         } else planReplyText = renderQuoteText(base, options.quoteTextTemplate, snapshot, state.link, input, options.preserveTaskAcknowledgment === true);
         linkIncluded = true;
+      } else if (update.action === "quote" && advanced.priceOnly) {
+        // Price only (owner, 2026-12-08): the customer asked for a price. No link, no booking, no follow-up task.
+        const snapshot = createPublicBookingPriceSnapshot(advanced.priceOnly.preview.priceSnapshot.input);
+        if (advanced.priceOnly.preview.firstCleaningTotalCents !== snapshot.breakdown.firstCleaningTotalCents) return conflict();
+        planReplyText = renderPriceOnlyText(base, options.quoteTextTemplate, snapshot, advanced.priceOnly.recurrenceUndecided);
       }
       state = smsBookingQuoteStateSchema.parse(state);
       verifyState(state, identity);

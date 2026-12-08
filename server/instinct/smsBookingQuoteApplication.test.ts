@@ -6,7 +6,7 @@ import { CLAUDE_CUSTOMER_REPLY_CAPABILITY as capability, CLAUDE_CUSTOMER_TASK_AC
 import { createPublicBookingPriceSnapshot } from "../../shared/publicBookingPricing";
 import { createCustomerBookingLink } from "../customerBookingLinkService";
 import { previewCallBookingQuote, type CallBookingQuotePricing } from "./callBookingQuote";
-import { renderSmsBookingQuoteSummary } from "./bookingQuotePresentation";
+import { renderSmsBookingPriceOnlyText, renderSmsBookingQuoteSummary, renderSmsBookingQuoteText } from "./bookingQuotePresentation";
 import { createClaudeCustomerSmsService, type CustomerSmsInput } from "./claudeCustomerSms";
 import { CLAUDE_KNOWLEDGE_BASE_HEADING, createClaudeCustomerSmsGeneratorWithReply } from "./claudeCustomerSmsGeneration";
 import { createClaudeCustomerTasksStore, type CustomerSmsBinding } from "./claudeCustomerTasksStore";
@@ -377,13 +377,14 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     const bad = await h.turn("What is the price", {}, "quote", { replyText: " " });
     expect(bad.result.outcome).toBe("failed"); expectInternalFailure(h, bad.input);
     expect(h.quote()).toEqual(before); expect(h.state().funnels).toEqual([]);
-    const next = await h.turn("Please tell me the actual quote price.", {}, "quote", { replyText: "What is the address for your cleaning?" });
+    // Owner, 2026-12-08: a price request gets the price straight away (no link, no booking).
+    const next = await h.turn("Please tell me the actual quote price.", {}, "quote", { replyText: "Here's your price." });
     expect(next.result.outcome).toBe("accepted");
     const preview = previewCallBookingQuote({ pricing, extrasConfirmed: true });
     if (!preview.success) throw Error("Expected canonical price");
-    expect(h.send.mock.calls[1][0].content).toBe("What is the address for your cleaning?");
-    expect(h.send.mock.calls[1][0].content).not.toMatch(/\$|https?:|\/book\//);
-    expect(h.send.mock.calls[1][0].content).not.toContain(preview.priceFormatted);
+    expect(h.send.mock.calls[1][0].content).toBe(renderSmsBookingQuoteText("Here's your price.", null, createPublicBookingPriceSnapshot(pricing), null));
+    expect(h.send.mock.calls[1][0].content).toContain(preview.priceFormatted);
+    expect(h.send.mock.calls[1][0].content).not.toMatch(/https?:|\/book\//);
     expect(h.send.mock.calls[1][0].content).not.toContain("couldn't finish");
     expect(h.state().funnels).toEqual([]); expect(h.quote()?.link).toBeNull();
     expect(h.tasks()).toHaveLength(1); expect(h.runner).toHaveBeenCalledTimes(4); expectAcceptedHistory(h, next.input);
@@ -415,7 +416,9 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
       if (["global-optout", "session-optout", "phone-changed"].includes(change)) expect(h.tasks()).toEqual([]);
       else expectInternalFailure(h, input);
     });
-  it("withholds price/link for 'What is the price' until address/date/time are collected, then fulfills a legacy quote action with one complete summary", async () => {
+  // Owner, 2026-12-08: "What is the price" is answered with the price, never a booking; a booking request still collects
+  // the booking details and then books with one complete summary.
+  it("gives the price for 'What is the price' without a link or booking; a booking request collects address/date/time, then sends one complete summary", async () => {
     const h = harness();
     // Synthetic, explicit pricing inputs; this is not a reconstruction of Jody's unknown full quote state.
     const selections: CallBookingQuotePricing = { ...pricing, condition: 10, extras: [
@@ -425,14 +428,14 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     const collect = await h.turn("Deep home clean, 3 bedrooms, 2 bathrooms, House, condition 10, biweekly. Inside oven 1, interior windows 3, organizing 1 hour, laundry 3 loads; those extras are confirmed.",
       { ...selections, extrasConfirmed: true }, "collect");
     expect(collect.result.outcome).toBe("accepted");
-    const quote = await h.turn("What is the price", {}, "quote", { replyText: "What is the address for your cleaning?" });
+    const quote = await h.turn("What is the price", {}, "quote", { replyText: "Here's your price." });
     expect(quote.result.outcome).toBe("accepted");
     const preview = previewCallBookingQuote({ pricing: selections, extrasConfirmed: true });
     if (!preview.success) throw Error("Expected synthetic canonical price");
     const response = h.send.mock.calls[1][0].content;
-    expect(response).toBe("What is the address for your cleaning?");
-    expect(response).not.toMatch(/\$|https?:|\/book\//);
-    expect(response).not.toContain(preview.priceFormatted); expect(response).not.toContain(preview.futureVisitPriceFormatted!);
+    expect(response).toBe(renderSmsBookingQuoteText("Here's your price.", null, createPublicBookingPriceSnapshot(selections), null));
+    expect(response).not.toMatch(/https?:|\/book\//);
+    expect(response).toContain(preview.priceFormatted); expect(response).toContain(preview.futureVisitPriceFormatted!);
     expect(response).not.toContain("couldn't finish"); expect(h.tasks()).toEqual([]); expect(h.state().funnels).toEqual([]);
     expect(h.quote()?.fields).not.toHaveProperty("requestedLocalDate"); expectAcceptedHistory(h, quote.input);
     const request = await h.turn("Can you send my booking link?", {}, "link");
@@ -440,7 +443,7 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     expect(h.send.mock.calls[2][0].content).toBe("What is the address for your cleaning?");
     expect(h.send.mock.calls[2][0].content).not.toMatch(/couldn't finish|https?:|\$/);
     const linked = await h.turn(`My name is ${NAME}, address ${ADDRESS}, November 20 at 10:30 am. Please show the complete new cleaning quote.`,
-      { customerName: NAME, address: ADDRESS, requestedLocalDate: "2026-11-20", requestedLocalTime: "10:30" }, "quote");
+      { customerName: NAME, address: ADDRESS, requestedLocalDate: "2026-11-20", requestedLocalTime: "10:30" }, "link");
     expect(linked.result.outcome).toBe("accepted"); expect(h.state().funnels).toHaveLength(1);
     const url = `${SMS_QUOTE_BOOKING_ORIGIN}${h.quote()!.link!.urlPath}`, content = h.send.mock.calls[3][0].content;
     expect(content).toBe(renderSmsBookingQuoteSummary({ ...canonicalInput(), pricing: selections }, createPublicBookingPriceSnapshot(selections), url));
@@ -454,7 +457,7 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     { field: "address", question: "What is the address for your cleaning?" },
     { field: "requestedLocalDate", question: "Which upcoming date would you prefer for your cleaning?" },
     { field: "requestedLocalTime", question: "What time would you prefer for your cleaning?" },
-  ] as const)("keeps $field required for quote/link through the actual composed application and submits one question without price/link", async ({ field, question }) => {
+  ] as const)("keeps $field required to book (link) and not to price (quote) through the actual composed application", async ({ field, question }) => {
     for (const action of ["quote", "link"] as const) {
       const h = harness(), fields = { ...fullFields }; delete fields[field];
       if (field === "customerName") h.row().customerName = null;
@@ -462,8 +465,10 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
       const value = await h.turn(FULL_TEXT, fields, action, { replyText: action === "quote" ? replyText : STALE_PAGE_RECAP });
       expect(value.result).toEqual({ outcome: "accepted" }); expect(h.send).toHaveBeenCalledTimes(1);
       const content = h.send.mock.calls[0][0].content;
-      expect(content).toBe(action === "quote" ? replyText : question); expect(content.match(/\?/g)).toHaveLength(1);
-      expect(content).not.toMatch(/\$|https?:|\/book\/|\{\{|complete your booking/i);
+      // Owner, 2026-12-08: a price request gets the price even without booking details; booking asks for the missing one.
+      expect(content).toBe(action === "quote" ? renderSmsBookingQuoteText(replyText, null, createPublicBookingPriceSnapshot(pricing), null) : question);
+      if (action === "link") { expect(content.match(/\?/g)).toHaveLength(1); expect(content).not.toMatch(/\$/); }
+      expect(content).not.toMatch(/https?:|\/book\/|\{\{|complete your booking/i);
       expect(h.quote()?.fields).not.toHaveProperty(field); expect(h.quote()?.link).toBeNull();
       expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]);
       expect(h.runner).toHaveBeenCalledTimes(1); expectAcceptedHistory(h, value.input);
@@ -490,7 +495,8 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     expect(h.runner.mock.calls[1][0].systemPrompt.endsWith(`${CLAUDE_KNOWLEDGE_BASE_HEADING}${KNOWLEDGE}`)).toBe(true);
     expect(h.runner.mock.calls[1][0].systemPrompt).toContain("COMPLETE CURRENT CS WRITING PROMPT");
     expect(h.runner.mock.calls[1][0].systemPrompt).toContain("never repeat known usable fields");
-    const third = await h.turn("No extras. Please show my quote.", { extras: [], extrasConfirmed: true }, "quote", { quoteTextTemplate: QUOTE_TEMPLATE });
+    // Owner, 2026-12-08: booking (link) is the action that creates the booking link; "quote" alone is price only.
+    const third = await h.turn("No extras. Please show my quote.", { extras: [], extrasConfirmed: true }, "link", { quoteTextTemplate: QUOTE_TEMPLATE });
     expect(third.result).toEqual({ outcome: "accepted" }); expect(h.state().funnels).toHaveLength(1);
     expect(h.quote()).toMatchObject({ quoteId, revision: 3, fields: fullFields });
     const thirdLink = structuredClone(h.quote()!.link!); expect(thirdLink).not.toBeNull();
@@ -734,7 +740,8 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
           : "I'll pass your access-note request to the team.";
         const replyText = withTask ? `${scheduling}\n\n${acknowledgment}` : scheduling;
         const task = withTask ? { title: "Update customer access note", items: [{ title: "Use the requested gate code", evidenceQuote: "use gate 1234" }] } : null;
-        const output = h.output(input, fields, "quote", { replyText, task, quoteTextTemplate: QUOTE_TEMPLATE, quotePresentationLanguage: language });
+        // Owner, 2026-12-08: still collecting booking details (a "quote" now gets the price; tested separately).
+        const output = h.output(input, fields, "collect", { replyText, task, quoteTextTemplate: QUOTE_TEMPLATE, quotePresentationLanguage: language });
         if (path === "generated") {
           h.queue(output);
           expect(await h.run(input)).toEqual({ outcome: "accepted" });
@@ -805,7 +812,7 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
   it("corrects pricing under the same quote id and includes the replacement personalized link with the revised legacy quote action", async () => {
     const h = harness(); expect((await h.turn()).result.outcome).toBe("accepted");
     const initial = structuredClone(h.quote()!), oldToken = initial.link!.token;
-    const correction = await h.turn("Correction: it is 4 bedrooms. Please show the revised quote.", { bedrooms: 4 }, "quote", { quoteTextTemplate: QUOTE_TEMPLATE });
+    const correction = await h.turn("Correction: it is 4 bedrooms. Please show the revised quote.", { bedrooms: 4 }, "link", { quoteTextTemplate: QUOTE_TEMPLATE });
     expect(correction.result.outcome).toBe("accepted"); expect(h.state().funnels).toHaveLength(2);
     expect(h.quote()).toMatchObject({ quoteId: initial.quoteId, fields: { bedrooms: 4 } });
     const revisedLink = structuredClone(h.quote()!.link!); expect(revisedLink.token).not.toBe(oldToken);
@@ -822,21 +829,22 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     expect(h.state().funnels[1].priceSnapshot).toEqual(createPublicBookingPriceSnapshot(changed));
   });
 
-  it("keeps collect qualification-only but includes a reused link and follow-up for a complete legacy quote action", async () => {
+  it("keeps collect qualification-only; a later price request gets the price only (no link, no follow-up task)", async () => {
     const h = harness(); await h.turn(); const original = structuredClone(h.quote()!.link!);
     const collected = await h.turn("For that new quote, what remains to review?", {}, "collect", { replyText: "You can review the details on the booking page." });
     expect(collected.result.outcome).toBe("accepted"); expect(h.quote()?.link).toEqual(original);
     expect(h.tasks()).toHaveLength(1); expect(h.send.mock.calls[1][0].content).not.toContain("/book/");
     const quoted = await h.turn("Please show the price details for that same new quote.", {}, "quote");
     expect(quoted.result.outcome).toBe("accepted"); expect(h.quote()?.link).toEqual(original);
-    expect(h.tasks()).toHaveLength(2); expect(h.state().funnels).toHaveLength(1);
-    expect(h.send.mock.calls[2][0].content).toBe(h.send.mock.calls[0][0].content);
-    expect(h.tasks()[1].sourceMessageId).toBe(quoted.input.providerMessageId);
+    expect(h.tasks()).toHaveLength(1); expect(h.state().funnels).toHaveLength(1);
+    const price = previewCallBookingQuote({ pricing, extrasConfirmed: true });
+    if (!price.success) throw Error("Expected canonical price");
+    expect(h.send.mock.calls[2][0].content).toContain(price.priceFormatted); expect(h.send.mock.calls[2][0].content).not.toContain("/book/");
   });
 
+  // Owner, 2026-12-08: only "link" books; a "quote" repeat is price only (tested in the price-only tests).
   it.each([
-    { firstAction: "quote", repeatAction: "quote" }, { firstAction: "quote", repeatAction: "link" },
-    { firstAction: "link", repeatAction: "quote" }, { firstAction: "link", repeatAction: "link" },
+    { firstAction: "link", repeatAction: "link" },
   ] as const)("reuses one saved personalized link for $firstAction â†’ $repeatAction and blocks repeated original provider delivery", async ({ firstAction, repeatAction }) => {
     const h = harness(), first = await h.turn(FULL_TEXT, fullFields, firstAction); expect(first.result.outcome).toBe("accepted");
     const originalLink = structuredClone(h.quote()!.link!), url = `${SMS_QUOTE_BOOKING_ORIGIN}${originalLink.urlPath}`;
@@ -1064,7 +1072,7 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     { label: "omitted selected extras", recurrence: "biweekly" as const, extras: [{ id: "inside-fridge", quantity: 1 }], template: "First cleaning: {{firstCleaningPrice}}." },
     { label: "misplaced future price", recurrence: "weekly" as const, extras: [], template: "First cleaning: {{firstCleaningPrice}}. Weekly future visits: {{firstCleaningPrice}}. {{extras}}." },
   ])("corrects a valid $label template into complete server-owned price/extras/future facts rather than rejecting or forwarding it", async ({ recurrence, extras, template }) => {
-    for (const action of ["quote", "link"] as const) {
+    for (const action of ["link"] as const) { // Owner, 2026-12-08: "quote" is price only (no summary)
       const h = harness(), fields = { ...fullFields, recurrence, extras };
       const text = FULL_TEXT.replace("biweekly", recurrence).replace("no extras confirmed", extras.length ? "one Inside Fridge, extras confirmed" : "no extras confirmed");
       const value = await h.turn(text, fields, action, { quoteTextTemplate: template + (action === "link" ? " Review: {{bookingLink}}." : "") });
@@ -1086,7 +1094,7 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     }
   });
 
-  it.each(["quote", "link"] as const)("accepts a legitimate Maya Pounds acknowledgement without mistaking the surname for a price for %s", async action => {
+  it.each(["link"] as const)("accepts a legitimate Maya Pounds acknowledgement without mistaking the surname for a price for %s", async action => {
     const h = harness(), name = "Maya Pounds", replyText = "Thanks, Maya Pounds. Here are the details for your review.";
     h.row().customerName = name;
     const value = await h.turn(FULL_TEXT.replace(NAME, name), { ...fullFields, customerName: name }, action, { replyText });
@@ -1581,5 +1589,50 @@ describe("ordinary customer service and original human-task authority remain int
     h.queue({ replyText, task: null }); expect(await h.run(input)).toEqual({ outcome: "accepted" });
     expect(h.send.mock.calls[0][0].content).toBe(replyText); expect(h.state().cards).toEqual([]); expect(h.state().funnels).toEqual([]);
     expect(h.writes.some(value => value.table === "ops_chat_messages")).toBe(false);
+  });
+});
+
+// Owner, 2026-12-08: Instinct prices like a salesperson. A price request gets the price by text and never books; a customer
+// who is ready to book still goes through the existing booking flow unchanged.
+describe("price only: a price request never books (owner, 2026-12-08)", () => {
+  const priceFacts: SmsBookingQuoteFields = { serviceId: "deep", bedrooms: 1, bathrooms: 1, condition: 7 };
+  const snapshot = createPublicBookingPriceSnapshot({ ...pricing, ...priceFacts, extras: [], recurrence: "one-time" } as CallBookingQuotePricing);
+  it("prices an undecided customer at the first-cleaning price, shows the regular-cleaning prices, and books nothing", async () => {
+    const h = harness();
+    const value = await h.turn("How much for a deep clean of 1 bed 1 bath, it's pretty dirty, maybe a 7? I haven't decided how often.", priceFacts, "quote",
+      { replyText: "Thanks! Here's your price for the deep cleaning." });
+    expect(value.result).toEqual({ outcome: "accepted" });
+    const content = h.send.mock.calls[0][0].content;
+    expect(content).toBe(renderSmsBookingPriceOnlyText("Thanks! Here's your price for the deep cleaning.", null, snapshot, true));
+    expect(content).toContain(`Your first-cleaning quote is $${snapshot.breakdown.firstCleaningTotalCents / 100}.`);
+    for (const recurrence of ["weekly", "biweekly", "monthly"] as const) {
+      const future = createPublicBookingPriceSnapshot({ ...snapshot.input, recurrence }).breakdown.futureVisitTotalCents!;
+      expect(content).toContain(`$${future / 100}`);
+    }
+    expect(content).toContain("No add-ons selected");
+    expect(content).not.toMatch(/https?:|\/book\/|booked|reserved/i);
+    expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]); expect(h.quote()?.link).toBeNull();
+    // Undecided frequency is not saved as the customer's choice.
+    expect(h.quote()?.fields).not.toHaveProperty("recurrence"); expect(h.quote()?.fields).not.toHaveProperty("extras");
+    expectAcceptedHistory(h, value.input);
+  });
+  it("then books normally once the customer is ready (no extra confirmation step)", async () => {
+    const h = harness();
+    expect((await h.turn("Price for a deep clean, 3 bed 2 bath, condition 5?", { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 5 }, "quote",
+      { replyText: "Here's your price!" })).result.outcome).toBe("accepted");
+    expect(h.state().funnels).toEqual([]);
+    const book = await h.turn(`Great, book it every two weeks. ${NAME}, ${ADDRESS}, Friday November 20 at 10:30 am, no extras.`,
+      { customerName: NAME, address: ADDRESS, requestedLocalDate: "2026-11-20", requestedLocalTime: "10:30", recurrence: "biweekly", extras: [], extrasConfirmed: true }, "link");
+    expect(book.result).toEqual({ outcome: "accepted" }); expect(h.state().funnels).toHaveLength(1);
+    const url = `${SMS_QUOTE_BOOKING_ORIGIN}${h.quote()!.link!.urlPath}`;
+    expect(h.send.mock.calls[1][0].content).toBe(renderSmsBookingQuoteSummary(canonicalInput(), createPublicBookingPriceSnapshot(pricing), url));
+    expect(h.tasks()).toHaveLength(1); expect(h.tasks()[0].title).toBe(FOLLOWUP_TITLE);
+  });
+  it("asks only for a missing pricing fact, never booking details, to give a price", async () => {
+    const h = harness();
+    const value = await h.turn("How much for a deep cleaning of my 2 bedroom?", { serviceId: "deep", bedrooms: 2 }, "quote", { replyText: "What's your address?" });
+    expect(value.result).toEqual({ outcome: "accepted" });
+    expect(h.send.mock.calls[0][0].content).toBe("How many bathrooms are there?");
+    expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]);
   });
 });

@@ -75,6 +75,39 @@ export function renderSmsBookingQuoteText(base: string, presentation: string | n
   return `${base}\n\n${smsQuoteText(language, facts.firstCleaningPrice, facts.futureVisitPrice, facts.extras, snapshot.input.recurrence, bookingLinkUrl)}`;
 }
 
+/** Price only (owner, 2026-12-08): the price a customer asked for, with no link and no booking. When they haven't decided
+ * how often, the first-cleaning price (the same either way) plus the existing recurring prices for the visits after it. */
+export function renderSmsBookingPriceOnlyText(base: string, presentation: string | null | undefined,
+  snapshot: PublicBookingPriceSnapshot, recurrenceUndecided: boolean): string {
+  if (!recurrenceUndecided) return renderSmsBookingQuoteText(base, presentation, snapshot, null);
+  const language = presentation === createSmsBookingQuotePresentation(snapshot, false, "es") ? "es" : "en";
+  const facts = bookingQuoteFacts(snapshot, language);
+  const future = (["weekly", "biweekly", "monthly"] as const).map(recurrence => {
+    const cents = createPublicBookingPriceSnapshot({ ...snapshot.input, recurrence }).breakdown.futureVisitTotalCents;
+    return { recurrence, price: cents === null ? null : money(cents) };
+  }).filter((entry): entry is { recurrence: "weekly" | "biweekly" | "monthly"; price: string } => entry.price !== null);
+  if (language === "es") {
+    const names = { weekly: "semanal", biweekly: "cada dos semanas", monthly: "mensual" } as const;
+    return `${base}
+
+Tu cotización para la primera limpieza es ${facts.firstCleaningPrice}.`
+      + (future.length ? `
+Con limpieza regular, cada visita después de la primera: ${future.map(entry => `${names[entry.recurrence]} ${entry.price}`).join(", ")}.` : "")
+      + `
+Servicios adicionales:
+${facts.extras}`;
+  }
+  const names = { weekly: "weekly", biweekly: "every 2 weeks", monthly: "monthly" } as const;
+  return `${base}
+
+Your first-cleaning quote is ${facts.firstCleaningPrice}.`
+    + (future.length ? `
+With regular cleaning, each visit after the first is ${future.map(entry => `${entry.price} ${names[entry.recurrence]}`).join(", ")}.` : "")
+    + `
+Extras:
+${facts.extras}`;
+}
+
 /** Fulfilled SMS links only. All facts come from the verified canonical input/snapshot;
  * this is presentation, not a second pricing engine or booking confirmation. */
 export function renderSmsBookingQuoteSummary(input: CreateCustomerBookingLinkInput,
