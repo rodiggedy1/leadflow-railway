@@ -11,6 +11,7 @@
  */
 import { promisedQuote, quoteNotSentNote, UnusableReplyError } from "./lenientReply";
 import { smsBookingQuoteUpdateSchema } from "./smsBookingQuote";
+import { bookingActionTypeSchema } from "../../shared/claudeBookingActions";
 
 const DATE_OR_EMPTY = "^(\\d{4}-\\d{2}-\\d{2})?$";
 const TIME_OR_EMPTY = "^(\\d{2}:\\d{2})?$";
@@ -41,6 +42,9 @@ const bookingActionSchema = obj({
 /** The JSON schema sent with every Instinct text request (structure only; constant, so prompt caching is unaffected). */
 export const SMS_ANSWER_SCHEMA = obj({
   replyText: str("The SMS reply."),
+  // Execution safeguard (owner, 2026-12-08): every supported booking-change type, from the one shared list.
+  changesInReply: list({ type: "string", enum: [...bookingActionTypeSchema.options] },
+    "One entry per booking change (a task item's bookingAction) that replyText tells the customer is being made; [] if none."),
   task: nullOr(obj({
     title: str(),
     items: list(obj({
@@ -80,7 +84,30 @@ export const SMS_ANSWER_SCHEMA = obj({
   cleanerArrivedJob: str("the jobKey only as described in CLEANER TEXT; otherwise \"\""),
 });
 /** Added after the first enforced shape (2026-12-05): an answer may come without them. */
-const LATER_FIELDS = new Set(["askTeamForEta", "confirmAppointment", "cleanerArrivedJob"]);
+const LATER_FIELDS = new Set(["askTeamForEta", "confirmAppointment", "cleanerArrivedJob", "changesInReply"]);
+
+/** Execution safeguard (owner-approved 2026-12-08). Instinct's reply said a booking change is being made, but the answer
+ * doesn't ask LeadFlow to make it. The answer is not used: the existing one retry runs, and after it the existing holding
+ * text and staff task (which shows what Instinct wrote). Nothing is phrase-matched; only Instinct's own two lists are compared. */
+export class ChangeInReplyMissingError extends Error {
+  constructor(readonly rawAnswer: string, readonly missing: string[]) { super(`REPLY PROMISED A CHANGE IT DIDN'T ASK FOR: ${missing.join(", ")}`); }
+}
+/** The changes the reply promises that have no booking change of that type in the answer (counted per type). */
+export function changesMissingFromAnswer(promised: unknown, task: Json | null): string[] {
+  const types: readonly string[] = bookingActionTypeSchema.options;
+  const asked = new Map<string, number>();
+  for (const entry of Array.isArray(task?.bookingAction) ? task.bookingAction : []) {
+    const type = isObj(entry) && isObj(entry.action) ? String(entry.action.type) : "";
+    asked.set(type, (asked.get(type) ?? 0) + 1);
+  }
+  const missing: string[] = [];
+  for (const type of Array.isArray(promised) ? promised : []) {
+    if (typeof type !== "string" || !types.includes(type)) continue;
+    const left = asked.get(type) ?? 0;
+    if (left > 0) asked.set(type, left - 1); else missing.push(type);
+  }
+  return missing;
+}
 
 type Json = Record<string, unknown>;
 const isObj = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -153,6 +180,8 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
   const dropped: string[] = [];
 
   const task = taskWithBookingChanges(answer.task, inboundText, dropped);
+  const missing = changesMissingFromAnswer(answer.changesInReply, task);
+  if (missing.length) throw new ChangeInReplyMissingError(raw.slice(0, 300), missing);
 
   let bookingQuote: unknown = null, quotePromised = false;
   if (isObj(answer.bookingQuote)) {
