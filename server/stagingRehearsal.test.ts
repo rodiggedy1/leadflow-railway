@@ -1,7 +1,7 @@
 // STAGING ONLY tool (server/stagingRehearsal.ts): it must refuse anywhere but staging with the simulator running, and every
 // scenario must produce its texts, expected outcome and checks (so a newly added scenario can't break the run).
 import { afterEach, describe, expect, it } from "vitest";
-import { assertStagingRehearsalAllowed, helpers, nextSimulatedCustomerText, readSimulatedCustomerText, rehearsalScenarioList, SIMULATED_CUSTOMER_MODEL,
+import { assertStagingRehearsalAllowed, helpers, rehearsalRunsFor, nextSimulatedCustomerText, readSimulatedCustomerText, rehearsalScenarioList, SIMULATED_CUSTOMER_MODEL,
   simulatedCustomerPrompt, type TestCustomer } from "./stagingRehearsal";
 import { SCENARIOS } from "./stagingRehearsalScenarios";
 
@@ -334,5 +334,15 @@ describe("AI rehearsal: instructions diagnosis (staging only, owner 2026-12-08)"
     expect(accurate(observe(["I'm adding a note for your cleaning so the team uses the side door."], [[]], null, null)).actual).toBe("says a note is being added, but nothing was saved");
     expect(accurate(observe(["Thanks! I've passed the side door request to our staff."], [[]], null, null)).pass).toBe(true);
     expect(SCENARIOS.find(x => x.id === "instructions")!.repeat).toBe(10);
+  });
+});
+
+describe("how many times a scenario runs", () => {
+  it("a plain Quick test runs each chosen scenario once; with repeats and Full use the scenario's repeat count", () => {
+    expect(rehearsalRunsFor({ repeat: 10 }, { mode: "quick" })).toBe(1);
+    expect(rehearsalRunsFor({ repeat: 10 }, { mode: "quick", withRepeats: false })).toBe(1);
+    expect(rehearsalRunsFor({ repeat: 10 }, { mode: "quick", withRepeats: true })).toBe(10);
+    expect(rehearsalRunsFor({ repeat: 10 }, { mode: "full" })).toBe(10);
+    expect(rehearsalRunsFor({ repeat: 0 }, { mode: "quick", withRepeats: true })).toBe(1);
   });
 });

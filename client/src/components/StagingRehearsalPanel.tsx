@@ -68,7 +68,8 @@ export default function StagingRehearsalPanel() {
   const run: Run | null = data.running ?? data.last ?? null;
   const busy = !!data.running || start.isPending;
   const fullRuns = scenarios.reduce((n, s) => n + Math.max(1, s.repeat), 0);
-  const go = (mode: "quick" | "full", ids: string[]) => start.mutate({ mode, scenarioIds: ids });
+  const go = (mode: "quick" | "full", ids: string[], withRepeats = false) => start.mutate({ mode, scenarioIds: ids, withRepeats });
+  const repeatRuns = scenarios.filter(s => chosen.includes(s.id)).reduce((n, s) => n + Math.max(1, s.repeat), 0);
   const failedIds = run ? Array.from(new Set(run.items.filter(i => i.status === "fail" || i.status === "not_run").map(i => i.scenarioId))) : [];
   const copy = async () => { if (!run) return; try { await navigator.clipboard.writeText(rehearsalReport(run)); toast.success("Report copied"); } catch { toast.error("Could not copy"); } };
 
@@ -85,6 +86,7 @@ export default function StagingRehearsalPanel() {
       </details>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
         <button type="button" className="settings-save" disabled={busy || !chosen.length} onClick={() => go("quick", chosen)}>{chosen.length ? `Quick test (${chosen.length}, about $${(chosen.length * 0.12).toFixed(2)})` : "Quick test (choose scenarios above)"}</button>
+        {repeatRuns > chosen.length && <button type="button" className="settings-save" disabled={busy} onClick={() => go("quick", chosen, true)}>Quick test with repeats ({repeatRuns} runs, about ${(repeatRuns * 0.12).toFixed(2)})</button>}
         <button type="button" className="settings-save" disabled={busy} onClick={() => { if (confirm(`Run all ${fullRuns} scenario runs? About $${(fullRuns * 0.12).toFixed(0)} and 10–15 minutes (cap $${data.caps.full}).`)) go("full", []); }}>Full rehearsal ({fullRuns} runs)</button>
         {failedIds.length > 0 && <button type="button" className="settings-quiet" disabled={busy} onClick={() => go("quick", failedIds)}>Rerun failed ({failedIds.length})</button>}
         <button type="button" className="settings-quiet" disabled={busy || cleanup.isPending} onClick={() => cleanup.mutate()}>Clean up test records</button>

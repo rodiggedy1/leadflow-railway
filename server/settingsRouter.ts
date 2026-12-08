@@ -535,7 +535,7 @@ export const settingsRouter = router({
     return { available: true as const, scenarios: rehearsal.rehearsalScenarioList(SCENARIOS), ...rehearsal.rehearsalStatus(),
       setup: { claudeAllowed: process.env.STAGING_ALLOW_ANTHROPIC === "true", aiTexts: process.env.CLAUDE_CUSTOMER_SMS_ENABLED === "true" } };
   }),
-  rehearsalStart: adminAgentProcedure.input(z.object({ mode: z.enum(["quick", "full"]), scenarioIds: z.array(z.string().max(80)).max(100) }))
+  rehearsalStart: adminAgentProcedure.input(z.object({ mode: z.enum(["quick", "full"]), scenarioIds: z.array(z.string().max(80)).max(100), withRepeats: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
       const rehearsal = await import("./stagingRehearsal");
       rehearsal.assertStagingRehearsalAllowed();

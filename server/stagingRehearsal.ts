@@ -466,8 +466,12 @@ export function rehearsalStatus() {
   const claudeNow = claude();
   return { running: current, last, claude: { calls: claudeNow.calls, costUsd: Math.round(claudeNow.costUsd * 100) / 100 }, caps: CAP_USD };
 }
-/** Starts a run in the background (one at a time). Quick test: each chosen scenario once. Full: every scenario, repeated. */
-export async function startRehearsal(db: Db, scenarios: RehearsalScenario[], input: { mode: "quick" | "full"; scenarioIds: string[] }, startedBy: string, port: number) {
+/** How many times a scenario runs: Full and "Quick test with repeats" use its repeat count; a plain Quick test runs it once. */
+export function rehearsalRunsFor(scenario: { repeat: number }, input: { mode: "quick" | "full"; withRepeats?: boolean }) {
+  return input.mode === "full" || input.withRepeats ? Math.max(1, scenario.repeat) : 1;
+}
+/** Starts a run in the background (one at a time). Quick test: each chosen scenario once (or its full number of repeats with withRepeats). Full: every scenario, repeated. */
+export async function startRehearsal(db: Db, scenarios: RehearsalScenario[], input: { mode: "quick" | "full"; scenarioIds: string[]; withRepeats?: boolean }, startedBy: string, port: number) {
   assertStagingRehearsalAllowed();
   if (current) throw new Error("A rehearsal is already running. Wait for it to finish.");
   if (otherCheck) throw new Error(otherCheck);
@@ -478,7 +482,7 @@ export async function startRehearsal(db: Db, scenarios: RehearsalScenario[], inp
   if (!process.env.OPENPHONE_CS_PHONE_NUMBER_ID) throw new Error("OPENPHONE_CS_PHONE_NUMBER_ID is not set on staging.");
   const chosen = input.mode === "full" ? scenarios : scenarios.filter(s => input.scenarioIds.includes(s.id));
   if (!chosen.length) throw new Error("Choose at least one scenario.");
-  const items: RunItem[] = chosen.flatMap(s => Array.from({ length: input.mode === "full" ? Math.max(1, s.repeat) : 1 }, (_, i) => ({ key: `${s.id}#${i + 1}`, scenarioId: s.id, title: s.title,
+  const items: RunItem[] = chosen.flatMap(s => Array.from({ length: rehearsalRunsFor(s, input) }, (_, i) => ({ key: `${s.id}#${i + 1}`, scenarioId: s.id, title: s.title,
     group: s.group, rep: i + 1, status: "waiting" as const, phone: null, customerKind: s.customer.kind, expected: "", turns: [], checks: [], failures: [], seconds: 0 })));
   if (items.length > 90) throw new Error("Too many scenario runs for one rehearsal (90 at most).");
   const { AUTOPILOT_SWITCH_KEYS, autopilotSettingDefault } = await import("../shared/claudeBookingActions");
