@@ -451,7 +451,9 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
     expect(content).toContain(preview.priceFormatted); expect(content).toContain(preview.futureVisitPriceFormatted!);
     for (const extra of ["Inside Oven", "Interior Windows", "One Hour of Organizing", "Laundry"]) expect(content).toContain(extra);
     expect(content.match(/https?:\/\/[^\s]+/g)).toEqual([url]); expect(h.tasks()).toHaveLength(1);
-    expect(h.runner).toHaveBeenCalledTimes(4); expect(h.send).toHaveBeenCalledTimes(4); expectAcceptedHistory(h, linked.input);
+    // Owner, 2026-12-08 (sales v3): the booking request with the address missing gets one feedback round; this harness has
+    // no second answer (two more runner calls including the existing retry), so the last-resort question went out.
+    expect(h.runner).toHaveBeenCalledTimes(6); expect(h.send).toHaveBeenCalledTimes(4); expectAcceptedHistory(h, linked.input);
   });
   it.each([
     { field: "customerName", question: "What name would you like to use for your cleaning quote?" },
@@ -472,7 +474,8 @@ describe("SMS new-booking quote application: real generator â†’ qualification â†
       expect(content).not.toMatch(/https?:|\/book\/|\{\{|complete your booking/i);
       expect(h.quote()?.fields).not.toHaveProperty(field); expect(h.quote()?.link).toBeNull();
       expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]);
-      expect(h.runner).toHaveBeenCalledTimes(1); expectAcceptedHistory(h, value.input);
+      // Owner, 2026-12-08 (sales v3): booking with a detail missing gets one feedback round (no second answer here).
+      expect(h.runner).toHaveBeenCalledTimes(action === "link" ? 3 : 1); expectAcceptedHistory(h, value.input);
     }
   });
   it("collects a multi-turn quote durably, never invents empty extras or re-asks known name/address/time, and matches call/shared canonical prices exactly", async () => {

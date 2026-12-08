@@ -72,6 +72,13 @@ function harness(result: unknown, state: SmsBookingQuoteState | null = null, opt
   const readState = vi.fn(async (_binding: ClaudeCustomerSmsGenerationBinding) => state);
   return { readKnowledge, runner, readState, generate: createSmsBookingQuoteReplyGenerator({ readKnowledge, runner, smsBookingQuote: { readState }, ...options }) };
 }
+/** Owner, 2026-12-08 (sales v3): when a booking couldn't be done, Instinct is asked once more with leadflowFeedback.
+ * These runners give the same answer again, so the last-resort question is what goes out. */
+function expectFeedbackRound(runner: ReturnType<typeof vi.fn>, notDone: "booking" | "price" = "booking") {
+  expect(runner).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(runner.mock.calls[0][0].userPrompt).context).not.toHaveProperty("leadflowFeedback");
+  expect(JSON.parse(runner.mock.calls[1][0].userPrompt).context.leadflowFeedback).toMatchObject({ notDone });
+}
 function active(input: ClaudeCustomerReplyInput, extra: Record<string, unknown> = {}) {
   return { replyText: "Thanks, Maya! Here are the details for you to review.", task: null, bookingQuote: update(input), quoteTextTemplate: linkTemplate, ...extra };
 }
@@ -487,7 +494,7 @@ describe("SMS-only additive quote generation", () => {
       else expect(plan.smsBookingQuote?.quoteTextTemplate).toBeNull();
       if (action === "quote") expect(plan.smsBookingQuote).not.toHaveProperty("missingQuestionLanguage");
       else expect(plan.smsBookingQuote?.missingQuestionLanguage).toBe("en");
-      expect(h.runner).toHaveBeenCalledTimes(1);
+      if (action === "link") expectFeedbackRound(h.runner); else expect(h.runner).toHaveBeenCalledTimes(1);
     }
   });
 
@@ -505,7 +512,8 @@ describe("SMS-only additive quote generation", () => {
       const h = harness(active(input, { bookingQuote: update(input, patch, { action: "link" }), quoteTextTemplate: legacy, replyText }));
       const plan = await h.generate(input);
       expect(plan.replyText).toBe(question); expect(plan.smsBookingQuote?.quoteTextTemplate).toBeNull();
-      expect(plan.replyText).not.toMatch(/\$|https?:|\/book\/|\{\{/); expect(h.runner).toHaveBeenCalledTimes(1);
+      expect(plan.replyText).not.toMatch(/\$|https?:|\/book\/|\{\{/); expectFeedbackRound(h.runner);
+      h.runner.mockClear();
     }
   });
 
@@ -553,7 +561,7 @@ describe("SMS-only additive quote generation", () => {
         expect(advanced.missing).toEqual(["condition"]); expect(advanced.preview).toBeNull(); expect(advanced.input).toBeNull();
         expect(advanced.state.fields).toMatchObject({ requestedLocalDate: FUTURE_DATE, requestedLocalTime: "08:30", extras: [], extrasConfirmed: true });
         expect(advanced.state.fields).not.toHaveProperty("condition"); expect(JSON.stringify(previous)).toBe(before);
-        expect(h.runner).toHaveBeenCalledTimes(1);
+        expectFeedbackRound(h.runner);
       }
   });
 
@@ -712,7 +720,9 @@ describe("SMS-only additive quote generation", () => {
       { replyText: "Your price is {{firstCleaningPrice}}" }), outcome: "quote" },
   ])("owner 2026-12-02: $name no longer fails the reply ($outcome), with no second attempt", async row => {
     const input = fixture(), h = harness(row.output(input)), plan = await h.generate(input);
-    expect(h.runner).toHaveBeenCalledTimes(1); expect(plan.replyText).not.toMatch(/[{}]/);
+    // Owner, 2026-12-08 (sales v3): once more only when LeadFlow couldn't do what Instinct asked, with leadflowFeedback.
+    if (h.runner.mock.calls.length === 2) expectFeedbackRound(h.runner); else expect(h.runner).toHaveBeenCalledTimes(1);
+    expect(plan.replyText).not.toMatch(/[{}]/);
     if (row.outcome === "left-out") { expect(plan).not.toHaveProperty("smsBookingQuote"); expect(plan.task?.items.some(item => item.title.includes("was left out"))).toBe(true); }
     if (row.outcome === "plain") expect(plan).not.toHaveProperty("smsBookingQuote");
     // The quote text is always the server's own presentation, never the model's template.
@@ -933,9 +943,21 @@ describe("SMS-only additive quote generation", () => {
     expect(JSON.stringify(input)).toBe(before); // the stored conversation itself is unchanged
     // Instinct's own first text still never counts.
     const ownText = structuredClone(bookingQuote); ownText.evidence.address = { turnIndex: 1, quote: "Thumbtack request" };
-    runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: ownText })) });
+    // Owner, 2026-12-08 (sales v3): Instinct is told the address wasn't taken and answers again; here it cites its own text
+    // again, so the last-resort question goes out.
+    runner.mockClear();
+    runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: ownText })) })
+      .mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: ownText })) });
     const asked = await generate(input);
     expect(asked.smsBookingQuote?.update.fields.address).toBeUndefined(); expect(asked.replyText).toBe("What is the address for your cleaning?");
+    expectFeedbackRound(runner);
+    expect(JSON.parse(runner.mock.calls[1][0].userPrompt).context.leadflowFeedback).toMatchObject({ stillNeeded: ["the address"], notTaken: ["the address"] });
+    // When its second answer cites the Thumbtack request, the address is used.
+    runner.mockClear();
+    runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: ownText })) });
+    const second = await generate(input);
+    expect(second.smsBookingQuote?.update).toEqual(bookingQuote); expect(second.smsBookingQuote?.quoteTextTemplate).not.toBeNull();
+    expect(runner).toHaveBeenCalledTimes(2);
   });
   it("Thumbtack request stays visible in a long conversation", async () => {
     const history = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `message ${i}`, opMsgId: `m${i}` }));
@@ -1245,5 +1267,80 @@ describe("server-owned booking quote presentation", () => {
       expect(expectedError).not.toBe("");
       expect(() => buildCallBookingQuoteSms(input, link, "https://quote.maidinblack.com")).toThrow(expectedError);
     }
+  });
+});
+
+describe("sales v3: Instinct leads, LeadFlow gives feedback (owner, 2026-12-08)", () => {
+  const noAddress = (): SmsBookingQuoteFields => { const patch = structuredClone(fields); delete patch.address; return patch; };
+  const payloadOf = (runner: ReturnType<typeof vi.fn>, call: number) => JSON.parse(runner.mock.calls[call][0].userPrompt).context;
+
+  it("a booking with a detail missing is not sent; Instinct answers again in its own words and that answer goes out", async () => {
+    const input = fixture();
+    const own = "Happy to set that up! What's the address for the cleaning?";
+    const h = harness(active(input, { replyText: own, quoteTextTemplate: null,
+      bookingQuote: update(input, noAddress(), { action: "collect", bookingIntent: undefined }) }));
+    h.runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { quoteTextTemplate: null,
+      replyText: "Booked! See you then.", bookingQuote: update(input, noAddress()) })) });
+    const plan = await h.generate(input);
+    expect(plan.replyText).toBe(own); expect(plan.smsBookingQuote?.update.action).toBe("collect");
+    expect(plan.smsBookingQuote).not.toHaveProperty("missingQuestionLanguage");
+    expect(h.runner).toHaveBeenCalledTimes(2); expect(h.readKnowledge).toHaveBeenCalledTimes(1);
+    expect(payloadOf(h.runner, 0)).not.toHaveProperty("leadflowFeedback");
+    expect(payloadOf(h.runner, 1).leadflowFeedback).toEqual({ notDone: "booking", reason: "some details a booking needs are still missing",
+      stillNeeded: ["the address"], instruction: expect.stringContaining("was NOT sent") });
+    expect(h.runner.mock.calls[1][0].systemPrompt).toBe(h.runner.mock.calls[0][0].systemPrompt);
+    expect(plan.replyText).not.toMatch(/booked/i);
+  });
+
+  it("a booking without the customer's agreement goes back to Instinct, which can give the price and offer in its own words", async () => {
+    const input = fixture("Saturday at 10 works. How much is it?");
+    const blocked = update(input, fields, { bookingIntent: { kind: "accepted_offer", customerTurnIndex: 2, offerTurnIndex: 1 } });
+    const own = "Here's your price! Would you like me to book Saturday at 10 AM for you?";
+    const h = harness(active(input, { replyText: own, quoteTextTemplate: null, bookingQuote: update(input, fields, { action: "quote", bookingIntent: undefined }) }));
+    h.runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: blocked })) });
+    const plan = await h.generate(input);
+    const feedback = payloadOf(h.runner, 1).leadflowFeedback;
+    expect(feedback.notDone).toBe("booking"); expect(feedback.reason).toContain("hasn't clearly agreed to book");
+    expect(plan.replyText).toBe(own); expect(plan.smsBookingQuote?.quoteTextTemplate).not.toBeNull(); // the server's own price text
+    expect(plan.smsBookingQuote?.update.action).toBe("quote"); expect(h.runner).toHaveBeenCalledTimes(2);
+  });
+
+  it("only one feedback round: a second answer that still can't be done gets the existing last-resort text", async () => {
+    const input = fixture(), h = harness(active(input, { quoteTextTemplate: null, bookingQuote: update(input, noAddress()) }));
+    const plan = await h.generate(input);
+    expect(plan.replyText).toBe("What is the address for your cleaning?"); expect(h.runner).toHaveBeenCalledTimes(2);
+  });
+
+  it("a second answer that can't be had falls back to the last-resort text from the first", async () => {
+    const input = fixture(), h = harness("not json at all");
+    h.runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { quoteTextTemplate: null, bookingQuote: update(input, noAddress()) })) });
+    const plan = await h.generate(input);
+    expect(plan.replyText).toBe("What is the address for your cleaning?"); expect(plan.smsBookingQuote?.missingQuestionLanguage).toBe("en");
+  });
+
+  it("a plain answer with no question, and a complete booking, are used as they are (no feedback round)", async () => {
+    const input = fixture("Do you bring your own supplies?");
+    const answer = harness({ replyText: "Yes, we bring all our own supplies and equipment.", task: null, bookingQuote: null });
+    expect((await answer.generate(input)).replyText).toBe("Yes, we bring all our own supplies and equipment.");
+    expect(answer.runner).toHaveBeenCalledTimes(1);
+    const full = fixture(), booked = harness(active(full));
+    expect((await booked.generate(full)).smsBookingQuote?.update.action).toBe("link"); expect(booked.runner).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives Instinct the questions and booking offers in its recent texts, as information only", async () => {
+    const history = [
+      { role: "user", content: "How much for a 2 bed 2 bath?" },
+      { role: "assistant", content: "Happy to help! How much cleaning does it need (1 to 10)?" },
+      { role: "user", content: "About a 5" },
+      { role: "assistant", content: "Here's your price. Want me to book it for you?" },
+      { role: "customer", content: "Let me think about it", opMsgId: "msg-current", direction: "incoming" },
+    ];
+    const input = fixture("Let me think about it", history);
+    const h = harness({ replyText: "Of course, take your time!", task: null, bookingQuote: null });
+    await h.generate(input);
+    expect(payloadOf(h.runner, 0).conversationSoFar).toEqual({ note: expect.stringContaining("not a rule"), yourRecentQuestions: [
+      { about: "how much cleaning it needs", times: 1, customerTextsSince: 2 },
+      { about: "an offer to book", times: 1, customerTextsSince: 1 },
+    ] });
   });
 });

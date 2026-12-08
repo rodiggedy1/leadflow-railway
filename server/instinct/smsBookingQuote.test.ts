@@ -403,11 +403,23 @@ describe("explicit extras and fresh reconfirmation", () => {
     const result = run();
     expect(result.state.fields).toMatchObject({ extras: [], extrasConfirmed: true });
     expect(result.preview?.success).toBe(true);
-    const { extrasConfirmed: _confirmed, ...unconfirmed } = fullFields;
+    // Owner, 2026-12-08 (sales v3): the customer's own "no extras" confirms it; no second confirmation is asked for.
+    const { extrasConfirmed: _confirmed, ...stated } = fullFields;
+    expect(run(stated).state.fields).toMatchObject({ extras: [], extrasConfirmed: true });
+    expect(run(stated).state.evidence.extrasConfirmed).toEqual(run(stated).state.evidence.extras);
+    expect(run(stated).missing).not.toContain("extrasConfirmed");
+    // Instinct saying it isn't confirmed is kept.
+    const unconfirmed = { ...fullFields, extrasConfirmed: false };
     expect(run(unconfirmed).missing).toContain("extrasConfirmed");
     expect(run(unconfirmed).preview).toBeNull();
   });
-  it.each([undefined, false])("invalidates confirmation when extras change without fresh true: %j", extrasConfirmed => {
+  it("a clearly requested extra is confirmed by the customer's own words (owner, 2026-12-08, sales v3)", () => {
+    const result = nextTurn(withLink(), { extras: [{ id: "inside-oven", quantity: 1 }] }, "Add one oven cleaning.").result;
+    expect(result.state.fields.extrasConfirmed).toBe(true);
+    expect(result.state.evidence.extrasConfirmed).toEqual(result.state.evidence.extras);
+    expect(result.missing).not.toContain("extrasConfirmed");
+  });
+  it.each([false])("invalidates confirmation when extras change without fresh true: %j", extrasConfirmed => {
     const fields = { extras: [{ id: "inside-oven", quantity: 1 }], ...(extrasConfirmed === undefined ? {} : { extrasConfirmed }) };
     const result = nextTurn(withLink(), fields, "Add one oven cleaning.").result;
     expect(result.state.fields.extrasConfirmed).not.toBe(true);
@@ -656,14 +668,14 @@ describe("additive SMS overlay and side-effect-free dependency surface", () => {
       "SMS-ONLY", "complete originalConversation", "previous durable", "one or two related missing questions", "never repeat known",
       "bookingQuote:null", "preserve ALL existing reply/task/checklist behavior", "reschedule or cancellation",
       "1 = already clean", "5 = light / normal", "10 = severe buildup", "Higher means more work",
-      "maidCount:1/hourCount:1", "actual customer-provided maid and hour counts", "extras:[] requires explicit",
+      "maidCount:1/hourCount:1", "actual customer-provided maid and hour counts", "are confirmed by their own words", "never assume no extras without the customer saying so",
       // Owner, 2026-12-08: pricing is separate from booking. A price is given without booking details, "not sure yet" is a
       // valid frequency answer, and only a customer who is ready to book gets the booking flow. These replace the old
       // clauses "there is no price-only SMS quote", "Use collect until ALL required quote/link details are known", the
       // forced "one-time, weekly, biweekly or monthly" question and "quote with its booking link" / "complete booking on the page".
       "Asking for a price is never permission to book", "a price needs no name, address, date, time, frequency or extras",
       "\"not sure yet\" is a valid answer", "no special phrase or extra confirmation is needed",
-      "The server appends the verified price for quote (no link)", "not predating the latest extras change", "source turn timing",
+      "The server appends the verified price for quote (no link)", "don't ask them to confirm again", "source turn timing",
       "MUST NOT contain ANY dollar price",
       "Never claim anything was saved, sent, booked", "same-day future", "never default tomorrow/noon", "zero-based",
     ]) expect(SMS_BOOKING_QUOTE_INSTRUCTIONS).toContain(clause);

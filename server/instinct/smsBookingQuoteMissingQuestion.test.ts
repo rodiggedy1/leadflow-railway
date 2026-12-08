@@ -31,6 +31,9 @@ describe("SMS authoritative missing-fact questions", () => {
       for (const action of ["quote", "link"] as const) {
       const patch: SmsBookingQuoteFields = { ...structuredClone(fields), serviceId };
       delete patch[field];
+      // Owner, 2026-12-08 (sales v3): extras the customer stated are confirmed by their own words; only an explicit
+      // "not confirmed" leaves the extras question open.
+      if (field === "extrasConfirmed") patch.extrasConfirmed = false;
       const advanced = qualify(patch, action), before = JSON.stringify(advanced);
       expect(advanced.missing[0]).toBe(field);
       const question = createSmsBookingQuoteMissingQuestion(advanced, action, language);
