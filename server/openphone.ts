@@ -7,7 +7,6 @@
 import { ENV } from "./_core/env";
 import { normalizePhone } from "./routers";
 import { quoFetch } from "./quoGate";
-import { noteOwnText, noteOwnTextId } from "./instinct/quoStaffTexts";
 
 const OPENPHONE_API_URL = "https://api.openphone.com/v1/messages";
 
@@ -56,8 +55,6 @@ export async function sendSms({ to, content, mediaUrl, fromNumberId: fromNumberI
     console.log(`[OpenPhone] Normalized phone: "${to}" → "${normalizedTo}"`);
   }
 
-  // Owner, 2026-12-08: LeadFlow remembers its own texts, so only texts typed in the Quo app pause Instinct.
-  noteOwnText(normalizedTo, content);
   try {
     // Through the shared Quo gate: paced, texts first, and a "too many requests" answer (nothing sent)
     // is retried after the wait Quo asks for. Any final failure is returned below exactly as before.
@@ -96,7 +93,6 @@ export async function sendSms({ to, content, mediaUrl, fromNumberId: fromNumberI
 
     const data = await response.json() as { data: { id: string } };
     const messageId = data?.data?.id;
-    noteOwnTextId(messageId);
 
     console.log(`[OpenPhone] SMS sent successfully. Message ID: ${messageId}`);
     return { success: true, messageId };

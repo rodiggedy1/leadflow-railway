@@ -32,7 +32,6 @@ describe("the pause is kept per customer phone", () => {
     expect((await readInstinctPause(fakeDb([]), "+12025550123", T)).paused).toBe(false);
     expect((await readInstinctPause(fakeDb([{ ...row, source: "weird" }]), "+12025550123", T)).source).toBeNull();
     expect((await readInstinctPause(fakeDb([{ ...row, source: "button" }]), "+12025550123", T)).source).toBe("button");
-    expect((await readInstinctPause(fakeDb([{ ...row, source: "quo" }]), "+12025550123", T)).source).toBe("quo"); // Quo-app staff text (2026-12-08)
   });
   it("pauses for 3 hours from the staff text, with the conditional write that never shortens a pause or undoes a hand-back", async () => {
     const db = fakeDb();
@@ -106,17 +105,11 @@ describe("scope", () => {
     expect(routers).not.toContain("recordStaffText");
     expect(routers).toContain("instinctPause: instinctPauseRouter,");
   });
-  // Owner, 2026-12-08: staff texts typed in the Quo app pause Instinct too (replaces the 2026-12-02 "LeadFlow texts only" design).
-  // The sender only notes its own texts; the webhook only asks quoStaffTexts. Neither touches the pause table directly.
-  it("the webhook and the Quo text sender reach the pause only through quoStaffTexts", () => {
+  it("the webhook and the Quo text sender are not changed by the pause (simplified design, owner 2026-12-02)", () => {
     for (const file of ["server/webhooks.ts", "server/openphone.ts"]) {
       const source = readFileSync(file, "utf8");
-      expect(source).not.toMatch(/conversationPause|recordStaffText|InstinctPause/);
+      expect(source).not.toMatch(/conversationPause|recordStaffText|rememberLeadflowText|leadflowSentTexts|InstinctPause/);
     }
-    const sender = readFileSync("server/openphone.ts", "utf8");
-    expect(sender.match(/noteOwnText\(|noteOwnTextId\(/g)).toHaveLength(2);
-    expect(sender.indexOf("noteOwnText(normalizedTo, content);")).toBeLessThan(sender.indexOf("await quoFetch(OPENPHONE_API_URL"));
-    expect(readFileSync("server/webhooks.ts", "utf8").match(/pauseForQuoStaffText\(/g)).toHaveLength(3);
   });
   it("the pause module never sends a text, calls a provider or changes a booking", () => {
     const source = readFileSync("server/instinct/conversationPause.ts", "utf8") + readFileSync("server/instinctPauseRouter.ts", "utf8");

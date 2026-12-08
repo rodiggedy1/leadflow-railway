@@ -53,11 +53,6 @@ export const SMS_ANSWER_SCHEMA = obj({
     action: { type: "string", enum: ["collect", "quote", "link"] },
     restart: { type: "boolean" },
     intentEvidenceQuote: str(),
-    bookingIntent: obj({
-      kind: { type: "string", enum: ["none", "asked_to_book", "accepted_offer"] },
-      customerTurnIndex: { type: "integer" },
-      offerTurnIndex: { type: "integer" },
-    }, "Why the customer wants to book (link only, as described in the instructions); kind none and -1 otherwise."),
     changes: list(obj({
       field: { type: "string", enum: [...QUOTE_FIELDS] },
       value: { anyOf: [{ type: "string" }, { type: "integer" }, { type: "boolean" }, { type: "null" }, list({ type: "string" }),
@@ -163,14 +158,8 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
       fields[field] = quoteValue(field, change.value);
       evidence[field] = { turnIndex: change.turnIndex, quote: change.quote };
     }
-    // Booking intent (owner, 2026-12-08): "none" or a missing one means no booking intent was given (LeadFlow then never books).
-    const intent = isObj(answer.bookingQuote.bookingIntent) ? answer.bookingQuote.bookingIntent : null;
-    const bookingIntent = intent && (intent.kind === "asked_to_book" || intent.kind === "accepted_offer") && Number.isInteger(intent.customerTurnIndex) && Number(intent.customerTurnIndex) >= 0
-      ? { kind: intent.kind, customerTurnIndex: intent.customerTurnIndex,
-        ...(intent.kind === "accepted_offer" && Number.isInteger(intent.offerTurnIndex) && Number(intent.offerTurnIndex) >= 0 ? { offerTurnIndex: intent.offerTurnIndex } : {}) }
-      : null;
     const update = { action: answer.bookingQuote.action, ...(answer.bookingQuote.restart === true ? { restart: true } : {}),
-      intentEvidenceQuote: answer.bookingQuote.intentEvidenceQuote, ...(bookingIntent ? { bookingIntent } : {}), fields, evidence };
+      intentEvidenceQuote: answer.bookingQuote.intentEvidenceQuote, fields, evidence };
     const parsed = smsBookingQuoteUpdateSchema.safeParse(update);
     if (parsed.success) bookingQuote = parsed.data;
     else { dropped.push(quoteNotSentNote("unreadable")); if (promisedQuote(update)) quotePromised = true; }

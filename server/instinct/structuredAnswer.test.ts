@@ -121,24 +121,6 @@ describe("reading an answer in the enforced shape", () => {
     expect(read.value.quotePresentationLanguage).toBe("es");
   });
 
-  // Owner, 2026-12-08: why the customer wants to book. "none" means no booking intent (LeadFlow then never books).
-  it("booking intent: asked_to_book and accepted_offer are kept; none is left out", () => {
-    const read = (bookingIntent: unknown) => fromStructuredAnswer(answer({ bookingQuote: { action: "link", restart: false, intentEvidenceQuote: "yes",
-      bookingIntent, changes: [] } }), "yes")!.value.bookingQuote as any;
-    expect(read({ kind: "accepted_offer", customerTurnIndex: 4, offerTurnIndex: 3 }).bookingIntent).toEqual({ kind: "accepted_offer", customerTurnIndex: 4, offerTurnIndex: 3 });
-    expect(read({ kind: "asked_to_book", customerTurnIndex: 4, offerTurnIndex: -1 }).bookingIntent).toEqual({ kind: "asked_to_book", customerTurnIndex: 4 });
-    expect(read({ kind: "none", customerTurnIndex: -1, offerTurnIndex: -1 })).not.toHaveProperty("bookingIntent");
-    expect(read({ kind: "accepted_offer", customerTurnIndex: -1, offerTurnIndex: 3 })).not.toHaveProperty("bookingIntent");
-    expect(SMS_ANSWER_SCHEMA.properties.bookingQuote.anyOf[1].required).toContain("bookingIntent");
-  });
-  it("lenient reading: a none or unreadable booking intent is left out on its own; the quote update is kept", () => {
-    const lenient = (bookingIntent: unknown) => readInstinctAnswer(JSON.stringify({ replyText: "Sure!", task: null,
-      bookingQuote: { action: "link", intentEvidenceQuote: "yes", bookingIntent, fields: {}, evidence: {} } }), "yes").value.bookingQuote as any;
-    expect(lenient({ kind: "none", customerTurnIndex: -1, offerTurnIndex: -1 })).toEqual({ action: "link", intentEvidenceQuote: "yes", fields: {}, evidence: {} });
-    expect(lenient({ kind: "asked_to_book", customerTurnIndex: 2, offerTurnIndex: -1 }).bookingIntent).toEqual({ kind: "asked_to_book", customerTurnIndex: 2 });
-    expect(lenient({ kind: "accepted_offer", customerTurnIndex: 2, offerTurnIndex: 1 }).bookingIntent).toEqual({ kind: "accepted_offer", customerTurnIndex: 2, offerTurnIndex: 1 });
-  });
-
   it("an unusable quote update is left out with a note; the reply still goes", () => {
     const read = fromStructuredAnswer(answer({ bookingQuote: { action: "collect", restart: false, intentEvidenceQuote: "", changes: [] } }), "hi")!;
     expect(read.value.bookingQuote).toBeNull();

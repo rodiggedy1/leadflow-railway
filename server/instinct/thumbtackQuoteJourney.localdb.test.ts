@@ -75,7 +75,6 @@ async function customerTexts(lead: { sessionId: number; phone: string }, text: s
   const store = createSmsBookingQuoteStore(db, { bookNewCustomers: async () => true });
   let shown: any[] = [];
   const runner = async (options: InitialLeadDraftOptions) => {
-    lastSystemPrompt = options.systemPrompt;
     shown = JSON.parse(options.userPrompt).context.originalConversation;
     return { finalSmsText: JSON.stringify(answer(shown)) };
   };
@@ -94,13 +93,6 @@ async function customerTexts(lead: { sessionId: number; phone: string }, text: s
     [JSON.stringify({ role: "assistant", content: prepared!.replyText, ts: Date.now() }), lead.sessionId]);
   return { reply: prepared!.replyText as string, task: prepared!.task, shown, booked: booked as { bookingId: number } | null, quote: await store.read(binding as any) };
 }
-let lastSystemPrompt = "";
-/** A staff text typed in the Quo app, saved to the conversation exactly as the Quo webhook saves it (server/webhooks.ts
- * handleCsOutboundMessage: role "assistant" with the staff member's name). */
-async function staffTextsFromQuo(lead: { sessionId: number }, text: string, senderName: string) {
-  await pool.query("UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(? AS JSON)) WHERE id = ?",
-    [JSON.stringify({ role: "assistant", content: text, ts: Date.now(), senderName, opMsgId: `quo-app-${lead.sessionId}-${Date.now()}` }), lead.sessionId]);
-}
 const cite = (turnIndex: number, quote: string) => ({ turnIndex, quote });
 const requestTurn = (turns: any[]) => turns.find(turn => turn.role === "customer" && String(turn.content).startsWith("My Thumbtack request:"));
 const current = (turns: any[]) => turns.at(-1);
@@ -116,16 +108,15 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
   });
   afterAll(async () => { await pool?.end(); });
 
-  it("uses the Thumbtack details, takes the customer's correction, gives the price, and books only when the customer says yes", async () => {
+  it("uses the Thumbtack details, takes the customer's correction, asks only what is missing, then books", async () => {
     const lead = await thumbtackLeadArrives();
     // The Thumbtack request is saved exactly as Thumbtack sent it (no filled-in defaults).
     const { readThumbtackRequest } = await import("./smsCustomerRecords");
     const request = await readThumbtackRequest(db, lead.sessionId);
     expect(request).toBe("My Thumbtack request:\nStandard cleaning please. We have a friendly dog.\nHome size: 2 bedrooms and 2 bathrooms\nCleaning type: Standard cleaning\nFrequency: One time\nAddress: 45 Invented Lane");
 
-    // Text 1: the customer answers the Thumbtack questions (day/time/condition) and CORRECTS the bedrooms (2 → 3). Every
-    // booking detail but extras is known, but answering our questions is not asking to book (owner, 2026-12-08): even when
-    // Instinct wrongly tries to book here (no booking intent given), LeadFlow gives the price and a plain offer to book.
+    // Text 1: the customer gives day/time/condition and CORRECTS the bedrooms from Thumbtack (2 → 3). Instinct uses the
+    // Thumbtack details for the rest; extras are still open, so instead of a quote the customer is asked about extras.
     const date = day(10);
     const first = await customerTexts(lead, `Hi! ${date} at 9am works. Actually it's 3 bedrooms, not 2. I'd say about a 5.`, turns => {
       const req = requestTurn(turns), now = current(turns);
@@ -138,25 +129,21 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
           address: cite(req.turnIndex, "45 Invented Lane"), bedrooms: cite(now.turnIndex, "3 bedrooms, not 2"),
           requestedLocalDate: cite(now.turnIndex, date), requestedLocalTime: cite(now.turnIndex, "9am"), condition: cite(now.turnIndex, "about a 5") } } };
     }, 1);
-    expect(first.reply).toMatch(/^Here's your price\. Want me to book it for you\?\n\nYour first-cleaning quote is \$\d/);
-    expect(first.reply).not.toMatch(/booked|reserved|\/book\//i);
+    expect(first.reply).toBe("Would you like any extras, or no extras?"); // never the quote promise
     expect(first.booked).toBeNull(); expect(first.task).toBeNull();
-    const [[{ none }]] = await pool.query("SELECT COUNT(*) AS none FROM bookings WHERE customerPhone = ?", [lead.phone]) as any;
-    expect(Number(none)).toBe(0);
     expect(first.quote?.fields).toMatchObject({ bedrooms: 3, bathrooms: 2, serviceId: "standard", address: "45 Invented Lane, Testville, DE 19901" });
 
-    // Text 2: "yes" to that offer, no extras → booked right away (no extra confirmation step).
-    const second = await customerTexts(lead, "Yes please! No extras, thanks!", turns => {
-      const now = current(turns), offer = turns.at(-2);
-      expect(requestTurn(turns).turnIndex).toBe(0); expect(offer.role).toBe("assistant");
+    // Text 2: no extras → the quote is complete from Thumbtack + texts, and Instinct books it.
+    const second = await customerTexts(lead, "No extras, thanks!", turns => {
+      const now = current(turns);
+      expect(requestTurn(turns).turnIndex).toBe(0);
       return { replyText: "Great, booking it now!", task: null, quotePresentationLanguage: "en",
-        bookingQuote: { action: "link", intentEvidenceQuote: "Yes please", fields: { extras: [], extrasConfirmed: true },
-          bookingIntent: { kind: "accepted_offer", customerTurnIndex: now.turnIndex, offerTurnIndex: offer.turnIndex },
+        bookingQuote: { action: "link", intentEvidenceQuote: "No extras", fields: { extras: [], extrasConfirmed: true },
           evidence: { extras: cite(now.turnIndex, "No extras"), extrasConfirmed: cite(now.turnIndex, "No extras") } } };
     }, 2);
     // Unchanged existing behavior: a booking link always gets the usual staff follow-up card (payment link completion).
     expect(second.task).toEqual({ title: "Follow up on cleaning booking link",
-      items: [{ title: "Review the customer's booking-link completion", evidenceQuote: "Yes please! No extras, thanks!" }] });
+      items: [{ title: "Review the customer's booking-link completion", evidenceQuote: "No extras, thanks!" }] });
     expect(second.booked).not.toBeNull();
     expect(second.reply).toMatch(/^You're booked! 🎉 Your cleaning is reserved for .+ at 9:00 AM\./);
     const [booking] = await db.select().from(bookings).where(eq(bookings.id, second.booked!.bookingId));
@@ -167,10 +154,10 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
   it("a detail only Instinct said is never used; it is dropped on its own and the rest still books", async () => {
     const lead = await thumbtackLeadArrives();
     const date = day(11);
-    const out = await customerTexts(lead, `Please book me for ${date} at 10am, no extras, it's a 4.`, turns => {
+    const out = await customerTexts(lead, `${date} at 10am, no extras, it's a 4.`, turns => {
       const req = requestTurn(turns), now = current(turns);
       return { replyText: "Perfect! Let me put your quote together now.", task: null, quotePresentationLanguage: "en",
-        bookingQuote: { action: "link", intentEvidenceQuote: "Please book me", bookingIntent: { kind: "asked_to_book", customerTurnIndex: now.turnIndex }, fields: {
+        bookingQuote: { action: "link", intentEvidenceQuote: "no extras", fields: {
           serviceId: "standard", bedrooms: 2, bathrooms: 2, recurrence: "one-time", homeType: "Condo",
           requestedLocalDate: date, requestedLocalTime: "10:00", condition: 4, extras: [], extrasConfirmed: true, address: "45 Invented Lane, Testville, DE 19901" },
         evidence: { serviceId: cite(req.turnIndex, "Standard"), bedrooms: cite(req.turnIndex, "2 bedrooms"), bathrooms: cite(req.turnIndex, "2 bathrooms"),
@@ -182,85 +169,6 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
     // homeType left out (the approved default "House" applies, as for every text quote); nothing invented by Instinct is used.
     expect(out.quote?.fields.homeType).toBe("House");
     expect(out.reply).toMatch(/^You're booked!/);
-  });
-
-  // Owner, 2026-12-08 (the Tina conversation): a price request is answered with a price and never books; an undecided
-  // frequency gets the first-cleaning price plus the regular prices; the customer's own scope is kept on the booking.
-  it("price only first (undecided frequency, partial home, half bath), then books with the customer's scope in the notes", async () => {
-    const lead = await thumbtackLeadArrives();
-    const ask = "Honestly I just need the first floor and the stairs, baseboards and window frames especially. Down there it's 1 bedroom and 1.5 baths. "
-      + "Some spots are pretty heavy, otherwise normal. I haven't decided how often yet. How much for a deep clean?";
-    const notes = ["Only the first floor and the stairs; baseboards and window frames especially", "1 full bath + 1 half bath", "Some spots heavy, otherwise normal"];
-    const priced = await customerTexts(lead, ask, turns => {
-      const now = current(turns);
-      return { replyText: "Thanks Rosa! Here's your price for the first floor and stairs:", task: null, quotePresentationLanguage: "en",
-        bookingQuote: { action: "quote", intentEvidenceQuote: "How much for a deep clean?", fields: { serviceId: "deep", bedrooms: 1, bathrooms: 1, condition: 7, notes },
-          evidence: { serviceId: cite(now.turnIndex, "deep clean"), bedrooms: cite(now.turnIndex, "1 bedroom"), bathrooms: cite(now.turnIndex, "1.5 baths"),
-            condition: cite(now.turnIndex, "Some spots are pretty heavy, otherwise normal"), notes: cite(now.turnIndex, "first floor and the stairs") } } };
-    }, 1);
-    // A price, the regular-cleaning prices, no link, no booking, no staff task, and nothing asked about date/address/frequency.
-    expect(priced.reply).toMatch(/^Thanks Rosa! Here's your price for the first floor and stairs:\n\nYour first-cleaning quote is \$\d/);
-    expect(priced.reply).toMatch(/With regular cleaning, each visit after the first is \$\d+(\.\d\d)? weekly, \$\d+(\.\d\d)? every 2 weeks, \$\d+(\.\d\d)? monthly\./);
-    expect(priced.reply).not.toMatch(/\/book\/|booked|reserved/i);
-    expect(priced.booked).toBeNull(); expect(priced.task).toBeNull();
-    expect(priced.quote?.fields).toMatchObject({ serviceId: "deep", bedrooms: 1, bathrooms: 1, condition: 7, notes });
-    expect(priced.quote?.fields.recurrence).toBeUndefined(); // undecided is not saved as "one-time"
-    const [[{ count }]] = await pool.query("SELECT COUNT(*) AS count FROM bookings WHERE customerPhone = ?", [lead.phone]) as any;
-    expect(Number(count)).toBe(0);
-
-    // Later the customer is ready: one text with the rest. Booked right away, no extra confirmation step.
-    const date = day(12);
-    const booked = await customerTexts(lead, `Ok let's book it, ${date} at 10, 45 Invented Lane, Testville, DE 19901. No extras. Still not sure how often.`, turns => {
-      const now = current(turns);
-      return { replyText: "Great, booking it now!", task: null, quotePresentationLanguage: "en",
-        bookingQuote: { action: "link", intentEvidenceQuote: "let's book it", bookingIntent: { kind: "asked_to_book", customerTurnIndex: now.turnIndex },
-          // Frequency still undecided: left out (owner, 2026-12-08); LeadFlow books the first cleaning as one-time.
-          fields: { requestedLocalDate: date, requestedLocalTime: "10:00", address: "45 Invented Lane, Testville, DE 19901", extras: [], extrasConfirmed: true },
-        evidence: { requestedLocalDate: cite(now.turnIndex, date), requestedLocalTime: cite(now.turnIndex, "at 10"), address: cite(now.turnIndex, "45 Invented Lane, Testville, DE 19901"),
-          extras: cite(now.turnIndex, "No extras"), extrasConfirmed: cite(now.turnIndex, "No extras") } } };
-    }, 2);
-    expect(booked.reply).toMatch(/^You're booked! 🎉 Your cleaning is reserved for .+ at 10:00 AM\./);
-    expect(booked.reply).toContain("Booked as a one-time cleaning. You can switch to regular cleaning any time, just text us.");
-    expect(booked.reply).not.toMatch(/follow-up cleaning price/);
-    expect(booked.booked).not.toBeNull();
-    const [booking] = await db.select().from(bookings).where(eq(bookings.id, booked.booked!.bookingId));
-    expect(booking).toMatchObject({ serviceId: "deep", bedrooms: 1, bathrooms: 1, requestedLocalDate: date, requestedLocalTime: "10:00",
-      address: "45 Invented Lane, Testville, DE 19901", customerPhone: lead.phone });
-    expect(booking.specialRequestNotes).toEqual(notes); // the customer's actual scope reaches the booking
-  });
-
-  // Owner, 2026-12-08: the rehearsal tool can't send a Thumbtack request or a staff text, so this checks them here: Instinct
-  // is shown the Thumbtack request (as the customer's own first turn), its own first text, and a staff text sent from the
-  // Quo app (marked with the staff member's name), in order, with the instruction to read team messages in context.
-  it("Instinct sees the Thumbtack request and a staff text from the Quo app, in order, and the staff text is never customer evidence", async () => {
-    const lead = await thumbtackLeadArrives();
-    await customerTexts(lead, "I'm in DC. NE in particular...I need the focus on the 1st floor, stairs baseboards and window frames cleaned,", () =>
-      ({ replyText: "Thanks Rosa! Got it, the 1st floor and stairs. How much cleaning does it need (1 to 10)?\n1 = already clean, 5 = normal, 10 = heavy buildup.", task: null }), 1);
-    await staffTextsFromQuo(lead, "Hi Rosa, just to confirm - you don't need your bedrooms and bathrooms cleaned, right? You only want your 1st floor.", "Rizalina Dunay");
-    let seen: any[] = [];
-    const out = await customerTexts(lead, "And the powder room on 1st floor", turns => {
-      seen = turns;
-      const staff = turns.find((t: any) => t.senderName === "Rizalina Dunay");
-      // A fact only the staff member wrote ("bedrooms") is cited from the staff turn: never used.
-      return { replyText: "Got it, the powder room is noted too!", task: null, quotePresentationLanguage: "en",
-        bookingQuote: { action: "collect", intentEvidenceQuote: "powder room", fields: { bedrooms: 0, notes: ["1st floor, stairs, baseboards, window frames, powder room"] },
-          evidence: { bedrooms: cite(staff.turnIndex, "bedrooms"), notes: cite(current(turns).turnIndex, "powder room") } } };
-    }, 2);
-    expect(seen.map((t: any) => [t.role, t.senderName ?? null])).toEqual([
-      ["customer", null], // the Thumbtack request
-      ["assistant", "Madison"], // Instinct's first Thumbtack text (saved under Madison's name, as before)
-      ["user", null], ["assistant", null], // the customer, Instinct
-      ["assistant", "Rizalina Dunay"], // the staff text from the Quo app
-      ["user", null], // the customer now
-    ]);
-    expect(seen[0].content).toMatch(/^My Thumbtack request:\nStandard cleaning please\. We have a friendly dog\.\nHome size: 2 bedrooms and 2 bathrooms/);
-    expect(seen[4].content).toContain("you don't need your bedrooms and bathrooms cleaned");
-    expect(lastSystemPrompt).toContain("turns with a senderName are messages from our team (sent from LeadFlow or the Quo app); read them in context and never contradict or repeat them");
-    expect(lastSystemPrompt).toContain("Use everything already known, including the Thumbtack request, earlier messages, our team's messages and the saved quote");
-    // The staff member's words are not the customer's: that fact is left out; the customer's own note is kept.
-    expect(out.quote?.fields.bedrooms).toBeUndefined();
-    expect(out.quote?.fields.notes).toEqual(["1st floor, stairs, baseboards, window frames, powder room"]);
-    expect(out.booked).toBeNull();
   });
 
   it("if the quote can't be used at all, the customer is not promised one: holding text + staff task", async () => {

@@ -12,8 +12,7 @@ import { normalizePhone } from "../utils/phone";
 
 export const INSTINCT_PAUSE_MS = 3 * 60 * 60 * 1000;
 
-// "quo": a staff text typed in the Quo app (owner, 2026-12-08; see quoStaffTexts.ts).
-export type InstinctPauseSource = "leadflow" | "button" | "quo";
+export type InstinctPauseSource = "leadflow" | "button";
 export interface InstinctPauseState {
   paused: boolean;
   pausedUntilMs: number | null;
@@ -45,7 +44,7 @@ export async function readInstinctPause(db: Executor, phone: string, now = Date.
     FROM instinct_conversation_pauses WHERE phone = ${key} LIMIT 1`));
   if (!row) return NOT_PAUSED;
   const pausedUntilMs = num(row.pausedUntilMs);
-  const source = ["leadflow", "button", "quo"].includes(row.source) ? row.source as InstinctPauseSource : null;
+  const source = ["leadflow", "button"].includes(row.source) ? row.source as InstinctPauseSource : null;
   return { paused: pausedUntilMs !== null && pausedUntilMs > now, pausedUntilMs, pausedAtMs: num(row.pausedAtMs), source,
     byName: name(row.byName), resumedAtMs: num(row.resumedAtMs), resumedByName: name(row.resumedByName) };
 }
