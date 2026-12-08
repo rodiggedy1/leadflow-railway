@@ -61,14 +61,18 @@ const KINDS: Array<[string, RegExp]> = [
   ["the type of cleaning", /\bstandard\b|\bdeep\b|\bmove[- ]?out\b/i],
 ];
 const QUESTION = new RegExp(String.raw`\?[\s\p{Extended_Pictographic}️‍]*$`, "u");
+/** An invitation to book written as a statement ("Whenever you're ready, just say so and I'll book it for you"). Owner,
+ * 2026-12-08: the same invitation in other words is still an offer to book. */
+const INVITATION = /\bbook\b[^.!?\n]*\b(?:whenever|when(?:ever)? you'?re ready|just (?:say|let me know|tell me|text))|\b(?:whenever|when you'?re ready|just say (?:so|the word))\b[^.!?\n]*\bbook(?:ed)?\b/i;
 
 /** Questions and booking offers in our last texts (up to 10), by kind, with how many customer texts came after the last one. */
 export function conversationSoFar(conversation: any[]): { yourRecentQuestions: Array<{ about: string; times: number; customerTextsSince: number }>; note: string } | null {
   const ours = conversation.map((turn, index) => ({ turn, index })).filter(({ turn }) => OURS.includes(String(turn?.role)) && typeof turn?.content === "string").slice(-10);
   const counts = new Map<string, { times: number; last: number }>();
   for (const { turn, index } of ours) {
-    const sentences = String(turn.content).split(/(?<=[.!?])\s+|\n+/).filter(sentence => QUESTION.test(sentence));
-    const kinds = new Set<string>();
+    const all = String(turn.content).split(/(?<=[.!?])\s+|\n+/);
+    const sentences = all.filter(sentence => QUESTION.test(sentence));
+    const kinds = new Set<string>(all.some(sentence => !QUESTION.test(sentence) && INVITATION.test(sentence)) ? ["an offer to book"] : []);
     for (const sentence of sentences) {
       if (isBookingOffer(sentence)) { kinds.add("an offer to book"); continue; }
       for (const [kind, pattern] of KINDS) if (pattern.test(sentence)) kinds.add(kind);

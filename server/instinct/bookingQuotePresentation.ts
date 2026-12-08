@@ -124,6 +124,21 @@ export const ONE_TIME_SWITCH_NOTE = {
   es: "Reservada como limpieza única. Puedes cambiar a limpieza regular cuando quieras, solo escríbenos.",
 } as const;
 
+/** Owner, 2026-12-08: the booking text shows the bathrooms the customer asked to have cleaned, half bathrooms included,
+ * from the confirmed quote's own notes (Instinct writes the layout there, e.g. "1 full bath + 1 half bath" or "1.5 baths").
+ * Display only: the price list still counts whole bathrooms and nothing saved changes. Shown only when the notes agree with
+ * the priced count; otherwise the priced count is shown as before. */
+export function bathroomsShown(bathrooms: number, notes: readonly string[] | null | undefined): string {
+  const text = (notes ?? []).join("\n");
+  const decimal = text.match(/\b(\d)\.5\s*-?\s*(?:bath|baño)/i);
+  if (decimal) return Number(decimal[1]) === bathrooms ? `${bathrooms}.5` : String(bathrooms);
+  if (!/\bhalf[- ]?bath|\bpowder room|\bmedio baño/i.test(text)) return String(bathrooms);
+  const halves = text.match(/\b(\d+|two|three)\s+(?:half[- ]?bath|powder room|medios baños)/i);
+  if (halves && !/^1$/.test(halves[1])) return String(bathrooms);
+  const full = text.match(/\b(\d)\s*full\s*(?:bath|baño)/i);
+  return full && Number(full[1]) !== bathrooms ? String(bathrooms) : `${bathrooms}.5`;
+}
+
 /** Fulfilled SMS links only. All facts come from the verified canonical input/snapshot;
  * this is presentation, not a second pricing engine or booking confirmation. */
 export function renderSmsBookingQuoteSummary(input: CreateCustomerBookingLinkInput,
@@ -141,7 +156,7 @@ export function renderSmsBookingQuoteSummary(input: CreateCustomerBookingLinkInp
   if (language === "es") {
     return `Tu limpieza está lista para agendar. Estos son los detalles:\n\n`
       + `📅 Fecha solicitada: ${date}\n⏰ Hora solicitada: ${time}\n📍 Dirección: ${input.address}\n`
-      + `🧹 Servicio: ${snapshot.serviceName}\n🛏️ Tamaño: ${size} / ${snapshot.input.bathrooms} baños\n💵 Total: ${facts.firstCleaningPrice}`
+      + `🧹 Servicio: ${snapshot.serviceName}\n🛏️ Tamaño: ${size} / ${bathroomsShown(snapshot.input.bathrooms, input.notes)} baños\n💵 Total: ${facts.firstCleaningPrice}`
       + facts.frequency + switchLine + `\nServicios adicionales:\n${facts.extras}\n\n`
       + `Antes de nuestra llegada:\nRetira los objetos personales de las superficies y los pisos\n`
       + `Avísanos si hay mascotas o instrucciones de acceso 🧼\n\n`
@@ -150,7 +165,7 @@ export function renderSmsBookingQuoteSummary(input: CreateCustomerBookingLinkInp
   }
   return `Your cleaning is ready to schedule. Here are the details:\n\n`
     + `📅 Requested date: ${date}\n⏰ Requested time: ${time}\n📍 Address: ${input.address}\n`
-    + `🧹 Service: ${snapshot.serviceName}\n🛏️ Home size: ${size} / ${snapshot.input.bathrooms} bath\n💵 Total: ${facts.firstCleaningPrice}`
+    + `🧹 Service: ${snapshot.serviceName}\n🛏️ Home size: ${size} / ${bathroomsShown(snapshot.input.bathrooms, input.notes)} bath\n💵 Total: ${facts.firstCleaningPrice}`
     + facts.frequency + switchLine + `\nExtras:\n${facts.extras}\n\n`
     + `Before we arrive:\nPlease clear personal items off counters and floors\n`
     + `Let us know about pets or any entry instructions 🧼\n\n`
@@ -176,7 +191,7 @@ export function renderSmsBookingReservedSummary(input: CreateCustomerBookingLink
     // "9:00 a.m." already ends with a period.
     return `¡Listo! 🎉 Tu limpieza está reservada para el ${date} a las ${time}${time.endsWith(".") ? "" : "."} Estos son los detalles:\n\n`
       + `📅 Fecha: ${date}\n⏰ Hora: ${time}\n📍 Dirección: ${input.address}\n`
-      + `🧹 Servicio: ${snapshot.serviceName}\n🛏️ Tamaño: ${size} / ${snapshot.input.bathrooms} baños\n💵 Total: ${facts.firstCleaningPrice}`
+      + `🧹 Servicio: ${snapshot.serviceName}\n🛏️ Tamaño: ${size} / ${bathroomsShown(snapshot.input.bathrooms, input.notes)} baños\n💵 Total: ${facts.firstCleaningPrice}`
       + facts.frequency + switchLine + `\nServicios adicionales:\n${facts.extras}\n\n`
       + `Antes de nuestra llegada:\nRetira los objetos personales de las superficies y los pisos\n`
       + `Avísanos si hay mascotas o instrucciones de acceso 🧼\n\n`
@@ -184,7 +199,7 @@ export function renderSmsBookingReservedSummary(input: CreateCustomerBookingLink
   }
   return `You're booked! 🎉 Your cleaning is reserved for ${date} at ${time}. Here are the details:\n\n`
     + `📅 Date: ${date}\n⏰ Time: ${time}\n📍 Address: ${input.address}\n`
-    + `🧹 Service: ${snapshot.serviceName}\n🛏️ Home size: ${size} / ${snapshot.input.bathrooms} bath\n💵 Total: ${facts.firstCleaningPrice}`
+    + `🧹 Service: ${snapshot.serviceName}\n🛏️ Home size: ${size} / ${bathroomsShown(snapshot.input.bathrooms, input.notes)} bath\n💵 Total: ${facts.firstCleaningPrice}`
     + facts.frequency + switchLine + `\nExtras:\n${facts.extras}\n\n`
     + `Before we arrive:\nPlease clear personal items off counters and floors\n`
     + `Let us know about pets or any entry instructions 🧼\n\n`
