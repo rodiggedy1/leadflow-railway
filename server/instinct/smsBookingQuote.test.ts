@@ -347,6 +347,21 @@ describe("booking intent is checked in code (owner, 2026-12-08)", () => {
       }
     }
   });
+  // Owner, 2026-12-08 (sales v5 rehearsal ④): a yes to the quote's closing question still counts after we asked for the
+  // remaining details. The unchanged check accepts it when Instinct cites that yes and the quote it answered; a detail
+  // question is still never an offer to book in itself.
+  it("a yes to the quote, followed by our question for the remaining details, still books when that yes is cited", () => {
+    const snapshot = createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 2, homeType: "House", condition: 5,
+      maidCount: 1, hourCount: 1, extras: [], recurrence: "one-time" });
+    const quoteText = renderSmsBookingPriceOnlyText("Perfect, thanks! 😊 Here's your quote:", null, snapshot, true);
+    const history = [...asked.slice(0, 2), { role: "assistant", content: quoteText },
+      { role: "user", content: "10am works for me.", providerMessageId: "inbound-3" },
+      { role: "assistant", content: "Great, 10 AM it is! 😊 To get your first cleaning booked, what's the address, and your name?" }];
+    const cited = reply("Avery Fictional, 9 Sample St", history, { kind: "accepted_offer", customerTurnIndex: 3, offerTurnIndex: 2 });
+    expect(cited.bookingBlocked).toBeNull(); expect(cited.action).toBe("link"); expect(cited.input).not.toBeNull();
+    const detailQuestion = reply("Avery Fictional, 9 Sample St", history, { kind: "accepted_offer", customerTurnIndex: history.length, offerTurnIndex: 4 });
+    expect(detailQuestion.input).toBeNull(); expect(detailQuestion.bookingBlocked).toMatch(/didn't offer to book/);
+  });
   it("the customer asking to book books right away", () => {
     const result = reply("Let's book it for Wednesday at 10", asked, { kind: "asked_to_book", customerTurnIndex: current });
     expect(result.bookingBlocked).toBeNull(); expect(result.input).not.toBeNull();
@@ -699,6 +714,11 @@ describe("additive SMS overlay and side-effect-free dependency surface", () => {
       "Never silently assume no extras", "ask whether the customer wants one-time, weekly, biweekly (every 2 weeks) or monthly cleaning rather than defaulting",
       "Removing repetition never means skipping a useful sales question", "use the customer's first name", "send the quote (its closing question asks for the day), then get the rest and book", "is booked right away (the booking text shows the price)",
       "What day works best to book your first cleaning?",
+      // Owner, 2026-12-08 (sales v5 rehearsal): once the customer has agreed, the remaining details are collected and the
+      // cleaning booked without resending the quote or asking again; customers never hear about availability checks or other
+      // internal limitations. Replaces "Never say a time is available, open or free: availability isn't checked here."
+      "That yes still stands while you collect what's missing", "citing that same offer and their reply to it, without resending the quote or asking again whether to book",
+      "Never say a time is available, open or free, and never mention availability checks or any other internal system limitation to the customer.",
       "\"not sure yet\" is a valid answer", "no special phrase or extra confirmation is needed",
       "The server appends the verified price for quote (no link)", "don't ask them to confirm again", "source turn timing",
       "MUST NOT contain ANY dollar price",
