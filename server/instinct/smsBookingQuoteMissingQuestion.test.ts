@@ -15,10 +15,13 @@ const context = {
   originalConversation: [{ role: "user", content: "Please prepare this new cleaning quote using my supplied details.", opMsgId: "msg-current" }], nowMs: NOW,
 };
 function qualify(patch: SmsBookingQuoteFields, action: SmsBookingQuoteUpdate["action"] = "link") {
+  // Owner, 2026-12-08: a booking needs the customer's own request to book (here: the current text).
   return advanceSmsBookingQuote(null, { action, fields: patch, intentEvidenceQuote: context.binding.inboundText,
+    bookingIntent: { kind: "asked_to_book", customerTurnIndex: 0 },
     evidence: Object.fromEntries(Object.keys(patch).map(key => [key, { turnIndex: 0, quote: context.binding.inboundText }])) }, context);
 }
-const requiredFields = [...Object.keys(callBookingQuotePricingSchema.shape).filter(key => key !== "pricingMode" && key !== "homeType"), "extrasConfirmed", "customerName", "address", "requestedLocalDate", "requestedLocalTime"] as (keyof SmsBookingQuoteFields)[];
+// Owner, 2026-12-08: frequency is never asked for by LeadFlow (an undecided customer's first cleaning is booked one-time).
+const requiredFields = [...Object.keys(callBookingQuotePricingSchema.shape).filter(key => key !== "pricingMode" && key !== "homeType" && key !== "recurrence"), "extrasConfirmed", "customerName", "address", "requestedLocalDate", "requestedLocalTime"] as (keyof SmsBookingQuoteFields)[];
 beforeEach(() => { vi.stubGlobal("fetch", vi.fn(() => { throw Error("OFFLINE_ONLY"); })); });
 afterEach(() => { expect(globalThis.fetch).not.toHaveBeenCalled(); vi.unstubAllGlobals(); });
 
@@ -28,10 +31,15 @@ describe("SMS authoritative missing-fact questions", () => {
       for (const action of ["quote", "link"] as const) {
       const patch: SmsBookingQuoteFields = { ...structuredClone(fields), serviceId };
       delete patch[field];
+      // Owner, 2026-12-08 (sales v3): extras the customer stated are confirmed by their own words; only an explicit
+      // "not confirmed" leaves the extras question open.
+      if (field === "extrasConfirmed") patch.extrasConfirmed = false;
       const advanced = qualify(patch, action), before = JSON.stringify(advanced);
       expect(advanced.missing[0]).toBe(field);
       const question = createSmsBookingQuoteMissingQuestion(advanced, action, language);
-      if (action === "quote" && advanced.preview?.success) expect(question).toBeNull();
+      // Owner, 2026-12-08: a price request is answered with the price once the pricing facts are known; booking details,
+      // frequency and extras are never asked for just to give a price.
+      if (action === "quote" && advanced.priceOnly) expect(question).toBeNull();
       else {
         expect(question).toBeTypeOf("string"); expect(question!.split("\n")[0].endsWith("?")).toBe(true);
         expect(question).not.toMatch(/page|página|https?:|\/book\/|\$|\{\{|booked|confirmed|reservad/i);
@@ -68,7 +76,7 @@ describe("SMS authoritative missing-fact questions", () => {
       if (pricingMode === "home") { delete patch.maidCount; delete patch.hourCount; }
       const complete = qualify(patch), before = JSON.stringify(complete);
       expect(complete.missing).toEqual([]); expect(complete.preview?.success).toBe(true); expect(complete.input).not.toBeNull();
-      for (const action of ["collect", "quote", "link"] as const) expect(createSmsBookingQuoteMissingQuestion(complete, action)).toBeNull();
+      for (const action of ["collect", "quote", "link"] as const) expect(createSmsBookingQuoteMissingQuestion(qualify(patch, action), action)).toBeNull();
       expect(JSON.stringify(complete)).toBe(before);
     }
   });
@@ -81,6 +89,13 @@ describe("SMS authoritative missing-fact questions", () => {
     expect(advanced.missing).toEqual(["customerName", "address", "requestedLocalDate", "requestedLocalTime"]);
     expect(createSmsBookingQuoteMissingQuestion(advanced, "quote")).toBeNull();
     expect(createSmsBookingQuoteMissingQuestion(advanced, "link")).toBe("What name would you like to use for your cleaning quote?");
+  });
+
+  it("a price request asks only for missing pricing facts, never booking details (owner, 2026-12-08)", () => {
+    const advanced = qualify({ serviceId: "deep", bedrooms: 2 }, "quote");
+    expect(createSmsBookingQuoteMissingQuestion(advanced, "quote")).toBe("How many bathrooms are there?");
+    const priced = qualify({ serviceId: "deep", bedrooms: 2, bathrooms: 1, condition: 6 }, "quote");
+    expect(createSmsBookingQuoteMissingQuestion(priced, "quote")).toBeNull();
   });
 
   it("asks for a replacement past preference rather than reusing it as a valid link input", () => {

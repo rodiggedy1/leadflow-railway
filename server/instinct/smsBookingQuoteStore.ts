@@ -9,7 +9,7 @@ import { createCustomerBookingLink } from "../customerBookingLinkService";
 import type { getDb } from "../db";
 import { normalizePhone } from "../utils/phone";
 import { smsBookingQuoteSendInputSchema } from "./smsBookingQuoteSendSchema";
-import { createSmsBookingQuotePresentation, renderSmsBookingQuoteText, renderSmsBookingQuoteSummary, renderSmsBookingReservedSummary } from "./bookingQuotePresentation";
+import { createSmsBookingQuotePresentation, renderSmsBookingPriceOnlyText, renderSmsBookingQuoteText, renderSmsBookingQuoteSummary, renderSmsBookingReservedSummary } from "./bookingQuotePresentation";
 import { bookSmsQuote, quoteLinkBookingClosed, type SmsQuoteBooking } from "./smsQuoteBooking";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import type { CustomerSmsBinding } from "./claudeCustomerTasksStore";
@@ -192,22 +192,28 @@ function baseReply(text: string): string {
   return reply;
 }
 function renderQuoteText(base: string, template: string | null | undefined, snapshot: PublicBookingPriceSnapshot,
-  link: SmsBookingQuoteState["link"], summaryInput?: CreateCustomerBookingLinkInput, preserveTaskAcknowledgment = false): string {
+  link: SmsBookingQuoteState["link"], summaryInput?: CreateCustomerBookingLinkInput, preserveTaskAcknowledgment = false, oneTimeUndecided = false): string {
   const bookingLink = link ? verifiedLinkUrl(link, snapshot) : null;
   const language = template === createSmsBookingQuotePresentation(snapshot, bookingLink !== null, "es") ? "es" : "en";
   const text = bookingLink && summaryInput
-    ? `${preserveTaskAcknowledgment ? `${base}\n\n` : ""}${renderSmsBookingQuoteSummary(summaryInput, snapshot, bookingLink, language)}`
+    ? `${preserveTaskAcknowledgment ? `${base}\n\n` : ""}${renderSmsBookingQuoteSummary(summaryInput, snapshot, bookingLink, language, oneTimeUndecided)}`
     : renderSmsBookingQuoteText(base, template, snapshot, bookingLink);
   const reply = claudeSmsAlternativeReplySchema.parse({ replyText: text }).replyText;
   if (/[{}]/.test(reply) || (bookingLink && reply.split(bookingLink).length - 1 !== 1)) throw new Error("SMS_QUOTE_INVALID_RENDERED_TEXT");
   return reply;
 }
+function renderPriceOnlyText(base: string, template: string | null | undefined, snapshot: PublicBookingPriceSnapshot, recurrenceUndecided: boolean, conditionAssumed = false): string {
+  const reply = claudeSmsAlternativeReplySchema.parse({ replyText: renderSmsBookingPriceOnlyText(base, template, snapshot, recurrenceUndecided, conditionAssumed) }).replyText;
+  if (/[{}]/.test(reply) || reply.includes("/book/")) throw new Error("SMS_QUOTE_INVALID_RENDERED_TEXT");
+  return reply;
+}
 /** The booked quote (owner-approved 2026-12-03): confirmation with the payment link, never the /book link. */
 function renderBookedText(base: string, template: string | null | undefined, snapshot: PublicBookingPriceSnapshot,
-  link: NonNullable<SmsBookingQuoteState["link"]>, input: CreateCustomerBookingLinkInput, paymentUrl: string, preserveTaskAcknowledgment: boolean): string {
+  link: NonNullable<SmsBookingQuoteState["link"]>, input: CreateCustomerBookingLinkInput, paymentUrl: string, preserveTaskAcknowledgment: boolean,
+  oneTimeUndecided = false): string {
   verifiedLinkUrl(link, snapshot);
   const language = template === createSmsBookingQuotePresentation(snapshot, true, "es") ? "es" : "en";
-  const text = `${preserveTaskAcknowledgment ? `${base}\n\n` : ""}${renderSmsBookingReservedSummary(input, snapshot, paymentUrl, language)}`;
+  const text = `${preserveTaskAcknowledgment ? `${base}\n\n` : ""}${renderSmsBookingReservedSummary(input, snapshot, paymentUrl, language, { extraCosts: true, oneTimeUndecided })}`;
   const reply = claudeSmsAlternativeReplySchema.parse({ replyText: text }).replyText;
   if (/[{}]/.test(reply) || !/^https:\/\/[^\s]+\/add-payment\/bp1_[A-Za-z0-9_-]{44}$/.test(paymentUrl)
     || reply.split(paymentUrl).length - 1 !== 1 || reply.includes("/book/")) throw new Error("SMS_QUOTE_INVALID_RENDERED_TEXT");
@@ -289,10 +295,13 @@ export function createSmsBookingQuoteStore(db: Db, storeOptions: SmsBookingQuote
       let booking: SmsQuoteBooking | null = null;
       // A preference can become past between generation and this transaction.
       // Reuse only the exact server-owned presentation's locale, never model prose.
-      const missingQuestionLanguage = options.missingQuestionLanguage ?? (advanced.preview?.success
-        && options.quoteTextTemplate === createSmsBookingQuotePresentation(advanced.preview.priceSnapshot, true, "es") ? "es" : "en");
+      const missingQuestionLanguage = options.missingQuestionLanguage ?? ((advanced.preview?.success
+        && options.quoteTextTemplate === createSmsBookingQuotePresentation(advanced.preview.priceSnapshot, true, "es"))
+        || (advanced.priceOnly && options.quoteTextTemplate === createSmsBookingQuotePresentation(advanced.priceOnly.preview.priceSnapshot, false, "es")) ? "es" : "en");
       let planReplyText = createSmsBookingQuoteMissingQuestion(advanced, update.action, missingQuestionLanguage) ?? base;
-      if ((update.action === "quote" || update.action === "link") && advanced.input && advanced.preview?.success) {
+      // Owner, 2026-12-08: the action actually carried out (a "link" whose booking intent didn't check out is a price).
+      const action = advanced.action ?? update.action;
+      if ((action === "quote" || action === "link") && advanced.input && advanced.preview?.success) {
         const input = normalizeInput(advanced.input);
         if (!representedInput || canonicalJson(input) !== canonicalJson(representedInput)
           || input.customerPhone !== identity.customerPhone) return conflict();
@@ -317,9 +326,16 @@ export function createSmsBookingQuoteStore(db: Db, storeOptions: SmsBookingQuote
           // Only earlier versions of THIS quote are replaced; a separate new quote (restart) never touches another booking.
           booking = await bookSmsQuote(tx, { token: state.link!.token, quote: input, nowMs: now,
             earlierTokens: quotes.filter(quote => quote.quoteId === state.quoteId).map(quote => quote.link.token) });
-          planReplyText = renderBookedText(base, options.quoteTextTemplate, snapshot, state.link!, input, booking.paymentUrl, options.preserveTaskAcknowledgment === true);
-        } else planReplyText = renderQuoteText(base, options.quoteTextTemplate, snapshot, state.link, input, options.preserveTaskAcknowledgment === true);
+          planReplyText = renderBookedText(base, options.quoteTextTemplate, snapshot, state.link!, input, booking.paymentUrl, options.preserveTaskAcknowledgment === true,
+            advanced.recurrenceDefaulted === true);
+        } else planReplyText = renderQuoteText(base, options.quoteTextTemplate, snapshot, state.link, input, options.preserveTaskAcknowledgment === true,
+          advanced.recurrenceDefaulted === true);
         linkIncluded = true;
+      } else if (action === "quote" && advanced.priceOnly) {
+        // Price only (owner, 2026-12-08): the customer asked for a price. No link, no booking, no follow-up task.
+        const snapshot = createPublicBookingPriceSnapshot(advanced.priceOnly.preview.priceSnapshot.input);
+        if (advanced.priceOnly.preview.firstCleaningTotalCents !== snapshot.breakdown.firstCleaningTotalCents) return conflict();
+        planReplyText = renderPriceOnlyText(base, options.quoteTextTemplate, snapshot, advanced.priceOnly.recurrenceUndecided, advanced.priceOnly.conditionAssumed === true);
       }
       state = smsBookingQuoteStateSchema.parse(state);
       verifyState(state, identity);

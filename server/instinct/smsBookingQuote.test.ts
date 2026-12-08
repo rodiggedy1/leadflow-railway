@@ -44,6 +44,7 @@ function context(text = fullText, options: Partial<SmsBookingQuoteContext> = {})
 function update(fields: SmsBookingQuoteFields = fullFields, options: Partial<SmsBookingQuoteUpdate> = {}): SmsBookingQuoteUpdate {
   return {
     action: "link", intentEvidenceQuote: "Please send", fields,
+    bookingIntent: { kind: "asked_to_book", customerTurnIndex: 0 }, // Owner, 2026-12-08: a booking needs the customer's own request to book (here: the current text).
     evidence: Object.fromEntries(Object.keys(fields).map(key => [key, { turnIndex: 0, quote: fullText }])),
     ...options,
   };
@@ -77,7 +78,8 @@ describe("strict flat SMS model contract", () => {
   it("keeps model JSON schema limited to flat canonical fields and strict evidence", () => {
     const json = z.toJSONSchema(smsBookingQuoteUpdateSchema, { io: "input" });
     expect(json.additionalProperties).toBe(false);
-    expect(Object.keys(json.properties!)).toEqual(["action", "restart", "intentEvidenceQuote", "fields", "evidence"]);
+    // Owner, 2026-12-08: bookingIntent (why the customer wants to book) is checked in code before anything is booked.
+    expect(Object.keys(json.properties!)).toEqual(["action", "restart", "intentEvidenceQuote", "bookingIntent", "fields", "evidence"]);
     expect(Object.keys(smsBookingQuoteFieldsSchema.shape)).toEqual([
       "customerName", "customerEmail", "address", "requestedLocalDate", "requestedLocalTime", "notes",
       ...Object.keys(pricing), "extrasConfirmed",
@@ -143,7 +145,9 @@ describe("pure progressive qualification and canonical parity", () => {
     const result = run({ bedrooms: 2 }, { action: "collect" });
     expect(result.preview).toBeNull(); expect(result.input).toBeNull();
     expect(result.state.fields).toEqual({ bedrooms: 2, pricingMode: "home", homeType: "House", maidCount: 1, hourCount: 1 });
-    expect(result.missing).toEqual(expect.arrayContaining(["serviceId", "bathrooms", "condition", "extras", "recurrence", "extrasConfirmed", "customerName", "address", "requestedLocalDate", "requestedLocalTime"]));
+// Owner, 2026-12-08: frequency is never a missing detail (LeadFlow never asks it; an undecided booking is one-time).
+    expect(result.missing).toEqual(expect.arrayContaining(["serviceId", "bathrooms", "condition", "extras", "extrasConfirmed", "customerName", "address", "requestedLocalDate", "requestedLocalTime"]));
+    expect(result.missing).not.toContain("recurrence");
     for (const key of ["pricingMode", "homeType", "maidCount", "hourCount"]) expect(result.missing).not.toContain(key);
     expect(result.state.evidence).not.toHaveProperty("pricingMode"); expect(result.state.evidence).not.toHaveProperty("homeType");
     expect(result.state).toMatchObject({ version: 1, revision: 1, sessionId: 42, customerPhone: PHONE, receivingPhoneNumberId: LINE, quoteId: "inbound-1", link: null });
@@ -153,9 +157,11 @@ describe("pure progressive qualification and canonical parity", () => {
     expect(result.state.fields).toEqual({ pricingMode: "home", homeType: "House", maidCount: 1, hourCount: 1 });
     expect(result.state.evidence).not.toHaveProperty("maidCount");
     expect(result.missing).not.toContain("maidCount"); expect(result.missing).not.toContain("hourCount");
-    expect(result.missing).toEqual(expect.arrayContaining(["extras", "recurrence", "extrasConfirmed"]));
+// Owner, 2026-12-08: frequency is never a missing detail (LeadFlow never asks it; an undecided booking is one-time).
+    expect(result.missing).toEqual(expect.arrayContaining(["extras", "extrasConfirmed"]));
   });
-  it.each(["quote", "link"] as const)("makes a complete canonical preview and bound link input with verified SMS identity for %s", action => {
+  // Owner, 2026-12-08: only "link" (the customer is ready to book) books; "quote" is price only (tests below).
+  it.each(["link"] as const)("makes a complete canonical preview and bound link input with verified SMS identity for %s", action => {
     const result = run(fullFields, { action });
     expect(result.missing).toEqual([]); expect(result.preview?.success).toBe(true);
     if (!result.preview?.success) throw new Error("Missing preview");
@@ -176,6 +182,40 @@ describe("pure progressive qualification and canonical parity", () => {
       expect(result.input).not.toHaveProperty(key); expect(result.state.fields).not.toHaveProperty(key);
     }
     expect(result.input).not.toHaveProperty("token"); expect(result.state.link).toBeNull();
+  });
+  describe("price only (owner, 2026-12-08): a price request never books", () => {
+    const priceFacts = { serviceId: "deep" as const, bedrooms: 2, bathrooms: 1, condition: 6 };
+    it("prices from the pricing facts alone: no name, address, date, time, frequency or extras needed", () => {
+      const result = run(priceFacts, { action: "quote" });
+      expect(result.input).toBeNull();
+      expect(result.priceMissing).toEqual([]);
+      expect(result.priceOnly?.recurrenceUndecided).toBe(true);
+      const expected = createPublicBookingPriceSnapshot({ ...pricing, ...priceFacts, extras: [], recurrence: "one-time" });
+      expect(result.priceOnly?.preview.priceSnapshot).toEqual(expected);
+      // Undecided frequency and extras are priced, never saved as the customer's choice.
+      expect(result.state.fields.recurrence).toBeUndefined();
+      expect(result.state.fields.extras).toBeUndefined();
+      // Owner, 2026-12-08: frequency is never a missing detail.
+      expect(result.missing).toEqual(expect.arrayContaining(["extras", "extrasConfirmed", "customerName", "address", "requestedLocalDate", "requestedLocalTime"]));
+    });
+    it("uses the customer's chosen frequency and extras when known", () => {
+      const result = run({ ...priceFacts, recurrence: "biweekly", extras: [{ id: "inside-oven", quantity: 1 }] }, { action: "quote" });
+      expect(result.priceOnly?.recurrenceUndecided).toBe(false);
+      expect(result.priceOnly?.preview.priceSnapshot).toEqual(createPublicBookingPriceSnapshot({ ...pricing, ...priceFacts, recurrence: "biweekly", extras: [{ id: "inside-oven", quantity: 1 }] }));
+    });
+    it("a complete quote with every booking detail still never books (no execution input)", () => {
+      const result = run(fullFields, { action: "quote" });
+      expect(result.input).toBeNull(); expect(result.priceOnly).not.toBeNull(); expect(result.missing).toEqual([]);
+    });
+    it("names only missing pricing facts", () => {
+      const result = run({ serviceId: "deep", bedrooms: 2 }, { action: "quote" });
+      expect(result.priceOnly).toBeNull();
+      // Owner, 2026-12-08: an unknown condition doesn't hold up a price (it is priced as normal and says so).
+      expect(result.priceMissing).toEqual(["bathrooms"]);
+    });
+    it.each(["collect", "link"] as const)("is not computed for %s", action => {
+      expect(run(priceFacts, { action }).priceOnly).toBeNull();
+    });
   });
   it("does not return execution input for collect even with every required fact", () => {
     const result = run(fullFields, { action: "collect" });
@@ -255,6 +295,104 @@ describe("pure progressive qualification and canonical parity", () => {
   });
 });
 
+describe("booking intent is checked in code (owner, 2026-12-08)", () => {
+  // A conversation where every booking detail is already known: Instinct asked about the time, and the customer answered.
+  const asked = [
+    { role: "customer", content: "My Thumbtack request: standard cleaning, 2 bed 2 bath", thumbtackRequest: true },
+    { role: "user", content: fullText, providerMessageId: "inbound-0" },
+    { role: "assistant", content: "Thanks Maya! What time Wednesday works best for you?" },
+  ];
+  function reply(text: string, history: any[], intent: SmsBookingQuoteUpdate["bookingIntent"], fields: SmsBookingQuoteFields = fullFields) {
+    const turns = [...history, { role: "user", content: text, providerMessageId: "inbound-current" }];
+    const ctx = context(text, { binding: { ...context().binding, providerMessageId: "inbound-current", inboundText: text }, originalConversation: turns });
+    const patch: SmsBookingQuoteUpdate = { action: "link", intentEvidenceQuote: text, fields,
+      evidence: Object.fromEntries(Object.keys(fields).map(key => [key, { turnIndex: 1, quote: fullText }])),
+      ...(intent ? { bookingIntent: intent } : {}) };
+    return advanceSmsBookingQuote(null, patch, ctx);
+  }
+  const current = asked.length; // the customer's reply
+  it("every booking detail known but no request to book: nothing is booked; the price is given instead", () => {
+    const result = reply("10", asked, undefined);
+    expect(result.input).toBeNull(); expect(result.action).toBe("quote"); expect(result.bookingBlocked).toMatch(/didn't point at the customer asking to book/);
+    expect(result.priceOnly).not.toBeNull();
+  });
+  it("answering our question about a time is not agreeing to book, even when Instinct calls it an accepted offer", () => {
+    const result = reply("10", asked, { kind: "accepted_offer", customerTurnIndex: current, offerTurnIndex: 2 });
+    expect(result.input).toBeNull(); expect(result.action).toBe("quote");
+    expect(result.bookingBlocked).toMatch(/didn't offer to book/);
+  });
+  it("saying yes to our actual offer to book books right away, with no extra confirmation", () => {
+    const offered = [...asked.slice(0, 2), { role: "assistant", content: "Your price is below. Want me to book Wednesday at 10 AM for you? 😊" }];
+    const result = reply("Yes please", offered, { kind: "accepted_offer", customerTurnIndex: current, offerTurnIndex: 2 });
+    expect(result.bookingBlocked).toBeNull(); expect(result.action).toBe("link"); expect(result.input).not.toBeNull();
+  });
+  it("a Spanish offer to book counts too", () => {
+    const offered = [...asked.slice(0, 2), { role: "assistant", content: "¿Quieres que te reserve el miércoles a las 10?" }];
+    expect(reply("Sí", offered, { kind: "accepted_offer", customerTurnIndex: current, offerTurnIndex: 2 }).input).not.toBeNull();
+  });
+  it("the customer asking to book books right away", () => {
+    const result = reply("Let's book it for Wednesday at 10", asked, { kind: "asked_to_book", customerTurnIndex: current });
+    expect(result.bookingBlocked).toBeNull(); expect(result.input).not.toBeNull();
+  });
+  it("an invitation that isn't a question, or an older offer answered after another message, doesn't count", () => {
+    const invitation = [...asked.slice(0, 2), { role: "assistant", content: "Whenever you're ready to book, just let me know!" }];
+    expect(reply("Wednesday", invitation, { kind: "accepted_offer", customerTurnIndex: current, offerTurnIndex: 2 }).input).toBeNull();
+    const older = [...asked.slice(0, 2), { role: "assistant", content: "Want me to book it?" }, { role: "assistant", content: "What time works best?" }];
+    const result = reply("10", older, { kind: "accepted_offer", customerTurnIndex: older.length, offerTurnIndex: 2 });
+    expect(result.input).toBeNull(); expect(result.bookingBlocked).toMatch(/doesn't answer our latest message/);
+  });
+  it("the Thumbtack request, our own message or a staff text never count as the customer asking to book", () => {
+    expect(reply("10", asked, { kind: "asked_to_book", customerTurnIndex: 0 }).bookingBlocked).toMatch(/Thumbtack request asks for a quote/);
+    expect(reply("10", asked, { kind: "asked_to_book", customerTurnIndex: 2 }).bookingBlocked).toMatch(/isn't the customer's own text/);
+    const staff = [...asked, { role: "assistant", content: "Book me in please", senderName: "Rizalina Dunay" }];
+    expect(reply("ok", staff, { kind: "asked_to_book", customerTurnIndex: 3 }).input).toBeNull();
+  });
+  it("a blocked booking never saves anything a booking would", () => {
+    const result = reply("10", asked, undefined);
+    expect(result.state.link).toBeNull(); expect(result.recurrenceDefaulted).toBe(false);
+  });
+});
+
+describe("frequency not decided at booking (owner, 2026-12-08)", () => {
+  const { recurrence: _recurrence, ...undecided } = fullFields;
+  it("the first cleaning is booked as one-time and LeadFlow never asks about frequency", () => {
+    const result = run(undecided);
+    expect(result.missing).toEqual([]); expect(result.recurrenceDefaulted).toBe(true);
+    expect(result.input?.pricing.recurrence).toBe("one-time");
+    expect(createSmsBookingQuoteMissingQuestion(result, "link")).toBeNull();
+  });
+  it("with another detail still missing, that detail is asked for, never frequency, and one-time is not saved yet", () => {
+    const { address: _address, ...noAddress } = undecided;
+    const result = run(noAddress);
+    expect(result.missing).toEqual(["address"]); expect(result.recurrenceDefaulted).toBe(false);
+    expect(result.state.fields.recurrence).toBeUndefined();
+    expect(createSmsBookingQuoteMissingQuestion(result, "link")).toBe("What is the address for your cleaning?");
+  });
+  it("a chosen frequency is kept as chosen", () => {
+    const result = run({ ...fullFields, recurrence: "biweekly" });
+    expect(result.recurrenceDefaulted).toBe(false); expect(result.input?.pricing.recurrence).toBe("biweekly");
+  });
+});
+
+describe("condition not known yet (owner, 2026-12-08)", () => {
+  it("the price is for normal condition, is marked as assumed, and the condition is never saved", () => {
+    const result = run({ serviceId: "deep", bedrooms: 1, bathrooms: 1 }, { action: "quote" });
+    expect(result.priceOnly?.conditionAssumed).toBe(true);
+    expect(result.priceOnly?.preview.priceSnapshot.input.condition).toBe(5);
+    expect(result.priceOnly?.preview.firstCleaningTotalCents).toBe(22700); // the price list's deep 1 bed / 1 bath at normal condition
+    expect(result.state.fields.condition).toBeUndefined(); expect(result.state.evidence.condition).toBeUndefined();
+  });
+  it("a booking still needs the customer's own condition", () => {
+    const { condition: _condition, ...noCondition } = fullFields;
+    const result = run(noCondition);
+    expect(result.input).toBeNull(); expect(result.missing).toEqual(["condition"]);
+  });
+  it("the customer's own condition is priced as given", () => {
+    const result = run({ serviceId: "deep", bedrooms: 1, bathrooms: 1, condition: 7 }, { action: "quote" });
+    expect(result.priceOnly?.conditionAssumed).toBe(false); expect(result.priceOnly?.preview.firstCleaningTotalCents).toBe(27200);
+  });
+});
+
 describe("explicit extras and fresh reconfirmation", () => {
   it("never defaults unmentioned extras to none, even if extrasConfirmed is true", () => {
     const { extras: _extras, ...fields } = fullFields;
@@ -265,11 +403,23 @@ describe("explicit extras and fresh reconfirmation", () => {
     const result = run();
     expect(result.state.fields).toMatchObject({ extras: [], extrasConfirmed: true });
     expect(result.preview?.success).toBe(true);
-    const { extrasConfirmed: _confirmed, ...unconfirmed } = fullFields;
+    // Owner, 2026-12-08 (sales v3): the customer's own "no extras" confirms it; no second confirmation is asked for.
+    const { extrasConfirmed: _confirmed, ...stated } = fullFields;
+    expect(run(stated).state.fields).toMatchObject({ extras: [], extrasConfirmed: true });
+    expect(run(stated).state.evidence.extrasConfirmed).toEqual(run(stated).state.evidence.extras);
+    expect(run(stated).missing).not.toContain("extrasConfirmed");
+    // Instinct saying it isn't confirmed is kept.
+    const unconfirmed = { ...fullFields, extrasConfirmed: false };
     expect(run(unconfirmed).missing).toContain("extrasConfirmed");
     expect(run(unconfirmed).preview).toBeNull();
   });
-  it.each([undefined, false])("invalidates confirmation when extras change without fresh true: %j", extrasConfirmed => {
+  it("a clearly requested extra is confirmed by the customer's own words (owner, 2026-12-08, sales v3)", () => {
+    const result = nextTurn(withLink(), { extras: [{ id: "inside-oven", quantity: 1 }] }, "Add one oven cleaning.").result;
+    expect(result.state.fields.extrasConfirmed).toBe(true);
+    expect(result.state.evidence.extrasConfirmed).toEqual(result.state.evidence.extras);
+    expect(result.missing).not.toContain("extrasConfirmed");
+  });
+  it.each([false])("invalidates confirmation when extras change without fresh true: %j", extrasConfirmed => {
     const fields = { extras: [{ id: "inside-oven", quantity: 1 }], ...(extrasConfirmed === undefined ? {} : { extrasConfirmed }) };
     const result = nextTurn(withLink(), fields, "Add one oven cleaning.").result;
     expect(result.state.fields.extrasConfirmed).not.toBe(true);
@@ -518,10 +668,15 @@ describe("additive SMS overlay and side-effect-free dependency surface", () => {
       "SMS-ONLY", "complete originalConversation", "previous durable", "one or two related missing questions", "never repeat known",
       "bookingQuote:null", "preserve ALL existing reply/task/checklist behavior", "reschedule or cancellation",
       "1 = already clean", "5 = light / normal", "10 = severe buildup", "Higher means more work",
-      "maidCount:1/hourCount:1", "actual customer-provided maid and hour counts", "extras:[] requires explicit",
-      "one-time, weekly, biweekly or monthly", "not predating the latest extras change", "source turn timing",
-      "MUST NOT contain ANY dollar price", "server appends a verified personalized canonical quote with its booking link", "customer must review and complete booking on the page",
-      "Use collect until ALL required quote/link details are known", "there is no price-only SMS quote",
+      "maidCount:1/hourCount:1", "actual customer-provided maid and hour counts", "are confirmed by their own words", "never assume no extras without the customer saying so",
+      // Owner, 2026-12-08: pricing is separate from booking. A price is given without booking details, "not sure yet" is a
+      // valid frequency answer, and only a customer who is ready to book gets the booking flow. These replace the old
+      // clauses "there is no price-only SMS quote", "Use collect until ALL required quote/link details are known", the
+      // forced "one-time, weekly, biweekly or monthly" question and "quote with its booking link" / "complete booking on the page".
+      "Asking for a price is never permission to book", "a price needs no name, address, date, time, frequency or extras",
+      "\"not sure yet\" is a valid answer", "no special phrase or extra confirmation is needed",
+      "The server appends the verified price for quote (no link)", "don't ask them to confirm again", "source turn timing",
+      "MUST NOT contain ANY dollar price",
       "Never claim anything was saved, sent, booked", "same-day future", "never default tomorrow/noon", "zero-based",
     ]) expect(SMS_BOOKING_QUOTE_INSTRUCTIONS).toContain(clause);
     for (const id of Object.keys(PUBLIC_BOOKING_PRICED_EXTRAS)) expect(SMS_BOOKING_QUOTE_INSTRUCTIONS).toContain(id);

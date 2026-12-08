@@ -36,7 +36,9 @@ function conversation(book: boolean) {
     const binding = { sessionId, fromPhone: phone, receivingPhoneNumberId: LINE, receivingPhoneNumber: BUSINESS, providerMessageId, inboundText: text,
       createdAt: Date.now(), receivedAt: Date.now(), customerName: null, historyHash: "synthetic" } as any;
     const previous = await store.read(binding);
-    const update = { action, ...(restart ? { restart: true } : {}), intentEvidenceQuote: text, fields: patch, evidence: Object.fromEntries(Object.keys(patch).map(key => [key, { turnIndex: turns.length - 1, quote: text }])) };
+    const update = { action, ...(restart ? { restart: true } : {}), intentEvidenceQuote: text,
+      bookingIntent: { kind: "asked_to_book", customerTurnIndex: turns.length - 1 }, // Owner, 2026-12-08: a booking needs the customer's own request to book (here: the current text).
+      fields: patch, evidence: Object.fromEntries(Object.keys(patch).map(key => [key, { turnIndex: turns.length - 1, quote: text }])) };
     const prepared = await db.transaction((tx: any) => store.prepare(tx, {
       binding, previous, update: update as any, originalConversation: structuredClone(turns), replyText: "Thanks Rosa!", quoteTextTemplate: null, nowMs: Date.now(),
     }));

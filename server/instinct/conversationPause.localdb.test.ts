@@ -54,6 +54,12 @@ run("instinct_conversation_pauses on a real local TiDB", () => {
     expect(await readInstinctPause(db, phone, T + 40 * 60_000)).toMatchObject({ paused: true, source: "button", byName: "Maria" });
   });
 
+  it("a staff text typed in the Quo app is stored and read back as source quo, with no table change (owner, 2026-12-08)", async () => {
+    const phone = "+13025550109";
+    expect(await pauseInstinct(db, { phone, source: "quo", byName: "Rizalina", at: T }, T)).toBe(true);
+    expect(await readInstinctPause(db, phone, T + 1)).toMatchObject({ paused: true, source: "quo", byName: "Rizalina", pausedUntilMs: T + INSTINCT_PAUSE_MS });
+  });
+
   it("many staff texts at the same moment leave one row with the latest pause; other customers are separate", async () => {
     const phone = "+13025550103";
     await Promise.all(Array.from({ length: 12 }, (_, i) => pauseInstinct(db, { phone, source: "leadflow", byName: `S${i}`, at: T + i * 1000 }, T + 20_000)));

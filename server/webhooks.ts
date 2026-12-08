@@ -2922,6 +2922,7 @@ async function handleCsOutboundMessage(msg: any) {
   if (!session) {
     // Risk 4: Agent proactively texted from OpenPhone before any inbound — create a session
     console.log(`[CS Outbound] No CS session found for ${leadPhone} — creating proactive outbound session`);
+    await (await import("./instinct/quoStaffTexts")).pauseForQuoStaffText(leadPhone, msg, null);
     const history = [{ role: "assistant", content: outboundText, ts: now, senderName: "OpenPhone", opMsgId: messageId }];
     try {
       await db
@@ -2979,6 +2980,8 @@ async function handleCsOutboundMessage(msg: any) {
     } catch { /* ignore */ }
   }
   history.push({ role: "assistant", content: outboundText, ts: now, senderName: outboundSenderName, opMsgId: messageId });
+  // A staff text typed in the Quo app pauses Instinct for this customer for 3 hours; LeadFlow's own texts never do.
+  await (await import("./instinct/quoStaffTexts")).pauseForQuoStaffText(leadPhone, msg, outboundSenderName);
 
   // ── Step 1: Persist session with full summary fields + lastReadAt ─────────
   // Use computeSessionSummary (same as sendMessage path) so lastMessageRole,
@@ -3251,6 +3254,8 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
   // Use a transaction with FOR UPDATE to prevent concurrent inbound webhooks from
   // reading stale history between our SELECT and UPDATE.
   let added = 0;
+  // Outgoing texts newly added here; any LeadFlow didn't send itself were typed in the Quo app (owner, 2026-12-08).
+  const newOutgoing: Array<{ message: any; senderName: string | null }> = [];
   let newestOutboundTs: number | null = null; // max ts among newly-added outbound messages only
   let finalHistory: Array<{ role: string; content: string; ts?: number; senderName?: string; opMsgId?: string }> = [];
   await (db as any).transaction(async (tx: typeof db) => {
@@ -3308,6 +3313,7 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
       history.push(entry);
       syncedIds.add(msgId);
       added++;
+      if (!isInbound) newOutgoing.push({ message: m, senderName: senderName ?? null });
       // Track newest outbound timestamp from newly-added messages only
       if (!isInbound && msgTs > (newestOutboundTs ?? 0)) newestOutboundTs = msgTs;
     }
@@ -3327,6 +3333,9 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
   if (added === 0) return { added: 0, newestOutboundTs: null };
 
   console.log(`[Sync] Synced ${added} message(s) from OpenPhone for session ${sessionId} (${leadPhone})`);
+  // A staff text typed in the Quo app pauses Instinct for this customer for 3 hours; LeadFlow's own texts never do.
+  const { pauseForQuoStaffText } = await import("./instinct/quoStaffTexts");
+  for (const { message, senderName } of newOutgoing) await pauseForQuoStaffText(leadPhone, message, senderName);
 
   // If any newly-synced messages were outbound (agent replies), run the full
   // "conversation answered" cleanup: persist session summary, dismiss cards, broadcast.

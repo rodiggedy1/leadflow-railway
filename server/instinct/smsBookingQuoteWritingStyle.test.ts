@@ -43,8 +43,10 @@ const conditionQuestions: Record<Language, string> = {
 const matrix = (["standard", "deep", "moveout"] as const).flatMap(serviceId =>
   (["home", "hourly"] as const).flatMap(pricingMode =>
     (["en", "es"] as const).map(language => ({ serviceId, pricingMode, language }))));
+// Owner, 2026-12-08: an unknown condition no longer holds up a price (normal condition is assumed and said), so the condition
+// question is LeadFlow's for a booking ("link") only.
 const localesAndActions = (["en", "es"] as const).flatMap(language =>
-  (["quote", "link"] as const).map(action => ({ language, action })));
+  (["link"] as const).map(action => ({ language, action })));
 const emojis: Record<string, string> = {
   "inside-cabinets": "🗄️", "inside-fridge": "🧊", "inside-oven": "🍳", "interior-windows": "🪟",
   basement: "🏠", "organizing-hour": "📦", "laundry-load": "🧺", "wipe-walls-room": "🧽", "sweep-garage": "🧹",
@@ -89,7 +91,9 @@ function fixture(text: string): ClaudeCustomerReplyInput {
     protectedIds: [binding.providerMessageId, binding.receivingPhoneNumberId] };
 }
 function update(input: ClaudeCustomerReplyInput, patch: SmsBookingQuoteFields, action: SmsBookingQuoteUpdate["action"]): SmsBookingQuoteUpdate {
+  // Owner, 2026-12-08: a booking needs the customer's own request to book (here: the current text).
   return { action, intentEvidenceQuote: input.incomingMessage, fields: structuredClone(patch),
+    bookingIntent: { kind: "asked_to_book", customerTurnIndex: 2 },
     evidence: Object.fromEntries(Object.keys(patch).map(key => [key, { turnIndex: 2, quote: input.incomingMessage }])) };
 }
 function advance(input: ClaudeCustomerReplyInput, patch: SmsBookingQuoteUpdate, previous: SmsBookingQuoteState | null = null) {
@@ -129,8 +133,8 @@ describe("SMS-only writing instructions", () => {
       "plain SMS text, not Markdown, asterisks or dash bullets", "preserve its labels and quantity units",
       "ask how many", "short option to choose no extras", "with a blank line, not one long paragraph",
       "Do not re-offer the full extras menu", "actual selections and quantities", "every supported service and both pricing modes",
-      "explicit positive whole numbers (1-50)", "no duplicate IDs", "extras:[] requires explicit customer confirmation of none",
-      "customer evidence not predating the latest extras change"]) expect(instructions).toContain(rule);
+      "explicit positive whole numbers (1-50)", "no duplicate IDs", "never assume no extras without the customer saying so",
+      "don't ask them to confirm again"]) expect(instructions).toContain(rule);
     for (const [id, extra] of Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS)) {
       expect(instructions).toContain(`${id} (${extra.label}${extra.quantityUnit ? `; quantity in ${extra.quantityUnit}s` : ""})`);
     }
@@ -209,7 +213,8 @@ describe("succinct localized missing-condition presentation", () => {
     expect(plan.smsBookingQuote).toEqual({ previous: null, update: bookingQuote,
       originalConversation: input.context.originalConversation, quoteTextTemplate: null, missingQuestionLanguage: language });
     expect(advance(input, plan.smsBookingQuote!.update).missing).toEqual(["condition"]);
-    expect(JSON.stringify({ input, bookingQuote })).toBe(before); expect(h.runner).toHaveBeenCalledTimes(1);
+    // Owner, 2026-12-08 (sales v3): a booking that couldn't be done gets one feedback round; same answer, last-resort question.
+    expect(JSON.stringify({ input, bookingQuote })).toBe(before); expect(h.runner).toHaveBeenCalledTimes(action === "link" ? 2 : 1);
   });
 });
 
@@ -242,8 +247,11 @@ describe("brief formatted introduction before the complete canonical quote", () 
     expect(rendered).toContain(row.language === "es" ? `Próximas visitas (semanales): ${preview.futureVisitPriceFormatted}.` : `Your weekly follow-up cleaning price is ${preview.futureVisitPriceFormatted}.`);
     expect(rendered.split(preview.priceFormatted)).toHaveLength(2);
     expect(rendered.split(preview.futureVisitPriceFormatted!)).toHaveLength(2);
+    // Owner, 2026-12-08: each paid extra shows its own price ("16 × Interior Windows at $10 each: $160").
+    const money = (cents: number) => `$${cents % 100 ? (cents / 100).toFixed(2) : cents / 100}`;
     for (const extra of preview.priceSnapshot.breakdown.extras) {
-      expect(rendered.split("\n")).toContain(`${extra.quantity} × ${row.language === "es" ? spanishLabels[extra.id] : extra.label}`);
+      const each = extra.quantity > 1 ? (row.language === "es" ? ` a ${money(extra.unitPriceCents)} c/u` : ` at ${money(extra.unitPriceCents)} each`) : "";
+      expect(rendered.split("\n")).toContain(`${extra.quantity > 1 ? `${extra.quantity} × ` : ""}${row.language === "es" ? spanishLabels[extra.id] : extra.label}${each}: ${money(extra.totalCents)}`);
     }
     expect(rendered.split(URL)).toHaveLength(2);
     expect(rendered.match(/https?:\/\/[^\s]+/g)).toEqual([URL]);

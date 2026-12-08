@@ -61,7 +61,9 @@ function modelPayload(input: ClaudeCustomerReplyInput, smsBookingQuote: Record<s
 }
 function update(input: ClaudeCustomerReplyInput, patch: SmsBookingQuoteFields = fields, options: Partial<SmsBookingQuoteUpdate> = {}): SmsBookingQuoteUpdate {
   const turnIndex = (input.context.originalConversation as any[]).length - 1;
+  // Owner, 2026-12-08: a booking needs the customer's own request to book (here: the current text).
   return { action: "link", fields: structuredClone(patch), intentEvidenceQuote: input.incomingMessage,
+    bookingIntent: { kind: "asked_to_book", customerTurnIndex: turnIndex },
     evidence: Object.fromEntries(Object.keys(patch).map(key => [key, { turnIndex, quote: input.incomingMessage }])), ...options };
 }
 function harness(result: unknown, state: SmsBookingQuoteState | null = null, options: { signal?: AbortSignal } = {}) {
@@ -69,6 +71,13 @@ function harness(result: unknown, state: SmsBookingQuoteState | null = null, opt
   const runner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: typeof result === "string" ? result : JSON.stringify(result) }));
   const readState = vi.fn(async (_binding: ClaudeCustomerSmsGenerationBinding) => state);
   return { readKnowledge, runner, readState, generate: createSmsBookingQuoteReplyGenerator({ readKnowledge, runner, smsBookingQuote: { readState }, ...options }) };
+}
+/** Owner, 2026-12-08 (sales v3): when a booking couldn't be done, Instinct is asked once more with leadflowFeedback.
+ * These runners give the same answer again, so the last-resort question is what goes out. */
+function expectFeedbackRound(runner: ReturnType<typeof vi.fn>, notDone: "booking" | "price" = "booking") {
+  expect(runner).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(runner.mock.calls[0][0].userPrompt).context).not.toHaveProperty("leadflowFeedback");
+  expect(JSON.parse(runner.mock.calls[1][0].userPrompt).context.leadflowFeedback).toMatchObject({ notDone });
 }
 function active(input: ClaudeCustomerReplyInput, extra: Record<string, unknown> = {}) {
   return { replyText: "Thanks, Maya! Here are the details for you to review.", task: null, bookingQuote: update(input), quoteTextTemplate: linkTemplate, ...extra };
@@ -427,8 +436,9 @@ describe("SMS-only additive quote generation", () => {
     expect(JSON.parse(h.runner.mock.calls[0][0].userPrompt).context.smsBookingQuote).toMatchObject({ currentLocalDate: "2026-11-17", currentLocalTime: "12:00" });
   });
 
-  it("accepts a complete legacy quote action and adds the canonical booking-link presentation despite a price-only legacy template", async () => {
-    const input = fixture(), bookingQuote = update(input, fields, { action: "quote" });
+  // Owner, 2026-12-08: only "link" (the customer is ready to book) gets the booking presentation; "quote" is price only.
+  it("accepts a complete link action and adds the canonical booking-link presentation despite a price-only legacy template", async () => {
+    const input = fixture(), bookingQuote = update(input, fields, { action: "link" });
     const h = harness(active(input, { bookingQuote, quoteTextTemplate: quoteTemplate }));
     const plan = await h.generate(input);
     expect(plan.smsBookingQuote?.update.fields).toEqual(fields);
@@ -447,12 +457,25 @@ describe("SMS-only additive quote generation", () => {
       quoteTextTemplate: null, missingQuestionLanguage: "en" });
   });
 
+  it("price only (owner, 2026-12-08): a complete quote action keeps Instinct's reply and gets the price-only presentation (no link)", async () => {
+    const input = fixture(), bookingQuote = update(input, fields, { action: "quote" });
+    const replyText = "Thanks, Maya! Here's your price.";
+    const plan = await harness(active(input, { bookingQuote, replyText, quoteTextTemplate: quoteTemplate })).generate(input);
+    expect(plan.replyText).toBe(replyText);
+    const advanced = advanceSmsBookingQuote(null, bookingQuote, { binding: input.context.binding as ClaudeCustomerSmsGenerationBinding,
+      originalConversation: input.context.originalConversation as any[], nowMs: NOW });
+    expect(advanced.input).toBeNull();
+    expect(plan.smsBookingQuote?.quoteTextTemplate).toBe(createSmsBookingQuotePresentation(advanced.priceOnly!.preview.priceSnapshot, false, "en"));
+    expect(plan.smsBookingQuote?.quoteTextTemplate).not.toContain("{{bookingLink}}");
+    expect(plan.smsBookingQuote).not.toHaveProperty("missingQuestionLanguage");
+  });
+
   it.each([
     { field: "customerName", question: "What name would you like to use for your cleaning quote?" },
     { field: "address", question: "What is the address for your cleaning?" },
     { field: "requestedLocalDate", question: "Which upcoming date would you prefer for your cleaning?" },
     { field: "requestedLocalTime", question: "What time would you prefer for your cleaning?" },
-  ] as const)("withholds price/link and asks only $field for incomplete quote and link actions despite successful internal pricing", async ({ field, question }) => {
+  ] as const)("price only for a quote; a link withholds price/link and asks only $field (owner, 2026-12-08)", async ({ field, question }) => {
     for (const action of ["quote", "link"] as const) {
       const input = fixture(fullText, undefined, { customerName: null });
       const patch: SmsBookingQuoteFields = { ...fields, customerName: "Maya Lane" }; delete patch[field];
@@ -466,10 +489,12 @@ describe("SMS-only additive quote generation", () => {
       expect(advanced.preview?.success).toBe(true); expect(advanced.input).toBeNull(); expect(advanced.missing).toEqual([field]);
       expect(plan.replyText).toBe(action === "quote" ? replyText : question); expect(plan.replyText.match(/\?/g)).toHaveLength(1);
       expect(plan.replyText).not.toMatch(/\$|https?:|\/book\/|\{\{|booking page/i);
-      expect(plan.smsBookingQuote?.quoteTextTemplate).toBeNull();
+      // A price request gets the price (no link); a booking request asks for the missing detail.
+      if (action === "quote") expect(plan.smsBookingQuote?.quoteTextTemplate).toBe(createSmsBookingQuotePresentation(advanced.priceOnly!.preview.priceSnapshot, false, "en"));
+      else expect(plan.smsBookingQuote?.quoteTextTemplate).toBeNull();
       if (action === "quote") expect(plan.smsBookingQuote).not.toHaveProperty("missingQuestionLanguage");
       else expect(plan.smsBookingQuote?.missingQuestionLanguage).toBe("en");
-      expect(h.runner).toHaveBeenCalledTimes(1);
+      if (action === "link") expectFeedbackRound(h.runner); else expect(h.runner).toHaveBeenCalledTimes(1);
     }
   });
 
@@ -483,10 +508,12 @@ describe("SMS-only additive quote generation", () => {
       const input = fixture(fullText, undefined, { customerName: null });
       const patch: SmsBookingQuoteFields = { ...fields, customerName: "Maya Lane" }; delete patch[field];
       const replyText = `Got it, Maya. ${question}`;
-      const h = harness(active(input, { bookingQuote: update(input, patch, { action: "quote" }), quoteTextTemplate: legacy, replyText }));
+      // Owner, 2026-12-08: booking ("link") is the action that still needs every booking detail.
+      const h = harness(active(input, { bookingQuote: update(input, patch, { action: "link" }), quoteTextTemplate: legacy, replyText }));
       const plan = await h.generate(input);
-      expect(plan.replyText).toBe(replyText); expect(plan.smsBookingQuote?.quoteTextTemplate).toBeNull();
-      expect(plan.replyText).not.toMatch(/\$|https?:|\/book\/|\{\{/); expect(h.runner).toHaveBeenCalledTimes(1);
+      expect(plan.replyText).toBe(question); expect(plan.smsBookingQuote?.quoteTextTemplate).toBeNull();
+      expect(plan.replyText).not.toMatch(/\$|https?:|\/book\/|\{\{/); expectFeedbackRound(h.runner);
+      h.runner.mockClear();
     }
   });
 
@@ -513,6 +540,15 @@ describe("SMS-only additive quote generation", () => {
         const replyText = language === "es" ? "Revisa los detalles y completa tu reserva en la página." : "Please review the details and complete your booking on the page to lock it in.";
         const h = harness(active(input, { bookingQuote, replyText, quoteTextTemplate: null, quotePresentationLanguage: language }), previous);
         const before = JSON.stringify(previous), plan = await h.generate(input);
+        if (action === "quote") {
+          // Owner, 2026-12-08: an unknown condition no longer holds up a price: Instinct's own words go out with the price
+          // for normal condition (the condition stays unknown and is asked for before booking).
+          expect(plan.replyText).toBe(replyText); expect(plan.smsBookingQuote?.missingQuestionLanguage).toBeUndefined();
+          const priced = advanceSmsBookingQuote(previous, plan.smsBookingQuote!.update, {
+            binding: input.context.binding as ClaudeCustomerSmsGenerationBinding, originalConversation: input.context.originalConversation as any[], nowMs: NOW });
+          expect(priced.priceOnly?.conditionAssumed).toBe(true); expect(priced.state.fields).not.toHaveProperty("condition");
+          continue;
+        }
         expect(plan.replyText).toBe(language === "es"
           ? "¿Cuánta limpieza necesita (del 1 al 10)?\n1 = limpio, 5 = normal, 10 = mucha suciedad."
           : "How much cleaning does it need (1 to 10)?\n1 = already clean, 5 = normal, 10 = heavy buildup.");
@@ -525,7 +561,7 @@ describe("SMS-only additive quote generation", () => {
         expect(advanced.missing).toEqual(["condition"]); expect(advanced.preview).toBeNull(); expect(advanced.input).toBeNull();
         expect(advanced.state.fields).toMatchObject({ requestedLocalDate: FUTURE_DATE, requestedLocalTime: "08:30", extras: [], extrasConfirmed: true });
         expect(advanced.state.fields).not.toHaveProperty("condition"); expect(JSON.stringify(previous)).toBe(before);
-        expect(h.runner).toHaveBeenCalledTimes(1);
+        expectFeedbackRound(h.runner);
       }
   });
 
@@ -543,7 +579,7 @@ describe("SMS-only additive quote generation", () => {
   });
 
   it("supports distinct authoritative first/future placeholders for recurring quotes", async () => {
-    const input = fixture(), bookingQuote = update(input, { ...fields, recurrence: "weekly" }, { action: "quote" });
+    const input = fixture(), bookingQuote = update(input, { ...fields, recurrence: "weekly" }, { action: "link" });
     const template = "First cleaning: {{firstCleaningPrice}}. Weekly future visits: {{futureVisitPrice}}. {{extras}}.";
     expect((await harness(active(input, { bookingQuote, quoteTextTemplate: template })).generate(input)).smsBookingQuote?.quoteTextTemplate).toBe(canonicalPresentation(input, bookingQuote));
   });
@@ -684,7 +720,9 @@ describe("SMS-only additive quote generation", () => {
       { replyText: "Your price is {{firstCleaningPrice}}" }), outcome: "quote" },
   ])("owner 2026-12-02: $name no longer fails the reply ($outcome), with no second attempt", async row => {
     const input = fixture(), h = harness(row.output(input)), plan = await h.generate(input);
-    expect(h.runner).toHaveBeenCalledTimes(1); expect(plan.replyText).not.toMatch(/[{}]/);
+    // Owner, 2026-12-08 (sales v3): once more only when LeadFlow couldn't do what Instinct asked, with leadflowFeedback.
+    if (h.runner.mock.calls.length === 2) expectFeedbackRound(h.runner); else expect(h.runner).toHaveBeenCalledTimes(1);
+    expect(plan.replyText).not.toMatch(/[{}]/);
     if (row.outcome === "left-out") { expect(plan).not.toHaveProperty("smsBookingQuote"); expect(plan.task?.items.some(item => item.title.includes("was left out"))).toBe(true); }
     if (row.outcome === "plain") expect(plan).not.toHaveProperty("smsBookingQuote");
     // The quote text is always the server's own presentation, never the model's template.
@@ -888,6 +926,7 @@ describe("SMS-only additive quote generation", () => {
     const input = fixture(text, history), before = JSON.stringify(input);
     const fromRequest = ["pricingMode", "serviceId", "bedrooms", "bathrooms", "homeType", "recurrence", "address", "requestedLocalDate"];
     const bookingQuote: SmsBookingQuoteUpdate = { action: "link", fields: structuredClone(fields), intentEvidenceQuote: text,
+      bookingIntent: { kind: "asked_to_book", customerTurnIndex: 2 },
       evidence: Object.fromEntries(Object.keys(fields).map(key => [key, fromRequest.includes(key) ? { turnIndex: 0, quote: "Thumbtack request" } : { turnIndex: 2, quote: text }])) };
     const runner = vi.fn(async (_options: InitialLeadDraftOptions) => ({ finalSmsText: JSON.stringify(active(input, { bookingQuote })) }));
     const generate = createSmsBookingQuoteReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner,
@@ -904,9 +943,21 @@ describe("SMS-only additive quote generation", () => {
     expect(JSON.stringify(input)).toBe(before); // the stored conversation itself is unchanged
     // Instinct's own first text still never counts.
     const ownText = structuredClone(bookingQuote); ownText.evidence.address = { turnIndex: 1, quote: "Thumbtack request" };
-    runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: ownText })) });
+    // Owner, 2026-12-08 (sales v3): Instinct is told the address wasn't taken and answers again; here it cites its own text
+    // again, so the last-resort question goes out.
+    runner.mockClear();
+    runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: ownText })) })
+      .mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: ownText })) });
     const asked = await generate(input);
     expect(asked.smsBookingQuote?.update.fields.address).toBeUndefined(); expect(asked.replyText).toBe("What is the address for your cleaning?");
+    expectFeedbackRound(runner);
+    expect(JSON.parse(runner.mock.calls[1][0].userPrompt).context.leadflowFeedback).toMatchObject({ stillNeeded: ["the address"], notTaken: ["the address"] });
+    // When its second answer cites the Thumbtack request, the address is used.
+    runner.mockClear();
+    runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: ownText })) });
+    const second = await generate(input);
+    expect(second.smsBookingQuote?.update).toEqual(bookingQuote); expect(second.smsBookingQuote?.quoteTextTemplate).not.toBeNull();
+    expect(runner).toHaveBeenCalledTimes(2);
   });
   it("Thumbtack request stays visible in a long conversation", async () => {
     const history = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `message ${i}`, opMsgId: `m${i}` }));
@@ -929,7 +980,8 @@ describe("SMS-only additive quote generation", () => {
       { role: "assistant", content: "Hi Destiny! Thanks for your Thumbtack request for a standard cleaning of your 2 bed, 2 bath home at 123 Synthetic Street. Any extras, what arrival time works, and how dirty is it 1-10?" },
       { role: "customer", content: text, opMsgId: "msg-current", direction: "incoming" },
     ];
-    const input = fixture(text, history), bookingQuote = update(input, { ...fields, extras: [], extrasConfirmed: true, condition: 5 }, { action: "quote" });
+    // The customer is answering the booking questions, so this is a booking ("link"); a price request would just get the price.
+    const input = fixture(text, history), bookingQuote = update(input, { ...fields, extras: [], extrasConfirmed: true, condition: 5 }, { action: "link" });
     bookingQuote.evidence.address = { turnIndex: 0, quote: "123 Synthetic Street" };
     const plan = await harness(active(input, { bookingQuote, replyText: "Perfect! Let me put your quote together now." })).generate(input);
     expect(plan.smsBookingQuote?.update.fields.address).toBeUndefined();
@@ -1138,14 +1190,14 @@ describe("server-owned booking quote presentation", () => {
 
   it("preserves personalized Spanish acknowledgement and complete localized facts using one structured language hint", async () => {
     const input = fixture("Quiero una cotización para una limpieza nueva."), bookingQuote = update(input, { ...fields,
-      recurrence: "biweekly", extras: [{ id: "inside-fridge", quantity: 1 }, { id: "interior-windows", quantity: 3 }] }, { action: "quote" });
+      recurrence: "biweekly", extras: [{ id: "inside-fridge", quantity: 1 }, { id: "interior-windows", quantity: 3 }] }, { action: "link" });
     const replyText = "¡Gracias, Maya! Qué alegría que estés emocionada por tu hogar. 🧹";
     const h = harness(active(input, { replyText, bookingQuote, quoteTextTemplate: null, quotePresentationLanguage: "es" }));
     const plan = await h.generate(input), snapshot = createPublicBookingPriceSnapshot(pricing({ recurrence: "biweekly",
       extras: [{ id: "inside-fridge", quantity: 1 }, { id: "interior-windows", quantity: 3 }] }));
     const rendered = renderSmsBookingQuoteText(plan.replyText, plan.smsBookingQuote?.quoteTextTemplate, snapshot, url);
     expect(plan.replyText).toBe(replyText);
-    expect(rendered).toBe(`${replyText}\n\nTu cotización para la primera limpieza es $344.\nPróximas visitas (cada dos semanas): $229.\nServicios adicionales:\nInterior del refrigerador\n3 × Ventanas interiores\nRevisa los detalles, elige tu horario y completa tu reserva en esta página:\n${url}`);
+    expect(rendered).toBe(`${replyText}\n\nTu cotización para la primera limpieza es $344.\nPróximas visitas (cada dos semanas): $229.\nServicios adicionales:\nInterior del refrigerador: $45\n3 × Ventanas interiores a $10 c/u: $30\nRevisa los detalles, elige tu horario y completa tu reserva en esta página:\n${url}`);
     expect(rendered.match(/https?:\/\/[^\s]+/g)).toEqual([url]);
     expect(h.runner).toHaveBeenCalledTimes(1);
     expect(h.readKnowledge).toHaveBeenCalledTimes(1);
@@ -1215,5 +1267,80 @@ describe("server-owned booking quote presentation", () => {
       expect(expectedError).not.toBe("");
       expect(() => buildCallBookingQuoteSms(input, link, "https://quote.maidinblack.com")).toThrow(expectedError);
     }
+  });
+});
+
+describe("sales v3: Instinct leads, LeadFlow gives feedback (owner, 2026-12-08)", () => {
+  const noAddress = (): SmsBookingQuoteFields => { const patch = structuredClone(fields); delete patch.address; return patch; };
+  const payloadOf = (runner: ReturnType<typeof vi.fn>, call: number) => JSON.parse(runner.mock.calls[call][0].userPrompt).context;
+
+  it("a booking with a detail missing is not sent; Instinct answers again in its own words and that answer goes out", async () => {
+    const input = fixture();
+    const own = "Happy to set that up! What's the address for the cleaning?";
+    const h = harness(active(input, { replyText: own, quoteTextTemplate: null,
+      bookingQuote: update(input, noAddress(), { action: "collect", bookingIntent: undefined }) }));
+    h.runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { quoteTextTemplate: null,
+      replyText: "Booked! See you then.", bookingQuote: update(input, noAddress()) })) });
+    const plan = await h.generate(input);
+    expect(plan.replyText).toBe(own); expect(plan.smsBookingQuote?.update.action).toBe("collect");
+    expect(plan.smsBookingQuote).not.toHaveProperty("missingQuestionLanguage");
+    expect(h.runner).toHaveBeenCalledTimes(2); expect(h.readKnowledge).toHaveBeenCalledTimes(1);
+    expect(payloadOf(h.runner, 0)).not.toHaveProperty("leadflowFeedback");
+    expect(payloadOf(h.runner, 1).leadflowFeedback).toEqual({ notDone: "booking", reason: "some details a booking needs are still missing",
+      stillNeeded: ["the address"], instruction: expect.stringContaining("was NOT sent") });
+    expect(h.runner.mock.calls[1][0].systemPrompt).toBe(h.runner.mock.calls[0][0].systemPrompt);
+    expect(plan.replyText).not.toMatch(/booked/i);
+  });
+
+  it("a booking without the customer's agreement goes back to Instinct, which can give the price and offer in its own words", async () => {
+    const input = fixture("Saturday at 10 works. How much is it?");
+    const blocked = update(input, fields, { bookingIntent: { kind: "accepted_offer", customerTurnIndex: 2, offerTurnIndex: 1 } });
+    const own = "Here's your price! Would you like me to book Saturday at 10 AM for you?";
+    const h = harness(active(input, { replyText: own, quoteTextTemplate: null, bookingQuote: update(input, fields, { action: "quote", bookingIntent: undefined }) }));
+    h.runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { bookingQuote: blocked })) });
+    const plan = await h.generate(input);
+    const feedback = payloadOf(h.runner, 1).leadflowFeedback;
+    expect(feedback.notDone).toBe("booking"); expect(feedback.reason).toContain("hasn't clearly agreed to book");
+    expect(plan.replyText).toBe(own); expect(plan.smsBookingQuote?.quoteTextTemplate).not.toBeNull(); // the server's own price text
+    expect(plan.smsBookingQuote?.update.action).toBe("quote"); expect(h.runner).toHaveBeenCalledTimes(2);
+  });
+
+  it("only one feedback round: a second answer that still can't be done gets the existing last-resort text", async () => {
+    const input = fixture(), h = harness(active(input, { quoteTextTemplate: null, bookingQuote: update(input, noAddress()) }));
+    const plan = await h.generate(input);
+    expect(plan.replyText).toBe("What is the address for your cleaning?"); expect(h.runner).toHaveBeenCalledTimes(2);
+  });
+
+  it("a second answer that can't be had falls back to the last-resort text from the first", async () => {
+    const input = fixture(), h = harness("not json at all");
+    h.runner.mockResolvedValueOnce({ finalSmsText: JSON.stringify(active(input, { quoteTextTemplate: null, bookingQuote: update(input, noAddress()) })) });
+    const plan = await h.generate(input);
+    expect(plan.replyText).toBe("What is the address for your cleaning?"); expect(plan.smsBookingQuote?.missingQuestionLanguage).toBe("en");
+  });
+
+  it("a plain answer with no question, and a complete booking, are used as they are (no feedback round)", async () => {
+    const input = fixture("Do you bring your own supplies?");
+    const answer = harness({ replyText: "Yes, we bring all our own supplies and equipment.", task: null, bookingQuote: null });
+    expect((await answer.generate(input)).replyText).toBe("Yes, we bring all our own supplies and equipment.");
+    expect(answer.runner).toHaveBeenCalledTimes(1);
+    const full = fixture(), booked = harness(active(full));
+    expect((await booked.generate(full)).smsBookingQuote?.update.action).toBe("link"); expect(booked.runner).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives Instinct the questions and booking offers in its recent texts, as information only", async () => {
+    const history = [
+      { role: "user", content: "How much for a 2 bed 2 bath?" },
+      { role: "assistant", content: "Happy to help! How much cleaning does it need (1 to 10)?" },
+      { role: "user", content: "About a 5" },
+      { role: "assistant", content: "Here's your price. Want me to book it for you?" },
+      { role: "customer", content: "Let me think about it", opMsgId: "msg-current", direction: "incoming" },
+    ];
+    const input = fixture("Let me think about it", history);
+    const h = harness({ replyText: "Of course, take your time!", task: null, bookingQuote: null });
+    await h.generate(input);
+    expect(payloadOf(h.runner, 0).conversationSoFar).toEqual({ note: expect.stringContaining("not a rule"), yourRecentQuestions: [
+      { about: "how much cleaning it needs", times: 1, customerTextsSince: 2 },
+      { about: "an offer to book", times: 1, customerTextsSince: 1 },
+    ] });
   });
 });
