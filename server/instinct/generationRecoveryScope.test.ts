@@ -94,7 +94,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Owner-approved 2026-12-08 (sales flow): text quotes show each extra's cost ("16 × Interior Windows at $10 each: $160"),
     // a price at assumed normal condition says so, and a one-time booking made while frequency is undecided says they can
     // switch. Call (Madison) texts are unchanged.
-    "server/instinct/bookingQuotePresentation.ts": "2249aaf4a93f1beb6f6d25fc85901e49fd86ee482c0715461e869e36db71e4f4",
+    // Owner-approved 2026-12-08 (booking confirmation scope): the booking texts' home-size line shows half bathrooms from the
+    // confirmed quote's notes ("1 bed / 1.5 bath"); display only, pricing unchanged (the same line in the call booking text).
+    "server/instinct/bookingQuotePresentation.ts": "d4675d1868546c5269e0c41ac9146f36d69dac88517c87019a9dd5fe7d1c76ed",
     // Phase 1 booking changes (2026-11-26): optional bookingAction on the reply plan (never stored in the task) and
     // attaching a proposal to its own private record when the task is created. Nothing else changed.
     // Receiving-line reliability (2026-11-27): reportUnverifiedLineFailure creates the existing failure-review task when

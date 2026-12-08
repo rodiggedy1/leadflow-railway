@@ -48,6 +48,23 @@ describe("conversationSoFar", () => {
       { about: "an offer to book", times: 1, customerTextsSince: 0 },
     ]);
   });
+  it("an invitation to book written as a statement counts as an offer to book (owner, 2026-12-08)", () => {
+    const result = conversationSoFar([
+      { role: "assistant", content: "That comes to $180. Whenever you're ready, just say so and I'll book it for you." },
+      { role: "user", content: "Do you bring supplies?" },
+      { role: "assistant", content: "Yes, we bring everything. Just say the word and I'll get you booked." },
+      { role: "user", content: "ok" },
+      { role: "assistant", content: "I can book it whenever you like! 😊" },
+    ])!;
+    expect(result.yourRecentQuestions).toEqual([{ about: "an offer to book", times: 3, customerTextsSince: 0 }]);
+  });
+  it("ordinary statements about a booking are not offers", () => {
+    expect(conversationSoFar([
+      { role: "assistant", content: "Your booking is confirmed for Friday." },
+      { role: "assistant", content: "We book cleanings Monday to Saturday." },
+      { role: "assistant", content: "I booked you in for 10 AM, see you then!" },
+    ])).toBeNull();
+  });
   it("looks only at our last 10 texts", () => {
     const turns = Array.from({ length: 12 }, (_, index) => ({ role: "assistant", content: index < 2 ? "What's the address?" : "Thanks!" }));
     expect(conversationSoFar(turns)).toBeNull();
