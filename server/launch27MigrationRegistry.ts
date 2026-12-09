@@ -6,8 +6,8 @@
  * and whose price snapshot carries a `launch27Migration` record (Launch27 IDs, Stripe customer ID, billing note).
  * Payments stay in Launch27; nothing here reads or writes payments.
  */
-import { eq, inArray } from "drizzle-orm";
-import { bookings, leadflowJobs } from "../drizzle/schema";
+import { and, eq, inArray } from "drizzle-orm";
+import { bookings, leadflowJobs, opsChatMessages } from "../drizzle/schema";
 
 export const LAUNCH27_MIGRATION_SOURCE = "launch27_migration";
 export const LAUNCH27_MIGRATION_PRICING_VERSION = "launch27-migration-v1";
@@ -107,7 +107,31 @@ export function launch27MigrationRecurrence(name: string | null | undefined): Mi
 export type MigratedScheduleEntry = { bookingId: number; phoneKey: string; addressKey: string; serviceKey: string; recurrence: MigrationRecurrence; anchorDate: string;
   /** The recurrence Launch27's frequency label reads as, when it differs from the rhythm (a "Monthly" label repeating every 28 days). */
   launch27Recurrence?: MigrationRecurrence };
-export type MigratedLaunch27Registry = { entries: MigratedScheduleEntry[]; bookingIds: ReadonlySet<number> };
+export type MigratedLaunch27Registry = { entries: MigratedScheduleEntry[]; bookingIds: ReadonlySet<number>;
+  /** "Move to LeadFlow" (owner, 2026-12-09): Launch27 visits staff added to a LeadFlow booking or removed as a duplicate copy.
+   * LeadFlow has that visit (or doesn't want it): the syncs never import, refresh or operate on it again. */
+  handledLaunch27Ids?: ReadonlySet<number> };
+
+/** Records of the "Move to LeadFlow" actions (ops_chat_messages, channel "launch27_migration"); an undone one no longer counts. */
+export const LAUNCH27_MOVE_CHANNEL = "launch27_migration";
+export const LAUNCH27_VISIT_MOVED_ACTION = "launch27_visit_moved";
+export const LAUNCH27_COPY_REMOVED_ACTION = "launch27_copy_removed";
+export async function loadHandledLaunch27Ids(db: { select: (...args: any[]) => any }): Promise<Set<number>> {
+  const rows: Array<{ metadata: string | null }> = await db.select({ metadata: opsChatMessages.metadata }).from(opsChatMessages)
+    .where(and(eq(opsChatMessages.channel, LAUNCH27_MOVE_CHANNEL), inArray(opsChatMessages.quickAction, [LAUNCH27_VISIT_MOVED_ACTION, LAUNCH27_COPY_REMOVED_ACTION])));
+  const ids = new Set<number>();
+  for (const row of rows ?? []) {
+    try {
+      const record = JSON.parse(row?.metadata ?? "") as { launch27BookingId?: unknown; undoneAt?: unknown };
+      if (Number.isSafeInteger(record?.launch27BookingId) && (record.launch27BookingId as number) > 0 && !record.undoneAt) ids.add(record.launch27BookingId as number);
+    } catch { /* not a move record */ }
+  }
+  return ids;
+}
+/** A Launch27 visit staff moved into a LeadFlow booking or removed as a duplicate (see handledLaunch27Ids). */
+export function isHandledLaunch27Copy(registry: MigratedLaunch27Registry, launch27BookingId: number | null | undefined): boolean {
+  return launch27BookingId !== null && launch27BookingId !== undefined && !!registry.handledLaunch27Ids?.has(launch27BookingId);
+}
 const ENDED_GRACE_MS = 90 * 86_400_000;
 export const launch27ServiceKey = (value: string | null | undefined) => (value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 const dayGap = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
@@ -146,7 +170,7 @@ export async function loadMigratedLaunch27Registry(db: { select: (...args: any[]
       ...(everyFourWeeks ? { launch27Recurrence: recurrence } : {}) });
   }
   // Every migrated booking (any status): its visits keep their Launch27 IDs and belong to LeadFlow.
-  return { entries, bookingIds: new Set(rows.map(row => Number(row.id))) };
+  return { entries, bookingIds: new Set(rows.map(row => Number(row.id))), handledLaunch27Ids: await loadHandledLaunch27Ids(db) };
 }
 
 /** A Launch27 visit already converted into a visit of a migrated booking (it kept its Launch27 ID). */
@@ -178,11 +202,12 @@ export async function migratedLaunch27CopyIds(db: any, bookings: Array<{ id: num
   const managed = new Set<number>();
   if (!bookings.length) return managed;
   const migrated = registry ?? await loadMigratedLaunch27Registry(db);
-  if (!migrated.bookingIds.size) return managed;
+  if (!migrated.bookingIds.size && !migrated.handledLaunch27Ids?.size) return managed;
   const bound = new Map<number, number | null>((await db.select({ id: leadflowJobs.launch27BookingId, bookingId: leadflowJobs.bookingId }).from(leadflowJobs)
     .where(inArray(leadflowJobs.launch27BookingId, bookings.map(booking => booking.id)))).map((row: { id: number; bookingId: number | null }) => [row.id, row.bookingId]));
   for (const booking of bookings) {
     const owner = bound.get(booking.id);
+    if (isHandledLaunch27Copy(migrated, booking.id)) { managed.add(booking.id); continue; }
     if (owner !== undefined ? isMigratedBookingVisit(migrated, owner)
       : migratedScheduleOf(migrated, { phone: booking.phone, address: booking.address, frequency: booking.frequency, service: booking.serviceNames.join(", "), date: dateStr }) !== null)
       managed.add(booking.id);

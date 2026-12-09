@@ -8,11 +8,13 @@ import { adminAgentProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import {
   launch27MigrationReader, Launch27MigrationConflict, LAUNCH27_MIGRATION_DEFAULT_DAYS, LAUNCH27_MIGRATION_MAX_DAYS, migrateLaunch27Schedules,
-  migrationBatches, migrationWindow, previewLaunch27Migration, readLaunch27MigrationWindow, undoLaunch27Migration,
+  migrationBatches, migrationWindow, previewLaunch27Migration, readLaunch27MigrationWindow, undoLaunch27Migration, withoutStartedVisits,
 } from "./launch27MigrationService";
+import { addLaunch27VisitToBooking, launch27MoveState, listLaunch27MoveRecords, removeLaunch27Copy, undoLaunch27Move } from "./launch27MoveToLeadflow";
+import { getEasternBusinessDate } from "./leadflowJobsService";
 import { nativeRecurrenceEnabled } from "./nativeRecurrenceHorizon";
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
-import { refreshNativeOperations } from "./nativeOperationsRefresh";
+import { reconcileNativeFieldJobs, refreshNativeOperations } from "./nativeOperationsRefresh";
 import { getStripeClient } from "./stripeClient";
 import {
   bringOverLaunch27Cards, checkLaunch27Cards, launch27BillingSwitch, setLaunch27BillingSwitch, undoLaunch27CardLinks, type CardStripe,
@@ -37,8 +39,24 @@ async function readWindow(db: Awaited<ReturnType<typeof dbRequired>>, input: z.i
   try { window = migrationWindow(input); } catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message }); }
   const reader = await launch27MigrationReader(db);
   if (!reader) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Launch27 isn't connected here, and there are no simulated Launch27 records." });
-  try { return { window, reader, entries: await readLaunch27MigrationWindow(reader, window.dates) }; }
+  let entries: Awaited<ReturnType<typeof readLaunch27MigrationWindow>>;
+  try { entries = await readLaunch27MigrationWindow(reader, window.dates); }
   catch (error) { throw new TRPCError({ code: "BAD_GATEWAY" as never, message: (error as Error).message }); }
+  // Today's visits the team has started or finished stay in Launch27 (owner, 2026-12-09); every other visit migrates.
+  return { window, reader, entries: await withoutStartedVisits(db, entries, window.today) };
+}
+const conflictToTrpc = (error: unknown): never => {
+  if (error instanceof Launch27MigrationConflict) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+  throw error;
+};
+/** The days to read for one Launch27 job: from today, at least the usual window, and far enough to include the job's date. */
+async function jobWindow(db: Awaited<ReturnType<typeof dbRequired>>, jobId: number) {
+  const today = getEasternBusinessDate();
+  const state = await launch27MoveState(db, jobId, today).catch(conflictToTrpc);
+  if (state.blocked) throw new TRPCError({ code: "PRECONDITION_FAILED", message: state.blocked });
+  const needed = Math.round((Date.parse(`${state.job.date}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000) + 1;
+  if (needed > LAUNCH27_MIGRATION_MAX_DAYS) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `This job is more than ${LAUNCH27_MIGRATION_MAX_DAYS} days away; move it closer to its date.` });
+  return { state, input: { startDate: today, days: Math.max(LAUNCH27_MIGRATION_DEFAULT_DAYS, needed) } };
 }
 
 export const launch27MigrationRouter = router({
@@ -65,7 +83,8 @@ export const launch27MigrationRouter = router({
       if (result.outcomes.some(outcome => outcome.result === "migrated")) {
         broadcastCleanerPortalJobsChanged();
         // Dates already synced: the migrated visits replace their Launch27 copies in operations straight away.
-        await refreshNativeOperations({ bookingIds: result.outcomes.flatMap(outcome => outcome.bookingId ? [outcome.bookingId] : []) }, "Launch27 migration");
+        // Nothing is sent to teams (owner, 2026-12-09): they already have these visits from Launch27, today's included.
+        await refreshNativeOperations({ bookingIds: result.outcomes.flatMap(outcome => outcome.bookingId ? [outcome.bookingId] : []) }, "Launch27 migration", { assignmentText: false });
       }
       return result;
     } catch (error) {
@@ -85,6 +104,65 @@ export const launch27MigrationRouter = router({
       await refreshNativeOperations({ visitIds: outcomes.flatMap(outcome => outcome.visitIds ?? []) }, "Launch27 migration undo");
     }
     return outcomes;
+  }),
+
+  // ── Move to LeadFlow on a Launch27 job in the Booking CRM (owner-approved 2026-12-09). Nothing is sent; Launch27 isn't changed. ──
+  /** What the job's drawer can offer: the job, why it can't move (started, finished, past), and the customer's LeadFlow bookings. */
+  moveState: adminAgentProcedure.input(z.object({ jobId: z.number().int().positive() }).strict())
+    .query(async ({ input }) => launch27MoveState(await dbRequired(), input.jobId, getEasternBusinessDate()).catch(conflictToTrpc)),
+  /** A. Reads Launch27 and shows the job's whole schedule as the migration would create it. Writes nothing. */
+  movePreview: adminAgentProcedure.input(z.object({ jobId: z.number().int().positive() }).strict()).mutation(async ({ input }) => {
+    const db = await dbRequired();
+    const { state, input: windowArgs } = await jobWindow(db, input.jobId);
+    const { window, reader, entries } = await readWindow(db, windowArgs);
+    const preview = await previewLaunch27Migration(db, entries, window, reader.kind);
+    const schedule = preview.schedules.find(candidate => candidate.visits.some(visit => visit.launch27BookingId === state.job.launch27BookingId)) ?? null;
+    return { recurringVisitsOn: preview.recurringVisitsOn, window: preview.window, schedule };
+  }),
+  /** A. Migrates this customer's schedule (the job's own), with the same migration as the migration page. */
+  moveMigrate: adminAgentProcedure.input(z.object({ jobId: z.number().int().positive(), scheduleKey: z.string().regex(/^[a-f0-9]{16}$/) }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const db = await dbRequired();
+      const actor = actorOf(ctx as never);
+      const { input: windowArgs } = await jobWindow(db, input.jobId);
+      const { window, reader, entries } = await readWindow(db, windowArgs);
+      // Pressing the button for this customer is the confirmation the migration page asks for.
+      const result = await migrateLaunch27Schedules(db, { entries, window, source: reader.kind, scheduleKeys: [input.scheduleKey], confirmDuplicates: [input.scheduleKey], actor })
+        .catch(conflictToTrpc);
+      if (result.outcomes.some(outcome => outcome.result === "migrated")) {
+        broadcastCleanerPortalJobsChanged();
+        await refreshNativeOperations({ bookingIds: result.outcomes.flatMap(outcome => outcome.bookingId ? [outcome.bookingId] : []) }, "Launch27 move to LeadFlow", { assignmentText: false });
+      }
+      return result.outcomes[0];
+    }),
+  /** B1. The job becomes an appointment of the customer's LeadFlow booking. */
+  moveVisit: adminAgentProcedure.input(z.object({ jobId: z.number().int().positive(), bookingId: z.number().int().positive() }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const db = await dbRequired();
+      const result = await addLaunch27VisitToBooking(db, { ...input, actor: actorOf(ctx as never), today: getEasternBusinessDate() }).catch(conflictToTrpc);
+      broadcastCleanerPortalJobsChanged();
+      await reconcileNativeFieldJobs([result.date], "Launch27 job added to a booking");
+      return result;
+    }),
+  /** B2. The duplicate Launch27 job leaves LeadFlow (a full copy is kept for Put back). */
+  removeCopy: adminAgentProcedure.input(z.object({ jobId: z.number().int().positive(), confirmed: z.literal(true) }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const db = await dbRequired();
+      const result = await removeLaunch27Copy(db, { jobId: input.jobId, actor: actorOf(ctx as never), today: getEasternBusinessDate() }).catch(conflictToTrpc);
+      broadcastCleanerPortalJobsChanged();
+      await reconcileNativeFieldJobs([result.date], "Launch27 copy removed");
+      return result;
+    }),
+  /** The jobs moved or removed this way, newest first, for the migration page's list (with Undo / Put back). */
+  moveRecords: adminAgentProcedure.query(async () => (await listLaunch27MoveRecords(await dbRequired())).slice(0, 200).map(({ id, record }) => ({
+    id, kind: record.kind, customerName: record.customerName, date: record.date, publicBookingNumber: record.publicBookingNumber ?? null,
+    at: record.at, by: record.by.agentName, undoneAt: record.undoneAt ?? null,
+  }))),
+  undoMove: adminAgentProcedure.input(z.object({ recordId: z.number().int().positive() }).strict()).mutation(async ({ input, ctx }) => {
+    const result = await undoLaunch27Move(await dbRequired(), input.recordId, actorOf(ctx as never)).catch(conflictToTrpc);
+    broadcastCleanerPortalJobsChanged();
+    await reconcileNativeFieldJobs([result.date], "Launch27 move undone");
+    return result;
   }),
 
   // ── Cards (owner-approved 2026-12-02). Check reads Stripe only; nothing here charges or messages anyone. ──

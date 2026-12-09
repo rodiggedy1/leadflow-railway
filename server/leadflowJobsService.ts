@@ -5,7 +5,7 @@ import { getCompletedBookingsForDate, type Launch27Booking } from "./launch27";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { effectiveNativeFutureAmount } from "../shared/nativeBookingManualAmounts";
 import { saveLaunch27StaffNotes } from "./leadflowLaunch27VisitNotes";
-import { loadMigratedLaunch27Registry, migratedScheduleOf } from "./launch27MigrationRegistry";
+import { isHandledLaunch27Copy, loadMigratedLaunch27Registry, migratedScheduleOf } from "./launch27MigrationRegistry";
 
 export const LEADFLOW_JOB_IMPORT_DAYS = 30;
 export const LEADFLOW_JOB_ORIGIN_LAUNCH27 = "launch27_import";
@@ -207,6 +207,8 @@ export async function importLaunch27JobsForDate(date: string, options: { markMis
     // A visit that belongs to a native LeadFlow booking (e.g. a migrated one) is managed in LeadFlow: never overwrite it.
     if (existing.length > 0 && existing[0].bookingId !== null) { protectedNative++; continue; }
     // A new Launch27 visit of a schedule migrated to LeadFlow (Launch27 keeps it for billing only): LeadFlow has its own visit.
+    // A Launch27 visit staff moved into a LeadFlow booking or removed as a duplicate ("Move to LeadFlow"): never imported again.
+    if (existing.length === 0 && isHandledLaunch27Copy(migrated, booking.id)) { managedInLeadFlow++; continue; }
     if (existing.length === 0 && migratedScheduleOf(migrated, { phone: booking.phone, address: booking.address, frequency: booking.frequency, service: booking.serviceNames.join(", "), date }) !== null) { managedInLeadFlow++; continue; }
     const { staffNotes, ...jobValues } = launch27BookingToLeadflowJob(booking, date);
     const values = {

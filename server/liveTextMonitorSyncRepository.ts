@@ -7,7 +7,7 @@ import type { Launch27Booking } from "./launch27";
 import { launch27BookingToLeadflowJob } from "./leadflowJobsService";
 import { runLiveTextSyncTransaction } from "./liveTextMonitorSyncTransaction";
 import { saveLaunch27StaffNotes } from "./leadflowLaunch27VisitNotes";
-import { isMigratedBookingVisit, loadMigratedLaunch27Registry, migratedScheduleOf } from "./launch27MigrationRegistry";
+import { isHandledLaunch27Copy, isMigratedBookingVisit, loadMigratedLaunch27Registry, migratedScheduleOf } from "./launch27MigrationRegistry";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type PersistenceResult = Pick<
@@ -194,7 +194,7 @@ export async function persistLiveTextSyncDate(
     // Release 2: customer schedules migrated to LeadFlow. Their Launch27 visits (kept there only for billing) are managed
     // in LeadFlow: never imported again, and not a conflict for this date's refresh.
     const migrated = await loadMigratedLaunch27Registry(tx);
-    const managedInLeadFlow = (values: (typeof mapped)[number]) =>
+    const managedInLeadFlow = (values: (typeof mapped)[number]) => isHandledLaunch27Copy(migrated, values.launch27BookingId) ||
       migratedScheduleOf(migrated, { phone: values.customerPhone, address: values.jobAddress, frequency: values.frequency, service: values.serviceName, date: values.jobDate }) !== null;
 
     const result: PersistenceResult = {
@@ -209,7 +209,7 @@ export async function persistLiveTextSyncDate(
       const existing = bySourceId.get(values.launch27BookingId);
       if (!existing && managedInLeadFlow({ staffNotes, ...values })) continue;
       if (existing) {
-        if (existing.origin !== SOURCE_ORIGIN && isMigratedBookingVisit(migrated, existing.bookingId)) continue;
+        if (existing.origin !== SOURCE_ORIGIN && (isMigratedBookingVisit(migrated, existing.bookingId) || isHandledLaunch27Copy(migrated, values.launch27BookingId))) continue;
         if (existing.origin !== SOURCE_ORIGIN || existing.bookingId !== null) {
           result.protectedRecords++;
           result.complete = false;

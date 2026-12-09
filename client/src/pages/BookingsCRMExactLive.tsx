@@ -12,6 +12,7 @@ import { BookingActivityPanel } from "@/components/BookingActivity";
 import { EditPriceDialog } from "@/components/EditPriceDialog";
 import { BookingCrmSearch } from "@/components/BookingCrmSearch";
 import { BookAgainDialog } from "@/components/BookAgainDialog";
+import { Launch27MoveDialog } from "@/components/Launch27MoveDialog";
 import { NativeBookingAmountEditor, type NativeBookingAmountSaveControl, type NativeBookingAmountSaveState } from "@/components/NativeBookingAmountEditor";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "@shared/publicBookingPricing";
 import { getBookingArrivalWindowLabel } from "@/lib/bookingArrivalDisplay";
@@ -1109,6 +1110,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
   const activityShown = Boolean(active) && active.source === "booking" && drawerTab.key === active.key && drawerTab.tab === "activity";
   const [editPriceFor, setEditPriceFor] = useState<string | null>(null);   // "Edit price" popup (owner, 2026-12-01)
   const [oneTimeFor, setOneTimeFor] = useState<string | null>(null);   // "Switch to one-time" popup (owner, 2026-12-07)
+  const [moveFor, setMoveFor] = useState<string | null>(null);   // "Move to LeadFlow" popup for a Launch27 job (owner, 2026-12-09)
   if (!active) return null;
   const draftMatchesActiveBooking =
     active.source === "booking" && commercialDraft?.bookingKey === active.key;
@@ -1823,6 +1825,10 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
           </>}
         </div>
         {oneTimeFor === active.key && active.source === "booking" && <OneTimeDialog model={model} onClose={() => setOneTimeFor(null)} />}
+        {moveFor === active.key && active.source === "leadflow" && (
+          <Launch27MoveDialog jobId={active.id} onClose={() => setMoveFor(null)}
+            onDone={message => { setMoveFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); model.setActiveKey(null); }} />
+        )}
         {editPriceFor === active.key && active.source === "booking" && (
           <EditPriceDialog active={active} appointment={openedAppointment(active, model)} onClose={() => setEditPriceFor(null)}
             onSaved={message => { setEditPriceFor(null); model.setImportSummary?.(`Price saved. ${message}`); model.refreshBookingAndFunnelQueries?.(); }} />
@@ -1830,6 +1836,10 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
         <footer className="bcr-workspace-detail-footer">
           {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup; with the other booking buttons. */}
           {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
+          {/* Move to LeadFlow (owner, 2026-12-09): every Launch27 job can become (part of) a LeadFlow booking. */}
+          {active.source === "leadflow" && String(active.publicNumber ?? "").startsWith("L27-") && (
+            <button type="button" className="bcr-book-again" onClick={() => setMoveFor(active.key)}>Move to LeadFlow</button>
+          )}
           {active.source === "booking" && activeCommercialDraft && (
             <button
               type="button"

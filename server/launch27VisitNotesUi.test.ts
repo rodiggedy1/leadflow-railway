@@ -24,6 +24,7 @@ const childModules: Record<string, unknown> = {
   "@/components/EditPriceDialog": { EditPriceDialog: noop },
   "@/components/BookingCrmSearch": { BookingCrmSearch: noop },
   "@/components/BookAgainDialog": { BookAgainDialog: noop },
+  "@/components/Launch27MoveDialog": { Launch27MoveDialog: noop },
   "@/components/VisitPaymentActions": { VisitPaymentActions: noop },
   "@/components/BookingPaymentLinkActions": { BookingPaymentLinkActions: noop },
   "@shared/publicBookingPricing": { PUBLIC_BOOKING_PRICED_EXTRAS: {} },
@@ -82,6 +83,8 @@ describe("Launch27 notes in the actual Bookings CRM drawer", () => {
     expect(html).toContain("$139");
     expect(html).toContain("10:30 AM");
     expect(html).toContain("Synthetic Team");
+    // Move to LeadFlow (owner, 2026-12-09): every Launch27 job has the button.
+    expect(html).toContain(">Move to LeadFlow</button>");
   });
   it("shows staff-only notes without needing customer notes", () => {
     const html = markup("leadflow", [], "Use supplied equipment");
@@ -95,6 +98,7 @@ describe("Launch27 notes in the actual Bookings CRM drawer", () => {
     expect(page).toContain(`label: "Customer note", scope: "From the booking", text: notes.customerNotes.join("\\n")`);
     expect(html).not.toContain("Must not appear for a native booking");
     expect(html).not.toContain("Launch27 staff notes");
+    expect(html).not.toContain(">Move to LeadFlow</button>");          // a LeadFlow booking has no Move button
   });
   it("keeps imported notes separate and adds no manual refresh or automatic provider calls", () => {
     expect(workspace).toContain("specialRequestNotes: job.customerNotes ? [job.customerNotes] : []");

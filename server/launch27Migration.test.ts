@@ -75,10 +75,11 @@ describe("Launch27 migration: frequencies, discounts and identity", () => {
 });
 
 describe("Launch27 migration: window and grouping", () => {
-  it("starts tomorrow at the earliest (today's and past visits stay as they are) and is capped at 90 days", () => {
-    expect(migrationWindow({}, "2026-12-01")).toMatchObject({ startDate: "2026-12-02", days: 45 });
+  it("starts today (owner, 2026-12-09: no 'tomorrow' rule), never in the past, and is capped at 90 days", () => {
+    expect(migrationWindow({}, "2026-12-01")).toMatchObject({ startDate: "2026-12-01", days: 45 });
+    expect(migrationWindow({ startDate: "2026-12-01" }, "2026-12-01").startDate).toBe("2026-12-01");
     expect(migrationWindow({ days: 500 }, "2026-12-01").days).toBe(90);
-    expect(() => migrationWindow({ startDate: "2026-12-01" }, "2026-12-01")).toThrow(/tomorrow/);
+    expect(() => migrationWindow({ startDate: "2026-11-30" }, "2026-12-01")).toThrow(/past/);
   });
   it("groups one customer's visits at one address and frequency into one schedule, ignores inactive or out-of-window visits", () => {
     const window = { startDate: "2026-12-02", endDate: "2026-12-31" };
@@ -167,8 +168,9 @@ describe("Launch27 migration: safety (source checks)", () => {
   const router = read("./launch27MigrationRouter.ts");
   const registry = read("./launch27MigrationRegistry.ts");
   it("every migration endpoint is admin-only", () => {
-    // 4 booking-migration endpoints + 5 card/billing endpoints (owner-approved 2026-12-02), all admin-only.
-    expect(router.match(/: (adminAgentProcedure|bookingsAgentProcedure|agentProcedure|publicProcedure|protectedProcedure)\b/g)).toEqual(Array(9).fill(": adminAgentProcedure"));
+    // 4 booking-migration endpoints + 5 card/billing endpoints (owner-approved 2026-12-02) + 7 "Move to LeadFlow" endpoints
+    // (owner-approved 2026-12-09), all admin-only.
+    expect(router.match(/: (adminAgentProcedure|bookingsAgentProcedure|agentProcedure|publicProcedure|protectedProcedure)\b/g)).toEqual(Array(16).fill(": adminAgentProcedure"));
   });
   it("sends nothing and touches no payment code: no messaging, Stripe, charge, hold or invoice calls", () => {
     for (const text of [service, router, registry]) {

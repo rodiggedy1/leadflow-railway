@@ -103,6 +103,7 @@ function fixture(options: { uniqueStableIds?: boolean } = {}) {
   CREATE TABLE leadflow_job_payroll_adjustments (id INTEGER PRIMARY KEY, leadflowJobId INTEGER, amountCents INTEGER);
   CREATE TABLE cleaner_portal_job_progress (id INTEGER PRIMARY KEY, leadflowJobId INTEGER, jobStatus TEXT);
   CREATE TABLE leadflow_launch27_visit_notes (launch27BookingId INTEGER PRIMARY KEY, staffNotes TEXT);
+  CREATE TABLE ops_chat_messages (id INTEGER PRIMARY KEY, channel TEXT, quickAction TEXT, metadata TEXT);
   CREATE TABLE leadflow_booking_messages (id INTEGER PRIMARY KEY, leadflowJobId INTEGER, message TEXT);
   INSERT INTO bookings (id, paymentStatus, firstCleaningTotalCents) VALUES (201, 'paid', 12345);
   INSERT INTO booking_assignments VALUES (1, 201, 8);
@@ -445,7 +446,7 @@ describe("safe selected-date local monitor persistence — actual Drizzle, offli
       before.leadflow_jobs
     );
     // The stable-binding read, plus (Release 2) the read of migrated bookings' Launch27 identities: no other select.
-    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(2);
+    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(3); // + "Move to LeadFlow" records read (2026-12-09)
     expect(
       h.trace.some(call =>
         /delete|customerPhone.*where|customerName.*where/i.test(call.sql)
@@ -656,7 +657,7 @@ describe("safe selected-date local monitor persistence — actual Drizzle, offli
     expect(h.snapshot()).toEqual(before);
     expect(h.writes()).toHaveLength(2);
     // The stable-binding read, plus (Release 2) the read of migrated bookings' Launch27 identities: no other select.
-    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(2);
+    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(3); // + "Move to LeadFlow" records read (2026-12-09)
     expect(h.trace.at(-1)?.sql).toBe("rollback");
   });
 
@@ -741,9 +742,9 @@ describe("safe selected-date local monitor persistence — actual Drizzle, offli
     expect(result.refreshedJobIds).toHaveLength(500);
     expect(h.writes()).toHaveLength(501);
     expect(h.snapshot().leadflow_launch27_visit_notes).toHaveLength(500);
-    // The stable-binding read, plus (Release 2) the read of migrated bookings' Launch27 identities: no other select.
-    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(2);
-    expect(h.trace).toHaveLength(505); // (+1: migrated identities read) BEGIN, SELECT, <=500 job writes, one notes batch, COMMIT.
+    // The stable-binding read, plus (Release 2) the read of migrated bookings' Launch27 identities: and the "Move to LeadFlow" records: no other select.
+    expect(h.trace.filter(call => /^select/i.test(call.sql))).toHaveLength(3); // + "Move to LeadFlow" records read (2026-12-09)
+    expect(h.trace).toHaveLength(506); // (+1: migrated identities read, +1: "Move to LeadFlow" records read) BEGIN, SELECT, <=500 job writes, one notes batch, COMMIT.
     assertOnlyJobWrites(h);
   });
   it.each(["select", "first-write", "last-write"])(
