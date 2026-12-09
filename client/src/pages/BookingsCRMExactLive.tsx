@@ -1826,7 +1826,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
         </div>
         {oneTimeFor === active.key && active.source === "booking" && <OneTimeDialog model={model} onClose={() => setOneTimeFor(null)} />}
         {moveFor === active.key && active.source === "leadflow" && (
-          <Launch27MoveDialog jobId={active.id} onClose={() => setMoveFor(null)}
+          <Launch27MoveDialog jobId={active.id} customerName={active.customerName || "this customer"} onClose={() => setMoveFor(null)}
             onDone={message => { setMoveFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); model.setActiveKey(null); }} />
         )}
         {editPriceFor === active.key && active.source === "booking" && (

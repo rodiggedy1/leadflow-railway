@@ -10,7 +10,8 @@ import {
   launch27MigrationReader, Launch27MigrationConflict, LAUNCH27_MIGRATION_DEFAULT_DAYS, LAUNCH27_MIGRATION_MAX_DAYS, migrateLaunch27Schedules,
   migrationBatches, migrationWindow, previewLaunch27Migration, readLaunch27MigrationWindow, undoLaunch27Migration, withoutStartedVisits,
 } from "./launch27MigrationService";
-import { addLaunch27VisitToBooking, launch27MoveState, listLaunch27MoveRecords, removeLaunch27Copy, undoLaunch27Move } from "./launch27MoveToLeadflow";
+import { addLaunch27VisitToBooking, ALREADY_IN_LEADFLOW, launch27MoveState, listLaunch27MoveRecords, NOT_A_LAUNCH27_JOB, removeLaunch27Copy, undoLaunch27Move } from "./launch27MoveToLeadflow";
+import { launch27AddressKey, launch27PhoneKey } from "./launch27MigrationRegistry";
 import { getEasternBusinessDate } from "./leadflowJobsService";
 import { nativeRecurrenceEnabled } from "./nativeRecurrenceHorizon";
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
@@ -53,10 +54,11 @@ const conflictToTrpc = (error: unknown): never => {
 async function jobWindow(db: Awaited<ReturnType<typeof dbRequired>>, jobId: number) {
   const today = getEasternBusinessDate();
   const state = await launch27MoveState(db, jobId, today).catch(conflictToTrpc);
-  if (state.blocked) throw new TRPCError({ code: "PRECONDITION_FAILED", message: state.blocked });
+  // Only a job that isn't a Launch27 job stops here. A started, finished or past job doesn't: the customer's upcoming
+  // visits move, and that job stays as it is (owner, 2026-12-09: "don't add any blockers, just move it").
+  if (state.blocked === ALREADY_IN_LEADFLOW || state.blocked === NOT_A_LAUNCH27_JOB) throw new TRPCError({ code: "PRECONDITION_FAILED", message: state.blocked });
   const needed = Math.round((Date.parse(`${state.job.date}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000) + 1;
-  if (needed > LAUNCH27_MIGRATION_MAX_DAYS) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `This job is more than ${LAUNCH27_MIGRATION_MAX_DAYS} days away; move it closer to its date.` });
-  return { state, input: { startDate: today, days: Math.max(LAUNCH27_MIGRATION_DEFAULT_DAYS, needed) } };
+  return { state, input: { startDate: today, days: Math.min(LAUNCH27_MIGRATION_MAX_DAYS, Math.max(LAUNCH27_MIGRATION_DEFAULT_DAYS, needed)) } };
 }
 
 export const launch27MigrationRouter = router({
@@ -116,7 +118,12 @@ export const launch27MigrationRouter = router({
     const { state, input: windowArgs } = await jobWindow(db, input.jobId);
     const { window, reader, entries } = await readWindow(db, windowArgs);
     const preview = await previewLaunch27Migration(db, entries, window, reader.kind);
-    const schedule = preview.schedules.find(candidate => candidate.visits.some(visit => visit.launch27BookingId === state.job.launch27BookingId)) ?? null;
+    // The job's own schedule; a started, finished or past job isn't in it (it stays as it is), so then the customer's
+    // upcoming schedule: same phone, preferring the same address (owner, 2026-12-09: "just move it").
+    const phone = launch27PhoneKey(state.job.customerPhone ?? "");
+    const customers = phone ? preview.schedules.filter(candidate => candidate.status !== "migrated" && launch27PhoneKey(candidate.customerPhone) === phone) : [];
+    const schedule = preview.schedules.find(candidate => candidate.visits.some(visit => visit.launch27BookingId === state.job.launch27BookingId))
+      ?? customers.find(candidate => launch27AddressKey(candidate.address) === launch27AddressKey(state.job.address ?? "")) ?? customers[0] ?? null;
     return { recurringVisitsOn: preview.recurringVisitsOn, window: preview.window, schedule };
   }),
   /** A. Migrates this customer's schedule (the job's own), with the same migration as the migration page. */

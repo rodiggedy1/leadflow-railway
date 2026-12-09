@@ -160,7 +160,7 @@ run("Move to LeadFlow on a Launch27 job", { timeout: 300_000 }, () => {
     expect(sent.sms).toEqual([]); expect(sent.lateAssignment).toEqual([]); expect(sent.network).toEqual([]);
   });
 
-  it("today's visit the team has started stays in Launch27 (the drawer refuses it; the migration starts at the next visit)", async () => {
+  it("today's visit the team has started stays in Launch27; Move to LeadFlow moves the customer from the next visit", async () => {
     const days = [0, 7, 14].map(offset => addDays(today, offset));
     const cy = days.map(date => l27(date, { phone: "+1 302 555 8103", fullName: "Cy Fict (fictional)", email: "cy@example.invalid", address: "23 Fictional Lane, Testville, DE 19901" }));
     cy.forEach((booking, index) => addToDay(booking, days[index]));
@@ -170,13 +170,20 @@ run("Move to LeadFlow on a Launch27 job", { timeout: 300_000 }, () => {
     const caller = await api();
     expect((await caller.moveState({ jobId: started.id })).blocked).toMatch(/already started/);
     await expect(caller.removeCopy({ jobId: started.id, confirmed: true })).rejects.toThrow(/already started/);
-    await expect(caller.movePreview({ jobId: started.id })).rejects.toThrow(/already started/);
     // The migration page (window from today): Cy's schedule starts at the next visit; today's stays a Launch27 job.
     const page = await caller.preview({ days: 21 });
     const schedule = page.schedules.find(item => item.customerName.startsWith("Cy"))!;
     expect(schedule.visits.map(visit => visit.date)).toEqual(days.slice(1));
     // The migration page no longer lists Annie (already in LeadFlow) but still counts her.
     expect(page.totals.migrated).toBeGreaterThanOrEqual(1);
+    // "Move to LeadFlow" on the started job isn't refused (owner, 2026-12-09: "just move it"): Cy's upcoming visits move;
+    // the started visit stays exactly as it is.
+    const preview = await caller.movePreview({ jobId: started.id });
+    expect(preview.schedule!.visits.map(visit => visit.date)).toEqual(days.slice(1));
+    const outcome = await caller.moveMigrate({ jobId: started.id, scheduleKey: preview.schedule!.key });
+    expect(outcome).toMatchObject({ result: "migrated" });
+    expect(await jobOf(cy[0].id)).toMatchObject({ id: started.id, bookingId: null, origin: "launch27_import" });
+    expect(sent.sms).toEqual([]); expect(sent.network).toEqual([]);
   });
 
   it("a finished cleaning is never moved or deleted", async () => {
@@ -196,6 +203,10 @@ run("Move to LeadFlow on a Launch27 job", { timeout: 300_000 }, () => {
     // A past job stays as it is too.
     const past = await imported(l27(addDays(today, -3), { frequency: "Every 2 weeks" }), addDays(today, -3));
     expect((await caller.moveState({ jobId: past.id })).blocked).toMatch(/passed/);
+    // "Move to LeadFlow" on it isn't refused: it reads the customer's upcoming visits (from today) and leaves the past job alone.
+    const fromPast = await caller.movePreview({ jobId: past.id });
+    expect(fromPast.schedule?.visits.every(visit => visit.date >= today) ?? true).toBe(true);
+    expect(await jobOf((past as any).launch27BookingId)).toMatchObject({ id: past.id, bookingId: null });
     // Deleting a copy needs a LeadFlow booking for that customer (otherwise it isn't a copy).
     const lone = await imported(l27(addDays(today, 5), { phone: "+1 302 555 8105", fullName: "Eve Fict (fictional)", address: "25 Fictional Lane" }), addDays(today, 5));
     await expect(caller.removeCopy({ jobId: lone.id, confirmed: true })).rejects.toThrow(/no LeadFlow booking/);

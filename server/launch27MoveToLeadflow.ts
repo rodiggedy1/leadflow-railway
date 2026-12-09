@@ -62,9 +62,12 @@ function isLaunch27Copy(row: Pick<LeadflowJob, "origin" | "bookingId" | "launch2
   return row.origin === LEADFLOW_JOB_ORIGIN_LAUNCH27 && row.bookingId === null && row.launch27BookingId !== null;
 }
 
+/** The only reasons "Move to LeadFlow" itself stops: the job isn't a Launch27 job (owner, 2026-12-09: "just move it"). */
+export const ALREADY_IN_LEADFLOW = "This job is already an appointment of a LeadFlow booking.";
+export const NOT_A_LAUNCH27_JOB = "This isn't a Launch27 job.";
 async function blockedReason(db: Db | Tx, row: LeadflowJob, today: string): Promise<string | null> {
-  if (row.bookingId !== null) return "This job is already an appointment of a LeadFlow booking.";
-  if (!isLaunch27Copy(row)) return "This isn't a Launch27 job.";
+  if (row.bookingId !== null) return ALREADY_IN_LEADFLOW;
+  if (!isLaunch27Copy(row)) return NOT_A_LAUNCH27_JOB;
   if (row.jobDate < today) return "This job's date has passed: past jobs stay as they are (payroll and history).";
   return visitStartedReason(db, row);
 }
