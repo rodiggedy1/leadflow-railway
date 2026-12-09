@@ -30,6 +30,7 @@ const childModules: Record<string, unknown> = {
   "@/components/EditPriceDialog": { EditPriceDialog: noop },
   "@/components/BookingCrmSearch": { BookingCrmSearch: noop },
   "@/components/BookAgainDialog": { BookAgainDialog: noop },
+  "@/components/Launch27MoveDialog": { Launch27MoveDialog: noop },
   "@/components/VisitPaymentActions": { VisitPaymentActions },
   "@/components/BookingPaymentLinkActions": { BookingPaymentLinkActions: noop },
   "@shared/publicBookingPricing": { PUBLIC_BOOKING_PRICED_EXTRAS: {} },

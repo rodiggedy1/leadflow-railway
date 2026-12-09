@@ -17,7 +17,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, isNull } from "drizzle-orm";
 import {
   bookingAssignments, bookingCashAppPayments, bookingFunnelRecords, bookingNotificationDeliveries, bookingPaymentProfiles,
-  bookingSeries, bookings, cleanerPortalJobPhotos, cleanerPortalJobProgress, cleanerPortalJobSignoffs, confirmationCalls, leadflowBookingMessages,
+  bookingSeries, bookings, cleanerJobs, cleanerPortalJobPhotos, cleanerPortalJobProgress, cleanerPortalJobSignoffs, confirmationCalls, leadflowBookingMessages,
   leadflowJobPayrollAdjustments, leadflowJobs, opsChatMessages, schedulingTeams, type Booking, type LeadflowJob,
 } from "../drizzle/schema";
 import { effectiveNativeVisitAmount, nativeBookingManualAmountsSchema, type NativeBookingManualAmounts } from "../shared/nativeBookingManualAmounts";
@@ -50,7 +50,7 @@ export const LAUNCH27_MIGRATION_DEFAULT_DAYS = 45;
 export const LAUNCH27_MIGRATION_MAX_DAYS = NATIVE_RECURRENCE_HORIZON_DAYS;
 const TIME_ZONE = "America/New_York";
 const NATIVE_FIRST_ORIGIN = "native_booking";
-const ACTIVE_VISIT = ["assigned", "unassigned"];
+export const ACTIVE_VISIT = ["assigned", "unassigned"];
 
 // ── Source ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export type Launch27MigrationEntry = { date: string; booking: Launch27Booking };
@@ -84,12 +84,61 @@ export async function readLaunch27MigrationWindow(reader: Launch27MigrationReade
   return entries;
 }
 
+/**
+ * The window of upcoming Launch27 visits. It starts today (owner, 2026-12-09): today's visits migrate too, unless the team
+ * has already started or finished them (see withoutStartedVisits). Past visits are never migrated.
+ */
 export function migrationWindow(input: { startDate?: string; days?: number }, today = getEasternBusinessDate()) {
-  const startDate = input.startDate ?? addBusinessDays(today, 1);
-  if (startDate <= today) throw new Error("The migration window starts tomorrow at the earliest: today's and past visits stay as they are.");
+  const startDate = input.startDate ?? today;
+  if (startDate < today) throw new Error("The migration window can't start in the past: past visits stay as they are.");
   const days = Math.min(Math.max(Math.trunc(input.days ?? LAUNCH27_MIGRATION_DEFAULT_DAYS), 7), LAUNCH27_MIGRATION_MAX_DAYS);
   const dates = getConsecutiveBusinessDates(startDate, days);
   return { today, startDate, endDate: dates[dates.length - 1], days, dates };
+}
+
+const STARTED_STATUSES = ["completed", "complete", "on_the_way", "arrived", "in_progress", "started", "finishing_up", "wrapping_up", "issue_at_property"];
+
+/**
+ * Why a visit can't be moved or removed any more: the team is on the way, has arrived, started or finished it (team app,
+ * Day Board or field jobs list). Null when nobody has started it. Never moves, removes or migrates a finished cleaning.
+ */
+export async function visitStartedReason(db: Db | Tx, visit: { id: number | null; launch27BookingId: number | null; jobDate: string; bookingStatus?: string | null }): Promise<string | null> {
+  const status = String(visit.bookingStatus ?? "").trim().toLowerCase();
+  if (status === "completed" || status === "complete") return "This cleaning is finished.";
+  if (STARTED_STATUSES.includes(status)) return "The team has already started this cleaning.";
+  if (visit.id !== null) {
+    if ((await db.select({ id: cleanerPortalJobSignoffs.id }).from(cleanerPortalJobSignoffs).where(eq(cleanerPortalJobSignoffs.leadflowJobId, visit.id)).limit(1)).length)
+      return "This cleaning is finished (the team signed it off).";
+    const [progress] = await db.select({ jobStatus: cleanerPortalJobProgress.jobStatus, arrivedAt: cleanerPortalJobProgress.arrivedAt, startedAt: cleanerPortalJobProgress.startedAt })
+      .from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, visit.id)).limit(1);
+    if (progress && (progress.arrivedAt || progress.startedAt || STARTED_STATUSES.includes(String(progress.jobStatus ?? "").trim().toLowerCase())))
+      return String(progress.jobStatus).trim().toLowerCase() === "completed" ? "This cleaning is finished." : "The team has already started this cleaning.";
+  }
+  if (visit.launch27BookingId !== null) {
+    const fieldRows = await db.select({ jobStatus: cleanerJobs.jobStatus, bookingStatus: cleanerJobs.bookingStatus }).from(cleanerJobs)
+      .where(and(eq(cleanerJobs.bookingId, visit.launch27BookingId), eq(cleanerJobs.jobDate, visit.jobDate)));
+    for (const row of fieldRows) {
+      const job = String(row.jobStatus ?? "").trim().toLowerCase(), booking = String(row.bookingStatus ?? "").trim().toLowerCase();
+      if (job === "completed" || booking === "completed") return "This cleaning is finished.";
+      if (STARTED_STATUSES.includes(job)) return "The team has already started this cleaning.";
+    }
+  }
+  return null;
+}
+
+/** Today's Launch27 visits the team has started or finished stay in Launch27 (they finish there); every other visit is kept. */
+export async function withoutStartedVisits(db: Db | Tx, entries: Launch27MigrationEntry[], today: string): Promise<Launch27MigrationEntry[]> {
+  const todays = entries.filter(entry => entry.date <= today && isLaunch27BookingId(entry.booking?.id));
+  if (!todays.length) return entries;
+  const rows = await db.select({ id: leadflowJobs.id, launch27BookingId: leadflowJobs.launch27BookingId, bookingStatus: leadflowJobs.bookingStatus }).from(leadflowJobs)
+    .where(inArray(leadflowJobs.launch27BookingId, todays.map(entry => entry.booking.id)));
+  const started = new Set<number>();
+  for (const entry of todays) {
+    const row = rows.find(candidate => candidate.launch27BookingId === entry.booking.id);
+    if (await visitStartedReason(db, { id: row?.id ?? null, launch27BookingId: entry.booking.id, jobDate: entry.date, bookingStatus: row?.bookingStatus ?? entry.booking.bookingStatus }))
+      started.add(entry.booking.id);
+  }
+  return started.size ? entries.filter(entry => !started.has(entry.booking?.id)) : entries;
 }
 
 // ── Grouping into schedules ───────────────────────────────────────────────────────────────────────────────────────────
@@ -538,12 +587,12 @@ const BOOKING_FINGERPRINT_FIELDS = ["status", "recurrence", "requestedLocalDate"
   "paymentStatus", "paymentMethod"] as const;
 export const bookingFingerprint = (row: Partial<Booking>) => sha(JSON.stringify(BOOKING_FINGERPRINT_FIELDS.map(field => row[field] ?? null)));
 /** Columns a conversion changes, restored exactly on undo (review, payroll and activity data are never touched). */
-const RESTORED_FIELDS = ["origin", "bookingId", "bookingSeriesId", "jobDate", "serviceDateTime", "customerName", "customerPhone", "customerEmail", "jobAddress", "serviceName",
+export const RESTORED_FIELDS = ["origin", "bookingId", "bookingSeriesId", "jobDate", "serviceDateTime", "customerName", "customerPhone", "customerEmail", "jobAddress", "serviceName",
   "bedrooms", "bathrooms", "extras", "frequency", "bookingStatus", "teamName", "teamId", "customerNotes", "jobTotalCents", "hasStripeCard", "paymentBrand", "paymentLast4",
   "missingFromLaunch27At", "nextOccurrenceCreatedAt"] as const;
-const DATE_FIELDS = new Set(["missingFromLaunch27At", "nextOccurrenceCreatedAt"]);
+export const DATE_FIELDS = new Set(["missingFromLaunch27At", "nextOccurrenceCreatedAt"]);
 
-function affected(result: unknown): number {
+export function affected(result: unknown): number {
   const value = result as { affectedRows?: number } | [{ affectedRows?: number }];
   return Number((Array.isArray(value) ? value[0]?.affectedRows : value.affectedRows) ?? 0);
 }

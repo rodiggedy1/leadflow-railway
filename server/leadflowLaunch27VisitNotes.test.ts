@@ -46,6 +46,8 @@ beforeEach(() => {
   db = drizzle(async (sql, params) => {
     queries.push({ sql, params });
     if (sql.startsWith("select ") && sql.includes(" from `leadflow_launch27_visit_notes`")) return { rows: selectedRows(sql, notes) };
+    // "Move to LeadFlow" records (Launch27 jobs moved into a booking or removed as a copy): none here.
+    if (sql.startsWith("select ") && sql.includes(" from `ops_chat_messages`")) return { rows: [] };
     // Release 2: bookings migrated from Launch27 (source "launch27_migration"); none unless a test adds them.
     if (sql.startsWith("select ") && sql.includes(" from `bookings`")) {
       const ids = params.filter((value): value is number => typeof value === "number");

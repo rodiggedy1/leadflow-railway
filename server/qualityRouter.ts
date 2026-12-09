@@ -237,7 +237,7 @@ export async function syncNativeVisitsIntoCleanerJobs(db: any, dateStr: string, 
   const fed = await db.select({ id: cleanerJobs.id }).from(cleanerJobs).where(and(eq(cleanerJobs.jobDate, dateStr), sql`${cleanerJobs.bookingId} < 0`));
   // Release 2: Launch27 copies of migrated visits leave operations the same way (LeadFlow's visit is the operational one).
   let copies: Array<{ id: number }> = [];
-  if (registry.bookingIds.size) {
+  if (registry.bookingIds.size || registry.handledLaunch27Ids?.size) {
     const launch27Rows = await db.select({ id: cleanerJobs.id, bookingId: cleanerJobs.bookingId, phone: cleanerJobs.customerPhone, address: cleanerJobs.jobAddress,
       frequency: cleanerJobs.frequency, serviceType: cleanerJobs.serviceType, bookingStatus: cleanerJobs.bookingStatus }).from(cleanerJobs)
       .where(and(eq(cleanerJobs.jobDate, dateStr), sql`${cleanerJobs.bookingId} > 0`, ne(cleanerJobs.bookingStatus, "rescheduled")));

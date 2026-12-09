@@ -27,7 +27,9 @@ import { getEasternBusinessDate } from "./leadflowJobsService";
 
 const MAX_DATES = 40;
 
-export async function refreshNativeOperations(input: { bookingIds?: number[]; visitIds?: number[] }, by: string): Promise<{ dates: string[]; errors: string[] }> {
+export async function refreshNativeOperations(input: { bookingIds?: number[]; visitIds?: number[] }, by: string,
+  // Launch27 migration (owner, 2026-12-09: nothing is sent to teams): the visits only go on the list, no new-assignment text.
+  options: { assignmentText?: boolean } = {}): Promise<{ dates: string[]; errors: string[] }> {
   const out = { dates: [] as string[], errors: [] as string[] };
   try {
     const db = await getDb();
@@ -53,7 +55,7 @@ export async function refreshNativeOperations(input: { bookingIds?: number[]; vi
       const hadRows = fedDates.includes(date) || (await db.select({ id: cleanerJobs.id }).from(cleanerJobs).where(eq(cleanerJobs.jobDate, date)).limit(1)).length > 0;
       if (!hadRows && !checkDates.includes(date)) continue;
       try {
-        const result = await feedNativeDate(db, date, by, hadRows || date === today ? new Set(ids) : new Set());
+        const result = await feedNativeDate(db, date, by, options.assignmentText !== false && (hadRows || date === today) ? new Set(ids) : new Set());
         out.dates.push(date);
         out.errors.push(...result.errors);
       } catch (error) {

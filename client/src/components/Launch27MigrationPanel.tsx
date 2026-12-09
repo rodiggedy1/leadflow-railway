@@ -28,9 +28,10 @@ export default function Launch27MigrationPanel() {
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmed, setConfirmed] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"all" | "ready" | "needs_confirmation" | "blocked" | "migrated">("all");
+  const [filter, setFilter] = useState<"all" | "ready" | "needs_confirmation" | "blocked">("all");
   const data = preview.data;
-  const schedules = useMemo(() => (data?.schedules ?? []).filter(row => filter === "all" || row.status === filter), [data, filter]);
+  // Customers already in LeadFlow aren't listed (owner, 2026-12-09); the totals line still counts them.
+  const schedules = useMemo(() => (data?.schedules ?? []).filter(row => row.status !== "migrated" && (filter === "all" || row.status === filter)), [data, filter]);
   const selectable = (key: string) => data?.schedules.some(row => row.key === key && (row.status === "ready" || row.status === "needs_confirmation")) ?? false;
   const toggle = (list: string[], key: string) => list.includes(key) ? list.filter(item => item !== key) : [...list, key];
   const runPreview = () => { setSelected([]); setConfirmed([]); preview.mutate({ days }); };
@@ -55,7 +56,7 @@ export default function Launch27MigrationPanel() {
         {status.isLoading ? <Loader2 className="settings-live-loader animate-spin" /> : status.isError ? <div className="settings-live-empty">Only admin staff can use the migration tool.</div> : <>
           <article className="settings-live-field"><div><b>Launch27 source</b><p>{status.data?.source === "launch27" ? "Live Launch27 (read only)." : "Not available: Launch27 isn't connected here."}</p></div></article>
           <article className="settings-live-field"><div><b>Recurring visits</b><p>{status.data?.recurringVisitsOn ? "On: LeadFlow adds each migrated customer's later visits." : "Off. Turn on Recurring visits (General tab) before migrating: migrated customers rely on it for their visits after the Launch27 dates."}</p></div></article>
-          <article className="settings-live-field"><div><b>Preview window</b><p>Upcoming Launch27 visits from tomorrow. A longer window reads Launch27 for more days.</p></div>
+          <article className="settings-live-field"><div><b>Preview window</b><p>Upcoming Launch27 visits from today. Today's visits are included unless the team has already started or finished them. A longer window reads Launch27 for more days.</p></div>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <select aria-label="Preview window" value={days} onChange={event => setDays(Number(event.target.value))}>{[14, 30, 45, 60, 90].map(value => <option key={value} value={value}>{value} days</option>)}</select>
               <button type="button" className="settings-save" disabled={preview.isPending || !status.data?.source} onClick={runPreview}>{preview.isPending ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}Preview</button>
@@ -67,11 +68,11 @@ export default function Launch27MigrationPanel() {
     {data && <section className="settings-card" aria-label="Migration preview">
       <header><div><span>Preview · live Launch27 · {dayLabel(data.window.startDate)} – {dayLabel(data.window.endDate)}</span>
         <h2>{data.schedules.length} schedule{data.schedules.length === 1 ? "" : "s"}</h2>
-        <p>{data.totals.ready} ready · {data.totals.needs_confirmation} to confirm · {data.totals.blocked} need review · {data.totals.migrated} already in LeadFlow. Nothing has been changed.</p></div>
+        <p>{data.totals.ready} ready · {data.totals.needs_confirmation} to confirm · {data.totals.blocked} need review · {data.totals.migrated} already in LeadFlow (not listed). Nothing has been changed.</p></div>
         <button type="button" className="settings-save" disabled={!selected.filter(selectable).length || migrate.isPending || !data.recurringVisitsOn} onClick={() => void runMigrate()}>
           {migrate.isPending ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}Migrate selected ({selected.filter(selectable).length})</button></header>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "0 0 10px" }}>
-        {(["all", "ready", "needs_confirmation", "blocked", "migrated"] as const).map(value => <button key={value} type="button" className={`settings-quiet ${filter === value ? "is-active" : ""}`} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === "all" ? "All" : STATUS[value].label}</button>)}
+        {(["all", "ready", "needs_confirmation", "blocked"] as const).map(value => <button key={value} type="button" className={`settings-quiet ${filter === value ? "is-active" : ""}`} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === "all" ? "All" : STATUS[value].label}</button>)}
         <button type="button" className="settings-quiet" onClick={() => setSelected(data.schedules.filter(row => row.status === "ready").map(row => row.key))}>Select all ready</button>
       </div>
       <div className="settings-pay-list" role="list">
@@ -141,5 +142,33 @@ export default function Launch27MigrationPanel() {
       {undo.data && <div style={{ paddingTop: 10 }} aria-label="Last undo results">{undo.data.map(outcome => <small key={outcome.bookingId} style={{ display: "block", color: outcome.result === "undone" ? "#0f7b3f" : "#b42318" }}>
         {outcome.publicBookingNumber} · {outcome.customerName}: {outcome.result === "undone" ? "undone" : outcome.result === "already_undone" ? "already undone" : `not undone: ${outcome.reasons.join(" ")}`}</small>)}</div>}
     </section>
+
+    {/* Move to LeadFlow from the Booking CRM (owner-approved 2026-12-09): each job added to a booking or removed as a copy, with its undo. */}
+    {status.isSuccess && <MovedLaunch27Jobs />}
+  </section>;
+}
+
+function MovedLaunch27Jobs() {
+  const utils = trpc.useUtils();
+  const records = trpc.launch27Migration.moveRecords.useQuery(undefined, { retry: false });
+  const undo = trpc.launch27Migration.undoMove.useMutation({
+    onError: error => toast.error(error.message),
+    onSuccess: () => toast.success("Undone."),
+    onSettled: () => void utils.launch27Migration.moveRecords.invalidate(),
+  });
+  const rows = records.data ?? [];
+  return <section className="settings-card" aria-label="Launch27 jobs moved from the Booking CRM">
+    <header><div><span>Undo</span><h2>Launch27 jobs moved from the Booking CRM</h2>
+      <p>Jobs added to a LeadFlow booking or removed as a duplicate with "Move to LeadFlow". Put back restores a removed copy exactly; Undo turns an added appointment back into the Launch27 job it was, while nothing has happened to it since.</p></div></header>
+    <div className="settings-pay-list">
+      {rows.map(row => <article key={row.id} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+        <div><b>{row.customerName} · {dayLabel(row.date)}</b>
+          <small style={{ display: "block" }}>{row.kind === "moved" ? `Added to ${row.publicBookingNumber}` : "Launch27 copy removed"} · by {row.by} · {new Date(row.at).toLocaleString()}{row.undoneAt ? ` · undone ${new Date(row.undoneAt).toLocaleString()}` : ""}</small></div>
+        {!row.undoneAt && <button type="button" className="settings-quiet" disabled={undo.isPending}
+          onClick={() => { if (window.confirm(row.kind === "moved" ? `Turn ${row.customerName}'s ${row.date} appointment back into a Launch27 job?` : `Put back ${row.customerName}'s Launch27 job of ${row.date}?`)) undo.mutate({ recordId: row.id }); }}>
+          <Undo2 size={14} />{row.kind === "moved" ? "Undo" : "Put back"}</button>}
+      </article>)}
+      {!rows.length && <div className="settings-live-empty">{records.isLoading ? "Loading…" : "None yet."}</div>}
+    </div>
   </section>;
 }
