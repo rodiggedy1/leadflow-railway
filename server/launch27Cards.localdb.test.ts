@@ -145,7 +145,9 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     const status = (b: number) => result.rows.find((row: any) => row.bookingId === b);
     expect(status(ready.b)).toMatchObject({ status: "ready", card: { last4: "4242", from: "launch27" } });
     expect(status(legacy.b)).toMatchObject({ status: "ready", card: { last4: "0005" } });
-    expect(status(expired.b)).toMatchObject({ status: "expired", card: { last4: "0001" } });
+    // A card whose saved expiry date has passed is still used (owner, 2026-12-10): Stripe is the real test.
+    expect(status(expired.b)).toMatchObject({ status: "ready", expiryPassed: true, card: { last4: "0001" } });
+    expect(status(ready.b)?.expiryPassed).toBe(false);
     expect(status(none.b)?.status).toBe("no_card");
     expect(status(gone.b)?.status).toBe("not_found");
     expect(status(two.b)?.status).toBe("review");
@@ -156,6 +158,66 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     expect(stripeWrites()).toEqual([]);
     expect(JSON.stringify(await db.select().from(bookingPaymentProfiles))).toBe(before);
     expect(network.calls).toEqual([]);
+  });
+
+  it("An old or missing expiry date doesn't stop a card: it is brought over with a warning; a current card is still preferred; a real decline is recorded like any decline", async () => {
+    const yy = String(PAST[1]).slice(-2);
+    const old = await migratedCustomer("cus_olddate");                // Launch27 default card, saved date passed
+    fake.state.customers.set("cus_olddate", { id: "cus_olddate", invoice_settings: { default_payment_method: "pm_olddate" } }); card("pm_olddate", "cus_olddate", "1018", PAST);
+    const nodate = await migratedCustomer("cus_nodate");               // Stripe has no expiry date at all
+    fake.state.customers.set("cus_nodate", { id: "cus_nodate", invoice_settings: { default_payment_method: "pm_nodate" } });
+    fake.state.methods.set("pm_nodate", { id: "pm_nodate", type: "card", customer: "cus_nodate", card: { brand: "amex", last4: "2020" } });
+    const ownOld = await migratedCustomer(null);                       // only a LeadFlow-saved card, date passed
+    card("pm_own_old", "cus_own_old", "3030", PAST);
+    await db.insert(stripeCustomers).values({ phone: ownOld.phone, name: "x", stripeCustomerId: "cus_own_old", stripePaymentMethodId: "pm_own_old", cardBrand: "visa", cardLast4: "3030", cardExpMonth: PAST[0], cardExpYear: PAST[1] } as any);
+    const prefer = await migratedCustomer("cus_prefer_l27");          // LeadFlow card date passed, Launch27 card current → Launch27's
+    fake.state.customers.set("cus_prefer_l27", { id: "cus_prefer_l27", invoice_settings: { default_payment_method: "pm_prefer_l27" } }); card("pm_prefer_l27", "cus_prefer_l27", "4040", FUTURE);
+    card("pm_prefer_own", "cus_prefer_own", "5050", PAST);
+    await db.insert(stripeCustomers).values({ phone: prefer.phone, name: "x", stripeCustomerId: "cus_prefer_own", stripePaymentMethodId: "pm_prefer_own", cardBrand: "visa", cardLast4: "5050", cardExpMonth: PAST[0], cardExpYear: PAST[1] } as any);
+
+    const api = await migration();
+    const checked = await api.checkCards();
+    const row = (b: number) => checked.rows.find((item: any) => item.bookingId === b)!;
+    expect(row(old.b)).toMatchObject({ status: "ready", expiryPassed: true, card: { last4: "1018", from: "launch27" } });
+    expect(row(old.b).reason).toContain(`(01/${yy}) has passed; Stripe may still charge it.`);
+    expect(row(nodate.b)).toMatchObject({ status: "ready", expiryPassed: true, card: { last4: "2020" } });
+    expect(row(nodate.b).reason).toContain("Stripe has no expiry date for it");
+    expect(row(ownOld.b)).toMatchObject({ status: "ready", expiryPassed: true, card: { last4: "3030", from: "leadflow" } });
+    expect(row(prefer.b)).toMatchObject({ status: "ready", expiryPassed: false, card: { last4: "4040", from: "launch27" } });
+    expect(checked.totals.expired).toBe(0);
+    expect(stripeWrites()).toEqual([]);
+
+    // Bring over works for all of them (nothing charged, nothing sent); Check cards then shows them on file with the warning.
+    const outcomes = await api.bringOverCards({ bookingIds: [old.b, nodate.b, ownOld.b], confirmed: true });
+    expect(outcomes.map((outcome: any) => outcome.result)).toEqual(["brought_over", "brought_over", "brought_over"]);
+    expect(await profileOf(old.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_olddate", cardLast4: "1018", cardExpMonth: PAST[0], cardExpYear: PAST[1] });
+    expect(await profileOf(nodate.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_nodate", cardExpMonth: null, cardExpYear: null });
+    const after = await api.checkCards();
+    const onFile = after.rows.find((item: any) => item.bookingId === old.b)!;
+    expect(onFile).toMatchObject({ status: "on_file", expiryPassed: true, card: { last4: "1018" } });
+    expect(onFile.reason).toContain("has passed; Stripe may still charge it.");
+    expect(stripeWrites()).toEqual([]);
+    expect(network.calls).toEqual([]);
+
+    // Charging it: Stripe decides. Approved → a normal hold; a real decline → recorded as failed, nothing held or charged.
+    await api.setBilling({ inLeadflow: true, confirmed: true });
+    const pay = await payments();
+    const [, visit2, visit3] = await visitsOf(old.b);
+    const held = await pay.visits.preauthorize({ bookingId: old.b, jobId: visit2.id, expectedAmountCents: visit2.jobTotalCents, confirmed: true });
+    expect(held.status).toBe("authorized");
+    expect(fake.state.calls.filter(call => call.op === "paymentIntents.create").at(-1)!.args[0]).toMatchObject({ payment_method: "pm_olddate", customer: "cus_olddate" });
+    await pay.visits.release({ bookingId: old.b, paymentId: held.id, confirmed: true });
+    fake.state.nextCreate = () => Object.assign(new Error("Your card has expired."), { statusCode: 402, type: "StripeCardError", code: "expired_card" });
+    const declined = await pay.visits.preauthorize({ bookingId: old.b, jobId: visit3.id, expectedAmountCents: visit3.jobTotalCents, confirmed: true });
+    expect(declined).toMatchObject({ status: "failed" });
+    expect((await pay.visits.forBooking({ bookingId: old.b })).visits.find((v: any) => v.jobId === visit3.id)?.payment).toMatchObject({ status: "failed" });
+    expect(fake.state.calls.filter(call => call.op === "paymentIntents.capture")).toHaveLength(0);
+    expect(network.calls).toEqual([]);
+    await api.setBilling({ inLeadflow: false, confirmed: true });
+
+    // Undo still works for a brought-over old-date card that was never charged.
+    expect((await api.undoCards({ bookingIds: [nodate.b], confirmed: true }))[0].result).toBe("undone");
+    expect((await profileOf(nodate.b)).paymentStatus).toBe("not_started");
   });
 
   it("Bring over: the ready card becomes the booking's card on file (nothing charged, nothing sent); undo puts everything back exactly", async () => {
