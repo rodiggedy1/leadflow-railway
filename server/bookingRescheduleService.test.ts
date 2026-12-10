@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
 import { bookings, leadflowJobs, type LeadflowJob } from "../drizzle/schema";
 import { rescheduleOperationalBooking, type BookingRescheduleTransaction } from "./bookingRescheduleService";
@@ -103,6 +103,9 @@ let db: MemoryDb;
 beforeEach(() => { db = new MemoryDb(); db.rows.leadflow_jobs = [job()]; mocks.getDb.mockResolvedValue(db); });
 
 describe("transactional operational rescheduling", () => {
+  // Past visits never move (owner, 2026-12-10): these invented visits are dated Oct/Nov 2026, so the clock is set before them.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-01T16:00:00Z")); });
+  afterEach(() => { vi.useRealTimers(); });
   it("extracts exactly the old worker mapping without retaining its source series ID", () => {
     const source = job({ bookingId: 88, bookingSeriesId: 55, bookingStatus: "unassigned" });
     expect(buildRecurringLeadflowJobValues(source, "2026-11-06", 17000)).toEqual({
@@ -272,5 +275,61 @@ describe("transactional operational rescheduling", () => {
   it("returns a no-op without claiming recurrence when schedule is unchanged", async () => {
     expect(await db.transaction(tx => rescheduleOperationalBooking(tx, input({ requestedLocalDate: "2026-10-30", requestedLocalTime: "09:00", mode: undefined })))).toEqual({ movedCount: 0, selectedJobId: 10, continuationCreated: false });
     expect(db.writes).toEqual([]);
+  });
+});
+
+// Past visits never move (owner, 2026-12-10). On Dec 6 a "This and future appointments" change moved the Dec 3 visit, which
+// had already been cleaned, to Dec 9. A visit dated before today keeps its date; today's and later visits still move.
+describe("past visits cannot be rescheduled (owner, 2026-12-10)", () => {
+  const series = () => [
+    job({ id: 20, origin: "native_booking", bookingId: 88, jobDate: "2026-12-03", serviceDateTime: "2026-12-03T19:30:00.000Z" }),
+    job({ id: 21, origin: "native_booking", bookingId: 88, jobDate: "2026-12-07", serviceDateTime: "2026-12-07T19:30:00.000Z" }),
+    job({ id: 22, origin: "native_booking", bookingId: 88, jobDate: "2026-12-14", serviceDateTime: "2026-12-14T19:30:00.000Z" }),
+  ];
+  const move = (overrides: Partial<Parameters<typeof rescheduleOperationalBooking>[1]>) =>
+    db.transaction(tx => rescheduleOperationalBooking(tx, { jobId: 20, previousLocalDate: "2026-12-03", requestedLocalDate: "2026-12-09",
+      requestedLocalTime: "12:30", today: "2026-12-06", ...overrides }));
+
+  it.each(["visit", "subsequent"] as const)("refuses the Dec 6 case (%s): the past Dec 3 visit and every later visit stay exactly as they were", async mode => {
+    db.rows.leadflow_jobs = series();
+    const before = structuredClone(db.jobs);
+    await expect(move({ mode })).rejects.toThrow("Past visits cannot be rescheduled.");
+    expect(db.jobs).toEqual(before);
+    expect(db.writes).toEqual([]);
+  });
+  it("refuses a past visit whatever its status (not marked completed, unassigned) and a past one-time visit", async () => {
+    db.rows.leadflow_jobs = [job({ id: 20, bookingId: 88, jobDate: "2026-12-03", serviceDateTime: "2026-12-03T19:30:00.000Z", bookingStatus: "unassigned", frequency: "One-time" })];
+    await expect(move({ mode: "visit" })).rejects.toThrow("Past visits cannot be rescheduled.");
+    expect(db.writes).toEqual([]);
+  });
+  it("still moves today's visit", async () => {
+    db.rows.leadflow_jobs = series();
+    const result = await move({ jobId: 21, previousLocalDate: "2026-12-07", requestedLocalDate: "2026-12-08", today: "2026-12-07", mode: "visit" });
+    expect(result.movedCount).toBe(1);
+    expect(db.jobs.find(row => row.id === 21)!.jobDate).toBe("2026-12-08");
+  });
+  it("This and future from an upcoming visit moves it and the later visits, never the past one", async () => {
+    db.rows.leadflow_jobs = series();
+    const result = await move({ jobId: 21, previousLocalDate: "2026-12-07", requestedLocalDate: "2026-12-13", mode: "subsequent" });
+    expect(result.movedCount).toBe(2);
+    expect(db.jobs.map(row => [row.id, row.jobDate])).toEqual([[20, "2026-12-03"], [21, "2026-12-13"], [22, "2026-12-20"]]);
+  });
+  it("uses today's New York date when none is given", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-07T03:30:00Z")); // still Dec 6 in New York
+      db.rows.leadflow_jobs = series();
+      await expect(move({ today: undefined, mode: "subsequent" })).rejects.toThrow("Past visits cannot be rescheduled.");
+      db.rows.leadflow_jobs = [job({ id: 20, bookingId: 88, jobDate: "2026-12-06", serviceDateTime: "2026-12-06T19:30:00.000Z", frequency: "One-time" })];
+      const result = await move({ today: undefined, previousLocalDate: "2026-12-06", mode: "visit" });
+      expect(result.movedCount).toBe(1);
+    } finally { vi.useRealTimers(); }
+  });
+  it("every route that moves a visit goes through this check: Booking CRM, Day Board and the AI", async () => {
+    const { readFileSync } = await import("node:fs");
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    expect(read("./bookingsRouter.ts")).toContain("const rescheduled = await rescheduleOperationalBooking(tx, {");
+    expect(read("./leadflowJobsRouter.ts")).toContain("await rescheduleOperationalBooking(tx, {");
+    expect(read("./instinct/claudeBookingActions.ts")).toContain("await rescheduleOperationalBooking(tx, { jobId: job.id, previousLocalDate: job.jobDate");
   });
 });
