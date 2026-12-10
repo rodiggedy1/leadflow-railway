@@ -148,6 +148,35 @@ run("Instinct books new cleanings by text (real local TiDB)", { timeout: 300_000
     expect((await bookingOf(a.booking!.bookingId)).status).toBe("needs_attention");
   });
 
+  // Owner, 2026-12-10 (item 9): a team on the earlier booking does not stop the customer's change; the new booking keeps it.
+  it("a change by text replaces the earlier booking with or without a team; the new booking and its visit keep the team", async () => {
+    const TEAM = { teamId: 4343, teamName: "Text Team (fictional)" };
+    for (const team of [true, false]) {
+      const c = conversation(true);
+      const a = await c.say("Rosa Prueba, deep clean 3 bed 2 bath, 45 Invented Lane Testville DE 19901, 7am, no extras", fields("07:00"));
+      const placement = await import("../bookingSchedulePlacement");
+      await placement.placeBookedBookingOnSchedule(a.booking!.bookingId);
+      if (team) {
+        const now = new Date();
+        await db.insert(bookingAssignments).values({ bookingId: a.booking!.bookingId, ...TEAM, status: "assigned", assignedAt: now, createdAt: now, updatedAt: now });
+        await db.update(bookings).set({ assignmentStatus: "assigned" }).where(eq(bookings.id, a.booking!.bookingId));
+        await db.update(leadflowJobs).set({ ...TEAM, bookingStatus: "assigned" }).where(eq(leadflowJobs.bookingId, a.booking!.bookingId));
+      }
+      const b = await c.say("Actually 7:30am please", { requestedLocalTime: "07:30" });
+      expect(b.booking!.replacedBookingIds, `team ${team}`).toEqual([a.booking!.bookingId]);
+      expect((await bookingOf(a.booking!.bookingId)).status).toBe("cancelled");
+      expect(await bookingOf(b.booking!.bookingId), `team ${team}`).toMatchObject({ status: "needs_attention", assignmentStatus: team ? "assigned" : "unassigned" });
+      const assignments = await db.select().from(bookingAssignments).where(eq(bookingAssignments.bookingId, b.booking!.bookingId));
+      expect(assignments, `team ${team}`).toEqual(team ? [expect.objectContaining({ ...TEAM, status: "assigned" })] : []);
+      await placement.placeBookedBookingOnSchedule(b.booking!.bookingId);
+      expect(await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, b.booking!.bookingId)), `team ${team}`)
+        .toEqual([expect.objectContaining({ bookingStatus: team ? "assigned" : "unassigned", teamId: team ? TEAM.teamId : null })]);
+      expect((await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, a.booking!.bookingId)))[0].bookingStatus).toBe("cancelled");
+      const notes = (await db.select().from(opsChatMessages)).map((row: any) => JSON.stringify(row.metadata ?? "") + (row.body ?? "")).join("\n");
+      if (team) expect(notes).toContain("The team (Text Team (fictional)) is on the new booking.");
+    }
+  });
+
   // Owner, 2026-12-10 (item 5): a team does not stop the customer updating a booking-link booking before paying.
   it("the customer can update a booking-link booking before paying, with or without a team; the team stays on it", async () => {
     const { persistCanonicalBooking } = await import("../canonicalBookingPersistence");
