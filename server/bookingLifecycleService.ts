@@ -398,6 +398,9 @@ export async function syncNativeBookingOperationalProjection(
       bookingSeriesId: null,
       bookingStatus: "assigned",
       ...operationalJob,
+    // One rule for when a booking gets its visit, team or not (owner, 2026-12-10): only once it is really booked (see
+    // placeableWithoutTeam). A booking still at the payment step gets its visit, with this team, when that step finishes.
+    if (!placeableWithoutTeam(booking, today)) return;
     });
   }
 

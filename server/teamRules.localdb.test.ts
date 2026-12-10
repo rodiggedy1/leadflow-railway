@@ -70,4 +70,29 @@ run("Having a team changes nothing (real local TiDB)", { timeout: 300_000 }, () 
     }
   });
 
+  it("6. a booking still at the payment step gets no visit, team or not; once booked it gets one (with its team)", async () => {
+    for (const team of [true, false]) {
+      const b = await booking({ team, status: "pending_payment" });   // a public booking waiting at the payment step
+      await project(b, team);
+      expect(await visitsOf(b), `team ${team}`).toHaveLength(0);
+      await db.update(bookings).set({ status: "needs_attention" }).where(eq(bookings.id, b));   // the payment step finished
+      expect(await db.transaction(async (tx: any) => (await L()).placeNativeBookingOnSchedule(tx, b))).toBe(true);
+      expect(await visitsOf(b), `team ${team}`).toEqual([expect.objectContaining({ bookingStatus: team ? "assigned" : "unassigned", teamId: team ? TEAM.teamId : null })]);
+    }
+  });
+
+  it("6. a past-dated or Launch27-migrated booking gets no visit from a save, team or not; a staff booking waiting for the card does", async () => {
+    for (const team of [true, false]) {
+      const past = await booking({ team, date: addDays(today(), -3) });
+      await project(past, team);
+      expect(await visitsOf(past), `past, team ${team}`).toHaveLength(0);
+      const migrated = await booking({ team, source: "launch27_migration" });
+      await project(migrated, team);
+      expect(await visitsOf(migrated), `migrated, team ${team}`).toHaveLength(0);
+      const staff = await booking({ team, status: "pending_payment", agent: true });
+      await project(staff, team);
+      expect(await visitsOf(staff), `staff, team ${team}`).toEqual([expect.objectContaining({ bookingStatus: team ? "assigned" : "unassigned" })]);
+    }
+  });
+
 });
