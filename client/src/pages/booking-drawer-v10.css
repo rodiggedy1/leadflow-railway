@@ -335,3 +335,21 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-t
   aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-option { grid-column: 1; grid-row: 2; }
   aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-portal-actions { grid-column: 2; grid-row: 2; }
 }
+
+/* Extras picker as compact tiles, up to three per row (owner, 2026-12-10). Same steppers; layout only. */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras .bcr-extra-editor-grid { margin-top: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item { min-height: 0; padding: 9px 10px 9px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid rgba(148,164,189,.14); border-radius: 10px; background: rgba(148,164,189,.04); transition: border-color .15s ease, background .15s ease; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item:hover { border-color: rgba(148,164,189,.26); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item.selected { border-color: rgba(164,178,255,.55); background: rgba(83,104,237,.14); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item > span { min-width: 0; display: grid; gap: 1px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item strong { overflow: visible; color: var(--v10-text); font-size: 13px; font-weight: 500; line-height: 17px; text-overflow: clip; white-space: normal; overflow-wrap: break-word; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item small { color: #8593ab; font-size: 12px; line-height: 16px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-stepper { flex: none; display: flex; align-items: center; border: 0; border-radius: 8px; background: #0e131c; overflow: hidden; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-stepper button { width: 26px; height: 26px; padding: 0; border: 0; background: transparent; color: #c7d1e3; font-size: 15px; line-height: 1; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-stepper button:hover:not(:disabled) { background: rgba(148,164,189,.14); color: #fff; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-stepper button:disabled { opacity: .3; cursor: default; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-stepper b { min-width: 18px; color: var(--v10-text); font-size: 12px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item:not(.selected) .bcr-extra-stepper b { color: #66738a; }
+@media (max-width: 650px) {
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras .bcr-extra-editor-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; }
+}
