@@ -91,8 +91,9 @@ export default function Launch27CardsSection() {
               <b>{row.customerName}</b> <small style={{ color: STATUS[row.status as Status].tone, fontWeight: 600 }}>· {STATUS[row.status as Status].label}</small>
               <small style={{ display: "block" }}>{row.publicBookingNumber} · {row.customerPhone}{row.card ? ` · ${row.card.brand ?? "Card"} ending ${row.card.last4}, expires ${expiry(row.card)} (${row.card.from === "leadflow" ? "saved in LeadFlow" : "from Launch27"})` : ""}</small>
               <small style={{ display: "block" }}>{row.reason}</small>
+              {row.expiryPassed && <small style={{ display: "block", color: "#9a6700", fontWeight: 600 }}>Old expiry date: brought over anyway. If Stripe declines it, send the customer a card link.</small>}
             </div>
-            {(row.status === "expired" || row.status === "no_card" || row.status === "not_found" || row.status === "review") &&
+            {(row.status === "expired" || row.status === "no_card" || row.status === "not_found" || row.status === "review" || row.expiryPassed) &&
               <button type="button" className="settings-quiet" disabled={cardLink.isPending} onClick={() => void copyLink(row)}><Copy size={14} />Copy card link</button>}
             {row.broughtOverAt && (row.status === "on_file" || row.status === "expired") &&
               <button type="button" className="settings-quiet" disabled={undo.isPending} onClick={() => void runUndo(row.bookingId, row.customerName)}><Undo2 size={14} />Undo</button>}
@@ -101,7 +102,7 @@ export default function Launch27CardsSection() {
         </div>
         {bringOver.data && <div style={{ paddingTop: 10 }} aria-label="Last bring-over results">{bringOver.data.map(outcome => <small key={outcome.bookingId} style={{ display: "block", color: outcome.result === "brought_over" ? "#0f7b3f" : "#b42318" }}>
           {outcome.publicBookingNumber} · {outcome.customerName}: {outcome.result === "brought_over" ? `card ending ${outcome.last4} on file` : `not brought over: ${outcome.reason}`}</small>)}</div>}
-        <p style={{ fontSize: 12, paddingTop: 10 }}>For expired or missing cards, "Copy card link" copies a secure link for you to send the customer yourself; LeadFlow sends nothing. When they save a card, press Check cards again.</p>
+        <p style={{ fontSize: 12, paddingTop: 10 }}>For missing cards, or a card Stripe declines, "Copy card link" copies a secure link for you to send the customer yourself; LeadFlow sends nothing. When they save a card, press Check cards again. A card whose saved expiry date has passed is still brought over: banks often keep approving it, so Stripe is the real test.</p>
       </>}
     </section>
   </>;

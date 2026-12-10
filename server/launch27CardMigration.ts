@@ -50,6 +50,8 @@ export type CardStatus = "on_file" | "ready" | "expired" | "no_card" | "not_foun
 export type CardCheckRow = {
   bookingId: number; publicBookingNumber: string; customerName: string; customerPhone: string; status: CardStatus; reason: string;
   card: Omit<FoundCard, "stripeCustomerId" | "stripePaymentMethodId"> | null; broughtOverAt: string | null;
+  /** The card's saved expiry date has passed (or is missing). It is still used: Stripe is the real test (owner, 2026-12-10). */
+  expiryPassed: boolean;
 };
 type LinkRecord = {
   version: 1; bookingId: number; publicBookingNumber: string; customerName: string; linkedAt: string; linkedBy: Actor; card: FoundCard;
@@ -127,15 +129,20 @@ async function migratedBookings(db: Db | Tx, bookingIds?: number[]): Promise<Mig
   return rows.filter(row => getLaunch27MigrationMarker(row.priceSnapshot));
 }
 
-/** The card LeadFlow would use for one migrated booking (reads only). */
+/**
+ * The card LeadFlow would use for one migrated booking (reads only).
+ * A card whose saved expiry date has passed (or has no date) is still used (owner, 2026-12-10): banks often keep approving
+ * saved-card charges after a reissue, so the date Stripe shows is not the test; a real decline is handled like any decline.
+ * A card with a current date is still preferred over one whose date has passed.
+ */
 export async function evaluateCard(db: Db, stripe: CardStripe, booking: MigratedBooking, now = new Date()): Promise<{ status: CardStatus; reason: string; card: FoundCard | null }> {
   const [profile] = await db.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1);
-  if (profile && profile.paymentStatus !== "not_started" && profile.stripePaymentMethodId && profile.cardLast4)
-    return { status: cardExpired({ expMonth: profile.cardExpMonth, expYear: profile.cardExpYear }, now) ? "expired" : "on_file",
-      reason: cardExpired({ expMonth: profile.cardExpMonth, expYear: profile.cardExpYear }, now) ? "The card on file has expired: send the customer a card link."
-        : profile.consentVersion === LAUNCH27_CARD_CONSENT_VERSION ? "Card brought over from Launch27." : "Card already saved in LeadFlow.",
-      card: { from: profile.consentVersion === LAUNCH27_CARD_CONSENT_VERSION ? "launch27" : "leadflow", stripeCustomerId: profile.stripeCustomerId ?? "",
-        stripePaymentMethodId: profile.stripePaymentMethodId, brand: profile.cardBrand, last4: profile.cardLast4, expMonth: profile.cardExpMonth, expYear: profile.cardExpYear } };
+  if (profile && profile.paymentStatus !== "not_started" && profile.stripePaymentMethodId && profile.cardLast4) {
+    const fromLaunch27 = profile.consentVersion === LAUNCH27_CARD_CONSENT_VERSION;
+    const card: FoundCard = { from: fromLaunch27 ? "launch27" : "leadflow", stripeCustomerId: profile.stripeCustomerId ?? "",
+      stripePaymentMethodId: profile.stripePaymentMethodId, brand: profile.cardBrand, last4: profile.cardLast4, expMonth: profile.cardExpMonth, expYear: profile.cardExpYear };
+    return { status: "on_file", reason: (fromLaunch27 ? "Card brought over from Launch27." : "Card already saved in LeadFlow.") + oldDateNote(card, now), card };
+  }
   if (!profile || profile.paymentStatus !== "not_started" || profile.stripeCustomerId || profile.stripePaymentMethodId || profile.stripeSetupIntentId || profile.stripePaymentIntentId)
     return { status: "review", reason: "This booking's LeadFlow payment record isn't in its starting state; check it in the booking.", card: null };
   const own = await leadflowCard(db, stripe, booking.customerPhone);
@@ -144,9 +151,17 @@ export async function evaluateCard(db: Db, stripe: CardStripe, booking: Migrated
   const fromLaunch27 = marker?.stripeCustomerId ? await launch27Card(stripe, marker.stripeCustomerId)
     : { card: null, status: "not_found" as const, reason: "Launch27 had no Stripe customer for this customer." };
   if (fromLaunch27.card && !cardExpired(fromLaunch27.card, now)) return fromLaunch27;
-  const expired = fromLaunch27.card ?? own;
-  if (expired) return { status: "expired", reason: `The ${expired.from === "leadflow" ? "LeadFlow" : "Launch27"} card has expired: send the customer a card link.`, card: expired };
+  const oldDate = fromLaunch27.card ?? own;
+  if (oldDate) return { status: "ready", reason: `${oldDate.from === "leadflow" ? "Card the customer saved in LeadFlow." : fromLaunch27.reason}${oldDateNote(oldDate, now)}`, card: oldDate };
   return fromLaunch27;
+}
+
+/** " Its saved expiry date (06/26) has passed; Stripe may still charge it." — empty for a card with a current date. */
+function oldDateNote(card: { expMonth: number | null; expYear: number | null }, now: Date): string {
+  if (!cardExpired(card, now)) return "";
+  return card.expMonth && card.expYear
+    ? ` Its saved expiry date (${String(card.expMonth).padStart(2, "0")}/${String(card.expYear).slice(-2)}) has passed; Stripe may still charge it.`
+    : " Stripe has no expiry date for it; Stripe may still charge it.";
 }
 
 async function linkRecords(db: Db | Tx, bookingIds?: number[]): Promise<Array<{ id: number; record: LinkRecord }>> {
@@ -180,7 +195,8 @@ export async function checkLaunch27Cards(db: Db, stripe: CardStripe, now = new D
     catch (error) { result = { status: "review", reason: `Stripe couldn't be read for this customer (${withoutStripeIds((error as Error).message)}). Try again.`, card: null }; }
     const { stripeCustomerId: _c, stripePaymentMethodId: _p, ...card } = result.card ?? ({} as FoundCard);
     return { bookingId: booking.id, publicBookingNumber: booking.publicBookingNumber, customerName: booking.customerName, customerPhone: booking.customerPhone,
-      status: result.status, reason: result.reason, card: result.card ? card as CardCheckRow["card"] : null, broughtOverAt: linked.get(booking.id) ?? null } satisfies CardCheckRow;
+      status: result.status, reason: result.reason, card: result.card ? card as CardCheckRow["card"] : null, broughtOverAt: linked.get(booking.id) ?? null,
+      expiryPassed: result.card ? cardExpired(result.card, now) : false } satisfies CardCheckRow;
   });
   rows.sort((a, b) => a.customerName.localeCompare(b.customerName));
   const totals = { on_file: 0, ready: 0, expired: 0, no_card: 0, not_found: 0, review: 0 } as Record<CardStatus, number>;
