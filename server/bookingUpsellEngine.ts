@@ -1,9 +1,10 @@
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, gte, sql } from "drizzle-orm";
 import { bookings, leadflowJobs } from "../drizzle/schema";
 import { PUBLIC_BOOKING_POST_BOOKING_UPSELLS } from "../shared/publicBookingPricing";
 import { getDb } from "./db";
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
 import { broadcastOpsUpdate } from "./sseBroadcast";
+import { easternToday } from "./pastVisitLock";
 
 export class BookingUpsellInputError extends Error {}
 
@@ -34,9 +35,11 @@ export async function applyCanonicalAdditionalServices(
     const now = new Date();
     await tx.update(bookings).set({ extras, firstCleaningTotalCents, futureVisitTotalCents, updatedAt: now }).where(eq(bookings.id, bookingId));
     const rows = await tx.select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate }).from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId));
+    // Past visits are locked (owner, 2026-12-10): only visits dated today or later (New York) get the new services.
+    const today = easternToday(now);
     const current = rows.find(row => row.jobDate === booking.requestedLocalDate) ?? rows[0];
-    if (current) await tx.update(leadflowJobs).set({ extras: JSON.stringify(extras.map(extra => extra.id)), jobTotalCents: firstCleaningTotalCents, updatedAt: now }).where(eq(leadflowJobs.id, current.id));
-    if (futureVisitTotalCents !== null) await tx.update(leadflowJobs).set({ extras: JSON.stringify(extras.map(extra => extra.id)), jobTotalCents: sql`${leadflowJobs.jobTotalCents} + ${delta}`, updatedAt: now }).where(and(eq(leadflowJobs.bookingId, bookingId), gt(leadflowJobs.jobDate, booking.requestedLocalDate)));
+    if (current && current.jobDate >= today) await tx.update(leadflowJobs).set({ extras: JSON.stringify(extras.map(extra => extra.id)), jobTotalCents: firstCleaningTotalCents, updatedAt: now }).where(eq(leadflowJobs.id, current.id));
+    if (futureVisitTotalCents !== null) await tx.update(leadflowJobs).set({ extras: JSON.stringify(extras.map(extra => extra.id)), jobTotalCents: sql`${leadflowJobs.jobTotalCents} + ${delta}`, updatedAt: now }).where(and(eq(leadflowJobs.bookingId, bookingId), gt(leadflowJobs.jobDate, booking.requestedLocalDate), gte(leadflowJobs.jobDate, today)));
     return { bookingId, totalCents: firstCleaningTotalCents, firstCleaningTotalCents, futureVisitTotalCents, upsells: submitted, extras };
   });
   broadcastCleanerPortalJobsChanged();

@@ -7,6 +7,7 @@ import {
   type NativeBookingManualAmounts, type NativeBookingManualAmountActor, type NativeManualAmountVisit,
   type UpdateNativeBookingManualAmountInput, type UpdateNativeBookingManualAmountResult,
 } from "../shared/nativeBookingManualAmounts";
+import { easternToday, PAST_VISIT_MESSAGE } from "./pastVisitLock";
 
 export { updateNativeBookingManualAmountInputSchema };
 export type { NativeBookingManualAmountActor, UpdateNativeBookingManualAmountInput, UpdateNativeBookingManualAmountResult };
@@ -20,7 +21,7 @@ function replaceVisit(metadata: NativeBookingManualAmounts, next: NativeManualAm
 }
 
 /** Staff caller owns authorization, transaction/rollback, and after-commit refresh. */
-export async function updateNativeBookingManualAmount(tx: NativeBookingManualAmountTx, rawInput: UpdateNativeBookingManualAmountInput, rawActor: NativeBookingManualAmountActor): Promise<UpdateNativeBookingManualAmountResult> {
+export async function updateNativeBookingManualAmount(tx: NativeBookingManualAmountTx, rawInput: UpdateNativeBookingManualAmountInput, rawActor: NativeBookingManualAmountActor, options: { today?: string } = {}): Promise<UpdateNativeBookingManualAmountResult> {
   const input = updateNativeBookingManualAmountInputSchema.parse(rawInput);
   const actor = nativeBookingManualAmountActorSchema.parse(rawActor);
   const [booking] = await tx.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1).for("update");
@@ -52,6 +53,8 @@ export async function updateNativeBookingManualAmount(tx: NativeBookingManualAmo
   }
   const selected = visits.find(visit => visit.jobId === (selectedJob?.id ?? null))!;
   if (selected.amountCents !== input.expectedAmountCents) conflict("The current cleaning amount changed. Refresh before saving.");
+  // Past visits are locked (owner, 2026-12-10), completed or not. "Subsequent" then starts today or later.
+  if (selected.date < (options.today ?? easternToday())) throw new TRPCError({ code: "BAD_REQUEST", message: PAST_VISIT_MESSAGE });
   const affected = input.scope === "visit" ? [selected] : visits.filter(visit => visit.date >= input.expectedDate);
   const boundary = input.expectedDate;
   const futureEligible = input.scope === "subsequent" && ["weekly", "biweekly", "triweekly", "fourweekly", "monthly"].includes(booking.recurrence);

@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gte } from "drizzle-orm";
 import { bookingSeries, bookings, leadflowJobs } from "../drizzle/schema";
 import type { getDb } from "./db";
+import { easternToday } from "./pastVisitLock";
 
 export type BookingDb = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 export type BookingCancellationTransaction = Parameters<Parameters<BookingDb["transaction"]>[0]>[0];
@@ -11,7 +12,9 @@ export async function cancelCanonicalBookingInTransaction(tx: BookingCancellatio
   if (!rows[0]) return null;
   await tx.update(bookings).set({ status: "cancelled", updatedAt: now }).where(eq(bookings.id, bookingId));
   await tx.update(bookingSeries).set({ status: "cancelled", updatedAt: now }).where(eq(bookingSeries.bookingId, bookingId));
-  await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", updatedAt: now }).where(eq(leadflowJobs.bookingId, bookingId));
+  // Past visits keep their status (owner, 2026-12-10): only visits dated today or later (New York) are cancelled.
+  await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", updatedAt: now })
+    .where(and(eq(leadflowJobs.bookingId, bookingId), gte(leadflowJobs.jobDate, easternToday(now))));
   return { id: bookingId, status: "cancelled" as const };
 }
 

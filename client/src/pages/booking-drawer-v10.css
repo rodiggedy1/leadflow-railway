@@ -208,3 +208,24 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-native-amount
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-native-amount-scope legend { margin-bottom: 6px; padding: 0; float: left; width: 100%; color: var(--v10-muted); font-size: 10px; font-weight: 700; letter-spacing: 1.3px; text-transform: uppercase; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-native-amount-scope label { display: inline-flex; align-items: center; gap: 7px; color: #d6deec; font-size: 12px; cursor: pointer; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-native-amount-scope input[type="radio"] { width: 14px; height: 14px; margin: 0; accent-color: var(--v10-primary); }
+
+/* Compact Service card (owner, 2026-12-10): one card for service, home size, extras and the price shown once. */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-v10-service { padding: 13px 16px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-service-head { display: flex; align-items: flex-start; gap: 16px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-service-head .bcr-v10-caption { font-size: 10px; font-weight: 700; letter-spacing: 1.3px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-service-head h3 { margin: 2px 0 0; color: var(--v10-text); font-size: 16px !important; font-weight: 650; line-height: 21px !important; letter-spacing: -.2px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-v10-service-head .bcr-home-line { margin: 1px 0 0; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-service-price { flex: none; text-align: right; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-service-price strong { display: block; color: var(--v10-text); font-size: 16px; font-weight: 650; line-height: 21px; font-variant-numeric: tabular-nums; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-service-price small { display: block; color: var(--v10-muted); font-size: 11px; line-height: 16px; white-space: nowrap; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-service-price .bcr-v10-link { padding: 0; font-size: 11px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras-row { margin-top: 10px; padding-top: 10px; display: flex; align-items: center; gap: 10px; border-top: 1px solid #222c3c; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras-label { flex: none; color: var(--v10-muted); font-size: 12px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-chips { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-chip { padding: 2px 8px; border: 1px solid #2f3a4d; border-radius: 999px; background: var(--v10-surface-2); color: #d5ddeb; font-size: 11px; line-height: 16px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-chip-empty { border-style: dashed; background: transparent; color: var(--v10-muted); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extras-toggle { flex: none; height: auto; margin: 0; padding: 0; border: 0; background: transparent; color: var(--v10-accent); font-size: 12px; font-weight: 500; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extras-toggle:hover { background: transparent; color: #fff; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-price-editor { margin-top: 10px; padding-top: 10px; border-top: 1px solid #222c3c; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extra-editor-grid { margin-top: 10px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extras-scope { margin: 10px 0 0; }

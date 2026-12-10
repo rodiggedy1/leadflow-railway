@@ -136,6 +136,24 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
       "model.setPhotoLightbox({",
     ]) expect(page).toContain(handler);
   });
+  it("Overview has one compact Service card: service, home size, extras and the price shown once (owner, 2026-12-10)", () => {
+    const html = markup("booking");
+    const overview = html.slice(html.indexOf('aria-label="Overview"'), html.indexOf('aria-label="Appointments"'));
+    expect(overview.match(/aria-label="Service"/g)?.length).toBe(1);
+    for (const text of ["Standard cleaning", "2 bedrooms · 1 bathroom", "$191.00", "Edit price"]) expect(overview).toContain(text);
+    expect(overview.match(/\$191/g)?.length).toBe(1);
+    for (const old of ["SERVICE &amp; EXTRAS", "BOOKING DETAILS", "Extras &amp; price", "1 bathrooms", "Nothing extra"]) expect(overview).not.toContain(old);
+    expect(markup("leadflow")).toContain("None");   // extras line for a Launch27 job, read-only as before
+    expect(markup("booking", { bedrooms: 1, bathrooms: 2 })).toContain("1 bedroom · 2 bathrooms");
+  });
+  it("UI only: Edit price just unfolds the existing price editor; the same footer save is used, unchanged", () => {
+    expect(page).toContain('<div hidden={!priceOpen} className="bcr-v10-price-editor">');
+    expect(page).toContain("const priceShown = priceOpenFor === active.key || Boolean(amountSaveState?.dirty);");
+    expect(page).toContain("onClick={() => setPriceOpenFor(priceShown ? null : active.key)}");
+    expect(page).toContain("saveControlRef={amountSaveControlRef}");
+    expect(page).toContain("beforeSubmit: amountControl.dirty");
+    expect(page).toContain('{extrasOpen ? "Done" : selectedExtraCount ? "Change extras" : "+ Add extras"}');
+  });
   it("the new styles only apply inside the booking drawer", () => {
     // Animation definitions (@keyframes bcr-v10-*) are named, not page selectors, so they are left out here.
     expect(css.match(/@keyframes [\w-]+/g)).toEqual(["@keyframes bcr-v10-fade", "@keyframes bcr-v10-toast"]);

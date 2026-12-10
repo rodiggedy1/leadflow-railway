@@ -442,7 +442,7 @@ describe("native booking manual amount editor", () => {
 describe("separate legacy commercial draft and native amount display", () => {
   it("keeps extras saves on original raw first cents, never effective manual first; notes are not part of this editor", () => {
     const h = commercialHarness(); const tree = h.render();
-    expect(h.draft().firstCleaningTotalCents).toBe(22000); expect(text(tree)).toContain("$175.49 first visit");
+    expect(h.draft().firstCleaningTotalCents).toBe(22000);   // the price is shown once, in the Service card header (owner, 2026-12-10)
     expect(elements(tree).filter(node => node.type === "textarea")).toEqual([]);   // notes are saved on their own (owner, 2026-11-30)
     expect(h.draft()).not.toHaveProperty("companyNotes"); expect(h.draft().firstCleaningTotalCents).toBe(22000);
     expect(h.model.refreshBookingAndFunnelQueries).not.toHaveBeenCalled();
@@ -465,8 +465,6 @@ describe("separate legacy commercial draft and native amount display", () => {
     expect(h.draft().extras).toEqual([{ id, label: extra.label, quantity: 1 }]);
     expect(h.draft().firstCleaningTotalCents).toBe(22000 + extra.unitPrice * 100);
     expect(h.model.refreshBookingAndFunnelQueries).not.toHaveBeenCalled();
-    if (manual) expect(text(h.render())).toContain("$175.49 first visit");
-    else expect(text(h.render())).toContain(`$${((22000 + extra.unitPrice * 100) / 100).toFixed(2)} first visit`);
   });
 
   it("keeps no-metadata legacy parity when the original field is absent", () => {
@@ -477,7 +475,7 @@ describe("separate legacy commercial draft and native amount display", () => {
   it("uses effective manual total for the drawer header even with a raw commercial draft", () => {
     const rawDraft = { bookingKey: active.key, firstCleaningTotalCents: 26000, extras: [], companyNotes: "Draft note", isSaveable: true };
     const h = drawerHarness(drawerActive, rawDraft);
-    const tree = h.render(); const serviceTitle = elements(tree).find(node => node.props.className === "bcr-section-title")!;
+    const tree = h.render(); const serviceTitle = elements(tree).find(node => node.props.className === "bcr-v10-service-price")!;
     expect(text(serviceTitle)).toContain("$175"); expect(text(serviceTitle)).not.toContain("$260");
     button(tree, "Save booking updates").props.onClick();
     expect(h.model.updateActiveBookingDetails).toHaveBeenCalledWith({ extras: [], firstCleaningTotalCents: 26000 }, { detailsChanged: true, beforeSubmit: undefined });
