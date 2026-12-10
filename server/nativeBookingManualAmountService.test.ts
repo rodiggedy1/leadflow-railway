@@ -348,7 +348,9 @@ describe("native manual amount transactions", () => {
     expect(untouchedRecords()).toEqual(records);
     expectOnlyNativeReads();
   });
-  it.each(["pending", "pending_creation", "pending_payment", "completed", "paused", "cancelled", "missing", "inactive"])("edits a past %s booking and selected visit without changing their status", async status => {
+  // Past visits are locked (owner, 2026-12-10): these run with the visits dated today and tomorrow; the status still never blocks.
+  it.each(["pending", "pending_creation", "pending_payment", "completed", "paused", "cancelled", "missing", "inactive"])("edits a %s booking and its visits from today on without changing their status", async status => {
+    vi.setSystemTime(new Date("2026-11-17T17:00:00Z"));
     f.state.bookings[0].requestedLocalDate = "2026-11-17";
     f.state.bookings[0].status = status;
     Object.assign(f.state.leadflow_jobs.find(row => row.id === 10)!, { jobDate: "2026-11-17", bookingStatus: status, missingFromLaunch27At: "2026-11-18" });
@@ -363,7 +365,8 @@ describe("native manual amount transactions", () => {
     expect(f.state.bookings[0].status).toBe(status);
     expectOnlyNativeReads();
   });
-  it("includes all selected past/cancelled/missing/completed/paused visits and has no arbitrary future date cap", async () => {
+  it("includes all selected cancelled/missing/completed/paused visits from today on and has no arbitrary future date cap", async () => {
+    vi.setSystemTime(new Date("2026-11-17T17:00:00Z"));
     f.state.bookings[0].requestedLocalDate = "2026-11-17";
     f.state.leadflow_jobs.find(row => row.id === 10)!.jobDate = "2026-11-17";
     f.state.leadflow_jobs.find(row => row.id === 50)!.bookingStatus = "cancelled";
@@ -380,6 +383,14 @@ describe("native manual amount transactions", () => {
     expect(f.state.bookings[0].manualAmountOverrides.seriesRules).toEqual([{ fromDate: "2026-11-17", amountCents: 15500 }]);
     expect(effectiveNativeFutureAmount(f.state.bookings[0] as any, "2026-11-16")).toBe(10000);
     expect(effectiveNativeFutureAmount(f.state.bookings[0] as any, "2026-11-18")).toBe(15500);
+  });
+  it.each(["assigned", "completed", "cancelled", "unassigned"])("refuses a past %s visit's price (owner, 2026-12-10: past visits are locked) and changes nothing", async status => {
+    f.state.bookings[0].requestedLocalDate = "2026-11-17";
+    Object.assign(f.state.leadflow_jobs.find(row => row.id === 10)!, { jobDate: "2026-11-17", bookingStatus: status });
+    const before = structuredClone(f.state);
+    await expect(f.run(command({ expectedDate: "2026-11-17", amountCents: 13900 }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: "This visit is in the past and can't be changed." });
+    await expect(f.run(command({ expectedDate: "2026-11-17", amountCents: 13900, scope: "subsequent" }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(f.state).toEqual(before);
   });
   it.each(["weekly", "biweekly", "monthly"])("writes %s future rules without reading or gating on inactive series or intent", async recurrence => {
     f.state.bookings[0].recurrence = recurrence;

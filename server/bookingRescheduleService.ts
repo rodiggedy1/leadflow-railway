@@ -26,6 +26,8 @@ export type OperationalBookingRescheduleInput = {
   requestedTimeZone?: string;
   mode?: BookingRescheduleMode;
   allowMissingOperationalJob?: boolean;
+  /** Today's business date (YYYY-MM-DD, America/New_York); defaults to now. */
+  today?: string;
 };
 export type OperationalBookingRescheduleResult = {
   movedCount: number;
@@ -34,6 +36,9 @@ export type OperationalBookingRescheduleResult = {
 };
 
 const INACTIVE_STATUSES = new Set(["completed", "cancelled", "canceled", "rescheduled", "missing_from_launch27"]);
+function easternToday(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
 function active(job: LeadflowJob): boolean {
   return !INACTIVE_STATUSES.has(job.bookingStatus.trim().toLowerCase());
 }
@@ -97,6 +102,9 @@ export async function rescheduleOperationalBooking(
   const changed = selected.jobDate !== input.requestedLocalDate || oldTime !== input.requestedLocalTime;
   if (!changed) return { movedCount: 0, selectedJobId: selected.id, continuationCreated: false };
   if (!active(selected)) badRequest("Completed or inactive visits cannot be rescheduled.");
+  // Past visits never move (owner, 2026-12-10): a visit dated before today (New York) keeps its date and time, whatever
+  // its status, from every route (Booking CRM, Day Board, AI). Today's and later visits move as before.
+  if (selected.jobDate < (input.today ?? easternToday())) badRequest("Past visits cannot be rescheduled.");
   const recurring = isRecurringBookingFrequency(selected.frequency);
   if (recurring && input.mode === undefined) {
     badRequest("Choose Move only this visit or Shift subsequent visits before rescheduling a recurring booking.");

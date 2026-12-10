@@ -31,6 +31,7 @@ import { buildRecurringLeadflowJobValues, LEADFLOW_JOB_ORIGIN_RECURRENCE, nextRe
 import { NATIVE_BOOKING_OPERATIONAL_ORIGIN, nativeBookingCustomerNotes, nativeBookingExtras, nativeBookingFrequency, nativeBookingHasCard, nativeBookingServiceDateTime } from "./bookingLifecycleService";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { parseVisitNotes, visitNotesPrefix } from "./visitPaymentNotes";
+import { PAST_VISIT_MESSAGE } from "./pastVisitLock";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -195,6 +196,8 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
   const job = input.jobId === null ? null : jobs.find(row => row.id === input.jobId) ?? fail("NOT_FOUND", "That appointment is not part of this booking.");
   if (job && status(job.bookingStatus) === "completed") fail("BAD_REQUEST", "That appointment is completed. Completed appointments are not cancelled.");
   if (job && !takesPlace(job)) fail("BAD_REQUEST", `That appointment is already ${job.bookingStatus}.`);
+  // Past visits are locked (owner, 2026-12-10), completed or not.
+  if (job && job.jobDate < input.today) fail("BAD_REQUEST", PAST_VISIT_MESSAGE);
   const recurring = isRecurring(booking, job);
   const at = now.getTime();
   const firstVisit = job ? job.jobDate === booking.requestedLocalDate : true;
@@ -206,6 +209,7 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
     // appointment is never re-opened) and puts the team on the next appointment.
     if (jobs.length) fail("BAD_REQUEST", "Choose the appointment to cancel.");
     if (input.skip) fail("BAD_REQUEST", "Choose the appointment to skip.");
+    if (booking.requestedLocalDate < input.today) fail("BAD_REQUEST", PAST_VISIT_MESSAGE);
     const frequency = nativeBookingFrequency(booking.recurrence);
     const next = nextRecurringBusinessDate(booking.requestedLocalDate, frequency) ?? fail("CONFLICT", "The next recurring date can't be worked out. Nothing was cancelled.");
     const timeZone = booking.requestedTimeZone || TZ;
@@ -250,11 +254,11 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
   if (input.skip) fail("BAD_REQUEST", "Only an appointment of a recurring booking can be skipped.");
 
   // This and all future appointments (recurring), or the whole one-time booking. Completed appointments are never touched;
-  // past appointments are touched only for a one-time booking's own (not completed) appointment.
+  // past appointments are never touched either (owner, 2026-12-10: past visits are locked, completed or not).
   const from = job?.jobDate ?? input.today;
   const affected = recurring
-    ? jobs.filter(row => takesPlace(row) && row.jobDate >= from && (row.jobDate >= input.today || row.id === job?.id))
-    : jobs.filter(row => takesPlace(row));
+    ? jobs.filter(row => takesPlace(row) && row.jobDate >= from && row.jobDate >= input.today)
+    : jobs.filter(row => takesPlace(row) && row.jobDate >= input.today);
   for (const row of affected) await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", updatedAt: now })
     .where(and(eq(leadflowJobs.id, row.id), eq(leadflowJobs.bookingStatus, row.bookingStatus)));
   const cancelledIds = new Set(affected.map(row => row.id));
@@ -284,11 +288,11 @@ async function scheduleCandidates(q: Q, booking: BookingRow, jobs: LeadflowJob[]
   const undone = new Set(records.filter(note => note.reinstates !== null).map(note => note.reinstates));
   const cancellation = [...records].reverse().find(note => (note.kind === "cancel_schedule" || note.kind === "cancel_booking") && !undone.has(note.at)) ?? null;
   const byId = new Map(jobs.map(row => [row.id, row]));
-  const oneTime = !isRecurring(booking);
   if (cancellation) {
     const ids = cancellation.affected.map(row => row.jobId).filter(id => {
       const row = byId.get(id);
-      return row && status(row.bookingStatus) === "cancelled" && (oneTime || row.jobDate >= today);
+      // Past appointments stay as they are (owner, 2026-12-10), one-time bookings included.
+      return row && status(row.bookingStatus) === "cancelled" && row.jobDate >= today;
     });
     return { cancellation, jobIds: ids, recorded: true };
   }
@@ -300,7 +304,7 @@ async function scheduleCandidates(q: Q, booking: BookingRow, jobs: LeadflowJob[]
     const visitChange = change.execution?.change;
     if (visitChange?.kind === "skip_visit") visitChange.changedJobIds.forEach(id => own.add(id));
   }
-  const ids = jobs.filter(row => status(row.bookingStatus) === "cancelled" && !own.has(row.id) && (oneTime || row.jobDate >= today)).map(row => row.id);
+  const ids = jobs.filter(row => status(row.bookingStatus) === "cancelled" && !own.has(row.id) && row.jobDate >= today).map(row => row.id);
   return { cancellation: null, jobIds: ids, recorded: false };
 }
 
@@ -321,6 +325,7 @@ export async function reinstatePreview(q: Q, input: { bookingId: number; jobId: 
   const whole = await scheduleCandidates(q, booking, jobs, input.today);
   const wholeIds = new Set(whole.jobIds);
   const single = job && status(job.bookingStatus) === "cancelled" && !bookingCancelled && !(scheduleCancelled && wholeIds.has(job.id));
+  if (single && job!.jobDate < input.today) return fail("BAD_REQUEST", `${PAST_VISIT_MESSAGE} Use Book again for a new appointment.`);
   if (single) return { mode: "appointment" as const, customerName: booking.customerName, recurrence: booking.recurrence, appointments: [view(job!)], recorded: true,
     date: job!.jobDate >= input.today ? job!.jobDate : input.today, time: localTime(job!, booking) ?? booking.requestedLocalTime, teamId: job!.teamId ?? assignment?.teamId ?? null, createsAppointment: false };
   if (!bookingCancelled && !scheduleCancelled) return fail("BAD_REQUEST", "Nothing to reinstate: this booking and its appointment are not cancelled.");
@@ -350,6 +355,8 @@ export async function reinstateByStaff(tx: Tx, input: { bookingId: number; mode:
   const chosen = Array.from(new Set(input.jobIds)).map(id => byId.get(id) ?? fail("NOT_FOUND", "That appointment is not part of this booking."))
     .sort((a, b) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
   for (const row of chosen) if (status(row.bookingStatus) !== "cancelled") fail("CONFLICT", `The ${row.jobDate} appointment is ${row.bookingStatus}, not cancelled. Reload and try again.`);
+  // Past appointments are locked (owner, 2026-12-10): never reinstated or moved; Book again makes a new appointment.
+  for (const row of chosen) if (row.jobDate < input.today) fail("BAD_REQUEST", `${PAST_VISIT_MESSAGE} Use Book again for a new appointment.`);
   if (input.mode === "appointment" && chosen.length !== 1) fail("BAD_REQUEST", "Choose the appointment to reinstate.");
   let reinstates: number | null = null;
   if (input.mode === "schedule") {

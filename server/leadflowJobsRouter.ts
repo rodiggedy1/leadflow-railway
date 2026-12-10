@@ -16,6 +16,7 @@ import { summarizeDashboardServices, summarizeDashboardSources } from "./dashboa
 import { bookingRescheduleDateSchema, bookingRescheduleModeSchema, bookingRescheduleTimeSchema } from "../shared/bookingReschedule";
 import { operationalBookingLocalTime, rescheduleOperationalBooking } from "./bookingRescheduleService";
 import { withLaunch27StaffNotes } from "./leadflowLaunch27VisitNotes";
+import { isPastVisitDate, PAST_VISIT_MESSAGE } from "./pastVisitLock";
 
 const listInput = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -1281,10 +1282,12 @@ export const leadflowJobsRouter = router({
   cancel: bookingsAgentProcedure.input(z.object({ jobId: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    const existing = await db.select({ id: leadflowJobs.id, bookingStatus: leadflowJobs.bookingStatus, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.id, input.jobId)).limit(1);
+    const existing = await db.select({ id: leadflowJobs.id, bookingStatus: leadflowJobs.bookingStatus, bookingId: leadflowJobs.bookingId, jobDate: leadflowJobs.jobDate }).from(leadflowJobs).where(eq(leadflowJobs.id, input.jobId)).limit(1);
     const job = existing[0];
     if (!job) throw new Error("LeadFlow job not found.");
     if (job.bookingStatus.toLowerCase() === "cancelled") return { id: job.id, bookingStatus: "cancelled" };
+    // Past visits are locked (owner, 2026-12-10), completed or not.
+    if (isPastVisitDate(job.jobDate)) throw new TRPCError({ code: "BAD_REQUEST", message: PAST_VISIT_MESSAGE });
     const { recordBookingChangeSafely, snapshotBooking } = await import("./bookingActivityService");
     const before = job.bookingId ? await snapshotBooking(db, job.bookingId) : null;
     await db.update(leadflowJobs).set({
@@ -1320,6 +1323,8 @@ export const leadflowJobsRouter = router({
           mode: input.rescheduleMode,
         });
       }
+      // Past visits are locked (owner, 2026-12-10): their frequency is not changed either.
+      if (input.frequency && input.frequency !== job.frequency && isPastVisitDate(job.jobDate)) throw new TRPCError({ code: "BAD_REQUEST", message: PAST_VISIT_MESSAGE });
       if (input.frequency) await tx.update(leadflowJobs).set({ frequency: input.frequency }).where(eq(leadflowJobs.id, job.id));
       // Activity history (owner, 2026-11-30): a LeadFlow booking's appointment changed on the Day Board, in this transaction.
       if (activity && job.bookingId) await activity.recordBookingChangeSafely(tx, { bookingId: job.bookingId, source: input.source ?? "day_board", jobId: job.id,
