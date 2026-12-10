@@ -69,20 +69,10 @@ describe("every staff, AI and customer change path refuses a past visit", () => 
   });
 });
 
-describe("the one-time Ava Ford correction runs at startup and sends nothing", () => {
-  it("is started once after boot, outside Preview mode", () => {
+describe("this release changes no existing records", () => {
+  it("starts no one-time data correction at startup (owner chose prevention only, 2026-12-10)", () => {
     const index = source("./_core/index.ts");
-    const start = index.indexOf('import("../avaFordVisitCorrection").then(m => m.runAvaFordVisitCorrectionAtStartup())');
-    expect(start).toBeGreaterThan(index.indexOf("if (ENV.isPreviewMode) {"));
-    expect(start).toBeGreaterThan(index.indexOf("} else {", index.indexOf("if (ENV.isPreviewMode) {")));
-    expect(start).toBeLessThan(index.indexOf("startInternalCron();"));
-  });
-  it("uses only helpers that send nothing (no review text, no new-assignment text)", () => {
-    const text = source("./avaFordVisitCorrection.ts");
-    expect(text).toContain("reconcileNativeFieldJobs(dates, by)");
-    expect(text).toContain('mirrorTeamAppStatus(visit, "completed")');
-    expect(text).toContain("addNativeCompletedVisits(database, date)");
-    for (const forbidden of ["sendSms", "sendLeadflowCompletionReviewSms", "refreshNativeOperations", "completeAfterSignoff", "openphone", "twilio"])
-      expect(text, forbidden).not.toContain(forbidden);
+    expect(index).not.toContain("avaFordVisitCorrection");
+    expect(index).not.toContain("MIB-D109A39F9040");
   });
 });
