@@ -320,10 +320,16 @@ export async function syncNativeBookingOperationalProjection(
   const laterRows = currentRows.filter(row => row.jobDate > booking.requestedLocalDate);
   const laterWhere = and(eq(leadflowJobs.bookingId, booking.id), gt(leadflowJobs.jobDate, booking.requestedLocalDate));
 
+  // One rule for a cancelled booking, team or not (owner, 2026-12-10): its open visits are (or stay) Cancelled and nothing
+  // else is copied onto them; past and completed visits are never touched; no visit is created for it.
+  if (booking.status === "cancelled") {
+    await writeOpenVisits({ bookingStatus: "cancelled", updatedAt: now }, currentRows, eq(leadflowJobs.bookingId, booking.id));
+    return;
+  }
+
   if (!assignment) {
     // Assignment is per visit (owner, 2026-12-03): a visit with its own team stays Assigned when a booking without a
-    // booking-wide team is saved. Only visits without a team are marked Unassigned (and every open visit of a cancelled
-    // booking Cancelled, as before).
+    // booking-wide team is saved. Only visits without a team are marked Unassigned.
     const keepsTeam = (row: typeof currentRows[number]) => booking.status !== "cancelled" && row.teamId != null;
     if (!currentRows.some(keepsTeam)) await writeOpenVisits({
       bookingStatus: booking.status === "cancelled" ? "cancelled" : "unassigned",
@@ -392,15 +398,15 @@ export async function syncNativeBookingOperationalProjection(
       .set({ ...operationalJob, bookingStatus: "assigned", updatedAt: now })
       .where(eq(leadflowJobs.id, current.id));
   } else {
+    // One rule for when a booking gets its visit, team or not (owner, 2026-12-10): only once it is really booked (see
+    // placeableWithoutTeam). A booking still at the payment step gets its visit, with this team, when that step finishes.
+    if (!placeableWithoutTeam(booking, today)) return;
     await tx.insert(leadflowJobs).values({
       origin: NATIVE_BOOKING_OPERATIONAL_ORIGIN,
       launch27BookingId: null,
       bookingSeriesId: null,
       bookingStatus: "assigned",
       ...operationalJob,
-    // One rule for when a booking gets its visit, team or not (owner, 2026-12-10): only once it is really booked (see
-    // placeableWithoutTeam). A booking still at the payment step gets its visit, with this team, when that step finishes.
-    if (!placeableWithoutTeam(booking, today)) return;
     });
   }
 

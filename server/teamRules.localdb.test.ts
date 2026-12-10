@@ -95,4 +95,23 @@ run("Having a team changes nothing (real local TiDB)", { timeout: 300_000 }, () 
     }
   });
 
+  it("7. a cancelled booking: its open visits become cancelled and get nothing else, team or not; past ones untouched; no visit created", async () => {
+    for (const team of [true, false]) {
+      const b = await booking({ team });
+      const first = (await bookingOf(b)).requestedLocalDate;
+      const open = [await visit(b, first, team), await visit(b, addDays(first, 7), team)];
+      const past = await visit(b, addDays(today(), -4), team, { bookingStatus: "completed" });
+      await db.update(bookings).set({ status: "cancelled", companyNotes: "Should not reach a visit (fictional)", firstCleaningTotalCents: 99900 }).where(eq(bookings.id, b));
+      await project(b, team);
+      for (const id of open) {
+        const row = (await visitsOf(b)).find((r: any) => r.id === id);
+        expect(row, `team ${team}`).toMatchObject({ bookingStatus: "cancelled", jobTotalCents: 20000, customerNotes: "Gate code on file" });
+      }
+      expect((await visitsOf(b)).find((r: any) => r.id === past)).toMatchObject({ bookingStatus: "completed" });
+      const none = await booking({ team, status: "cancelled" });
+      await project(none, team);
+      expect(await visitsOf(none), `team ${team}`).toHaveLength(0);
+    }
+  });
+
 });
