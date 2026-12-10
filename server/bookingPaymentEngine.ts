@@ -71,7 +71,8 @@ export async function finalizeCanonicalCardOnFile(db: Db, input: { bookingId: nu
     if (exact && (input.deferConfirmation !== true || exact.profile.paymentStatus !== "setup_pending" || !input.internalExactSetupIntentId || exact.profile.stripeSetupIntentId !== input.internalExactSetupIntentId || exact.profile.stripeCustomerId !== input.stripeCustomerId || exact.booking.customerName !== input.customerName || exact.booking.customerPhone !== input.customerPhone)) exactConflict();
     const profileUpdate = await tx.update(bookingPaymentProfiles).set({ paymentStatus: "card_on_file", stripeCustomerId: input.stripeCustomerId, stripePaymentMethodId: input.paymentMethod.id, cardBrand: input.paymentMethod.brand, cardLast4: input.paymentMethod.last4, cardExpMonth: input.paymentMethod.exp_month, cardExpYear: input.paymentMethod.exp_year, consentVersion: BOOKING_PAYMENT_CONSENT_VERSION, consentText: BOOKING_PAYMENT_CONSENT_TEXT, consentAcceptedAt: Date.now(), version: sql`${bookingPaymentProfiles.version} + 1`, updatedAt: now }).where(and(eq(bookingPaymentProfiles.id, input.profileId), eq(bookingPaymentProfiles.version, input.profileVersion)));
     if (affectedRows(profileUpdate) !== 1) throw new TRPCError({ code: "CONFLICT", message: "The payment method changed. Please try again." });
-    await tx.update(bookings).set({ status: input.deferConfirmation ? "pending_payment" : "needs_attention", paymentStatus: "card_on_file", paymentMethod: input.wallet ?? "card", updatedAt: now }).where(eq(bookings.id, input.bookingId));
+    // A closed staff booking keeps its status when the card is saved (owner, 2026-12-10: nothing blocks a payment).
+    await tx.update(bookings).set({ ...(exact && !exact.open ? {} : { status: input.deferConfirmation ? "pending_payment" : "needs_attention" }), paymentStatus: "card_on_file", paymentMethod: input.wallet ?? "card", updatedAt: now }).where(eq(bookings.id, input.bookingId));
     await syncNativeBookingPaymentState(tx, { bookingId: input.bookingId, paymentStatus: "card_on_file", paymentBrand: input.paymentMethod.brand, paymentLast4: input.paymentMethod.last4 });
     await tx.update(bookingFunnelRecords).set({ stripeCustomerId: input.stripeCustomerId, stripePaymentMethodId: input.paymentMethod.id, paymentBrand: input.paymentMethod.brand, paymentLast4: input.paymentMethod.last4, updatedAt: now }).where(eq(bookingFunnelRecords.id, input.funnelId));
     await tx.insert(stripeCustomers).values({ phone: input.customerPhone, name: input.customerName, stripeCustomerId: input.stripeCustomerId, stripePaymentMethodId: input.paymentMethod.id, cardBrand: input.paymentMethod.brand, cardLast4: input.paymentMethod.last4, cardExpMonth: input.paymentMethod.exp_month, cardExpYear: input.paymentMethod.exp_year, cardSavedAt: Date.now() }).onDuplicateKeyUpdate({ set: { name: input.customerName, stripeCustomerId: input.stripeCustomerId, stripePaymentMethodId: input.paymentMethod.id, cardBrand: input.paymentMethod.brand, cardLast4: input.paymentMethod.last4, cardExpMonth: input.paymentMethod.exp_month, cardExpYear: input.paymentMethod.exp_year, cardSavedAt: Date.now() } });
@@ -90,6 +91,17 @@ export async function finalizeCanonicalBooking(db: Db, input: { bookingId: numbe
   await db.transaction(async tx => {
     const exact = input.internalExact ? await lockInternalExactBooking(tx, input.bookingId, "finalize", { required: true, funnelId: input.funnelId }) : null;
     if (exact?.alreadyComplete) { exactReplay = true; return; }
+    if (exact && !exact.open) {
+      // A closed staff booking (cancelled, finished, confirmed) takes the card but keeps its status, sends no booking
+      // confirmation, and the office is told (owner, 2026-12-10: nothing blocks a payment).
+      exactReplay = true;
+      await tx.update(bookings).set({ paymentStatus: "card_on_file", updatedAt: new Date() }).where(eq(bookings.id, input.bookingId));
+      await syncNativeBookingPaymentState(tx, { bookingId: input.bookingId, paymentStatus: "card_on_file" });
+      const { addOfficeNote } = await import("./bookingNotesService");
+      await addOfficeNote(tx as never, { bookingId: input.bookingId, actor: { id: "leadflow", name: "LeadFlow" },
+        text: `A card was saved for this booking while it was ${exact.booking.status}. The booking was left ${exact.booking.status}; nothing was charged.` });
+      return;
+    }
     await tx.update(bookings).set({ status: "needs_attention", paymentStatus: "card_on_file", updatedAt: new Date() }).where(eq(bookings.id, input.bookingId));
     await tx.update(bookingFunnelRecords).set({ stage: "booked", updatedAt: new Date() }).where(eq(bookingFunnelRecords.id, input.funnelId));
     await syncNativeBookingPaymentState(tx, { bookingId: input.bookingId, paymentStatus: "card_on_file" });

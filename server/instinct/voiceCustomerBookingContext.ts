@@ -140,8 +140,9 @@ function completed(record: VoiceBookingRecord): boolean {
 function active(item: Dated): boolean {
   const record = item.record;
   if (!item.verifiedSchedule || completed(record) || record.missingFromSourceAt != null || TERMINAL.has(status(record.status))) return false;
-  // Launch27 documents assigned; unknown source statuses do not prove confirmation.
-  return record.source === "native_booking" ? status(record.status) === "confirmed" : status(record.status) === "assigned";
+  // Launch27 documents assigned; unknown source statuses do not prove confirmation. A visit without a team is just as
+  // booked (owner, 2026-12-10: having a team changes nothing), so Unassigned counts too, as it does for the text assistant.
+  return record.source === "native_booking" ? status(record.status) === "confirmed" : ["assigned", "unassigned"].includes(status(record.status));
 }
 function chronological(a: Dated, b: Dated): number {
   return a.date.localeCompare(b.date) || (a.time ?? "23:59").localeCompare(b.time ?? "23:59")

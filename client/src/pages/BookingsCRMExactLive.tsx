@@ -658,13 +658,14 @@ function NativeBookingCommercialEditor({
     extras: Array<{ id: string; label: string; quantity: number }>;
     isSaveable: boolean;
     appointment?: { jobId: number; previous: Array<{ id: string; quantity: number }>; scope: "visit" | "future" } | null;
+    pendingTotalCents?: number | null;
   }) => void;
 }) {
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [finalPrice, setFinalPrice] = useState("");
   // Extras follow the open appointment (owner, 2026-12-07): on a recurring booking, the upcoming appointment open in the
   // drawer starts from its own extras, and a change goes to that appointment only unless staff choose this and future.
-  const opened = openedAppointment(active, model) as { jobId: number; state: string; extras?: string[] | null } | null;
+  const opened = openedAppointment(active, model) as { jobId: number; state: string; extras?: string[] | null; amountCents?: number | null } | null;
   const appointmentExtras = active.recurrence !== "one-time" && opened?.state === "scheduled" && Array.isArray(opened.extras)
     ? opened.extras.map(id => ({ id, quantity: active.extras.find((extra: any) => extra.id === id)?.quantity ?? 1 })) : null;
   const appointmentExtrasKey = appointmentExtras ? JSON.stringify(appointmentExtras) : null;
@@ -716,8 +717,25 @@ function NativeBookingCommercialEditor({
     .filter(([, quantity]) => Number.isInteger(quantity) && quantity > 0)
     .map(([id, quantity]) => ({ id, quantity }));
   const extrasKey = JSON.stringify(extras);
+  // Live price while extras change (owner, 2026-12-10): the price this save will give the visit, shown before saving. It
+  // follows the save's own rule: an upcoming visit of a recurring booking gets its current price plus the extras' list
+  // price difference; a one-time booking gets the booking price with the extras; a manual price on a one-time booking
+  // stays as it is (unchanged rule, shown as such).
+  const unitCents = (id: string) => PUBLIC_BOOKING_PRICED_EXTRAS[id]
+    ? PUBLIC_BOOKING_PRICED_EXTRAS[id].unitPrice * 100
+    : Number(active.extras.find((extra: any) => extra.id === id)?.unitPriceCents ?? 0);
+  const startingQuantities: Record<string, number> = Object.fromEntries(
+    (appointmentExtras ?? active.extras).map((extra: any) => [extra.id, Number(extra.quantity) || 0]));
+  const extrasDeltaCents = Array.from(new Set([...Object.keys(startingQuantities), ...Object.keys(quantities)]))
+    .reduce((sum, id) => sum + ((quantities[id] ?? 0) - (startingQuantities[id] ?? 0)) * unitCents(id), 0);
+  const priceKept = !appointmentExtras && hasManualAmount;
+  const savedPriceCents: number | null = opened?.amountCents ?? (hasManualAmount ? active.firstCleaningTotalCents : originalFirstCleaningTotalCents) ?? null;
+  const pendingTotalCents: number | null = extrasDeltaCents === 0 || priceKept ? null
+    : appointmentExtras ? Math.max(0, (savedPriceCents ?? 0) + extrasDeltaCents)
+    : finalPriceIsValid ? parsedFinalPrice : null;
   useEffect(() => {
     onDraftChange({
+      pendingTotalCents,
       bookingKey: active.key,
       firstCleaningTotalCents: finalPriceIsValid
         ? parsedFinalPrice
@@ -743,6 +761,7 @@ function NativeBookingCommercialEditor({
     finalPriceIsValid,
     onDraftChange,
     parsedFinalPrice,
+    pendingTotalCents,
   ]);
   const isPending = model.updateBookingDetails.isPending || model.bookingSavePending;
   // Shorter drawer (owner, 2026-12-01): only the booking's extras show; "Add extras" opens the full list.
@@ -813,18 +832,15 @@ function NativeBookingCommercialEditor({
           );
         })}
       </div>}
-      {/* Live price while extras are being changed (owner, 2026-12-10): production's "Extras & price" line, same value and
-          wording, shown only while the list is open or extras changed (the Service card shows the saved price otherwise). */}
+      {/* Live price while extras are being changed (owner, 2026-12-10): the price this visit will have once saved, next to
+          its saved price. Shown only while the list is open or extras changed. */}
       {(extrasOpen || extrasChanged) && (
         <p className="bcr-v10-extras-price" aria-live="polite">
-          <span>Extras &amp; price</span>
-          <strong>
-            {hasManualAmount && active.firstCleaningTotalCents !== null
-              ? `${formatCents(active.firstCleaningTotalCents)} first visit`
-              : finalPriceIsValid
-              ? `$${(parsedFinalPrice / 100).toFixed(2)} first visit`
-              : "First visit"}
-          </strong>
+          {priceKept && extrasDeltaCents !== 0
+            ? <><span>Price</span><strong>Stays {formatCents(savedPriceCents)}: a manual price is set. Use Edit price to change it.</strong></>
+            : pendingTotalCents !== null
+            ? <><span>New price for {opened ? "this visit" : "the first visit"}</span><strong>{formatCents(pendingTotalCents)} <small>(was {formatCents(savedPriceCents)})</small></strong></>
+            : <><span>Price</span><strong>{formatCents(savedPriceCents)} {opened ? "this visit" : "first visit"}</strong></>}
         </p>
       )}
       {appointmentExtras && (extrasOpen || extrasChanged) && <fieldset className="bcr-extras-scope" aria-label="Which appointments get these extras" disabled={isPending}>
@@ -1126,6 +1142,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
     extras: Array<{ id: string; label: string; quantity: number }>;
     isSaveable: boolean;
     appointment?: { jobId: number; previous: Array<{ id: string; quantity: number }>; scope: "visit" | "future" } | null;
+    pendingTotalCents?: number | null;
   } | null>(null);
   const amountSaveControlRef = useRef<NativeBookingAmountSaveControl | null>(null);
   const [amountSaveState, setAmountSaveState] = useState<NativeBookingAmountSaveState | null>(null);
@@ -1212,7 +1229,12 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
   const heroCaption = opened ? "Selected visit" : active.source === "booking" ? "Booking start (first visit)" : "Requested time";
   const heroTotalLabel = opened ? "Selected visit total" : active.source === "booking" ? "First visit total" : "Visit total";
   const priceShown = priceOpenFor === active.key || Boolean(amountSaveState?.dirty);
-  const heroTotal = displayedFirstCleaningTotalCents === null ? "—" : `$${(displayedFirstCleaningTotalCents / 100).toFixed(2)}`;
+  const savedTotal = displayedFirstCleaningTotalCents === null ? "—" : `$${(displayedFirstCleaningTotalCents / 100).toFixed(2)}`;
+  // While extras are changed and not saved yet, the price at the top and on the Service card is the price the save will
+  // give (owner, 2026-12-10); Payment overview keeps the saved price.
+  const pendingTotalCents: number | null = draftMatchesActiveBooking ? commercialDraft?.pendingTotalCents ?? null : null;
+  const heroTotal = pendingTotalCents !== null ? `$${(pendingTotalCents / 100).toFixed(2)}` : savedTotal;
+  const notSavedNote = pendingTotalCents !== null ? " · not saved yet" : "";
   const heroLine = [
     active.serviceName,
     active.migratedHomeLabel || (active.bedrooms === null || active.bathrooms === null ? null
@@ -1311,7 +1333,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               </div>
               <div className="bcr-v10-hero-price">
                 <div className="bcr-v10-big">{heroTotal}</div>
-                <small>{heroTotalLabel}</small>
+                <small>{heroTotalLabel}{notSavedNote}</small>
               </div>
             </div>
             <div className="bcr-v10-hero-bottom">
@@ -1370,7 +1392,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               <div className="bcr-v10-service-price">
                 <strong>{heroTotal}</strong>
                 <small>
-                  {opened ? "this visit" : active.source === "booking" ? "first visit" : "visit"}
+                  {opened ? "this visit" : active.source === "booking" ? "first visit" : "visit"}{notSavedNote}
                   {active.source === "booking" && <> · <button type="button" className="bcr-v10-link" aria-expanded={priceShown} onClick={() => setPriceOpenFor(priceShown ? null : active.key)}>{priceShown ? "Hide price" : "Edit price"}</button></>}
                 </small>
               </div>
@@ -1599,7 +1621,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
             </div>
             <div className="bcr-v10-pay-total">
               <small>{heroTotalLabel}</small>
-              <strong>{heroTotal}</strong>
+              <strong>{savedTotal}</strong>
               {heroDate && <small>{displayDate(heroDate)}{heroTimeLabel ? ` · ${heroTimeLabel}` : ""}</small>}
             </div>
           </section>

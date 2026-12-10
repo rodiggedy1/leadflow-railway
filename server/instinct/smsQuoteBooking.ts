@@ -7,14 +7,15 @@
  *    exactly as bookingFunnel.submitCustomerLink does), as a booked cleaning (needs_attention, card, no card yet);
  *  - a payment link (/add-payment) is made for it: the customer adds a card, Apple Pay or Google Pay; nothing is charged;
  *  - if the customer changes the details by text, the earlier booking from the same quote is cancelled quietly (no text)
- *    and replaced, but only while it is untouched: no card saved and no team assigned. Otherwise the change is left for
- *    staff (the quote is left out of the reply and staff get the task, the existing behaviour for a quote that can't be saved).
+ *    and replaced, but only while no card is saved. Otherwise the change is left for staff (the quote is left out of the
+ *    reply and staff get the task, the existing behaviour for a quote that can't be saved). A team on the earlier booking
+ *    does not stop the change (owner, 2026-12-10): the new booking keeps that team, and its visit gets it when placed.
  * Runs inside the caller's transaction; nothing is sent here.
  * AI phone calls (owner-approved 2026-12-03) book with this same function (via: "call"); only the office notes say it was a call.
  */
 import { TRPCError } from "@trpc/server";
-import { eq, inArray } from "drizzle-orm";
-import { bookingFunnelRecords, bookingPaymentProfiles, bookings } from "../../drizzle/schema";
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { bookingAssignments, bookingFunnelRecords, bookingPaymentProfiles, bookings, leadflowJobs } from "../../drizzle/schema";
 import type { CreateCustomerBookingLinkInput } from "../../shared/bookingFunnel";
 import { createPublicBookingPriceSnapshot, isPublicBookingPriceSnapshot, PUBLIC_BOOKING_PRICING_VERSION } from "../../shared/publicBookingPricing";
 import { buildPreparedCanonicalBooking } from "../bookingsService";
@@ -50,9 +51,9 @@ export async function quoteLinkBookingClosed(tx: Tx, token: string): Promise<boo
   return !booking || CLOSED.has(booking.status);
 }
 
-/** An earlier booking from the same quote may be replaced only while nobody has acted on it. */
+/** An earlier booking from the same quote may be replaced only while no card is saved (a team does not matter). */
 function replaceable(booking: typeof bookings.$inferSelect, profile: typeof bookingPaymentProfiles.$inferSelect | undefined): boolean {
-  return booking.status === "needs_attention" && booking.bookedByAgentName === INSTINCT_BOOKING_AGENT_NAME && booking.assignmentStatus === "unassigned"
+  return booking.status === "needs_attention" && booking.bookedByAgentName === INSTINCT_BOOKING_AGENT_NAME
     && NO_CARD.has(booking.paymentStatus) && !!profile && NO_CARD.has(profile.paymentStatus) && !profile.stripePaymentMethodId && !profile.authorizedAt && !profile.capturedAt;
 }
 
@@ -66,12 +67,20 @@ export async function bookSmsQuote(tx: Tx, input: { token: string; quote: Create
       .where(inArray(bookingFunnelRecords.publicFunnelNumber, earlier))).filter(row => row.bookingId !== null && row.bookingId !== funnel.bookingId)
     : [];
   const toReplace: number[] = [];
+  let team: { teamId: number; teamName: string } | null = null;
   for (const row of earlierFunnels) {
     const [booking] = await tx.select().from(bookings).where(eq(bookings.id, row.bookingId!)).limit(1).for("update");
     if (!booking || CLOSED.has(booking.status)) continue;
     const [profile] = await tx.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1).for("update");
     if (!replaceable(booking, profile)) return fail("SMS_QUOTE_BOOKING_IN_USE");
     toReplace.push(booking.id);
+    // Its team (the booking's, else the one on its visit) goes to the new booking.
+    const [assigned] = await tx.select({ teamId: bookingAssignments.teamId, teamName: bookingAssignments.teamName }).from(bookingAssignments)
+      .where(and(eq(bookingAssignments.bookingId, booking.id), eq(bookingAssignments.status, "assigned"))).orderBy(desc(bookingAssignments.assignedAt), desc(bookingAssignments.id)).limit(1);
+    const [visit] = assigned?.teamId != null && assigned.teamName ? [] : await tx.select({ teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName }).from(leadflowJobs)
+      .where(and(eq(leadflowJobs.bookingId, booking.id), isNotNull(leadflowJobs.teamId))).orderBy(desc(leadflowJobs.id)).limit(1);
+    const found = assigned?.teamId != null && assigned.teamName ? assigned : visit;
+    if (found?.teamId != null && found.teamName) team = { teamId: found.teamId, teamName: found.teamName };
   }
   // 2. This quote's booking: the booking link page's own booking step, as a booked cleaning waiting for a card.
   const persisted = await persistCanonicalBooking(tx as unknown as Db, undefined, {
@@ -95,10 +104,16 @@ export async function bookSmsQuote(tx: Tx, input: { token: string; quote: Create
   });
   const [booking] = await tx.select().from(bookings).where(eq(bookings.id, persisted.bookingId)).limit(1);
   if (!booking || CLOSED.has(booking.status)) return fail("SMS_QUOTE_BOOKING_CLOSED");
+  // The new booking keeps the earlier booking's team (owner, 2026-12-10). Its visit is placed after this step with the team.
+  if (team && persisted.created) {
+    const at = new Date(input.nowMs);
+    await tx.insert(bookingAssignments).values({ bookingId: booking.id, teamId: team.teamId, teamName: team.teamName, status: "assigned", assignedByAgentId: null, assignedAt: at, createdAt: at, updatedAt: at });
+    await tx.update(bookings).set({ assignmentStatus: "assigned", updatedAt: at }).where(eq(bookings.id, booking.id));
+  }
   // 3. Replace the earlier ones (quietly: no text; the customer gets this booking's details in Instinct's reply).
   for (const bookingId of toReplace) {
     await cancelCanonicalBookingInTransaction(tx, bookingId, new Date(input.nowMs));
-    await addOfficeNote(tx as never, { bookingId, text: `Replaced by ${booking.publicBookingNumber}: the customer changed the details ${input.via === "call" ? "on the AI phone call" : "by text"} before adding a card.`, actor: ACTOR });
+    await addOfficeNote(tx as never, { bookingId, text: `Replaced by ${booking.publicBookingNumber}: the customer changed the details ${input.via === "call" ? "on the AI phone call" : "by text"} before adding a card.${team && persisted.created ? ` The team (${team.teamName}) is on the new booking.` : ""}`, actor: ACTOR });
   }
   if (persisted.created) {
     await addOfficeNote(tx as never, { bookingId: booking.id, text: input.via === "call"

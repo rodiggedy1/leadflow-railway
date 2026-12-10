@@ -52,6 +52,14 @@ describe("voice customer booking context", () => {
       expect(context([job(patch)]).hasUpcomingBooking).toBe(false);
     }
   });
+  it("an upcoming visit counts with or without a team (owner, 2026-12-10); cancelled ones never do", () => {
+    for (const status of ["assigned", "unassigned", "Unassigned"]) {
+      const result = context([job({ status, teamName: status === "assigned" ? "Team A" : null })]);
+      expect(result.hasUpcomingBooking, status).toBe(true);
+      expect(result.upcomingBooking?.id, status).toBe(1);
+    }
+    for (const status of ["cancelled", "completed", "rescheduled"]) expect(context([job({ status })]).hasUpcomingBooking, status).toBe(false);
+  });
   it("recognizes an unfinished funnel contact without inventing a booking", () => {
     const result = context([], [contact({ source: "booking_funnel", customerName: "Funnel Name" })]);
     expect(result).toMatchObject({ found: true, customerName: "Funnel Name", hasUpcomingBooking: false, upcomingBooking: null, previousBooking: null });
