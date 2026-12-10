@@ -256,3 +256,82 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-portal-link
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-portal-actions { flex: none; margin: 0; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-portal-link button { height: 32px; padding: 0 10px; font-size: 12px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-portal-link p { flex-basis: 100%; margin: 4px 0 0; font-size: 12px; }
+
+/* Overview details sheet (owner, 2026-12-10): one surface, hairline rows, label column / value / action. Layout only. */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet { overflow: hidden; border: 1px solid #222c3b; border-radius: 14px; background: linear-gradient(180deg, #161d2a 0%, #131a26 100%); box-shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 12px 32px -18px rgba(0,0,0,.6); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet > .bcr-editor-section { margin: 0; padding: 18px 22px; display: grid; grid-template-columns: 124px minmax(0, 1fr) auto; column-gap: 20px; align-items: start; border: 0; border-top: 1px solid rgba(148,164,189,.1); border-radius: 0; background: transparent; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet > .bcr-editor-section:first-child { border-top: 0; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-label,
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-editor-section > small.bcr-v10-label,
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras-label { grid-column: 1; margin: 0; padding: 0; display: block; color: #8593ab; font-size: 13px !important; font-weight: 500; letter-spacing: 0; line-height: 22px !important; text-transform: none; }
+/* Instructions */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-instructions .bcr-v10-section-head { display: contents; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-instructions .bcr-v10-section-head > .bcr-v10-link { grid-column: 3; grid-row: 1; padding: 0; font-size: 13px; line-height: 22px; white-space: nowrap; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-instructions > p { grid-column: 2; grid-row: 1; margin: 0; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-instructions-text { padding: 0 0 0 12px; border: 0; border-left: 2px solid var(--v10-amber); border-radius: 0; background: transparent; color: #f0d9b3; font-size: 14px; line-height: 22px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-empty-line { color: #66738a; font-size: 14px; line-height: 22px; }
+/* Service + extras */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service { row-gap: 0; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-head,
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-head .bcr-v10-grow { display: contents; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-head .bcr-v10-label { grid-row: 1; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-head h3 { grid-column: 2; grid-row: 1; margin: 0; color: var(--v10-text); font-size: 15px !important; font-weight: 600; line-height: 22px !important; letter-spacing: -.15px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-head .bcr-home-line { grid-column: 2; grid-row: 2; margin: 1px 0 0; color: #8593ab; font-size: 13px; line-height: 19px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-price { grid-column: 3; grid-row: 1 / span 2; text-align: right; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-price strong { font-size: 15px; font-weight: 600; line-height: 22px; letter-spacing: -.15px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-price small { font-size: 12px; line-height: 19px; color: #7d8aa1; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-price .bcr-v10-link { font-size: 12px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service > .bcr-v10-extras,
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service > .bcr-v10-extras-row { grid-column: 1 / -1; grid-row: 3; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras-row { margin: 18px -22px 0; padding: 16px 22px 0; display: grid; grid-template-columns: 124px minmax(0, 1fr) auto; column-gap: 20px; align-items: center; border-top: 1px solid rgba(148,164,189,.1); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-chip { padding: 3px 10px; border: 0; background: rgba(148,164,189,.12); color: #dfe6f3; font-size: 12px; line-height: 16px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-chip-empty { padding: 0; background: transparent; color: #66738a; font-size: 14px; line-height: 22px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras .bcr-extras-toggle { font-size: 13px; line-height: 22px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras > :not(.bcr-v10-extras-row) { margin-left: 144px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-price-editor { margin-top: 14px; padding-top: 14px; border-top-color: rgba(148,164,189,.1); }
+/* Frequency: segmented control on the same buttons */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency > .bcr-v10-label { grid-row: 1 / span 2; padding-top: 7px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-choice-grid { grid-column: 2 / -1; margin: 0; padding: 3px; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 2px; border: 1px solid rgba(148,164,189,.1); border-radius: 10px; background: #0e131c; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-choice-grid button { height: 30px; padding: 0 6px; border: 0; border-radius: 7px; background: transparent; color: #8f9db4; font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: background .15s ease, color .15s ease; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-choice-grid button:hover:not(:disabled):not(.choice-active) { background: rgba(148,164,189,.08); color: var(--v10-text); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-choice-grid button.choice-active { background: #2a3448; color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.06); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-editor-hint { grid-column: 2 / -1; margin: 8px 0 0; color: #7d8aa1; font-size: 12px; line-height: 17px; }
+/* Team: avatar + name is the dropdown (same select, laid over it); portal link as a quiet action */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team { padding: 18px 22px; align-items: center; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team > .bcr-v10-label { align-self: center; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-assignment-picker { grid-column: 2; position: relative; justify-self: start; max-width: 100%; margin: -6px 0 -6px -8px; padding: 6px 30px 6px 8px; display: flex; border-radius: 9px; cursor: pointer; transition: background .15s ease; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-assignment-picker:hover { background: rgba(148,164,189,.08); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-assignment-picker:focus-within { outline: 2px solid var(--v10-accent); outline-offset: 1px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-assignment-picker::after { content: ""; position: absolute; right: 12px; top: 50%; width: 6px; height: 6px; margin-top: -5px; border-right: 1.5px solid #8593ab; border-bottom: 1.5px solid #8593ab; transform: rotate(45deg); pointer-events: none; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-assignment-picker strong { font-size: 15px; font-weight: 600; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-assignment-picker select { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-assignment-picker select:disabled { cursor: default; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-option { grid-column: 2; justify-self: start; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-option strong { font-size: 15px; font-weight: 600; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-portal-actions { grid-column: 3; grid-row: 1; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-portal-link button { height: auto; padding: 0; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--v10-accent); font-size: 13px; font-weight: 500; line-height: 22px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-portal-link button:hover:not(:disabled) { color: #fff; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-portal-link button:disabled { color: #66738a; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-portal-link p { grid-column: 2 / -1; margin: 8px 0 0; }
+@media (max-width: 650px) {
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet > .bcr-editor-section { padding: 16px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-label,
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-editor-section > small.bcr-v10-label { grid-column: 1; grid-row: 1; margin-bottom: 4px; padding-top: 0; font-size: 12px !important; line-height: 16px !important; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-instructions .bcr-v10-section-head > .bcr-v10-link { grid-column: 2; grid-row: 1; line-height: 16px; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-instructions > p,
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-head h3 { grid-column: 1; grid-row: 2; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-instructions > p { grid-column: 1 / -1; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-head .bcr-home-line { grid-column: 1; grid-row: 3; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-price { grid-column: 2; grid-row: 2 / span 2; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service > .bcr-v10-extras,
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service > .bcr-v10-extras-row { grid-row: 4; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras-row { margin: 16px -16px 0; padding: 14px 16px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras-row .bcr-v10-extras-label { grid-column: 1; margin: 0; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras > :not(.bcr-v10-extras-row) { margin-left: 0; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency > .bcr-v10-label { grid-row: 1; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-choice-grid { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-editor-hint { grid-column: 1 / -1; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-assignment-picker,
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-option { grid-column: 1; grid-row: 2; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-portal-actions { grid-column: 2; grid-row: 2; }
+}

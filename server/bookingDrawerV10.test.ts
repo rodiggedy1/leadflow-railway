@@ -170,17 +170,37 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(flat).toContain("disabled={ model.customerMagicLink.isPending || !active.customerName || !active.customerPhone }");
     expect(flat).toContain('"Customer name and phone number are required"');
   });
-  it("the team card is one line: DEFAULT TEAM for bookings, ASSIGNED TEAM for Launch27 jobs; same dropdown and handlers", () => {
+  it("the team row: Default team for bookings, Assigned team for Launch27 jobs; same dropdown and handlers", () => {
     const booking = markup("booking");
     const team = booking.slice(booking.indexOf('aria-label="Team"'));
-    expect(team).toContain("DEFAULT TEAM");
+    expect(team).toContain("Default team");
     expect(team).toContain('aria-label="Assign cleaning team"');
     expect(booking).not.toContain("Booking default team. Each appointment&#x27;s own team is shown under Appointments.</p>");
-    expect(markup("leadflow")).toContain("ASSIGNED TEAM");
+    expect(markup("leadflow")).toContain("Assigned team");
     expect(page).toContain("model.assignActiveBookingTeam(Number(event.target.value))");
     expect(page).toContain('<small data-saving={model.assignBookingTeam.isPending ? "true" : undefined}>');
     expect(page).toContain('"Saving assignment…"');
     expect(css).toContain(".bcr-v10-team .bcr-team-assignment-picker small[data-saving] { display: inline;");
+  });
+  it("Overview is one details sheet: Instructions, Service, Extras, Frequency and team rows, in that order (owner, 2026-12-10)", () => {
+    for (const source of ["booking", "leadflow"]) {
+      const html = markup(source);
+      const overview = html.slice(html.indexOf('aria-label="Overview"'), html.indexOf(source === "booking" ? 'aria-label="Appointments"' : 'aria-label="Payments"'));
+      expect(overview.match(/class="bcr-v10-sheet"/g)?.length).toBe(1);
+      // The booking's extras line comes from the price/extras editor, which renders after its data loads (not in this offline render).
+      const labels = source === "booking" ? ["Instructions", "Service", "Frequency", "Default team"] : ["Instructions", "Service", "Extras", "Frequency", "Assigned team"];
+      const order = labels.map(label => overview.indexOf(`>${label}<`));
+      expect(order.every(index => index > 0), `${source} ${order}`).toBe(true);
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+      for (const old of ["RECURRING PREFERENCE", ">SERVICE<", "Cleaning instructions"]) expect(overview).not.toContain(old);
+    }
+  });
+  it("UI only: the frequency buttons keep their handlers; the team dropdown is the same select, laid over the name", () => {
+    expect(page).toContain("model.updateActiveBookingSchedule({");
+    expect(page).toContain("{ jobId: active.id, frequency },");
+    expect(page).toContain("setOneTimeFor(active.key)");
+    expect(css).toContain(".bcr-v10-team .bcr-team-assignment-picker select { position: absolute; inset: 0;");
+    expect(css).toContain(".bcr-v10-team .bcr-team-assignment-picker:focus-within { outline:");
   });
   it("the new styles only apply inside the booking drawer", () => {
     // Animation definitions (@keyframes bcr-v10-*) are named, not page selectors, so they are left out here.
