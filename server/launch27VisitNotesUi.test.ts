@@ -94,7 +94,7 @@ describe("Launch27 notes in the actual Bookings CRM drawer", () => {
   it("retains native customer-note rendering and does not show provider staff notes on native bookings", () => {
     const html = markup("booking", ["Saved native request"], "Must not appear for a native booking");
     // Native bookings show the customer's booking notes in the Notes section at the top (owner, 2026-11-30), read-only.
-    expect(html).toContain("Notes and instructions are in the Notes section at the top.");
+    expect(html).toContain("Notes and instructions are in the Notes tab."); // drawer V10: the Reschedule popup points to the Notes tab
     expect(page).toContain(`label: "Customer note", scope: "From the booking", text: notes.customerNotes.join("\\n")`);
     expect(html).not.toContain("Must not appear for a native booking");
     expect(html).not.toContain("Launch27 staff notes");

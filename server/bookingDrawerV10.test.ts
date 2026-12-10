@@ -1,0 +1,146 @@
+// Booking CRM drawer V10 redesign (owner-approved 2026-12-09): a new look only. Every existing button, field and
+// action must still be in the drawer, with the same handlers. Offline, invented data, renders the real drawer.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { runInNewContext } from "node:vm";
+import * as React from "react";
+import * as jsxRuntime from "react/jsx-runtime";
+import { renderToStaticMarkup } from "react-dom/server";
+import * as ts from "typescript";
+import { describe, expect, it } from "vitest";
+
+const root = resolve(import.meta.dirname, "..");
+const page = readFileSync(resolve(root, "client/src/pages/BookingsCRMExactLive.tsx"), "utf8");
+const css = readFileSync(resolve(root, "client/src/pages/booking-drawer-v10.css"), "utf8");
+const noop = () => null;
+const childModules: Record<string, unknown> = {
+  "@/components/NativeBookingsWorkspace": { default: noop },
+  "@/pages/InternalBooking": { InternalBooking: noop },
+  "@/pages/CustomerBookingLinksAdmin": { default: noop },
+  "@/components/BookingPaymentActions": { BookingPaymentActions: noop },
+  "@/components/PortalRequestPaymentActions": { PortalRequestPaymentActions: noop },
+  "@/components/BookingTeamMagicLink": { BookingTeamMagicLink: noop },
+  "@/components/NativeBookingAmountEditor": { NativeBookingAmountEditor: noop },
+  "@/components/BookingCancelReinstate": { CancelBookingDialog: noop, CancelledPanel: noop, ReinstateDialog: noop, Modal: noop },
+  "@/components/BookingActivity": { BookingActivityPanel: noop },
+  "@/components/EditPriceDialog": { EditPriceDialog: noop },
+  "@/components/BookingCrmSearch": { BookingCrmSearch: noop },
+  "@/components/BookAgainDialog": { BookAgainDialog: noop },
+  "@/components/Launch27MoveDialog": { Launch27MoveDialog: noop },
+  "@/components/VisitPaymentActions": { VisitPaymentActions: noop },
+  "@/components/BookingPaymentLinkActions": { BookingPaymentLinkActions: noop },
+  "@shared/publicBookingPricing": { PUBLIC_BOOKING_PRICED_EXTRAS: {} },
+  "@/lib/bookingArrivalDisplay": { getBookingArrivalWindowLabel: () => null },
+  "@/lib/trpc": { trpc: new Proxy({}, { get() { throw new Error("Offline CRM must not call a backend"); } }) },
+};
+function drawer() {
+  const module = { exports: {} as any };
+  const runtime = { ...jsxRuntime };
+  for (const key of ["jsx", "jsxs"] as const) runtime[key] = ((type: any, props: any, elementKey: any) =>
+    jsxRuntime[key](typeof type === "function" ? noop : type, props, elementKey)) as any;
+  const code = ts.transpileModule(page + "\nexport { BookingDetailDrawer };\n", {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  runInNewContext(code, { module, exports: module.exports,
+    require(id: string) {
+      if (id === "react") return React;
+      if (id === "react/jsx-runtime") return runtime;
+      if (id === "lucide-react") return new Proxy({}, { get: () => noop });
+      if (id.endsWith(".css")) return {};
+      if (Object.hasOwn(childModules, id)) return childModules[id];
+      throw new Error(`Offline CRM rejected import ${id}`);
+    },
+  });
+  return module.exports.BookingDetailDrawer;
+}
+const today = "2026-12-09";
+const appointments = [
+  { jobId: 9, date: "2026-12-15", state: "scheduled", bookingVisit: false, teamName: "Synthetic Team" },
+  { jobId: 10, date: "2026-12-29", state: "scheduled", bookingVisit: false, teamName: "Synthetic Team" },
+];
+function markup(source: string, extra: Record<string, unknown> = {}, props: Record<string, unknown> = {}) {
+  const active = {
+    source, key: `${source}:701`, id: 701, publicNumber: source === "leadflow" ? "L27-900701" : "B-900701", customerName: "Synthetic Customer",
+    status: "assigned", requestedLocalDate: "2026-12-15", requestedLocalTime: "10:30", address: "701 Test Avenue",
+    serviceName: "Standard cleaning", firstCleaningTotalCents: 19100, bedrooms: 2, bathrooms: 1,
+    recurrence: "weekly", extras: [], assignedTeamName: "Synthetic Team", assignedTeamId: 8,
+    paymentStatus: "card_on_file", paymentMethod: "card", specialRequestNotes: ["Side door"], staffNotes: "Two cleaners", customerPhone: "", customerEmail: null,
+    ...extra,
+  };
+  const query = { isLoading: false, isError: false, isFetching: false, data: null };
+  const mutation = { isPending: false };
+  const model = {
+    active, staffSignoffQuery: query, staffPhotosQuery: query, staffMessagesQuery: query, detailQuery: query,
+    assignBookingTeam: mutation, bookingTeamsQuery: query, bookingTeams: [], updateLeadflowJob: mutation,
+    updateBookingDetails: mutation, updateFunnelSchedule: mutation, updatePortalSchedule: mutation,
+    customerMagicLink: mutation, beforePhotos: [], afterPhotos: [], staffMessages: [],
+    rescheduleDate: "2026-12-15", rescheduleTime: "10:30", teamPortalLinkVersion: { current: 0 },
+    activeAppointmentJobId: 9, activeAppointment: appointments[0],
+    appointmentsQuery: { ...query, data: { today, appointments } }, unassignActiveAppointment: () => undefined,
+    skipActiveAppointment: () => undefined, updateActiveRecordSchedule: () => undefined,
+  };
+  return renderToStaticMarkup(React.createElement(drawer(), { model, onBookAgain: () => undefined, onCancel: () => undefined, onReinstate: () => undefined, ...props }));
+}
+const tabs = (html: string) => [...html.matchAll(/role="tab"[^>]*>(?:<[^>]+>)*([^<]+)</g)].map(match => match[1].trim());
+
+describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new layout", () => {
+  it("a LeadFlow booking shows the six tabs; every tab's content stays in the page (only hidden), so nothing is lost by switching", () => {
+    const html = markup("booking");
+    expect(tabs(html)).toEqual(["Overview", "Appointments", "Payments", "Notes", "Field management", "Activity"]);
+    expect(html.match(/role="tabpanel"/g)?.length).toBe(5);
+    expect(html.match(/role="tabpanel"[^>]*hidden=""/g)?.length).toBe(4);
+  });
+  it("Launch27 jobs and online bookings hide the tabs that do not apply to them", () => {
+    expect(tabs(markup("leadflow"))).toEqual(["Overview", "Payments", "Notes", "Field management"]);
+    expect(tabs(markup("funnel"))).toEqual(["Overview", "Payments", "Notes", "Field management"]);
+  });
+  it("every LeadFlow booking button is still reachable: footer, Actions menu and Reschedule popup", () => {
+    const html = markup("booking");
+    for (const label of ["Reschedule", "Save booking updates", "Actions", "Book again", "Skip this visit", "Unassign this visit",
+      "Cancel booking", "Save schedule", "Edit price", "Copy Customer My Home Link", "Close booking detail panel"]) expect(html).toContain(label);
+    expect(html).not.toContain("Move to LeadFlow");
+    expect(markup("booking", { status: "cancelled" })).toContain("Reinstate booking");
+  });
+  it("a Launch27 job keeps Move to LeadFlow (visible in the footer), Reschedule, Cancel and both notes boxes", () => {
+    const html = markup("leadflow");
+    for (const label of ["Move to LeadFlow", "Reschedule", "Save schedule", "Cancel booking", "Customer notes", "Staff notes", "Side door", "Two cleaners"]) expect(html).toContain(label);
+    expect(html).not.toContain("Save booking updates");
+  });
+  it("the menu and the Reschedule popup start closed", () => {
+    const html = markup("booking");
+    expect(html).toMatch(/class="bcr-v10-menu" role="menu" hidden=""/);
+    expect(html).toMatch(/class="bcr-v10-reschedule" role="dialog" aria-label="Reschedule" hidden=""/);
+  });
+  it("every existing action keeps its original handler, unchanged", () => {
+    for (const handler of [
+      "onClick={() => model.setActiveKey(null)}",
+      "onClick={() => setEditPriceFor(active.key)}",
+      "model.assignActiveBookingTeam(Number(event.target.value))",
+      "onClick={model.copyCustomerMagicLink}",
+      "model.setRescheduleDate(event.target.value)",
+      "model.setRescheduleTime(event.target.value)",
+      "onClick={model.updateActiveRecordSchedule}",
+      "onClose={() => setOneTimeFor(null)}",
+      "onClose={() => setMoveFor(null)}",
+      "onDone={message => { setMoveFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); model.setActiveKey(null); }}",
+      "onClose={() => setEditPriceFor(null)}",
+      "onSaved={message => { setEditPriceFor(null); model.setImportSummary?.(`Price saved. ${message}`); model.refreshBookingAndFunnelQueries?.(); }}",
+      "onClick={() => onBookAgain(active.id)}",
+      "onClick={() => setMoveFor(active.key)}",
+      "onClick={model.skipActiveAppointment}",
+      "onClick={() => { if (window.confirm(\"Take the team off this visit only? It will show as Unassigned and leave the team's app. Nothing is sent to anyone.\")) model.unassignActiveAppointment(); }}",
+      "onClick={() => onReinstate(active.id, null)}",
+      "onClick={onCancel ?? model.cancelActiveRecord}",
+      "model.updateActiveBookingDetails({",
+      "model.updateLeadflowJob.mutate(",
+      "model.setPhotoLightbox({",
+    ]) expect(page).toContain(handler);
+  });
+  it("the new styles only apply inside the booking drawer", () => {
+    // Animation definitions (@keyframes bcr-v10-*) are named, not page selectors, so they are left out here.
+    expect(css.match(/@keyframes [\w-]+/g)).toEqual(["@keyframes bcr-v10-fade", "@keyframes bcr-v10-toast"]);
+    const selectors = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "").replace(/@media[^{]*\{/g, "").match(/[^{}]+(?=\{)/g) ?? [];
+    for (const selector of selectors.flatMap(group => group.split(",")).map(s => s.trim()).filter(Boolean))
+      expect(selector.startsWith("aside.ocr-detail-drawer.bcr-workspace-detail")).toBe(true);
+  });
+});
