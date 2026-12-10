@@ -10,7 +10,7 @@
  *   existing skip / "move only this visit" continuations do. So it never recreates a skipped, cancelled or moved visit on
  *   its original date: a date that already has any visit of the booking is never filled again, and dates are never
  *   recomputed from an anchor.
- * - It stops (and reports) instead of guessing: a cancelled, one-time or ended booking; no visit yet (no team); not
+ * - It stops (and reports) instead of guessing: a cancelled, one-time or ended booking; no visit yet; not
  *   exactly one last visit; another booking's visit for the same customer and address on the date.
  * - New visits copy the last visit's team, instructions, extras and time (the existing continuation rule) and take the
  *   price the existing rules give that date (manual amounts first). Completed visits, payments and payroll are never
@@ -72,7 +72,7 @@ export async function extendBookingHorizon(tx: Tx, bookingId: number, today: str
   const frequency = nativeBookingFrequency(booking.recurrence);
   if (!getRecurringInterval(frequency)) return stop(`unsupported frequency ${booking.recurrence}`);
   const rows = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId)).for("update");
-  if (!rows.length) return stop("no visit yet (no team assigned)");
+  if (!rows.length) return stop("no visit yet");
   const tails = rows.filter(row => row.nextOccurrenceCreatedAt === null && CARRIES_SCHEDULE(row));
   if (tails.length !== 1) return stop(tails.length ? `${tails.length} visits are each waiting to create the next visit` : "no visit to continue the schedule from");
 
@@ -138,7 +138,8 @@ export async function extendNativeRecurrenceHorizon(db: Db, options: { today?: s
     try {
       const outcome = await db.transaction(tx => extendBookingHorizon(tx, candidate.id, today, horizonEnd));
       if (outcome.created.length) { summary.bookingsExtended++; summary.visitsCreated += outcome.created.length; summary.createdJobIds.push(...outcome.created.map(row => row.jobId)); }
-      if (outcome.stopped && outcome.stopped !== "no visit yet (no team assigned)")
+      // A booking with no visit yet is reported like any other stop, not hidden (owner, 2026-12-10): having a team is not why.
+      if (outcome.stopped)
         summary.stopped.push({ bookingId: candidate.id, publicBookingNumber: candidate.publicBookingNumber, reason: outcome.stopped });
     } catch (error) {
       summary.errors++;

@@ -114,4 +114,32 @@ run("Having a team changes nothing (real local TiDB)", { timeout: 300_000 }, () 
     }
   });
 
+  it("8. the schedule extender reports a recurring booking with no visit yet (not hidden), team or not", async () => {
+    const { extendNativeRecurrenceHorizon } = await import("./nativeRecurrenceHorizon");
+    for (const team of [true, false]) {
+      const b = await booking({ team, status: "pending_payment" });
+      const summary = await extendNativeRecurrenceHorizon(db, { bookingIds: [b], today: today(), by: "test" });
+      expect(summary.stopped, `team ${team}`).toEqual([expect.objectContaining({ bookingId: b, reason: "no visit yet" })]);
+    }
+  });
+
+  it("8. Skip works on a recurring booking with no visit yet, like Cancel: the first is recorded as skipped and the schedule continues", async () => {
+    const { cancelByStaff } = await import("./bookingCancelReinstateService");
+    for (const team of [true, false]) {
+      const b = await booking({ team });
+      const first = (await bookingOf(b)).requestedLocalDate;
+      const out = await db.transaction((tx: any) => cancelByStaff(tx, { bookingId: b, jobId: null, scope: "visit", reason: null, skip: true,
+        actor: { id: "7", name: "Jane Office (fictional)" }, today: today() }));
+      expect(out.record.kind).toBe("skip_appointment");
+      const rows = await visitsOf(b);
+      expect(rows, `team ${team}`).toEqual([
+        expect.objectContaining({ jobDate: first, bookingStatus: "cancelled" }),
+        expect.objectContaining({ jobDate: addDays(first, 7), bookingStatus: team ? "assigned" : "unassigned", teamId: team ? TEAM.teamId : null }),
+      ]);
+      expect((await bookingOf(b)).status).toBe("needs_attention");
+      const notes = (await db.select().from(opsChatMessages).where(eq(opsChatMessages.channel, "booking_activity"))).map((row: any) => JSON.parse(row.metadata)).filter((r: any) => r.bookingId === b);
+      expect(notes.at(-1)).toMatchObject({ kind: "skip_appointment" });
+    }
+    expect(network.calls).toEqual([]);
+  });
 });

@@ -158,7 +158,7 @@ export async function cancellationPreview(q: Q, input: { bookingId: number; jobI
       .from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
     started = Boolean(progress && (progress.startedAt !== null || !["assigned", "new", "not_started"].includes(progress.jobStatus)));
   }
-  // A booking whose first appointment has no record yet (e.g. no team assigned): that first appointment is offered as is.
+  // A booking whose first appointment has no record yet: that first appointment is offered as is.
   const notYetScheduled = !job && jobs.length === 0;
   const scheduleNext = !recurring ? null
     : job ? (later[0]?.jobDate ?? (job.nextOccurrenceCreatedAt === null ? nextRecurringBusinessDate(job.jobDate, job.frequency) : null))
@@ -208,7 +208,7 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
     // booking's own date, price and payment are not changed. Assigning a team later keeps this (the cancelled first
     // appointment is never re-opened) and puts the team on the next appointment.
     if (jobs.length) fail("BAD_REQUEST", "Choose the appointment to cancel.");
-    if (input.skip) fail("BAD_REQUEST", "Choose the appointment to skip.");
+    // Skip works here exactly as Cancel does (owner, 2026-12-10): the first appointment is recorded as skipped.
     if (booking.requestedLocalDate < input.today) fail("BAD_REQUEST", PAST_VISIT_MESSAGE);
     const frequency = nativeBookingFrequency(booking.recurrence);
     const next = nextRecurringBusinessDate(booking.requestedLocalDate, frequency) ?? fail("CONFLICT", "The next recurring date can't be worked out. Nothing was cancelled.");
@@ -227,10 +227,10 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
     const rows = await tx.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, booking.id));
     const first = rows.find(row => row.jobDate === booking.requestedLocalDate), second = rows.find(row => row.jobDate === next);
     if (rows.length !== 2 || !first || !second) throw new Error("The first appointment could not be cancelled exactly once.");
-    const record: ActivityRecord = { version: 1, kind: "cancel_appointment", bookingId: booking.id, jobId: first.id, reason, by: input.actor, at,
+    const record: ActivityRecord = { version: 1, kind: input.skip ? "skip_appointment" : "cancel_appointment", bookingId: booking.id, jobId: first.id, reason, by: input.actor, at,
       affected: [{ ...affectedOf(first, booking), previousStatus: "not yet scheduled" }], booking: null, series: null, created: [{ jobId: second.id, date: next }],
       paymentAttention: await paymentAttention(tx, booking, [], true), reinstates: null };
-    await recordActivity(tx, record, `Cancelled the ${booking.requestedLocalDate} appointment (first, not yet scheduled); the schedule continues on ${next}${reason ? `: ${reason}` : ""}`);
+    await recordActivity(tx, record, `${input.skip ? "Skipped" : "Cancelled"} the ${booking.requestedLocalDate} appointment (first, not yet scheduled); the schedule continues on ${next}${reason ? `: ${reason}` : ""}`);
     return { record, nextVisit: { jobId: second.id, date: next } };
   }
   if (recurring && input.scope === "visit" && job) {
