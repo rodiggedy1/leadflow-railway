@@ -69,6 +69,31 @@ describe("per-cleaning Pre-authorize / Charge / Release refresh the Booking CRM"
   });
 });
 
+describe("booking hold Capture / Cancel hold refresh the appointment's payment box", () => {
+  it("after Cancel hold or Capture: the booking's payment, the appointment's payment box, the open booking and the bookings list", () => {
+    const { utils, calls } = fakeUtils();
+    const options: Record<string, any> = {};
+    const mutation = (name: string) => ({ useMutation: (opts: unknown) => { options[name] = opts; return { isPending: false, mutate: vi.fn(), error: null }; } });
+    const refetched: string[] = [];
+    const trpc = {
+      useUtils: () => utils,
+      bookingPaymentAdmin: {
+        getForBooking: { useQuery: () => ({ isLoading: false, refetch: () => { refetched.push("getForBooking"); return Promise.resolve(); },
+          data: { profile: { cardBrand: "mastercard", cardLast4: "8620", stripePaymentMethodId: "pm_x" }, authorizations: [{ status: "authorized", amountCents: 15215 }], holdCaptureAmountCents: 15215, holdCaptureRefused: null } }) },
+        captureHold: mutation("captureHold"), cancelHold: mutation("cancelHold"),
+      },
+    };
+    const { BookingPaymentActions } = load("client/src/components/BookingPaymentActions.tsx", trpc);
+    renderToStaticMarkup(React.createElement(BookingPaymentActions, { bookingId: 77, totalCents: 15215, paymentStatus: "authorized", holdOnly: true }));
+    for (const name of ["cancelHold", "captureHold"]) {
+      calls.length = 0; refetched.length = 0;
+      options[name].onSuccess();
+      expect(refetched).toEqual(["getForBooking"]);
+      expect(calls).toEqual(["visits.forBooking {\"bookingId\":77}", "bookings.get {\"id\":77}", "bookings.list"]);
+    }
+  });
+});
+
 describe("billing switch refreshes the Booking CRM", () => {
   it("after switching: the Settings box plus the day list, bookings list and open booking (no other data)", () => {
     const { utils, calls } = fakeUtils();
