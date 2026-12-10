@@ -18,7 +18,9 @@ function savedWalletLabel(paymentMethod?: string | null): string | null {
 export function BookingPaymentActions({ bookingId, totalCents, holdTotalCents, paymentStatus, paymentMethod, holdOnly = false }: { bookingId: number; totalCents: number; holdTotalCents?: number; paymentStatus: string; paymentMethod?: string | null; holdOnly?: boolean }) {
   const detail = trpc.bookingPaymentAdmin.getForBooking.useQuery({ bookingId }, { staleTime: 5_000 });
   const utils = trpc.useUtils();
-  const refetch = () => { void detail.refetch(); void utils.bookings.get.invalidate({ id: bookingId }); void utils.bookings.list.invalidate(); };
+  // Also the open appointment's own payment box: it reads the booking hold too, and would otherwise keep saying
+  // "has a hold from the booking's payment section" after Cancel hold / Capture until the page is reloaded.
+  const refetch = () => { void detail.refetch(); void utils.bookingPaymentAdmin.visits.forBooking.invalidate({ bookingId }); void utils.bookings.get.invalidate({ id: bookingId }); void utils.bookings.list.invalidate(); };
   const captureHold = trpc.bookingPaymentAdmin.captureHold.useMutation({ onSuccess: refetch });
   const cancelHold = trpc.bookingPaymentAdmin.cancelHold.useMutation({ onSuccess: refetch });
   const pending = captureHold.isPending || cancelHold.isPending;
