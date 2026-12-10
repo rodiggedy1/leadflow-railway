@@ -93,7 +93,11 @@ describe("Booking CRM drawer: Unassign this visit (owner-approved 2026-12-06)", 
     expect(markup(9, "leadflow")).not.toContain("Unassign this visit");
   });
   it("asks before acting, says nothing is sent, and shows progress", () => {
-    expect(page).toContain('window.confirm("Take the team off this visit only? It will show as Unassigned and leave the team\'s app. Nothing is sent to anyone.")) model.unassignActiveAppointment()');
+    // Asks in the drawer's own confirm popup since 2026-12-10 (owner): same wording, same action.
+    expect(page).toContain("onClick={() => setConfirmFor({ key: active.key, kind: \"unassign\" })}");
+    expect(page).toContain("It will show as Unassigned and leave the team's app. Nothing is sent to anyone.");
+    expect(page).toContain("onClick={() => { setConfirmFor(null); model.unassignActiveAppointment(); }}");
+    expect(page).not.toContain("window.confirm(\"Take the team off");
     expect(markup(9, "booking", true)).toContain("Unassigning…");
   });
   it("the workspace calls the new unassign action for the open appointment only", () => {

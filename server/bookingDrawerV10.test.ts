@@ -127,8 +127,9 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
       "onSaved={message => { setEditPriceFor(null); model.setImportSummary?.(`Price saved. ${message}`); model.refreshBookingAndFunnelQueries?.(); }}",
       "onClick={() => onBookAgain(active.id)}",
       "onClick={() => setMoveFor(active.key)}",
-      "onClick={model.skipActiveAppointment}",
-      "onClick={() => { if (window.confirm(\"Take the team off this visit only? It will show as Unassigned and leave the team's app. Nothing is sent to anyone.\")) model.unassignActiveAppointment(); }}",
+      // Skip / Unassign now run from their confirm popup (owner, 2026-12-10); same model actions.
+      "onClick={() => { setConfirmFor(null); model.skipActiveAppointment(); }}",
+      "onClick={() => { setConfirmFor(null); model.unassignActiveAppointment(); }}",
       "onClick={() => onReinstate(active.id, null)}",
       "onClick={onCancel ?? model.cancelActiveRecord}",
       "model.updateActiveBookingDetails({",
@@ -207,6 +208,30 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(css).toContain("grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; }");
     expect(page).toContain("onClick={() => updateQuantity(id, quantity - 1)}");
     expect(page).toContain("onClick={() => updateQuantity(id, quantity + 1)}");
+  });
+  it("Actions menu holds every action, This visit then Booking; Reschedule is in it, not a separate footer button (owner, 2026-12-10)", () => {
+    const html = markup("booking");
+    const menu = html.slice(html.indexOf('class="bcr-v10-menu"'));
+    const order = ["This visit", "Reschedule", "Skip this visit", "Unassign this visit", "Booking", "Book again", "Cancel booking"].map(label => menu.indexOf(label));
+    expect(order.every(index => index > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    const footer = html.slice(html.indexOf("bcr-workspace-detail-footer"));
+    expect(footer.indexOf("Reschedule")).toBeGreaterThan(footer.indexOf('class="bcr-v10-menu"'));   // only inside the menu
+    expect(markup("leadflow").slice(markup("leadflow").indexOf('class="bcr-v10-menu"'))).toContain("Reschedule");
+    expect(page).toContain("onClick={() => setRescheduleFor(active.key)}");
+  });
+  it("Skip and Unassign only open a confirm popup; the work runs only from the popup's main button; closing does nothing (owner, 2026-12-10)", () => {
+    expect(page).toContain("onClick={() => setConfirmFor({ key: active.key, kind: \"skip\" })}");
+    expect(page).toContain("onClick={() => setConfirmFor({ key: active.key, kind: \"unassign\" })}");
+    // Each model action is called exactly once, inside the popup.
+    expect(page.match(/model\.skipActiveAppointment\b/g)).toHaveLength(1);
+    expect(page.match(/model\.unassignActiveAppointment\b/g)).toHaveLength(1);
+    expect(page).toContain(">Skip visit</button>");
+    expect(page).toContain(">Unassign visit</button>");
+    expect(page).toContain("<button type=\"button\" onClick={() => setConfirmFor(null)}>{skip ? \"Keep visit\" : \"Keep team\"}</button>");
+    expect(page).toContain("<button type=\"button\" aria-label=\"Close\" onClick={() => setConfirmFor(null)}><X size={16} /></button>");
+    expect(page).toContain("setMenuFor(null); setRescheduleFor(null); setConfirmFor(null);");   // Escape closes it too
+    expect(markup("booking")).not.toContain("bcr-v10-confirm\"");   // starts closed
   });
   it("the new styles only apply inside the booking drawer", () => {
     // Animation definitions (@keyframes bcr-v10-*) are named, not page selectors, so they are left out here.
