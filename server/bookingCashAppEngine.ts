@@ -366,16 +366,19 @@ export async function settleSucceededCashAppPayment(
         updatedAt: now,
       })
       .where(eq(bookingPaymentProfiles.id, profile.id));
+    // A closed staff booking (cancelled, finished, confirmed) still records the payment but keeps its status, sends no
+    // booking confirmation, and the office is told (owner, 2026-12-10: nothing blocks a payment).
+    const keepsStatus = exact !== null && !exact.open;
     await tx
       .update(bookings)
       .set({
-        status: "needs_attention",
+        ...(keepsStatus ? {} : { status: "needs_attention" }),
         paymentMethod: "cashapp",
         paymentStatus: "captured",
         updatedAt: now,
       })
       .where(eq(bookings.id, booking.id));
-    await tx
+    if (!keepsStatus) await tx
       .update(bookingFunnelRecords)
       .set({ stage: "booked", updatedAt: now })
       .where(eq(bookingFunnelRecords.id, funnel.id));
@@ -384,7 +387,12 @@ export async function settleSucceededCashAppPayment(
       paymentStatus: "captured",
       stripePaymentIntentId: intent.id,
     });
-    completedNow = true;
+    if (keepsStatus) {
+      const { addOfficeNote } = await import("./bookingNotesService");
+      await addOfficeNote(tx as never, { bookingId: booking.id, actor: { id: "leadflow", name: "LeadFlow" },
+        text: `The customer paid $${(payment.amountCents / 100).toFixed(2)} by Cash App while this booking was ${booking.status}. The booking was left ${booking.status}: reinstate it or refund the payment.` });
+    }
+    completedNow = !keepsStatus;
   });
   if (completedNow) {
     broadcastOpsUpdate("booking_funnel_update");
