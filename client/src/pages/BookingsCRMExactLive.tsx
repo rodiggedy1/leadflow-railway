@@ -1125,20 +1125,23 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
   const [oneTimeFor, setOneTimeFor] = useState<string | null>(null);   // "Switch to one-time" popup (owner, 2026-12-07)
   const [moveFor, setMoveFor] = useState<string | null>(null);   // "Move to LeadFlow" popup for a Launch27 job (owner, 2026-12-09)
   const [menuFor, setMenuFor] = useState<string | null>(null);   // Footer "Actions" menu (drawer V10)
-  const [rescheduleFor, setRescheduleFor] = useState<string | null>(null);   // Footer "Reschedule" popup: the same date/time fields and Save schedule
+  const [rescheduleFor, setRescheduleFor] = useState<string | null>(null);   // Actions "Reschedule" popup: the same date/time fields and Save schedule
+  // Actions menu confirmations (owner, 2026-12-10): Skip / Unassign ask first in a popup; the action runs only on its button.
+  const [confirmFor, setConfirmFor] = useState<{ key: string; kind: "skip" | "unassign" } | null>(null);
   const [dismissedSummary, setDismissedSummary] = useState<string | null>(null);   // A save message closed with its X (shows again when it changes)
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuOpen = Boolean(active) && menuFor === active.key;
   const rescheduleOpen = Boolean(active) && rescheduleFor === active.key;
+  const confirmKind = active && confirmFor?.key === active.key ? confirmFor.kind : null;
   useEffect(() => {
-    if (!menuOpen && !rescheduleOpen) return;
+    if (!menuOpen && !rescheduleOpen && !confirmKind) return;
     const outside = (event: MouseEvent) => { if (menuOpen && menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuFor(null); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setMenuFor(null); setRescheduleFor(null); } };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setMenuFor(null); setRescheduleFor(null); setConfirmFor(null); } };
     document.addEventListener("mousedown", outside);
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("keydown", escape); };
-  }, [menuOpen, rescheduleOpen]);
+  }, [menuOpen, rescheduleOpen, confirmKind]);
   if (!active) return null;
   const draftMatchesActiveBooking =
     active.source === "booking" && commercialDraft?.bookingKey === active.key;
@@ -1956,6 +1959,34 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               </div>
             )}
         </div>
+        {confirmKind && active.source === "booking" && (() => {
+          // Confirm popup for Skip / Unassign (owner, 2026-12-10): nothing happens until its main button is pressed.
+          const visit = model.appointmentsQuery?.data?.appointments?.find((appointment: any) => appointment.jobId === model.activeAppointmentJobId);
+          const when = visit?.date ? displayDate(visit.date) : "this date";
+          const skip = confirmKind === "skip";
+          return (
+            <div className="bcr-v10-reschedule bcr-v10-confirm" role="dialog" aria-label={skip ? "Skip this visit" : "Unassign this visit"}>
+              <header>
+                <div>
+                  <strong>{skip ? "Skip this visit?" : "Unassign this visit?"}</strong>
+                  <small>{active.customerName || "This customer"} · {when}{!skip && visit?.teamName ? ` · ${visit.teamName}` : ""}</small>
+                </div>
+                <button type="button" aria-label="Close" onClick={() => setConfirmFor(null)}><X size={16} /></button>
+              </header>
+              <p>{skip
+                ? "Only this visit is skipped. The recurring schedule continues."
+                : "Takes the team off this visit only. It will show as Unassigned and leave the team's app. Nothing is sent to anyone."}</p>
+              <div className="bcr-v10-confirm-buttons">
+                <button type="button" onClick={() => setConfirmFor(null)}>{skip ? "Keep visit" : "Keep team"}</button>
+                {skip
+                  ? <button type="button" className="bcr-v10-confirm-go" disabled={model.skipAppointmentPending}
+                      onClick={() => { setConfirmFor(null); model.skipActiveAppointment(); }}>Skip visit</button>
+                  : <button type="button" className="bcr-v10-confirm-go" disabled={model.unassignAppointmentPending}
+                      onClick={() => { setConfirmFor(null); model.unassignActiveAppointment(); }}>Unassign visit</button>}
+              </div>
+            </div>
+          );
+        })()}
         {oneTimeFor === active.key && active.source === "booking" && <OneTimeDialog model={model} onClose={() => setOneTimeFor(null)} />}
         {moveFor === active.key && active.source === "leadflow" && (
           <Launch27MoveDialog jobId={active.id} customerName={active.customerName || "this customer"} onClose={() => setMoveFor(null)}
@@ -1969,12 +2000,6 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
           {/* Move to LeadFlow (owner, 2026-12-09): every Launch27 job can become (part of) a LeadFlow booking. */}
           {active.source === "leadflow" && String(active.publicNumber ?? "").startsWith("L27-") && (
             <button type="button" className="bcr-book-again" onClick={() => setMoveFor(active.key)}>Move to LeadFlow</button>
-          )}
-          {(["leadflow", "booking", "funnel", "portal"] as const).includes(active.source) && (
-            <button type="button" className="bcr-v10-reschedule-toggle" aria-expanded={rescheduleOpen}
-              onClick={() => setRescheduleFor(rescheduleOpen ? null : active.key)}>
-              <CalendarDays size={15} /> Reschedule
-            </button>
           )}
           {active.source === "booking" && activeCommercialDraft && (
             <button
@@ -2028,17 +2053,23 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               onClick={() => setMenuFor(menuOpen ? null : active.key)}>
               <span aria-hidden="true">•••</span> Actions <span aria-hidden="true">⌄</span>
             </button>
-            {/* The booking's other buttons, unchanged, in one menu; any choice closes the menu after it runs. */}
+            {/* Every action, in one menu (owner, 2026-12-10): This visit, then Booking. Choosing an item only opens its popup;
+                the popup's own button does the work. Any choice closes the menu. */}
             <div className="bcr-v10-menu" role="menu" hidden={!menuOpen} onClick={() => setMenuFor(null)}>
-          {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup; with the other booking buttons. */}
-          {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
+          <small className="bcr-v10-menu-label">This visit</small>
+          {(["leadflow", "booking", "funnel", "portal"] as const).includes(active.source) && (
+            <button type="button" className="bcr-v10-reschedule-toggle" aria-expanded={rescheduleOpen}
+              onClick={() => setRescheduleFor(active.key)}>
+              Reschedule
+            </button>
+          )}
           {active.source === "booking" && active.recurrence !== "one-time" && model.activeAppointmentJobId != null
             && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && appointment.state === "scheduled") && (
             <button
               type="button"
               className="bcr-cancel-booking bcr-skip-visit"
               disabled={model.skipAppointmentPending}
-              onClick={model.skipActiveAppointment}
+              onClick={() => setConfirmFor({ key: active.key, kind: "skip" })}
               title="Skips only the selected appointment. The recurring schedule continues."
             >
               {model.skipAppointmentPending ? "Skipping…" : "Skip this visit"}
@@ -2051,12 +2082,15 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               type="button"
               className="bcr-cancel-booking bcr-skip-visit"
               disabled={model.unassignAppointmentPending}
-              onClick={() => { if (window.confirm("Take the team off this visit only? It will show as Unassigned and leave the team's app. Nothing is sent to anyone.")) model.unassignActiveAppointment(); }}
+              onClick={() => setConfirmFor({ key: active.key, kind: "unassign" })}
               title="Takes the team off only the selected visit. The booking's team and other visits stay as they are."
             >
               {model.unassignAppointmentPending ? "Unassigning…" : "Unassign this visit"}
             </button>
           )}
+          <small className="bcr-v10-menu-label">Booking</small>
+          {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup; with the other booking buttons. */}
+          {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
           {onReinstate && active.source === "booking" && ["cancelled", "canceled"].includes(String(active.status).toLowerCase()) ? (
             <button type="button" className="bcr-save-changes bcr-reinstate" onClick={() => onReinstate(active.id, null)}>Reinstate booking</button>
           ) : (

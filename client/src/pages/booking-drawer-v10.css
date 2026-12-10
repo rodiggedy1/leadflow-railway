@@ -138,7 +138,7 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule input { width: 
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-schedule-fields > button { height: 38px; margin-left: auto; padding: 0 14px; border: 1px solid #7181ff; border-radius: 8px; background: var(--v10-primary); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-schedule-fields > button:disabled { border-color: #303b4c; background: var(--v10-surface-2); color: var(--v10-muted); cursor: not-allowed; }
 
-/* Fixed footer: Actions menu, Move to LeadFlow, Reschedule, Save */
+/* Fixed footer: Actions menu (Reschedule is inside it), Move to LeadFlow, Save */
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer { position: relative; height: auto; min-height: 60px; flex: none; padding: 12px 22px; gap: 10px; justify-content: flex-start; border-top: 1px solid var(--v10-line); background: #111620; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer button { height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid #303b4c; border-radius: 8px; background: var(--v10-surface-2); box-shadow: none; color: var(--v10-text); font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer button:hover:not(:disabled) { background: #293750; }
@@ -150,6 +150,17 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer .bcr-v
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer .bcr-v10-menu button:hover:not(:disabled) { background: #263147; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer .bcr-v10-menu .bcr-cancel-booking:not(.bcr-skip-visit) { color: #f0a0a0; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer .bcr-v10-menu .bcr-reinstate { color: var(--v10-green); }
+/* Actions menu groups (owner, 2026-12-10): "This visit" then "Booking" */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-menu .bcr-v10-menu-label { padding: 8px 10px 4px; color: var(--v10-muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-menu button + .bcr-v10-menu-label { margin-top: 4px; border-top: 1px solid var(--v10-line); padding-top: 10px; }
+/* Confirm popup for Skip / Unassign: same look as the Reschedule popup */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm p { margin: 0 0 16px; color: var(--v10-muted); font-size: 13px; line-height: 19px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons button { height: 36px; padding: 0 14px; border: 1px solid #303b4c; border-radius: 8px; background: var(--v10-surface-2); color: var(--v10-text); font-size: 13px; font-weight: 500; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons button:hover:not(:disabled) { background: #293750; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons .bcr-v10-confirm-go { border-color: #7181ff; background: var(--v10-primary); color: #fff; font-weight: 600; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons .bcr-v10-confirm-go:hover:not(:disabled) { background: #6478fa; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons button:disabled { opacity: .55; cursor: not-allowed; }
 
 @media (max-width: 650px) {
   aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-top { padding-left: 12px; padding-right: 12px; }
