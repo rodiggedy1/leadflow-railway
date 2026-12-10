@@ -11,7 +11,11 @@ const show = (ref: string, file: string) => execFileSync("git", ["show", `${ref}
 // or cancel an existing hold. These files are pinned to that approved version instead of the older baseline.
 const phase1 = "4d3f429b";
 const phase1Files = new Set(["server/bookingPaymentAdminRouter.ts", "server/bookingPaymentAdminActions.test.ts", "client/src/components/BookingPaymentActions.tsx"]);
-const original = (file: string) => phase1Files.has(file) ? show(phase1, file) : show(baseline, file);
+// Team rules (owner-approved 2026-12-10): nothing blocks a customer's payment (not a team, a set-up schedule or a closed
+// booking; a closed booking keeps its status). These two files are pinned to that approved version.
+const teamRules = "90c03efc";
+const teamRulesFiles = new Set(["server/bookingCashAppEngine.ts", "server/internalExactBookingMarker.ts"]);
+const original = (file: string) => phase1Files.has(file) ? show(phase1, file) : teamRulesFiles.has(file) ? show(teamRules, file) : show(baseline, file);
 
 // Launch27 cards (owner-approved 2026-12-02): the only router changes are the "still billed through Launch27" refusal
 // before a new hold or charge, and the nested per-appointment payment router. Reversing exactly those gives the original.

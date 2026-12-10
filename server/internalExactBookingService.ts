@@ -79,12 +79,15 @@ async function targetFor(db: Db, bookingId: number, agent: Agent, operation: Int
 
 export async function startInternalExactSetup(db: Db, bookingId: number, agent: Agent) {
   const target = await targetFor(db, bookingId, agent, "start");
+  // Already paid (owner, 2026-12-10): shown as done; no new card entry, nothing charged.
+  if (target.alreadyComplete) return { alreadyComplete: true as const, clientSecret: null, setupIntentId: null, bookingId, portalAccessCode: null, directPortalSessionReady: false as const };
   const setup = await startCanonicalCardSetup(db, { bookingId, customerName: target.booking.customerName, profile: target.profile, internalExact: true });
   return { ...setup, bookingId, portalAccessCode: null, directPortalSessionReady: false as const };
 }
 
 export async function confirmInternalExactSetup(db: Db, input: { bookingId: number; paymentMethodId: string; consentAccepted: true; deferConfirmation: true; wallet?: "apple_pay" | "google_pay" }, agent: Agent) {
   const target = await targetFor(db, input.bookingId, agent, "confirm");
+  if (target.alreadyComplete) return { bookingId: input.bookingId, cardBrand: target.profile.cardBrand ?? "Card", cardLast4: target.profile.cardLast4 ?? "saved", finalizationRequired: true as const };
   if (!target.profile.stripeSetupIntentId || !target.profile.stripeCustomerId) exactConflict("Start secure card entry before confirming it.");
   const method = await verifyCanonicalCardSetup(getStripeClient(), {
     setupIntentId: target.profile.stripeSetupIntentId,

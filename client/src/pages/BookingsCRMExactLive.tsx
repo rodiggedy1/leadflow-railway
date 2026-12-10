@@ -51,6 +51,7 @@ import "./bookings-portraits.css";
 import "./bookings-crm-exact-live.css";
 import "./bookings-appointments.css";
 import "./bookings-notes.css";
+import "./booking-drawer-v10.css";
 
 const NAV = [
   { label: "Home", icon: House },
@@ -644,9 +645,11 @@ function NativeBookingCommercialEditor({
   onDraftChange,
   amountSaveControlRef,
   onAmountSaveStateChange,
+  priceOpen = true,
 }: {
   active: any;
   model: any;
+  priceOpen?: boolean;
   amountSaveControlRef: MutableRefObject<NativeBookingAmountSaveControl | null>;
   onAmountSaveStateChange: (state: NativeBookingAmountSaveState) => void;
   onDraftChange: (draft: {
@@ -655,13 +658,14 @@ function NativeBookingCommercialEditor({
     extras: Array<{ id: string; label: string; quantity: number }>;
     isSaveable: boolean;
     appointment?: { jobId: number; previous: Array<{ id: string; quantity: number }>; scope: "visit" | "future" } | null;
+    pendingTotalCents?: number | null;
   }) => void;
 }) {
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [finalPrice, setFinalPrice] = useState("");
   // Extras follow the open appointment (owner, 2026-12-07): on a recurring booking, the upcoming appointment open in the
   // drawer starts from its own extras, and a change goes to that appointment only unless staff choose this and future.
-  const opened = openedAppointment(active, model) as { jobId: number; state: string; extras?: string[] | null } | null;
+  const opened = openedAppointment(active, model) as { jobId: number; state: string; extras?: string[] | null; amountCents?: number | null } | null;
   const appointmentExtras = active.recurrence !== "one-time" && opened?.state === "scheduled" && Array.isArray(opened.extras)
     ? opened.extras.map(id => ({ id, quantity: active.extras.find((extra: any) => extra.id === id)?.quantity ?? 1 })) : null;
   const appointmentExtrasKey = appointmentExtras ? JSON.stringify(appointmentExtras) : null;
@@ -713,8 +717,25 @@ function NativeBookingCommercialEditor({
     .filter(([, quantity]) => Number.isInteger(quantity) && quantity > 0)
     .map(([id, quantity]) => ({ id, quantity }));
   const extrasKey = JSON.stringify(extras);
+  // Live price while extras change (owner, 2026-12-10): the price this save will give the visit, shown before saving. It
+  // follows the save's own rule: an upcoming visit of a recurring booking gets its current price plus the extras' list
+  // price difference; a one-time booking gets the booking price with the extras; a manual price on a one-time booking
+  // stays as it is (unchanged rule, shown as such).
+  const unitCents = (id: string) => PUBLIC_BOOKING_PRICED_EXTRAS[id]
+    ? PUBLIC_BOOKING_PRICED_EXTRAS[id].unitPrice * 100
+    : Number(active.extras.find((extra: any) => extra.id === id)?.unitPriceCents ?? 0);
+  const startingQuantities: Record<string, number> = Object.fromEntries(
+    (appointmentExtras ?? active.extras).map((extra: any) => [extra.id, Number(extra.quantity) || 0]));
+  const extrasDeltaCents = Array.from(new Set([...Object.keys(startingQuantities), ...Object.keys(quantities)]))
+    .reduce((sum, id) => sum + ((quantities[id] ?? 0) - (startingQuantities[id] ?? 0)) * unitCents(id), 0);
+  const priceKept = !appointmentExtras && hasManualAmount;
+  const savedPriceCents: number | null = opened?.amountCents ?? (hasManualAmount ? active.firstCleaningTotalCents : originalFirstCleaningTotalCents) ?? null;
+  const pendingTotalCents: number | null = extrasDeltaCents === 0 || priceKept ? null
+    : appointmentExtras ? Math.max(0, (savedPriceCents ?? 0) + extrasDeltaCents)
+    : finalPriceIsValid ? parsedFinalPrice : null;
   useEffect(() => {
     onDraftChange({
+      pendingTotalCents,
       bookingKey: active.key,
       firstCleaningTotalCents: finalPriceIsValid
         ? parsedFinalPrice
@@ -740,31 +761,33 @@ function NativeBookingCommercialEditor({
     finalPriceIsValid,
     onDraftChange,
     parsedFinalPrice,
+    pendingTotalCents,
   ]);
   const isPending = model.updateBookingDetails.isPending || model.bookingSavePending;
   // Shorter drawer (owner, 2026-12-01): only the booking's extras show; "Add extras" opens the full list.
   const [extrasOpenFor, setExtrasOpenFor] = useState<string | null>(null);
   const extrasOpen = extrasOpenFor === active.key;
   const selectedExtraCount = Object.values(quantities).filter(quantity => quantity > 0).length;
+  // Compact Service card (owner, 2026-12-10): extras are small tags on one line with one "Add extras" button; the full list
+  // opens only on request. The this-visit / this-and-future choice shows while extras are being changed.
+  const startingExtrasKey = JSON.stringify(Object.entries(Object.fromEntries(
+    (appointmentExtras ?? active.extras).map((extra: any) => [extra.id, extra.quantity]))).filter(([, quantity]) => Number(quantity) > 0).sort());
+  const extrasChanged = JSON.stringify(Object.entries(quantities).filter(([, quantity]) => quantity > 0).sort()) !== startingExtrasKey;
+  const extraLabel = (id: string) => PUBLIC_BOOKING_PRICED_EXTRAS[id]?.label ?? active.extras.find((current: any) => current.id === id)?.label ?? id;
   return (
-    <section className="bcr-editor-section bcr-booking-commercial-editor">
-      <div className="bcr-section-title">
-        <div>
-          <small>BOOKING DETAILS</small>
-          <h3>Extras &amp; price</h3>
+    <div className="bcr-v10-extras">
+      <div className="bcr-v10-extras-row">
+        <span className="bcr-v10-extras-label">Extras</span>
+        <div className="bcr-v10-chips">
+          {extras.length
+            ? extras.map(extra => <span key={extra.id} className="bcr-v10-chip">{extraLabel(extra.id)}{extra.quantity > 1 ? ` × ${extra.quantity}` : ""}</span>)
+            : <span className="bcr-v10-chip bcr-v10-chip-empty">None</span>}
         </div>
-        <span>
-          {hasManualAmount && active.firstCleaningTotalCents !== null
-            ? `${formatCents(active.firstCleaningTotalCents)} first visit`
-            : finalPriceIsValid
-            ? `$${(parsedFinalPrice / 100).toFixed(2)} first visit`
-            : "First visit"}
-        </span>
+        <button type="button" className="bcr-extras-toggle" aria-expanded={extrasOpen} onClick={() => setExtrasOpenFor(extrasOpen ? null : active.key)}>
+          {extrasOpen ? "Done" : selectedExtraCount ? "Change extras" : "+ Add extras"}
+        </button>
       </div>
-      <button type="button" className="bcr-extras-toggle" aria-expanded={extrasOpen} onClick={() => setExtrasOpenFor(extrasOpen ? null : active.key)}>
-        {extrasOpen ? "Done" : selectedExtraCount ? "Add or change extras" : "+ Add extras"}
-      </button>
-      {(extrasOpen || selectedExtraCount > 0) && <div
+      {extrasOpen && <div
         className="bcr-extra-editor-grid"
         aria-label="Additional booking extras"
       >
@@ -809,10 +832,24 @@ function NativeBookingCommercialEditor({
           );
         })}
       </div>}
-      {appointmentExtras && <fieldset className="bcr-extras-scope" aria-label="Which appointments get these extras" disabled={isPending}>
+      {/* Live price while extras are being changed (owner, 2026-12-10): the price this visit will have once saved, next to
+          its saved price. Shown only while the list is open or extras changed. */}
+      {(extrasOpen || extrasChanged) && (
+        <p className="bcr-v10-extras-price" aria-live="polite">
+          {priceKept && extrasDeltaCents !== 0
+            ? <><span>Price</span><strong>Stays {formatCents(savedPriceCents)}: a manual price is set. Use Edit price to change it.</strong></>
+            : pendingTotalCents !== null
+            ? <><span>New price for {opened ? "this visit" : "the first visit"}</span><strong>{formatCents(pendingTotalCents)} <small>(was {formatCents(savedPriceCents)})</small></strong></>
+            : <><span>Price</span><strong>{formatCents(savedPriceCents)} {opened ? "this visit" : "first visit"}</strong></>}
+        </p>
+      )}
+      {appointmentExtras && (extrasOpen || extrasChanged) && <fieldset className="bcr-extras-scope" aria-label="Which appointments get these extras" disabled={isPending}>
         <label><input type="radio" name="bcr-extras-scope" checked={extrasScope === "visit"} onChange={() => setExtrasScope("visit")} /> This appointment only</label>
         <label><input type="radio" name="bcr-extras-scope" checked={extrasScope === "future"} onChange={() => setExtrasScope("future")} /> This and future appointments</label>
       </fieldset>}
+      {/* The existing price editor, unchanged (same field, same choice, saved by "Save booking updates"). It is only folded
+          away until "Edit price" is tapped, and stays open while it holds an unsaved price. */}
+      <div hidden={!priceOpen} className="bcr-v10-price-editor">
       <NativeBookingAmountEditor
         key={active.key}
         active={active}
@@ -826,7 +863,8 @@ function NativeBookingCommercialEditor({
           model.refreshBookingAndFunnelQueries();
         }}
       />
-    </section>
+      </div>
+    </div>
   );
 }
 
@@ -1094,6 +1132,8 @@ function OneTimeDialog({ model, onClose }: { model: any; onClose: () => void }) 
   );
 }
 
+type DrawerTab = "overview" | "appointments" | "payments" | "notes" | "field" | "activity";
+
 function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void }) {
   const { active } = model;
   const [commercialDraft, setCommercialDraft] = useState<{
@@ -1102,15 +1142,37 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
     extras: Array<{ id: string; label: string; quantity: number }>;
     isSaveable: boolean;
     appointment?: { jobId: number; previous: Array<{ id: string; quantity: number }>; scope: "visit" | "future" } | null;
+    pendingTotalCents?: number | null;
   } | null>(null);
   const amountSaveControlRef = useRef<NativeBookingAmountSaveControl | null>(null);
   const [amountSaveState, setAmountSaveState] = useState<NativeBookingAmountSaveState | null>(null);
   // Details / Activity (owner, 2026-11-30): each booking opens on its details.
-  const [drawerTab, setDrawerTab] = useState<{ key: string | null; tab: "details" | "activity" }>({ key: null, tab: "details" });
-  const activityShown = Boolean(active) && active.source === "booking" && drawerTab.key === active.key && drawerTab.tab === "activity";
+  // Drawer V10 (owner, 2026-12-09): Overview, Appointments, Payments, Notes, Field management and Activity. Every booking
+  // opens on its Overview. The tabs only arrange the existing sections; every section stays mounted (hidden when not shown).
+  const [drawerTab, setDrawerTab] = useState<{ key: string | null; tab: DrawerTab }>({ key: null, tab: "overview" });
+  const activityShown = Boolean(active) && active.source === "booking" && drawerTab?.key === active.key && drawerTab?.tab === "activity";
   const [editPriceFor, setEditPriceFor] = useState<string | null>(null);   // "Edit price" popup (owner, 2026-12-01)
+  const [priceOpenFor, setPriceOpenFor] = useState<string | null>(null);   // Overview "Edit price": unfolds the price editor (owner, 2026-12-10)
   const [oneTimeFor, setOneTimeFor] = useState<string | null>(null);   // "Switch to one-time" popup (owner, 2026-12-07)
   const [moveFor, setMoveFor] = useState<string | null>(null);   // "Move to LeadFlow" popup for a Launch27 job (owner, 2026-12-09)
+  const [menuFor, setMenuFor] = useState<string | null>(null);   // Footer "Actions" menu (drawer V10)
+  const [rescheduleFor, setRescheduleFor] = useState<string | null>(null);   // Actions "Reschedule" popup: the same date/time fields and Save schedule
+  // Actions menu confirmations (owner, 2026-12-10): Skip / Unassign ask first in a popup; the action runs only on its button.
+  const [confirmFor, setConfirmFor] = useState<{ key: string; kind: "skip" | "unassign" } | null>(null);
+  const [dismissedSummary, setDismissedSummary] = useState<string | null>(null);   // A save message closed with its X (shows again when it changes)
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuOpen = Boolean(active) && menuFor === active.key;
+  const rescheduleOpen = Boolean(active) && rescheduleFor === active.key;
+  const confirmKind = active && confirmFor && confirmFor.key === active.key ? confirmFor.kind : null;
+  useEffect(() => {
+    if (!menuOpen && !rescheduleOpen && !confirmKind) return;
+    const outside = (event: MouseEvent) => { if (menuOpen && menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuFor(null); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setMenuFor(null); setRescheduleFor(null); setConfirmFor(null); } };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("keydown", escape); };
+  }, [menuOpen, rescheduleOpen, confirmKind]);
   if (!active) return null;
   const draftMatchesActiveBooking =
     active.source === "booking" && commercialDraft?.bookingKey === active.key;
@@ -1146,6 +1208,57 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
     ? commercialDraft.extras
     : active.extras;
   const signoff = model.staffSignoffQuery.data;
+  const drawerTabs: Array<{ tab: DrawerTab; label: string }> = [
+    { tab: "overview", label: "Overview" },
+    ...(active.source === "booking" ? [{ tab: "appointments" as const, label: "Appointments" }] : []),
+    { tab: "payments", label: "Payments" },
+    { tab: "notes", label: "Notes" },
+    { tab: "field", label: "Field management" },
+    ...(active.source === "booking" ? [{ tab: "activity" as const, label: "Activity" }] : []),
+  ];
+  const shownTab: DrawerTab = drawerTab?.key === active.key && drawerTabs.some(item => item.tab === drawerTab.tab) ? drawerTab.tab : "overview";
+  const showTab = (tab: DrawerTab) => { setDrawerTab({ key: active.key, tab }); scrollRef.current?.scrollTo?.({ top: 0 }); };
+  // The visit summary shows the appointment the drawer was opened from; otherwise the booking's requested date and time.
+  const openedVisit = opened ? model.appointmentsQuery?.data?.appointments?.find((appointment: any) => appointment.jobId === opened.jobId) ?? null : null;
+  const heroDate: string | null = opened ? opened.date : active.requestedLocalDate ?? null;
+  const heroTime: string | null = opened ? openedVisit?.time ?? null : active.requestedLocalTime ?? null;
+  // The booking's arrival window shows for the opened visit too (owner, 2026-12-10), when the visit starts at the window's
+  // start; a visit moved to another time shows its exact time (same helper rule as the day list).
+  const heroTimeLabel: string | null = !heroTime ? null
+    : getBookingArrivalWindowLabel(heroTime, active.arrivalPreference) ?? displayTime(heroTime);
+  const heroCaption = opened ? "Selected visit" : active.source === "booking" ? "Booking start (first visit)" : "Requested time";
+  const heroTotalLabel = opened ? "Selected visit total" : active.source === "booking" ? "First visit total" : "Visit total";
+  const priceShown = priceOpenFor === active.key || Boolean(amountSaveState?.dirty);
+  const savedTotal = displayedFirstCleaningTotalCents === null ? "—" : `$${(displayedFirstCleaningTotalCents / 100).toFixed(2)}`;
+  // While extras are changed and not saved yet, the price at the top and on the Service card is the price the save will
+  // give (owner, 2026-12-10); Payment overview keeps the saved price.
+  const pendingTotalCents: number | null = draftMatchesActiveBooking ? commercialDraft?.pendingTotalCents ?? null : null;
+  const heroTotal = pendingTotalCents !== null ? `$${(pendingTotalCents / 100).toFixed(2)}` : savedTotal;
+  const notSavedNote = pendingTotalCents !== null ? " · not saved yet" : "";
+  const heroLine = [
+    active.serviceName,
+    active.migratedHomeLabel || (active.bedrooms === null || active.bathrooms === null ? null
+      : `${active.bedrooms === 0 ? "Studio" : `${active.bedrooms} bed`} · ${active.bathrooms} bath`),
+    active.recurrence ? labelRecurrence(active.recurrence) : null,
+  ].filter(Boolean).join(" · ");
+  // Same rule as the one-time popup's upcoming list (scheduled, today or later); kept inline so the drawer stays self-contained.
+  const upcomingCount: number = active.source === "booking" ? (model.appointmentsQuery?.data?.appointments ?? [])
+    .filter((appointment: any) => appointment.state === "scheduled" && appointment.date >= (model.appointmentsQuery?.data?.today ?? "")).length : 0;
+  const tabIconPaths: Record<DrawerTab, string> = {   // the prototype's line icons, drawn inline
+    overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    appointments: "M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18",
+    payments: "M3 5h18v15H3z M3 10h18 M6 16h4",
+    notes: "M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5",
+    field: "M5 5h14v16H5z M9 3h6v4H9z M8 14l3 3 5-6",
+    activity: "M3 12a9 9 0 1 0 3-7 M3 3v6h6 M12 7v5l3 2",
+  };
+  const sourceText = active.source === "leadflow" ? "Launch27 import" : active.source === "portal" ? "Service request"
+    : active.source === "funnel" ? "Online booking" : "LeadFlow booking";
+  // Cleaning instructions on Overview: the real note text (customer's booking notes, and a booking's general note), read-only.
+  const instructionsText = [...(Array.isArray(active.specialRequestNotes) ? active.specialRequestNotes : []),
+    active.source === "booking" ? active.companyNotes ?? "" : ""].filter(Boolean).join("\n");
+  const statusTone = shownStatus === "lead" || shownStatus === "needs_attention" || shownStatus === "missing_from_launch27" ? "attention" : shownStatus === "payment_incomplete" ? "payment" : "";
+  const statusPill = <span className={`bcr-detail-status ${statusTone}`}>{labelStatus(shownStatus)}</span>;
   return (
     <>
       <button
@@ -1160,104 +1273,152 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
         aria-modal="true"
         aria-labelledby="bcr-detail-title"
       >
-        <header className="bcr-workspace-detail-header">
-          <div>
-            <small>{active.publicNumber}</small>
-            <h2 id="bcr-detail-title">{active.customerName}</h2>
-            <span
-              className={`bcr-detail-status ${shownStatus === "lead" || shownStatus === "needs_attention" || shownStatus === "missing_from_launch27" ? "attention" : shownStatus === "payment_incomplete" ? "payment" : ""}`}
-            >
-              {labelStatus(shownStatus)}
-            </span>
-          </div>
-          <button
-            type="button"
-            aria-label="Close booking detail panel"
-            onClick={() => model.setActiveKey(null)}
-          >
-            <X size={18} />
-          </button>
-        </header>
-        {active.source === "booking" && (
-          <div className="bcr-drawer-tabs" role="tablist" aria-label="Booking views">
-            <button type="button" role="tab" aria-selected={!activityShown} onClick={() => setDrawerTab({ key: active.key, tab: "details" })}>Details</button>
-            <button type="button" role="tab" aria-selected={activityShown} onClick={() => setDrawerTab({ key: active.key, tab: "activity" })}>Activity</button>
-          </div>
-        )}
-        {/* Owner, 2026-12-03: save messages (a failed team or booking save) also show here, not only behind the panel. */}
-        {model.importSummary && <div className="bcr-live-notice bcr-drawer-notice" role="status">{model.importSummary}</div>}
-        <div className="ocr-detail-drawer-scroll bcr-workspace-detail-scroll">
-          {activityShown ? <BookingActivityPanel bookingId={active.id} /> : <>
-          <section className="bcr-detail-summary">
-            <div>
-              <CalendarDays />
-              <span>
-                <small>{active.source === "booking" ? "BOOKING START (FIRST VISIT)" : "REQUESTED TIME"}</small>
-                <strong>
-                  {active.requestedLocalTime && active.requestedLocalDate
-                    ? `${getBookingArrivalWindowLabel(active.requestedLocalTime, active.arrivalPreference) ?? displayTime(active.requestedLocalTime)} · ${displayDate(active.requestedLocalDate)}`
-                    : "Not selected yet"}
-                </strong>
-              </span>
-            </div>
-            <div>
-              <MapPin />
-              <span>
-                <small>ADDRESS</small>
-                <strong>{active.address ?? "Not entered yet"}</strong>
-              </span>
-            </div>
-          </section>
-          {active.source === "booking" && model.appointmentsQuery && <BookingNotesSection model={model} bookingId={active.id} />}
-          {active.source === "booking" && model.appointmentsQuery && <BookingAppointmentsSection model={model} onReinstate={onReinstate ? jobId => onReinstate(active.id, jobId) : undefined} />}
-          <section className="bcr-editor-section">
-            <div className="bcr-section-title">
-              <div>
-                <small>SERVICE &amp; EXTRAS</small>
-                <h3>{active.serviceName ?? "Booking details in progress"}</h3>
+        <header className="bcr-workspace-detail-header bcr-v10-top">
+          <div className="bcr-v10-crumb"><small>Bookings / Details</small></div>
+          <div className="bcr-v10-identity">
+            <span className="bcr-v10-avatar" aria-hidden="true">{initialsFor(active.customerName || "")}</span>
+            <div className="bcr-v10-grow">
+              <h2 id="bcr-detail-title">{active.customerName}</h2>
+              <small>{[active.publicNumber, sourceText].filter(Boolean).join(" · ")}</small>
+              {/* Customer contact in the header (owner, 2026-12-10); the same My Home link button as before, moved here. */}
+              <div className="bcr-v10-contact">
+                {active.customerPhone && <span>{active.customerPhone}</span>}
+                <span>{active.customerEmail ?? "Email not entered yet"}</span>
+                <button
+                  type="button"
+                  className="bcr-v10-link"
+                  disabled={
+                    model.customerMagicLink.isPending ||
+                    !active.customerName ||
+                    !active.customerPhone
+                  }
+                  onClick={model.copyCustomerMagicLink}
+                  title={
+                    active.customerName && active.customerPhone
+                      ? "Copy this customer's reusable one-year My Home link"
+                      : "Customer name and phone number are required"
+                  }
+                >
+                  {model.customerMagicLink.isPending ? "Copying…" : "Copy Customer My Home Link"}
+                </button>
               </div>
-              <strong>
-                {displayedFirstCleaningTotalCents === null
-                  ? "—"
-                  : `$${(displayedFirstCleaningTotalCents / 100).toFixed(0)}`}
-              </strong>
-              {active.source === "booking" && (
-                <button type="button" className="bcr-edit-price" onClick={() => setEditPriceFor(active.key)}>Edit price</button>
-              )}
             </div>
-            <p className="bcr-home-line">
-              {active.migratedHomeLabel
-                ? active.migratedHomeLabel
-                : active.bedrooms === null || active.bathrooms === null
-                ? "Room details not entered yet"
-                : `${active.bedrooms === 0 ? "Studio" : `${active.bedrooms} bedrooms`} · ${active.bathrooms} bathrooms`}
-            </p>
-            <div className="bcr-selected-extras">
-              {displayedExtras.length ? (
-                displayedExtras.map((extra: any) => (
-                  <button type="button" disabled key={extra.id}>
-                    {extra.label}
-                    {extra.quantity > 1 ? ` × ${extra.quantity}` : ""}
-                  </button>
-                ))
-              ) : (
-                <button type="button" disabled>
-                  Nothing extra
+            <button
+              type="button"
+              className="bcr-v10-close"
+              aria-label="Close booking detail panel"
+              onClick={() => model.setActiveKey(null)}
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <section className="bcr-v10-hero" aria-label="Visit summary">
+            <div className="bcr-v10-hero-main">
+              <div className="bcr-v10-date" aria-hidden="true">
+                {heroDate ? <>
+                  <small>{new Date(`${heroDate}T12:00:00`).toLocaleDateString("en-US", { month: "short" }).toUpperCase()}</small>
+                  <strong>{heroDate.slice(8, 10)}</strong>
+                </> : <CalendarDays size={20} />}
+              </div>
+              <div className="bcr-v10-grow">
+                <small className="bcr-v10-caption">{heroCaption}{heroDate ? ` · ${displayDate(heroDate)}` : ""}</small>
+                <div className="bcr-v10-hero-time">
+                  <span className="bcr-v10-big">{heroTimeLabel ?? "Not selected yet"}</span>
+                  {statusPill}
+                </div>
+                <div className="bcr-v10-hero-line">
+                  <small>{heroLine || "Booking details in progress"}</small>
+                  <button type="button" className="bcr-v10-link" onClick={() => showTab("overview")}>Edit details</button>
+                </div>
+              </div>
+              <div className="bcr-v10-hero-price">
+                <div className="bcr-v10-big">{heroTotal}</div>
+                <small>{heroTotalLabel}{notSavedNote}</small>
+              </div>
+            </div>
+            <div className="bcr-v10-hero-bottom">
+              <small className="bcr-v10-grow"><MapPin size={13} /> {active.address ?? "Not entered yet"}</small>
+              {active.source === "booking" && model.appointmentsQuery && (
+                <button type="button" className="bcr-v10-link" onClick={() => showTab("appointments")}>
+                  {upcomingCount} upcoming visit{upcomingCount === 1 ? "" : "s"} ↗
                 </button>
               )}
             </div>
           </section>
-          {active.source === "booking" && (
-            <NativeBookingCommercialEditor
-              active={active}
-              model={model}
-              onDraftChange={setCommercialDraft}
-              amountSaveControlRef={amountSaveControlRef}
-              onAmountSaveStateChange={setAmountSaveState}
-            />
-          )}
-          <section className="bcr-editor-section">
-            <small>RECURRING PREFERENCE</small>
+        </header>
+        <nav className="bcr-drawer-tabs bcr-v10-tabs" role="tablist" aria-label="Booking views">
+          {drawerTabs.map(item => (
+            <button type="button" role="tab" key={item.tab} aria-selected={shownTab === item.tab}
+              className={shownTab === item.tab ? "active" : ""} onClick={() => showTab(item.tab)}>
+              <svg className="bcr-v10-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={tabIconPaths[item.tab]} /></svg> {item.label}
+            </button>
+          ))}
+        </nav>
+        {/* Owner, 2026-12-03: save messages (a failed team or booking save) also show here, not only behind the panel. */}
+        {model.importSummary && model.importSummary !== dismissedSummary && (
+          <div className="bcr-live-notice bcr-drawer-notice bcr-v10-toast" role="status">
+            <span>{model.importSummary}</span>
+            <button type="button" aria-label="Close message" onClick={() => setDismissedSummary(model.importSummary)}><X size={14} /></button>
+          </div>
+        )}
+        <div ref={scrollRef} className="ocr-detail-drawer-scroll bcr-workspace-detail-scroll bcr-v10-content">
+          {activityShown ? <BookingActivityPanel bookingId={active.id} /> : <>
+          <div role="tabpanel" className="bcr-v10-panel" aria-label="Overview" hidden={shownTab !== "overview"}>
+          {/* One details sheet (owner, 2026-12-10): label column on the left, value in the middle, action on the right. Layout only. */}
+          <div className="bcr-v10-sheet">
+          <section className="bcr-editor-section bcr-v10-instructions">
+            <div className="bcr-v10-section-head">
+              <h3 className="bcr-v10-label">Instructions</h3>
+              <button type="button" className="bcr-v10-link" onClick={() => showTab("notes")}>View notes ↗</button>
+            </div>
+            {instructionsText
+              ? <p className="bcr-v10-instructions-text">{instructionsText}</p>
+              : <p className="bcr-v10-empty-line">No cleaning instructions recorded.</p>}
+          </section>
+          {/* One compact Service card (owner, 2026-12-10): service, home size, extras and the price shown once. */}
+          <section className="bcr-editor-section bcr-v10-service" aria-label="Service">
+            <div className="bcr-v10-service-head">
+              <div className="bcr-v10-grow">
+                <small className="bcr-v10-caption bcr-v10-label">Service</small>
+                <h3>{active.serviceName ?? "Booking details in progress"}</h3>
+                <p className="bcr-home-line">
+                  {active.migratedHomeLabel
+                    ? active.migratedHomeLabel
+                    : active.bedrooms === null || active.bathrooms === null
+                    ? "Room details not entered yet"
+                    : `${active.bedrooms === 0 ? "Studio" : `${active.bedrooms} ${active.bedrooms === 1 ? "bedroom" : "bedrooms"}`} · ${active.bathrooms} ${Number(active.bathrooms) === 1 ? "bathroom" : "bathrooms"}`}
+                </p>
+              </div>
+              <div className="bcr-v10-service-price">
+                <strong>{heroTotal}</strong>
+                <small>
+                  {opened ? "this visit" : active.source === "booking" ? "first visit" : "visit"}{notSavedNote}
+                  {active.source === "booking" && <> · <button type="button" className="bcr-v10-link" aria-expanded={priceShown} onClick={() => setPriceOpenFor(priceShown ? null : active.key)}>{priceShown ? "Hide price" : "Edit price"}</button></>}
+                </small>
+              </div>
+            </div>
+            {active.source === "booking" ? (
+              <NativeBookingCommercialEditor
+                active={active}
+                model={model}
+                onDraftChange={setCommercialDraft}
+                amountSaveControlRef={amountSaveControlRef}
+                onAmountSaveStateChange={setAmountSaveState}
+                priceOpen={priceShown}
+              />
+            ) : (
+              <div className="bcr-v10-extras-row">
+                <span className="bcr-v10-extras-label">Extras</span>
+                <div className="bcr-v10-chips">
+                  {displayedExtras.length
+                    ? displayedExtras.map((extra: any) => <span key={extra.id} className="bcr-v10-chip">{extra.label}{extra.quantity > 1 ? ` × ${extra.quantity}` : ""}</span>)
+                    : <span className="bcr-v10-chip bcr-v10-chip-empty">None</span>}
+                </div>
+              </div>
+            )}
+          </section>
+          <section className="bcr-editor-section bcr-v10-frequency" aria-label="Frequency">
+            <small className="bcr-v10-label">Frequency</small>
             {active.source === "leadflow" ? (
               <div className="bcr-choice-grid">
                 {(
@@ -1339,9 +1500,11 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                       : "No future visits were created. Confirm the recurring plan during review."}
             </p>
           </section>
-          <section className="bcr-editor-section">
-            <small>ASSIGNED TEAM</small>
-            {active.source === "booking" && <p className="bcr-defaults-note">Booking default team. Each appointment's own team is shown under Appointments.</p>}
+          {/* One-line team card (owner, 2026-12-10): same dropdown and same portal-link button, side by side. */}
+          <section className="bcr-editor-section bcr-v10-team" aria-label="Team">
+            <small className="bcr-v10-label" title={active.source === "booking" ? "Booking default team. Each appointment's own team is shown under Appointments." : undefined}>
+              {active.source === "booking" ? "Default team" : "Assigned team"}
+            </small>
             {active.source === "booking" ? (
               <label className="bcr-team-assignment-picker">
                 <span>
@@ -1359,7 +1522,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                   <strong>
                     {active.assignedTeamName ?? "Choose a cleaning team"}
                   </strong>
-                  <small>
+                  <small data-saving={model.assignBookingTeam.isPending ? "true" : undefined}>
                     {model.assignBookingTeam.isPending
                       ? "Saving assignment…"
                       : active.assignedTeamName
@@ -1435,7 +1598,33 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               />
             )}
           </section>
-          <BookingPayrollPanel active={active} model={model} />
+          </div>
+          </div>
+          {active.source === "booking" && (
+          <div role="tabpanel" className="bcr-v10-panel" aria-label="Appointments" hidden={shownTab !== "appointments"}>
+          {onBookAgain && (
+            <div className="bcr-v10-section-head bcr-v10-panel-head">
+              <small>APPOINTMENTS</small>
+              <button type="button" className="bcr-v10-link" onClick={() => onBookAgain(active.id)}>+ Book again</button>
+            </div>
+          )}
+          {active.source === "booking" && model.appointmentsQuery && <BookingAppointmentsSection model={model} onReinstate={onReinstate ? jobId => onReinstate(active.id, jobId) : undefined} />}
+          </div>
+          )}
+          <div role="tabpanel" className="bcr-v10-panel" aria-label="Payments" hidden={shownTab !== "payments"}>
+          <section className="bcr-editor-section bcr-v10-pay-overview">
+            <div className="bcr-v10-section-head">
+              <small>PAYMENT OVERVIEW</small>
+              {active.source === "booking" && (
+                <button type="button" className="bcr-edit-price" onClick={() => setEditPriceFor(active.key)}>Edit price</button>
+              )}
+            </div>
+            <div className="bcr-v10-pay-total">
+              <small>{heroTotalLabel}</small>
+              <strong>{savedTotal}</strong>
+              {heroDate && <small>{displayDate(heroDate)}{heroTimeLabel ? ` · ${heroTimeLabel}` : ""}</small>}
+            </div>
+          </section>
           <section className="bcr-editor-section">
             <small>PAYMENT</small>
             {active.source === "booking" && active.billedThroughLaunch27 && (
@@ -1537,6 +1726,27 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
             )}</>}
             {active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} />}
           </section>
+          <BookingPayrollPanel active={active} model={model} />
+          </div>
+          <div role="tabpanel" className="bcr-v10-panel" aria-label="Notes" hidden={shownTab !== "notes"}>
+          {active.source === "booking" && model.appointmentsQuery && <BookingNotesSection model={model} bookingId={active.id} />}
+          {active.source !== "booking" && (
+          <section className="bcr-editor-section">
+            <small>NOTES &amp; SPECIAL REQUESTS</small>
+            {active.source === "leadflow" && <p className="bcr-home-line">Customer notes</p>}
+            {active.source !== "booking" && <textarea
+              value={active.specialRequestNotes.join("\n")}
+              readOnly
+              placeholder="No special requests"
+            />}
+            {active.source === "leadflow" && <>
+              <p className="bcr-home-line">Staff notes</p>
+              <textarea value={active.staffNotes ?? ""} readOnly placeholder="No staff notes" aria-label="Launch27 staff notes" />
+            </>}
+          </section>
+          )}
+          </div>
+          <div role="tabpanel" className="bcr-v10-panel" aria-label="Field management" hidden={shownTab !== "field"}>
           <section className="bcr-editor-section">
             <div className="bcr-photo-review-title">
               <div>
@@ -1725,52 +1935,17 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               </div>
             )}
           </section>
-          <section className="bcr-editor-section">
-            <small>CUSTOMER</small>
-            <p className="bcr-home-line">
-              {active.customerPhone}
-              <br />
-              {active.customerEmail ?? "Email not entered yet"}
-            </p>
-            <div className="bcr-customer-actions">
-              <button
-                type="button"
-                disabled={
-                  model.customerMagicLink.isPending ||
-                  !active.customerName ||
-                  !active.customerPhone
-                }
-                onClick={model.copyCustomerMagicLink}
-                title={
-                  active.customerName && active.customerPhone
-                    ? "Copy this customer's reusable one-year My Home link"
-                    : "Customer name and phone number are required"
-                }
-              >
-                {model.customerMagicLink.isPending ? (
-                  <Loader2 className="animate-spin" />
-                ) : (
-                  <Copy size={14} />
-                )}
-                {model.customerMagicLink.isPending
-                  ? "Copying…"
-                  : "Copy Customer My Home Link"}
-              </button>
+          </div>
+          </>}
+        </div>
+        <div className="bcr-v10-reschedule" role="dialog" aria-label="Reschedule" hidden={!rescheduleOpen}>
+          <header>
+            <div>
+              <strong>Reschedule</strong>
+              <small>{active.source === "booking" ? "Booking date & time. Notes and instructions are in the Notes tab." : "Requested date & time"}</small>
             </div>
-          </section>
-          <section className="bcr-editor-section">
-            <small>{active.source === "booking" ? "BOOKING DATE & TIME" : "NOTES & SPECIAL REQUESTS"}</small>
-            {active.source === "booking" && <p className="bcr-defaults-note">Notes and instructions are in the Notes section at the top.</p>}
-            {active.source === "leadflow" && <p className="bcr-home-line">Customer notes</p>}
-            {active.source !== "booking" && <textarea
-              value={active.specialRequestNotes.join("\n")}
-              readOnly
-              placeholder="No special requests"
-            />}
-            {active.source === "leadflow" && <>
-              <p className="bcr-home-line">Staff notes</p>
-              <textarea value={active.staffNotes ?? ""} readOnly placeholder="No staff notes" aria-label="Launch27 staff notes" />
-            </>}
+            <button type="button" aria-label="Close reschedule" onClick={() => setRescheduleFor(null)}><X size={16} /></button>
+          </header>
             {(["leadflow", "booking", "funnel", "portal"] as const).includes(active.source) && (
               <div className="bcr-customer-actions bcr-request-actions">
                 <div className="bcr-schedule-fields">
@@ -1821,9 +1996,35 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                 </div>
               </div>
             )}
-          </section>
-          </>}
         </div>
+        {confirmKind && active.source === "booking" && (() => {
+          // Confirm popup for Skip / Unassign (owner, 2026-12-10): nothing happens until its main button is pressed.
+          const visit = model.appointmentsQuery?.data?.appointments?.find((appointment: any) => appointment.jobId === model.activeAppointmentJobId);
+          const when = visit?.date ? displayDate(visit.date) : "this date";
+          const skip = confirmKind === "skip";
+          return (
+            <div className="bcr-v10-reschedule bcr-v10-confirm" role="dialog" aria-label={skip ? "Skip this visit" : "Unassign this visit"}>
+              <header>
+                <div>
+                  <strong>{skip ? "Skip this visit?" : "Unassign this visit?"}</strong>
+                  <small>{active.customerName || "This customer"} · {when}{!skip && visit?.teamName ? ` · ${visit.teamName}` : ""}</small>
+                </div>
+                <button type="button" aria-label="Close" onClick={() => setConfirmFor(null)}><X size={16} /></button>
+              </header>
+              <p>{skip
+                ? "Only this visit is skipped. The recurring schedule continues."
+                : "Takes the team off this visit only. It will show as Unassigned and leave the team's app. Nothing is sent to anyone."}</p>
+              <div className="bcr-v10-confirm-buttons">
+                <button type="button" onClick={() => setConfirmFor(null)}>{skip ? "Keep visit" : "Keep team"}</button>
+                {skip
+                  ? <button type="button" className="bcr-v10-confirm-go" disabled={model.skipAppointmentPending}
+                      onClick={() => { setConfirmFor(null); model.skipActiveAppointment(); }}>Skip visit</button>
+                  : <button type="button" className="bcr-v10-confirm-go" disabled={model.unassignAppointmentPending}
+                      onClick={() => { setConfirmFor(null); model.unassignActiveAppointment(); }}>Unassign visit</button>}
+              </div>
+            </div>
+          );
+        })()}
         {oneTimeFor === active.key && active.source === "booking" && <OneTimeDialog model={model} onClose={() => setOneTimeFor(null)} />}
         {moveFor === active.key && active.source === "leadflow" && (
           <Launch27MoveDialog jobId={active.id} customerName={active.customerName || "this customer"} onClose={() => setMoveFor(null)}
@@ -1834,8 +2035,6 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
             onSaved={message => { setEditPriceFor(null); model.setImportSummary?.(`Price saved. ${message}`); model.refreshBookingAndFunnelQueries?.(); }} />
         )}
         <footer className="bcr-workspace-detail-footer">
-          {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup; with the other booking buttons. */}
-          {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
           {/* Move to LeadFlow (owner, 2026-12-09): every Launch27 job can become (part of) a LeadFlow booking. */}
           {active.source === "leadflow" && String(active.publicNumber ?? "").startsWith("L27-") && (
             <button type="button" className="bcr-book-again" onClick={() => setMoveFor(active.key)}>Move to LeadFlow</button>
@@ -1886,13 +2085,29 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                 : "Save booking updates"}
             </button>
           )}
+          {/* Shown at the left of the footer (CSS order); after Save in the source so Save stays the first footer button. */}
+          <div className="bcr-v10-actions" ref={menuRef}>
+            <button type="button" className="bcr-v10-actions-toggle" aria-haspopup="menu" aria-expanded={menuOpen}
+              onClick={() => setMenuFor(menuOpen ? null : active.key)}>
+              <span aria-hidden="true">•••</span> Actions <span aria-hidden="true">⌄</span>
+            </button>
+            {/* Every action, in one menu (owner, 2026-12-10): This visit, then Booking. Choosing an item only opens its popup;
+                the popup's own button does the work. Any choice closes the menu. */}
+            <div className="bcr-v10-menu" role="menu" hidden={!menuOpen} onClick={() => setMenuFor(null)}>
+          <small className="bcr-v10-menu-label">This visit</small>
+          {(["leadflow", "booking", "funnel", "portal"] as const).includes(active.source) && (
+            <button type="button" className="bcr-v10-reschedule-toggle" aria-expanded={rescheduleOpen}
+              onClick={() => setRescheduleFor(active.key)}>
+              Reschedule
+            </button>
+          )}
           {active.source === "booking" && active.recurrence !== "one-time" && model.activeAppointmentJobId != null
             && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId && appointment.state === "scheduled") && (
             <button
               type="button"
               className="bcr-cancel-booking bcr-skip-visit"
               disabled={model.skipAppointmentPending}
-              onClick={model.skipActiveAppointment}
+              onClick={() => setConfirmFor({ key: active.key, kind: "skip" })}
               title="Skips only the selected appointment. The recurring schedule continues."
             >
               {model.skipAppointmentPending ? "Skipping…" : "Skip this visit"}
@@ -1905,12 +2120,15 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               type="button"
               className="bcr-cancel-booking bcr-skip-visit"
               disabled={model.unassignAppointmentPending}
-              onClick={() => { if (window.confirm("Take the team off this visit only? It will show as Unassigned and leave the team's app. Nothing is sent to anyone.")) model.unassignActiveAppointment(); }}
+              onClick={() => setConfirmFor({ key: active.key, kind: "unassign" })}
               title="Takes the team off only the selected visit. The booking's team and other visits stay as they are."
             >
               {model.unassignAppointmentPending ? "Unassigning…" : "Unassign this visit"}
             </button>
           )}
+          <small className="bcr-v10-menu-label">Booking</small>
+          {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup; with the other booking buttons. */}
+          {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
           {onReinstate && active.source === "booking" && ["cancelled", "canceled"].includes(String(active.status).toLowerCase()) ? (
             <button type="button" className="bcr-save-changes bcr-reinstate" onClick={() => onReinstate(active.id, null)}>Reinstate booking</button>
           ) : (
@@ -1923,6 +2141,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               {model.cancellationPending ? "Cancelling…" : "Cancel booking"}
             </button>
           )}
+            </div>
+          </div>
         </footer>
       </aside>
     </>

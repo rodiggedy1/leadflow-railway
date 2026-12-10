@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ getDb: vi.fn(), notify: vi.fn(), broadcast: vi.fn(), refresh: vi.fn(), stripe: { webhooks: { constructEvent: vi.fn() }, customers: { create: vi.fn(), retrieve: vi.fn() }, setupIntents: { create: vi.fn(), retrieve: vi.fn() }, paymentMethods: { retrieve: vi.fn() }, paymentIntents: { create: vi.fn(), retrieve: vi.fn(), cancel: vi.fn() } } }));
+const mocks = vi.hoisted(() => ({ getDb: vi.fn(), notify: vi.fn(), note: vi.fn(async () => undefined), broadcast: vi.fn(), refresh: vi.fn(), stripe: { webhooks: { constructEvent: vi.fn() }, customers: { create: vi.fn(), retrieve: vi.fn() }, setupIntents: { create: vi.fn(), retrieve: vi.fn() }, paymentMethods: { retrieve: vi.fn() }, paymentIntents: { create: vi.fn(), retrieve: vi.fn(), cancel: vi.fn() } } }));
 vi.mock("./db", () => ({ getDb: mocks.getDb }));
 vi.mock("./stripeClient", () => ({ getStripeClient: () => mocks.stripe }));
 vi.mock("./_core/env", () => ({ ENV: { stripeWebhookSecret: "mock-only" } }));
@@ -9,6 +9,7 @@ vi.mock("./bookingCompletionNotifications", () => ({ sendBookingCompletionNotifi
 vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: mocks.broadcast }));
 vi.mock("./cleanerPortalUpdates", () => ({ broadcastCleanerPortalJobsChanged: mocks.refresh }));
 vi.mock("./bookingLifecycleService", () => ({ syncNativeBookingPaymentState: vi.fn(async () => undefined) }));
+vi.mock("./bookingNotesService", () => ({ addOfficeNote: mocks.note }));
 vi.mock("./_core/trpc", async () => {
   const { initTRPC, TRPCError } = await import("@trpc/server");
   const t = initTRPC.context<{ agent?: { agentId: number; agentName: string } }>().create();
@@ -179,22 +180,40 @@ describe("real canonical card setup/deferred confirmation/finalization", () => {
     await expect(caller().confirmSetup({ bookingId: 1, paymentMethodId: "pm_card", consentAccepted: true, deferConfirmation: true })).rejects.toMatchObject({ code: "CONFLICT" });
     expect(db.state.profile[0].paymentStatus).toBe("setup_pending"); expect(mocks.notify).not.toHaveBeenCalled();
   });
-  it.each(["cancelled", "completed", "expired"])("rejects late %s mutations inside the finalizer transaction", async status => {
-    await savedCard(); const before = structuredClone(db.state); db.beforeLock = () => { db.state.booking[0].status = status; };
-    await expect(finalizeCanonicalBooking(db as any, { bookingId: 1, funnelId: 1, internalExact: true })).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(db.state).toEqual(before); expect(mocks.notify).not.toHaveBeenCalled();
+  // Owner, 2026-12-10: nothing blocks a payment. A closed booking takes the card but keeps its status, sends no booking
+  // confirmation, and the office gets a note.
+  it.each(["cancelled", "completed", "expired"])("a card saved for a %s booking is kept; the booking is not revived", async status => {
+    await savedCard(); db.beforeLock = () => { db.state.booking[0].status = status; }; mocks.broadcast.mockClear();
+    await finalizeCanonicalBooking(db as any, { bookingId: 1, funnelId: 1, internalExact: true });
+    expect(db.state.booking[0]).toMatchObject({ status, paymentStatus: "card_on_file" }); expect(db.state.funnel[0].stage).toBe("payment_incomplete");
+    expect(mocks.notify).not.toHaveBeenCalled(); expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.note).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ bookingId: 1, text: expect.stringContaining(`while it was ${status}`) }));
   });
-  it("rejects profile/funnel binding tampering and operational assignment, never finalizes an unverified profile", async () => {
+  it("a card can be saved for a cancelled booking from the start: the booking stays cancelled", async () => {
+    await caller().prepare(input()); db.state.booking[0].status = "cancelled";
+    await caller().startSetup({ bookingId: 1 }); await caller().confirmSetup({ bookingId: 1, paymentMethodId: "pm_card", consentAccepted: true, deferConfirmation: true }); await caller().finalize({ bookingId: 1 });
+    expect(db.state.booking[0]).toMatchObject({ status: "cancelled", paymentStatus: "card_on_file" }); expect(db.state.profile[0].paymentStatus).toBe("card_on_file"); expect(mocks.notify).not.toHaveBeenCalled();
+  });
+  it("rejects profile/funnel binding tampering, never finalizes an unverified profile; a team or a set-up schedule never blocks", async () => {
     await caller().prepare(input()); await expect(finalizeCanonicalBooking(db as any, { bookingId: 1, funnelId: 1, internalExact: true })).rejects.toMatchObject({ code: "CONFLICT" });
     db.state.profile[0].funnelRecordId = 9; await expect(caller().startSetup({ bookingId: 1 })).rejects.toMatchObject({ code: "CONFLICT" });
-    db.state.profile[0].funnelRecordId = 1; db.state.booking[0].assignmentStatus = "assigned"; await expect(caller().startSetup({ bookingId: 1 })).rejects.toMatchObject({ code: "CONFLICT" });
     expect(mocks.stripe.setupIntents.create).not.toHaveBeenCalled();
+    db.state.profile[0].funnelRecordId = 1; db.state.booking[0].assignmentStatus = "assigned"; db.state.booking[0].availabilityStatus = "confirmed"; db.state.booking[0].recurringIntentStatus = "active"; db.state.series[0].status = "active";
+    expect(await caller().startSetup({ bookingId: 1 })).toMatchObject({ alreadyComplete: false, clientSecret: "seti_secret" });
+    await caller().confirmSetup({ bookingId: 1, paymentMethodId: "pm_card", consentAccepted: true, deferConfirmation: true }); await caller().finalize({ bookingId: 1 });
+    expect(db.state.booking[0]).toMatchObject({ status: "needs_attention", paymentStatus: "card_on_file", assignmentStatus: "assigned" }); expect(mocks.notify).toHaveBeenCalledTimes(1);
   });
-  it("rejects cancellation after provider preparation at the engine's actual transaction", async () => {
+  it("already paid: the card steps show it as done and nothing new is started or charged", async () => {
+    await caller().prepare(input()); db.state.booking[0].paymentStatus = "authorized"; db.state.profile[0].paymentStatus = "authorized"; db.state.profile[0].authorizedAt = Date.now();
+    const before = structuredClone(db.state);
+    expect(await caller().startSetup({ bookingId: 1 })).toMatchObject({ alreadyComplete: true, clientSecret: null });
+    expect(mocks.stripe.setupIntents.create).not.toHaveBeenCalled(); expect(db.state).toEqual(before);
+  });
+  it("a booking cancelled after provider preparation still takes the card and stays cancelled", async () => {
     await caller().prepare(input()); const profile = structuredClone(db.state.profile[0]);
     mocks.stripe.setupIntents.create.mockImplementation(async () => { db.state.booking[0].status = "cancelled"; return { id: "seti_staff", client_secret: "secret" }; });
-    await expect(startCanonicalCardSetup(db as any, { bookingId: 1, customerName: "Test Customer", profile: profile as any, internalExact: true })).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(db.state.booking[0].status).toBe("cancelled"); expect(db.state.profile[0].stripeSetupIntentId).toBeNull(); expect(mocks.notify).not.toHaveBeenCalled();
+    expect(await startCanonicalCardSetup(db as any, { bookingId: 1, customerName: "Test Customer", profile: profile as any, internalExact: true })).toMatchObject({ alreadyComplete: false, clientSecret: "secret" });
+    expect(db.state.booking[0].status).toBe("cancelled"); expect(db.state.profile[0].stripeSetupIntentId).toBe("seti_staff"); expect(mocks.notify).not.toHaveBeenCalled();
   });
 });
 
@@ -214,11 +233,23 @@ describe("real Cash App checkout, settlement, return/webhook safety", () => {
     db.state.cash[0].bookingPaymentProfileId = 9;
     await expect(caller().settleCashApp({ bookingId: 1, paymentIntentId: "pi_cash" })).rejects.toMatchObject({ code: "CONFLICT" }); expect(mocks.stripe.paymentIntents.retrieve).not.toHaveBeenCalled();
   });
-  it.each(["cancelled", "completed", "expired"])("shared webhook/return settlement cannot resurrect %s", async status => {
+  // Owner, 2026-12-10: a payment the customer made is always recorded; a closed booking keeps its status (not revived),
+  // sends no booking confirmation, and the office gets a note to reinstate or refund.
+  it.each(["cancelled", "completed", "expired"])("a Cash App payment for a %s booking is recorded without reviving it", async status => {
     await caller().prepare(input("cashapp")); await caller().prepareCashApp({ bookingId: 1 }); db.state.booking[0].status = status;
-    await expect(settleSucceededCashAppPayment(db as any, intent() as any)).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(db.state.booking[0].status).toBe(status); expect(db.state.cash[0].status).toBe("pending"); expect(mocks.notify).not.toHaveBeenCalled();
-    await markCashAppPaymentUnavailable(db as any, intent("pi_cash", "canceled") as any, "cancelled"); expect(db.state.booking[0].status).toBe(status); expect(db.state.cash[0].status).toBe("pending");
+    expect(await settleSucceededCashAppPayment(db as any, intent() as any)).toMatchObject({ completedNow: false });
+    expect(db.state.booking[0]).toMatchObject({ status, paymentStatus: "captured" }); expect(db.state.cash[0].status).toBe("paid"); expect(db.state.profile[0].paymentStatus).toBe("captured");
+    expect(db.state.funnel[0].stage).toBe("payment_incomplete"); expect(mocks.notify).not.toHaveBeenCalled();
+    expect(mocks.note).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ bookingId: 1, text: expect.stringContaining(`by Cash App while this booking was ${status}`) }));
+    expect(await settleSucceededCashAppPayment(db as any, intent() as any)).toMatchObject({ completedNow: false }); expect(mocks.note).toHaveBeenCalledTimes(1);
+    const before = structuredClone(db.state); await markCashAppPaymentUnavailable(db as any, intent("pi_cash", "canceled") as any, "cancelled"); expect(db.state).toEqual(before);
+    await expect(caller().prepareCashApp({ bookingId: 1 })).rejects.toThrow("already paid");
+  });
+  it("a Cash App payment for a booking with a team or a set-up schedule is recorded as usual", async () => {
+    await caller().prepare(input("cashapp")); await caller().prepareCashApp({ bookingId: 1 });
+    db.state.booking[0].assignmentStatus = "assigned"; db.state.booking[0].availabilityStatus = "confirmed"; db.state.series[0].status = "active";
+    expect(await settleSucceededCashAppPayment(db as any, intent() as any)).toMatchObject({ completedNow: true });
+    expect(db.state.booking[0]).toMatchObject({ status: "needs_attention", paymentStatus: "captured", assignmentStatus: "assigned" }); expect(mocks.notify).toHaveBeenCalledTimes(1);
   });
   it("does not rewind captured state on a late failure and supports safe same-booking Cash App-to-card handoff", async () => {
     await caller().prepare(input("cashapp")); await caller().prepareCashApp({ bookingId: 1 });

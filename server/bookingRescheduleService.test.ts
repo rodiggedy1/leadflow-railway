@@ -131,13 +131,19 @@ describe("transactional operational rescheduling", () => {
     expect(db.jobs[1]).toEqual(other);
     expect(db.jobs[0].serviceDateTime).toBe("2026-11-02T19:30:00.000Z");
   });
-  it("materializes the original next visit with original local time, snapshots and unassigned status", async () => {
+  // Owner, 2026-12-10: a next visit is Assigned when it has a team and Unassigned when it has none (the status follows the team).
+  it("materializes the original next visit without a team as Unassigned", async () => {
+    db.rows.leadflow_jobs = [job({ bookingStatus: "unassigned", teamId: null, teamName: null })];
+    await db.transaction(tx => rescheduleOperationalBooking(tx, input()));
+    expect(db.jobs[1]).toMatchObject({ jobDate: "2026-11-06", bookingStatus: "unassigned", teamId: null, teamName: null });
+  });
+  it("materializes the original next visit with original local time, snapshots and its team's status", async () => {
     db.rows.leadflow_jobs = [job({ bookingStatus: "unassigned" })];
     const before = structuredClone(db.jobs[0]);
     const result = await db.transaction(tx => rescheduleOperationalBooking(tx, input()));
     expect(result).toEqual({ movedCount: 1, selectedJobId: 10, continuationCreated: true });
     expect(db.jobs[0]).toEqual({ ...before, jobDate: "2026-11-02", serviceDateTime: "2026-11-02T19:30:00.000Z", nextOccurrenceCreatedAt: expect.any(Date) });
-    expect(db.jobs[1]).toMatchObject({ jobDate: "2026-11-06", serviceDateTime: "2026-11-06T14:00:00.000Z", bookingStatus: "unassigned", teamId: 7, jobTotalCents: 21500, hasStripeCard: 1, paymentLast4: "4242", extras: before.extras });
+    expect(db.jobs[1]).toMatchObject({ jobDate: "2026-11-06", serviceDateTime: "2026-11-06T14:00:00.000Z", bookingStatus: "assigned", teamId: 7, jobTotalCents: 21500, hasStripeCard: 1, paymentLast4: "4242", extras: before.extras });
     await runEndOfDayLeadflowJobRecurrence(new Date("2026-11-02T23:00:00Z"));
     expect(db.jobs).toHaveLength(2);
     expect(db.jobs.some(row => row.jobDate === "2026-11-09")).toBe(false);

@@ -179,8 +179,10 @@ export async function persistCanonicalBooking(
           if (prepared.idempotencyKey !== funnel.idempotencyKey) throw new Error("Canonical booking must use the original funnel identity.");
           if (booking) {
             const [series] = await tx.select().from(bookingSeries).where(eq(bookingSeries.bookingId, booking.id)).limit(1).for("update");
+            // Having a team changes nothing (owner, 2026-12-10): a team on the booking no longer keeps the customer from
+            // updating it before paying.
             const protectedOperations = !["pending_payment", "needs_attention"].includes(booking.status)
-              || booking.assignmentStatus !== "unassigned" || booking.availabilityStatus !== "requested"
+              || booking.availabilityStatus !== "requested"
               || (booking.recurringIntentStatus !== null && booking.recurringIntentStatus !== "intent_pending")
               || (series && series.status !== "intent_pending");
             const committedPayment = [booking.paymentStatus, profile?.paymentStatus].some(status => status && ["authorized", "captured", "paid", "charge_pending"].includes(status))

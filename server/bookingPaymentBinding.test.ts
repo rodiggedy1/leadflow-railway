@@ -30,7 +30,8 @@ describe("booking-bound Stripe setup adapter", () => {
     const engine = read("server/bookingPaymentEngine.ts");
     expect(engine).toContain('usage: "off_session"');
     expect(engine).toContain('paymentStatus: "setup_pending"');
-    expect(engine).toContain('status: input.deferConfirmation ? "pending_payment" : "needs_attention", paymentStatus: "card_on_file"');
+    // A closed staff booking keeps its status when a card is saved (owner, 2026-12-10); otherwise unchanged.
+    expect(engine).toContain('...(exact && !exact.open ? {} : { status: input.deferConfirmation ? "pending_payment" : "needs_attention" }), paymentStatus: "card_on_file"');
     expect(source).not.toContain('status: "confirmed"');
     expect(source).not.toContain("paymentIntents.create");
     expect(source).not.toContain("paymentIntents.capture");
