@@ -1323,9 +1323,11 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
         <div ref={scrollRef} className="ocr-detail-drawer-scroll bcr-workspace-detail-scroll bcr-v10-content">
           {activityShown ? <BookingActivityPanel bookingId={active.id} /> : <>
           <div role="tabpanel" className="bcr-v10-panel" aria-label="Overview" hidden={shownTab !== "overview"}>
+          {/* One details sheet (owner, 2026-12-10): label column on the left, value in the middle, action on the right. Layout only. */}
+          <div className="bcr-v10-sheet">
           <section className="bcr-editor-section bcr-v10-instructions">
             <div className="bcr-v10-section-head">
-              <h3>Cleaning instructions</h3>
+              <h3 className="bcr-v10-label">Instructions</h3>
               <button type="button" className="bcr-v10-link" onClick={() => showTab("notes")}>View notes ↗</button>
             </div>
             {instructionsText
@@ -1336,7 +1338,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
           <section className="bcr-editor-section bcr-v10-service" aria-label="Service">
             <div className="bcr-v10-service-head">
               <div className="bcr-v10-grow">
-                <small className="bcr-v10-caption">SERVICE</small>
+                <small className="bcr-v10-caption bcr-v10-label">Service</small>
                 <h3>{active.serviceName ?? "Booking details in progress"}</h3>
                 <p className="bcr-home-line">
                   {active.migratedHomeLabel
@@ -1374,8 +1376,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               </div>
             )}
           </section>
-          <section className="bcr-editor-section">
-            <small>RECURRING PREFERENCE</small>
+          <section className="bcr-editor-section bcr-v10-frequency" aria-label="Frequency">
+            <small className="bcr-v10-label">Frequency</small>
             {active.source === "leadflow" ? (
               <div className="bcr-choice-grid">
                 {(
@@ -1459,8 +1461,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
           </section>
           {/* One-line team card (owner, 2026-12-10): same dropdown and same portal-link button, side by side. */}
           <section className="bcr-editor-section bcr-v10-team" aria-label="Team">
-            <small title={active.source === "booking" ? "Booking default team. Each appointment's own team is shown under Appointments." : undefined}>
-              {active.source === "booking" ? "DEFAULT TEAM" : "ASSIGNED TEAM"}
+            <small className="bcr-v10-label" title={active.source === "booking" ? "Booking default team. Each appointment's own team is shown under Appointments." : undefined}>
+              {active.source === "booking" ? "Default team" : "Assigned team"}
             </small>
             {active.source === "booking" ? (
               <label className="bcr-team-assignment-picker">
@@ -1555,6 +1557,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               />
             )}
           </section>
+          </div>
           </div>
           {active.source === "booking" && (
           <div role="tabpanel" className="bcr-v10-panel" aria-label="Appointments" hidden={shownTab !== "appointments"}>
