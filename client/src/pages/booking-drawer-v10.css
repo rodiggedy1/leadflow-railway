@@ -240,6 +240,10 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extras-toggle:
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-price-editor { margin-top: 10px; padding-top: 10px; border-top: 1px solid #222c3c; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extra-editor-grid { margin-top: 10px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extras-scope { margin: 10px 0 0; }
+/* Live "Extras & price" line while extras are being changed (owner, 2026-12-10) */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-v10-extras-price { margin: 12px 0 0; padding: 10px 12px; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; border: 1px solid rgba(164,178,255,.28); border-radius: 10px; background: rgba(83,104,237,.08); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-v10-extras-price span { color: var(--v10-muted); font-size: 12px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-v10-extras-price strong { color: var(--v10-text); font-size: 14px; font-weight: 600; }
 
 /* Customer phone and email in the header (owner, 2026-12-10). */
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-contact { margin-top: 3px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; color: #c3cde0; font-size: 12px; line-height: 17px; }

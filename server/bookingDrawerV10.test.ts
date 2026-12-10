@@ -233,6 +233,16 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(page).toContain("setMenuFor(null); setRescheduleFor(null); setConfirmFor(null);");   // Escape closes it too
     expect(markup("booking")).not.toContain("bcr-v10-confirm\"");   // starts closed
   });
+  it("parity with production: live Extras & price line while extras change; arrival window for the opened visit (owner, 2026-12-10)", () => {
+    // Production's editor line, same value and wording, shown while the extras list is open or extras changed.
+    expect(page).toContain("{(extrasOpen || extrasChanged) && (");
+    expect(page).toContain("<span>Extras &amp; price</span>");
+    expect(page).toContain("? `${formatCents(active.firstCleaningTotalCents)} first visit`");
+    expect(page).toContain("? `$${(parsedFinalPrice / 100).toFixed(2)} first visit`");
+    // The opened visit uses the same arrival-window helper as the booking (shows the window only when the start matches).
+    expect(page).toContain(": getBookingArrivalWindowLabel(heroTime, active.arrivalPreference) ?? displayTime(heroTime);");
+    expect(page).not.toContain("opened ? displayTime(heroTime)");
+  });
   it("the new styles only apply inside the booking drawer", () => {
     // Animation definitions (@keyframes bcr-v10-*) are named, not page selectors, so they are left out here.
     expect(css.match(/@keyframes [\w-]+/g)).toEqual(["@keyframes bcr-v10-fade", "@keyframes bcr-v10-toast"]);

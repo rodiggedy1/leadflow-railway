@@ -813,6 +813,20 @@ function NativeBookingCommercialEditor({
           );
         })}
       </div>}
+      {/* Live price while extras are being changed (owner, 2026-12-10): production's "Extras & price" line, same value and
+          wording, shown only while the list is open or extras changed (the Service card shows the saved price otherwise). */}
+      {(extrasOpen || extrasChanged) && (
+        <p className="bcr-v10-extras-price" aria-live="polite">
+          <span>Extras &amp; price</span>
+          <strong>
+            {hasManualAmount && active.firstCleaningTotalCents !== null
+              ? `${formatCents(active.firstCleaningTotalCents)} first visit`
+              : finalPriceIsValid
+              ? `$${(parsedFinalPrice / 100).toFixed(2)} first visit`
+              : "First visit"}
+          </strong>
+        </p>
+      )}
       {appointmentExtras && (extrasOpen || extrasChanged) && <fieldset className="bcr-extras-scope" aria-label="Which appointments get these extras" disabled={isPending}>
         <label><input type="radio" name="bcr-extras-scope" checked={extrasScope === "visit"} onChange={() => setExtrasScope("visit")} /> This appointment only</label>
         <label><input type="radio" name="bcr-extras-scope" checked={extrasScope === "future"} onChange={() => setExtrasScope("future")} /> This and future appointments</label>
@@ -1191,7 +1205,9 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
   const openedVisit = opened ? model.appointmentsQuery?.data?.appointments?.find((appointment: any) => appointment.jobId === opened.jobId) ?? null : null;
   const heroDate: string | null = opened ? opened.date : active.requestedLocalDate ?? null;
   const heroTime: string | null = opened ? openedVisit?.time ?? null : active.requestedLocalTime ?? null;
-  const heroTimeLabel: string | null = !heroTime ? null : opened ? displayTime(heroTime)
+  // The booking's arrival window shows for the opened visit too (owner, 2026-12-10), when the visit starts at the window's
+  // start; a visit moved to another time shows its exact time (same helper rule as the day list).
+  const heroTimeLabel: string | null = !heroTime ? null
     : getBookingArrivalWindowLabel(heroTime, active.arrivalPreference) ?? displayTime(heroTime);
   const heroCaption = opened ? "Selected visit" : active.source === "booking" ? "Booking start (first visit)" : "Requested time";
   const heroTotalLabel = opened ? "Selected visit total" : active.source === "booking" ? "First visit total" : "Visit total";
