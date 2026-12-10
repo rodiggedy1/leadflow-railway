@@ -1239,6 +1239,28 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
             <div className="bcr-v10-grow">
               <h2 id="bcr-detail-title">{active.customerName}</h2>
               <small>{[active.publicNumber, sourceText].filter(Boolean).join(" · ")}</small>
+              {/* Customer contact in the header (owner, 2026-12-10); the same My Home link button as before, moved here. */}
+              <div className="bcr-v10-contact">
+                {active.customerPhone && <span>{active.customerPhone}</span>}
+                <span>{active.customerEmail ?? "Email not entered yet"}</span>
+                <button
+                  type="button"
+                  className="bcr-v10-link"
+                  disabled={
+                    model.customerMagicLink.isPending ||
+                    !active.customerName ||
+                    !active.customerPhone
+                  }
+                  onClick={model.copyCustomerMagicLink}
+                  title={
+                    active.customerName && active.customerPhone
+                      ? "Copy this customer's reusable one-year My Home link"
+                      : "Customer name and phone number are required"
+                  }
+                >
+                  {model.customerMagicLink.isPending ? "Copying…" : "Copy Customer My Home Link"}
+                </button>
+              </div>
             </div>
             <button
               type="button"
@@ -1435,9 +1457,11 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                       : "No future visits were created. Confirm the recurring plan during review."}
             </p>
           </section>
-          <section className="bcr-editor-section">
-            <small>ASSIGNED TEAM</small>
-            {active.source === "booking" && <p className="bcr-defaults-note">Booking default team. Each appointment's own team is shown under Appointments.</p>}
+          {/* One-line team card (owner, 2026-12-10): same dropdown and same portal-link button, side by side. */}
+          <section className="bcr-editor-section bcr-v10-team" aria-label="Team">
+            <small title={active.source === "booking" ? "Booking default team. Each appointment's own team is shown under Appointments." : undefined}>
+              {active.source === "booking" ? "DEFAULT TEAM" : "ASSIGNED TEAM"}
+            </small>
             {active.source === "booking" ? (
               <label className="bcr-team-assignment-picker">
                 <span>
@@ -1455,7 +1479,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                   <strong>
                     {active.assignedTeamName ?? "Choose a cleaning team"}
                   </strong>
-                  <small>
+                  <small data-saving={model.assignBookingTeam.isPending ? "true" : undefined}>
                     {model.assignBookingTeam.isPending
                       ? "Saving assignment…"
                       : active.assignedTeamName
@@ -1530,39 +1554,6 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                 disabled={active.source === "booking" && (model.assignBookingTeam.isPending || model.detailQuery.isFetching)}
               />
             )}
-          </section>
-          <section className="bcr-editor-section">
-            <small>CUSTOMER</small>
-            <p className="bcr-home-line">
-              {active.customerPhone}
-              <br />
-              {active.customerEmail ?? "Email not entered yet"}
-            </p>
-            <div className="bcr-customer-actions">
-              <button
-                type="button"
-                disabled={
-                  model.customerMagicLink.isPending ||
-                  !active.customerName ||
-                  !active.customerPhone
-                }
-                onClick={model.copyCustomerMagicLink}
-                title={
-                  active.customerName && active.customerPhone
-                    ? "Copy this customer's reusable one-year My Home link"
-                    : "Customer name and phone number are required"
-                }
-              >
-                {model.customerMagicLink.isPending ? (
-                  <Loader2 className="animate-spin" />
-                ) : (
-                  <Copy size={14} />
-                )}
-                {model.customerMagicLink.isPending
-                  ? "Copying…"
-                  : "Copy Customer My Home Link"}
-              </button>
-            </div>
           </section>
           </div>
           {active.source === "booking" && (

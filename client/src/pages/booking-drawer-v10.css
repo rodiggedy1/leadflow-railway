@@ -229,3 +229,30 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extras-toggle:
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-price-editor { margin-top: 10px; padding-top: 10px; border-top: 1px solid #222c3c; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extra-editor-grid { margin-top: 10px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extras-scope { margin: 10px 0 0; }
+
+/* Customer phone and email in the header (owner, 2026-12-10). */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-contact { margin-top: 3px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; color: #c3cde0; font-size: 12px; line-height: 17px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-contact > span { overflow-wrap: anywhere; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-contact > span + span::before { content: "·"; margin-right: 10px; color: var(--v10-muted); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-contact .bcr-v10-link { padding: 0; font-size: 12px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-contact .bcr-v10-link:disabled { color: var(--v10-muted); cursor: default; }
+
+/* One-line team card (owner, 2026-12-10): label, team, the same dropdown and the same portal-link button. */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-v10-team { padding: 11px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-v10-team > small { flex: none; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker { flex: 1 1 360px; min-width: 0; margin: 0; padding: 0; display: flex; align-items: center; gap: 12px; border: 0; background: transparent; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker > span { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker > span > i,
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option > i { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; color: #fff; font-size: 10px; font-style: normal; font-weight: 700; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v10-text); font-size: 13px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker small { display: none; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker small[data-saving] { display: inline; flex: none; color: var(--v10-muted); font-size: 12px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker select { flex: 0 1 200px; width: auto; min-width: 120px; height: 32px; margin: 0; padding: 0 28px 0 10px; font-size: 12px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option { width: auto; flex: 1 1 auto; height: auto; margin: 0; padding: 0; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option strong { font-size: 13px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option span { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 0 8px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option small { display: inline; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-portal-link { display: contents; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-portal-actions { flex: none; margin: 0; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-portal-link button { height: 32px; padding: 0 10px; font-size: 12px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-portal-link p { flex-basis: 100%; margin: 4px 0 0; font-size: 12px; }
