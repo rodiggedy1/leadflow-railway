@@ -18,6 +18,7 @@ import { extractUSDigits } from "./utils/phone";
 import { getCustomerPortalBusinessDate, isCustomerPortalLiveJob } from "../shared/customerPortalLiveStatus";
 import { CUSTOMER_PORTAL_LATE_RESCHEDULE_FEE_CENTS, formatCustomerPortalLateRescheduleFee, isCustomerPortalRescheduleWithin24Hours } from "../shared/customerPortalScheduleRequest";
 import { formatCustomerPortalExtrasEstimate, resolveCustomerPortalExtrasRequest } from "../shared/customerPortalExtrasRequest";
+import { isPastVisitDate, PAST_VISIT_MESSAGE } from "./pastVisitLock";
 import { broadcastOpsUpdate } from "./sseBroadcast";
 
 const CS_OFFICE_SMS_NUMBER = "+12028885362";
@@ -300,12 +301,14 @@ export const customerPortalRouter = router({
     if (!account || account.customerPhone !== session.customerPhone) throw new Error("CUSTOMER_PORTAL_UNAUTHENTICATED");
     const phoneDigits = extractUSDigits(account.customerPhone);
     if (!phoneDigits) throw new Error("CUSTOMER_PORTAL_UNAUTHENTICATED");
-    const rows = await db.select({ id: leadflowJobs.id, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(and(
+    const rows = await db.select({ id: leadflowJobs.id, bookingId: leadflowJobs.bookingId, jobDate: leadflowJobs.jobDate }).from(leadflowJobs).where(and(
       eq(leadflowJobs.id, input.id),
       ne(leadflowJobs.bookingStatus, "missing_from_launch27"),
       sql`RIGHT(REGEXP_REPLACE(${leadflowJobs.customerPhone}, '[^0-9]', ''), 10) = ${phoneDigits}`,
     )).limit(1);
     if (!rows[0]) throw new Error("BOOKING_NOT_FOUND");
+    // Past visits are locked (owner, 2026-12-10), completed or not.
+    if (isPastVisitDate(rows[0].jobDate)) throw new Error(PAST_VISIT_MESSAGE);
     const bookingId = rows[0].bookingId;
     const activity = bookingId ? await import("./bookingActivityService") : null;
     const before = activity && bookingId ? await activity.snapshotBooking(db, bookingId) : null;

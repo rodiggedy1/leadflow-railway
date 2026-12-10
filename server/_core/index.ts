@@ -1895,6 +1895,9 @@ async function startServer() {
       // Backfill homeLat/homeLng for any teams that have a homeAddress but missing geocode.
       // Runs once at startup, takes <1s per team, uses the geocode cache.
       setTimeout(() => { backfillTeamGeocodesOnStartup().catch(console.error); }, 5_000);
+      // One-time correction (owner-approved 2026-12-10): booking MIB-D109A39F9040's Dec 3 visit back from Dec 9 and Completed.
+      // Guarded: acts only while that visit still sits on Dec 9 12:30 PM, otherwise changes nothing. Sends nothing.
+      setTimeout(() => { import("../avaFordVisitCorrection").then(m => m.runAvaFordVisitCorrectionAtStartup()).catch(console.error); }, 20_000);
       // Start the AI glance worker (600ms interval) and backfill last 100 inbox threads.
       // Purely additive — never touches existing inbox/SMS/webhook flows.
       startGlanceWorker();
