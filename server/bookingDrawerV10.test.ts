@@ -154,6 +154,34 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(page).toContain("beforeSubmit: amountControl.dirty");
     expect(page).toContain('{extrasOpen ? "Done" : selectedExtraCount ? "Change extras" : "+ Add extras"}');
   });
+  it("customer phone and email sit in the header; the separate Customer card is gone (owner, 2026-12-10)", () => {
+    const html = markup("booking", { customerPhone: "(555) 010-0199", customerEmail: "synthetic@example.test" });
+    const header = html.slice(0, html.indexOf('aria-label="Overview"'));
+    const contact = header.slice(header.indexOf('class="bcr-v10-contact"'));
+    for (const text of ["(555) 010-0199", "synthetic@example.test", "Copy Customer My Home Link"]) expect(contact).toContain(text);
+    expect(html.match(/Copy Customer My Home Link/g)?.length).toBe(1);
+    expect(html).not.toContain(">CUSTOMER<");
+    expect(markup("booking", { customerPhone: "(555) 010-0199" })).toContain("Email not entered yet");
+    expect(markup("leadflow", { customerPhone: "(555) 010-0199" })).toContain("Copy Customer My Home Link");
+  });
+  it("UI only: the header My Home button keeps its handler and its disabled rule, unchanged", () => {
+    expect(page.match(/onClick=\{model\.copyCustomerMagicLink\}/g)?.length).toBe(1);
+    const flat = page.replace(/\s+/g, " ");
+    expect(flat).toContain("disabled={ model.customerMagicLink.isPending || !active.customerName || !active.customerPhone }");
+    expect(flat).toContain('"Customer name and phone number are required"');
+  });
+  it("the team card is one line: DEFAULT TEAM for bookings, ASSIGNED TEAM for Launch27 jobs; same dropdown and handlers", () => {
+    const booking = markup("booking");
+    const team = booking.slice(booking.indexOf('aria-label="Team"'));
+    expect(team).toContain("DEFAULT TEAM");
+    expect(team).toContain('aria-label="Assign cleaning team"');
+    expect(booking).not.toContain("Booking default team. Each appointment&#x27;s own team is shown under Appointments.</p>");
+    expect(markup("leadflow")).toContain("ASSIGNED TEAM");
+    expect(page).toContain("model.assignActiveBookingTeam(Number(event.target.value))");
+    expect(page).toContain('<small data-saving={model.assignBookingTeam.isPending ? "true" : undefined}>');
+    expect(page).toContain('"Saving assignment…"');
+    expect(css).toContain(".bcr-v10-team .bcr-team-assignment-picker small[data-saving] { display: inline;");
+  });
   it("the new styles only apply inside the booking drawer", () => {
     // Animation definitions (@keyframes bcr-v10-*) are named, not page selectors, so they are left out here.
     expect(css.match(/@keyframes [\w-]+/g)).toEqual(["@keyframes bcr-v10-fade", "@keyframes bcr-v10-toast"]);
