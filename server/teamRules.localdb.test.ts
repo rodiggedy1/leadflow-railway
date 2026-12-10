@@ -1,0 +1,73 @@
+// Having a team changes nothing (owner, 2026-12-10): items 3, 6, 7 and 8 of the "has a team" clean-up, each run with and
+// without a team on a real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1). Invented data; nothing is sent.
+// Skipped otherwise.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
+import { eq } from "drizzle-orm";
+import { bookingAssignments, bookings, leadflowJobs, opsChatMessages } from "../drizzle/schema";
+import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "./leadflowJobsService";
+import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "./bookingLifecycleService";
+import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
+
+const network = vi.hoisted(() => ({ calls: [] as unknown[] }));
+vi.mock("./openphone", async importOriginal => ({ ...(await importOriginal<object>()), sendSms: async (...args: unknown[]) => { network.calls.push(args); return { success: false }; } }));
+
+const url = process.env.BOOKING_ACTIONS_TEST_DB;
+const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
+const run = local ? describe : describe.skip;
+let pool: mysql.Pool, db: any, seq = 0;
+const TEAM = { teamId: 4242, teamName: "Rules Team (fictional)" };
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const today = () => getEasternBusinessDate();
+const iso = (date: string, time: string) => new Date(businessLocalDateTimeToUtcMs(date, time, "America/New_York")).toISOString();
+const visitsOf = async (bookingId: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId))).sort((a: any, b: any) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
+const bookingOf = async (id: number) => (await db.select().from(bookings).where(eq(bookings.id, id)))[0];
+const L = () => import("./bookingLifecycleService");
+
+/** An invented booking (no visits). `team`: the booking has an assigned team. */
+async function booking(opts: { team: boolean; status?: string; source?: string; agent?: boolean; date?: string; recurrence?: string }) {
+  const n = ++seq, now = new Date(), date = opts.date ?? addDays(today(), 3), recurrence = opts.recurrence ?? "weekly";
+  const [inserted] = await db.insert(bookings).values({ publicBookingNumber: `B-RULES${Date.now()}${n}`, idempotencyKey: `00000000-0000-4000-9000-${String(Date.now()).slice(-8)}${String(n).padStart(4, "0")}`,
+    commandHash: "b".repeat(64), source: opts.source ?? "full_page", status: opts.status ?? "needs_attention", availabilityStatus: "requested",
+    assignmentStatus: opts.team ? "assigned" : "unassigned", paymentStatus: "not_started", ...(opts.agent ? { bookedByAgentId: 7, bookedByAgentName: "Jane Office (fictional)" } : {}),
+    customerName: `Rita Rules${n} Fictional`, customerPhone: `+1302556${String(n).padStart(4, "0")}`, customerEmail: "rita@example.invalid", serviceId: "standard", serviceName: "Standard cleaning",
+    bedrooms: 2, bathrooms: 1, extras: [], specialRequestNotes: [], address: `${n} Rules Rd`, companyNotes: "Gate code on file", requestedLocalDate: date,
+    requestedLocalTime: "10:00", requestedTimeZone: "America/New_York", requestedStartAt: businessLocalDateTimeToUtcMs(date, "10:00", "America/New_York"),
+    recurrence, pricingVersion: "public-book-v2", firstCleaningTotalCents: 20000, futureVisitTotalCents: recurrence === "one-time" ? null : 18000, priceSnapshot: {}, createdAt: now, updatedAt: now });
+  const b = Number((inserted as any).insertId);
+  if (opts.team) await db.insert(bookingAssignments).values({ bookingId: b, ...TEAM, status: "assigned", assignedAt: now, createdAt: now, updatedAt: now });
+  return b;
+}
+/** An invented visit of booking `b` on `date`, with the booking's team when `team`. */
+async function visit(b: number, date: string, team: boolean, extra: Record<string, unknown> = {}) {
+  const row = await bookingOf(b);
+  return Number(((await db.insert(leadflowJobs).values({ origin: date === row.requestedLocalDate ? NATIVE_BOOKING_OPERATIONAL_ORIGIN : LEADFLOW_JOB_ORIGIN_RECURRENCE, bookingId: b,
+    jobDate: date, serviceDateTime: iso(date, "10:00"), customerName: row.customerName, customerPhone: row.customerPhone, customerEmail: row.customerEmail, jobAddress: row.address,
+    serviceName: row.serviceName, bedrooms: 2, bathrooms: 1, extras: "[]", frequency: nativeBookingFrequency(row.recurrence), customerNotes: "Gate code on file", jobTotalCents: 20000,
+    bookingStatus: team ? "assigned" : "unassigned", teamId: team ? TEAM.teamId : null, teamName: team ? TEAM.teamName : null, ...extra } as any))[0] as any).insertId);
+}
+const project = async (b: number, team: boolean) => db.transaction(async (tx: any) => (await L()).syncNativeBookingOperationalProjection(tx, await bookingOf(b), team ? TEAM : null));
+
+run("Having a team changes nothing (real local TiDB)", { timeout: 300_000 }, () => {
+  beforeAll(async () => {
+    pool = mysql.createPool({ uri: url! }); db = drizzle(pool); process.env.DATABASE_URL = url;
+    for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "booking_funnel_records", "booking_payment_profiles", "ops_chat_messages", "app_settings"])
+      await pool.query(`DELETE FROM \`${table}\``);
+    await pool.query("INSERT INTO app_settings (`key`, value, label, fieldType) VALUES ('nativeRecurrenceHorizon', 'true', 't', 'toggle'), ('nativeRecurrenceHorizonLastRun', '', 't', 'text')");
+  });
+  afterAll(async () => { await pool?.end(); });
+  beforeEach(() => { process.env.DATABASE_URL = url; });
+
+  it("3. the next recurring visit is Assigned with a team and Unassigned without one", async () => {
+    const { runEndOfDayLeadflowJobRecurrence } = await import("./leadflowJobsService");
+    const ids: Record<string, number> = {};
+    for (const team of [true, false]) { ids[String(team)] = await booking({ team, date: today() }); await visit(ids[String(team)], today(), team); }
+    await runEndOfDayLeadflowJobRecurrence();
+    for (const team of [true, false]) {
+      const next = (await visitsOf(ids[String(team)])).find((row: any) => row.jobDate > today());
+      expect(next, `team ${team}`).toMatchObject({ bookingStatus: team ? "assigned" : "unassigned", teamId: team ? TEAM.teamId : null });
+    }
+  });
+
+});

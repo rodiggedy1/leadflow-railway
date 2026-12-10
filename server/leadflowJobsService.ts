@@ -437,7 +437,8 @@ export function buildRecurringLeadflowJobValues(job: LeadflowJob, nextDate: stri
     bathrooms: job.bathrooms,
     extras: job.extras,
     frequency: job.frequency,
-    bookingStatus: "assigned",
+    // Assigned only with a team (owner, 2026-12-10): a next visit without a team is Unassigned, like every other visit.
+    bookingStatus: job.teamId == null && !job.teamName ? "unassigned" : "assigned",
     teamName: job.teamName,
     teamId: job.teamId,
     customerNotes: job.customerNotes,

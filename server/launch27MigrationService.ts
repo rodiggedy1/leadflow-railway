@@ -754,7 +754,6 @@ async function migrateSchedule(tx: Tx, schedule: MigrationSchedule, described: M
     await tx.insert(leadflowJobs).values({
       ...buildRecurringLeadflowJobValues(template, next, effectiveNativeVisitAmount(current!, next, { firstVisit: false })),
       bookingSeriesId: template.bookingSeriesId, frequency: nativeBookingFrequency(current!.recurrence),
-      bookingStatus: template.bookingStatus.trim().toLowerCase() === "unassigned" ? "unassigned" : "assigned",
       serviceDateTime: new Date(businessLocalDateTimeToUtcMs(next, time, TIME_ZONE)).toISOString(),
     });
     const [created] = await tx.select({ id: leadflowJobs.id }).from(leadflowJobs).where(and(eq(leadflowJobs.bookingId, bookingId), eq(leadflowJobs.jobDate, next)));

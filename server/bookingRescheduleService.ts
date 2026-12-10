@@ -174,7 +174,6 @@ export async function rescheduleOperationalBooking(
       const values = buildRecurringLeadflowJobValues(selected, continuationDate, recurringJobTotalCents);
       continuationValues = {
         ...values, bookingSeriesId: selected.bookingSeriesId,
-        bookingStatus: selected.bookingStatus === "unassigned" ? "unassigned" : "assigned",
         serviceDateTime: localDateTime(continuationDate, oldTime, timeZone),
       };
     }
