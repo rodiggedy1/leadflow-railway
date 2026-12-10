@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { eq } from "drizzle-orm";
-import { bookingFunnelRecords, bookingNotificationDeliveries, bookingPaymentProfiles, bookings, leadflowJobs } from "../../drizzle/schema";
+import { bookingAssignments, bookingFunnelRecords, bookingNotificationDeliveries, bookingPaymentProfiles, bookings, leadflowJobs, opsChatMessages } from "../../drizzle/schema";
 import type { SmsBookingQuoteFields, SmsBookingQuoteUpdate } from "./smsBookingQuote";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
@@ -146,6 +146,41 @@ run("Instinct books new cleanings by text (real local TiDB)", { timeout: 300_000
     expect(second.booking!.bookingId).not.toBe(a.booking!.bookingId);
     expect(second.booking!.replacedBookingIds).toEqual([]);
     expect((await bookingOf(a.booking!.bookingId)).status).toBe("needs_attention");
+  });
+
+  // Owner, 2026-12-10 (item 5): a team does not stop the customer updating a booking-link booking before paying.
+  it("the customer can update a booking-link booking before paying, with or without a team; the team stays on it", async () => {
+    const { persistCanonicalBooking } = await import("../canonicalBookingPersistence");
+    const { buildPreparedCanonicalBooking } = await import("../bookingsService");
+    const { createPublicBookingPriceSnapshot, isPublicBookingPriceSnapshot, PUBLIC_BOOKING_PRICING_VERSION } = await import("../../shared/publicBookingPricing");
+    for (const team of [true, false]) {
+      const c = conversation(true);
+      const a = await c.say("Rosa Prueba, deep clean 3 bed 2 bath, 45 Invented Lane Testville DE 19901, 12pm, no extras", fields("12:00"));
+      const id = a.booking!.bookingId;
+      // A booking-link booking still waiting at the payment step.
+      await db.update(bookings).set({ status: "pending_payment", ...(team ? { assignmentStatus: "assigned" } : {}) }).where(eq(bookings.id, id));
+      await db.update(bookingFunnelRecords).set({ stage: "payment_incomplete" }).where(eq(bookingFunnelRecords.bookingId, id));
+      if (team) { const now = new Date(); await db.insert(bookingAssignments).values({ bookingId: id, teamId: 4444, teamName: "Link Team (fictional)", status: "assigned", assignedAt: now, createdAt: now, updatedAt: now }); }
+      const funnel = await funnelOf(id);
+      await persistCanonicalBooking(db, undefined, {
+        funnelRecordId: funnel.id, syncFunnelDetails: true, expectedFunnelIdentity: funnel,
+        prepareLockedFunnelDetails: (current: any) => {
+          if (!isPublicBookingPriceSnapshot(current.priceSnapshot)) throw new Error("no snapshot");
+          const pricing = current.priceSnapshot.input;
+          const built = buildPreparedCanonicalBooking({ idempotencyKey: current.idempotencyKey, surface: "full_page",
+            customer: { fullName: NAME, phone: current.customerPhone, email: current.customerEmail ?? "" },
+            service: { serviceId: pricing.serviceId, bedrooms: pricing.bedrooms, bathrooms: pricing.bathrooms, extras: [...pricing.extras], specialRequestNotes: current.specialRequestNotes ?? [] },
+            address: current.address, requestedSchedule: { localDate: current.requestedLocalDate, localTime: "12:30" }, recurrence: pricing.recurrence,
+            acceptedPricing: { version: PUBLIC_BOOKING_PRICING_VERSION, totalCents: createPublicBookingPriceSnapshot(pricing).breakdown.firstCleaningTotalCents }, pricing,
+          }, { nowMs: Date.now(), timeZone: "America/New_York" });
+          if (built.type !== "ready") throw new Error(built.type);
+          return built.prepared;
+        },
+        funnelSource: "customer-booking-link", bookingSource: "full_page", funnelStage: "payment_incomplete", initialBookingStatus: "pending_payment",
+      } as any);
+      expect(await bookingOf(id), `team ${team}`).toMatchObject({ requestedLocalTime: "12:30", assignmentStatus: team ? "assigned" : "unassigned", status: "pending_payment" });
+      expect((await db.select().from(bookingAssignments).where(eq(bookingAssignments.bookingId, id))).length).toBe(team ? 1 : 0);
+    }
   });
 
   it("switch off: today's behaviour exactly (the /book link, no booking)", async () => {
