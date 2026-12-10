@@ -202,6 +202,12 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(css).toContain(".bcr-v10-team .bcr-team-assignment-picker select { position: absolute; inset: 0;");
     expect(css).toContain(".bcr-v10-team .bcr-team-assignment-picker:focus-within { outline:");
   });
+  it("UI only: extras show as tiles, up to three per row (one per row on phones); same + and − buttons (owner, 2026-12-10)", () => {
+    expect(css).toContain(".bcr-v10-extras .bcr-extra-editor-grid { margin-top: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));");
+    expect(css).toContain("grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; }");
+    expect(page).toContain("onClick={() => updateQuantity(id, quantity - 1)}");
+    expect(page).toContain("onClick={() => updateQuantity(id, quantity + 1)}");
+  });
   it("the new styles only apply inside the booking drawer", () => {
     // Animation definitions (@keyframes bcr-v10-*) are named, not page selectors, so they are left out here.
     expect(css.match(/@keyframes [\w-]+/g)).toEqual(["@keyframes bcr-v10-fade", "@keyframes bcr-v10-toast"]);
