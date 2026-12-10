@@ -331,6 +331,14 @@ export async function syncNativeBookingOperationalProjection(
     }, currentRows, eq(leadflowJobs.bookingId, booking.id));
     else for (const row of currentRows) if (isOpenVisit(row, today)) await tx.update(leadflowJobs)
       .set({ bookingStatus: keepsTeam(row) ? "assigned" : "unassigned", updatedAt: now }).where(eq(leadflowJobs.id, row.id));
+    // Having a team changes nothing about a save (owner, 2026-12-10): the booking's changed fields (a one-time booking's
+    // extras and price, instructions, frequency, card) reach its upcoming visits exactly as they do when a team is assigned.
+    // Before, a booking without a team kept its visit on the old extras and price.
+    if (previous && currentRows.length && booking.status !== "cancelled") {
+      await writeChangedFields(tx, booking, previous, null, currentRows.filter(row => isOpenVisit(row, today)), now);
+      if (booking.futureVisitTotalCents === null && !unclear) for (const row of currentRows)
+        if (row.jobDate > booking.requestedLocalDate && isOpenVisit(row, today)) await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", updatedAt: now }).where(eq(leadflowJobs.id, row.id));
+    }
     // Every booking is on the schedule from the moment it is booked, with or without a team (owner, 2026-12-01): a booked
     // booking without any visit gets its appointment as Unassigned. Assigning a team later fills in the team (and the
     // booking's current details) on this same visit. Visits that exist keep the status-only rule above.

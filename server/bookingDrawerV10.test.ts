@@ -233,12 +233,25 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(page).toContain("setMenuFor(null); setRescheduleFor(null); setConfirmFor(null);");   // Escape closes it too
     expect(markup("booking")).not.toContain("bcr-v10-confirm\"");   // starts closed
   });
-  it("parity with production: live Extras & price line while extras change; arrival window for the opened visit (owner, 2026-12-10)", () => {
-    // Production's editor line, same value and wording, shown while the extras list is open or extras changed.
+  it("live price while extras change: the price the save will give, at the top and on the Service card (owner, 2026-12-10); arrival window for the opened visit", () => {
+    // Same rule as the save: a recurring visit = its price + the extras' list price difference; a one-time booking = the
+    // booking price with the extras; a manual price on a one-time booking stays (and says so).
     expect(page).toContain("{(extrasOpen || extrasChanged) && (");
-    expect(page).toContain("<span>Extras &amp; price</span>");
-    expect(page).toContain("? `${formatCents(active.firstCleaningTotalCents)} first visit`");
-    expect(page).toContain("? `$${(parsedFinalPrice / 100).toFixed(2)} first visit`");
+    expect(page).toContain(".reduce((sum, id) => sum + ((quantities[id] ?? 0) - (startingQuantities[id] ?? 0)) * unitCents(id), 0);");
+    expect(page).toContain(": appointmentExtras ? Math.max(0, (savedPriceCents ?? 0) + extrasDeltaCents)");
+    expect(page).toContain(": finalPriceIsValid ? parsedFinalPrice : null;");
+    expect(page).toContain("const priceKept = !appointmentExtras && hasManualAmount;");
+    expect(page).toContain("a manual price is set. Use Edit price to change it.");
+    expect(page).toContain("<span>New price for {opened ? \"this visit\" : \"the first visit\"}</span>");
+    // The top and the Service card show it, marked "not saved yet"; Payment overview keeps the saved price.
+    expect(page).toContain("const heroTotal = pendingTotalCents !== null ? `$${(pendingTotalCents / 100).toFixed(2)}` : savedTotal;");
+    expect(page).toContain("<small>{heroTotalLabel}{notSavedNote}</small>");
+    expect(page).toContain("\"first visit\" : \"visit\"}{notSavedNote}");
+    expect(page).toContain("<strong>{savedTotal}</strong>");
+    // Nothing unsaved: the saved price, exactly as before.
+    expect(markup("booking")).not.toContain("not saved yet");
+    // The save itself is unchanged: same handler and same input.
+    expect(page).toContain("appointmentExtras: appointment ? { jobId: appointment.jobId, previous: appointment.previous, scope: appointment.scope,");
     // The opened visit uses the same arrival-window helper as the booking (shows the window only when the start matches).
     expect(page).toContain(": getBookingArrivalWindowLabel(heroTime, active.arrivalPreference) ?? displayTime(heroTime);");
     expect(page).not.toContain("opened ? displayTime(heroTime)");
