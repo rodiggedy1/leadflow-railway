@@ -1133,7 +1133,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuOpen = Boolean(active) && menuFor === active.key;
   const rescheduleOpen = Boolean(active) && rescheduleFor === active.key;
-  const confirmKind = active && confirmFor?.key === active.key ? confirmFor.kind : null;
+  const confirmKind = active && confirmFor && confirmFor.key === active.key ? confirmFor.kind : null;
   useEffect(() => {
     if (!menuOpen && !rescheduleOpen && !confirmKind) return;
     const outside = (event: MouseEvent) => { if (menuOpen && menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuFor(null); };
