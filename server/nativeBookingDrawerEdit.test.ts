@@ -48,7 +48,7 @@ describe("native booking drawer commercial edits", () => {
 
     for (const marker of [
       "NativeBookingCommercialEditor",
-      "Extras &amp; price",
+      'aria-label="Service"',   // one compact Service card with the extras and the price editor (owner, 2026-12-10)
       "Final price ($)",
       "General note",
       "Future visits remain",

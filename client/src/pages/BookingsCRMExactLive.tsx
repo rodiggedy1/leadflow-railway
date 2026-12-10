@@ -645,9 +645,11 @@ function NativeBookingCommercialEditor({
   onDraftChange,
   amountSaveControlRef,
   onAmountSaveStateChange,
+  priceOpen = true,
 }: {
   active: any;
   model: any;
+  priceOpen?: boolean;
   amountSaveControlRef: MutableRefObject<NativeBookingAmountSaveControl | null>;
   onAmountSaveStateChange: (state: NativeBookingAmountSaveState) => void;
   onDraftChange: (draft: {
@@ -747,25 +749,26 @@ function NativeBookingCommercialEditor({
   const [extrasOpenFor, setExtrasOpenFor] = useState<string | null>(null);
   const extrasOpen = extrasOpenFor === active.key;
   const selectedExtraCount = Object.values(quantities).filter(quantity => quantity > 0).length;
+  // Compact Service card (owner, 2026-12-10): extras are small tags on one line with one "Add extras" button; the full list
+  // opens only on request. The this-visit / this-and-future choice shows while extras are being changed.
+  const startingExtrasKey = JSON.stringify(Object.entries(Object.fromEntries(
+    (appointmentExtras ?? active.extras).map((extra: any) => [extra.id, extra.quantity]))).filter(([, quantity]) => Number(quantity) > 0).sort());
+  const extrasChanged = JSON.stringify(Object.entries(quantities).filter(([, quantity]) => quantity > 0).sort()) !== startingExtrasKey;
+  const extraLabel = (id: string) => PUBLIC_BOOKING_PRICED_EXTRAS[id]?.label ?? active.extras.find((current: any) => current.id === id)?.label ?? id;
   return (
-    <section className="bcr-editor-section bcr-booking-commercial-editor">
-      <div className="bcr-section-title">
-        <div>
-          <small>BOOKING DETAILS</small>
-          <h3>Extras &amp; price</h3>
+    <div className="bcr-v10-extras">
+      <div className="bcr-v10-extras-row">
+        <span className="bcr-v10-extras-label">Extras</span>
+        <div className="bcr-v10-chips">
+          {extras.length
+            ? extras.map(extra => <span key={extra.id} className="bcr-v10-chip">{extraLabel(extra.id)}{extra.quantity > 1 ? ` × ${extra.quantity}` : ""}</span>)
+            : <span className="bcr-v10-chip bcr-v10-chip-empty">None</span>}
         </div>
-        <span>
-          {hasManualAmount && active.firstCleaningTotalCents !== null
-            ? `${formatCents(active.firstCleaningTotalCents)} first visit`
-            : finalPriceIsValid
-            ? `$${(parsedFinalPrice / 100).toFixed(2)} first visit`
-            : "First visit"}
-        </span>
+        <button type="button" className="bcr-extras-toggle" aria-expanded={extrasOpen} onClick={() => setExtrasOpenFor(extrasOpen ? null : active.key)}>
+          {extrasOpen ? "Done" : selectedExtraCount ? "Change extras" : "+ Add extras"}
+        </button>
       </div>
-      <button type="button" className="bcr-extras-toggle" aria-expanded={extrasOpen} onClick={() => setExtrasOpenFor(extrasOpen ? null : active.key)}>
-        {extrasOpen ? "Done" : selectedExtraCount ? "Add or change extras" : "+ Add extras"}
-      </button>
-      {(extrasOpen || selectedExtraCount > 0) && <div
+      {extrasOpen && <div
         className="bcr-extra-editor-grid"
         aria-label="Additional booking extras"
       >
@@ -810,10 +813,13 @@ function NativeBookingCommercialEditor({
           );
         })}
       </div>}
-      {appointmentExtras && <fieldset className="bcr-extras-scope" aria-label="Which appointments get these extras" disabled={isPending}>
+      {appointmentExtras && (extrasOpen || extrasChanged) && <fieldset className="bcr-extras-scope" aria-label="Which appointments get these extras" disabled={isPending}>
         <label><input type="radio" name="bcr-extras-scope" checked={extrasScope === "visit"} onChange={() => setExtrasScope("visit")} /> This appointment only</label>
         <label><input type="radio" name="bcr-extras-scope" checked={extrasScope === "future"} onChange={() => setExtrasScope("future")} /> This and future appointments</label>
       </fieldset>}
+      {/* The existing price editor, unchanged (same field, same choice, saved by "Save booking updates"). It is only folded
+          away until "Edit price" is tapped, and stays open while it holds an unsaved price. */}
+      <div hidden={!priceOpen} className="bcr-v10-price-editor">
       <NativeBookingAmountEditor
         key={active.key}
         active={active}
@@ -827,7 +833,8 @@ function NativeBookingCommercialEditor({
           model.refreshBookingAndFunnelQueries();
         }}
       />
-    </section>
+      </div>
+    </div>
   );
 }
 
@@ -1114,6 +1121,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
   const [drawerTab, setDrawerTab] = useState<{ key: string | null; tab: DrawerTab }>({ key: null, tab: "overview" });
   const activityShown = Boolean(active) && active.source === "booking" && drawerTab?.key === active.key && drawerTab?.tab === "activity";
   const [editPriceFor, setEditPriceFor] = useState<string | null>(null);   // "Edit price" popup (owner, 2026-12-01)
+  const [priceOpenFor, setPriceOpenFor] = useState<string | null>(null);   // Overview "Edit price": unfolds the price editor (owner, 2026-12-10)
   const [oneTimeFor, setOneTimeFor] = useState<string | null>(null);   // "Switch to one-time" popup (owner, 2026-12-07)
   const [moveFor, setMoveFor] = useState<string | null>(null);   // "Move to LeadFlow" popup for a Launch27 job (owner, 2026-12-09)
   const [menuFor, setMenuFor] = useState<string | null>(null);   // Footer "Actions" menu (drawer V10)
@@ -1184,6 +1192,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
     : getBookingArrivalWindowLabel(heroTime, active.arrivalPreference) ?? displayTime(heroTime);
   const heroCaption = opened ? "Selected visit" : active.source === "booking" ? "Booking start (first visit)" : "Requested time";
   const heroTotalLabel = opened ? "Selected visit total" : active.source === "booking" ? "First visit total" : "Visit total";
+  const priceShown = priceOpenFor === active.key || Boolean(amountSaveState?.dirty);
   const heroTotal = displayedFirstCleaningTotalCents === null ? "—" : `$${(displayedFirstCleaningTotalCents / 100).toFixed(2)}`;
   const heroLine = [
     active.serviceName,
@@ -1301,49 +1310,48 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
               ? <p className="bcr-v10-instructions-text">{instructionsText}</p>
               : <p className="bcr-v10-empty-line">No cleaning instructions recorded.</p>}
           </section>
-          <section className="bcr-editor-section">
-            <div className="bcr-section-title">
-              <div>
-                <small>SERVICE &amp; EXTRAS</small>
+          {/* One compact Service card (owner, 2026-12-10): service, home size, extras and the price shown once. */}
+          <section className="bcr-editor-section bcr-v10-service" aria-label="Service">
+            <div className="bcr-v10-service-head">
+              <div className="bcr-v10-grow">
+                <small className="bcr-v10-caption">SERVICE</small>
                 <h3>{active.serviceName ?? "Booking details in progress"}</h3>
+                <p className="bcr-home-line">
+                  {active.migratedHomeLabel
+                    ? active.migratedHomeLabel
+                    : active.bedrooms === null || active.bathrooms === null
+                    ? "Room details not entered yet"
+                    : `${active.bedrooms === 0 ? "Studio" : `${active.bedrooms} ${active.bedrooms === 1 ? "bedroom" : "bedrooms"}`} · ${active.bathrooms} ${Number(active.bathrooms) === 1 ? "bathroom" : "bathrooms"}`}
+                </p>
               </div>
-              <strong>
-                {displayedFirstCleaningTotalCents === null
-                  ? "—"
-                  : `$${(displayedFirstCleaningTotalCents / 100).toFixed(0)}`}
-              </strong>
+              <div className="bcr-v10-service-price">
+                <strong>{heroTotal}</strong>
+                <small>
+                  {opened ? "this visit" : active.source === "booking" ? "first visit" : "visit"}
+                  {active.source === "booking" && <> · <button type="button" className="bcr-v10-link" aria-expanded={priceShown} onClick={() => setPriceOpenFor(priceShown ? null : active.key)}>{priceShown ? "Hide price" : "Edit price"}</button></>}
+                </small>
+              </div>
             </div>
-            <p className="bcr-home-line">
-              {active.migratedHomeLabel
-                ? active.migratedHomeLabel
-                : active.bedrooms === null || active.bathrooms === null
-                ? "Room details not entered yet"
-                : `${active.bedrooms === 0 ? "Studio" : `${active.bedrooms} bedrooms`} · ${active.bathrooms} bathrooms`}
-            </p>
-            <div className="bcr-selected-extras">
-              {displayedExtras.length ? (
-                displayedExtras.map((extra: any) => (
-                  <button type="button" disabled key={extra.id}>
-                    {extra.label}
-                    {extra.quantity > 1 ? ` × ${extra.quantity}` : ""}
-                  </button>
-                ))
-              ) : (
-                <button type="button" disabled>
-                  Nothing extra
-                </button>
-              )}
-            </div>
+            {active.source === "booking" ? (
+              <NativeBookingCommercialEditor
+                active={active}
+                model={model}
+                onDraftChange={setCommercialDraft}
+                amountSaveControlRef={amountSaveControlRef}
+                onAmountSaveStateChange={setAmountSaveState}
+                priceOpen={priceShown}
+              />
+            ) : (
+              <div className="bcr-v10-extras-row">
+                <span className="bcr-v10-extras-label">Extras</span>
+                <div className="bcr-v10-chips">
+                  {displayedExtras.length
+                    ? displayedExtras.map((extra: any) => <span key={extra.id} className="bcr-v10-chip">{extra.label}{extra.quantity > 1 ? ` × ${extra.quantity}` : ""}</span>)
+                    : <span className="bcr-v10-chip bcr-v10-chip-empty">None</span>}
+                </div>
+              </div>
+            )}
           </section>
-          {active.source === "booking" && (
-            <NativeBookingCommercialEditor
-              active={active}
-              model={model}
-              onDraftChange={setCommercialDraft}
-              amountSaveControlRef={amountSaveControlRef}
-              onAmountSaveStateChange={setAmountSaveState}
-            />
-          )}
           <section className="bcr-editor-section">
             <small>RECURRING PREFERENCE</small>
             {active.source === "leadflow" ? (
