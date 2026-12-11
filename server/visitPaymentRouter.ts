@@ -30,7 +30,7 @@ export const visitPaymentRouter = router({
   preauthorize: agentProcedure
     .input(z.object({ bookingId: z.number().int().positive(), jobId: z.number().int().positive(), expectedAmountCents: z.number().int().positive().safe(), confirmed: z.literal(true) }))
     .mutation(({ input, ctx }) => run(async () => preauthorizeVisit(await dbRequired(), stripe(), input, actorOf(ctx as never)))),
-  checkAgain: agentProcedure.input(z.object(ids)).mutation(({ input }) => run(async () => recheckVisitPayment(await dbRequired(), stripe(), input))),
+  checkAgain: agentProcedure.input(z.object(ids)).mutation(({ input, ctx }) => run(async () => recheckVisitPayment(await dbRequired(), stripe(), input, actorOf(ctx as never)))),
   charge: agentProcedure
     .input(z.object({ ...ids, expectedAmountCents: z.number().int().positive().safe(), confirmed: z.literal(true) }))
     .mutation(({ input, ctx }) => run(async () => chargeVisit(await dbRequired(), stripe(), input, actorOf(ctx as never)))),

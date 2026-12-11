@@ -427,10 +427,14 @@ async function visitPaymentsForDay(db: NonNullable<Awaited<ReturnType<typeof get
   try {
     const anyOf = sql.join(bookingIds.map(id => sql`notes LIKE ${`${visitNotesPrefix(id)}%`}`), sql` OR `);
     const [rows] = await db.execute(sql`SELECT id, notes, status, amountCents FROM payment_authorizations WHERE (${anyOf}) ORDER BY id`) as unknown as [unknown];
-    // Oldest first, so each appointment ends with its latest record.
+    // Oldest first, so each appointment ends with its latest record; an active one (pending, held, charged) wins over a
+    // later failed or released one, as on the booking's payment screen (a declined price-rise charge, owner 2026-12-11).
+    const active = (status: string) => ["pending_card", "authorized", "captured"].includes(status);
     for (const row of Array.isArray(rows) ? rows as Array<{ notes: string | null; status: string; amountCents: number }> : []) {
       const parsed = parseVisitNotes(row.notes);
-      if (parsed && bookingIds.includes(parsed.bookingId)) result.set(parsed.jobId, { status: String(row.status), amountCents: Number(row.amountCents) });
+      const shown = parsed ? result.get(parsed.jobId) : undefined;
+      if (parsed && bookingIds.includes(parsed.bookingId) && (!shown || active(String(row.status)) || !active(shown.status)))
+        result.set(parsed.jobId, { status: String(row.status), amountCents: Number(row.amountCents) });
     }
   } catch (error) {
     console.warn("[Bookings] Appointment card payments could not be read for the day list:", (error as Error)?.message);

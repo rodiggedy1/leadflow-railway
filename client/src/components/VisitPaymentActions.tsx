@@ -68,10 +68,15 @@ export function VisitPaymentActions({ bookingId, jobId, priceCents, paymentMetho
     </>;
   } else if (payment?.status === "authorized") {
     const chargeAmount = visit.amountCents;
-    status = `Pre-authorized ${money(payment.amountCents)}${payment.captureBefore ? ` · charge before ${when(payment.captureBefore)}` : ""}.${payment.error ? ` Last try: ${payment.error}` : ""}`;
+    // The price rose above the hold (owner, 2026-12-11): Charge takes the full price as a new charge, then releases the hold.
+    const priceRose = chargeAmount > payment.amountCents;
+    status = `Pre-authorized ${money(payment.amountCents)}${payment.captureBefore ? ` · charge before ${when(payment.captureBefore)}` : ""}.${priceRose ? ` The price is now ${money(chargeAmount)}; Charge takes the full price, then releases this hold.` : ""}${payment.error ? ` Last try: ${payment.error}` : ""}`;
+    const question = priceRose
+      ? `The price went up from ${money(payment.amountCents)} to ${money(chargeAmount)} since the pre-authorization.\n\nCharge ${money(chargeAmount)} to the ${card} for this appointment and release the ${money(payment.amountCents)} hold?\n\nIf the card is declined, the hold stays.`
+      : `Charge ${money(chargeAmount)} to the ${card} for this appointment?`;
     buttons = <>
-      <button type="button" className={solid} disabled={busy || data.billedThroughLaunch27 || visit.inactive || chargeAmount > payment.amountCents}
-        onClick={() => { if (window.confirm(`Charge ${money(chargeAmount)} to the ${card} for this appointment?`)) charge.mutate({ bookingId, paymentId: payment.id, expectedAmountCents: chargeAmount, confirmed: true }); }}>
+      <button type="button" className={solid} disabled={busy || data.billedThroughLaunch27 || visit.inactive || (priceRose && !data.card)}
+        onClick={() => { if (window.confirm(question)) charge.mutate({ bookingId, paymentId: payment.id, expectedAmountCents: chargeAmount, confirmed: true }); }}>
         Charge {money(chargeAmount)}</button>
       <button type="button" className={outline} disabled={busy}
         onClick={() => { if (window.confirm(`Release the ${money(payment.amountCents)} pre-authorization? The customer is not charged.`)) release.mutate({ bookingId, paymentId: payment.id, confirmed: true }); }}>
@@ -79,6 +84,14 @@ export function VisitPaymentActions({ bookingId, jobId, priceCents, paymentMetho
     </>;
   } else if (payment?.status === "captured") {
     status = `Charged ${money(payment.amountCents)}${payment.capturedAt ? ` · ${when(payment.capturedAt)}` : ""}${payment.by ? ` · ${payment.by}` : ""}.`;
+    // An earlier hold Stripe couldn't release after a price-rise charge (owner, 2026-12-11): never hidden.
+    const leftover = visit.leftoverHold;
+    if (leftover) {
+      status = `${status} An earlier ${money(leftover.amountCents)} pre-authorization is still open; release it (the customer is not charged).`;
+      buttons = <button type="button" className={outline} disabled={busy}
+        onClick={() => { if (window.confirm(`Release the earlier ${money(leftover.amountCents)} pre-authorization? The customer is not charged.`)) release.mutate({ bookingId, paymentId: leftover.id, confirmed: true }); }}>
+        Release {money(leftover.amountCents)} hold</button>;
+    }
   } else {
     const before = payment?.status === "failed" ? `Last pre-authorization failed${payment.error ? `: ${payment.error}` : ""}. `
       : payment?.status === "cancelled" ? `Released${payment.cancelledAt ? ` ${when(payment.cancelledAt)}` : ""}. ` : "";
