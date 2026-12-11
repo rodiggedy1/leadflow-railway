@@ -86,10 +86,150 @@ const approvedClientProfileChanges: Record<string, Array<[string, string]>> = {
   ]
  ]
 };
-const withoutApprovedChanges = (relativePath: string, source: string) => (approvedClientProfileChanges[relativePath] ?? []).reduce((text, [now, before]) => {
+/**
+ * Owner-approved later change (2026-12-11, smart schedule cards step 1: tags, quick look, Spotlight, team badge and the
+ * restyled route map): these [now, before] edits are put back first, then the drawer changes above.
+ */
+const approvedSmartCardChanges: Record<string, Array<[string, string]>> = {
+ "client/src/pages/LeadflowScheduleCRMExactLive.tsx": [
+  [
+   "import { LeadflowScheduleMap } from \"@/components/LeadflowScheduleMap\";\nimport { SmartCard, SmartTags, SpotlightBar, TeamRiskBadge, useDaySmarts, type SmartCardInfo } from \"@/components/ScheduleSmartCards\";\nimport type { SpotlightKey } from \"@shared/scheduleCardSignals\";\nimport \"./operations-crm-review.css\";\n",
+   "import { LeadflowScheduleMap } from \"@/components/LeadflowScheduleMap\";\nimport \"./operations-crm-review.css\";\n"
+  ],
+  [
+   "\nfunction LiveJobCard({ job, selected, locked, conflict, onSelect, smart }: { job: Job; selected: boolean; locked: boolean; conflict: boolean; onSelect: () => void; smart?: SmartCardInfo }) {\n  const name = customerName(job);\n",
+   "\nfunction LiveJobCard({ job, selected, locked, conflict, onSelect }: { job: Job; selected: boolean; locked: boolean; conflict: boolean; onSelect: () => void }) {\n  const name = customerName(job);\n"
+  ],
+  [
+   "  return (\n    <SmartCard smart={smart} customerNotes={job.customerNotes}>\n    <button className={`scr-job-card ${selected ? \"is-selected\" : \"\"} ${conflict ? \"is-conflict\" : \"\"}`} type=\"button\" onClick={onSelect}>\n",
+   "  return (\n    <button className={`scr-job-card ${selected ? \"is-selected\" : \"\"} ${conflict ? \"is-conflict\" : \"\"}`} type=\"button\" onClick={onSelect}>\n"
+  ],
+  [
+   "      <span className=\"scr-job-person\"><CustomerPortrait name={name} /><span className=\"scr-job-person-name\">{name}</span></span>\n      <span className=\"scr-job-context\"><span className=\"scr-job-service\">{service(job)}</span><span className=\"scr-job-address\"><MapPin size={12} />{job.jobAddress || \"Address unavailable\"}</span><SmartTags smart={smart} />{job.requestedTeam && <span className=\"scr-request\">Requested: {job.requestedTeam}</span>}{conflict && <span className=\"scr-conflict\"><AlertTriangle size={12} />Time conflict — review</span>}</span>\n      <span className=\"scr-job-timing\"><span className=\"scr-job-card-top\"><GripVertical size={14} /><time>{timeLabel(job.serviceDateTime)}</time><span className={`scr-job-tag ${tagClass}`}>{kind}</span>{locked && <Lock size={12} />}</span></span>\n",
+   "      <span className=\"scr-job-person\"><CustomerPortrait name={name} /><span className=\"scr-job-person-name\">{name}</span></span>\n      <span className=\"scr-job-context\"><span className=\"scr-job-service\">{service(job)}</span><span className=\"scr-job-address\"><MapPin size={12} />{job.jobAddress || \"Address unavailable\"}</span>{job.requestedTeam && <span className=\"scr-request\">Requested: {job.requestedTeam}</span>}{conflict && <span className=\"scr-conflict\"><AlertTriangle size={12} />Time conflict — review</span>}</span>\n      <span className=\"scr-job-timing\"><span className=\"scr-job-card-top\"><GripVertical size={14} /><time>{timeLabel(job.serviceDateTime)}</time><span className={`scr-job-tag ${tagClass}`}>{kind}</span>{locked && <Lock size={12} />}</span></span>\n"
+  ],
+  [
+   "    </button>\n    </SmartCard>\n  );\n",
+   "    </button>\n  );\n"
+  ],
+  [
+   "\nfunction TeamRoute({ team, jobs, selectedJobId, lockedJobIds, conflictJobIds, onJobSelect, onTeamSelect, smarts }: { team: Team; jobs: Job[]; selectedJobId: number | null; lockedJobIds: Set<number>; conflictJobIds: Set<number>; onJobSelect: (job: Job) => void; onTeamSelect: (team: Team) => void; smarts: Map<number, SmartCardInfo> }) {\n  const isOff = team.isArchived === 1 || team.workScheduleUnavailable || team.isActive !== 1;\n",
+   "\nfunction TeamRoute({ team, jobs, selectedJobId, lockedJobIds, conflictJobIds, onJobSelect, onTeamSelect }: { team: Team; jobs: Job[]; selectedJobId: number | null; lockedJobIds: Set<number>; conflictJobIds: Set<number>; onJobSelect: (job: Job) => void; onTeamSelect: (team: Team) => void }) {\n  const isOff = team.isArchived === 1 || team.workScheduleUnavailable || team.isActive !== 1;\n"
+  ],
+  [
+   "      {isOff && <div className=\"scr-team-banner\"><Calendar size={12} />{team.overrideNote || \"Off today (schedule)\"}</div>}\n      <header><i className=\"scr-team-avatar\" style={{ background: team.color || \"#777b82\" }}>{initials(team.name)}</i><button type=\"button\" onClick={() => onTeamSelect(team)}>{team.name}</button>{conflictJobIds.size > 0 && jobs.some(job => conflictJobIds.has(job.id)) && <span className=\"scr-team-alert\">{jobs.filter(job => conflictJobIds.has(job.id)).length} issue</span>}<TeamRiskBadge count={jobs.filter(job => smarts.get(job.id)?.health === \"red\").length} /><ChevronDown size={14} /></header>\n      <p>{region}</p>\n",
+   "      {isOff && <div className=\"scr-team-banner\"><Calendar size={12} />{team.overrideNote || \"Off today (schedule)\"}</div>}\n      <header><i className=\"scr-team-avatar\" style={{ background: team.color || \"#777b82\" }}>{initials(team.name)}</i><button type=\"button\" onClick={() => onTeamSelect(team)}>{team.name}</button>{conflictJobIds.size > 0 && jobs.some(job => conflictJobIds.has(job.id)) && <span className=\"scr-team-alert\">{jobs.filter(job => conflictJobIds.has(job.id)).length} issue</span>}<ChevronDown size={14} /></header>\n      <p>{region}</p>\n"
+  ],
+  [
+   "      <p>{region}</p>\n      <div className=\"scr-team-jobs\">{jobs.length ? jobs.map(job => <LiveJobCard key={job.id} job={job} selected={selectedJobId === job.id} locked={lockedJobIds.has(job.id)} conflict={conflictJobIds.has(job.id)} onSelect={() => onJobSelect(job)} smart={smarts.get(job.id)} />) : <div className=\"scr-empty-team\">No jobs assigned</div>}</div>\n    </section>\n",
+   "      <p>{region}</p>\n      <div className=\"scr-team-jobs\">{jobs.length ? jobs.map(job => <LiveJobCard key={job.id} job={job} selected={selectedJobId === job.id} locked={lockedJobIds.has(job.id)} conflict={conflictJobIds.has(job.id)} onSelect={() => onJobSelect(job)} />) : <div className=\"scr-empty-team\">No jobs assigned</div>}</div>\n    </section>\n"
+  ],
+  [
+   "  const [issueJob, setIssueJob] = useState<Job | null>(null);\n  const [spotlight, setSpotlight] = useState<SpotlightKey | null>(null);\n\n",
+   "  const [issueJob, setIssueJob] = useState<Job | null>(null);\n\n"
+  ],
+  [
+   "  }, [grouped]);\n  const smarts = useDaySmarts(date, filteredJobs, spotlight);\n\n",
+   "  }, [grouped]);\n\n"
+  ],
+  [
+   "      <section className=\"scr-filter-bar\"><span>Filter routes:</span>{([\"all\", \"new\", \"recurring\", \"move\"] as Filter[]).map(value => <button type=\"button\" key={value} className={filter === value ? \"is-active\" : \"\"} onClick={() => setFilter(value)}>{value === \"all\" ? \"All\" : value === \"move\" ? \"Move In/Out\" : value[0].toUpperCase() + value.slice(1)} <b>{counts[value]}</b></button>)}</section>\n      <SpotlightBar value={spotlight} counts={smarts.counts} onChange={setSpotlight} />\n      {showAnalysis && <section className=\"scr-analysis\"><header><span><ShieldAlert />Schedule Analysis</span><button type=\"button\" onClick={() => setShowAnalysis(false)}><X /></button></header>{analysisFetching ? <p><Bot />Analyzing the live schedule…</p> : analysisData ? <><p><Bot />{analysisData.aiSummary || \"Live schedule analysis is ready for review.\"}</p><div>{analysisData.issues.length ? analysisData.issues.map((issue, index) => <article key={`${issue.code}-${index}`}><AlertTriangle /><span><b>{issue.title}</b><small>{issue.detail}</small></span><ChevronDown /></article>) : <article><AlertCircle /><span><b>No issues found</b><small>The selected day has no reported schedule conflicts.</small></span></article>}</div><footer>{analysisData.meta.totalJobs} jobs · {analysisData.meta.assignedJobs} assigned · {analysisData.meta.totalTeams} teams <span>{analysisData.counts.total} issues total</span></footer></> : <p><Bot />Open analysis to inspect the selected live schedule.</p>}</section>}\n",
+   "      <section className=\"scr-filter-bar\"><span>Filter routes:</span>{([\"all\", \"new\", \"recurring\", \"move\"] as Filter[]).map(value => <button type=\"button\" key={value} className={filter === value ? \"is-active\" : \"\"} onClick={() => setFilter(value)}>{value === \"all\" ? \"All\" : value === \"move\" ? \"Move In/Out\" : value[0].toUpperCase() + value.slice(1)} <b>{counts[value]}</b></button>)}</section>\n      {showAnalysis && <section className=\"scr-analysis\"><header><span><ShieldAlert />Schedule Analysis</span><button type=\"button\" onClick={() => setShowAnalysis(false)}><X /></button></header>{analysisFetching ? <p><Bot />Analyzing the live schedule…</p> : analysisData ? <><p><Bot />{analysisData.aiSummary || \"Live schedule analysis is ready for review.\"}</p><div>{analysisData.issues.length ? analysisData.issues.map((issue, index) => <article key={`${issue.code}-${index}`}><AlertTriangle /><span><b>{issue.title}</b><small>{issue.detail}</small></span><ChevronDown /></article>) : <article><AlertCircle /><span><b>No issues found</b><small>The selected day has no reported schedule conflicts.</small></span></article>}</div><footer>{analysisData.meta.totalJobs} jobs · {analysisData.meta.assignedJobs} assigned · {analysisData.meta.totalTeams} teams <span>{analysisData.counts.total} issues total</span></footer></> : <p><Bot />Open analysis to inspect the selected live schedule.</p>}</section>}\n"
+  ],
+  [
+   "      {suggestionData && <section className=\"scr-live-slots\"><b>Best slots for {suggestionData.geocodedAddress}</b>{suggestionData.slots.length ? suggestionData.slots.map((slot, index) => <span key={slot.teamId}><i style={{ background: slot.teamColor }} />{slot.teamName}<small>{slot.suggestedTimeMs ? new Date(slot.suggestedTimeMs).toLocaleTimeString([], { hour: \"numeric\", minute: \"2-digit\" }) : \"Time pending\"} · +{Math.round(slot.addedDriveSecs / 60)} min drive</small>{index === 0 && <em>Best fit</em>}</span>) : <p>No available teams for this date.</p>}</section>}\n      <section className=\"scr-schedule-main\">{isLoading ? <div className=\"scr-live-loading\">Loading live schedule…</div> : <div className=\"scr-route-stack\">{teams.filter(team => !team.isArchived || (grouped.get(team.id)?.length ?? 0) > 0).map(team => <TeamRoute key={team.id} team={team} jobs={grouped.get(team.id) || []} selectedJobId={selectedJob?.id ?? null} lockedJobIds={lockedJobIds} conflictJobIds={conflictJobIds} onJobSelect={setSelectedJob} onTeamSelect={team => { setSelectedTeam(team); setShowTeams(true); }} smarts={smarts.byJob} />)}{(grouped.get(null) || []).length > 0 && <section className=\"scr-unassigned\"><header><AlertCircle />Unassigned ({(grouped.get(null) || []).length})</header>{(grouped.get(null) || []).map(job => <LiveJobCard key={job.id} job={job} selected={selectedJob?.id === job.id} locked={lockedJobIds.has(job.id)} conflict={conflictJobIds.has(job.id)} onSelect={() => setSelectedJob(job)} smart={smarts.byJob.get(job.id)} />)}</section>}<section className=\"scr-weekly\"><header><CalendarDays />Weekly Team Schedule <ChevronDown /></header><div>{teams.filter(team => team.isActive === 1 && !team.isArchived).map(team => <span key={team.id}>{team.name}<b>{team.workScheduleUnavailable ? \"Off today\" : \"Available\"}</b></span>)}</div></section></div>}\n        <aside className=\"scr-map-panel\"><header><span><Navigation />Route map</span><b>{currentTeamCount} teams</b></header><div className=\"scr-map-grid schedule-crm-live-map\">{isLoading ? <div className=\"scr-live-map-loading\">Loading route map…</div> : <LeadflowScheduleMap jobs={filteredJobs as never[]} teams={teams as never[]} selectedJobId={selectedJob?.id ?? null} onJobSelect={id => setSelectedJob(jobs.find(job => job.id === id) ?? null)} pinLooks={smarts.byJob} />}</div></aside></section>\n    </section>\n",
+   "      {suggestionData && <section className=\"scr-live-slots\"><b>Best slots for {suggestionData.geocodedAddress}</b>{suggestionData.slots.length ? suggestionData.slots.map((slot, index) => <span key={slot.teamId}><i style={{ background: slot.teamColor }} />{slot.teamName}<small>{slot.suggestedTimeMs ? new Date(slot.suggestedTimeMs).toLocaleTimeString([], { hour: \"numeric\", minute: \"2-digit\" }) : \"Time pending\"} · +{Math.round(slot.addedDriveSecs / 60)} min drive</small>{index === 0 && <em>Best fit</em>}</span>) : <p>No available teams for this date.</p>}</section>}\n      <section className=\"scr-schedule-main\">{isLoading ? <div className=\"scr-live-loading\">Loading live schedule…</div> : <div className=\"scr-route-stack\">{teams.filter(team => !team.isArchived || (grouped.get(team.id)?.length ?? 0) > 0).map(team => <TeamRoute key={team.id} team={team} jobs={grouped.get(team.id) || []} selectedJobId={selectedJob?.id ?? null} lockedJobIds={lockedJobIds} conflictJobIds={conflictJobIds} onJobSelect={setSelectedJob} onTeamSelect={team => { setSelectedTeam(team); setShowTeams(true); }} />)}{(grouped.get(null) || []).length > 0 && <section className=\"scr-unassigned\"><header><AlertCircle />Unassigned ({(grouped.get(null) || []).length})</header>{(grouped.get(null) || []).map(job => <LiveJobCard key={job.id} job={job} selected={selectedJob?.id === job.id} locked={lockedJobIds.has(job.id)} conflict={conflictJobIds.has(job.id)} onSelect={() => setSelectedJob(job)} />)}</section>}<section className=\"scr-weekly\"><header><CalendarDays />Weekly Team Schedule <ChevronDown /></header><div>{teams.filter(team => team.isActive === 1 && !team.isArchived).map(team => <span key={team.id}>{team.name}<b>{team.workScheduleUnavailable ? \"Off today\" : \"Available\"}</b></span>)}</div></section></div>}\n        <aside className=\"scr-map-panel\"><header><span><Navigation />Route map</span><b>{currentTeamCount} teams</b></header><div className=\"scr-map-grid schedule-crm-live-map\">{isLoading ? <div className=\"scr-live-map-loading\">Loading route map…</div> : <LeadflowScheduleMap jobs={filteredJobs as never[]} teams={teams as never[]} selectedJobId={selectedJob?.id ?? null} onJobSelect={id => setSelectedJob(jobs.find(job => job.id === id) ?? null)} />}</div></aside></section>\n    </section>\n"
+  ]
+ ],
+ "client/src/components/LeadflowScheduleMap.tsx": [
+  [
+   "import { useCallback, useEffect, useRef } from \"react\";\nimport { MapView } from \"@/components/Map\";\n",
+   "import { useCallback, useRef } from \"react\";\nimport { MapView } from \"@/components/Map\";\n"
+  ],
+  [
+   "    routeOrder: number;\n    driveTimeSecs?: number | null;\n  } | null;\n",
+   "    routeOrder: number;\n  } | null;\n"
+  ],
+  [
+   "};\n\n/** Smart cards (owner-approved 2026-12-11): pin fill by the card's health; dimmed when Spotlight hides the card. */\nexport type LeadflowScheduleMapPinLook = { health: \"green\" | \"amber\" | \"red\"; dimmed: boolean };\nconst HEALTH_FILL = { green: \"#3fb27f\", amber: \"#e7a33e\", red: \"#e5484d\" } as const;\nconst LONG_LEG_SECONDS = 30 * 60;\nconst LONG_LEG_RED = \"#e5484d\";\n\nfunction pinIcon(teamColor: string, look: LeadflowScheduleMapPinLook | undefined, isSelected: boolean): google.maps.Symbol {\n  if (!look) return { path: google.maps.SymbolPath.CIRCLE, scale: isSelected ? 18 : 14, fillColor: teamColor, fillOpacity: 1, strokeColor: \"white\", strokeWeight: 2 };\n  return { path: google.maps.SymbolPath.CIRCLE, scale: isSelected ? 17 : 13, fillColor: HEALTH_FILL[look.health], fillOpacity: 1, strokeColor: teamColor, strokeWeight: isSelected ? 5 : 4 };\n}\n\nfunction pinLabelColor(look: LeadflowScheduleMapPinLook | undefined): string {\n  return !look || look.health === \"red\" ? \"white\" : \"#141414\";\n}\n\n/** A small \"42 min\" pill for a long drive, drawn as an image so it reads on the dark map. */\nfunction legLabelIcon(minutes: number): google.maps.Icon {\n  const text = `${minutes} min`;\n  const width = 12 + text.length * 7;\n  const svg = `<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${width}\" height=\"20\"><rect x=\"0.5\" y=\"0.5\" width=\"${width - 1}\" height=\"19\" rx=\"9.5\" fill=\"#3a1416\" stroke=\"${LONG_LEG_RED}\"/><text x=\"${width / 2}\" y=\"14\" text-anchor=\"middle\" font-family=\"Inter,Arial,sans-serif\" font-size=\"11\" font-weight=\"700\" fill=\"#ffb0b2\">${text}</text></svg>`;\n  return { url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`, anchor: new google.maps.Point(width / 2, 10) };\n}\n\n",
+   "};\n\n"
+  ],
+  [
+   "  onJobSelect,\n  pinLooks,\n}: {\n",
+   "  onJobSelect,\n}: {\n"
+  ],
+  [
+   "  onJobSelect: (id: number) => void;\n  pinLooks?: Map<number, LeadflowScheduleMapPinLook>;\n}) {\n",
+   "  onJobSelect: (id: number) => void;\n}) {\n"
+  ],
+  [
+   "  const infoWindowRef = useRef<google.maps.InfoWindow | null>(null);\n  // Smart cards: the job pins and route legs, so pin colours and Spotlight dimming update without redrawing the map.\n  const pinLooksRef = useRef(pinLooks);\n  pinLooksRef.current = pinLooks;\n  const jobPinsRef = useRef(new Map<number, { marker: google.maps.Marker; teamColor: string; isSelected: boolean; labelText: string }>());\n  const legsRef = useRef<Array<{ jobId: number; line: google.maps.Polyline; label: google.maps.Marker | null }>>([]);\n  const restyle = useCallback(() => {\n    const looks = pinLooksRef.current;\n    jobPinsRef.current.forEach((pin, jobId) => {\n      const look = looks?.get(jobId);\n      pin.marker.setIcon(pinIcon(pin.teamColor, look, pin.isSelected));\n      pin.marker.setLabel({ text: pin.labelText, color: pinLabelColor(look), fontSize: \"11px\", fontWeight: \"bold\" });\n      pin.marker.setOpacity(look?.dimmed ? 0.28 : 1);\n    });\n    legsRef.current.forEach(leg => {\n      const dimmed = Boolean(looks?.get(leg.jobId)?.dimmed);\n      const icons = leg.line.get(\"icons\") as google.maps.IconSequence[] | undefined;\n      if (icons?.[0]?.icon) leg.line.setOptions({ icons: [{ ...icons[0], icon: { ...icons[0].icon, strokeOpacity: dimmed ? 0.2 : 0.9 } }] });\n      leg.label?.setOpacity(dimmed ? 0.3 : 1);\n    });\n  }, []);\n  useEffect(() => { restyle(); }, [pinLooks, restyle]);\n\n",
+   "  const infoWindowRef = useRef<google.maps.InfoWindow | null>(null);\n\n"
+  ],
+  [
+   "    polylinesRef.current = [];\n    jobPinsRef.current = new Map();\n    legsRef.current = [];\n\n",
+   "    polylinesRef.current = [];\n\n"
+  ],
+  [
+   "      const team = teams.find(candidate => candidate.id === teamId);\n      const home = team?.homeLat && team.homeLng ? new google.maps.LatLng(team.homeLat, team.homeLng) : null;\n      // Stops are kept in route order, and the dashed legs are drawn once every stop of the team is placed, so a\n      // long drive's red leg and minutes always sit between the right two stops.\n      const stops: Array<google.maps.LatLng | null> = teamJobs.map(() => null);\n      let pending = teamJobs.filter(job => Boolean(job.jobAddress)).length;\n      const drawLegs = () => {\n        let previous = home;\n        teamJobs.forEach((job, index) => {\n          const position = stops[index];\n          if (!position) return;\n          if (previous) {\n            const seconds = job.assignment?.driveTimeSecs ?? 0;\n            const isLong = seconds >= LONG_LEG_SECONDS;\n            const legColor = isLong ? LONG_LEG_RED : color;\n            const line = new google.maps.Polyline({\n              path: [previous, position],\n              geodesic: true,\n              strokeOpacity: 0,\n              icons: [{ icon: { path: \"M 0,-1 0,1\", strokeColor: legColor, strokeOpacity: 0.9, strokeWeight: isLong ? 3.5 : 3, scale: 3 }, offset: \"0\", repeat: \"11px\" }],\n              map,\n              zIndex: isLong ? 3 : 2,\n            });\n            polylinesRef.current.push(line);\n            let label: google.maps.Marker | null = null;\n            if (isLong) {\n              const middle = new google.maps.LatLng((previous.lat() + position.lat()) / 2, (previous.lng() + position.lng()) / 2);\n              label = new google.maps.Marker({ position: middle, map, icon: legLabelIcon(Math.round(seconds / 60)), clickable: false, zIndex: 8 });\n              markersRef.current.push(label);\n            }\n            legsRef.current.push({ jobId: job.id, line, label });\n          }\n          previous = position;\n        });\n        restyle();\n      };\n\n",
+   "      const team = teams.find(candidate => candidate.id === teamId);\n      const routePoints: google.maps.LatLng[] = [];\n      if (team?.homeLat && team.homeLng) {\n        routePoints.push(new google.maps.LatLng(team.homeLat, team.homeLng));\n      }\n\n"
+  ],
+  [
+   "        geocoder.geocode({ address: job.jobAddress }, (results, status) => {\n          pending -= 1;\n          if (status !== \"OK\" || !results?.[0]) {\n",
+   "        geocoder.geocode({ address: job.jobAddress }, (results, status) => {\n          if (status !== \"OK\" || !results?.[0]) {\n"
+  ],
+  [
+   "          if (status !== \"OK\" || !results?.[0]) {\n            if (pending === 0) drawLegs();\n            maybeFitBounds();\n",
+   "          if (status !== \"OK\" || !results?.[0]) {\n            maybeFitBounds();\n"
+  ],
+  [
+   "          hasPoints = true;\n          stops[index] = position;\n          const isSelected = job.id === selectedJobId;\n",
+   "          hasPoints = true;\n          routePoints.push(position);\n          const isSelected = job.id === selectedJobId;\n"
+  ],
+  [
+   "          const isSelected = job.id === selectedJobId;\n          const look = pinLooksRef.current?.get(job.id);\n          const marker = new google.maps.Marker({\n",
+   "          const isSelected = job.id === selectedJobId;\n          const marker = new google.maps.Marker({\n"
+  ],
+  [
+   "              text: String(index + 1),\n              color: pinLabelColor(look),\n              fontSize: \"11px\",\n",
+   "              text: String(index + 1),\n              color: \"white\",\n              fontSize: \"11px\",\n"
+  ],
+  [
+   "            },\n            icon: pinIcon(color, look, isSelected),\n            zIndex: isSelected ? 10 : 5,\n",
+   "            },\n            icon: {\n              path: google.maps.SymbolPath.CIRCLE,\n              scale: isSelected ? 18 : 14,\n              fillColor: color,\n              fillOpacity: 1,\n              strokeColor: \"white\",\n              strokeWeight: 2,\n            },\n            zIndex: isSelected ? 10 : 5,\n"
+  ],
+  [
+   "          });\n          jobPinsRef.current.set(job.id, { marker, teamColor: color, isSelected, labelText: String(index + 1) });\n          marker.addListener(\"click\", () => {\n",
+   "          });\n          marker.addListener(\"click\", () => {\n"
+  ],
+  [
+   "          markersRef.current.push(marker);\n          if (pending === 0) drawLegs();\n          maybeFitBounds();\n",
+   "          markersRef.current.push(marker);\n          if (routePoints.length >= 2) {\n            const polyline = new google.maps.Polyline({\n              path: routePoints.slice(-2),\n              geodesic: true,\n              strokeColor: color,\n              strokeOpacity: 0.7,\n              strokeWeight: 3,\n              map,\n            });\n            polylinesRef.current.push(polyline);\n          }\n          maybeFitBounds();\n"
+  ],
+  [
+   "          });\n          const look = pinLooksRef.current?.get(job.id);\n          if (look) {\n            marker.setIcon({ path: google.maps.SymbolPath.CIRCLE, scale: 10, fillColor: HEALTH_FILL[look.health], fillOpacity: 1, strokeColor: \"#9ca3af\", strokeWeight: 3 });\n            marker.setOpacity(look.dimmed ? 0.28 : 1);\n          }\n          markersRef.current.push(marker);\n",
+   "          });\n          markersRef.current.push(marker);\n"
+  ],
+  [
+   "    }\n  }, [jobs, onJobSelect, restyle, selectedJobId, teams]);\n\n",
+   "    }\n  }, [jobs, onJobSelect, selectedJobId, teams]);\n\n"
+  ]
+ ],
+ "server/leadflowScheduleRouter.ts": [
+  [
+   "import { readScheduleClientProfile } from \"./scheduleClientProfile\";\nimport { readScheduleDaySignals } from \"./scheduleDaySignals\";\n\n",
+   "import { readScheduleClientProfile } from \"./scheduleClientProfile\";\n\n"
+  ],
+  [
+   "    .query(async ({ input }) => readScheduleClientProfile(await requireDb(), input.jobId)),\n\n  /** Smart cards: the facts behind each job card's tags, for the whole day in one lookup (owner, 2026-12-11). Reads only. */\n  daySignals: agentProcedure\n    .input(z.object({ date: dateInput }))\n    .query(async ({ input }) => readScheduleDaySignals(await requireDb(), input.date)),\n\n",
+   "    .query(async ({ input }) => readScheduleClientProfile(await requireDb(), input.jobId)),\n\n"
+  ]
+ ]
+};
+const withoutApprovedChanges = (relativePath: string, source: string) => [approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
   expect(text.split(now).length - 1, `${relativePath}: approved change present exactly once`).toBe(1);
   return text.replace(now, () => before);
-}, source);
+}, current), source);
 
 describe("Schedule customer-card color-only override", () => {
   it("covers normal, hover, selected, and conflict card states with the same scoped brown", () => {

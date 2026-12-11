@@ -19,6 +19,7 @@ import { GeocodingResult, makeRequest } from "./_core/map";
 import { getDb } from "./db";
 import { bookingTeamDefault, readBookingAssignmentsForSchedule } from "./leadflowScheduleAssignmentDefaults";
 import { readScheduleClientProfile } from "./scheduleClientProfile";
+import { readScheduleDaySignals } from "./scheduleDaySignals";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type TeamRow = typeof schedulingTeams.$inferSelect;
@@ -538,6 +539,11 @@ export const leadflowScheduleRouter = router({
   clientProfile: agentProcedure
     .input(z.object({ jobId: z.number().int().positive() }))
     .query(async ({ input }) => readScheduleClientProfile(await requireDb(), input.jobId)),
+
+  /** Smart cards: the facts behind each job card's tags, for the whole day in one lookup (owner, 2026-12-11). Reads only. */
+  daySignals: agentProcedure
+    .input(z.object({ date: dateInput }))
+    .query(async ({ input }) => readScheduleDaySignals(await requireDb(), input.date)),
 
   getJobLocks: agentProcedure
     .input(z.object({ date: dateInput }))

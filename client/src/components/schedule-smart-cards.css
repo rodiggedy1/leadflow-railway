@@ -1,0 +1,66 @@
+/* Smart schedule cards, step 1 (owner-approved 2026-12-11). New file: the existing schedule styles stay untouched. */
+.ssc-card { --ssc-edge: #3fb27f; position: relative; min-width: 0; transition: opacity .18s ease, filter .18s ease; }
+.ssc-card.health-amber { --ssc-edge: #e7a33e; }
+.ssc-card.health-red { --ssc-edge: #e5484d; }
+.ssc-card > .scr-job-card,
+.ssc-card > .scr-job-card:hover,
+.ssc-card > .scr-job-card.is-selected { box-shadow: inset 3px 0 0 var(--ssc-edge); }
+.ssc-card.health-green > .scr-job-card { box-shadow: inset 3px 0 0 rgba(63, 178, 127, .55); }
+.ssc-card.is-dim { opacity: .32; filter: saturate(.4); }
+.ssc-card.is-dim:hover { opacity: .75; filter: none; }
+
+/* Tags inside the card (at most three, then "+N"). */
+.scr-shell .ssc-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ssc-tag { display: inline-flex; align-items: center; max-width: 100%; padding: 2px 7px; overflow: hidden; border: 1px solid; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.ssc-tag.tone-red { color: #ff9b9e; border-color: rgba(229, 72, 77, .45); background: rgba(229, 72, 77, .13); }
+.ssc-tag.tone-amber { color: #f1c27a; border-color: rgba(231, 163, 62, .42); background: rgba(231, 163, 62, .12); }
+.ssc-tag.tone-green { color: #86dcb3; border-color: rgba(63, 178, 127, .42); background: rgba(63, 178, 127, .12); }
+.ssc-tag.tone-purple { color: #c6b6ff; border-color: rgba(167, 139, 250, .42); background: rgba(167, 139, 250, .12); }
+.ssc-tag.tone-blue { color: #9cc8ff; border-color: rgba(96, 165, 250, .42); background: rgba(96, 165, 250, .12); }
+.ssc-tag.tone-more { color: #a9a9ad; border-color: #3c3c40; background: #262629; }
+
+/* The small ⓘ on the edge opens the quick look on touch screens (hover does it with a mouse). */
+.ssc-why { position: absolute; top: 9px; left: -7px; z-index: 2; display: none; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; color: #e9e9ec; border: 1px solid #4b4b51; border-radius: 50%; background: #29292d; }
+.ssc-card:focus-within .ssc-why { display: inline-flex; }
+@media (hover: none) { .ssc-why { display: inline-flex; } }
+
+/* Team header badge. */
+.ssc-risk-badge { flex: none; padding: 2px 7px; color: #ffb0b2; border: 1px solid rgba(229, 72, 77, .5); border-radius: 999px; background: rgba(229, 72, 77, .15); font-size: 10px; font-weight: 650; white-space: nowrap; }
+
+/* Spotlight row, under "Filter routes". */
+.ssc-spotlight { display: flex; align-items: center; gap: 5px; min-height: 40px; padding: 0 18px; overflow-x: auto; border-bottom: 1px solid #292929; scrollbar-width: none; white-space: nowrap; }
+.ssc-spotlight > span { display: inline-flex; align-items: center; gap: 5px; margin-right: 3px; color: #777; font-size: 11px; }
+.ssc-spotlight > span svg { color: #b7aaff; }
+.ssc-spotlight button { --tone: #a9a9ad; display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; color: #a3a3a7; border: 1px solid transparent; border-radius: 999px; background: transparent; font-size: 11px; }
+.ssc-spotlight button i { width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
+.ssc-spotlight button b { color: #5f5f63; font-weight: 600; }
+.ssc-spotlight button[data-tone="red"] { --tone: #e5484d; }
+.ssc-spotlight button[data-tone="amber"] { --tone: #e7a33e; }
+.ssc-spotlight button[data-tone="purple"] { --tone: #a78bfa; }
+.ssc-spotlight button[data-tone="blue"] { --tone: #60a5fa; }
+.ssc-spotlight button:hover:not(:disabled) { color: #e4e4e6; background: #232326; }
+.ssc-spotlight button.is-active { color: #f3f3f3; border-color: var(--tone); background: #29292d; }
+.ssc-spotlight button.is-active b { color: var(--tone); }
+.ssc-spotlight button:disabled { opacity: .4; cursor: default; }
+.ssc-spotlight .ssc-spotlight-clear { margin-left: 2px; color: #b7aaff; text-decoration: underline; text-underline-offset: 2px; }
+@media (max-width: 760px) { .ssc-spotlight { padding: 0 10px; } }
+
+/* Quick look (portal, fixed on screen). */
+.ssc-peek { position: fixed; z-index: 80; width: min(340px, calc(100vw - 16px)); max-height: min(420px, calc(100vh - 16px)); overflow-y: auto; padding: 12px 13px; color: #d9d9dc; border: 1px solid #3a3a3f; border-radius: 10px; background: #1f1f22; box-shadow: 0 18px 40px rgba(0, 0, 0, .45); font-family: Inter, system-ui, sans-serif; font-size: 12px; line-height: 1.45; animation: ssc-in .14s ease-out; }
+@keyframes ssc-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.ssc-peek header { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; color: #f0f0f2; font-size: 12px; font-weight: 650; }
+.ssc-peek header i { width: 8px; height: 8px; border-radius: 50%; background: #3fb27f; }
+.ssc-peek header.health-amber i { background: #e7a33e; }
+.ssc-peek header.health-red i { background: #e5484d; }
+.ssc-peek ul { margin: 0 0 8px; padding-left: 16px; }
+.ssc-peek li { margin: 2px 0; }
+.ssc-peek dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0 0 8px; }
+.ssc-peek dt { color: #85858b; }
+.ssc-peek dd { margin: 0; color: #e2e2e5; }
+.ssc-stars { display: inline-flex; align-items: center; gap: 2px; margin-left: 3px; color: #f1c27a; font-weight: 650; }
+.ssc-peek-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; }
+.ssc-peek-block { margin-top: 8px; padding-top: 8px; border-top: 1px solid #2e2e33; }
+.ssc-peek-block b { display: block; margin-bottom: 3px; color: #9a9aa0; font-size: 10px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+.ssc-peek-block p { margin: 0; color: #e7b24e; }
+.ssc-peek-block ul { margin: 0; }
+.ssc-peek-muted { margin: 0; color: #85858b; }
