@@ -14,12 +14,13 @@ import {
   teamDayUnavailability,
   teamWorkSchedule,
 } from "../drizzle/schema";
-import { agentProcedure, router } from "./_core/trpc";
+import { adminAgentProcedure, agentProcedure, router } from "./_core/trpc";
 import { GeocodingResult, makeRequest } from "./_core/map";
 import { getDb } from "./db";
 import { bookingTeamDefault, readBookingAssignmentsForSchedule } from "./leadflowScheduleAssignmentDefaults";
 import { readScheduleClientProfile } from "./scheduleClientProfile";
 import { readScheduleDaySignals } from "./scheduleDaySignals";
+import { runScheduleRiskCheck } from "./scheduleRiskCheck";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type TeamRow = typeof schedulingTeams.$inferSelect;
@@ -544,6 +545,10 @@ export const leadflowScheduleRouter = router({
   daySignals: agentProcedure
     .input(z.object({ date: dateInput }))
     .query(async ({ input }) => readScheduleDaySignals(await requireDb(), input.date)),
+
+  /** Schedule risk check (owner, 2026-12-11): tests the cancellation-risk signals against the past year. Admins only; reads only. */
+  riskCheck: adminAgentProcedure
+    .mutation(async () => runScheduleRiskCheck(await requireDb())),
 
   getJobLocks: agentProcedure
     .input(z.object({ date: dateInput }))

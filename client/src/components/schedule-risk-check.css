@@ -1,0 +1,39 @@
+/* Settings → Schedule risk check (2026-12-11). Matches the dark Settings cards. */
+.settings-live .srk .srk-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-self: end; }
+.settings-live .srk .srk-actions .settings-quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid #3a3a3f; border-radius: 6px; background: #242427; color: #dedee3; font-size: 9.5px; font-weight: 800; }
+.settings-live .srk .srk-actions .settings-quiet:first-child { border-color: transparent; background: #e9e9eb; color: #202023; }
+.settings-live .srk .srk-actions .settings-quiet:hover:not(:disabled) { filter: brightness(1.08); }
+.settings-live .srk .srk-actions .settings-quiet:disabled { opacity: .6; }
+.settings-live .srk .srk-body { padding: 4px 16px 16px; border-top: 1px solid #2c2c30; }
+.settings-live .srk h3 { margin: 16px 0 8px; color: #dedee3; font-size: 10px; font-weight: 600; letter-spacing: .02em; }
+.settings-live .srk .srk-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.settings-live .srk .srk-stats > div { padding: 10px; border: 1px solid #2c2c30; border-radius: 8px; background: #1b1b1e; min-width: 0; }
+.settings-live .srk .srk-stats b { display: block; color: #f2f2f5; font-size: 16px; }
+.settings-live .srk .srk-stats small { display: block; margin-top: 2px; color: #8b8b93; font-size: 9px; line-height: 1.3; }
+.settings-live .srk .srk-table { border: 1px solid #2c2c30; border-radius: 8px; overflow: hidden; }
+.settings-live .srk .srk-row { display: grid; grid-template-columns: minmax(0, 2.4fr) repeat(3, minmax(0, 1fr)); gap: 8px; padding: 8px 10px; border-top: 1px solid #2c2c30; color: #c9c9cf; font-size: 9.5px; align-items: center; }
+.settings-live .srk .srk-row:first-child { border-top: 0; }
+.settings-live .srk .srk-head { background: #1b1b1e; color: #8b8b93; font-size: 9px; }
+.settings-live .srk .srk-row small { display: block; margin-top: 2px; color: #7a7a82; font-size: 8.5px; }
+.settings-live .srk .srk-row .is-strong { color: #f0a35e; font-weight: 600; }
+.settings-live .srk .srk-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.settings-live .srk .srk-tier { padding: 10px; border-radius: 8px; border: 1px solid #2c2c30; background: #1b1b1e; box-shadow: inset 3px 0 0 #3a3a40; }
+.settings-live .srk .srk-tier.is-red { box-shadow: inset 3px 0 0 #e0565b; }
+.settings-live .srk .srk-tier.is-amber { box-shadow: inset 3px 0 0 #e3a03a; }
+.settings-live .srk .srk-tier.is-green { box-shadow: inset 3px 0 0 #4fb37a; }
+.settings-live .srk .srk-tier b { display: block; color: #dedee3; font-size: 10px; }
+.settings-live .srk .srk-tier span { display: block; margin-top: 3px; color: #f2f2f5; font-size: 14px; }
+.settings-live .srk .srk-tier small { color: #8b8b93; font-size: 9px; }
+.settings-live .srk .srk-coverage { margin: 0; padding: 0; list-style: none; }
+.settings-live .srk .srk-coverage li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid #26262a; color: #c9c9cf; font-size: 9.5px; }
+.settings-live .srk .srk-coverage li:first-child { border-top: 0; }
+.settings-live .srk .srk-coverage small { color: #8b8b93; text-align: right; }
+.settings-live .srk .srk-text { margin-top: 14px; }
+.settings-live .srk .srk-text summary { cursor: pointer; color: #8b8b93; font-size: 9.5px; }
+.settings-live .srk .srk-text pre { margin: 8px 0 0; padding: 10px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; border-radius: 8px; background: #141416; color: #c9c9cf; font-size: 9px; line-height: 1.45; }
+@media (max-width: 640px) {
+  .settings-live .srk .srk-actions { justify-self: start; }
+  .settings-live .srk .srk-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-live .srk .srk-row { grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 6px; padding: 8px; }
+  .settings-live .srk .srk-tiers { grid-template-columns: 1fr; }
+}

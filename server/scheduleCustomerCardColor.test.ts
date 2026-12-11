@@ -226,7 +226,24 @@ const approvedSmartCardChanges: Record<string, Array<[string, string]>> = {
   ]
  ]
 };
-const withoutApprovedChanges = (relativePath: string, source: string) => [approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
+/** Schedule risk check (owner-approved 2026-12-11): undone first, before the smart-card and client-profile changes. */
+const approvedRiskCheckChanges: Record<string, Array<[string, string]>> = {
+ "server/leadflowScheduleRouter.ts": [
+  [
+   "import { adminAgentProcedure, agentProcedure, router } from \"./_core/trpc\";\n",
+   "import { agentProcedure, router } from \"./_core/trpc\";\n"
+  ],
+  [
+   "import { readScheduleDaySignals } from \"./scheduleDaySignals\";\nimport { runScheduleRiskCheck } from \"./scheduleRiskCheck\";\n",
+   "import { readScheduleDaySignals } from \"./scheduleDaySignals\";\n"
+  ],
+  [
+   "    .query(async ({ input }) => readScheduleDaySignals(await requireDb(), input.date)),\n\n  /** Schedule risk check (owner, 2026-12-11): tests the cancellation-risk signals against the past year. Admins only; reads only. */\n  riskCheck: adminAgentProcedure\n    .mutation(async () => runScheduleRiskCheck(await requireDb())),\n",
+   "    .query(async ({ input }) => readScheduleDaySignals(await requireDb(), input.date)),\n"
+  ]
+ ]
+};
+const withoutApprovedChanges = (relativePath: string, source: string) => [approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
   expect(text.split(now).length - 1, `${relativePath}: approved change present exactly once`).toBe(1);
   return text.replace(now, () => before);
 }, current), source);
