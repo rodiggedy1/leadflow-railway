@@ -693,6 +693,9 @@ export default function NativeBookingsWorkspace({
   const skipAppointment = trpc.bookings.skipAppointment.useMutation();
   const unassignAppointment = trpc.bookings.unassignAppointment.useMutation();
   const assignBookingTeam = trpc.bookings.assignTeam.useMutation();
+  // Owner, 2026-12-11: the team picked in the drawer shows at once. The saved booking replaces it as soon as the booking
+  // reloads after the save; if the save fails the pick is undone (the drawer shows the team that is really saved).
+  const [pickedTeam, setPickedTeam] = useState<{ bookingId: number; teamId: number; teamName: string; savedAt: number | null } | null>(null);
   const updateBookingDetails = trpc.bookings.updateDetails.useMutation();
   const updateFunnelSchedule = trpc.bookingFunnel.updateSchedule.useMutation();
   const updatePortalSchedule = trpc.bookings.updateStaffRequestSchedule.useMutation();
@@ -1064,9 +1067,9 @@ export default function NativeBookingsWorkspace({
         recurrence: booking.recurrence,
         extras: extrasFrom(booking.extras),
         specialRequestNotes: notesFrom(booking.specialRequestNotes),
-        assignmentStatus: booking.assignmentStatus,
-        assignedTeamId: booking.assignedTeamId,
-        assignedTeamName: booking.assignedTeamName,
+        ...(pickedTeam && pickedTeam.bookingId === booking.id
+          ? { assignmentStatus: "assigned", assignedTeamId: pickedTeam.teamId, assignedTeamName: pickedTeam.teamName }
+          : { assignmentStatus: booking.assignmentStatus, assignedTeamId: booking.assignedTeamId, assignedTeamName: booking.assignedTeamName }),
         paymentStatus: booking.paymentStatus,
         paymentBrand: null,
         paymentLast4: null,
@@ -1125,10 +1128,15 @@ export default function NativeBookingsWorkspace({
     bookings,
     detailQuery.data,
     funnelDetailQuery.data,
+    pickedTeam,
     rows,
     selectedBookingId,
     selectedFunnelId,
   ]);
+  // The booking reloaded after the save: from now on the drawer shows the saved team.
+  useEffect(() => {
+    if (pickedTeam?.savedAt != null && detailQuery.dataUpdatedAt > pickedTeam.savedAt) setPickedTeam(null);
+  }, [pickedTeam, detailQuery.dataUpdatedAt]);
   const activeSaveSelection = useRef(active);
   activeSaveSelection.current = active;
   const copyCustomerMagicLink = () => {
@@ -1245,17 +1253,23 @@ export default function NativeBookingsWorkspace({
     if (!active || active.source !== "booking" || assignBookingTeam.isPending)
       return;
     teamPortalLinkVersion.current += 1;
+    const bookingId = active.id;
+    const pickedName = bookingTeamsQuery.data?.find(team => team.id === teamId)?.name;
+    setPickedTeam(pickedName ? { bookingId, teamId, teamName: pickedName, savedAt: null } : null);
     assignBookingTeam.mutate(
       { bookingId: active.id, teamId },
       {
         onSuccess: ({ teamName }) => {
+          setPickedTeam(current => current?.bookingId === bookingId && current.teamId === teamId ? { ...current, teamName, savedAt: Date.now() } : current);
           setImportSummary(`${active.customerName} assigned to ${teamName}.`);
           refreshBookingAndFunnelQueries();
         },
-        onError: error =>
+        onError: error => {
+          setPickedTeam(current => current?.bookingId === bookingId ? null : current);
           setImportSummary(
             `Team assignment could not be saved: ${error.message}`
-          ),
+          );
+        },
       }
     );
   };
