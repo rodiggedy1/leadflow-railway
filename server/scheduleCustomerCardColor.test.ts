@@ -32,6 +32,64 @@ const protectedBaselineHashes: Record<string, string> = {
 };
 
 const sha256 = (value: string) => crypto.createHash("sha256").update(value).digest("hex");
+/**
+ * Owner-approved later change (2026-12-11, customer drawer shows the old schedule's history, calls and messages):
+ * these exact [now, before] edits are put back before the hash check, so every other line stays pinned.
+ */
+const approvedClientProfileChanges: Record<string, Array<[string, string]>> = {
+ "client/src/pages/LeadflowScheduleCRMExactLive.tsx": [
+  [
+   "  ChevronRight,\n  Crown,\n",
+   "  ChevronRight,\n"
+  ],
+  [
+   "import { trpc } from \"@/lib/trpc\";\nimport ScheduleClientHistory from \"@/components/ScheduleClientHistory\";\n",
+   "import { trpc } from \"@/lib/trpc\";\n"
+  ],
+  [
+   "  checklistItems?: string | null;\n  jobTotalCents?: number | null;\n",
+   "  checklistItems?: string | null;\n"
+  ],
+  [
+   "  });\n  const profileQuery = trpc.leadflowSchedule.clientProfile.useQuery({ jobId: job?.id ?? 0 }, { enabled: Boolean(job), staleTime: 60_000, refetchOnWindowFocus: false });\n",
+   "  });\n"
+  ],
+  [
+   "  const name = customerName(job);\n  const profile = profileQuery.data && profileQuery.data.jobId === job.id ? profileQuery.data : null;\n  const history = profile?.history ?? job.clientHistory ?? null;\n  const size = [job.bedrooms ? `${job.bedrooms} bed` : null, job.bathrooms ? `${job.bathrooms} bath` : null].filter(Boolean).join(\" · \");\n",
+   "  const name = customerName(job);\n  const history = job.clientHistory;\n"
+  ],
+  [
+   "      <aside className=\"scr-client-drawer\" onClick={event => event.stopPropagation()} aria-label=\"Customer schedule profile\">\n        <header><div className=\"scr-client-identity\"><CustomerPortrait name={name} detail /><div><span className=\"scr-overline\">CLIENT PROFILE</span><h2>{name}{profile?.isVip && <span className=\"scr-vip-badge\"><Crown />VIP</span>}</h2><p><MapPin size={13} />{job.jobAddress || \"Address unavailable\"}</p></div></div><button type=\"button\" aria-label=\"Close customer profile\" onClick={onClose}><X /></button></header>\n",
+   "      <aside className=\"scr-client-drawer\" onClick={event => event.stopPropagation()} aria-label=\"Customer schedule profile\">\n        <header><div className=\"scr-client-identity\"><CustomerPortrait name={name} detail /><div><span className=\"scr-overline\">CLIENT PROFILE</span><h2>{name}</h2><p><MapPin size={13} />{job.jobAddress || \"Address unavailable\"}</p></div></div><button type=\"button\" aria-label=\"Close customer profile\" onClick={onClose}><X /></button></header>\n"
+  ],
+  [
+   "          <section className=\"scr-client-stats\"><div><b>{history?.totalBookings ?? \"—\"}</b><span>Cleanings</span></div><div><b>{history ? `$${history.lifetimeValue.toLocaleString()}` : \"—\"}</b><span>Lifetime</span></div><div><b>{history ? `$${history.avgPrice}` : \"—\"}</b><span>Avg / visit</span></div><div><b>{history?.usualTeam || job.assignment?.teamName || \"—\"}</b><span>Usual team</span></div></section>\n          <section><h3><CalendarDays />This Job</h3><div className=\"scr-detail-grid\"><article><label>Service</label><b>{service(job)}</b></article><article><label>Scheduled</label><b>{dateTimeLabel(job.serviceDateTime)}</b></article><article><label>Frequency</label><b>{frequency(job)}</b></article><article><label>Team</label><b>{job.assignment?.teamName || \"Unassigned\"}</b></article>{size && <article><label>Size</label><b>{size}</b></article>}{job.jobTotalCents != null && job.jobTotalCents > 0 && <article><label>Revenue</label><b className=\"scr-revenue\">${(job.jobTotalCents / 100).toLocaleString(\"en-US\", { minimumFractionDigits: job.jobTotalCents % 100 ? 2 : 0, maximumFractionDigits: 2 })}</b></article>}</div></section>\n",
+   "          <section className=\"scr-client-stats\"><div><b>{history?.totalBookings ?? \"—\"}</b><span>Cleanings</span></div><div><b>{history ? `$${history.lifetimeValue.toLocaleString()}` : \"—\"}</b><span>Lifetime</span></div><div><b>{history ? `$${history.avgPrice}` : \"—\"}</b><span>Avg / visit</span></div><div><b>{history?.usualTeam || job.assignment?.teamName || \"—\"}</b><span>Usual team</span></div></section>\n          <section><h3><CalendarDays />This Job</h3><div className=\"scr-detail-grid\"><article><label>Service</label><b>{service(job)}</b></article><article><label>Scheduled</label><b>{dateTimeLabel(job.serviceDateTime)}</b></article><article><label>Frequency</label><b>{frequency(job)}</b></article><article><label>Team</label><b>{job.assignment?.teamName || \"Unassigned\"}</b></article></div></section>\n"
+  ],
+  [
+   "          {(job.customerNotes || job.staffNotes || job.adminNotes || checklist.length > 0) && <section><h3><FileText />Notes & checklist</h3>{job.customerNotes && <div className=\"scr-note-card\"><label>Customer notes</label><p>{job.customerNotes}</p></div>}{job.staffNotes && <div className=\"scr-note-card\"><label>Staff notes</label><p>{job.staffNotes}</p></div>}{job.adminNotes && <div className=\"scr-note-card\"><label>Admin notes</label><p>{job.adminNotes}</p></div>}{checklist.length > 0 && <div className=\"scr-checklist\">{checklist.map((item, index) => <span key={`${item.text}-${index}`}>{item.checked ? \"✓\" : \"○\"} {item.text}</span>)}</div>}</section>}\n",
+   "          {(job.customerNotes || job.staffNotes || job.adminNotes || checklist.length > 0) && <section><h3><FileText />Notes & checklist</h3>{job.customerNotes && <div className=\"scr-note-card\"><label>Customer notes</label><p>{job.customerNotes}</p></div>}{job.staffNotes && <div className=\"scr-note-card\"><label>Staff notes</label><p>{job.staffNotes}</p></div>}{job.adminNotes && <div className=\"scr-note-card\"><label>Admin notes</label><p>{job.adminNotes}</p></div>}{checklist.length > 0 && <div className=\"scr-checklist\">{checklist.map((item, index) => <span key={`${item.text}-${index}`}>{item.checked ? \"✓\" : \"○\"} {item.text}</span>)}</div>}</section>}\n          {job.recentCalls && job.recentCalls.length > 0 && <section><h3><Phone />Recent calls</h3>{job.recentCalls.map((call, index) => <div className=\"scr-call-card\" key={`${call.step}-${index}`}><b>{call.step.replaceAll(\"_\", \" \")} <i>{call.outcome}</i></b><p>{call.transcript || call.summary || \"No call summary available.\"}</p></div>)}</section>}\n"
+  ],
+  [
+   "          {history?.aiMemoryBullets && history.aiMemoryBullets.length > 0 && <section><h3><Sparkles />AI memory</h3><ul className=\"scr-memory\">{history.aiMemoryBullets.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></section>}\n          {profile ? <ScheduleClientHistory profile={profile} />\n            : profileQuery.isError ? <section><p className=\"scr-profile-state\">Customer history couldn't be loaded. Close and open the customer again.</p></section>\n            : <section><p className=\"scr-profile-state\">Loading customer history…</p></section>}\n",
+   "          {history?.aiMemoryBullets && history.aiMemoryBullets.length > 0 && <section><h3><Sparkles />AI memory</h3><ul className=\"scr-memory\">{history.aiMemoryBullets.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></section>}\n"
+  ]
+ ],
+ "server/leadflowScheduleRouter.ts": [
+  [
+   "import { bookingTeamDefault, readBookingAssignmentsForSchedule } from \"./leadflowScheduleAssignmentDefaults\";\nimport { readScheduleClientProfile } from \"./scheduleClientProfile\";\n",
+   "import { bookingTeamDefault, readBookingAssignmentsForSchedule } from \"./leadflowScheduleAssignmentDefaults\";\n"
+  ],
+  [
+   "    }),\n\n  /** The customer drawer's history, calls and messages for one job (owner, 2026-12-11). Reads only. */\n  clientProfile: agentProcedure\n    .input(z.object({ jobId: z.number().int().positive() }))\n    .query(async ({ input }) => readScheduleClientProfile(await requireDb(), input.jobId)),\n",
+   "    }),\n"
+  ]
+ ]
+};
+const withoutApprovedChanges = (relativePath: string, source: string) => (approvedClientProfileChanges[relativePath] ?? []).reduce((text, [now, before]) => {
+  expect(text.split(now).length - 1, `${relativePath}: approved change present exactly once`).toBe(1);
+  return text.replace(now, () => before);
+}, source);
 
 describe("Schedule customer-card color-only override", () => {
   it("covers normal, hover, selected, and conflict card states with the same scoped brown", () => {
@@ -61,7 +119,7 @@ describe("Schedule customer-card color-only override", () => {
     expect(css.replace(newColorBlock, "")).toBe(baselineCss);
 
     for (const [relativePath, expectedHash] of Object.entries(protectedBaselineHashes)) {
-      expect(sha256(read(relativePath)), relativePath).toBe(expectedHash);
+      expect(sha256(withoutApprovedChanges(relativePath, read(relativePath))), relativePath).toBe(expectedHash);
     }
   });
 });

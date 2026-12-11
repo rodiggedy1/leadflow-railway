@@ -18,6 +18,7 @@ import { agentProcedure, router } from "./_core/trpc";
 import { GeocodingResult, makeRequest } from "./_core/map";
 import { getDb } from "./db";
 import { bookingTeamDefault, readBookingAssignmentsForSchedule } from "./leadflowScheduleAssignmentDefaults";
+import { readScheduleClientProfile } from "./scheduleClientProfile";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type TeamRow = typeof schedulingTeams.$inferSelect;
@@ -532,6 +533,11 @@ export const leadflowScheduleRouter = router({
         hasAssignments: assignments.length > 0,
       };
     }),
+
+  /** The customer drawer's history, calls and messages for one job (owner, 2026-12-11). Reads only. */
+  clientProfile: agentProcedure
+    .input(z.object({ jobId: z.number().int().positive() }))
+    .query(async ({ input }) => readScheduleClientProfile(await requireDb(), input.jobId)),
 
   getJobLocks: agentProcedure
     .input(z.object({ date: dateInput }))

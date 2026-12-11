@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Crown,
   Clock3,
   FileText,
   GripVertical,
@@ -26,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import ScheduleClientHistory from "@/components/ScheduleClientHistory";
 import { useOpsStream } from "@/hooks/useOpsStream";
 import { toast } from "sonner";
 import LeadflowScheduleCallLogPanel from "@/components/LeadflowScheduleCallLogPanel";
@@ -72,6 +74,7 @@ type Job = {
   staffNotes?: string | null;
   adminNotes?: string | null;
   checklistItems?: string | null;
+  jobTotalCents?: number | null;
   clientHistory?: {
     totalBookings: number;
     lifetimeValue: number;
@@ -236,21 +239,26 @@ function ClientDrawer({ job, teams, onClose, onRaiseIssue }: { job: Job | null; 
     },
     onError: error => toast.error(error.message),
   });
+  const profileQuery = trpc.leadflowSchedule.clientProfile.useQuery({ jobId: job?.id ?? 0 }, { enabled: Boolean(job), staleTime: 60_000, refetchOnWindowFocus: false });
   if (!job) return null;
   const name = customerName(job);
-  const history = job.clientHistory;
+  const profile = profileQuery.data && profileQuery.data.jobId === job.id ? profileQuery.data : null;
+  const history = profile?.history ?? job.clientHistory ?? null;
+  const size = [job.bedrooms ? `${job.bedrooms} bed` : null, job.bathrooms ? `${job.bathrooms} bath` : null].filter(Boolean).join(" · ");
   const checklist = (() => { try { return job.checklistItems ? JSON.parse(job.checklistItems) as Array<{ text: string; checked: boolean }> : []; } catch { return []; } })();
   return (
     <div className="scr-drawer-backdrop" onClick={onClose}>
       <aside className="scr-client-drawer" onClick={event => event.stopPropagation()} aria-label="Customer schedule profile">
-        <header><div className="scr-client-identity"><CustomerPortrait name={name} detail /><div><span className="scr-overline">CLIENT PROFILE</span><h2>{name}</h2><p><MapPin size={13} />{job.jobAddress || "Address unavailable"}</p></div></div><button type="button" aria-label="Close customer profile" onClick={onClose}><X /></button></header>
+        <header><div className="scr-client-identity"><CustomerPortrait name={name} detail /><div><span className="scr-overline">CLIENT PROFILE</span><h2>{name}{profile?.isVip && <span className="scr-vip-badge"><Crown />VIP</span>}</h2><p><MapPin size={13} />{job.jobAddress || "Address unavailable"}</p></div></div><button type="button" aria-label="Close customer profile" onClick={onClose}><X /></button></header>
         <div className="scr-drawer-scroll">
           <section className="scr-client-stats"><div><b>{history?.totalBookings ?? "—"}</b><span>Cleanings</span></div><div><b>{history ? `$${history.lifetimeValue.toLocaleString()}` : "—"}</b><span>Lifetime</span></div><div><b>{history ? `$${history.avgPrice}` : "—"}</b><span>Avg / visit</span></div><div><b>{history?.usualTeam || job.assignment?.teamName || "—"}</b><span>Usual team</span></div></section>
-          <section><h3><CalendarDays />This Job</h3><div className="scr-detail-grid"><article><label>Service</label><b>{service(job)}</b></article><article><label>Scheduled</label><b>{dateTimeLabel(job.serviceDateTime)}</b></article><article><label>Frequency</label><b>{frequency(job)}</b></article><article><label>Team</label><b>{job.assignment?.teamName || "Unassigned"}</b></article></div></section>
+          <section><h3><CalendarDays />This Job</h3><div className="scr-detail-grid"><article><label>Service</label><b>{service(job)}</b></article><article><label>Scheduled</label><b>{dateTimeLabel(job.serviceDateTime)}</b></article><article><label>Frequency</label><b>{frequency(job)}</b></article><article><label>Team</label><b>{job.assignment?.teamName || "Unassigned"}</b></article>{size && <article><label>Size</label><b>{size}</b></article>}{job.jobTotalCents != null && job.jobTotalCents > 0 && <article><label>Revenue</label><b className="scr-revenue">${(job.jobTotalCents / 100).toLocaleString("en-US", { minimumFractionDigits: job.jobTotalCents % 100 ? 2 : 0, maximumFractionDigits: 2 })}</b></article>}</div></section>
           <section className="scr-assignment-section"><div className="scr-assignment-heading"><h3><Users />Assignment</h3><span>{job.assignment?.teamName || "Unassigned"}</span></div><p>{job.assignment?.source === "booking_default" ? "Defaulted from the team assigned in Bookings. Choose a different team here to override it." : "Choose the team assigned to this service."}</p><button className="scr-assignment-open" type="button" onClick={() => setShowReassign(true)}><Users />{job.assignment?.source === "booking_default" ? "Override booking team" : job.assignment?.teamName ? "Change team" : "Assign a team"}<ChevronDown /></button></section>
           {(job.customerNotes || job.staffNotes || job.adminNotes || checklist.length > 0) && <section><h3><FileText />Notes & checklist</h3>{job.customerNotes && <div className="scr-note-card"><label>Customer notes</label><p>{job.customerNotes}</p></div>}{job.staffNotes && <div className="scr-note-card"><label>Staff notes</label><p>{job.staffNotes}</p></div>}{job.adminNotes && <div className="scr-note-card"><label>Admin notes</label><p>{job.adminNotes}</p></div>}{checklist.length > 0 && <div className="scr-checklist">{checklist.map((item, index) => <span key={`${item.text}-${index}`}>{item.checked ? "✓" : "○"} {item.text}</span>)}</div>}</section>}
-          {job.recentCalls && job.recentCalls.length > 0 && <section><h3><Phone />Recent calls</h3>{job.recentCalls.map((call, index) => <div className="scr-call-card" key={`${call.step}-${index}`}><b>{call.step.replaceAll("_", " ")} <i>{call.outcome}</i></b><p>{call.transcript || call.summary || "No call summary available."}</p></div>)}</section>}
           {history?.aiMemoryBullets && history.aiMemoryBullets.length > 0 && <section><h3><Sparkles />AI memory</h3><ul className="scr-memory">{history.aiMemoryBullets.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></section>}
+          {profile ? <ScheduleClientHistory profile={profile} />
+            : profileQuery.isError ? <section><p className="scr-profile-state">Customer history couldn't be loaded. Close and open the customer again.</p></section>
+            : <section><p className="scr-profile-state">Loading customer history…</p></section>}
         </div>
         <footer><button className="scr-link-button" type="button" onClick={() => onRaiseIssue(job)}><AlertTriangle />Raise issue</button><button type="button" onClick={() => setShowReassign(true)}>Reassign</button><button className="scr-primary-button" type="button" disabled={!job.customerPhone} title={job.customerPhone ? "Customer messaging remains in the existing Inbox workflow" : "No customer phone is available"}>Text customer</button></footer>
         {showReassign && <div className="scr-inline-dialog"><header><b>Reassign {name}</b><button type="button" onClick={() => setShowReassign(false)}><X /></button></header><p>Select a live team. This changes the assignment; use Lock All to lock the current route.</p><div>{teams.filter(team => team.isActive === 1 && !team.isArchived).map(team => <button key={team.id} type="button" disabled={manualAssign.isPending} onClick={() => manualAssign.mutate({ date: job.serviceDateTime?.slice(0, 10) || todayStr(), jobId: job.id, teamId: team.id, sourceTeamId: job.assignment?.teamId })}><i style={{ background: team.color || "#777b82" }} />{team.name}{job.assignment?.teamId === team.id && <small>Current</small>}</button>)}</div></div>}
