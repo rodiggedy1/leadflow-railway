@@ -102,7 +102,7 @@ async function migratedCustomer(stripeCustomerId: string | null) {
 }
 const card = (id: string, customer: string, last4: string, exp: [number, number], created = 0) => fake.state.methods.set(id, { id, type: "card", customer, created, card: { brand: "visa", last4, exp_month: exp[0], exp_year: exp[1] } });
 /** An ordinary LeadFlow booking (not from the migration), made through the real booking code. Invented data. */
-async function nativeBooking(paymentMethod: "card" | "invoice" = "card") {
+async function nativeBooking(paymentMethod: "card" | "invoice" | "cashapp" = "card") {
   const { createCanonicalBookingInput, createCanonicalPricingInput } = await import("../shared/canonicalBooking");
   const { calculatePublicBookingPrice, PUBLIC_BOOKING_PRICING_VERSION } = await import("../shared/publicBookingPricing");
   const { createBookingArrivalPreference } = await import("../shared/bookingArrival");
@@ -250,10 +250,9 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     fake.state.customers.set("cus_native_link", { id: "cus_native_link", email: linkSent.email, invoice_settings: {} });
     card("pm_native_link", "cus_native_link", "5252", FUTURE, 10);
     const linkSentBefore = await profileOf(linkSent.b);
-    // Not listed: a LeadFlow booking that already has its card, an invoice booking, a cancelled booking.
+    // Not listed: a LeadFlow booking that already has its card, a cancelled booking.
     const hasCard = await nativeBooking();
     await db.update(bookingPaymentProfiles).set({ paymentStatus: "card_on_file", stripeCustomerId: "cus_has", stripePaymentMethodId: "pm_has", cardLast4: "1212" }).where(eq(bookingPaymentProfiles.bookingId, hasCard.b));
-    const invoice = await nativeBooking("invoice");
     const cancelled = await nativeBooking();
     await db.update(bookings).set({ status: "cancelled" }).where(eq(bookings.id, cancelled.b));
 
@@ -262,11 +261,11 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     const row = (b: number) => checked.rows.find((item: any) => item.bookingId === b);
     expect(row(plain.b)).toMatchObject({ status: "ready", card: { last4: "5151" } });
     expect(row(linkSent.b)).toMatchObject({ status: "ready", card: { last4: "5252" } });
-    for (const b of [hasCard.b, invoice.b, cancelled.b]) expect(row(b)).toBeUndefined();
+    for (const b of [hasCard.b, cancelled.b]) expect(row(b)).toBeUndefined();
     expect(JSON.stringify(checked)).not.toMatch(/pm_|cus_|seti_/);
     expect(stripeWrites()).toEqual([]);
 
-    const outcomes = await api.bringOverCards({ bookingIds: [plain.b, linkSent.b, hasCard.b, invoice.b, cancelled.b], confirmed: true });
+    const outcomes = await api.bringOverCards({ bookingIds: [plain.b, linkSent.b, hasCard.b, cancelled.b], confirmed: true });
     expect(outcomes.map((outcome: any) => [outcome.bookingId, outcome.result])).toEqual([[plain.b, "brought_over"], [linkSent.b, "brought_over"]]);
     expect(await profileOf(plain.b)).toMatchObject({ paymentStatus: "card_on_file", stripeCustomerId: "cus_native_plain", stripePaymentMethodId: "pm_native_plain", cardLast4: "5151" });
     expect(await bookingOf(plain.b)).toMatchObject({ paymentStatus: "card_on_file" });
@@ -284,6 +283,49 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     const restored = await profileOf(linkSent.b);
     for (const field of ["paymentStatus", "stripeCustomerId", "stripeSetupIntentId", "stripePaymentMethodId", "cardLast4", "consentVersion"])
       expect([field, restored[field]]).toEqual([field, linkSentBefore[field]]);
+    expect(network.calls).toEqual([]);
+  });
+
+  it("Owner, 2026-12-11 (Nancy, MIB-…, still missing): a LeadFlow booking set to invoice, or missing its payment record, is listed and takes the card; Cash App is listed for review, never changed", async () => {
+    // Like Nancy: booked in LeadFlow while LeadFlow had no card for her, so the booking is set to invoice; her card is in Stripe under her email.
+    const invoice = await nativeBooking("invoice");
+    fake.state.customers.set("cus_native_invoice", { id: "cus_native_invoice", email: invoice.email, invoice_settings: {} });
+    card("pm_inv_a", "cus_native_invoice", "1111", FUTURE, 100); card("pm_inv_b", "cus_native_invoice", "2222", FUTURE, 200);
+    // A LeadFlow booking missing its payment record (every booking normally has one).
+    const noProfile = await nativeBooking();
+    await db.delete(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, noProfile.b));
+    fake.state.customers.set("cus_native_noprofile", { id: "cus_native_noprofile", email: noProfile.email, invoice_settings: { default_payment_method: "pm_noprofile" } });
+    card("pm_noprofile", "cus_native_noprofile", "3333", FUTURE, 10);
+    // Paid by Cash App: shown with the reason, nothing looked up or changed.
+    const cashApp = await nativeBooking("cashapp");
+    fake.state.customers.set("cus_native_cash", { id: "cus_native_cash", email: cashApp.email, invoice_settings: { default_payment_method: "pm_cash" } });
+    card("pm_cash", "cus_native_cash", "4444", FUTURE, 10);
+    const invoiceBefore = { booking: await bookingOf(invoice.b), profile: await profileOf(invoice.b) };
+
+    const api = await migration();
+    const checked = await api.checkCards();
+    const row = (b: number) => checked.rows.find((item: any) => item.bookingId === b);
+    expect(row(invoice.b)).toMatchObject({ status: "ready", card: { last4: "2222" } });
+    expect(row(noProfile.b)).toMatchObject({ status: "ready", card: { last4: "3333" } });
+    expect(row(cashApp.b)).toMatchObject({ status: "review", card: null, reason: "This booking is paid by Cash App, so no card is brought over to it." });
+    expect(await profileOf(noProfile.b)).toBeUndefined(); // Check cards writes nothing
+    expect(stripeWrites()).toEqual([]);
+
+    const outcomes = await api.bringOverCards({ bookingIds: [invoice.b, noProfile.b, cashApp.b], confirmed: true });
+    expect(outcomes.map((outcome: any) => [outcome.bookingId, outcome.result])).toEqual([[invoice.b, "brought_over"], [noProfile.b, "brought_over"], [cashApp.b, "skipped"]]);
+    expect(await bookingOf(invoice.b)).toMatchObject({ paymentMethod: "card", paymentStatus: "card_on_file" });
+    expect(await profileOf(invoice.b)).toMatchObject({ paymentStatus: "card_on_file", stripeCustomerId: "cus_native_invoice", stripePaymentMethodId: "pm_inv_b", cardLast4: "2222" });
+    expect(await profileOf(noProfile.b)).toMatchObject({ paymentStatus: "card_on_file", stripeCustomerId: "cus_native_noprofile", stripePaymentMethodId: "pm_noprofile" });
+    expect(await bookingOf(cashApp.b)).toMatchObject({ paymentMethod: "cashapp" });
+    expect(await profileOf(cashApp.b)).toMatchObject({ paymentStatus: "not_started", stripePaymentMethodId: null });
+    expect((await api.checkCards()).rows.find((item: any) => item.bookingId === invoice.b)).toMatchObject({ status: "on_file", card: { last4: "2222" } });
+
+    // Undo: the invoice booking is exactly as before (set to invoice again, no card); the created payment record is back to its starting state.
+    expect((await api.undoCards({ bookingIds: [invoice.b, noProfile.b], confirmed: true })).map((outcome: any) => outcome.result)).toEqual(["undone", "undone"]);
+    const invoiceAfter = await bookingOf(invoice.b), invoiceProfileAfter = await profileOf(invoice.b);
+    for (const field of ["paymentMethod", "paymentStatus", "status"]) expect([field, invoiceAfter[field]]).toEqual([field, invoiceBefore.booking[field]]);
+    for (const field of ["paymentStatus", "stripeCustomerId", "stripePaymentMethodId", "cardLast4", "consentVersion"]) expect([field, invoiceProfileAfter[field]]).toEqual([field, invoiceBefore.profile[field]]);
+    expect(await profileOf(noProfile.b)).toMatchObject({ paymentStatus: "not_started", stripeCustomerId: null, stripePaymentMethodId: null });
     expect(network.calls).toEqual([]);
   });
 

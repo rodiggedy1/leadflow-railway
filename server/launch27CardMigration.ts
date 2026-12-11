@@ -1,8 +1,8 @@
 /**
  * Launch27 cards → LeadFlow (owner-approved 2026-12-02). Admin-only steps on Settings → Migration:
  *
- * 1. Check cards (reads only): for each migrated booking, and (owner, 2026-12-11) every other active LeadFlow card booking
- *    that has no card yet, the card LeadFlow could use: a card the customer already saved in
+ * 1. Check cards (reads only): for each migrated booking, and (owner, 2026-12-11) every other active LeadFlow booking
+ *    that has no card yet (paid by card or set to invoice; Cash App is only listed), the card LeadFlow could use: a card the customer already saved in
  *    LeadFlow (by phone), else the default (or newest) card on their Launch27 Stripe customer, else on another Stripe customer
  *    with the same email (same Stripe account). Nothing is changed.
  * 2. Bring over: a "ready" card becomes the booking's card on file, exactly as a card saved in LeadFlow (no Stripe write,
@@ -59,6 +59,10 @@ export type CardCheckRow = {
 type LinkRecord = {
   version: 1; bookingId: number; publicBookingNumber: string; customerName: string; linkedAt: string; linkedBy: Actor; card: FoundCard;
   profileId: number; bookingPaymentStatusBefore: string;
+  /** Since 2026-12-11: the booking's payment method before (e.g. "invoice"); bring-over makes it "card", undo puts it back. */
+  bookingPaymentMethodBefore?: string;
+  /** Since 2026-12-11: bring-over created the booking's missing payment record (undo leaves it in its starting state). */
+  profileCreated?: boolean;
   visitsBefore: Array<{ jobId: number; hasStripeCard: number; paymentBrand: string | null; paymentLast4: string | null }>;
   funnelBefore: { stripeCustomerId: string | null; stripePaymentMethodId: string | null; paymentBrand: string | null; paymentLast4: string | null } | null;
   /** The payment record's own fields that bring-over overwrites, for an exact undo. */
@@ -164,17 +168,24 @@ async function leadflowCard(db: Db, stripe: CardStripe, phone: string): Promise<
 
 type MigratedBooking = typeof bookings.$inferSelect;
 /**
+ * LeadFlow bookings that can take a card here: paid by card, or set to invoice (e.g. booked again while LeadFlow had no card
+ * for the customer). The booking still says "No card on file" either way (owner, 2026-12-11: Nancy's booking was missed).
+ */
+const TAKES_CARD_METHODS = ["card", "invoice"];
+/**
  * The bookings Check cards covers: every migrated Launch27 booking, and (owner, 2026-12-11: a customer with a card is never
- * skipped) every other active LeadFlow booking paid by card that has no card yet, or got its card here.
+ * skipped) every other active LeadFlow booking with no card yet (or whose card came from here), whatever its payment method;
+ * one paid another way (Cash App) is listed for review, never changed.
  */
 async function migratedBookings(db: Db | Tx, bookingIds?: number[]): Promise<MigratedBooking[]> {
   const rows = await db.select().from(bookings).where(and(notInArray(bookings.status, ENDED as never),
     ...(bookingIds ? [inArray(bookings.id, bookingIds.length ? bookingIds : [-1])] : [])));
-  const native = rows.filter(row => row.source !== LAUNCH27_MIGRATION_SOURCE && row.paymentMethod === "card");
+  const native = rows.filter(row => row.source !== LAUNCH27_MIGRATION_SOURCE);
   const profiles = native.length ? await db.select({ bookingId: bookingPaymentProfiles.bookingId, stripePaymentMethodId: bookingPaymentProfiles.stripePaymentMethodId,
     consentVersion: bookingPaymentProfiles.consentVersion }).from(bookingPaymentProfiles).where(inArray(bookingPaymentProfiles.bookingId, native.map(row => row.id))) : [];
-  const needsCard = new Set(profiles.filter(profile => !profile.stripePaymentMethodId || profile.consentVersion === LAUNCH27_CARD_CONSENT_VERSION).map(profile => profile.bookingId));
-  return rows.filter(row => row.source === LAUNCH27_MIGRATION_SOURCE ? Boolean(getLaunch27MigrationMarker(row.priceSnapshot)) : needsCard.has(row.id));
+  const hasOwnCard = new Set(profiles.filter(profile => profile.stripePaymentMethodId && profile.consentVersion !== LAUNCH27_CARD_CONSENT_VERSION).map(profile => profile.bookingId));
+  // A booking missing its payment record (every booking normally has one) counts as having no card.
+  return rows.filter(row => row.source === LAUNCH27_MIGRATION_SOURCE ? Boolean(getLaunch27MigrationMarker(row.priceSnapshot)) : !hasOwnCard.has(row.id));
 }
 /** A payment record that can take a card here: no card and no payment on it. An unfinished card link (setup) is fine. */
 const TAKES_CARD = ["not_started", "setup_pending", "failed"];
@@ -196,7 +207,9 @@ export async function evaluateCard(db: Db, stripe: CardStripe, booking: Migrated
       stripePaymentMethodId: profile.stripePaymentMethodId, brand: profile.cardBrand, last4: profile.cardLast4, expMonth: profile.cardExpMonth, expYear: profile.cardExpYear };
     return { status: "on_file", reason: (fromLaunch27 ? "Card brought over from Launch27." : "Card already saved in LeadFlow.") + oldDateNote(card, now), card };
   }
-  if (!takesCard(profile))
+  if (booking.source !== LAUNCH27_MIGRATION_SOURCE && !TAKES_CARD_METHODS.includes(booking.paymentMethod))
+    return { status: "review", reason: `This booking is paid by ${booking.paymentMethod === "cashapp" ? "Cash App" : booking.paymentMethod}, so no card is brought over to it.`, card: null };
+  if (profile ? !takesCard(profile) : booking.source === LAUNCH27_MIGRATION_SOURCE)
     return { status: "review", reason: "This booking's LeadFlow payment record isn't in its starting state; check it in the booking.", card: null };
   const own = await leadflowCard(db, stripe, booking.customerPhone);
   if (own && !cardExpired(own, now)) return { status: "ready", reason: "Card the customer saved in LeadFlow.", card: own };
@@ -273,9 +286,21 @@ export async function bringOverLaunch27Cards(db: Db, stripe: CardStripe, booking
     try {
       await db.transaction(async tx => {
         const [locked] = await tx.select().from(bookings).where(eq(bookings.id, booking.id)).limit(1).for("update");
-        if (!locked || ENDED.includes(locked.status) || (locked.source === LAUNCH27_MIGRATION_SOURCE ? !getLaunch27MigrationMarker(locked.priceSnapshot) : locked.paymentMethod !== "card"))
-          throw new Launch27CardError("The booking can't take a card now (cancelled, or not paid by card).");
-        const [profile] = await tx.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1).for("update");
+        const migrated = locked?.source === LAUNCH27_MIGRATION_SOURCE;
+        if (!locked || ENDED.includes(locked.status) || (migrated ? !getLaunch27MigrationMarker(locked.priceSnapshot) : !TAKES_CARD_METHODS.includes(locked.paymentMethod)))
+          throw new Launch27CardError("The booking can't take a card now (cancelled, or paid another way).");
+        const profileQuery = () => tx.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1).for("update");
+        let [profile] = await profileQuery();
+        let profileCreated = false;
+        if (!profile && !migrated) {
+          // Missing payment record: created in its starting state, the same way the booking's payment buttons do.
+          const [funnelRow] = await tx.select({ id: bookingFunnelRecords.id }).from(bookingFunnelRecords).where(eq(bookingFunnelRecords.bookingId, booking.id)).limit(1);
+          if (!funnelRow) throw new Launch27CardError("This booking is missing its payment record. Please tell the developer which booking this is.");
+          const created = new Date();
+          await tx.insert(bookingPaymentProfiles).values({ bookingId: booking.id, funnelRecordId: funnelRow.id, paymentStatus: "not_started", version: 1, createdAt: created, updatedAt: created });
+          [profile] = await profileQuery();
+          profileCreated = true;
+        }
         if (!profile || !takesCard(profile)) throw new Launch27CardError("The booking's payment record changed; check cards again.");
         const visits = await tx.select({ jobId: leadflowJobs.id, hasStripeCard: leadflowJobs.hasStripeCard, paymentBrand: leadflowJobs.paymentBrand, paymentLast4: leadflowJobs.paymentLast4 })
           .from(leadflowJobs).where(eq(leadflowJobs.bookingId, booking.id)).for("update");
@@ -288,10 +313,13 @@ export async function bringOverLaunch27Cards(db: Db, stripe: CardStripe, booking
           version: sql`${bookingPaymentProfiles.version} + 1`, updatedAt: at }).where(and(eq(bookingPaymentProfiles.id, profile.id), eq(bookingPaymentProfiles.version, profile.version)));
         if (affected(updated) !== 1) throw new Launch27CardError("The booking's payment record changed; check cards again.");
         await syncNativeBookingPaymentState(tx, { bookingId: booking.id, paymentStatus: "card_on_file", paymentBrand: card.brand, paymentLast4: card.last4 });
+        // An invoice booking now has a card: it is paid by card, as when Book again finds a saved card.
+        if (locked.paymentMethod !== "card") await tx.update(bookings).set({ paymentMethod: "card", updatedAt: at }).where(eq(bookings.id, booking.id));
         await tx.update(bookingFunnelRecords).set({ stripeCustomerId: card.stripeCustomerId, stripePaymentMethodId: card.stripePaymentMethodId,
           paymentBrand: card.brand, paymentLast4: card.last4, updatedAt: at }).where(eq(bookingFunnelRecords.bookingId, booking.id));
         const record: LinkRecord = { version: 1, ...base, linkedAt: at.toISOString(), linkedBy: actor, card, profileId: profile.id,
           bookingPaymentStatusBefore: locked.paymentStatus,
+          ...(locked.paymentMethod !== "card" ? { bookingPaymentMethodBefore: locked.paymentMethod } : {}), ...(profileCreated ? { profileCreated } : {}),
           profileBefore: { consentVersion: profile.consentVersion, consentText: profile.consentText, consentAcceptedAt: profile.consentAcceptedAt, failureCode: profile.failureCode, failureMessage: profile.failureMessage,
             paymentStatus: profile.paymentStatus, stripeCustomerId: profile.stripeCustomerId, stripeSetupIntentId: profile.stripeSetupIntentId },
           visitsBefore: visits.map(visit => ({ ...visit, hasStripeCard: Number(visit.hasStripeCard) })), funnelBefore: funnel ?? null };
@@ -338,6 +366,8 @@ export async function undoLaunch27CardLinks(db: Db, bookingIds: number[], actor:
           cardExpMonth: null, cardExpYear: null, consentVersion: null, consentText: null, consentAcceptedAt: null, failureCode: null, failureMessage: null, ...record.profileBefore,
           version: sql`${bookingPaymentProfiles.version} + 1`, updatedAt: at }).where(eq(bookingPaymentProfiles.id, profile.id));
         await syncNativeBookingPaymentState(tx, { bookingId, paymentStatus: record.bookingPaymentStatusBefore, paymentBrand: null, paymentLast4: null });
+        if (record.bookingPaymentMethodBefore && locked.paymentMethod === "card")
+          await tx.update(bookings).set({ paymentMethod: record.bookingPaymentMethodBefore, updatedAt: at }).where(eq(bookings.id, bookingId));
         // Visits that existed before get their own earlier card details back (Launch27 showed its card on them).
         for (const visit of record.visitsBefore.filter(visit => visitIds.includes(visit.jobId)))
           await tx.update(leadflowJobs).set({ hasStripeCard: visit.hasStripeCard, paymentBrand: visit.paymentBrand, paymentLast4: visit.paymentLast4, updatedAt: at })
