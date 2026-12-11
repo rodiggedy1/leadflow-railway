@@ -209,7 +209,8 @@ function nativeBookingFutureVisitTotalCents(
 /** Portal refresh, and (Release 2) the operations rows of this booking's visits follow the change straight away. */
 async function publishNativeBookingRefresh(bookingId?: number) {
   broadcastCleanerPortalJobsChanged();
-  if (bookingId) await refreshNativeOperations({ bookingIds: [bookingId] }, "booking change");
+  // Today and later days only (owner, 2026-12-11): past appointments are locked, and re-checking past days slowed every save.
+  if (bookingId) await refreshNativeOperations({ bookingIds: [bookingId] }, "booking change", { upcomingOnly: true });
 }
 
 function requestKey(req: {
