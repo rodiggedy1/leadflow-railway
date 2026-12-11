@@ -2,7 +2,8 @@
  * Launch27 cards → LeadFlow (owner-approved 2026-12-02). Admin-only steps on Settings → Migration:
  *
  * 1. Check cards (reads only): for each migrated booking, the card LeadFlow could use: a card the customer already saved in
- *    LeadFlow (by phone), else the default card on their Launch27 Stripe customer (same Stripe account). Nothing is changed.
+ *    LeadFlow (by phone), else the default (or newest) card on their Launch27 Stripe customer, else on another Stripe customer
+ *    with the same email (same Stripe account). Nothing is changed.
  * 2. Bring over: a "ready" card becomes the booking's card on file, exactly as a card saved in LeadFlow (no Stripe write,
  *    nothing charged, no message). Each one leaves an undo record (ops_chat_messages, channel "launch27_migration").
  * 3. Billing switch: one LeadFlow setting. While it is off, LeadFlow refuses to pre-authorize or charge a migrated booking
@@ -38,6 +39,7 @@ export type CardStripe = {
     retrieve(id: string): Promise<unknown>;
     listPaymentMethods(id: string, params: { type: "card"; limit: number }): Promise<{ data: unknown[] }>;
     retrievePaymentMethod(customerId: string, paymentMethodId: string): Promise<unknown>;
+    list(params: { email: string; limit: number }): Promise<{ data: unknown[] }>;
   };
   paymentMethods: { retrieve(id: string): Promise<unknown> };
 };
@@ -92,8 +94,16 @@ function cardOf(value: unknown, stripeCustomerId: string, from: FoundCard["from"
     expMonth: method.card.exp_month ?? null, expYear: method.card.exp_year ?? null };
 }
 
-/** The customer's Launch27 card: their Stripe customer's default card; with no default, their only card. */
-async function launch27Card(stripe: CardStripe, stripeCustomerId: string): Promise<{ card: FoundCard | null; status: CardStatus; reason: string }> {
+type Launch27CardResult = { card: FoundCard | null; status: CardStatus; reason: string; created?: number };
+const createdOf = (value: unknown) => Number((value as { created?: number } | null)?.created ?? 0);
+/** Newest card, preferring one whose saved expiry date hasn't passed (owner, 2026-12-11: never skip a customer who has a card). */
+function newestCard<T extends { card: FoundCard; created: number }>(cards: T[], now: Date): T | null {
+  const newestFirst = [...cards].sort((a, b) => b.created - a.created);
+  return newestFirst.find(item => !cardExpired(item.card, now)) ?? newestFirst[0] ?? null;
+}
+
+/** The customer's Launch27 card: their Stripe customer's default card; with no default, their newest card. */
+async function launch27Card(stripe: CardStripe, stripeCustomerId: string, now = new Date()): Promise<Launch27CardResult> {
   let customer: { deleted?: boolean; default_source?: string | { id?: string } | null; invoice_settings?: { default_payment_method?: string | { id?: string } | null } | null };
   try { customer = await stripe.customers.retrieve(stripeCustomerId) as typeof customer; }
   catch (error) { if (stripeMissing(error)) return { card: null, status: "not_found", reason: "This customer's Launch27 Stripe record wasn't found in Stripe." }; throw error; }
@@ -102,15 +112,42 @@ async function launch27Card(stripe: CardStripe, stripeCustomerId: string): Promi
   const defaultId = idOf(customer.invoice_settings?.default_payment_method) ?? idOf(customer.default_source);
   if (defaultId) {
     try {
-      const card = cardOf(await stripe.customers.retrievePaymentMethod(stripeCustomerId, defaultId), stripeCustomerId, "launch27");
-      if (card) return { card, status: "ready", reason: "Default card on the Launch27 Stripe record." };
+      const method = await stripe.customers.retrievePaymentMethod(stripeCustomerId, defaultId);
+      const card = cardOf(method, stripeCustomerId, "launch27");
+      if (card) return { card, status: "ready", reason: "Default card on the Launch27 Stripe record.", created: createdOf(method) };
     } catch (error) { if (!stripeMissing(error)) throw error; }
   }
   const listed = (await stripe.customers.listPaymentMethods(stripeCustomerId, { type: "card", limit: 10 })).data
-    .map(item => cardOf(item, stripeCustomerId, "launch27")).filter((card): card is FoundCard => Boolean(card));
-  if (listed.length === 1) return { card: listed[0], status: "ready", reason: "The only card on the Launch27 Stripe record." };
-  if (listed.length > 1) return { card: null, status: "review", reason: `${listed.length} cards on the Launch27 Stripe record and none is the default: use the card link, or set a default in Stripe.` };
+    .map(item => ({ card: cardOf(item, stripeCustomerId, "launch27"), created: createdOf(item) }))
+    .filter((item): item is { card: FoundCard; created: number } => Boolean(item.card));
+  if (listed.length === 1) return { ...listed[0], status: "ready", reason: "The only card on the Launch27 Stripe record." };
+  // Several cards and none marked default: the newest one (owner, 2026-12-11), not none.
+  const newest = newestCard(listed, now);
+  if (newest) return { ...newest, status: "ready", reason: `Newest of ${listed.length} cards on the Launch27 Stripe record (none is marked default).` };
   return { card: null, status: "no_card", reason: "No card on the Launch27 Stripe record." };
+}
+
+/**
+ * Owner, 2026-12-11: when the Stripe record Launch27 gave has no card (or Launch27 gave none), the customer's card can sit on
+ * another Stripe record with the same email. Use the newest card found there. Reads only.
+ */
+async function cardOnSameEmail(stripe: CardStripe, email: string | null | undefined, skip: string | null, now: Date): Promise<Launch27CardResult | null> {
+  const address = (email ?? "").trim();
+  if (!/^[^@\s]+@[^@\s]+$/.test(address)) return null;
+  const ids = new Set<string>();
+  for (const value of Array.from(new Set([address, address.toLowerCase()]))) {
+    for (const item of (await stripe.customers.list({ email: value, limit: 10 })).data) {
+      const customer = item as { id?: string; deleted?: boolean } | null;
+      if (customer?.id && !customer.deleted && customer.id !== skip) ids.add(customer.id);
+    }
+  }
+  const found: Array<{ card: FoundCard; created: number }> = [];
+  for (const id of Array.from(ids)) {
+    const result = await launch27Card(stripe, id, now);
+    if (result.card) found.push({ card: result.card, created: result.created ?? 0 });
+  }
+  const newest = newestCard(found, now);
+  return newest ? { card: newest.card, status: "ready", reason: "Card on another Stripe record with the same email (the one Launch27 gave had no card)." } : null;
 }
 
 /** A card the customer saved in LeadFlow, confirmed in Stripe (still on that Stripe customer). */
@@ -148,12 +185,13 @@ export async function evaluateCard(db: Db, stripe: CardStripe, booking: Migrated
   const own = await leadflowCard(db, stripe, booking.customerPhone);
   if (own && !cardExpired(own, now)) return { status: "ready", reason: "Card the customer saved in LeadFlow.", card: own };
   const marker = getLaunch27MigrationMarker(booking.priceSnapshot);
-  const fromLaunch27 = marker?.stripeCustomerId ? await launch27Card(stripe, marker.stripeCustomerId)
-    : { card: null, status: "not_found" as const, reason: "Launch27 had no Stripe customer for this customer." };
-  if (fromLaunch27.card && !cardExpired(fromLaunch27.card, now)) return fromLaunch27;
+  let fromLaunch27: Launch27CardResult = marker?.stripeCustomerId ? await launch27Card(stripe, marker.stripeCustomerId, now)
+    : { card: null, status: "not_found", reason: "Launch27 had no Stripe customer for this customer." };
+  if (!fromLaunch27.card) fromLaunch27 = await cardOnSameEmail(stripe, booking.customerEmail, marker?.stripeCustomerId ?? null, now) ?? fromLaunch27;
+  if (fromLaunch27.card && !cardExpired(fromLaunch27.card, now)) return { status: fromLaunch27.status, reason: fromLaunch27.reason, card: fromLaunch27.card };
   const oldDate = fromLaunch27.card ?? own;
   if (oldDate) return { status: "ready", reason: `${oldDate.from === "leadflow" ? "Card the customer saved in LeadFlow." : fromLaunch27.reason}${oldDateNote(oldDate, now)}`, card: oldDate };
-  return fromLaunch27;
+  return { status: fromLaunch27.status, reason: fromLaunch27.reason, card: fromLaunch27.card };
 }
 
 /** " Its saved expiry date (06/26) has passed; Stripe may still charge it." — empty for a card with a current date. */
