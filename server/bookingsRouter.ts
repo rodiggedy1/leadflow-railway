@@ -206,11 +206,26 @@ function nativeBookingFutureVisitTotalCents(
   return booking.futureVisitTotalCents;
 }
 
+/** Booking CRM refreshes of the cleaners' field jobs lists still running in the background (see below). */
+const bookingRefreshesRunning = new Set<Promise<void>>();
+
 /** Portal refresh, and (Release 2) the operations rows of this booking's visits follow the change straight away. */
 async function publishNativeBookingRefresh(bookingId?: number) {
   broadcastCleanerPortalJobsChanged();
+  if (!bookingId) return;
   // Today and later days only (owner, 2026-12-11): past appointments are locked, and re-checking past days slowed every save.
-  if (bookingId) await refreshNativeOperations({ bookingIds: [bookingId] }, "booking change", { upcomingOnly: true });
+  // The save answers at once (owner, 2026-12-11: no waiting on Assign team): the field jobs lists, and the usual
+  // new-assignment text, follow a few seconds later in the background. Still one refresh per day at a time (no duplicates);
+  // a failure is logged, as before.
+  const run: Promise<void> = refreshNativeOperations({ bookingIds: [bookingId] }, "booking change", { upcomingOnly: true })
+    .then(() => undefined, error => { console.error("[bookings] field jobs refresh after a booking change failed", error); })
+    .finally(() => { bookingRefreshesRunning.delete(run); });
+  bookingRefreshesRunning.add(run);
+}
+
+/** Tests: waits until every background field jobs refresh started by a Booking CRM save has finished. */
+export async function settleBookingRefreshesForTests(): Promise<void> {
+  while (bookingRefreshesRunning.size) await Promise.all(Array.from(bookingRefreshesRunning));
 }
 
 function requestKey(req: {

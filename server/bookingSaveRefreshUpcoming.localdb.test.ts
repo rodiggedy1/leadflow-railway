@@ -1,5 +1,5 @@
 // Owner, 2026-12-11 ("when i assign a team it takes really long"): after a Booking CRM save, the cleaners' field jobs lists
-// are refreshed for today and later days only. Past appointments are locked, so a past day's list is left exactly as it is
+// are refreshed for today and later days only, in the background: the save answers at once. Past appointments are locked, so a past day's list is left exactly as it is
 // (re-checking every past day, every customer, made each save slow). Today's list still gets the new team at once and the
 // usual new-assignment text still triggers. Other callers (Day Board, AI booking changes, migration) are unchanged.
 // Runs only against a REAL local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1); skipped otherwise. Invented data;
@@ -79,8 +79,17 @@ run("Booking CRM saves refresh today's and later field jobs lists only (owner, 2
   beforeEach(() => { sent.sms = []; sent.assignmentTexts = []; });
 
   it("Assign team: today's list gets the team and the usual new-assignment text; last week's list is left exactly as it was", async () => {
-    const api = (await import("./bookingsRouter")).bookingsRouter.createCaller(ctx);
+    const { bookingsRouter, settleBookingRefreshesForTests } = await import("./bookingsRouter");
+    const api = bookingsRouter.createCaller(ctx);
+    const before = await rowFor(todayTarget);
     await api.assignTeam({ bookingId, teamId: team });
+    // The save answers at once (owner, 2026-12-11): today's list is not refreshed yet when the answer comes back...
+    const atAnswer = await rowFor(todayTarget);
+    expect(atAnswer.id).toBe(before.id);
+    expect(atAnswer.bookingStatus).toBe("unassigned");
+    expect(sent.assignmentTexts).toEqual([]);
+    // ...and follows a moment later in the background, exactly as before.
+    await settleBookingRefreshesForTests();
 
     const todayRow = await rowFor(todayTarget);
     expect(todayRow.teamName).toBe(TEAM);
@@ -112,8 +121,9 @@ run("Booking CRM saves refresh today's and later field jobs lists only (owner, 2
   it("the source: every Booking CRM save goes through the one refresh step, which asks for today and later only", async () => {
     const { readFileSync } = await import("node:fs");
     const router = readFileSync(new URL("./bookingsRouter.ts", import.meta.url), "utf8");
-    const step = router.slice(router.indexOf("async function publishNativeBookingRefresh"), router.indexOf("function requestKey"));
+    const step = router.slice(router.indexOf("async function publishNativeBookingRefresh"), router.indexOf("export async function settleBookingRefreshesForTests"));
     expect(step).toContain(`refreshNativeOperations({ bookingIds: [bookingId] }, "booking change", { upcomingOnly: true })`);
+    expect(step).not.toMatch(/await refreshNativeOperations/); // the save never waits for the lists (owner, 2026-12-11)
     expect(router.match(/refreshNativeOperations\(/g)).toHaveLength(1);
     expect(router).toContain("await publishNativeBookingRefresh(input.bookingId);\n      return assignment;");
     const others = ["leadflowJobsRouter.ts", "launch27MigrationRouter.ts", "instinct/claudeBookingActions.ts"].map(file => readFileSync(new URL(`./${file}`, import.meta.url), "utf8"));
