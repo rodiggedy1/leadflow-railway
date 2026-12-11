@@ -339,7 +339,7 @@ export function computeRiskReport({ histories, coverage, historyStart, todayDay,
       `"No card on file" is not tested: past card status can't be reconstructed.`,
       `"Overdue" partly overlaps with "left" (a customer who is already overdue often has stopped), so its ratio is expected to be high; it still marks customers worth calling.`,
       `"Left" for a customer who stopped coming is dated to when their next cleaning was due.`,
-      `Points used here are a draft (red = 4+, amber = 2–3). Part B sets the final points from these numbers.`,
+      `Points (set from the 2026-12-11 report): overdue 4 = red; new customer 2 and complaint 2 = amber; the other signs score 0 because they showed no effect, but are still measured here.`,
     ],
   };
   return { ...report, text: formatRiskReport(report) };
@@ -355,7 +355,7 @@ export function formatRiskReport(report: Omit<RiskReport, "text">): string {
     `SIGNALS (leave rate with vs without the signal)`,
     ...report.signals.map(signal => `- ${signal.label} [${signal.points} pt${signal.points === 1 ? "" : "s"}]: with ${pct(signal.withRate)} (${signal.withLeft}/${signal.withCount}), without ${pct(signal.withoutRate)} (${signal.withoutLeft}/${signal.withoutCount}) → ${signal.onlyWithSign ? "only customers with it left" : signal.ratio == null ? "not enough data" : `${signal.ratio.toFixed(1)}× as often`}; tested from ${signal.testedFrom ?? "no data"}`),
     ``,
-    `COMBINED SCORE (draft points: red 4+, amber 2–3)`,
+    `COMBINED SCORE (red = overdue; amber = new customer or complaint)`,
     ...report.tiers.map(tier => `- ${tier.tier}: ${tier.count} customer-snapshots, ${tier.left} left (${pct(tier.rate)})`),
     `- ${report.caught.customersWhoLeft} times a regular customer left. Of the ${report.caught.customersWhoLeft - report.caught.noSnapshotBefore} with a snapshot in the 90 days before: ${report.caught.flagged} (${pct(rate(report.caught.flagged, report.caught.customersWhoLeft - report.caught.noSnapshotBefore))}) were red or amber at the last one, ${report.caught.red} (${pct(rate(report.caught.red, report.caught.customersWhoLeft - report.caught.noSnapshotBefore))}) red.`,
     `- First flagged a median of ${report.caught.medianDaysAhead == null ? "—" : `${Math.round(report.caught.medianDaysAhead)} days (${(report.caught.medianDaysAhead / 7).toFixed(1)} weeks)`} before leaving.`,

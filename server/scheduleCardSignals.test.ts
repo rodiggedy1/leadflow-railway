@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { cardSmarts, SPOTLIGHTS, type ScheduleJobSignals } from "../shared/scheduleCardSignals";
+import { cardSmarts, SPOTLIGHTS, type ScheduleAppointmentRisk, type ScheduleJobSignals } from "../shared/scheduleCardSignals";
 
 // Smart schedule cards, step 1 (owner-approved 2026-12-11): the tag rules, with invented customers only.
 const base: ScheduleJobSignals = { jobId: 1, isVip: false, usualTeam: null, memory: [], lastVisit: null, lastRated: null, complaint: null, complaintsIn90Days: 0,
@@ -86,6 +86,64 @@ describe("smart schedule cards: reads only", () => {
     const router = readFileSync(new URL("./leadflowScheduleRouter.ts", import.meta.url), "utf8");
     expect(router).toMatch(/daySignals: agentProcedure\n\s+\.input\(z\.object\(\{ date: dateInput \}\)\)\n\s+\.query\(/);
     const reader = readFileSync(new URL("./scheduleDaySignals.ts", import.meta.url), "utf8");
+    expect(reader).not.toMatch(/\.(insert|update|delete)\(|INSERT |UPDATE |DELETE /);
+  });
+});
+
+// Part B (owner-approved 2026-12-11): the "may leave" score on the card. Invented customers only.
+const risk = (extra: Partial<ScheduleAppointmentRisk> = {}): ScheduleAppointmentRisk => ({ jobId: 1, tier: "green", overdueWeeks: null, daysSinceLast: 14, usualGapDays: 14, newCleaningNumber: null, complaint: false, ...extra });
+
+describe("smart schedule cards: may-leave score", () => {
+  it("an overdue regular is red, tagged first with how many weeks, explained, and in May leave and At risk", () => {
+    const smart = cardSmarts(job({ driveTimeSecs: 2700 }), { ...base, isVip: true, cardMissing: true }, risk({ tier: "red", overdueWeeks: 3, daysSinceLast: 35, usualGapDays: 14 }));
+    expect(smart.health).toBe("red");
+    expect(labels(smart)[0]).toBe("Overdue 3 wks");
+    expect(smart.tags[0]).toMatchObject({ key: "overdue", tone: "red" });
+    expect(smart.reasons[smart.reasons.length - 1]).toBe("35 days since their last cleaning; they usually book every 14 days. About half of overdue regulars leave within 90 days.");
+    expect(smart.spotlight).toEqual(expect.arrayContaining(["may_leave", "risk"]));
+    expect(labels(cardSmarts(job(), null, risk({ tier: "red", overdueWeeks: 1 })))).toEqual(["Overdue 1 wk"]);
+  });
+
+  it("a new customer's 2nd to 4th cleaning says which one, amber, in May leave and New", () => {
+    const smart = cardSmarts(job(), base, risk({ tier: "amber", newCleaningNumber: 2 }));
+    expect(smart).toMatchObject({ health: "amber", tags: [{ key: "new_cleaning", label: "New · 2nd cleaning", tone: "amber" }] });
+    expect(smart.reasons).toEqual(["New customer: this is their 2nd cleaning. About 4 in 10 new customers leave within 90 days."]);
+    expect(smart.spotlight).toEqual(expect.arrayContaining(["may_leave", "new"]));
+    expect(labels(cardSmarts(job(), base, risk({ tier: "amber", newCleaningNumber: 3 })))).toEqual(["New · 3rd cleaning"]);
+    expect(labels(cardSmarts(job(), base, risk({ tier: "amber", newCleaningNumber: 4 })))).toEqual(["New · 4th cleaning"]);
+  });
+
+  it("a first cleaning keeps the existing New customer tag (no second tag) but the edge is amber", () => {
+    const smart = cardSmarts(job({ isNewClient: true }), base, risk({ tier: "amber", newCleaningNumber: 1 }));
+    expect(labels(smart)).toEqual(["New customer"]);
+    expect(smart.health).toBe("amber");
+    expect(smart.spotlight).toEqual(expect.arrayContaining(["may_leave", "new"]));
+    // The page did not know they were new, but their history says so.
+    expect(labels(cardSmarts(job(), base, risk({ tier: "amber", newCleaningNumber: 1 })))).toEqual(["New · 1st cleaning"]);
+  });
+
+  it("a green score adds nothing, and no score at all leaves step 1 unchanged", () => {
+    expect(cardSmarts(job(), base, risk())).toMatchObject({ health: "green", tags: [], reasons: [], spotlight: [] });
+    expect(cardSmarts(job(), base, null)).toEqual(cardSmarts(job(), base));
+    const complaint = { ...base, complaint: { daysAgo: 3, teamId: null, teamName: null, teamAttributable: false, category: "other", quote: null } };
+    expect(cardSmarts(job(), complaint, risk({ tier: "amber", complaint: true }))).toMatchObject({ health: "red", spotlight: expect.arrayContaining(["complaints", "risk", "may_leave"]) });
+  });
+
+  it("a complaint note with no complaint record explains the amber edge", () => {
+    expect(cardSmarts(job(), base, risk({ tier: "amber", complaint: true }))).toMatchObject({ health: "amber", tags: [], reasons: ["A complaint was noted on one of their cleanings in the last 90 days."], spotlight: ["may_leave"] });
+  });
+
+  it("May leave is a Spotlight pill, first in the row", () => {
+    expect(SPOTLIGHTS[0]).toEqual({ key: "may_leave", label: "May leave", tone: "red" });
+  });
+});
+
+describe("smart schedule cards part B: reads only", () => {
+  it("the score and the overdue list are reads (queries), never changes", () => {
+    const router = readFileSync(new URL("./leadflowScheduleRouter.ts", import.meta.url), "utf8");
+    expect(router).toMatch(/dayRisk: agentProcedure\n\s+\.input\(z\.object\(\{ date: dateInput \}\)\)\n\s+\.query\(/);
+    expect(router).toMatch(/overdueRegulars: agentProcedure\n\s+\.query\(/);
+    const reader = readFileSync(new URL("./scheduleRiskToday.ts", import.meta.url), "utf8");
     expect(reader).not.toMatch(/\.(insert|update|delete)\(|INSERT |UPDATE |DELETE /);
   });
 });

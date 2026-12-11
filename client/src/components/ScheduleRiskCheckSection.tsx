@@ -52,7 +52,7 @@ export default function ScheduleRiskCheckSection() {
             <span role="cell" className={signal.onlyWithSign || (signal.ratio != null && signal.ratio >= 2) ? "is-strong" : ""}>{signal.onlyWithSign ? "only these left" : signal.ratio == null ? "not enough data" : `${signal.ratio.toFixed(1)}×`}</span>
           </div>)}
         </div>
-        <h3>Combined score (draft)</h3>
+        <h3>Combined score</h3>
         <div className="srk-tiers">{report.tiers.map(tier => <div key={tier.tier} className={`srk-tier is-${tier.tier}`}><b>{tier.tier === "red" ? "Red" : tier.tier === "amber" ? "Amber" : "Green"}</b><span>{pct(tier.rate)} left</span><small>{tier.left} of {tier.count}</small></div>)}</div>
         <h3>History available</h3>
         <ul className="srk-coverage">{report.coverage.map(item => <li key={item.key}><span>{item.label}</span><small>{item.rows ? `${item.rows.toLocaleString()} from ${item.from}` : "none"}</small></li>)}</ul>

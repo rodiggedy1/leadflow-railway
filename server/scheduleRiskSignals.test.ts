@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayNumber, isRegularOn, leftAfter, riskOn, type RiskHistory } from "../shared/scheduleRiskSignals";
+import { dayNumber, isOverdueRegular, isRegularOn, leftAfter, riskForAppointment, riskOn, type RiskHistory } from "../shared/scheduleRiskSignals";
 import { computeRiskReport, type RiskCoverage } from "./scheduleRiskCheck";
 
 const D = dayNumber("2026-01-01");
@@ -83,9 +83,33 @@ describe("signals", () => {
     expect(Object.values(snapshot.signals).some(Boolean)).toBe(false);
     expect(snapshot.tier).toBe("green");
   });
-  it("points add up to a tier", () => {
+  it("points (from the owner's report): overdue = red; new customer or complaint = amber; the rest don't score", () => {
     expect(riskOn(history({ visits, complaints: [D - 3] }), D, D - 400).tier).toBe("amber");
-    expect(riskOn(history({ visits, complaints: [D - 3], moves: [D - 2] }), D, D - 400).tier).toBe("red");
+    expect(riskOn(history({ visits, complaints: [D - 3], moves: [D - 2], singleCancels: [D - 5], confirmationProblems: [D - 1] }), D, D - 400).tier).toBe("amber");
+    expect(riskOn(history({ visits: [D - 40, D - 26, D - 12] }), D, D - 400).tier).toBe("amber"); // new customer
+    expect(riskOn(history({ visits }), D + 20, D - 400).tier).toBe("red"); // overdue
+    expect(riskOn(history({ visits, moves: [D - 2], singleCancels: [D - 5], confirmationProblems: [D - 1] }), D, D - 400).tier).toBe("green");
+  });
+});
+
+describe("appointments and lapsed regulars", () => {
+  const visits = every(D - 140, 14, 10); // last D-14, usual gap 14
+  it("an appointment is judged on its own day without counting itself", () => {
+    const snapshot = riskForAppointment(history({ visits: [...visits, D + 21] }), D + 21, D - 400);
+    expect(snapshot.daysSinceLast).toBe(35);
+    expect(snapshot.daysPastDue).toBe(21);
+    expect(snapshot.signals.overdue).toBe(true);
+    expect(snapshot.visitCount).toBe(10);
+    const onTime = riskForAppointment(history({ visits: [...visits, D] }), D, D - 400);
+    expect(onTime.signals.overdue).toBe(false);
+    expect(onTime.tier).toBe("green");
+  });
+  it("lapsed regulars: overdue, recent enough, schedule not cancelled", () => {
+    expect(isOverdueRegular(history({ visits }), D + 30, D - 400)?.daysPastDue).toBe(30);
+    expect(isOverdueRegular(history({ visits }), D, D - 400)).toBeNull(); // on time
+    expect(isOverdueRegular(history({ visits }), D + 130, D - 400)).toBeNull(); // gone too long
+    expect(isOverdueRegular(history({ visits, wholeCancels: [D - 2] }), D + 30, D - 400)).toBeNull(); // cancelled the schedule
+    expect(isOverdueRegular(history({ visits: [D - 60, D - 30] }), D + 10, D - 400)).toBeNull(); // only 2 cleanings
   });
 });
 

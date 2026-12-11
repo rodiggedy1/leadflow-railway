@@ -30,17 +30,21 @@ export type RiskHistory = {
 };
 
 export type RiskSignalKey = "complaint" | "low_rating" | "overdue" | "less_often" | "team_change" | "new_customer" | "single_cancel" | "rescheduled" | "confirmation";
-/** Draft points for the history check. Part B sets the final points from the report's numbers. */
+/**
+ * Points set from the owner's real risk-check report (2026-12-11, part B): overdue regulars left 6.9× as often (red on
+ * its own), new customers 4.9× (amber), complaints kept as amber on judgment until they have 3 months of history.
+ * The other signs showed no effect (0.6×–0.8×), so they score 0 but are still measured by the report.
+ */
 export const RISK_SIGNALS: Array<{ key: RiskSignalKey; label: string; points: number }> = [
-  { key: "complaint", label: "Complaint in the last 90 days", points: 3 },
-  { key: "low_rating", label: "Rated a cleaning 3★ or less in the last 6 months", points: 2 },
-  { key: "overdue", label: "Overdue: much longer than their usual gap since the last cleaning", points: 3 },
-  { key: "less_often", label: "Booking less often than before", points: 2 },
-  { key: "team_change", label: "Last cleaning by a different team from their usual one", points: 1 },
-  { key: "new_customer", label: "New customer (first 4 cleanings)", points: 1 },
-  { key: "single_cancel", label: "Cancelled or skipped a single cleaning in the last 60 days", points: 2 },
-  { key: "rescheduled", label: "Moved a cleaning in the last 30 days", points: 1 },
-  { key: "confirmation", label: "Confirmation-call problem in the last 30 days", points: 1 },
+  { key: "complaint", label: "Complaint in the last 90 days", points: 2 },
+  { key: "low_rating", label: "Rated a cleaning 3★ or less in the last 6 months", points: 0 },
+  { key: "overdue", label: "Overdue: much longer than their usual gap since the last cleaning", points: 4 },
+  { key: "less_often", label: "Booking less often than before", points: 0 },
+  { key: "team_change", label: "Last cleaning by a different team from their usual one", points: 0 },
+  { key: "new_customer", label: "New customer (first 4 cleanings)", points: 2 },
+  { key: "single_cancel", label: "Cancelled or skipped a single cleaning in the last 60 days", points: 0 },
+  { key: "rescheduled", label: "Moved a cleaning in the last 30 days", points: 0 },
+  { key: "confirmation", label: "Confirmation-call problem in the last 30 days", points: 0 },
 ];
 export const RED_POINTS = 4;
 export const AMBER_POINTS = 2;
@@ -81,7 +85,13 @@ export function isRegularOn(history: RiskHistory, day: number): boolean {
   return !cancelledBy(history, day);
 }
 
-export type RiskSnapshot = { signals: Record<RiskSignalKey, boolean>; points: number; tier: RiskTier; usualGapDays: number; daysSinceLast: number };
+export type RiskSnapshot = {
+  signals: Record<RiskSignalKey, boolean>; points: number; tier: RiskTier; usualGapDays: number; daysSinceLast: number;
+  /** Days past when the next cleaning was due (0 when not late). */
+  daysPastDue: number;
+  /** Cleanings on or before the day. */
+  visitCount: number;
+};
 
 /** The signals on a given day, from what was known by the end of that day. `historyStart` is the first day data exists for. */
 export function riskOn(history: RiskHistory, day: number, historyStart: number): RiskSnapshot {
@@ -114,7 +124,8 @@ export function riskOn(history: RiskHistory, day: number, historyStart: number):
     confirmation: within(history.confirmationProblems, day - 30, day),
   };
   const points = RISK_SIGNALS.reduce((sum, signal) => sum + (signals[signal.key] ? signal.points : 0), 0);
-  return { signals, points, tier: points >= RED_POINTS ? "red" : points >= AMBER_POINTS ? "amber" : "green", usualGapDays, daysSinceLast };
+  return { signals, points, tier: points >= RED_POINTS ? "red" : points >= AMBER_POINTS ? "amber" : "green", usualGapDays, daysSinceLast,
+    daysPastDue: usualGapDays > 0 ? Math.max(0, Math.round(daysSinceLast - usualGapDays)) : 0, visitCount: prior.length };
 }
 
 /**
@@ -131,4 +142,21 @@ export function leftAfter(history: RiskHistory, day: number): number | null {
   const prior = visitsUpTo(history, day);
   const gaps = prior.slice(1).map((visit, index) => visit - prior[index]).filter(gap => gap > 0);
   return (prior.at(-1) ?? day) + Math.round(median(gaps.slice(-6)) || 14);
+}
+
+/** The same rules for one appointment: what was known before its day, measured on its day (its own cleaning not counted). */
+export function riskForAppointment(history: RiskHistory, day: number, historyStart: number): RiskSnapshot {
+  return riskOn({ ...history, visits: history.visits.filter(visit => visit < day) }, day, historyStart);
+}
+
+/** A regular who has lapsed: 3+ cleanings in the 120 days before their last one, the last within 120 days, overdue
+ *  today, and the schedule not cancelled since. These are the customers worth a call. */
+export function isOverdueRegular(history: RiskHistory, day: number, historyStart: number): RiskSnapshot | null {
+  const prior = visitsUpTo(history, day);
+  const last = prior.at(-1);
+  if (last == null || day - last > REGULAR_LOOKBACK_DAYS) return null;
+  if (prior.filter(visit => visit > last - REGULAR_LOOKBACK_DAYS).length < REGULAR_MIN_VISITS) return null;
+  if (cancelledBy(history, day)) return null;
+  const snapshot = riskOn(history, day, historyStart);
+  return snapshot.signals.overdue ? snapshot : null;
 }

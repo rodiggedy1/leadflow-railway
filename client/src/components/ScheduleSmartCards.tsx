@@ -2,12 +2,14 @@
  * Smart schedule cards, step 1 (owner-approved 2026-12-11): the colored health edge, up to three tags, the hover/tap
  * quick look, the Spotlight row and the team "at risk" badge on /admin/schedule. Display only: it reads the day's
  * facts once (leadflowSchedule.daySignals) and never changes anything.
+ * Part B (owner-approved 2026-12-11): the "may leave" score per card (leadflowSchedule.dayRisk), the May leave Spotlight
+ * and the "regulars overdue" list (leadflowSchedule.overdueRegulars). Also display only.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Info, Sparkles, Star } from "lucide-react";
+import { Info, Sparkles, Star, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { cardSmarts, SPOTLIGHTS, type CardSmarts, type ScheduleJobSignals, type SpotlightKey } from "@shared/scheduleCardSignals";
+import { cardSmarts, SPOTLIGHTS, type CardSmarts, type ScheduleAppointmentRisk, type ScheduleJobSignals, type SpotlightKey } from "@shared/scheduleCardSignals";
 import "./schedule-smart-cards.css";
 
 export type SmartCardInfo = CardSmarts & { signals: ScheduleJobSignals | null; dimmed: boolean };
@@ -20,17 +22,22 @@ export function useDaySmarts(date: string, jobs: SmartJob[], spotlight: Spotligh
   // A job added after the lookup (booked or moved in) gets its facts with one more lookup.
   const missing = Boolean(query.data) && jobs.some(job => !signalsById.has(job.id));
   useEffect(() => { if (missing && !query.isFetching) void query.refetch(); }, [missing]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Part B: the "may leave" score. A failure here only leaves the score off; the step-1 tags still show.
+  const riskQuery = trpc.leadflowSchedule.dayRisk.useQuery({ date }, { staleTime: 5 * 60_000, refetchOnWindowFocus: false, retry: 1 });
+  const riskById = useMemo(() => new Map(((riskQuery.data ?? []) as ScheduleAppointmentRisk[]).map(risk => [risk.jobId, risk])), [riskQuery.data]);
+  const riskMissing = Boolean(riskQuery.data) && jobs.some(job => !riskById.has(job.id));
+  useEffect(() => { if (riskMissing && !riskQuery.isFetching) void riskQuery.refetch(); }, [riskMissing]); // eslint-disable-line react-hooks/exhaustive-deps
   return useMemo(() => {
     const byJob = new Map<number, SmartCardInfo>();
     const counts = Object.fromEntries(SPOTLIGHTS.map(item => [item.key, 0])) as Record<SpotlightKey, number>;
     for (const job of jobs) {
       const signals = signalsById.get(job.id) ?? null;
-      const smart = cardSmarts({ assignedTeamId: job.assignment?.teamId ?? null, assignedTeamName: job.assignment?.teamName ?? null, driveTimeSecs: job.assignment?.driveTimeSecs ?? null, isNewClient: Boolean(job.isNewClient) }, signals);
+      const smart = cardSmarts({ assignedTeamId: job.assignment?.teamId ?? null, assignedTeamName: job.assignment?.teamName ?? null, driveTimeSecs: job.assignment?.driveTimeSecs ?? null, isNewClient: Boolean(job.isNewClient) }, signals, riskById.get(job.id) ?? null);
       smart.spotlight.forEach(key => { counts[key] += 1; });
       byJob.set(job.id, { ...smart, signals, dimmed: spotlight != null && !smart.spotlight.includes(spotlight) });
     }
     return { byJob, counts };
-  }, [jobs, signalsById, spotlight]);
+  }, [jobs, signalsById, riskById, spotlight]);
 }
 
 /** Up to three tags inside the card; the rest are counted ("+2") and listed in the quick look. */
@@ -51,7 +58,49 @@ export function SpotlightBar({ value, counts, onChange }: { value: SpotlightKey 
     {SPOTLIGHTS.map(item => <button type="button" key={item.key} data-tone={item.tone} className={value === item.key ? "is-active" : ""} disabled={!counts[item.key] && value !== item.key}
       aria-pressed={value === item.key} onClick={() => onChange(value === item.key ? null : item.key)}><i />{item.label} <b>{counts[item.key]}</b></button>)}
     {value && <button type="button" className="ssc-spotlight-clear" onClick={() => onChange(null)}>Clear</button>}
+    <OverdueRegularsButton />
   </section>;
+}
+
+type OverdueRegular = { phone: string; name: string | null; lastCleaning: string; lastTeam: string | null; usualGapDays: number; daysSinceLast: number; weeksOverdue: number; nextAppointment: string | null };
+const formatPhone = (phone: string) => phone.length === 10 ? `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}` : phone;
+
+/** "N regulars overdue": regular customers past their usual rhythm today, worth a call. Opens a read-only list. */
+function OverdueRegularsButton() {
+  const query = trpc.leadflowSchedule.overdueRegulars.useQuery(undefined, { staleTime: 10 * 60_000, refetchOnWindowFocus: false, retry: 1 });
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [open]);
+  const data = query.data as { today: string; total: number; customers: OverdueRegular[] } | undefined;
+  if (!data) return null;
+  return <>
+    <button type="button" className="ssc-overdue-open" data-tone="red" disabled={!data.total} onClick={() => setOpen(true)}><i />{data.total === 1 ? "1 regular overdue" : `${data.total} regulars overdue`}</button>
+    {open && createPortal(<div className="ssc-overdue-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) setOpen(false); }}>
+      <div className="ssc-overdue" role="dialog" aria-modal="true" aria-label="Regulars overdue">
+        <header>
+          <div><b>Regulars overdue</b><span>{data.total} customer{data.total === 1 ? "" : "s"} past their usual rhythm · most recently due first</span></div>
+          <button type="button" aria-label="Close" onClick={() => setOpen(false)}><X size={16} /></button>
+        </header>
+        <p className="ssc-overdue-note">About half of overdue regulars leave within 90 days. Customers booked only in Launch27 may show “None on LeadFlow schedule”: check Launch27 before calling.</p>
+        <div className="ssc-overdue-list">
+          {data.customers.map(customer => <article key={customer.phone}>
+            <div className="ssc-overdue-who"><b>{customer.name ?? "Name not found"}</b><span>{formatPhone(customer.phone)}</span></div>
+            <span className="ssc-tag tone-red">Overdue {customer.weeksOverdue} wk{customer.weeksOverdue === 1 ? "" : "s"}</span>
+            <dl>
+              <dt>Last cleaning</dt><dd>{shortDate(customer.lastCleaning)}{customer.lastTeam ? ` · ${customer.lastTeam}` : ""} ({customer.daysSinceLast} days ago)</dd>
+              <dt>Usually</dt><dd>every {customer.usualGapDays} days</dd>
+              <dt>Next appointment</dt><dd className={customer.nextAppointment ? "" : "is-none"}>{customer.nextAppointment ? shortDate(customer.nextAppointment) : "None on LeadFlow schedule"}</dd>
+            </dl>
+          </article>)}
+        </div>
+        {data.total > data.customers.length && <p className="ssc-overdue-note">Showing the {data.customers.length} most recently due of {data.total}.</p>}
+      </div>
+    </div>, document.body)}
+  </>;
 }
 
 const shortDate = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });

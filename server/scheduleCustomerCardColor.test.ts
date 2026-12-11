@@ -243,7 +243,20 @@ const approvedRiskCheckChanges: Record<string, Array<[string, string]>> = {
   ]
  ]
 };
-const withoutApprovedChanges = (relativePath: string, source: string) => [approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
+/** Smart cards part B (owner-approved 2026-12-11): undone first, before the risk-check, smart-card and client-profile changes. */
+const approvedRiskCardChanges: Record<string, Array<[string, string]>> = {
+ "server/leadflowScheduleRouter.ts": [
+  [
+   "import { runScheduleRiskCheck } from \"./scheduleRiskCheck\";\nimport { readOverdueRegulars, readScheduleDayRisk } from \"./scheduleRiskToday\";\n",
+   "import { runScheduleRiskCheck } from \"./scheduleRiskCheck\";\n"
+  ],
+  [
+   "  riskCheck: adminAgentProcedure\n    .mutation(async () => runScheduleRiskCheck(await requireDb())),\n\n  /** Smart cards part B (owner, 2026-12-11): the \"may leave\" score for each appointment on the day. Reads only. */\n  dayRisk: agentProcedure\n    .input(z.object({ date: dateInput }))\n    .query(async ({ input }) => readScheduleDayRisk(await requireDb(), input.date)),\n\n  /** Smart cards part B (owner, 2026-12-11): regular customers who are overdue today, with their next appointment. Reads only. */\n  overdueRegulars: agentProcedure\n    .query(async () => readOverdueRegulars(await requireDb())),\n",
+   "  riskCheck: adminAgentProcedure\n    .mutation(async () => runScheduleRiskCheck(await requireDb())),\n"
+  ]
+ ]
+};
+const withoutApprovedChanges = (relativePath: string, source: string) => [approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
   expect(text.split(now).length - 1, `${relativePath}: approved change present exactly once`).toBe(1);
   return text.replace(now, () => before);
 }, current), source);

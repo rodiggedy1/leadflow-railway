@@ -21,6 +21,7 @@ import { bookingTeamDefault, readBookingAssignmentsForSchedule } from "./leadflo
 import { readScheduleClientProfile } from "./scheduleClientProfile";
 import { readScheduleDaySignals } from "./scheduleDaySignals";
 import { runScheduleRiskCheck } from "./scheduleRiskCheck";
+import { readOverdueRegulars, readScheduleDayRisk } from "./scheduleRiskToday";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type TeamRow = typeof schedulingTeams.$inferSelect;
@@ -549,6 +550,15 @@ export const leadflowScheduleRouter = router({
   /** Schedule risk check (owner, 2026-12-11): tests the cancellation-risk signals against the past year. Admins only; reads only. */
   riskCheck: adminAgentProcedure
     .mutation(async () => runScheduleRiskCheck(await requireDb())),
+
+  /** Smart cards part B (owner, 2026-12-11): the "may leave" score for each appointment on the day. Reads only. */
+  dayRisk: agentProcedure
+    .input(z.object({ date: dateInput }))
+    .query(async ({ input }) => readScheduleDayRisk(await requireDb(), input.date)),
+
+  /** Smart cards part B (owner, 2026-12-11): regular customers who are overdue today, with their next appointment. Reads only. */
+  overdueRegulars: agentProcedure
+    .query(async () => readOverdueRegulars(await requireDb())),
 
   getJobLocks: agentProcedure
     .input(z.object({ date: dateInput }))

@@ -27,28 +27,44 @@ export type ScheduleJobSignals = {
   teamRequest: TeamRequest | null;
 };
 
+/**
+ * Part B (owner-approved 2026-12-11): the "may leave" score for one appointment (server/scheduleRiskToday.ts), from the
+ * cleanings before its day. Red = overdue regular; amber = new customer (first 4 cleanings) or a complaint in 90 days.
+ */
+export type ScheduleAppointmentRisk = {
+  jobId: number;
+  tier: "red" | "amber" | "green";
+  overdueWeeks: number | null;
+  daysSinceLast: number | null;
+  usualGapDays: number | null;
+  newCleaningNumber: number | null;
+  complaint: boolean;
+};
+
 export type CardTone = "red" | "amber" | "green" | "purple" | "blue";
-export type CardTagKey = "complaint" | "same_team" | "low_rating" | "avoid_team" | "confirmation" | "reschedules" | "wrong_team" | "no_card" | "long_drive" | "vip" | "requested_team" | "new";
+export type CardTagKey = "complaint" | "same_team" | "low_rating" | "avoid_team" | "confirmation" | "reschedules" | "wrong_team" | "no_card" | "long_drive" | "vip" | "requested_team" | "new" | "overdue" | "new_cleaning";
 export type CardTag = { key: CardTagKey; label: string; tone: CardTone };
-export type SpotlightKey = "risk" | "complaints" | "team_requests" | "confirmation" | "no_card" | "long_drive" | "vip" | "new";
+export type SpotlightKey = "may_leave" | "risk" | "complaints" | "team_requests" | "confirmation" | "no_card" | "long_drive" | "vip" | "new";
 export type CardSmarts = { health: "green" | "amber" | "red"; tags: CardTag[]; reasons: string[]; spotlight: SpotlightKey[] };
 
 export const LONG_DRIVE_SECONDS = 30 * 60;
 export const LOW_RATING = 3;
 export const SPOTLIGHTS: Array<{ key: SpotlightKey; label: string; tone: CardTone }> = [
-  { key: "risk", label: "At risk", tone: "red" }, { key: "complaints", label: "Complaint history", tone: "red" },
+  { key: "may_leave", label: "May leave", tone: "red" }, { key: "risk", label: "At risk", tone: "red" }, { key: "complaints", label: "Complaint history", tone: "red" },
   { key: "team_requests", label: "Team requests", tone: "amber" }, { key: "confirmation", label: "Confirmation issue", tone: "amber" },
   { key: "no_card", label: "No card", tone: "amber" }, { key: "long_drive", label: "Long drives", tone: "amber" },
   { key: "vip", label: "VIP", tone: "purple" }, { key: "new", label: "New", tone: "blue" },
 ];
 
-const ORDER: CardTagKey[] = ["complaint", "same_team", "low_rating", "avoid_team", "confirmation", "reschedules", "wrong_team", "no_card", "long_drive", "vip", "requested_team", "new"];
+const ORDER: CardTagKey[] = ["overdue", "complaint", "same_team", "low_rating", "avoid_team", "confirmation", "reschedules", "wrong_team", "no_card", "long_drive", "vip", "requested_team", "new_cleaning", "new"];
 const sameName = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
 const ago = (days: number) => days <= 0 ? "today" : days === 1 ? "1d ago" : `${days}d ago`;
+const ordinal = (n: number) => n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`;
+const TIER_RANK = { green: 0, amber: 1, red: 2 } as const;
 const CATEGORY: Record<string, string> = { cleaning_quality: "cleaning quality", team_service: "the team", office_service: "the office", pricing_billing: "pricing or billing", scheduling: "scheduling", other: "another issue" };
 
 export function cardSmarts(job: { assignedTeamId: number | null; assignedTeamName: string | null; driveTimeSecs: number | null; isNewClient: boolean },
-  signals: ScheduleJobSignals | null | undefined): CardSmarts {
+  signals: ScheduleJobSignals | null | undefined, risk?: ScheduleAppointmentRisk | null): CardSmarts {
   const tags: CardTag[] = [];
   const reasons: string[] = [];
   const spot = new Set<SpotlightKey>();
@@ -94,8 +110,27 @@ export function cardSmarts(job: { assignedTeamId: number | null; assignedTeamNam
   if (s?.isVip) { add("vip", "VIP", "purple"); spot.add("vip"); }
   if (job.isNewClient) { add("new", "New customer", "blue"); spot.add("new"); }
 
+  // Part B: the "may leave" score (owner's risk check: about half of overdue regulars and 4 in 10 new customers left
+  // within 90 days, against about 1 in 10 overall).
+  if (risk?.overdueWeeks != null) {
+    const since = risk.daysSinceLast != null ? `${risk.daysSinceLast} days since their last cleaning` : "A long gap since their last cleaning";
+    add("overdue", `Overdue ${risk.overdueWeeks} wk${risk.overdueWeeks === 1 ? "" : "s"}`, "red",
+      `${since}${risk.usualGapDays ? `; they usually book every ${risk.usualGapDays} days` : ""}. About half of overdue regulars leave within 90 days.`);
+  }
+  if (risk?.newCleaningNumber != null) {
+    const nth = ordinal(risk.newCleaningNumber);
+    if (!(job.isNewClient && risk.newCleaningNumber === 1)) add("new_cleaning", `New · ${nth} cleaning`, "amber");
+    reasons.push(`New customer: this is their ${nth} cleaning. About 4 in 10 new customers leave within 90 days.`);
+    spot.add("new");
+  }
+  // A complaint the step-1 tags don't show (a note the team app recorded on a cleaning) still explains an amber edge.
+  if (risk?.complaint && !s?.complaint) reasons.push("A complaint was noted on one of their cleanings in the last 90 days.");
+  if (risk && risk.tier !== "green") spot.add("may_leave");
+
   tags.sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
-  const health = tags.some(tag => tag.tone === "red") ? "red" : tags.some(tag => tag.tone === "amber") ? "amber" : "green";
+  const tagHealth = tags.some(tag => tag.tone === "red") ? "red" : tags.some(tag => tag.tone === "amber") ? "amber" : "green";
+  // The card's edge is never calmer than its "may leave" score.
+  const health = risk && TIER_RANK[risk.tier] > TIER_RANK[tagHealth] ? risk.tier : tagHealth;
   if (health === "red") spot.add("risk");
   return { health, tags, reasons, spotlight: Array.from(spot) };
 }
