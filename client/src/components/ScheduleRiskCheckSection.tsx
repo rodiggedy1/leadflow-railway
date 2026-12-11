@@ -56,6 +56,11 @@ export default function ScheduleRiskCheckSection() {
         <div className="srk-tiers">{report.tiers.map(tier => <div key={tier.tier} className={`srk-tier is-${tier.tier}`}><b>{tier.tier === "red" ? "Red" : tier.tier === "amber" ? "Amber" : "Green"}</b><span>{pct(tier.rate)} left</span><small>{tier.left} of {tier.count}</small></div>)}</div>
         <h3>History available</h3>
         <ul className="srk-coverage">{report.coverage.map(item => <li key={item.key}><span>{item.label}</span><small>{item.rows ? `${item.rows.toLocaleString()} from ${item.from}` : "none"}</small></li>)}</ul>
+        {report.monthly.length > 0 && <details className="srk-text srk-monthly"><summary>Cleanings per month, by record</summary>
+          <div className="srk-table" role="table" aria-label="Cleanings per month">
+            <div className="srk-row srk-head" role="row"><span role="columnheader">Month</span><span role="columnheader">Completed Jobs</span><span role="columnheader">Team app</span><span role="columnheader">Schedule</span><span role="columnheader">Counted</span></div>
+            {report.monthly.map(row => <div key={row.month} className="srk-row" role="row"><span role="cell">{row.month}</span><span role="cell">{row.completedJobs}</span><span role="cell">{row.teamApp}</span><span role="cell">{row.schedule}</span><span role="cell"><b>{row.combined}</b></span></div>)}
+          </div></details>}
         <details className="srk-text"><summary>Full report text</summary><pre>{report.text}</pre></details>
       </div>}
     </div>

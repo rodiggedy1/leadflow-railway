@@ -162,4 +162,38 @@ run("schedule risk check on a real local TiDB with 2,000 invented customers", { 
     expect(only.pairs).toBeGreaterThan(20);
     expect(only.left).toBe(0);
   });
+
+  it("counts cleanings that exist only on the LeadFlow schedule or in the team app, never cancelled ones", async () => {
+    const day = (k: number) => TODAY - 600 + 14 * k;
+    // Moved to LeadFlow halfway: the first cleanings are on the Completed Jobs list, the later ones only on the schedule
+    // (and some only in the team app). They never stopped, so they must never count as gone.
+    const moved = phoneOf(9001);
+    await insertMany("completed_jobs", ["batchId", "phone", "name", "jobDate", "frequency"], Array.from({ length: 20 }, (_, k) => [1, `+1${moved}`, "Fictional Customer", dateOfDay(day(k)), "Biweekly"]));
+    for (let k = 20; k < 43; k += 1) await visit(moved, null, day(k), "assigned", day(k) * DAY_MS);
+    await insertMany("cleaner_jobs", ["completedJobId", "cleanerProfileId", "cleanerName", "jobDate", "customerPhone", "teamName", "bookingStatus"],
+      [[900001, 1, "Fictional Cleaner", dateOfDay(day(10) + 7), `+1${moved}`, "Team Ivy", "completed"]]);
+    // Stopped after 20 cleanings: later appointments were cancelled (schedule and team app). They must not count.
+    const gone = phoneOf(9002);
+    await insertMany("completed_jobs", ["batchId", "phone", "name", "jobDate", "frequency"], Array.from({ length: 20 }, (_, k) => [1, `+1${gone}`, "Fictional Customer", dateOfDay(day(k)), "Biweekly"]));
+    for (let k = 20; k < 30; k += 1) await visit(gone, null, day(k), "cancelled", day(k) * DAY_MS);
+    await insertMany("cleaner_jobs", ["completedJobId", "cleanerProfileId", "cleanerName", "jobDate", "customerPhone", "teamName", "bookingStatus"],
+      [[900002, 1, "Fictional Cleaner", dateOfDay(day(21)), `+1${gone}`, "Team Ivy", "cancelled"]]);
+    // A future appointment on the schedule is not a cleaning yet.
+    await visit(gone, null, TODAY + 3, "assigned", NOW);
+
+    const data = await readRiskHistories(db, NOW);
+    expect(data.histories.get(moved)!.visits).toEqual([...Array.from({ length: 43 }, (_, k) => day(k)), day(10) + 7].sort((a, b) => a - b));
+    expect(data.histories.get(gone)!.visits).toEqual(Array.from({ length: 20 }, (_, k) => day(k)));
+    const only = (phone: string) => computeRiskReport({ ...data, histories: new Map([[phone, data.histories.get(phone)!]]) });
+    expect(only(moved).left).toBe(0);
+    expect(only(gone).caught.customersWhoLeft).toBe(1);
+    // Cleanings per month show where each was found.
+    const month = dateOfDay(day(30)).slice(0, 7);
+    const row = data.monthly!.find(entry => entry.month === month)!;
+    expect(row.schedule).toBeGreaterThanOrEqual(2);
+    expect(row.combined).toBeGreaterThanOrEqual(row.completedJobs);
+    const report = computeRiskReport(data);
+    expect(report.text).toContain("CLEANINGS PER MONTH");
+    expect(report.text).toContain(`- ${month}: `);
+  });
 });

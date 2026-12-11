@@ -37,7 +37,9 @@ const parseJson = (value: unknown): unknown => { try { return typeof value === "
 /** Where each kind of history comes from, and the first day it exists (signals are only tested from then on). */
 export type RiskCoverageKey = "visits" | "visitDetails" | "complaints" | "singleCancels" | "moves" | "confirmationCalls" | "wholeCancels";
 export type RiskCoverage = Record<RiskCoverageKey, { from: number | null; rows: number }>;
-export type RiskHistories = { histories: Map<string, RiskHistory>; coverage: RiskCoverage; historyStart: number; todayDay: number };
+/** Cleanings per calendar month (one per customer per day), by where they were found, so gaps in a record are visible. */
+export type RiskMonthlyVisits = Array<{ month: string; completedJobs: number; teamApp: number; schedule: number; combined: number }>;
+export type RiskHistories = { histories: Map<string, RiskHistory>; coverage: RiskCoverage; historyStart: number; todayDay: number; monthly?: RiskMonthlyVisits };
 
 const emptyHistory = (): RiskHistory => ({ visits: [], visitDetails: new Map(), complaints: [], singleCancels: [], moves: [], confirmationProblems: [], wholeCancels: [] });
 
@@ -48,10 +50,10 @@ export async function readRiskHistories(db: Db, nowMs = Date.now()): Promise<Ris
   const fromDate = dateOfDay(historyStart), fromMs = historyStart * DAY_MS, today = dateOfDay(todayDay);
   const optional = (query: Promise<unknown>) => query.then(rowsOf).catch(() => [] as Array<Record<string, any>>);
 
-  const [visitRows, detailRows, complaintRows, jobCancelRows, bookingRows, activityRows, aiRows, callRows] = await Promise.all([
+  const [visitRows, detailRows, complaintRows, jobCancelRows, bookingRows, activityRows, aiRows, callRows, scheduleRows] = await Promise.all([
     db.execute(sql`SELECT ${PHONE10(sql`phone`)} AS phone10, LEFT(jobDate, 10) AS jobDate FROM completed_jobs
       WHERE jobDate >= ${fromDate} AND jobDate <= ${today}`).then(rowsOf),
-    db.execute(sql`SELECT ${PHONE10(sql`customerPhone`)} AS phone10, LEFT(jobDate, 10) AS jobDate, teamName, customerRating,
+    db.execute(sql`SELECT ${PHONE10(sql`customerPhone`)} AS phone10, LEFT(jobDate, 10) AS jobDate, teamName, customerRating, bookingStatus,
         (customerComplaint IS NOT NULL AND TRIM(customerComplaint) <> '') AS complaintNote
       FROM cleaner_jobs WHERE jobDate >= ${fromDate} AND jobDate <= ${today}`).then(rowsOf),
     // Complaints (automatic quality records), same rules as the schedule cards. The table may be missing on old copies.
@@ -66,6 +68,10 @@ export async function readRiskHistories(db: Db, nowMs = Date.now()): Promise<Ris
       AND createdAt >= ${new Date(fromMs)} ORDER BY id LIMIT 100000`)),
     optional(db.execute(sql`SELECT ${PHONE10(sql`calledPhone`)} AS phone10, jobDate, firedAt, status, aiOutcome, manualOutcome FROM confirmation_calls
       WHERE jobDate >= ${fromDate}`)),
+    // Appointments on the LeadFlow schedule on past days that were not cancelled, skipped or moved: they took place.
+    db.execute(sql`SELECT bookingId, ${PHONE10(sql`customerPhone`)} AS phone10, jobDate FROM leadflow_jobs
+      WHERE jobDate >= ${fromDate} AND jobDate < ${today}
+        AND LOWER(bookingStatus) NOT IN ('cancelled', 'canceled', 'skipped', 'rescheduled', 'missing_from_launch27')`).then(rowsOf),
   ]);
 
   const histories = new Map<string, RiskHistory>();
@@ -84,13 +90,34 @@ export async function readRiskHistories(db: Db, nowMs = Date.now()): Promise<Ris
   };
   const valid = (phone: unknown) => typeof phone === "string" && phone.length === 10;
 
-  // Completed cleanings (one per customer per day).
-  for (const row of visitRows) {
-    if (!valid(row.phone10) || !isDate(row.jobDate)) continue;
-    const day = dayNumber(row.jobDate);
-    historyOf(row.phone10).visits.push(day);
+  // Cleanings, from three records (one per customer per day): the Completed Jobs list, the team app's job records, and
+  // past LeadFlow schedule appointments. Each one alone has gaps (nightly sync misses, cleanings moved to LeadFlow).
+  const bookingPhone = new Map<number, string>();
+  for (const row of bookingRows) if (valid(row.phone10)) bookingPhone.set(Number(row.id), row.phone10);
+  const found = { completedJobs: new Set<string>(), teamApp: new Set<string>(), schedule: new Set<string>() };
+  const addVisit = (source: keyof typeof found, phone: unknown, date: unknown) => {
+    if (!valid(phone) || !isDate(date) || date.slice(0, 10) > today) return;
+    found[source].add(`${phone}|${date.slice(0, 10)}`);
+  };
+  for (const row of visitRows) addVisit("completedJobs", row.phone10, row.jobDate);
+  for (const row of detailRows) if (!/^cancel/i.test(String(row.bookingStatus ?? ""))) addVisit("teamApp", row.phone10, row.jobDate);
+  for (const row of scheduleRows) addVisit("schedule", valid(row.phone10) ? row.phone10 : row.bookingId != null ? bookingPhone.get(Number(row.bookingId)) : undefined, row.jobDate);
+  const combined = new Set([...Array.from(found.completedJobs), ...Array.from(found.teamApp), ...Array.from(found.schedule)]);
+  const monthCounts = new Map<string, { completedJobs: number; teamApp: number; schedule: number; combined: number }>();
+  const countMonth = (key: string, field: "completedJobs" | "teamApp" | "schedule" | "combined") => {
+    const month = key.slice(11, 18);
+    const counts = monthCounts.get(month) ?? { completedJobs: 0, teamApp: 0, schedule: 0, combined: 0 };
+    counts[field] += 1;
+    monthCounts.set(month, counts);
+  };
+  (["completedJobs", "teamApp", "schedule"] as const).forEach(source => found[source].forEach(key => countMonth(key, source)));
+  combined.forEach(key => {
+    countMonth(key, "combined");
+    const [phone, date] = key.split("|"), day = dayNumber(date);
+    historyOf(phone).visits.push(day);
     seen("visits", day);
-  }
+  });
+  const monthly: RiskMonthlyVisits = Array.from(monthCounts.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([month, counts]) => ({ month, ...counts }));
   // Team, rating and complaint note per cleaning (several cleaners per job are merged).
   for (const row of detailRows) {
     if (!valid(row.phone10) || !isDate(row.jobDate)) continue;
@@ -113,10 +140,8 @@ export async function readRiskHistories(db: Db, nowMs = Date.now()): Promise<Ris
 
   // Whole schedule cancelled: bookings still cancelled today. The day comes from the booking's "cancel booking" activity
   // record, else from when the booking was last changed.
-  const bookingPhone = new Map<number, string>();
   const cancelledBookings = new Map<number, number>();
   for (const row of bookingRows) {
-    if (valid(row.phone10)) bookingPhone.set(Number(row.id), row.phone10);
     if (String(row.status).toLowerCase() === "cancelled" && Number.isFinite(msOf(row.updatedAt))) cancelledBookings.set(Number(row.id), dayFromMs(msOf(row.updatedAt)));
   }
   const cancelRecordDay = new Map<number, number>();
@@ -194,7 +219,7 @@ export async function readRiskHistories(db: Db, nowMs = Date.now()): Promise<Ris
     history.visits = Array.from(new Set(history.visits)).sort((a, b) => a - b);
     for (const list of [history.complaints, history.singleCancels, history.moves, history.confirmationProblems, history.wholeCancels]) list.sort((a, b) => a - b);
   });
-  return { histories, coverage, historyStart, todayDay };
+  return { histories, coverage, historyStart, todayDay, monthly };
 }
 
 /** Which history each signal needs; a signal is only tested on snapshots after that history begins. */
@@ -223,12 +248,13 @@ export type RiskReport = {
   tiers: Array<{ tier: RiskTier; count: number; left: number; rate: number | null }>;
   caught: { customersWhoLeft: number; noSnapshotBefore: number; flagged: number; red: number; medianDaysAhead: number | null; redThatLeft: number; redTotal: number };
   coverage: Array<{ key: RiskCoverageKey; label: string; from: string | null; rows: number }>;
+  monthly: RiskMonthlyVisits;
   notes: string[];
   text: string;
 };
 
 const COVERAGE_LABEL: Record<RiskCoverageKey, string> = {
-  visits: "Completed cleanings", visitDetails: "Team, rating and complaint notes per cleaning", complaints: "Complaint records",
+  visits: "Cleanings (Completed Jobs, team app and past schedule appointments combined)", visitDetails: "Team, rating and complaint notes per cleaning", complaints: "Complaint records",
   singleCancels: "Single cancelled or skipped appointments", moves: "Moved appointments", confirmationCalls: "Confirmation calls",
   wholeCancels: "Whole schedules cancelled",
 };
@@ -243,7 +269,7 @@ const median = (values: number[]) => {
 const MIN_PAIRS_FOR_RATIO = 20;
 
 /** The report itself (pure: no database). */
-export function computeRiskReport({ histories, coverage, historyStart, todayDay }: RiskHistories): RiskReport {
+export function computeRiskReport({ histories, coverage, historyStart, todayDay, monthly = [] }: RiskHistories): RiskReport {
   const newest = todayDay - LEFT_WINDOW_DAYS;
   const snapshotDays = Array.from({ length: SNAPSHOT_COUNT }, (_, index) => newest - SNAPSHOT_EVERY_DAYS * index).reverse();
   const counts = RISK_SIGNALS.map(() => ({ withCount: 0, withLeft: 0, withoutCount: 0, withoutLeft: 0 }));
@@ -304,7 +330,9 @@ export function computeRiskReport({ histories, coverage, historyStart, todayDay 
     customers: customers.size, pairs, left, baseRate: rate(left, pairs), signals, tiers,
     caught: { ...caught, medianDaysAhead: median(daysAhead), redThatLeft: tierCounts.red.left, redTotal: tierCounts.red.count },
     coverage: (Object.keys(coverage) as RiskCoverageKey[]).map(key => ({ key, label: COVERAGE_LABEL[key], from: coverage[key].from == null ? null : dateOfDay(coverage[key].from!), rows: coverage[key].rows })),
+    monthly,
     notes: [
+      `A cleaning counts if it is on the Completed Jobs list, in the team app's job records (not cancelled), or a LeadFlow schedule appointment on a past day that was not cancelled, skipped or moved.`,
       `"Left" = the whole schedule was cancelled (and not rebooked within 30 days), or no cleaning at all in the 90 days after the snapshot. Cancelling or skipping one cleaning is not "left".`,
       `A regular customer on a snapshot day = 3+ cleanings in the 120 days before, the latest within 60 days, schedule not cancelled. The same customer is counted once per snapshot.`,
       `Each signal is only tested on snapshots after its history begins (see "Tested from"). Ratios need at least ${MIN_PAIRS_FOR_RATIO} snapshots with the signal.`,
@@ -335,6 +363,9 @@ export function formatRiskReport(report: Omit<RiskReport, "text">): string {
     ``,
     `HISTORY AVAILABLE`,
     ...report.coverage.map(item => `- ${item.label}: ${item.rows} records${item.from ? `, from ${item.from}` : ", none"}`),
+    ``,
+    `CLEANINGS PER MONTH (one per customer per day: Completed Jobs / team app / schedule → combined)`,
+    ...report.monthly.map(row => `- ${row.month}: ${row.completedJobs} / ${row.teamApp} / ${row.schedule} → ${row.combined}`),
     ``,
     `NOTES`,
     ...report.notes.map(note => `- ${note}`),

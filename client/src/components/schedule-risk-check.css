@@ -31,9 +31,13 @@
 .settings-live .srk .srk-text { margin-top: 14px; }
 .settings-live .srk .srk-text summary { cursor: pointer; color: #8b8b93; font-size: 9.5px; }
 .settings-live .srk .srk-text pre { margin: 8px 0 0; padding: 10px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; border-radius: 8px; background: #141416; color: #c9c9cf; font-size: 9px; line-height: 1.45; }
+.settings-live .srk .srk-monthly .srk-table { margin-top: 8px; }
+.settings-live .srk .srk-monthly .srk-row { grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 6px 10px; }
+.settings-live .srk .srk-monthly .srk-row b { color: #f2f2f5; }
 @media (max-width: 640px) {
   .settings-live .srk .srk-actions { justify-self: start; }
   .settings-live .srk .srk-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-live .srk .srk-row { grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 6px; padding: 8px; }
   .settings-live .srk .srk-tiers { grid-template-columns: 1fr; }
+  .settings-live .srk .srk-monthly .srk-row { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 6px 8px; font-size: 9px; }
 }
