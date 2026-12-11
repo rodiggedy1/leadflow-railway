@@ -21,8 +21,9 @@ export function BookingPaymentActions({ bookingId, totalCents, holdTotalCents, p
   // Also the open appointment's own payment box: it reads the booking hold too, and would otherwise keep saying
   // "has a hold from the booking's payment section" after Cancel hold / Capture until the page is reloaded.
   const refetch = () => { void detail.refetch(); void utils.bookingPaymentAdmin.visits.forBooking.invalidate({ bookingId }); void utils.bookings.get.invalidate({ id: bookingId }); void utils.bookings.list.invalidate(); };
-  const captureHold = trpc.bookingPaymentAdmin.captureHold.useMutation({ onSuccess: refetch });
-  const cancelHold = trpc.bookingPaymentAdmin.cancelHold.useMutation({ onSuccess: refetch });
+  // Refresh on a refusal too: a hold that had already ended in Stripe is recorded as released even though Capture fails.
+  const captureHold = trpc.bookingPaymentAdmin.captureHold.useMutation({ onSuccess: refetch, onError: refetch });
+  const cancelHold = trpc.bookingPaymentAdmin.cancelHold.useMutation({ onSuccess: refetch, onError: refetch });
   const pending = captureHold.isPending || cancelHold.isPending;
   const profile = detail.data?.profile;
   const activeHold = detail.data?.authorizations.find((authorization) => authorization.status === "authorized");

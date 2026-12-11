@@ -74,6 +74,17 @@ async function paymentTargetOrThrow(bookingId: number, collecting = false) {
 function stripeFailureMessage(error: unknown, fallback: string) {
   return (error as Stripe.StripeRawError)?.message ?? fallback;
 }
+// Owner, 2026-12-11: a booking hold can end in Stripe on its own (an uncaptured hold expires after about 7 days) or be
+// cancelled there while LeadFlow still shows it active; Stripe then refuses Cancel hold and Capture. After such a refusal,
+// ask Stripe whether the hold has already ended, so LeadFlow records it as released instead of staying stuck on it.
+async function holdAlreadyEndedInStripe(stripe: Stripe, paymentIntentId: string) {
+  try {
+    return (await stripe.paymentIntents.retrieve(paymentIntentId)).status === "canceled";
+  } catch {
+    return false;
+  }
+}
+const HOLD_ALREADY_ENDED_MESSAGE = "This hold had already ended in Stripe (an unused hold expires after about 7 days), so nothing was charged. LeadFlow now shows it as released: pre-authorize or charge this cleaning from its own appointment buttons.";
 function affectedRows(result: unknown): number {
   const candidate = result as { affectedRows?: number };
   if (typeof candidate.affectedRows === "number") return candidate.affectedRows;
@@ -530,6 +541,15 @@ export const bookingPaymentAdminRouter = router({
       try {
         await captureCanonicalPaymentIntent(stripe, authorization.stripePaymentIntentId, amountCents);
       } catch (error) {
+        if (await holdAlreadyEndedInStripe(stripe, authorization.stripePaymentIntentId)) {
+          // Stripe confirms the hold had already ended: nothing can be captured from it. Record it as released.
+          await db.transaction(async tx => {
+            await tx.update(paymentAuthorizations).set({ status: "cancelled", cancelledAt: Date.now(), actionBy: agentName, errorMessage: "Hold had already ended in Stripe" }).where(eq(paymentAuthorizations.id, authorization.id));
+            await tx.update(bookingPaymentProfiles).set({ paymentStatus: "card_on_file", stripePaymentIntentId: null, authorizationExpiresAt: null, updatedAt: new Date() }).where(eq(bookingPaymentProfiles.id, profile.id));
+            await syncNativeBookingPaymentState(tx, { bookingId: booking.id, paymentStatus: "card_on_file" });
+          });
+          throw new TRPCError({ code: "CONFLICT", message: HOLD_ALREADY_ENDED_MESSAGE });
+        }
         const message = stripeFailureMessage(error, "Stripe capture failed");
         await db.transaction(async tx => {
           // Keep the durable hold active until provider outcome is verified;
@@ -594,19 +614,23 @@ export const bookingPaymentAdminRouter = router({
         });
       const stripe = getStripeClient();
       const agentName = ctx.agent?.agentName ?? "admin";
+      let alreadyEndedInStripe = false;
       try {
         await cancelCanonicalPaymentIntent(stripe, authorization.stripePaymentIntentId);
       } catch (error) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: `Stripe cancellation failed: ${stripeFailureMessage(error, "Unknown error")}`,
-        });
+        // A hold that had already ended in Stripe is released all the same (owner, 2026-12-11).
+        alreadyEndedInStripe = await holdAlreadyEndedInStripe(stripe, authorization.stripePaymentIntentId);
+        if (!alreadyEndedInStripe)
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: `Stripe cancellation failed: ${stripeFailureMessage(error, "Unknown error")}`,
+          });
       }
       const now = Date.now();
       await db.transaction(async tx => {
         await tx
           .update(paymentAuthorizations)
-          .set({ status: "cancelled", cancelledAt: now, actionBy: agentName })
+          .set({ status: "cancelled", cancelledAt: now, actionBy: agentName, ...(alreadyEndedInStripe ? { errorMessage: "Hold had already ended in Stripe" } : {}) })
           .where(eq(paymentAuthorizations.id, authorization.id));
         await tx
           .update(bookingPaymentProfiles)
