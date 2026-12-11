@@ -101,6 +101,28 @@ async function migratedCustomer(stripeCustomerId: string | null) {
   return { b, phone, name: `${name} Fictional`, visits: (await visitsOf(b)).map((row: any) => row.id) as number[] };
 }
 const card = (id: string, customer: string, last4: string, exp: [number, number], created = 0) => fake.state.methods.set(id, { id, type: "card", customer, created, card: { brand: "visa", last4, exp_month: exp[0], exp_year: exp[1] } });
+/** An ordinary LeadFlow booking (not from the migration), made through the real booking code. Invented data. */
+async function nativeBooking(paymentMethod: "card" | "invoice" = "card") {
+  const { createCanonicalBookingInput, createCanonicalPricingInput } = await import("../shared/canonicalBooking");
+  const { calculatePublicBookingPrice, PUBLIC_BOOKING_PRICING_VERSION } = await import("../shared/publicBookingPricing");
+  const { createBookingArrivalPreference } = await import("../shared/bookingArrival");
+  const { buildPreparedCanonicalBooking } = await import("./bookingsService");
+  const { persistCanonicalBooking } = await import("./canonicalBookingPersistence");
+  const n = ++seq, phone = newPhone();
+  const draft: any = { serviceId: "standard", pricingMode: "home", bedrooms: 2, bathrooms: 1, homeType: "House", maidCount: 1, hourCount: 1, condition: 6, frequency: "biweekly",
+    extras: {}, customerName: `Nina Native${n}`, customerPhone: phone, customerEmail: `nina${n}@example.invalid`, address: `${n} Native Ln, Testville, DE`,
+    requestedLocalDate: addDays(today(), 4), requestedLocalTime: "10:30", specialRequestNotes: [], arrivalPreference: createBookingArrivalPreference("exact", undefined, "10:30") };
+  const pricing = createCanonicalPricingInput(draft);
+  const key = `00000000-0000-4000-8000-${String(Date.now()).slice(-8)}${String(n).padStart(4, "0")}`;
+  const { idempotencyKey: _k, ...canonical } = createCanonicalBookingInput(draft, { idempotencyKey: key, surface: "popup", acceptedPricingVersion: PUBLIC_BOOKING_PRICING_VERSION,
+    acceptedTotalCents: calculatePublicBookingPrice(pricing).firstCleaningTotalCents });
+  const built = buildPreparedCanonicalBooking({ ...canonical, idempotencyKey: key, pricing: { ...pricing, extras: [...pricing.extras], arrivalPreference: draft.arrivalPreference } } as never,
+    { nowMs: Date.now(), timeZone: "America/New_York" });
+  if (built.type !== "ready") throw new Error("not ready");
+  const { bookingId } = await persistCanonicalBooking(db, built.prepared, { paymentMethod, funnelSource: "internal", bookingSource: "popup", funnelStage: "booked",
+    initialBookingStatus: "needs_attention", bookedByAgentId: 7, bookedByAgentName: "Jane Office (fictional)" } as never);
+  return { b: bookingId, phone, email: `nina${n}@example.invalid` };
+}
 const FUTURE: [number, number] = [12, new Date().getFullYear() + 3];
 const PAST: [number, number] = [1, new Date().getFullYear() - 1];
 
@@ -214,6 +236,54 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     // Undo still works for a card found this way.
     expect((await api.undoCards({ bookingIds: [noId.b], confirmed: true }))[0]).toMatchObject({ result: "undone" });
     expect(await profileOf(noId.b)).toMatchObject({ paymentStatus: "not_started", stripeCustomerId: null, stripePaymentMethodId: null });
+    expect(network.calls).toEqual([]);
+  });
+
+  it("Owner, 2026-12-11: every LeadFlow card booking without a card is checked too, not only migrated ones (like Nancy): found by email, brought over, undone exactly", async () => {
+    // A LeadFlow booking with no card; her card is on a Stripe record with her email.
+    const plain = await nativeBooking();
+    fake.state.customers.set("cus_native_plain", { id: "cus_native_plain", email: plain.email, invoice_settings: { default_payment_method: "pm_native_plain" } });
+    card("pm_native_plain", "cus_native_plain", "5151", FUTURE, 10);
+    // A LeadFlow booking whose card link was sent but never finished (setup started): it can take the card too.
+    const linkSent = await nativeBooking();
+    await db.update(bookingPaymentProfiles).set({ paymentStatus: "setup_pending", stripeCustomerId: "cus_lf_setup", stripeSetupIntentId: "seti_unfinished" }).where(eq(bookingPaymentProfiles.bookingId, linkSent.b));
+    fake.state.customers.set("cus_native_link", { id: "cus_native_link", email: linkSent.email, invoice_settings: {} });
+    card("pm_native_link", "cus_native_link", "5252", FUTURE, 10);
+    const linkSentBefore = await profileOf(linkSent.b);
+    // Not listed: a LeadFlow booking that already has its card, an invoice booking, a cancelled booking.
+    const hasCard = await nativeBooking();
+    await db.update(bookingPaymentProfiles).set({ paymentStatus: "card_on_file", stripeCustomerId: "cus_has", stripePaymentMethodId: "pm_has", cardLast4: "1212" }).where(eq(bookingPaymentProfiles.bookingId, hasCard.b));
+    const invoice = await nativeBooking("invoice");
+    const cancelled = await nativeBooking();
+    await db.update(bookings).set({ status: "cancelled" }).where(eq(bookings.id, cancelled.b));
+
+    const api = await migration();
+    const checked = await api.checkCards();
+    const row = (b: number) => checked.rows.find((item: any) => item.bookingId === b);
+    expect(row(plain.b)).toMatchObject({ status: "ready", card: { last4: "5151" } });
+    expect(row(linkSent.b)).toMatchObject({ status: "ready", card: { last4: "5252" } });
+    for (const b of [hasCard.b, invoice.b, cancelled.b]) expect(row(b)).toBeUndefined();
+    expect(JSON.stringify(checked)).not.toMatch(/pm_|cus_|seti_/);
+    expect(stripeWrites()).toEqual([]);
+
+    const outcomes = await api.bringOverCards({ bookingIds: [plain.b, linkSent.b, hasCard.b, invoice.b, cancelled.b], confirmed: true });
+    expect(outcomes.map((outcome: any) => [outcome.bookingId, outcome.result])).toEqual([[plain.b, "brought_over"], [linkSent.b, "brought_over"]]);
+    expect(await profileOf(plain.b)).toMatchObject({ paymentStatus: "card_on_file", stripeCustomerId: "cus_native_plain", stripePaymentMethodId: "pm_native_plain", cardLast4: "5151" });
+    expect(await bookingOf(plain.b)).toMatchObject({ paymentStatus: "card_on_file" });
+    expect(await profileOf(hasCard.b)).toMatchObject({ stripePaymentMethodId: "pm_has" }); // untouched
+    // Brought-over LeadFlow bookings stay on the list (with Undo), as on file.
+    const after = await api.checkCards();
+    expect(after.rows.find((item: any) => item.bookingId === plain.b)).toMatchObject({ status: "on_file", card: { last4: "5151" } });
+
+    // An ordinary LeadFlow booking isn't billed through Launch27: its card can be pre-authorized right away.
+    const { billedThroughLaunch27 } = await import("./launch27CardMigration");
+    expect(await billedThroughLaunch27(db, await bookingOf(plain.b))).toBe(false);
+
+    // Undo puts the unfinished card link back exactly.
+    expect((await api.undoCards({ bookingIds: [linkSent.b], confirmed: true }))[0]).toMatchObject({ result: "undone" });
+    const restored = await profileOf(linkSent.b);
+    for (const field of ["paymentStatus", "stripeCustomerId", "stripeSetupIntentId", "stripePaymentMethodId", "cardLast4", "consentVersion"])
+      expect([field, restored[field]]).toEqual([field, linkSentBefore[field]]);
     expect(network.calls).toEqual([]);
   });
 

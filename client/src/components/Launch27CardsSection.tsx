@@ -72,11 +72,11 @@ export default function Launch27CardsSection() {
 
     <section className="settings-card" aria-label="Launch27 cards">
       <header><div><span>Cards</span><h2>Bring Launch27 cards into LeadFlow</h2>
-        <p>Check cards looks up each migrated customer's card in Stripe (a card they saved in LeadFlow first, else their Launch27 default card) and changes nothing. Bring over makes a ready card the booking's card on file: nothing is charged and nothing is sent.</p></div>
+        <p>Check cards looks up the card in Stripe for each migrated customer and every LeadFlow card booking that has no card yet (a card they saved in LeadFlow first, else their Launch27 card, else a card on their other Stripe records with the same email) and changes nothing. Bring over makes a ready card the booking's card on file: nothing is charged and nothing is sent.</p></div>
         <button type="button" className="settings-save" disabled={check.isPending} onClick={runCheck}>{check.isPending ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}Check cards</button>
       </header>
       {data && <>
-        <p style={{ margin: "0 0 10px" }}>{data.rows.length} migrated customer{data.rows.length === 1 ? "" : "s"}: {ORDER.map(status => `${data.totals[status]} ${STATUS[status].label.toLowerCase()}`).join(" · ")}.</p>
+        <p style={{ margin: "0 0 10px" }}>{data.rows.length} booking{data.rows.length === 1 ? "" : "s"}: {ORDER.map(status => `${data.totals[status]} ${STATUS[status].label.toLowerCase()}`).join(" · ")}.</p>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "0 0 10px" }}>
           {(["all", ...ORDER] as const).map(value => <button key={value} type="button" className={`settings-quiet ${filter === value ? "is-active" : ""}`} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === "all" ? "All" : STATUS[value].label}</button>)}
           <button type="button" className="settings-quiet" disabled={!ready.length} onClick={() => setSelected(ready)}>Select all ready ({ready.length})</button>
