@@ -94,14 +94,15 @@ describe("smart schedule cards: reads only", () => {
 const risk = (extra: Partial<ScheduleAppointmentRisk> = {}): ScheduleAppointmentRisk => ({ jobId: 1, tier: "green", overdueWeeks: null, daysSinceLast: 14, usualGapDays: 14, newCleaningNumber: null, complaint: false, ...extra });
 
 describe("smart schedule cards: may-leave score", () => {
-  it("an overdue regular is red, tagged first with how many weeks, explained, and in May leave and At risk", () => {
-    const smart = cardSmarts(job({ driveTimeSecs: 2700 }), { ...base, isVip: true, cardMissing: true }, risk({ tier: "red", overdueWeeks: 3, daysSinceLast: 35, usualGapDays: 14 }));
-    expect(smart.health).toBe("red");
-    expect(labels(smart)[0]).toBe("Overdue 3 wks");
-    expect(smart.tags[0]).toMatchObject({ key: "overdue", tone: "red" });
-    expect(smart.reasons[smart.reasons.length - 1]).toBe("35 days since their last cleaning; they usually book every 14 days. About half of overdue regulars leave within 90 days.");
-    expect(smart.spotlight).toEqual(expect.arrayContaining(["may_leave", "risk"]));
-    expect(labels(cardSmarts(job(), null, risk({ tier: "red", overdueWeeks: 1 })))).toEqual(["Overdue 1 wk"]);
+  it("a customer back after a long gap gets a calm amber note, not red, and is not in May leave or At risk", () => {
+    const smart = cardSmarts(job(), base, risk({ tier: "red", overdueWeeks: 3, daysSinceLast: 35, usualGapDays: 14 }));
+    expect(smart).toMatchObject({ health: "amber", tags: [{ key: "returning", label: "Back after 5 wks", tone: "amber" }] });
+    expect(smart.reasons).toEqual(["Back after a long gap: last cleaning 35 days ago, they usually come every 14 days. Worth making this one go well."]);
+    expect(smart.spotlight).toEqual([]);
+    expect(labels(cardSmarts(job(), null, risk({ tier: "red", overdueWeeks: 1, daysSinceLast: null })))).toEqual(["Back after a long gap"]);
+    // It sits with the informational tags, after real problems.
+    const busy = cardSmarts(job({ driveTimeSecs: 2700 }), { ...base, cardMissing: true }, risk({ tier: "red", overdueWeeks: 3, daysSinceLast: 35 }));
+    expect(labels(busy)).toEqual(["No card", "45 min drive", "Back after 5 wks"]);
   });
 
   it("a new customer's 2nd to 4th cleaning says which one, amber, in May leave and New", () => {
@@ -127,6 +128,7 @@ describe("smart schedule cards: may-leave score", () => {
     expect(cardSmarts(job(), base, null)).toEqual(cardSmarts(job(), base));
     const complaint = { ...base, complaint: { daysAgo: 3, teamId: null, teamName: null, teamAttributable: false, category: "other", quote: null } };
     expect(cardSmarts(job(), complaint, risk({ tier: "amber", complaint: true }))).toMatchObject({ health: "red", spotlight: expect.arrayContaining(["complaints", "risk", "may_leave"]) });
+    expect(cardSmarts(job(), base, risk({ tier: "red", overdueWeeks: 4, daysSinceLast: 42, newCleaningNumber: 3 }))).toMatchObject({ health: "amber", spotlight: expect.arrayContaining(["may_leave", "new"]) });
   });
 
   it("a complaint note with no complaint record explains the amber edge", () => {
