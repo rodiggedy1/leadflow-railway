@@ -38,12 +38,14 @@ describe("CommandChatExactLive quoted replies", () => {
     expect(pageSource).toContain("replyToAuthor: sentReplyTarget?.author,");
   });
 
-  it("renders the persisted quote below the reply response and any attachments", () => {
+  // Command Chat polish (owner-approved 2026-12-12): the quote now sits ABOVE the reply as one quiet line (was below).
+  it("renders the persisted quote above the reply response, with the actions after it", () => {
     const responseBubble = '<p>{renderMessageBody(message.body, mentionPattern)}</p>';
     const quoteReference = 'className="ccc-live-quoted-reply"';
-    const messageTools = 'className="ccc-live-message-tools"';
+    const messageTools = 'className="ccc-live-message-tools ccc-live-hover-tools"';
     expect(pageSource.indexOf(responseBubble)).toBeGreaterThan(-1);
-    expect(pageSource.indexOf(quoteReference)).toBeGreaterThan(pageSource.indexOf(responseBubble));
-    expect(pageSource.indexOf(messageTools)).toBeGreaterThan(pageSource.indexOf(quoteReference));
+    expect(pageSource.indexOf(quoteReference)).toBeGreaterThan(-1);
+    expect(pageSource.indexOf(quoteReference)).toBeLessThan(pageSource.indexOf(responseBubble));
+    expect(pageSource.indexOf(messageTools)).toBeGreaterThan(pageSource.indexOf(responseBubble));
   });
 });

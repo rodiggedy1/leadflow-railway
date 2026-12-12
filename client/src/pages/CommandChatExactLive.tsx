@@ -33,6 +33,7 @@ import {
   Loader2,
   Megaphone,
   MessageSquare,
+  MessageSquareText,
   Mic,
   Paperclip,
   Pencil,
@@ -40,6 +41,7 @@ import {
   PhoneCall,
   Pin,
   Play,
+  Reply,
   Plus,
   RefreshCw,
   Send,
@@ -59,7 +61,7 @@ import { useTabLeader } from "@/hooks/useTabLeader";
 import { IssueEngineOverlay } from "@/components/IssueEngineOverlay";
 import AllThreadsPanel from "@/components/AllThreadsPanel";
 import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEditor, CommandChatSlackProvider, DirectMessageList, DirectMessagePanel, TeamChatSearchPanel, channelDesktopAlerts, chatMessageFlags, directMessageDesktopAlerts, firstLine, isMyChatName, useDesktopAlerts, useUnreadTabTitle, type ChatPresence, type TeamChatSearchResult } from "@/components/CommandChatSlack";
-import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
+import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
@@ -101,6 +103,8 @@ type ChannelMessage = {
   threadParentBody: string | null;
   threadParentFrom: string | null;
   replyCount: number;
+  lastReplyAt?: number | null;
+  replyAuthors?: string[];
 };
 
 type QuoteReplyTarget = {
@@ -2189,8 +2193,9 @@ function PhotoLightbox({ url, onClose }: { url: string; onClose: () => void }) {
   return <div className="ccc-live-photo-lightbox" onMouseDown={onClose} onKeyDown={(event) => { if (event.key === "Escape") onClose(); }} role="dialog" aria-modal="true" aria-label="Command attachment preview" tabIndex={-1} ref={(element) => element?.focus()}><button type="button" aria-label="Close photo" onMouseDown={(event) => event.stopPropagation()} onClick={onClose}><X /></button><img src={commandAttachmentUrl(url)} alt="Full-size command attachment" onMouseDown={(event) => event.stopPropagation()} /></div>;
 }
 
-function LiveMessage({ message, callerName, photoUrl, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlert, reactions, onOpenPhoto, onThread, onReply, onReaction }: { message: ChannelMessage; callerName: string; photoUrl: string | null; voiceCallIdentityByVapiId: Map<string, VoiceCallerIdentity>; voiceCallEvidenceByVapiId: Map<string, VoiceCallEvidence>; mentionPattern: RegExp | null; superAlert: boolean; reactions: Record<string, { count: number; names: string[] }>; onOpenPhoto: (url: string) => void; onThread: () => void; onReply: () => void; onReaction: (emoji: string) => void }) {
+function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlert, reactions, onOpenPhoto, onThread, onReply, onReaction }: { message: ChannelMessage; callerName: string; photoUrl: string | null; photoMap: Record<string, string | null>; grouped?: boolean; voiceCallIdentityByVapiId: Map<string, VoiceCallerIdentity>; voiceCallEvidenceByVapiId: Map<string, VoiceCallEvidence>; mentionPattern: RegExp | null; superAlert: boolean; reactions: Record<string, { count: number; names: string[] }>; onOpenPhoto: (url: string) => void; onThread: () => void; onReply: () => void; onReaction: (emoji: string) => void }) {
   const [editing, setEditing] = useState(false);
+  const { pinnedMessageIds } = useCommandChatExtras();
   const mine = message.from === callerName;
   const team = message.role === "agent" && !mine;
   const system = message.role === "system";
@@ -2218,14 +2223,45 @@ function LiveMessage({ message, callerName, photoUrl, voiceCallIdentityByVapiId,
   if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return <div id={`ccc-command-message-${message.id}`}><ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} /></div>;
   if (confirmationReply) return <ConfirmationReplyCard alert={confirmationReply} timestamp={message.ts} />;
   if (resolvedCallHandoff) return <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence} timestamp={message.ts} />;
+  // Command Chat polish (owner-approved 2026-12-12): alarms and longer notices read as a card; short notices keep the pill.
+  const systemAlert = system ? systemAlertView(message.body) : null;
+  if (systemAlert) return <SystemAlertCard alert={systemAlert} timestamp={message.ts} />;
   if (system) return <div className="ccc-message ccc-message-system"><span><Activity />{renderMessageBody(message.body)}<time>{formatTime(message.ts)}</time></span></div>;
   // Command Chat (owner-approved 2026-12-12): deleted messages keep their place (and their thread) but not their words.
-  if (chatMessageFlags(message.metadata).deleted) return <DeletedLiveMessage message={message} mine={mine} team={team} photoUrl={photoUrl} onThread={onThread} />;
-  return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ${superAlert ? "ccc-live-super-alert-message" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div><div className="ccc-message-meta"><strong>{message.from}</strong><em>{team ? "Team" : mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge"><Zap />Super Alert</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>{editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} /> : <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}{message.replyToBody && <button type="button" className="ccc-live-quoted-reply" onClick={onThread}>Replying to {message.replyToAuthor}: {message.replyToBody}</button>}<div className="ccc-live-message-tools">{Object.entries(reactions).map(([emoji, value]) => <button type="button" key={emoji} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}<button type="button" onClick={() => onReaction("👍")}>👍</button><ReactionPicker onPick={onReaction} /><button type="button" className="ccc-live-quote-reply-action" onClick={onReply}>Reply</button><button type="button" onClick={onThread}>Thread {message.replyCount > 0 && <b>{message.replyCount}</b>}</button><PinMessageButton messageId={message.id} />{!editing && <ChatMessageChangeTools message={message} scope="channel" onEdit={() => setEditing(true)} />}</div></div></article>;
+  if (chatMessageFlags(message.metadata).deleted) return <DeletedLiveMessage message={message} mine={mine} team={team} photoUrl={photoUrl} photoMap={photoMap} grouped={grouped} onThread={onThread} />;
+  const reactionEntries = Object.entries(reactions);
+  const pinned = pinnedMessageIds.has(message.id);
+  return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ${superAlert ? "ccc-live-super-alert-message" : ""}${grouped ? " is-grouped" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div>{grouped
+    ? <div className="ccc-message-meta ccc-live-grouped-meta"><time>{formatTime(message.ts)}</time></div>
+    : <div className="ccc-message-meta"><strong>{message.from}</strong><em>{team ? "Team" : mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge"><Zap />Super Alert</em>}{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>}
+    {message.replyToBody && <button type="button" className="ccc-live-quoted-reply" onClick={onThread} title={`Replying to ${message.replyToAuthor ?? "a message"}: ${message.replyToBody}`}><b>{message.replyToAuthor}</b><span>{message.replyToBody}</span></button>}
+    {editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} /> : <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}{grouped && (pinned || chatMessageFlags(message.metadata).editedAt) && <div className="ccc-live-grouped-notes">{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<ChatEditedMark metadata={message.metadata} /></div>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}
+    {reactionEntries.length > 0 && <div className="ccc-live-reaction-strip">{reactionEntries.map(([emoji, value]) => <button type="button" key={emoji} className={value.names.includes(callerName) ? "is-mine" : undefined} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}</div>}
+    {message.replyCount > 0 && <ThreadSummaryButton count={message.replyCount} lastReplyAt={message.lastReplyAt} authors={message.replyAuthors ?? []} photoMap={photoMap} onOpen={onThread} />}
+    {/* Command Chat polish (owner-approved 2026-12-12): the actions float beside the message on hover (always shown on touch screens). */}
+    <div className="ccc-live-message-tools ccc-live-hover-tools" role="toolbar" aria-label="Message actions"><button type="button" onClick={() => onReaction("👍")}>👍</button><ReactionPicker onPick={onReaction} /><button type="button" className="ccc-live-quote-reply-action" onClick={onReply} aria-label="Reply" title="Reply with a quote"><Reply /></button><button type="button" className="ccc-live-thread-action" onClick={onThread} aria-label="Thread" title="Reply in thread"><MessageSquareText /></button><PinMessageButton messageId={message.id} />{!editing && <ChatMessageChangeTools message={message} scope="channel" onEdit={() => setEditing(true)} />}</div></div></article>;
 }
 
-function DeletedLiveMessage({ message, mine, team, photoUrl, onThread }: { message: ChannelMessage; mine: boolean; team: boolean; photoUrl: string | null; onThread: () => void }) {
-  return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ccc-live-deleted-message`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div><div className="ccc-message-meta"><strong>{message.from}</strong><time>{formatTime(message.ts)}</time></div><ChatDeletedBody from={message.from} metadata={message.metadata} />{message.replyCount > 0 && <div className="ccc-live-message-tools"><button type="button" onClick={onThread}>Thread <b>{message.replyCount}</b></button></div>}</div></article>;
+function DeletedLiveMessage({ message, mine, team, photoUrl, photoMap, grouped, onThread }: { message: ChannelMessage; mine: boolean; team: boolean; photoUrl: string | null; photoMap: Record<string, string | null>; grouped: boolean; onThread: () => void }) {
+  return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ccc-live-deleted-message${grouped ? " is-grouped" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div><div className="ccc-message-meta"><strong>{message.from}</strong><time>{formatTime(message.ts)}</time></div><ChatDeletedBody from={message.from} metadata={message.metadata} />{message.replyCount > 0 && <ThreadSummaryButton count={message.replyCount} lastReplyAt={message.lastReplyAt} authors={message.replyAuthors ?? []} photoMap={photoMap} onOpen={onThread} />}</div></article>;
+}
+
+// Command Chat polish (owner-approved 2026-12-12): "3 replies · Last reply 9:31 AM" with the repliers' faces.
+function ThreadSummaryButton({ count, lastReplyAt, authors, photoMap, onOpen }: { count: number; lastReplyAt: number | null | undefined; authors: string[]; photoMap: Record<string, string | null>; onOpen: () => void }) {
+  const text = threadSummaryText(count, lastReplyAt);
+  return <button type="button" className="ccc-live-thread-summary" onClick={onOpen} aria-label={`${text.count}${text.last ? `, ${text.last.toLowerCase()}` : ""}. Open the thread`}>
+    {authors.length > 0 && <span className="ccc-live-thread-faces">{authors.map((name) => <Avatar key={name} name={name} photoUrl={photoMap[name] ?? null} className="ccc-live-thread-face" />)}</span>}
+    <strong>{text.count}</strong>{text.last && <span>{text.last}</span>}<ChevronRight />
+  </button>;
+}
+
+// Command Chat polish (owner-approved 2026-12-12): channel notices as a two-line card (display only; the message is unchanged).
+function SystemAlertCard({ alert, timestamp }: { alert: NonNullable<ReturnType<typeof systemAlertView>>; timestamp: number }) {
+  return <div className={`ccc-live-system-card is-${alert.tone}`} role="note">
+    <header>{alert.tone === "urgent" ? <AlertTriangle /> : <Activity />}<strong>{alert.title}</strong><time>{formatTime(timestamp)}</time></header>
+    {alert.lines.map((line, index) => <p key={index}>{renderMessageBody(line)}</p>)}
+    {alert.quote && <blockquote title={alert.quote}>{alert.quote}</blockquote>}
+  </div>;
 }
 
 function formatCallDuration(seconds: number | null) {
@@ -2395,6 +2431,15 @@ function TeamSmsFeedMessage({ event, onOpen }: { event: TeamSmsStreamEvent; onOp
   return <article className="ccc-group-message ccc-group-message-team ccc-group-message-left ccc-live-team-sms-message"><span className="ccc-group-avatar ccc-group-avatar-team"><Users /></span><div><div className="ccc-message-meta"><strong>{name}</strong><time>{formatTime(timestamp)}</time></div><button type="button" className="ccc-live-team-sms-card" onClick={onOpen} aria-label={`Open and reply to ${name}`}><p>{renderMessageBody(body)}</p><span className="ccc-live-team-reply-hint"><MessageSquare />Reply</span></button><div className="ccc-live-team-sms-reactions" aria-label="Team message reactions"><span><Heart fill="currentColor" /> <b>3</b></span><span><Users /></span></div></div></article>;
 }
 
+/** A normal person-written message (not a notice, task card, call card or confirmation), so it can be grouped. */
+function isPlainChatMessage(message: ChannelMessage) {
+  return message.role !== "system"
+    && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION
+    && message.quickAction !== "announce_booking"
+    && !confirmationReplyFromMessage(message)
+    && !callHandoffFromMessage(message);
+}
+
 const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
   messagesLoading: boolean;
   unreadAnchorId: number | null;
@@ -2416,7 +2461,18 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
 }) {
   if (messagesLoading) return <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading channel…</div>;
   if (timeline.length === 0) return <div className="ccc-live-empty"><MessageSquare />No messages match this view.</div>;
-  return <>{timeline.map((entry) => entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}</Fragment> : <TeamSmsFeedMessage key={entry.id} event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />)}</>;
+  // Command Chat polish (owner-approved 2026-12-12): back-to-back messages from one person within 5 minutes share one name and photo.
+  const groupedIds = new Set<number>();
+  for (let index = 1; index < timeline.length; index += 1) {
+    const previous = timeline[index - 1];
+    const entry = timeline[index];
+    if (previous.kind !== "internal" || entry.kind !== "internal") continue;
+    if (entry.message.id === unreadAnchorId || seenBy?.messageId === previous.message.id) continue;
+    if (superAlertMessageIdSet.has(previous.message.id) || superAlertMessageIdSet.has(entry.message.id)) continue;
+    if (!isPlainChatMessage(previous.message) || !isPlainChatMessage(entry.message)) continue;
+    if (groupsWithPrevious(previous.message, entry.message)) groupedIds.add(entry.message.id);
+  }
+  return <>{timeline.map((entry) => entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}</Fragment> : <TeamSmsFeedMessage key={entry.id} event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />)}</>;
 });
 
 

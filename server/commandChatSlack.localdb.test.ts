@@ -4,6 +4,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
+import { and, eq, inArray } from "drizzle-orm";
+import { opsChatMessages } from "../drizzle/schema";
 import * as chat from "./commandChatSlack";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
@@ -262,5 +264,23 @@ run("Command Chat Slack-style basics on a real local database", () => {
     await expect(chat.removeChannelPin(db, { pinId: pins[0].id }, TEST_CHANNEL)).rejects.toMatchObject({ code: "NOT_FOUND" });
     // A pin from another channel can't be removed through this one.
     await expect(chat.removeChannelPin(db, { pinId: pins[1].id }, "command")).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+  it("polish: the thread summary reads who replied and when with the same query the channel list uses", async () => {
+    const t = (min: number) => new Date(Date.UTC(2026, 11, 12, 15, min));
+    await insertMessage({ id: MSG + 500, channel: TEST_CHANNEL, authorName: "Ann Example", body: "Parent message", createdAt: t(0) });
+    await insertMessage({ id: MSG + 501, channel: TEST_CHANNEL, authorName: "Bob Sample", body: "first reply", threadParentId: MSG + 500, createdAt: t(1) });
+    await insertMessage({ id: MSG + 502, channel: TEST_CHANNEL, authorName: "Cat Owner", body: "second reply", threadParentId: MSG + 500, createdAt: t(3) });
+    await insertMessage({ id: MSG + 503, channel: TEST_CHANNEL, authorName: "Bob Sample", body: "third reply", threadParentId: MSG + 500, createdAt: t(5) });
+    // A reply in another channel never counts.
+    await insertMessage({ id: MSG + 504, channel: "command-other-invented", authorName: "Dee Former", body: "elsewhere", threadParentId: MSG + 500, createdAt: t(9) });
+    const replyRows = await db
+      .select({ threadParentId: opsChatMessages.threadParentId, authorName: opsChatMessages.authorName, createdAt: opsChatMessages.createdAt })
+      .from(opsChatMessages)
+      .where(and(eq(opsChatMessages.channel, TEST_CHANNEL), inArray(opsChatMessages.threadParentId, [MSG + 500])));
+    expect(replyRows).toHaveLength(3);
+    const summary = chat.threadReplySummaries(replyRows).get(MSG + 500);
+    // Newest reply wins (compared with what the database returned, so the test does not depend on the clock's time zone).
+    expect(summary?.lastReplyAt).toBe(Math.max(...replyRows.map((row: { createdAt: Date }) => row.createdAt.getTime())));
+    expect(summary?.authors).toEqual(["Bob Sample", "Cat Owner"]);
   });
 });

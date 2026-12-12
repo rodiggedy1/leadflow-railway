@@ -909,9 +909,11 @@ export const opsChatRouter = router({
       const rootMsgs = msgs.filter(m => !m.threadParentId);
       const rootIds = rootMsgs.map(m => m.id);
       const replyCounts: Record<number, number> = {};
+      // Command Chat polish (owner-approved 2026-12-12): who replied and when, for the "3 replies · last reply" line.
+      let replySummaries = new Map<number, slackChat.ThreadReplySummary>();
       if (rootIds.length > 0) {
         const replyRows = await db
-          .select({ threadParentId: opsChatMessages.threadParentId })
+          .select({ threadParentId: opsChatMessages.threadParentId, authorName: opsChatMessages.authorName, createdAt: opsChatMessages.createdAt })
           .from(opsChatMessages)
           .where(
             and(
@@ -922,6 +924,7 @@ export const opsChatRouter = router({
         for (const r of replyRows) {
           if (r.threadParentId) replyCounts[r.threadParentId] = (replyCounts[r.threadParentId] ?? 0) + 1;
         }
+        replySummaries = slackChat.threadReplySummaries(replyRows);
       }
 
       // Fetch parent message body/author for thread replies so the main feed
@@ -1021,6 +1024,8 @@ export const opsChatRouter = router({
         threadParentBody: m.threadParentId ? (parentMap.get(m.threadParentId)?.body ?? null) : null,
         threadParentFrom: m.threadParentId ? (parentMap.get(m.threadParentId)?.authorName ?? null) : null,
         replyCount: m.threadParentId ? 0 : (replyCounts[m.id] ?? 0),
+        lastReplyAt: m.threadParentId ? null : (replySummaries.get(m.id)?.lastReplyAt ?? null),
+        replyAuthors: m.threadParentId ? [] : (replySummaries.get(m.id)?.authors ?? []),
         lastActivityAt: (m as any).lastActivityAt ?? null,
       }));
     }),

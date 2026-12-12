@@ -417,8 +417,8 @@ export function PinMessageButton({ messageId }: { messageId: number }) {
   const { pinnedMessageIds, onPinMessage, onUnpin } = useCommandChatExtras();
   if (messageId <= 0) return null;
   const pinId = pinnedMessageIds.get(messageId);
-  return pinId ? <button type="button" className="ccc-live-pin-action is-pinned" onClick={() => onUnpin(pinId)}>Unpin</button>
-    : <button type="button" className="ccc-live-pin-action" onClick={() => onPinMessage(messageId)}>Pin</button>;
+  return pinId ? <button type="button" className="ccc-live-pin-action is-pinned" aria-label="Unpin" title="Unpin from the top of the channel" onClick={() => onUnpin(pinId)}><PinOff /></button>
+    : <button type="button" className="ccc-live-pin-action" aria-label="Pin" title="Pin to the top of the channel" onClick={() => onPinMessage(messageId)}><Pin /></button>;
 }
 
 /** Suggests names after "@" in a text box: returns the list to show and how to pick one. */
@@ -433,4 +433,66 @@ export function useMentionSuggestions(names: readonly string[], draft: string, c
     return { draft: next, caret: start + name.length + 2 };
   };
   return { suggestions, pick };
+}
+
+// ── Command Chat polish (owner-approved 2026-12-12): grouping, alert cards, thread summaries ───────────────
+
+/** Messages from the same person within this many minutes are shown as one group (one name, one photo). */
+export const CHAT_GROUP_WINDOW_MS = 5 * 60 * 1000;
+
+/** True when `current` continues `previous`'s group: same person, same kind of author, same day, within 5 minutes. */
+export function groupsWithPrevious(previous: { from: string; role: string; ts: number } | null | undefined, current: { from: string; role: string; ts: number }): boolean {
+  if (!previous) return false;
+  if (previous.from !== current.from || previous.role !== current.role) return false;
+  const gap = current.ts - previous.ts;
+  if (!(gap >= 0 && gap <= CHAT_GROUP_WINDOW_MS)) return false;
+  return new Date(previous.ts).toDateString() === new Date(current.ts).toDateString();
+}
+
+/** "3 replies" and "Last reply 9:31 AM" (or "Last reply Dec 11" on an earlier day). */
+export function threadSummaryText(count: number, lastReplyAt: number | null | undefined, now = Date.now()): { count: string; last: string | null } {
+  const countText = `${count} ${count === 1 ? "reply" : "replies"}`;
+  if (!lastReplyAt) return { count: countText, last: null };
+  const at = new Date(lastReplyAt);
+  const sameDay = at.toDateString() === new Date(now).toDateString();
+  const when = sameDay ? at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : at.toLocaleDateString([], { month: "short", day: "numeric" });
+  return { count: countText, last: `Last reply ${when}` };
+}
+
+export type SystemAlertView = { title: string; tone: "urgent" | "info"; lines: string[]; quote: string | null };
+
+// Emoji (surrogate pairs), symbol blocks, variation selectors and spaces at the start of a line.
+const LEADING_SYMBOLS = /^(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u2000-\u2BFF\uFE0F\u200D\u20E3\s])+/;
+const ALARM_TITLE = /^(UNANSWERED|OVERDUE)\s*[—–-]\s*(.+)$/i;
+
+function sentenceCase(text: string) {
+  const letters = text.replace(/[^A-Za-z]/g, "");
+  if (letters.length < 4 || letters !== letters.toUpperCase()) return text;
+  const lower = text.toLowerCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
+/**
+ * How a channel notice (unanswered-text alarm, no-show alert, …) is laid out as a card.
+ * Display only — the saved message is unchanged. Short one-line notices return null and keep the small pill.
+ */
+export function systemAlertView(body: string): SystemAlertView | null {
+  const rawLines = body.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!rawLines.length) return null;
+  const first = rawLines[0];
+  const urgentMark = /^(🚨|🔴|‼️|⚠️|❗)/.test(first);
+  let title = first.replace(LEADING_SYMBOLS, "").trim() || first;
+  const alarm = title.match(ALARM_TITLE);
+  if (alarm) title = `${alarm[1].toLowerCase() === "overdue" ? "Overdue" : "Unanswered"} text · ${alarm[2].trim().toLowerCase()}`;
+  else title = sentenceCase(title);
+  const urgent = urgentMark || Boolean(alarm) || /\b(no-show|urgent|overdue|unanswered)\b/i.test(title);
+  if (rawLines.length === 1 && !urgent && title.length <= 90) return null;
+  let quote: string | null = null;
+  const lines: string[] = [];
+  for (const line of rawLines.slice(1)) {
+    const quoted = line.match(/^["“]([\s\S]*)["”]$/);
+    if (quoted && quote === null) { quote = quoted[1].replace(LEADING_SYMBOLS, "").trim(); continue; }
+    lines.push(alarm && line === "Unknown" ? "Unknown sender" : line);
+  }
+  return { title, tone: urgent ? "urgent" : "info", lines, quote };
 }

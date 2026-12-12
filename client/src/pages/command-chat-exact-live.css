@@ -506,3 +506,80 @@
 .ccc-live-thread-entry .ccc-live-message-media button{padding:0;border:1px solid #444449;border-radius:8px;overflow:hidden;background:none}
 .ccc-live-thread-entry .ccc-live-message-media img{display:block;width:120px;height:90px;object-fit:cover}
 .ccc-live-thread-tools .ccc-live-reaction-count{color:#e6e6ea}
+/* ── Command Chat polish (owner-approved 2026-12-12): quieter messages, grouped runs, alert cards ── */
+/* Reactions people added stay visible under the message. */
+.ccc-live .ccc-live-reaction-strip{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.ccc-live .ccc-group-message-right .ccc-live-reaction-strip{justify-content:flex-end}
+.ccc-live .ccc-live-reaction-strip button{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:1px solid #3b3b40;border-radius:12px;background:#242427;color:#c9c9cf;font-size:12px;cursor:pointer;transition:background .12s,border-color .12s}
+.ccc-live .ccc-live-reaction-strip button:hover{border-color:#5a5a62;background:#2e2e32}
+.ccc-live .ccc-live-reaction-strip button.is-mine{border-color:#5b4b86;background:#2b2638;color:#e4dafb}
+/* The action buttons: icon-only, in one small floating bar. */
+.ccc-live .ccc-live-hover-tools button{justify-content:center;min-width:26px;height:26px;padding:0 5px;border:0;border-radius:7px;background:transparent;color:#b4b4bb;font-size:13px}
+.ccc-live .ccc-live-hover-tools button:hover{background:#38383d;color:#fff}
+.ccc-live .ccc-live-hover-tools button svg,.ccc-live .ccc-live-hover-tools .ccc-live-reaction-picker>button svg{width:15px;height:15px}
+.ccc-live .ccc-live-hover-tools .ccc-live-quote-reply-action{border:0;background:transparent;color:#b4b4bb}
+.ccc-live .ccc-live-hover-tools .ccc-live-quote-reply-action:hover{background:#38383d;color:#fff}
+.ccc-live .ccc-live-hover-tools .ccc-live-edit-action,.ccc-live .ccc-live-hover-tools .ccc-live-delete-action{gap:0;font-size:0}
+.ccc-live .ccc-live-hover-tools .ccc-live-edit-action svg,.ccc-live .ccc-live-hover-tools .ccc-live-delete-action svg{width:14px;height:14px}
+.ccc-live .ccc-live-hover-tools .ccc-live-delete-action:hover{background:#4a2a2c;color:#ffb3b3}
+.ccc-live .ccc-live-hover-tools .ccc-live-pin-action.is-pinned{color:#e8c36a}
+.ccc-live .ccc-live-hover-tools .ccc-live-delete-confirm{display:inline-flex;align-items:center;gap:6px;padding:0 4px 0 8px;color:#f1d0d0;font-size:12px;white-space:nowrap}
+.ccc-live .ccc-live-hover-tools .ccc-live-delete-confirm button{min-width:0;height:24px;padding:0 8px;border:1px solid #4a4a50;font-size:12px}
+.ccc-live .ccc-live-hover-tools .ccc-live-delete-confirm button.is-danger{border-color:#8a3a3a;background:#5a2224;color:#ffdede}
+.ccc-live .ccc-live-hover-tools .ccc-live-reaction-grid{top:calc(100% + 6px);bottom:auto}
+.ccc-live .ccc-live-hover-tools .ccc-live-reaction-grid button{min-width:28px;height:28px;padding:0;font-size:16px}
+@media (hover:hover){
+  .ccc-live .ccc-group-message .ccc-live-hover-tools{position:absolute;z-index:8;top:-14px;right:8px;flex-wrap:nowrap;gap:1px;margin:0;padding:3px;border:1px solid #404046;border-radius:10px;background:#26262a;box-shadow:0 8px 22px rgba(0,0,0,.42);opacity:0;pointer-events:none;transform:translateY(3px);transition:opacity .12s ease,transform .12s ease}
+  /* Other people's messages: the message box hugs its content, so the bar sits right at its top-right corner. */
+  .ccc-live .ccc-group-message-left{width:fit-content}
+  .ccc-live .ccc-group-message-left .ccc-live-hover-tools{top:-16px;right:-12px}
+  .ccc-live .ccc-group-message-left .ccc-live-hover-tools .ccc-live-reaction-grid{left:auto;right:0}
+  /* Your own messages stay on the right; their bar sits just to the left of the bubble. */
+  .ccc-live .ccc-group-message-right .ccc-live-hover-tools{top:22px;right:calc(100% + 6px)}
+  .ccc-live .ccc-group-message-right.is-grouped .ccc-live-hover-tools{top:0}
+  .ccc-live .ccc-group-message-right .ccc-live-hover-tools .ccc-live-reaction-grid{left:auto;right:0}
+  .ccc-live .ccc-group-message:hover .ccc-live-hover-tools,.ccc-live .ccc-group-message:focus-within .ccc-live-hover-tools,.ccc-live .ccc-live-hover-tools:has(.ccc-live-reaction-grid),.ccc-live .ccc-live-hover-tools:has(.ccc-live-delete-confirm){opacity:1;pointer-events:auto;transform:none}
+  .ccc-live .ccc-group-message:hover,.ccc-live .ccc-group-message:focus-within{z-index:9}
+  .ccc-widget-app.ccc-live .ccc-group-message-right{max-width:min(79%,calc(100% - 230px))}
+}
+/* 2. Back-to-back messages from one person: one name and photo, tight spacing, time on hover. */
+.ccc-live .ccc-group-message.is-grouped{margin-top:-14px}
+.ccc-live .ccc-group-message.is-grouped>.ccc-group-avatar{visibility:hidden;height:0;min-height:0;border:0;box-shadow:none}
+.ccc-live .ccc-group-message .ccc-live-grouped-meta{position:absolute;top:10px;left:0;width:40px;margin:0;justify-content:center}
+.ccc-live .ccc-group-message-right .ccc-live-grouped-meta{left:auto;right:0}
+.ccc-live .ccc-live-grouped-meta time{font-size:10px!important;opacity:0;transition:opacity .12s}
+.ccc-live .ccc-group-message.is-grouped:hover .ccc-live-grouped-meta time{opacity:1}
+.ccc-live .ccc-live-grouped-notes{display:flex;gap:8px;margin-top:3px;color:#8a8a92;font-size:10px}
+.ccc-live .ccc-group-message-right .ccc-live-grouped-notes{justify-content:flex-end}
+.ccc-live .ccc-group-message.is-grouped>div{display:flex;flex-direction:column}
+.ccc-live .ccc-group-message-right.is-grouped>div{align-items:flex-end}
+.ccc-live .ccc-live-pinned-tag{display:inline-flex;align-items:center;gap:3px;color:#d9b562!important;font-style:normal;font-size:10px!important;font-weight:700}
+.ccc-live .ccc-live-pinned-tag svg{width:10px;height:10px}
+/* 4. Reply quote: one quiet line with a colored bar, above the message. */
+.ccc-live .ccc-group-message .ccc-live-quoted-reply{display:flex;align-items:baseline;gap:6px;width:fit-content;max-width:min(100%,480px);margin:0 0 5px;padding:3px 10px 3px 8px;overflow:hidden;border:0;border-left:3px solid #7a62b8;border-radius:3px 7px 7px 3px;background:rgba(255,255,255,.035);color:#a4a4ac;font-size:12px;line-height:1.35;text-align:left;white-space:nowrap;cursor:pointer}
+.ccc-live .ccc-group-message .ccc-live-quoted-reply:hover{background:rgba(255,255,255,.06);color:#cfcfd5}
+.ccc-live .ccc-group-message .ccc-live-quoted-reply b{flex:none;color:#c9b8f2;font-weight:700}
+.ccc-live .ccc-group-message .ccc-live-quoted-reply span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ccc-live .ccc-group-message-right .ccc-live-quoted-reply{margin-left:auto;border-left:0;border-right:3px solid #4f8db0;border-radius:7px 3px 3px 7px}
+.ccc-live .ccc-group-message-right .ccc-live-quoted-reply b{color:#a9d4ee}
+/* 5. "3 replies · Last reply 9:31 AM" with the repliers' faces. */
+.ccc-live .ccc-live-thread-summary{display:flex;align-items:center;gap:7px;width:fit-content;margin-top:6px;padding:3px 8px 3px 4px;border:1px solid transparent;border-radius:8px;background:transparent;color:#9d9da5;font-size:12px;cursor:pointer;transition:background .12s,border-color .12s}
+.ccc-live .ccc-group-message-right .ccc-live-thread-summary{margin-left:auto}
+.ccc-live .ccc-live-thread-summary:hover{border-color:#3d3d43;background:#232326}
+.ccc-live .ccc-live-thread-summary strong{color:#a990ec;font-weight:700}
+.ccc-live .ccc-live-thread-summary>svg{width:13px;height:13px;opacity:0;transition:opacity .12s}
+.ccc-live .ccc-live-thread-summary:hover>svg{opacity:1}
+.ccc-live .ccc-live-thread-faces{display:inline-flex}
+.ccc-live .ccc-live-thread-face{display:inline-grid;place-items:center;width:20px;height:20px;margin-left:-5px;overflow:hidden;border:2px solid #1b1b1d;border-radius:6px;background:#343438;color:#eeeef0;font-size:7px;font-weight:800;object-fit:cover}
+.ccc-live .ccc-live-thread-face:first-child{margin-left:0}
+/* 3. Alarms and longer notices: a two-line card instead of one long pill. */
+.ccc-live .ccc-live-system-card{align-self:center;width:min(640px,100%);padding:10px 14px 11px;border:1px solid #3e3a30;border-left:3px solid #c9a24f;border-radius:10px;background:#211f1b;color:#d9d3c4}
+.ccc-live .ccc-live-system-card.is-urgent{border-color:#4a2d2d;border-left-color:#e5534b;background:#231b1c}
+.ccc-live .ccc-live-system-card header{display:flex;align-items:center;gap:8px}
+.ccc-live .ccc-live-system-card header svg{flex:none;width:15px;height:15px;color:#e0b24f}
+.ccc-live .ccc-live-system-card.is-urgent header svg{color:#ff7b72}
+.ccc-live .ccc-live-system-card header strong{color:#f3efe6;font-size:13px;font-weight:700}
+.ccc-live .ccc-live-system-card.is-urgent header strong{color:#ffd9d6}
+.ccc-live .ccc-live-system-card header time{margin-left:auto;color:#8e877a;font-size:11px}
+.ccc-live .ccc-live-system-card p{margin:4px 0 0 23px;color:#c9c2b3;font-size:12px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
+.ccc-live .ccc-live-system-card blockquote{display:-webkit-box;margin:6px 0 0 23px;padding:0 0 0 9px;overflow:hidden;border-left:2px solid #555048;color:#a59f92;font-size:12px;font-style:italic;line-height:1.4;-webkit-box-orient:vertical;-webkit-line-clamp:2}
