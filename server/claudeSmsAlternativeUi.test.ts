@@ -10,6 +10,7 @@ import { THUMBTACK_FIRST_RESPONSE_PROMPT, buildThumbtackLeadDraftContext, claude
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "../shared/csInboxPhoneNumberRouting";
 import { claudeDraftSourceSchema, reviewedClaudeSmsProvenance, smsSenderLabel, smsSenderProvenanceSchema } from "../shared/smsSenderProvenance";
 import { actualSmsTaskMessageAnchors, expandSmsTaskTimeline } from "./smsTaskTimelineUiHarness";
+import { actualSmsMedia } from "./smsMediaUiHarness";
 
 // Local actual-source controller/render gate. No router, DB, authentication,
 // provider, model, network, or real customer data is imported or invoked.
@@ -187,6 +188,8 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
     InstinctCustomerCard: () => null,
     // Command chat's AI switch (owner, 2026-12-02): its own bar, rendered as nothing in this drawer test.
     InstinctPauseBar: () => null,
+    // Photos in texts (owner-approved 2026-12-12): the actual photo helpers and components.
+    ...actualSmsMedia,
     claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSchema, getCsInboxReplyPhoneNumberIdForSelectedConversation,
     claudeInitialLeadInputSchema, claudeInitialLeadResultSchema, normalizedLeadPhone,
     claudeDraftSourceSchema, reviewedClaudeSmsProvenance, smsSenderLabel, smsSenderProvenanceSchema,
@@ -930,7 +933,72 @@ describe("typing speed: the drawn text history is kept while a reply is typed (o
     expect(messageList(w.drawn())).toBe(drawn);
     expect(source).toContain("  const messageList = useMemo(() => (\n    <div className=\"ccc-live-sms-messages\" ref={messageListRef}>");
     expect(source).toContain("  ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,\n    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors]);");
-    expect(source).toContain("    {messageList}\n    <footer>");
+    expect(source).toContain("    {messageList}\n");
+    w.dispose();
+  });
+});
+
+describe("photos in texts: the text drawer shows every photo text (owner-approved 2026-12-12)", () => {
+  const PHOTO_A = "https://media.synthetic.invalid/kitchen.jpg", PHOTO_B = "https://media.synthetic.invalid/oven.png";
+  const PHOTO_C = "https://media.synthetic.invalid/first-text", PHOTO_D = "https://media.synthetic.invalid/office-reply.jpg";
+  const photoHistory = JSON.stringify([
+    { role: "user", content: "Here is the kitchen", ts: 1800000000000, opMsgId: "OM_WITH_WORDS", media: [PHOTO_A, PHOTO_B] },
+    { role: "user", content: "", ts: 1800000000001, opMsgId: "OM_PHOTO_ONLY", media: [PHOTO_B] },
+    { role: "user", content: "", ts: 1800000000002, mediaUrls: [PHOTO_C] },
+    { role: "assistant", content: "", ts: 1800000000003, opMsgId: "OM_OUT_PHOTO", senderName: "Synthetic office", media: [PHOTO_D] },
+    { role: "assistant", content: "Thanks, got them", ts: 1800000000004, opMsgId: "OM_OUT" },
+    { role: "user", content: "   ", ts: 1800000000005 },
+  ]);
+  const list = (tree: unknown) => elements(tree).find(node => node.props.className === "ccc-live-sms-messages")!;
+  const articles = (tree: unknown) => elements(list(tree)).filter(node => node.type === "article");
+  const mediaOf = (node: unknown) => elements(node).find(child => child.type === actualSmsMedia.SmsMessageMedia);
+  const viewerOf = (tree: unknown) => elements(tree).find(node => node.type === actualSmsMedia.SmsPhotoViewer);
+  it("shows photo-only texts in order with their pictures, in both saved formats, for customer and office texts", () => {
+    const w = workspace({ history: photoHistory });
+    const shown = articles(w.render()).map(node => ({ words: elements(node).find(child => child.type === "p") ? text(elements(node).find(child => child.type === "p")) : null,
+      photos: mediaOf(node)?.props.urls ?? [], outgoing: String(node.props.className).includes("is-outgoing") }));
+    expect(shown).toEqual([
+      { words: "Here is the kitchen", photos: [PHOTO_A, PHOTO_B], outgoing: false },
+      { words: null, photos: [PHOTO_B], outgoing: false },
+      { words: null, photos: [PHOTO_C], outgoing: false },
+      { words: null, photos: [PHOTO_D], outgoing: true },
+      { words: "Thanks, got them", photos: [], outgoing: true },
+    ]);
+    expect(text(list(w.render()))).not.toContain("No text history yet.");
+    w.dispose();
+  });
+  it("opens the photo viewer from a text, moves through it and closes it, without redrawing the texts", () => {
+    const w = workspace({ history: photoHistory });
+    const drawn = list(w.drawn());
+    expect(viewerOf(w.render())).toBeUndefined();
+    mediaOf(articles(w.render())[0])!.props.onOpenPhoto({ urls: [PHOTO_A, PHOTO_B], index: 1 });
+    let viewer = viewerOf(w.render())!;
+    expect(viewer.props.viewer).toEqual({ urls: [PHOTO_A, PHOTO_B], index: 1 });
+    expect(list(w.drawn())).toBe(drawn);
+    viewer.props.onChange(0);
+    viewer = viewerOf(w.render())!;
+    expect(viewer.props.viewer).toEqual({ urls: [PHOTO_A, PHOTO_B], index: 0 });
+    viewer.props.onClose();
+    expect(viewerOf(w.render())).toBeUndefined();
+    expect(w.send).not.toHaveBeenCalled(); expect(w.workspaceSend).not.toHaveBeenCalled();
+    w.dispose();
+  });
+  it("closes an open photo when another conversation is opened", () => {
+    const w = workspace({ history: photoHistory });
+    mediaOf(articles(w.render())[1])!.props.onOpenPhoto({ urls: [PHOTO_B], index: 0 });
+    expect(viewerOf(w.render())).toBeDefined();
+    w.setSelected(conversation({ id: 77, leadName: "Other synthetic customer" }));
+    w.setDetail({ sessionId: 77, leadPhone: "+13015550123", messageHistory: history() });
+    expect(viewerOf(w.render())).toBeUndefined();
+    w.dispose();
+  });
+  it("shows Thumbtack saved-history photos the same way", () => {
+    const clicked = leadSnapshot({ sessionId: 42, negotiationId: "SYNTHETIC_NATIVE_NEGOTIATION" } as Partial<LeadSnapshot>);
+    const opened = clickedLeadDraft(clicked);
+    expect(opened.selected!.id).toBe(0);
+    const w = workspace({ selected: opened.selected!, snapshot: clicked, leadCardPhone: clicked.phone, leadDraft: opened.draft, noDetail: true,
+      thumbtackHistory: { sessionId: 42, leadPhone: "+13015550123", messageHistory: photoHistory } });
+    expect(articles(w.render()).map(node => mediaOf(node)?.props.urls ?? [])).toEqual([[PHOTO_A, PHOTO_B], [PHOTO_B], [PHOTO_C], [PHOTO_D], []]);
     w.dispose();
   });
 });

@@ -12,16 +12,19 @@ import {
   CarFront,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleCheck,
   CircleDot,
   CircleDollarSign,
   ClipboardList,
   Copy,
+  ExternalLink,
   Eye,
   Heart,
   Headphones,
   Home,
+  ImageOff,
   MapPin,
   Mail,
   MessageCircle,
@@ -205,6 +208,9 @@ type SmsInboxMessage = {
   providerMessageId?: string;
   metadata?: { opMsgId?: string; openPhoneId?: string; openPhoneMessageId?: string; providerMessageId?: string };
   smsProvenance?: unknown;
+  // Photos in texts (owner-approved 2026-12-12): saved as `media`, or `mediaUrls` on a new number's first text.
+  media?: unknown;
+  mediaUrls?: unknown;
 };
 
 type QuoteAssistantFields = {
@@ -476,6 +482,26 @@ function mediaUrls(value: string | null) {
   } catch {
     return [value];
   }
+}
+
+// Photos in texts (owner-approved 2026-12-12). A saved text keeps the links to its pictures under `media`
+// (or `mediaUrls` on the very first text from a new number). Only web links are shown, each once.
+function smsMessageMedia(message: { media?: unknown; mediaUrls?: unknown }): string[] {
+  const links = [message.media, message.mediaUrls].flatMap(value => Array.isArray(value) ? value : [])
+    .filter((value): value is string => typeof value === "string").map(value => value.trim())
+    .filter(value => /^https?:\/\//i.test(value));
+  return Array.from(new Set(links));
+}
+
+function smsMediaIsVideo(url: string) {
+  return /\.(mp4|m4v|mov|webm|3gp)(?:[?#]|$)/i.test(url);
+}
+
+// Same rule as the SMS page: our own storage and the recording service go through the media proxy.
+function smsMediaDisplayUrl(url: string) {
+  return url.includes(".r2.dev/") || url.includes("r2.cloudflarestorage.com") || url.includes("storage.vapi.ai")
+    ? `/api/media-proxy?url=${encodeURIComponent(url)}`
+    : url;
 }
 
 function commandAttachmentUrl(url: string) {
@@ -2414,6 +2440,68 @@ function ExactEmailWorkspaceOverlay({ threadId, onClose }: { threadId: string; o
   </div>;
 }
 
+function SmsMediaTile({ url, label, onOpen }: { url: string; label: string; onOpen?: () => void }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <a className="ccc-live-sms-media-missing" href={url} target="_blank" rel="noreferrer"><ImageOff aria-hidden="true" /><span><b>{smsMediaIsVideo(url) ? "Video" : "Photo"} unavailable</b><small>Open original</small></span></a>;
+  }
+  if (smsMediaIsVideo(url)) {
+    return <video className="ccc-live-sms-media-video" controls preload="metadata" src={smsMediaDisplayUrl(url)} aria-label={label} onError={() => setFailed(true)}>Your browser cannot play this video.</video>;
+  }
+  return <button type="button" className="ccc-live-sms-media-photo" onClick={onOpen} aria-label={`Open ${label.toLowerCase()}`} title="Click to enlarge">
+    <img src={smsMediaDisplayUrl(url)} alt={label} loading="lazy" decoding="async" onError={() => setFailed(true)} />
+  </button>;
+}
+
+// The pictures of one text, under its words: one large photo, or a neat grid for several. Videos play in place.
+function SmsMessageMedia({ urls, onOpenPhoto }: { urls: string[]; onOpenPhoto: (viewer: { urls: string[]; index: number }) => void }) {
+  const photos = urls.filter(url => !smsMediaIsVideo(url));
+  return <div className={`ccc-live-sms-media is-count-${Math.min(urls.length, 4)}`} aria-label={urls.length === 1 ? "1 attachment" : `${urls.length} attachments`}>
+    {urls.map(url => {
+      const photoIndex = photos.indexOf(url);
+      const label = smsMediaIsVideo(url) ? "Video sent by text" : photos.length > 1 ? `Photo ${photoIndex + 1} of ${photos.length}` : "Photo sent by text";
+      return <SmsMediaTile key={url} url={url} label={label} onOpen={() => onOpenPhoto({ urls: photos, index: photoIndex })} />;
+    })}
+  </div>;
+}
+
+// Full-screen photo viewer: previous/next, "2 of 4", arrow keys, Escape, and the original picture.
+function SmsPhotoViewer({ viewer, onChange, onClose }: { viewer: { urls: string[]; index: number }; onChange: (index: number) => void; onClose: () => void }) {
+  const { urls, index } = viewer;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
+  const latest = useRef({ index, count: urls.length, onChange, onClose });
+  latest.current = { index, count: urls.length, onChange, onClose };
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      const { index: current, count, onChange: change, onClose: close } = latest.current;
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
+      else if (event.key === "ArrowLeft" && current > 0) { event.preventDefault(); change(current - 1); }
+      else if (event.key === "ArrowRight" && current < count - 1) { event.preventDefault(); change(current + 1); }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => { window.removeEventListener("keydown", onKeyDown, true); opener?.focus(); };
+  }, []);
+  const url = urls[index];
+  if (!url) return null;
+  // Rendered outside the drawer; clicks must not reach the drawer's own close-on-outside-click.
+  return createPortal(<div className="ccc-live-sms-photo-viewer" role="dialog" aria-modal="true" aria-label="Photo viewer"
+    onMouseDown={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}>
+    {brokenUrl === url
+      ? <a className="ccc-live-sms-photo-viewer-missing" href={url} target="_blank" rel="noreferrer"><ImageOff aria-hidden="true" /><b>Photo unavailable</b><small>Open original</small></a>
+      : <img key={url} src={smsMediaDisplayUrl(url)} alt={urls.length > 1 ? `Photo ${index + 1} of ${urls.length}` : "Photo sent by text"} onError={() => setBrokenUrl(url)} />}
+    <div className="ccc-live-sms-photo-viewer-bar">
+      {urls.length > 1 && <span aria-live="polite">{index + 1} of {urls.length}</span>}
+      <a href={url} target="_blank" rel="noreferrer" aria-label="Open original photo" title="Open original"><ExternalLink /></a>
+      <button ref={closeRef} type="button" aria-label="Close photo" title="Close (Esc)" onClick={onClose}><X /></button>
+    </div>
+    {index > 0 && <button type="button" className="ccc-live-sms-photo-viewer-previous" aria-label="Previous photo" onClick={() => onChange(index - 1)}><ChevronLeft /></button>}
+    {index < urls.length - 1 && <button type="button" className="ccc-live-sms-photo-viewer-next" aria-label="Next photo" onClick={() => onChange(index + 1)}><ChevronRight /></button>}
+  </div>, document.body);
+}
+
 function SmsConversationDrawer({ conversation, conversations, callerName, callerPhotoUrl, photoMap, businessDate, leadCardPhone, leadDraft, leadCardSnapshot, lead, onNotice, onOpenLeadDetails, onSessionResolved, onClose }: { conversation: SmsInboxConversation; conversations: SmsInboxConversation[]; callerName: string; callerPhotoUrl: string | null; photoMap: Record<string, string | null>; businessDate: string; leadCardPhone?: string | null; leadDraft?: { scenario: string; jobContext: string } | null; leadCardSnapshot?: CommandLead | null; lead: CommandLead | null; onNotice: (message: string) => void; onOpenLeadDetails: (lead: CommandLead) => void; onSessionResolved: (sessionId: number) => void; onClose: () => void }) {
   // Only explicit, verified Use reply selects assistance. No text/history inference.
   function createSmsDraftAttributionController() {
@@ -2443,6 +2531,8 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
   if (!smsDraftAttributionRef.current) smsDraftAttributionRef.current = createSmsDraftAttributionController();
   const smsDraftAttribution = smsDraftAttributionRef.current;
   const [confirmedOutgoing, setConfirmedOutgoing] = useState<SmsInboxMessage[]>([]);
+  const [smsPhotoViewer, setSmsPhotoViewer] = useState<{ urls: string[]; index: number } | null>(null);
+  useEffect(() => { setSmsPhotoViewer(null); }, [conversation.id]);
   const [quoteAssistantOpen, setQuoteAssistantOpen] = useState(false);
   const [quoteAssistantFields, setQuoteAssistantFields] = useState<QuoteAssistantFields | null>(null);
   const [quoteAssistantMissing, setQuoteAssistantMissing] = useState<string[]>([]);
@@ -2508,7 +2598,8 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
   const messages = useMemo(() => {
     let parsed: SmsInboxMessage[] = [];
     try { parsed = JSON.parse(detail?.messageHistory ?? "[]") as SmsInboxMessage[]; } catch { parsed = []; }
-    const persisted = parsed.filter((message) => Boolean(message.content?.trim()));
+    // A text that is only a photo has no words; it is kept so its picture shows (owner-approved 2026-12-12).
+    const persisted = parsed.filter((message) => Boolean(message.content?.trim()) || smsMessageMedia(message).length > 0);
     const notYetPersisted = confirmedOutgoing.filter((outgoing) => !persisted.some((message) =>
       message.role === outgoing.role && message.content === outgoing.content && Math.abs((message.ts ?? 0) - (outgoing.ts ?? 0)) < 15_000,
     ));
@@ -2519,7 +2610,7 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
     try {
       const parsed: unknown = JSON.parse(verifiedThumbtackHistory.messageHistory ?? "[]");
       if (!Array.isArray(parsed)) return messages;
-      const persisted = (parsed as SmsInboxMessage[]).filter((message) => Boolean(message.content?.trim()));
+      const persisted = (parsed as SmsInboxMessage[]).filter((message) => Boolean(message.content?.trim()) || smsMessageMedia(message).length > 0);
       const notYetPersisted = messages.filter((outgoing) => !persisted.some((message) =>
         message.role === outgoing.role && message.content === outgoing.content && Math.abs((message.ts ?? 0) - (outgoing.ts ?? 0)) < 15_000,
       ));
@@ -2535,7 +2626,8 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
       return customerSmsTaskMessageAnchors(messages).map(id => id !== null && savedIds.has(id) ? id : null);
     } catch { return []; }
   }, [conversation.id, detail?.sessionId, detail?.messageHistory, messages]);
-  const smsConversationContext = useMemo(() => messages.slice(-5)
+  // The Claude reply helper reads the same last five worded texts as before photos were shown.
+  const smsConversationContext = useMemo(() => messages.filter((message) => Boolean(message.content?.trim())).slice(-5)
     .map((message) => `${message.role === "user" ? "Customer" : "Agent"}: ${message.content}`)
     .join("\n"), [messages]);
   // Only original saved turns may identify the request; never the sorted display
@@ -2847,7 +2939,8 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
       const automaticSender = message.role === "assistant" && parsedProvenance.success
         && parsedProvenance.data.mode === "automatic" && message.opMsgId === parsedProvenance.data.providerMessageId;
       const senderPhotoUrl = automaticSender ? null : photoMap[senderName] ?? (senderName === callerName ? callerPhotoUrl : null);
-      return <Fragment key={`${message.ts ?? index}-${message.content}`}><article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small><p>{renderMessageBody(message.content)}</p></article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
+      const attachments = smsMessageMedia(message);
+      return <Fragment key={`${message.ts ?? index}-${message.content}`}><article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
     })}</ClaudeSmsConversationTasks></div>
   ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,
     callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors]);
@@ -2858,6 +2951,7 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
     {isTeamConversation && activeScheduleTeam && <section className="ccc-live-sms-team-schedule" aria-label={`${activeScheduleTeam.name} schedule for today`}><header><span><CalendarClock />Today&apos;s schedule</span><b>{teamRoute.length} {teamRoute.length === 1 ? "stop" : "stops"}</b></header>{teamRoute.length ? <ol>{teamRoute.slice(0, 4).map((job) => { const etaLabel = teamRouteEtaLabel(job.jobStatus, job.etaTimestamp); return <li key={job.id}><time>{scheduleTimeLabel(job.serviceDateTime)}</time><strong>{job.customerName || "Customer"}</strong><span className={`ccc-live-sms-job-status ${teamRouteStatusClass(job.jobStatus)}`}><TeamRouteStatusIcon status={job.jobStatus} /><b>{teamRouteStatusLabel(job.jobStatus)}</b>{etaLabel && <small>{etaLabel}</small>}</span></li>; })}</ol> : <p>No scheduled stops today.</p>}{teamRoute.length > 4 && <a href="/admin/schedule">View all {teamRoute.length} stops <ChevronRight /></a>}</section>}
     {conversation.aiSummary?.trim() && <div className="ccc-live-sms-summary"><Sparkles /><span><b>AI summary</b><small>{conversation.aiSummary}</small></span></div>}
     {messageList}
+    {smsPhotoViewer && <SmsPhotoViewer viewer={smsPhotoViewer} onChange={(index) => setSmsPhotoViewer(current => current && { ...current, index })} onClose={() => setSmsPhotoViewer(null)} />}
     <footer>
       {claudeDraftVisible && <article className="ccc-live-sms-ai-draft-card" aria-label="Optional Claude draft"><header><span><Sparkles />Claude alternative</span><small>Optional · review only</small></header>
         {currentClaudeDraft && <><small>{currentClaudeDraft.kind === "initial_lead" ? `First lead reply · ${currentClaudeDraft.customerPhone}` : `Reply on ${currentClaudeDraft.receivingPhoneNumber}`}</small><p>{currentClaudeDraft.replyText}</p></>}

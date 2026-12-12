@@ -333,3 +333,42 @@
 @media (max-width: 900px) {
   .ccc-live .ccc-command-grid { min-width: 1052px; }
 }
+
+/* Photos in texts (owner-approved 2026-12-12): pictures under a text's words, a neat grid for several, and a full-screen viewer. */
+.ccc-live-sms-media{display:grid;gap:4px;width:236px;max-width:100%;margin-top:4px}
+.ccc-live-sms-message small+.ccc-live-sms-media{margin-top:0}
+.ccc-live-sms-message.is-outgoing .ccc-live-sms-media{margin-left:auto}
+.ccc-live-sms-media.is-count-2,.ccc-live-sms-media.is-count-3,.ccc-live-sms-media.is-count-4{grid-template-columns:1fr 1fr}
+.ccc-live-sms-media.is-count-3>:first-child{grid-column:1/-1}
+.ccc-live-sms-media-photo{display:block;width:100%;min-height:72px;padding:0;overflow:hidden;border:1px solid #3a3a3e;border-radius:10px;background:#1d1d20;cursor:zoom-in;transition:border-color .12s,opacity .12s}
+.ccc-live-sms-message.is-outgoing .ccc-live-sms-media-photo{border-color:#4d6380}
+.ccc-live-sms-media-photo:hover{border-color:#82828b;opacity:.92}
+.ccc-live-sms-media-photo:focus-visible{outline:2px solid #bba5ff;outline-offset:2px}
+.ccc-live-sms-media-photo img{display:block;width:100%;height:auto;max-height:300px;object-fit:cover}
+.ccc-live-sms-media:not(.is-count-1) .ccc-live-sms-media-photo{aspect-ratio:1/1}
+.ccc-live-sms-media:not(.is-count-1) .ccc-live-sms-media-photo img{height:100%;max-height:none}
+.ccc-live-sms-media.is-count-3>.ccc-live-sms-media-photo:first-child{aspect-ratio:16/10}
+.ccc-live-sms-media-video{display:block;width:100%;max-height:300px;border:1px solid #3a3a3e;border-radius:10px;background:#0f0f11}
+.ccc-live-sms-media:not(.is-count-1) .ccc-live-sms-media-video{grid-column:1/-1}
+.ccc-live-sms-media-missing{display:flex;align-items:center;gap:8px;min-height:52px;padding:9px 10px;border:1px dashed #4a4a51;border-radius:10px;background:#1d1d20;color:#a9a9b0;text-decoration:none}
+.ccc-live-sms-media:not(.is-count-1) .ccc-live-sms-media-missing{aspect-ratio:1/1;flex-direction:column;justify-content:center;text-align:center}
+.ccc-live-sms-media-missing:hover{border-color:#82828b}
+.ccc-live-sms-media-missing:focus-visible{outline:2px solid #bba5ff;outline-offset:2px}
+.ccc-live-sms-media-missing svg{flex:none;width:16px;height:16px}
+.ccc-live-sms-media-missing b{display:block;color:#dddddf;font-size:10px;font-weight:600}
+.ccc-live-sms-message .ccc-live-sms-media-missing small{display:block;margin:2px 0 0;color:#bba5ff;font-size:9px;text-align:inherit}
+.ccc-live-sms-photo-viewer{position:fixed;z-index:10050;inset:0;display:grid;place-items:center;padding:64px 76px;background:rgba(0,0,0,.86);backdrop-filter:blur(6px);cursor:zoom-out}
+.ccc-live-sms-photo-viewer>img{max-width:min(92vw,1300px);max-height:calc(100dvh - 128px);border:1px solid #54545c;border-radius:12px;box-shadow:0 22px 70px rgba(0,0,0,.56);object-fit:contain;cursor:default}
+.ccc-live-sms-photo-viewer-missing{display:flex;flex-direction:column;align-items:center;gap:6px;padding:28px 34px;border:1px dashed #54545c;border-radius:12px;background:#18181a;color:#dddddf;text-decoration:none;cursor:pointer}
+.ccc-live-sms-photo-viewer-missing svg{width:28px;height:28px;color:#a9a9b0}
+.ccc-live-sms-photo-viewer-missing small{color:#bba5ff;font-size:12px}
+.ccc-live-sms-photo-viewer-bar{position:absolute;top:16px;right:16px;display:flex;align-items:center;gap:8px}
+.ccc-live-sms-photo-viewer-bar span{padding:0 6px;color:#e4e4e7;font-size:12px;font-variant-numeric:tabular-nums}
+.ccc-live-sms-photo-viewer-bar a,.ccc-live-sms-photo-viewer-bar button,.ccc-live-sms-photo-viewer-previous,.ccc-live-sms-photo-viewer-next{display:grid;place-items:center;width:38px;height:38px;padding:0;border:1px solid rgba(255,255,255,.25);border-radius:50%;background:rgba(30,30,33,.72);color:#fff;cursor:pointer;transition:background .12s,border-color .12s}
+.ccc-live-sms-photo-viewer-bar a:hover,.ccc-live-sms-photo-viewer-bar button:hover,.ccc-live-sms-photo-viewer-previous:hover,.ccc-live-sms-photo-viewer-next:hover{border-color:rgba(255,255,255,.45);background:rgba(72,72,78,.84)}
+.ccc-live-sms-photo-viewer a:focus-visible,.ccc-live-sms-photo-viewer button:focus-visible{outline:2px solid #bba5ff;outline-offset:2px}
+.ccc-live-sms-photo-viewer svg{width:18px;height:18px}
+.ccc-live-sms-photo-viewer-previous,.ccc-live-sms-photo-viewer-next{position:absolute;top:50%;width:44px;height:44px;transform:translateY(-50%)}
+.ccc-live-sms-photo-viewer-previous{left:18px}
+.ccc-live-sms-photo-viewer-next{right:18px}
+@media (max-width:600px){.ccc-live-sms-photo-viewer{padding:64px 12px}.ccc-live-sms-photo-viewer-previous,.ccc-live-sms-photo-viewer-next{top:auto;bottom:18px;transform:none}}
