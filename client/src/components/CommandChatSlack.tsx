@@ -11,6 +11,7 @@ import type { inferRouterOutputs } from "@trpc/server";
 import { Loader2, Lock, MessageSquare, Paperclip, Pencil, Search, Send, Trash2, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import type { AppRouter } from "../../../server/routers";
+import { CHAT_ATTACH_ACCEPT, ChatFileList, FormattedChatBody, PendingAttachment, TypingLine, isChatFileUrl, useChatAttachmentUpload, useTypers, useTypingSender } from "./CommandChatSlackExtras";
 
 type Outputs = inferRouterOutputs<AppRouter>["opsChat"];
 export type ChatIdentityView = Outputs["chatIdentity"];
@@ -21,7 +22,7 @@ type DirectMessageRow = DirectConversation["messages"][number];
 
 export const DELETED_MESSAGE_TEXT = "This message was deleted.";
 export const DESKTOP_ALERTS_STORAGE_KEY = "cmd_desktop_alerts";
-/** The photo column holds 512 characters; three storage links always fit. */
+/** The attachment column holds 512 characters; three storage links always fit. */
 export const MAX_DIRECT_MESSAGE_PHOTOS = 3;
 
 // ── Message flags and who may change a message ─────────────────────────────────────────────────────────────
@@ -386,15 +387,6 @@ export function DirectMessageList({ people, filter, loading, failed, activeKey, 
   </div>;
 }
 
-function fileToBase64(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
 function messageMedia(value: string | null) {
   if (!value) return [];
   try {
@@ -405,18 +397,21 @@ function messageMedia(value: string | null) {
   }
 }
 
-function DirectMessageEntry({ message, focused, mediaDisplayUrl, onOpenPhoto }: { message: DirectMessageRow; focused: boolean; mediaDisplayUrl: (url: string) => string; onOpenPhoto: (url: string) => void }) {
+function DirectMessageEntry({ message, focused, seen, mediaDisplayUrl, onOpenPhoto }: { message: DirectMessageRow; focused: boolean; seen: boolean; mediaDisplayUrl: (url: string) => string; onOpenPhoto: (url: string) => void }) {
   const [editing, setEditing] = useState(false);
   const flags = chatMessageFlags(message.metadata);
-  const media = flags.deleted ? [] : messageMedia(message.mediaUrl);
+  const media = flags.deleted ? [] : messageMedia(message.mediaUrl).filter((url) => !isChatFileUrl(url));
+  const files = flags.deleted ? [] : messageMedia(message.mediaUrl).filter(isChatFileUrl);
   return <article id={`ccc-dm-message-${message.id}`} className={`ccc-live-thread-entry ccc-live-dm-entry ${message.mine ? "is-mine" : ""} ${focused ? "ccc-live-flash" : ""}`}>
     <div>
       <div><strong>{message.mine ? "You" : message.from}</strong><time>{whenLabel(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>
       {flags.deleted ? <ChatDeletedBody from={message.from} metadata={message.metadata} />
         : editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} />
-        : <p>{message.body}</p>}
+        : <p><FormattedChatBody body={message.body} /></p>}
       {media.length > 0 && <div className="ccc-live-message-media">{media.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open photo"><img src={mediaDisplayUrl(url)} alt="Photo in private message" /></button>)}</div>}
+      <ChatFileList urls={files} />
       {!editing && <div className="ccc-live-dm-tools"><ChatMessageChangeTools message={message} scope="dm" onEdit={() => setEditing(true)} /></div>}
+      {seen && <p className="ccc-live-seen-by">Seen</p>}
     </div>
   </article>;
 }
@@ -435,7 +430,9 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
   const { data, isLoading, isError } = trpc.opsChat.directMessageConversation.useQuery({ withKey }, { refetchInterval: 30_000, refetchIntervalInBackground: false, trpc: { context: { batch: "none" } } });
   const send = trpc.opsChat.sendDirectMessage.useMutation();
   const markRead = trpc.opsChat.markDirectMessagesRead.useMutation();
-  const upload = trpc.opsChat.uploadOpsPhoto.useMutation();
+  // Command Chat part 2 (owner-approved 2026-12-12): files, "Seen" and "Typing…" in private messages.
+  const { upload, uploading } = useChatAttachmentUpload(onNotice);
+  const { identity } = useCommandChatSlack();
   const [draft, setDraft] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
   const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState === "visible");
@@ -447,6 +444,12 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
   const name = data?.with.name ?? person?.name ?? "Teammate";
   const photoUrl = data?.with.photoUrl ?? person?.photoUrl ?? null;
   const canSend = data ? data.with.active : true;
+  const typingKey = identity && data ? `dm:${[identity.key, data.with.key].sort().join("::")}` : "";
+  const typing = useTypingSender(typingKey);
+  const typers = useTypers(typingKey, Boolean(typingKey));
+  const { data: seenData } = trpc.opsChat.directMessageSeen.useQuery({ withKey }, { enabled: messages.some((message) => message.mine), refetchInterval: visible ? 20_000 : false, refetchIntervalInBackground: false, trpc: { context: { batch: "background" } } });
+  const myLatestId = [...messages].reverse().find((message) => message.mine && !chatMessageFlags(message.metadata).deleted)?.id ?? 0;
+  const seenMessageId = myLatestId && (seenData?.theirLastReadId ?? 0) >= myLatestId ? myLatestId : 0;
 
   useEffect(() => {
     setDraft("");
@@ -482,6 +485,7 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
   const submit = () => {
     const body = draft.trim();
     if (send.isPending || !canSend || (!body && !photos.length)) return;
+    typing.stop();
     send.mutate({ toKey: withKey, body, mediaUrl: photos.length ? JSON.stringify(photos) : undefined }, {
       onSuccess: () => {
         setDraft("");
@@ -495,15 +499,9 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
 
   const attach = async (file: File | undefined) => {
     if (!file) return;
-    if (!file.type.startsWith("image/")) { onNotice("Private messages support photos only."); return; }
-    if (photos.length >= MAX_DIRECT_MESSAGE_PHOTOS) { onNotice(`Up to ${MAX_DIRECT_MESSAGE_PHOTOS} photos per message.`); return; }
-    try {
-      const dataBase64 = await fileToBase64(file);
-      const result = await upload.mutateAsync({ filename: file.name, mimeType: file.type, dataBase64 });
-      setPhotos((current) => [...current, result.url]);
-    } catch {
-      onNotice("Photo upload failed. Please try again.");
-    }
+    if (photos.length >= MAX_DIRECT_MESSAGE_PHOTOS) { onNotice(`Up to ${MAX_DIRECT_MESSAGE_PHOTOS} photos or files per message.`); return; }
+    const url = await upload(file, photos);
+    if (url) setPhotos((current) => [...current, url]);
   };
 
   return <section className="ccc-live-thread-panel ccc-live-dm-panel" aria-label={`Private messages with ${name}`}>
@@ -515,15 +513,16 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
       {isLoading ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading messages…</div>
         : isError ? <div className="ccc-live-empty">These messages couldn&apos;t be loaded. Please try again.</div>
         : !messages.length ? <div className="ccc-live-empty"><MessageSquare />No messages yet. Say hello to {name.split(" ")[0]}.</div>
-        : messages.map((message) => <DirectMessageEntry key={message.id} message={message} focused={message.id === focusMessageId} mediaDisplayUrl={mediaDisplayUrl} onOpenPhoto={onOpenPhoto} />)}
+        : messages.map((message) => <DirectMessageEntry key={message.id} message={message} focused={message.id === focusMessageId} seen={message.id === seenMessageId} mediaDisplayUrl={mediaDisplayUrl} onOpenPhoto={onOpenPhoto} />)}
     </div>
+    <TypingLine typers={typers} />
     {!canSend && <p className="ccc-live-dm-inactive">{name} is no longer on the active staff list, so new messages can&apos;t be sent.</p>}
     <footer className="ccc-live-dm-composer">
-      {photos.length > 0 && <div className="ccc-live-attachments">{photos.map((url) => <span key={url}><img src={mediaDisplayUrl(url)} alt="Photo to send" /><button type="button" aria-label="Remove photo" onClick={() => setPhotos((current) => current.filter((item) => item !== url))}><X /></button></span>)}</div>}
-      <button type="button" className="ccc-live-dm-attach" aria-label="Attach photo" disabled={!canSend || upload.isPending} onClick={() => fileRef.current?.click()}>{upload.isPending ? <Loader2 className="animate-spin" /> : <Paperclip />}</button>
-      <textarea value={draft} disabled={!canSend} maxLength={4000} aria-label={`Message ${name}`} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} placeholder={`Message ${name.split(" ")[0]}…`} />
+      {photos.length > 0 && <div className="ccc-live-attachments">{photos.map((url) => <PendingAttachment key={url} url={url} displayUrl={mediaDisplayUrl} onRemove={() => setPhotos((current) => current.filter((item) => item !== url))} />)}</div>}
+      <button type="button" className="ccc-live-dm-attach" aria-label="Attach photo or file" disabled={!canSend || uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}</button>
+      <textarea value={draft} disabled={!canSend} maxLength={4000} aria-label={`Message ${name}`} onChange={(event) => { setDraft(event.target.value); if (event.target.value.trim()) typing.typed(); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} placeholder={`Message ${name.split(" ")[0]}…`} />
       <button type="button" aria-label="Send private message" disabled={!canSend || send.isPending || (!draft.trim() && !photos.length)} onClick={submit}>{send.isPending ? <Loader2 className="animate-spin" /> : <Send />}</button>
-      <input ref={fileRef} type="file" accept="image/*" className="ccc-live-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void attach(file); }} />
+      <input ref={fileRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void attach(file); }} />
     </footer>
   </section>;
 }

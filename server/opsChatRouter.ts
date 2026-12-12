@@ -334,6 +334,50 @@ export const opsChatRouter = router({
       const { db, identity } = await slackChatContext(ctx);
       return slackChat.markDirectMessagesRead(db, identity, input);
     })),
+  // ── Part 2 (owner-approved 2026-12-12): "New messages" line, "Seen by", files, several pins ────────────────
+  commandReadState: opsChatProcedure.query(({ ctx }) => slackChatAction(async () => {
+    const { db, identity } = await slackChatContext(ctx);
+    return slackChat.channelReadState(db, identity);
+  })),
+  markCommandRead: opsChatProcedure
+    .input(z.object({ lastMessageId: z.number().int().positive() }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return slackChat.markChannelRead(db, identity, input);
+    })),
+  directMessageSeen: opsChatProcedure
+    .input(z.object({ withKey: z.string().min(1).max(320) }))
+    .query(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return { theirLastReadId: await slackChat.directMessageTheirReadId(db, identity, input.withKey) };
+    })),
+  /** PDF, Word, Excel, CSV and text files up to 12 MB, stored like photos. */
+  uploadChatFile: opsChatProcedure
+    .input(z.object({ filename: z.string().min(1).max(255), dataBase64: z.string().max(17 * 1024 * 1024) }))
+    .mutation(({ input }) => slackChatAction(async () => {
+      const buffer = Buffer.from(input.dataBase64, "base64");
+      const plan = slackChat.chatFileStoragePlan({ filename: input.filename, byteLength: buffer.byteLength }, Date.now(), Math.random().toString(36).slice(2, 10));
+      const { url } = await storagePut(plan.key, buffer, plan.contentType);
+      return { url, name: plan.name, size: buffer.byteLength };
+    })),
+  listCommandPins: opsChatProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) return [];
+    return slackChat.listChannelPins(db);
+  }),
+  addCommandPin: opsChatProcedure
+    .input(z.object({ body: z.string().max(2000).optional(), messageId: z.number().int().positive().optional() }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return slackChat.addChannelPin(db, identity, input);
+    })),
+  removeCommandPin: opsChatProcedure
+    .input(z.object({ pinId: z.number().int().positive() }))
+    .mutation(({ input }) => slackChatAction(async () => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      return slackChat.removeChannelPin(db, input);
+    })),
 
   /**
    * List all cleaner jobs for today, grouped by priority status.
@@ -2263,7 +2307,8 @@ export const opsChatRouter = router({
       if (!pin) return null;
       return {
         id: pin.id,
-        body: pin.body,
+        // A pinned message is saved with a hidden link to it; older screens show just the text.
+        body: slackChat.readPinBody(pin.body).body,
         authorName: pin.authorName,
         createdAt: pin.createdAt.getTime(),
       };
@@ -2446,6 +2491,11 @@ export const opsChatRouter = router({
       isTyping: z.boolean(),
     }))
     .mutation(async ({ ctx, input }) => {
+      // "Typing…" in a private conversation is only shared between its two people (owner-approved 2026-12-12).
+      if (input.channelKey.startsWith("dm:")) {
+        const { identity } = await slackChatContext(ctx);
+        if (!slackChat.typingKeyAllowed(input.channelKey, identity)) return { ok: true };
+      }
       const callerId = ctx.opsCaller.id;
       const name = ctx.opsCaller.name;
       const map = typingStore.get(input.channelKey) ?? new Map<string, { name: string; expiresAt: number }>();
@@ -2463,6 +2513,10 @@ export const opsChatRouter = router({
       channelKey: z.string().max(120),
     }))
     .query(async ({ ctx, input }) => {
+      if (input.channelKey.startsWith("dm:")) {
+        const { identity } = await slackChatContext(ctx);
+        if (!slackChat.typingKeyAllowed(input.channelKey, identity)) return { typers: [] };
+      }
       const callerId = ctx.opsCaller.id;
       const map = typingStore.get(input.channelKey);
       if (!map) return { typers: [] };
