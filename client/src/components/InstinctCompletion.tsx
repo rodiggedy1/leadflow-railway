@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowRight, ArrowUpRight, Check, ChevronRight, CircleAlert, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, ArrowUpRight, Check, ChevronRight, CircleAlert, Info, Sparkles, X } from "lucide-react";
 import { LEADFLOW_AI_ACTOR, formatBookingTime, type BookingActionRecord, type BookingActionView } from "@shared/claudeBookingActions";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import "./instinct-completion.css";
@@ -201,6 +201,23 @@ export function useInstinctReveal(key: string, at: number | null | undefined): b
 const StepIcon = ({ state }: { state: InstinctStep["state"] }) => state === "ok" ? <Check aria-hidden="true" /> : state === "warn" ? <CircleAlert aria-hidden="true" /> : <X aria-hidden="true" />;
 const toneWord = (state: InstinctState) => state.tone === "handled" ? "Handled by Instinct" : state.tone === "partial" ? "Partially handled by Instinct" : "Not completed by Instinct";
 
+/** A finished task in the Command Chat feed as a slim two-line card (owner chose option B, 2026-12-12): the title, then
+ * who, how and when. Display only: Details opens the same task popup as before, with the full history and conversation. */
+export function SlimDoneCard({ title, meta, instinct = false, reveal = false, onOpen }: {
+  title: string; meta: ReactNode; instinct?: boolean; reveal?: boolean; onOpen: () => void;
+}) {
+  return <div className={`cct-slim${instinct ? " cct-slim-instinct" : ""}${reveal ? " ici-reveal" : ""}`}>
+    <span className="cct-slim-icon" aria-hidden="true">{instinct ? <Sparkles /> : <Check />}</span>
+    <div className="cct-slim-text"><strong title={title}>{title}</strong><small>{meta}</small></div>
+    <button type="button" className="cct-open" aria-haspopup="dialog" aria-label={`Task details: ${title}`} onClick={onOpen}><Info aria-hidden="true" />Details</button>
+  </div>;
+}
+const slimAge = (at: number, now: number) => <time dateTime={new Date(at).toISOString()} title={dayClock(at)}>{instinctAge(at, now)}</time>;
+
+/** In the Command Chat feed, finished Instinct work is the slim card: every step checked, or staff marked it done.
+ * Partly handled or unchecked work keeps the full card, so staff see what is left. */
+export const instinctSlim = (state: InstinctState) => state.reviewed || (state.tone === "handled" && instinctSteps(state.record).every(step => step.state === "ok"));
+
 /** Collapsed card in the task sidebar ("queue") and in the Command Chat feed ("stream"). Review opens the task. */
 export function InstinctCompactCard({ task, state, placement, now = Date.now(), onReview }: {
   task: CustomerTask; state: InstinctState; placement: "queue" | "stream"; now?: number; onReview: () => void;
@@ -222,6 +239,8 @@ export function InstinctCompactCard({ task, state, placement, now = Date.now(), 
     </div>
   </div>;
   const steps = instinctSteps(record);
+  if (instinctSlim(state)) return <SlimDoneCard instinct reveal={reveal} title={task.title} onOpen={onReview}
+    meta={<>{name} · <span className="cct-slim-by">{toneWord(state)}</span>{reviewed ? " · Reviewed" : ""} · {slimAge(at, now)}</>} />;
   const verified = steps.find(step => step.key === "verified"), customer = steps.find(step => step.key === "customer"), team = steps.find(step => step.key === "team");
   const chips = [
     verified && { key: "verified", state: verified.state, text: verified.state === "ok" ? "Verified" : "Not verified" },
@@ -278,7 +297,7 @@ export function InstinctWorkCard({ task, at, placement, now = Date.now(), onRevi
   const lines = <>
     <p className="ici-compact-action cct-clamp">“{task.sourceText}”</p>
     {task.reply.text && <p className="ici-compact-action cct-clamp">Replied: {task.reply.text}</p>}
-    {task.items.map(item => <p key={item.id} className={placement === "queue" ? "ici-compact-change" : "ici-chat-change"}><Check aria-hidden="true" /><span>{item.title}</span></p>)}
+    {task.items.map(item => <p key={item.id} className="ici-compact-change"><Check aria-hidden="true" /><span>{item.title}</span></p>)}
   </>;
   if (placement === "queue") return <div className={`ici-compact ici-handled${reveal ? " ici-reveal" : ""}`}>
     <div className="ici-compact-top"><strong>{name}</strong><time dateTime={new Date(at).toISOString()} title={dayClock(at)}>{instinctAge(at, now)}</time></div>
@@ -289,17 +308,6 @@ export function InstinctWorkCard({ task, at, placement, now = Date.now(), onRevi
       <button type="button" className="ici-review" onClick={onReview} aria-label={`Review task: ${task.title}`}>Review<ArrowUpRight aria-hidden="true" /></button>
     </div>
   </div>;
-  return <div className={`ici-chat ici-handled${reveal ? " ici-reveal" : ""}`}>
-    <div className="ici-chat-top">
-      <span className="ici-chat-icon" aria-hidden="true"><Sparkles /></span>
-      <div className="ici-chat-heading"><small>Instinct AI</small><strong>Consider it handled.</strong></div>
-      <time dateTime={new Date(at).toISOString()} title={dayClock(at)}>{instinctAge(at, now)}</time>
-    </div>
-    <p className="ici-chat-title">{name} — {task.title}</p>
-    {lines}
-    <div className="ici-chat-foot">
-      <ul className="ici-chips">{reviewed && <li className="ici-chip ici-chip-reviewed"><Check aria-hidden="true" />Reviewed</li>}</ul>
-      <button type="button" className="ici-review" onClick={onReview} aria-label={`View details: ${task.title}`}>View details<ChevronRight aria-hidden="true" /></button>
-    </div>
-  </div>;
+  return <SlimDoneCard instinct reveal={reveal} title={task.title} onOpen={onReview}
+    meta={<>{name} · <span className="cct-slim-by">Handled by Instinct</span>{reviewed ? " · Reviewed" : ""} · {slimAge(at, now)}</>} />;
 }
