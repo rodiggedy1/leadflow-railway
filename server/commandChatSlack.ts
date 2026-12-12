@@ -621,3 +621,30 @@ export async function removeChannelPin(db: Db, input: { pinId: number }, channel
   await db.update(channelPins).set({ dismissedAt: new Date() }).where(eq(channelPins.id, input.pinId));
   return { ok: true as const };
 }
+
+// ── Command Chat polish (owner-approved 2026-12-12): thread reply summaries ─────────────────────────────────
+
+export type ThreadReplySummary = { lastReplyAt: number; authors: string[] };
+
+/** Groups thread replies by parent: the newest reply time and up to 3 repliers, most recent first. */
+export function threadReplySummaries(rows: ReadonlyArray<{ threadParentId: number | null; authorName: string; createdAt: Date }>): Map<number, ThreadReplySummary> {
+  const byParent = new Map<number, Array<{ authorName: string; at: number }>>();
+  for (const row of rows) {
+    if (!row.threadParentId) continue;
+    const list = byParent.get(row.threadParentId) ?? [];
+    list.push({ authorName: row.authorName, at: row.createdAt.getTime() });
+    byParent.set(row.threadParentId, list);
+  }
+  const result = new Map<number, ThreadReplySummary>();
+  byParent.forEach((list, parentId) => {
+    list.sort((a, b) => b.at - a.at);
+    const authors: string[] = [];
+    for (const reply of list) {
+      const name = reply.authorName.trim();
+      if (name && !authors.includes(name)) authors.push(name);
+      if (authors.length === 3) break;
+    }
+    result.set(parentId, { lastReplyAt: list[0].at, authors });
+  });
+  return result;
+}

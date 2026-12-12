@@ -149,8 +149,8 @@ export function ChatMessageChangeTools({ message, scope, onEdit }: { message: Ch
     </span>;
   }
   return <>
-    {rights.canEdit && <button type="button" className="ccc-live-edit-action" aria-label="Edit message" onClick={onEdit}><Pencil />Edit</button>}
-    {rights.canDelete && <button type="button" className="ccc-live-delete-action" aria-label={mine ? "Delete message" : `Delete ${message.from}'s message`} onClick={() => setConfirming(true)}><Trash2 />Delete</button>}
+    {rights.canEdit && <button type="button" className="ccc-live-edit-action" aria-label="Edit message" title="Edit" onClick={onEdit}><Pencil />Edit</button>}
+    {rights.canDelete && <button type="button" className="ccc-live-delete-action" aria-label={mine ? "Delete message" : `Delete ${message.from}'s message`} title="Delete" onClick={() => setConfirming(true)}><Trash2 />Delete</button>}
   </>;
 }
 
