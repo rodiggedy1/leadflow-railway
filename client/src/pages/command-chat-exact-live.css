@@ -538,8 +538,15 @@
   .ccc-live .ccc-group-message-right .ccc-live-hover-tools{top:22px;right:calc(100% + 6px)}
   .ccc-live .ccc-group-message-right.is-grouped .ccc-live-hover-tools{top:0}
   .ccc-live .ccc-group-message-right .ccc-live-hover-tools .ccc-live-reaction-grid{left:auto;right:0}
+  /* Own messages: the empty space to the left (where the bar sits) counts as part of the message, so moving the mouse from the
+     message to its bar never leaves it and the bar stays open (owner report on staging, 2026-12-12). */
+  .ccc-live .ccc-group-message-right::before{content:"";position:absolute;top:0;bottom:0;right:100%;width:216px}
   .ccc-live .ccc-group-message:hover .ccc-live-hover-tools,.ccc-live .ccc-group-message:focus-within .ccc-live-hover-tools,.ccc-live .ccc-live-hover-tools:has(.ccc-live-reaction-grid),.ccc-live .ccc-live-hover-tools:has(.ccc-live-delete-confirm){opacity:1;pointer-events:auto;transform:none}
   .ccc-live .ccc-group-message:hover,.ccc-live .ccc-group-message:focus-within{z-index:9}
+  /* The "Jump to unread" pill always stays on top and clickable, even over a hovered message or its bar. */
+  .ccc-live .ccc-live-jump-unread{z-index:10}
+  /* While it shows, the first message starts below it, so that message's bar is never hidden under the pill. */
+  .ccc-live .ccc-live-jump-unread+.ccc-message-stream{padding-top:60px}
   .ccc-widget-app.ccc-live .ccc-group-message-right{max-width:min(79%,calc(100% - 230px))}
 }
 /* 2. Back-to-back messages from one person: one name and photo, tight spacing, time on hover. */
