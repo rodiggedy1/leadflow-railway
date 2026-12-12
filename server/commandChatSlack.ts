@@ -1,0 +1,484 @@
+/**
+ * Command Chat, Slack-style basics (owner-approved 2026-12-12):
+ *   - edit and delete your own typed messages (admins may delete any typed message in the command channel);
+ *   - search the team chat (command channel, its threads and your own private messages);
+ *   - private messages between office staff, readable only by the two people in them.
+ *
+ * Nothing here changes the database structure. Edits and deletions are recorded in the message's existing
+ * `metadata` JSON: the public part (`chatEdit`, `chatDeleted`) tells screens to show "(edited)" or "This message
+ * was deleted.", and the private part (`chatAudit`) keeps the earlier wording so nothing is truly lost. The
+ * private part is removed from everything sent to a browser (see publicChatMetadata).
+ */
+import { and, desc, eq, inArray, isNotNull, isNull, like, or } from "drizzle-orm";
+import { agents, opsChatMessages, opsChatReads, users } from "../drizzle/schema";
+
+export const DELETED_MESSAGE_TEXT = "This message was deleted.";
+export const COMMAND_CHANNEL = "command";
+const MAX_BODY = 4000;
+const MAX_KEPT_EDITS = 20;
+
+export type ChatActionErrorCode = "NOT_FOUND" | "FORBIDDEN" | "BAD_REQUEST" | "CONFLICT";
+export class ChatActionError extends Error {
+  constructor(readonly code: ChatActionErrorCode, message: string) {
+    super(message);
+    this.name = "ChatActionError";
+  }
+}
+
+/** Who is using Command Chat, worked out on the server (never taken from what the browser says). */
+export type ChatIdentity = {
+  /** Private-message key: the staff member's email (or a name slug when no staff record matches). */
+  key: string;
+  /** Older private messages were keyed by a slug of the name; they stay readable. */
+  legacyKey: string;
+  agentId: number | null;
+  name: string;
+  /** Every name this person's messages may carry (compared without letter case). */
+  names: string[];
+  /** Admins may delete any typed message in the command channel (not private messages). */
+  canModerate: boolean;
+};
+
+type AgentSession = { agentId: number; agentName: string; agentEmail: string; isAdmin: boolean } | null;
+type OpsCaller = { id: string; name: string; isOwner: boolean; email?: string };
+// The Drizzle database; kept loose so tests can pass a small read/write fake.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = any;
+
+export function chatSlug(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+}
+
+/** The same key the existing private messages use: both people's keys, sorted, joined by "::". */
+export function dmThreadKey(keyA: string, keyB: string): string {
+  return [keyA, keyB].sort().join("::");
+}
+
+function uniqueNames(values: Array<string | null | undefined>) {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const value of values) {
+    const name = value?.trim();
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    names.push(name);
+  }
+  return names;
+}
+
+/**
+ * The Command Chat page signs in with the staff login, so that session decides who you are. An owner signed in
+ * only through the older owner login is matched to their staff record by name, exactly like the existing
+ * private-message key lookup (exact name first, then first name).
+ */
+export async function resolveChatIdentity(db: Db, caller: OpsCaller, getAgentSession: () => Promise<AgentSession>): Promise<ChatIdentity> {
+  let session: AgentSession = null;
+  try { session = await getAgentSession(); } catch { session = null; }
+  if (session) {
+    const [agent] = await db.select({ id: agents.id, name: agents.name, email: agents.email, isAdmin: agents.isAdmin, isActive: agents.isActive })
+      .from(agents).where(eq(agents.id, session.agentId)).limit(1);
+    if (agent && agent.isActive === 1) {
+      // When the owner is also signed in, the page posts under the owner's profile name (getMyProfile).
+      let ownerName: string | null = null;
+      if (caller.isOwner) {
+        const [userRow] = await db.select({ name: users.name }).from(users).where(eq(users.openId, caller.id)).limit(1);
+        ownerName = userRow?.name?.trim() || null;
+      }
+      return {
+        key: agent.email,
+        legacyKey: chatSlug(agent.name),
+        agentId: agent.id,
+        name: agent.name,
+        names: uniqueNames([agent.name, session.agentName, ownerName]),
+        canModerate: agent.isAdmin === 1,
+      };
+    }
+  }
+  if (caller.isOwner) {
+    const [userRow] = await db.select({ name: users.name }).from(users).where(eq(users.openId, caller.id)).limit(1);
+    const ownerName = (userRow?.name ?? caller.name ?? "Owner").trim() || "Owner";
+    const staff: Array<{ id: number; name: string; email: string; isActive: number }> = await db
+      .select({ id: agents.id, name: agents.name, email: agents.email, isActive: agents.isActive }).from(agents);
+    const firstName = ownerName.split(/\s+/)[0].toLowerCase();
+    const match = staff.find((agent) => agent.name === ownerName)
+      ?? staff.find((agent) => agent.isActive === 1 && agent.email && agent.name.toLowerCase().startsWith(firstName));
+    if (match) {
+      return { key: match.email, legacyKey: chatSlug(match.name), agentId: match.id, name: match.name, names: uniqueNames([match.name, ownerName]), canModerate: true };
+    }
+    return { key: chatSlug(ownerName), legacyKey: chatSlug(ownerName), agentId: null, name: ownerName, names: [ownerName], canModerate: true };
+  }
+  // An agent session the middleware accepted but that no longer maps to an active staff record.
+  const email = caller.email ?? caller.id;
+  return { key: email, legacyKey: chatSlug(caller.name), agentId: null, name: caller.name, names: uniqueNames([caller.name]), canModerate: false };
+}
+
+// ── Metadata: public flags vs the private copy of earlier wording ─────────────────────────────────────────────
+
+type ChatMetadata = Record<string, unknown> & {
+  chatEdit?: { at: number };
+  chatDeleted?: { at: number; by: string };
+  chatAudit?: { edits?: Array<{ body: string; at: number; by: string }>; deleted?: { body: string; mediaUrl: string | null; at: number; by: string } };
+};
+
+export function parseChatMetadata(raw: string | null | undefined): ChatMetadata | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as unknown;
+    return value && typeof value === "object" && !Array.isArray(value) ? value as ChatMetadata : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What a browser may see: everything except the private copy of earlier wording. Untouched otherwise. */
+export function publicChatMetadata(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (!raw.includes("\"chatAudit\"")) return raw;
+  const parsed = parseChatMetadata(raw);
+  if (!parsed || !("chatAudit" in parsed)) return raw;
+  const { chatAudit: _private, ...rest } = parsed;
+  return JSON.stringify(rest);
+}
+
+export function chatMessageFlags(raw: string | null | undefined): { editedAt: number | null; deleted: boolean; deletedBy: string | null } {
+  const meta = parseChatMetadata(raw);
+  return {
+    editedAt: typeof meta?.chatEdit?.at === "number" ? meta.chatEdit.at : null,
+    deleted: Boolean(meta?.chatDeleted),
+    deletedBy: typeof meta?.chatDeleted?.by === "string" ? meta.chatDeleted.by : null,
+  };
+}
+
+// ── Who may change which message ──────────────────────────────────────────────────────────────────────────
+
+export type ChatMessageRow = {
+  id: number;
+  channel: string | null;
+  dmThread: string | null;
+  cleanerJobId: number | null;
+  threadParentId: number | null;
+  authorName: string;
+  authorRole: string;
+  body: string;
+  mediaUrl: string | null;
+  quickAction: string | null;
+  metadata: string | null;
+};
+
+function sameName(left: string, right: string) {
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+export function isMyMessage(row: Pick<ChatMessageRow, "authorName">, identity: ChatIdentity) {
+  return identity.names.some((name) => sameName(name, row.authorName));
+}
+
+export function isDmParticipant(dmThread: string | null, identity: ChatIdentity) {
+  if (!dmThread) return false;
+  const parts = dmThread.split("::");
+  return parts.includes(identity.key) || parts.includes(identity.legacyKey);
+}
+
+/** Returns null when allowed, or the plain-language reason it is not. */
+export function chatChangeBlockedReason(row: ChatMessageRow, identity: ChatIdentity, action: "edit" | "delete"): string | null {
+  const inCommand = row.channel === COMMAND_CHANNEL && !row.dmThread && row.cleanerJobId === null;
+  const inMyDm = !row.channel && row.cleanerJobId === null && isDmParticipant(row.dmThread, identity);
+  if (!inCommand && !inMyDm) return "This message can't be changed here.";
+  if (row.quickAction !== null || (row.authorRole !== "office" && row.authorRole !== "agent")) return "Only typed messages can be edited or deleted.";
+  if (chatMessageFlags(row.metadata).deleted) return "This message was already deleted.";
+  if (isMyMessage(row, identity)) return null;
+  if (action === "delete" && inCommand && identity.canModerate) return null;
+  return action === "edit" ? "You can only edit your own messages." : "You can only delete your own messages.";
+}
+
+const messageColumns = {
+  id: opsChatMessages.id,
+  channel: opsChatMessages.channel,
+  dmThread: opsChatMessages.dmThread,
+  cleanerJobId: opsChatMessages.cleanerJobId,
+  threadParentId: opsChatMessages.threadParentId,
+  authorName: opsChatMessages.authorName,
+  authorRole: opsChatMessages.authorRole,
+  body: opsChatMessages.body,
+  mediaUrl: opsChatMessages.mediaUrl,
+  quickAction: opsChatMessages.quickAction,
+  metadata: opsChatMessages.metadata,
+};
+
+async function loadMessage(db: Db, messageId: number): Promise<ChatMessageRow> {
+  const [row] = await db.select(messageColumns).from(opsChatMessages).where(eq(opsChatMessages.id, messageId)).limit(1);
+  if (!row) throw new ChatActionError("NOT_FOUND", "That message no longer exists.");
+  return row as ChatMessageRow;
+}
+
+function affectedRows(result: unknown): number | null {
+  const header = Array.isArray(result) ? result[0] : result;
+  const count = (header as { affectedRows?: unknown } | null | undefined)?.affectedRows;
+  return typeof count === "number" ? count : null;
+}
+
+export type ChangedMessage = { id: number; channel: string | null; threadParentId: number | null; isDm: boolean };
+
+export async function editChatMessage(db: Db, identity: ChatIdentity, input: { messageId: number; body: string }, now = Date.now()): Promise<ChangedMessage & { body: string; editedAt: number }> {
+  const body = input.body.trim();
+  if (!body) throw new ChatActionError("BAD_REQUEST", "A message can't be empty. Use Delete to remove it.");
+  if (body.length > MAX_BODY) throw new ChatActionError("BAD_REQUEST", "That message is too long.");
+  const row = await loadMessage(db, input.messageId);
+  const blocked = chatChangeBlockedReason(row, identity, "edit");
+  if (blocked) throw new ChatActionError("FORBIDDEN", blocked);
+  const changed: ChangedMessage = { id: row.id, channel: row.channel, threadParentId: row.threadParentId, isDm: !row.channel };
+  const previousEdit = chatMessageFlags(row.metadata).editedAt;
+  if (body === row.body) return { ...changed, body, editedAt: previousEdit ?? now };
+  const meta: ChatMetadata = parseChatMetadata(row.metadata) ?? {};
+  const audit = { ...(meta.chatAudit ?? {}) };
+  audit.edits = [...(audit.edits ?? []), { body: row.body, at: now, by: identity.name }].slice(-MAX_KEPT_EDITS);
+  const nextMeta: ChatMetadata = { ...meta, chatEdit: { at: now }, chatAudit: audit };
+  // Only applies if nobody changed the message in the meantime (so an edit can never bring back a deleted one).
+  const result = await db.update(opsChatMessages).set({ body, metadata: JSON.stringify(nextMeta) })
+    .where(and(eq(opsChatMessages.id, row.id), eq(opsChatMessages.body, row.body)));
+  if (affectedRows(result) === 0) throw new ChatActionError("CONFLICT", "This message just changed. Please try again.");
+  if (row.channel === COMMAND_CHANNEL) {
+    // Quoted replies keep a copy of the words they quote; keep that copy current.
+    await db.update(opsChatMessages).set({ replyToBody: body.slice(0, 512) })
+      .where(and(eq(opsChatMessages.channel, COMMAND_CHANNEL), eq(opsChatMessages.replyToId, row.id)));
+  }
+  return { ...changed, body, editedAt: now };
+}
+
+export async function deleteChatMessage(db: Db, identity: ChatIdentity, input: { messageId: number }, now = Date.now()): Promise<ChangedMessage> {
+  const row = await loadMessage(db, input.messageId);
+  const blocked = chatChangeBlockedReason(row, identity, "delete");
+  if (blocked) throw new ChatActionError("FORBIDDEN", blocked);
+  const meta: ChatMetadata = parseChatMetadata(row.metadata) ?? {};
+  const audit = { ...(meta.chatAudit ?? {}), deleted: { body: row.body, mediaUrl: row.mediaUrl, at: now, by: identity.name } };
+  const nextMeta: ChatMetadata = { ...meta, chatDeleted: { at: now, by: identity.name }, chatAudit: audit };
+  const result = await db.update(opsChatMessages).set({ body: DELETED_MESSAGE_TEXT, mediaUrl: null, metadata: JSON.stringify(nextMeta) })
+    .where(and(eq(opsChatMessages.id, row.id), eq(opsChatMessages.body, row.body)));
+  if (affectedRows(result) === 0) throw new ChatActionError("CONFLICT", "This message just changed. Please try again.");
+  if (row.channel === COMMAND_CHANNEL) {
+    await db.update(opsChatMessages).set({ replyToBody: DELETED_MESSAGE_TEXT })
+      .where(and(eq(opsChatMessages.channel, COMMAND_CHANNEL), eq(opsChatMessages.replyToId, row.id)));
+  }
+  return { id: row.id, channel: row.channel, threadParentId: row.threadParentId, isDm: !row.channel };
+}
+
+// ── Search ────────────────────────────────────────────────────────────────────────────────────────────────
+
+export function escapeLike(value: string) {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+/** Private-message threads that include this person (current key and the older name key). */
+function myDmThreadCondition(identity: ChatIdentity) {
+  const keys = Array.from(new Set([identity.key, identity.legacyKey].filter(Boolean)));
+  return or(...keys.flatMap((key) => [like(opsChatMessages.dmThread, `${escapeLike(key)}::%`), like(opsChatMessages.dmThread, `%::${escapeLike(key)}`)]));
+}
+
+export type ChatSearchResult = {
+  id: number;
+  ts: number;
+  from: string;
+  body: string;
+  kind: "channel" | "thread" | "dm";
+  threadParentId: number | null;
+  dmWithKey: string | null;
+  dmWithName: string | null;
+};
+
+const SEARCH_LIMIT = 40;
+
+export async function searchTeamChat(db: Db, identity: ChatIdentity, input: { query: string }): Promise<ChatSearchResult[]> {
+  const query = input.query.trim();
+  if (query.length < 2) return [];
+  const pattern = `%${escapeLike(query.slice(0, 100))}%`;
+  const columns = { ...messageColumns, createdAt: opsChatMessages.createdAt };
+  const typed = and(isNull(opsChatMessages.quickAction), isNull(opsChatMessages.cleanerJobId), like(opsChatMessages.body, pattern));
+  const [channelRows, dmRows] = await Promise.all([
+    db.select(columns).from(opsChatMessages)
+      .where(and(eq(opsChatMessages.channel, COMMAND_CHANNEL), typed))
+      .orderBy(desc(opsChatMessages.createdAt), desc(opsChatMessages.id)).limit(SEARCH_LIMIT + 20),
+    db.select(columns).from(opsChatMessages)
+      .where(and(isNull(opsChatMessages.channel), isNotNull(opsChatMessages.dmThread), typed, myDmThreadCondition(identity)))
+      .orderBy(desc(opsChatMessages.createdAt), desc(opsChatMessages.id)).limit(SEARCH_LIMIT + 20),
+  ]);
+  const rows = ([...channelRows, ...dmRows] as Array<ChatMessageRow & { createdAt: Date }>)
+    .filter((row) => !chatMessageFlags(row.metadata).deleted)
+    .filter((row) => row.channel === COMMAND_CHANNEL || isDmParticipant(row.dmThread, identity))
+    .filter((row) => row.authorRole === "office" || row.authorRole === "agent")
+    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id - left.id)
+    .slice(0, SEARCH_LIMIT);
+  const names = await staffNamesByKey(db, rows.some((row) => row.dmThread) );
+  return rows.map((row) => {
+    const otherKey = row.dmThread ? row.dmThread.split("::").find((part) => part !== identity.key && part !== identity.legacyKey) ?? identity.key : null;
+    return {
+      id: row.id,
+      ts: row.createdAt.getTime(),
+      from: row.authorName,
+      body: row.body,
+      kind: row.dmThread ? "dm" : row.threadParentId ? "thread" : "channel",
+      threadParentId: row.threadParentId ?? null,
+      dmWithKey: otherKey ? names.keyFor(otherKey) : null,
+      dmWithName: otherKey ? names.nameFor(otherKey) : null,
+    };
+  });
+}
+
+async function staffNamesByKey(db: Db, needed: boolean) {
+  const staff: Array<{ name: string; email: string }> = needed ? await db.select({ name: agents.name, email: agents.email }).from(agents) : [];
+  const byKey = new Map<string, { name: string; email: string }>();
+  for (const person of staff) {
+    byKey.set(person.email, person);
+    if (!byKey.has(chatSlug(person.name))) byKey.set(chatSlug(person.name), person);
+  }
+  return {
+    nameFor: (key: string) => byKey.get(key)?.name ?? key,
+    keyFor: (key: string) => byKey.get(key)?.email ?? key,
+  };
+}
+
+// ── Private messages ──────────────────────────────────────────────────────────────────────────────────────
+
+type StaffRow = { id: number; name: string; email: string; profilePhotoUrl: string | null; isActive: number };
+
+async function loadStaff(db: Db): Promise<StaffRow[]> {
+  return db.select({ id: agents.id, name: agents.name, email: agents.email, profilePhotoUrl: agents.profilePhotoUrl, isActive: agents.isActive })
+    .from(agents).orderBy(agents.name);
+}
+
+function isMe(person: Pick<StaffRow, "id" | "email">, identity: ChatIdentity) {
+  return (identity.agentId !== null && person.id === identity.agentId) || person.email === identity.key;
+}
+
+/** Both thread keys a conversation with this person may have been saved under. */
+function threadsWith(identity: ChatIdentity, person: Pick<StaffRow, "email" | "name">) {
+  return Array.from(new Set([dmThreadKey(identity.key, person.email), dmThreadKey(identity.legacyKey, chatSlug(person.name))]));
+}
+
+async function findStaffByKey(db: Db, key: string): Promise<StaffRow | null> {
+  const [person] = await db.select({ id: agents.id, name: agents.name, email: agents.email, profilePhotoUrl: agents.profilePhotoUrl, isActive: agents.isActive })
+    .from(agents).where(eq(agents.email, key)).limit(1);
+  return person ?? null;
+}
+
+export type DirectMessagePerson = {
+  agentId: number;
+  name: string;
+  key: string;
+  photoUrl: string | null;
+  lastMessage: { id: number; ts: number; from: string; body: string; mine: boolean } | null;
+  unread: number;
+};
+
+export async function directMessageInbox(db: Db, identity: ChatIdentity): Promise<DirectMessagePerson[]> {
+  const staff = (await loadStaff(db)).filter((person) => person.isActive === 1 && !isMe(person, identity));
+  const rows: Array<{ id: number; dmThread: string; authorName: string; body: string; createdAt: Date }> = await db
+    .select({ id: opsChatMessages.id, dmThread: opsChatMessages.dmThread, authorName: opsChatMessages.authorName, body: opsChatMessages.body, createdAt: opsChatMessages.createdAt })
+    .from(opsChatMessages)
+    .where(and(isNull(opsChatMessages.channel), isNull(opsChatMessages.cleanerJobId), isNotNull(opsChatMessages.dmThread), myDmThreadCondition(identity)))
+    .orderBy(desc(opsChatMessages.id)).limit(2000);
+  const readRows: Array<{ channel: string | null; lastReadMessageId: number }> = await db
+    .select({ channel: opsChatReads.channel, lastReadMessageId: opsChatReads.lastReadMessageId })
+    .from(opsChatReads)
+    .where(inArray(opsChatReads.callerId, Array.from(new Set([`dm:${identity.key}`, `dm:${identity.legacyKey}`]))));
+  const lastRead = new Map<string, number>();
+  for (const read of readRows) {
+    if (read.channel) lastRead.set(read.channel, Math.max(lastRead.get(read.channel) ?? 0, read.lastReadMessageId));
+  }
+  const people = staff.map((person): DirectMessagePerson => {
+    const threads = new Set(threadsWith(identity, person));
+    const mine = rows.filter((row) => threads.has(row.dmThread) && isDmParticipant(row.dmThread, identity));
+    const latest = mine[0];
+    const readUpTo = Math.max(0, ...Array.from(threads).map((thread) => lastRead.get(thread) ?? 0));
+    return {
+      agentId: person.id,
+      name: person.name,
+      key: person.email,
+      photoUrl: person.profilePhotoUrl ?? null,
+      lastMessage: latest ? { id: latest.id, ts: latest.createdAt.getTime(), from: latest.authorName, body: latest.body, mine: isMyMessage(latest, identity) } : null,
+      unread: mine.filter((row) => row.id > readUpTo && !isMyMessage(row, identity)).length,
+    };
+  });
+  return people.sort((left, right) => (right.lastMessage?.ts ?? 0) - (left.lastMessage?.ts ?? 0)
+    || (right.lastMessage?.id ?? 0) - (left.lastMessage?.id ?? 0) || left.name.localeCompare(right.name));
+}
+
+export type DirectMessage = { id: number; ts: number; from: string; body: string; mediaUrl: string | null; metadata: string | null; mine: boolean };
+
+export async function directMessageConversation(db: Db, identity: ChatIdentity, input: { withKey: string }) {
+  const person = await findStaffByKey(db, input.withKey);
+  if (!person || isMe(person, identity)) throw new ChatActionError("NOT_FOUND", "That person isn't on the staff list.");
+  const threads = threadsWith(identity, person);
+  const rows: Array<{ id: number; dmThread: string; authorName: string; body: string; mediaUrl: string | null; metadata: string | null; createdAt: Date }> = await db
+    .select({ id: opsChatMessages.id, dmThread: opsChatMessages.dmThread, authorName: opsChatMessages.authorName, body: opsChatMessages.body,
+      mediaUrl: opsChatMessages.mediaUrl, metadata: opsChatMessages.metadata, createdAt: opsChatMessages.createdAt })
+    .from(opsChatMessages)
+    .where(and(isNull(opsChatMessages.channel), isNull(opsChatMessages.cleanerJobId), inArray(opsChatMessages.dmThread, threads)))
+    .orderBy(desc(opsChatMessages.id)).limit(300);
+  const messages: DirectMessage[] = rows
+    .filter((row) => isDmParticipant(row.dmThread, identity))
+    .reverse()
+    .map((row) => ({ id: row.id, ts: row.createdAt.getTime(), from: row.authorName, body: row.body, mediaUrl: row.mediaUrl ?? null,
+      metadata: publicChatMetadata(row.metadata), mine: isMyMessage(row, identity) }));
+  return { with: { agentId: person.id, name: person.name, key: person.email, photoUrl: person.profilePhotoUrl ?? null, active: person.isActive === 1 }, messages };
+}
+
+/** Photos only, as a JSON list of web links (the same format the command channel uses). */
+export function cleanDirectMessageMedia(mediaUrl: string | undefined): string | null {
+  if (!mediaUrl) return null;
+  let urls: unknown;
+  try { urls = JSON.parse(mediaUrl); } catch { throw new ChatActionError("BAD_REQUEST", "The attached photo could not be read."); }
+  if (!Array.isArray(urls)) throw new ChatActionError("BAD_REQUEST", "The attached photo could not be read.");
+  // Web links from our photo storage, or links on this site (a single leading slash).
+  const clean = urls.filter((url): url is string => typeof url === "string" && (/^https?:\/\//i.test(url) || /^\/(?!\/)/.test(url)) && url.length <= 1024);
+  if (clean.length !== urls.length || clean.length > 6) throw new ChatActionError("BAD_REQUEST", "The attached photo could not be read.");
+  if (!clean.length) return null;
+  const stored = JSON.stringify(clean);
+  // The photo column holds 512 characters.
+  if (stored.length > 512) throw new ChatActionError("BAD_REQUEST", "Too many photos in one message. Send them in two messages.");
+  return stored;
+}
+
+export async function sendDirectMessage(db: Db, identity: ChatIdentity, input: { toKey: string; body: string; mediaUrl?: string }) {
+  const person = await findStaffByKey(db, input.toKey);
+  if (!person || person.isActive !== 1 || isMe(person, identity)) throw new ChatActionError("NOT_FOUND", "That person isn't on the active staff list.");
+  const mediaUrl = cleanDirectMessageMedia(input.mediaUrl);
+  const body = input.body.trim() || (mediaUrl ? "Photo" : "");
+  if (!body) throw new ChatActionError("BAD_REQUEST", "Type a message first.");
+  if (body.length > MAX_BODY) throw new ChatActionError("BAD_REQUEST", "That message is too long.");
+  const dmThread = dmThreadKey(identity.key, person.email);
+  const [result] = await db.insert(opsChatMessages).values({
+    cleanerJobId: null,
+    channel: null,
+    dmThread,
+    authorName: identity.name,
+    authorRole: "office",
+    body,
+    mediaUrl,
+  });
+  return { id: Number((result as { insertId?: number } | undefined)?.insertId ?? 0) };
+}
+
+export async function markDirectMessagesRead(db: Db, identity: ChatIdentity, input: { withKey: string; lastMessageId: number }) {
+  const person = await findStaffByKey(db, input.withKey);
+  if (!person || isMe(person, identity)) throw new ChatActionError("NOT_FOUND", "That person isn't on the staff list.");
+  const callerId = `dm:${identity.key}`;
+  for (const thread of threadsWith(identity, person)) {
+    const [existing] = await db.select({ id: opsChatReads.id, lastReadMessageId: opsChatReads.lastReadMessageId }).from(opsChatReads)
+      .where(and(eq(opsChatReads.callerId, callerId), eq(opsChatReads.channel, thread), isNull(opsChatReads.cleanerJobId))).limit(1);
+    if (existing) {
+      if (existing.lastReadMessageId >= input.lastMessageId) continue;
+      await db.update(opsChatReads).set({ lastReadMessageId: input.lastMessageId, callerName: identity.name }).where(eq(opsChatReads.id, existing.id));
+    } else {
+      await db.insert(opsChatReads).values({ callerId, callerName: identity.name, channel: thread, cleanerJobId: null, lastReadMessageId: input.lastMessageId });
+    }
+  }
+  return { ok: true as const };
+}
+
+/** The older private-message calls: only ever for a conversation the caller is part of. */
+export function assertOwnDmKey(identity: ChatIdentity, key: string) {
+  if (key !== identity.key && key !== identity.legacyKey) throw new ChatActionError("FORBIDDEN", "You can only use your own private messages.");
+}
+export function assertOwnDmThread(identity: ChatIdentity, dmThread: string) {
+  if (!isDmParticipant(dmThread, identity)) throw new ChatActionError("FORBIDDEN", "You can only use your own private messages.");
+}

@@ -372,3 +372,81 @@
 .ccc-live-sms-photo-viewer-previous{left:18px}
 .ccc-live-sms-photo-viewer-next{right:18px}
 @media (max-width:600px){.ccc-live-sms-photo-viewer{padding:64px 12px}.ccc-live-sms-photo-viewer-previous,.ccc-live-sms-photo-viewer-next{top:auto;bottom:18px;transform:none}}
+
+/* Command Chat, Slack-style basics (owner-approved 2026-12-12): header tools, search, edit/delete, private messages. */
+.ccc-live .ccc-reference-chat-actions>.ccc-header-tool-button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:34px;height:34px;padding:0;border:1px solid #414145;border-radius:8px;background:#232325;color:#c9c9cf}
+.ccc-live .ccc-reference-chat-actions>.ccc-header-tool-button svg{width:17px;height:17px}
+.ccc-live .ccc-reference-chat-actions>.ccc-header-tool-button:hover{border-color:#5b5b61;background:#2b2b2f;color:#fff}
+.ccc-live .ccc-reference-chat-actions>.ccc-header-tool-button.is-on{border-color:#5b4a8a;background:#2d2740;color:#d8cbff}
+.ccc-live .ccc-reference-chat-actions>.ccc-header-tool-button:focus-visible{outline:2px solid #bba5ff;outline-offset:2px}
+.ccc-live-team-search{position:absolute;top:70px;right:14px;left:14px;z-index:40;display:flex;max-height:min(520px,calc(100% - 90px));flex-direction:column;overflow:hidden;border:1px solid #3d3d43;border-radius:12px;background:#1d1d20;box-shadow:0 18px 48px rgba(0,0,0,.45)}
+.ccc-live-team-search>header{display:grid;grid-template-columns:minmax(0,1fr) 30px;gap:8px;padding:10px;border-bottom:1px solid #303034}
+.ccc-live-team-search label{display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;border:1px solid #45454b;border-radius:9px;background:#242427;color:#9c9ca4}
+.ccc-live-team-search label:focus-within{border-color:#7a66b5}
+.ccc-live-team-search label svg{width:15px;flex:0 0 auto}
+.ccc-live-team-search input{width:100%;min-width:0;border:0;outline:0;background:transparent;color:#ececef;font:inherit;font-size:12px}
+.ccc-live-team-search>header>button{display:grid;place-items:center;width:30px;height:36px;border:0;border-radius:8px;background:#29292c;color:#c0c0c6}
+.ccc-live-team-search>header>button svg{width:14px}
+.ccc-live-team-search-results{flex:1;min-height:0;overflow-y:auto;padding:4px}
+.ccc-live-team-search-note{display:flex;align-items:center;gap:7px;margin:0;padding:14px 12px;color:#8f8f97;font-size:11px}
+.ccc-live-team-search-note svg{width:14px}
+.ccc-live-team-search-result{display:grid;gap:3px;width:100%;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:inherit;text-align:left}
+.ccc-live-team-search-result:hover,.ccc-live-team-search-result:focus-visible{background:#28282c;outline:none}
+.ccc-live-team-search-where{display:flex;align-items:center;gap:5px;color:#9d8bd8;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.ccc-live-team-search-where svg{width:11px}
+.ccc-live-team-search-meta{display:flex;align-items:baseline;gap:7px}
+.ccc-live-team-search-meta strong{color:#e6e6e9;font-size:11px}
+.ccc-live-team-search-meta time{color:#7f7f87;font-size:9px}
+.ccc-live-team-search-result p{margin:0;color:#c5c5cb;font-size:11px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
+.ccc-live-search-hit{padding:0 1px;border-radius:3px;background:#5c4a1f;color:#ffe3a3}
+.ccc-live-flash{animation:ccc-live-flash 2.4s ease-out}
+@keyframes ccc-live-flash{0%,35%{background:rgba(187,165,255,.18);box-shadow:0 0 0 2px rgba(187,165,255,.35);border-radius:10px}100%{background:transparent;box-shadow:none}}
+.ccc-live-edited{color:#85858d;font-size:8px;font-style:italic}
+.ccc-live-deleted-body{color:#8c8c94!important;font-style:italic}
+.ccc-live-deleted-body small{font-size:9px}
+.ccc-live .ccc-live-deleted-message p.ccc-live-deleted-body{border-style:dashed;background:transparent}
+.ccc-live .ccc-live-message-tools .ccc-live-edit-action svg,.ccc-live .ccc-live-message-tools .ccc-live-delete-action svg,.ccc-live-delete-confirm svg{width:10px;height:10px}
+.ccc-live .ccc-live-message-tools .ccc-live-delete-action:hover,.ccc-live-thread-tools .ccc-live-delete-action:hover,.ccc-live-dm-tools .ccc-live-delete-action:hover{border-color:#7a3b3b;color:#ffb3b3}
+.ccc-live-delete-confirm{display:inline-flex;align-items:center;gap:5px;color:#e9b4b4;font-size:9px}
+.ccc-live .ccc-live-delete-confirm button.is-danger,.ccc-live-delete-confirm button.is-danger{border-color:#8a3a3a;background:#4a2222;color:#ffd6d6}
+.ccc-live-thread-tools,.ccc-live-dm-tools{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.ccc-live-thread-tools:empty,.ccc-live-dm-tools:empty{display:none}
+.ccc-live-entry-tools-right,.ccc-live-thread-entry.is-mine .ccc-live-thread-tools,.ccc-live-dm-entry.is-mine .ccc-live-dm-tools{justify-content:flex-end}
+.ccc-live-thread-tools button,.ccc-live-dm-tools button{display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 6px;border:1px solid #3b3b40;border-radius:10px;background:#262629;color:#aaaab1;font-size:8px}
+.ccc-live-thread-tools button svg,.ccc-live-dm-tools button svg{width:10px;height:10px}
+.ccc-live-thread-tools button:hover,.ccc-live-dm-tools button:hover{background:#313135;color:#f1f1f3}
+.ccc-live-message-editor{display:grid;gap:5px;margin-top:4px}
+.ccc-live-message-editor textarea{width:100%;min-height:58px;resize:vertical;padding:8px 9px;border:1px solid #6a58a6;border-radius:8px;background:#232326;color:#eeeef1;outline:none;font:inherit;font-size:11px;line-height:1.4}
+.ccc-live-message-editor>div{display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.ccc-live-message-editor small{margin-right:auto;color:#7f7f87;font-size:9px}
+.ccc-live-message-editor button{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 10px;border:1px solid #444449;border-radius:7px;background:#2a2a2d;color:#d8d8dc;font-size:10px}
+.ccc-live-message-editor button.is-primary{border-color:#1b8d63;background:#1b8d63;color:#fff}
+.ccc-live-message-editor button:disabled{opacity:.5}
+.ccc-live-message-editor button svg{width:11px}
+.ccc-live .ccc-live-sms-filter-tabs .ccc-live-tab-badge{display:inline-grid;place-items:center;min-width:15px;height:15px;margin-left:4px;padding:0 4px;border-radius:8px;background:#d9534f;color:#fff;font-size:8px;font-weight:800;vertical-align:1px}
+.ccc-live-dm-privacy{display:flex;align-items:center;gap:5px;margin:0;padding:8px 12px;color:#7f7f87;font-size:9px}
+.ccc-live-dm-privacy svg{width:11px}
+.ccc-live .ccc-live-dm-row.is-active{background:#26232f}
+.ccc-live .ccc-live-dm-row.has-unread .ccc-live-sms-row-copy strong{color:#fff}
+.ccc-live .ccc-live-dm-row.has-unread .ccc-live-sms-row-copy small{color:#c8c8ce}
+.ccc-live-dm-avatar{position:relative;display:inline-grid;place-items:center;width:37px;height:37px;flex:0 0 37px}
+.ccc-live-dm-avatar>img,.ccc-live-dm-avatar>span{display:grid;place-items:center;width:37px;height:37px;overflow:hidden;border:1px solid #505057;border-radius:50%;background:#303034;color:#e8e8eb;font-size:11px;font-weight:800;object-fit:cover}
+.ccc-live-dm-presence{position:absolute;right:0;bottom:1px;width:10px;height:10px;border:2px solid #1b1b1d;border-radius:50%;background:#5d5d64}
+.ccc-live-dm-presence.is-online{background:#41d49e}
+.ccc-live-dm-presence.is-away{background:#e2a56d}
+.ccc-live-dm-presence.is-on-call{background:#e05d5d}
+.ccc-live .ccc-live-dm-unread{display:grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#d9534f;color:#fff;font-size:9px;font-weight:800}
+.ccc-live-dm-panel>header small{display:flex!important;align-items:center;gap:4px}
+.ccc-live-dm-panel>header small svg{width:10px}
+.ccc-live-dm-entry{grid-template-columns:minmax(0,1fr)!important}
+.ccc-live-dm-entry.is-mine>div{display:flex;flex-direction:column;align-items:flex-end}
+.ccc-live-dm-entry.is-mine>div>p,.ccc-live-dm-entry.is-mine>div>.ccc-live-message-editor{max-width:100%}
+.ccc-live-dm-entry .ccc-live-message-editor{width:100%}
+.ccc-live-dm-entry .ccc-live-message-media{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.ccc-live-dm-entry .ccc-live-message-media button{padding:0;border:1px solid #444449;border-radius:8px;overflow:hidden;background:none}
+.ccc-live-dm-entry .ccc-live-message-media img{display:block;width:120px;height:90px;object-fit:cover}
+.ccc-live-dm-inactive{margin:0;padding:8px 12px;border-top:1px solid #343438;color:#e2a56d;font-size:10px}
+.ccc-live-thread-panel>footer.ccc-live-dm-composer{grid-template-columns:34px minmax(0,1fr) 34px;padding-right:76px}
+/* Keeps the Send button clear of the round Madison button in the bottom-right corner. */
+.ccc-live-dm-composer>.ccc-live-attachments{grid-column:1/-1;padding:0 0 4px}
+.ccc-live-thread-panel>footer.ccc-live-dm-composer>button.ccc-live-dm-attach{background:#29292c;border:1px solid #414146;color:#c0c0c6}

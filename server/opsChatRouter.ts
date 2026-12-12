@@ -55,6 +55,8 @@ import { keepLatestEmailThreadPerSender } from "./utils/emailInbox";
 import { ENV } from "./_core/env";
 import { broadcastOpsUpdate } from "./sseBroadcast";
 import { markReactivationContactBooked } from "./campaignRouter";
+import { getAgentFromRequest } from "./_core/agentAuth";
+import * as slackChat from "./commandChatSlack";
 
 const MAX_MANUAL_BOOKING_DOLLARS = Math.floor(Number.MAX_SAFE_INTEGER / 100);
 import { invokeLLM } from "./_core/llm";
@@ -262,7 +264,77 @@ async function getUnresolvedMadisonCards(db: NonNullable<Awaited<ReturnType<type
   return { smsCards, emailCards, callCards };
 }
 
+// Command Chat, Slack-style basics (owner-approved 2026-12-12): who is asking, worked out on the server.
+async function slackChatContext(ctx: { opsCaller: { id: string; name: string; isOwner: boolean; email?: string }; req: Parameters<typeof getAgentFromRequest>[0] }) {
+  const db = await getDb();
+  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+  const identity = await slackChat.resolveChatIdentity(db, ctx.opsCaller, () => getAgentFromRequest(ctx.req));
+  return { db, identity };
+}
+async function slackChatAction<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof slackChat.ChatActionError) throw new TRPCError({ code: error.code, message: error.message });
+    throw error;
+  }
+}
+
 export const opsChatRouter = router({
+  // ── Command Chat, Slack-style basics (owner-approved 2026-12-12) ─────────────────────────────────────────
+  /** Who the page is signed in as, for showing Edit/Delete and the private-message list. */
+  chatIdentity: opsChatProcedure.query(async ({ ctx }) => {
+    const { identity } = await slackChatContext(ctx);
+    return { name: identity.name, names: identity.names, key: identity.key, canModerate: identity.canModerate };
+  }),
+  editChatMessage: opsChatProcedure
+    .input(z.object({ messageId: z.number().int().positive(), body: z.string().max(4000) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      const changed = await slackChat.editChatMessage(db, identity, input);
+      broadcastOpsUpdate("new_message", { channel: changed.channel ?? "dm", threadParentId: changed.threadParentId ?? undefined });
+      return { id: changed.id, body: changed.body, editedAt: changed.editedAt };
+    })),
+  deleteChatMessage: opsChatProcedure
+    .input(z.object({ messageId: z.number().int().positive() }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      const changed = await slackChat.deleteChatMessage(db, identity, input);
+      broadcastOpsUpdate("new_message", { channel: changed.channel ?? "dm", threadParentId: changed.threadParentId ?? undefined });
+      return { id: changed.id };
+    })),
+  searchTeamChat: opsChatProcedure
+    .input(z.object({ query: z.string().max(100) }))
+    .query(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return slackChat.searchTeamChat(db, identity, input);
+    })),
+  directMessageInbox: opsChatProcedure.query(({ ctx }) => slackChatAction(async () => {
+    const { db, identity } = await slackChatContext(ctx);
+    return slackChat.directMessageInbox(db, identity);
+  })),
+  directMessageConversation: opsChatProcedure
+    .input(z.object({ withKey: z.string().min(1).max(320) }))
+    .query(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return slackChat.directMessageConversation(db, identity, input);
+    })),
+  sendDirectMessage: opsChatProcedure
+    .input(z.object({ toKey: z.string().min(1).max(320), body: z.string().max(4000), mediaUrl: z.string().max(8000).optional() }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      const sent = await slackChat.sendDirectMessage(db, identity, input);
+      // Private: the live update only says "a private message changed", never who or what.
+      broadcastOpsUpdate("new_message", { channel: "dm" });
+      return sent;
+    })),
+  markDirectMessagesRead: opsChatProcedure
+    .input(z.object({ withKey: z.string().min(1).max(320), lastMessageId: z.number().int().positive() }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return slackChat.markDirectMessagesRead(db, identity, input);
+    })),
+
   /**
    * List all cleaner jobs for today, grouped by priority status.
    * Returns the minimal shape needed for the left-panel job list.
@@ -895,7 +967,8 @@ export const opsChatRouter = router({
         body: m.body,
         mediaUrl: m.mediaUrl,
         quickAction: m.quickAction,
-        metadata: m.metadata ?? null,
+        // Edited/deleted messages: the private copy of earlier wording never leaves the server.
+        metadata: slackChat.publicChatMetadata(m.metadata),
         replyToId: m.replyToId ?? null,
         replyToBody: m.replyToBody ?? null,
         replyToAuthor: m.replyToAuthor ?? null,
@@ -913,7 +986,7 @@ export const opsChatRouter = router({
    */
   getThreadReplies: opsChatProcedure
     .input(z.object({ parentId: z.number().int().positive() }))
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) return { parent: null, replies: [] };
 
@@ -925,6 +998,11 @@ export const opsChatRouter = router({
         .limit(1);
 
       if (!parent) return { parent: null, replies: [] };
+      // Command Chat (owner-approved 2026-12-12): a private message is never shown here to anyone outside it.
+      if (parent.dmThread) {
+        const { identity } = await slackChatContext(ctx);
+        if (!slackChat.isDmParticipant(parent.dmThread, identity)) return { parent: null, replies: [] };
+      }
 
       // Fetch all replies
       const replies = await db
@@ -942,6 +1020,8 @@ export const opsChatRouter = router({
         mediaUrl: m.mediaUrl ?? null,
         quickAction: m.quickAction ?? null,
         threadParentId: m.threadParentId ?? null,
+        // Command Chat (owner-approved 2026-12-12): lets the thread show "(edited)" / deleted; private copy removed.
+        metadata: slackChat.publicChatMetadata(m.metadata),
       });
 
       return {
@@ -2802,7 +2882,10 @@ export const opsChatRouter = router({
         body: z.string().min(1).max(4000),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
+      // Private messages are private (owner-approved 2026-12-12): you can only send as yourself.
+      const { identity } = await slackChatContext(ctx);
+      await slackChatAction(async () => slackChat.assertOwnDmKey(identity, input.senderKey));
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
       const dmThread = buildDmThread(input.senderKey, input.recipientKey);
@@ -2833,7 +2916,10 @@ export const opsChatRouter = router({
         limit: z.number().int().min(1).max(200).default(100),
       })
     )
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
+      // Private messages are private (owner-approved 2026-12-12): only a conversation you are part of.
+      const { identity } = await slackChatContext(ctx);
+      await slackChatAction(async () => slackChat.assertOwnDmThread(identity, buildDmThread(input.keyA, input.keyB)));
       const db = await getDb();
       if (!db) return { messages: [] };
       const dmThread = buildDmThread(input.keyA, input.keyB);
@@ -2893,7 +2979,13 @@ export const opsChatRouter = router({
    */
   getDmUnreadCounts: opsChatProcedure
     .input(z.object({ myName: z.string().min(1), myKey: z.string().min(1).optional() }))
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
+      // Private messages are private (owner-approved 2026-12-12): only your own unread counts.
+      const { identity } = await slackChatContext(ctx);
+      await slackChatAction(async () => {
+        if (input.myKey) slackChat.assertOwnDmKey(identity, input.myKey);
+        slackChat.assertOwnDmKey(identity, slugify(input.myName));
+      });
       const db = await getDb();
       if (!db) return { unread: {} };
       // Support both new email-key and legacy name-slug matching
@@ -3058,7 +3150,10 @@ export const opsChatRouter = router({
 
   markDmRead: opsChatProcedure
     .input(z.object({ myName: z.string().min(1), dmThread: z.string().min(1), lastMessageId: z.number().int() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
+      // Private messages are private (owner-approved 2026-12-12): only your own conversations.
+      const { identity } = await slackChatContext(ctx);
+      await slackChatAction(async () => slackChat.assertOwnDmThread(identity, input.dmThread));
       const db = await getDb();
       if (!db) return { ok: false };
       const callerId = `dm:${slugify(input.myName)}`;
