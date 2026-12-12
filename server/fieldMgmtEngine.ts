@@ -286,6 +286,19 @@ export function formatTimeET(d: Date): string {
 }
 
 /**
+ * The day of a cleaning as the new-assignment text says it, in ET (owner-approved 2026-12-12): "today", "tomorrow",
+ * or "on Monday, December 15". Assigning a team to a later day also sends that text, which used to always say "today".
+ */
+export function assignmentDayPhrase(serviceTime: Date, now: Date = new Date()): string {
+  const etDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  const jobDate = etDate(serviceTime);
+  const today = etDate(now);
+  if (jobDate === today) return "today";
+  if (jobDate === new Date(Date.parse(`${today}T12:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)) return "tomorrow";
+  return `on ${serviceTime.toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric" })}`;
+}
+
+/**
  * Atomically claim a step for a given job.
  *
  * Returns true  → this call is the first to claim this step; proceed with SMS/action.
@@ -1895,7 +1908,7 @@ async function sendCleanerPreJobSmsForJob(cleanerJobId: number): Promise<void> {
   const magicLink = await getOrCreateCleanerMagicLink(job.cleanerProfileId);
 
   const msg = [
-    `Hey ${cleanerFirstName} — you've just been assigned a cleaning at ${timeStr} today.`,
+    `Hey ${cleanerFirstName} — you've just been assigned a cleaning at ${timeStr} ${assignmentDayPhrase(serviceTime)}.`,
     ``,
     `Before you arrive:`,
     `• Review notes`,
