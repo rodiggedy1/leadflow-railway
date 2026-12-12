@@ -130,7 +130,7 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
       return { data, isLoading: query.enabled && (state?.isLoading ?? (data === undefined && !state?.isError)),
         isError: query.enabled && Boolean(state?.isError) };
     }) }, sendMessage: { useMutation: () => ({ isPending: false, mutate: send }) }, sendWorkspaceMessage: { useMutation: () => ({ isPending: false, mutate: workspaceSend }) } },
-    leadflowJobs: { customerProfile: { useQuery: () => ({ data: null }) }, teamIdentityByPhone: { useQuery: () => ({ data: null }) } },
+    leadflowJobs: { customerProfile: { useQuery: () => ({ data: null }) }, teamIdentityByPhone: { useQuery: () => ({ data: null }) }, teamDayRoute: { useQuery: () => ({ data: null }) } },
     leadflowSchedule: { getSchedule: { useQuery: () => ({ data: null }) } },
     opsChat: { csReply: { useMutation: fallbackUseMutation } },
     madison: { claudeAlternative: { generate: { useMutation: () => ({ mutateAsync: generate }) }, generateInitialLead: { useMutation: () => ({ mutateAsync: generateInitial }) } } },

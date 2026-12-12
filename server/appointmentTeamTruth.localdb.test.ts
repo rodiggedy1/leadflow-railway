@@ -195,4 +195,39 @@ run("The team on an appointment date is the only truth", { timeout: 300_000 }, (
     expect(context2.upcomingBooking).toMatchObject({ teamName: "Maria Team (fictional)" });
     expect(JSON.stringify(context2)).not.toContain("Consuelo");
   });
+
+  it("Command Chat team card: an Unassigned appointment leaves the team's 'Today's schedule' (Talia Harris, GoGreen)", async () => {
+    const date = today();
+    // Booking default Consuelo; this appointment Unassigned (like Talia's), plus one Consuelo appointment and one Maria one.
+    const talia = await booking({ date, defaultTeam: CONSUELO(), visits: [{ date, team: CONSUELO() }] });
+    const kept = await booking({ date, defaultTeam: CONSUELO(), visits: [{ date, team: CONSUELO() }] });
+    const elsewhere = await booking({ date, defaultTeam: CONSUELO(), visits: [{ date, team: MARIA() }] });
+    const cancelled = await booking({ date, defaultTeam: CONSUELO(), visits: [{ date, team: CONSUELO(), status: "cancelled" }] });
+    await (await api()).unassignAppointment({ bookingId: talia.b, jobId: talia.visits[0] });
+    const ours = [talia.visits[0], kept.visits[0], elsewhere.visits[0], cancelled.visits[0]];
+
+    // The cause: with no Schedule placement, the Schedule data the card used gives a job the booking's default team
+    // (bookingTeamDefault, leadflowScheduleRouter.getSchedule) — so the Unassigned appointment showed on Consuelo's card.
+    const { bookingTeamDefault, readBookingAssignmentsForSchedule } = await import("./leadflowScheduleAssignmentDefaults");
+    const teams = await db.select().from(schedulingTeams);
+    const defaults = await readBookingAssignmentsForSchedule(db, [talia.b]);
+    expect(await job(talia.visits[0])).toMatchObject({ teamId: null, bookingStatus: "unassigned" });
+    expect(bookingTeamDefault(await job(talia.visits[0]), teams, defaults.get(talia.b))).toMatchObject({ id: consuelo });
+
+    // The fix: the card lists the team's own appointments (the team portal's rule).
+    const [profile] = await db.select({ id: cleanerProfiles.id }).from(cleanerProfiles).where(eq(cleanerProfiles.launch27TeamId, CONSUELO_L27));
+    const jobsApi = (await import("./leadflowJobsRouter")).leadflowJobsRouter.createCaller(ctx);
+    const card = await jobsApi.teamDayRoute({ cleanerProfileId: profile.id, date });
+    expect(card?.teamName).toBe("Consuelo Team (fictional)");
+    expect(card!.jobs.map((job: any) => job.id).filter((id: number) => ours.includes(id))).toEqual([kept.visits[0]]);
+    // Assigned again: back on the card at once.
+    await (await api()).assignTeam({ bookingId: talia.b, teamId: consuelo });
+    const again = await jobsApi.teamDayRoute({ cleanerProfileId: profile.id, date });
+    expect(again!.jobs.map((job: any) => job.id).filter((id: number) => ours.includes(id)).sort()).toEqual([talia.visits[0], kept.visits[0]].sort());
+    // Maria's card has only Maria's appointment.
+    const [mariaProfile] = await db.select({ id: cleanerProfiles.id }).from(cleanerProfiles).where(eq(cleanerProfiles.launch27TeamId, MARIA_L27));
+    const maria = await jobsApi.teamDayRoute({ cleanerProfileId: mariaProfile.id, date });
+    expect(maria!.jobs.map((job: any) => job.id).filter((id: number) => ours.includes(id))).toEqual([elsewhere.visits[0]]);
+    expect(network.calls).toEqual([]);
+  });
 });

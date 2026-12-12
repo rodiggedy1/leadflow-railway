@@ -2496,21 +2496,15 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
     { phone: contextPhone },
     { enabled: isTeamConversation && Boolean(conversation.leadPhone), staleTime: 5 * 60_000, refetchOnWindowFocus: false },
   );
-  const { data: teamSchedule } = trpc.leadflowSchedule.getSchedule.useQuery(
-    { date: businessDate },
-    { enabled: isTeamConversation && teamIdentity?.launch27TeamId != null, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 60_000 },
+  // Today's schedule card (owner, 2026-12-12): the team's own appointments, by the same rule as the team's portal (each
+  // appointment's own team; an Unassigned appointment is nobody's), in time order. Not the Schedule page's placements.
+  const { data: teamDay } = trpc.leadflowJobs.teamDayRoute.useQuery(
+    { cleanerProfileId: teamIdentity?.id ?? 0, date: businessDate },
+    { enabled: isTeamConversation && teamIdentity?.launch27TeamId != null && (teamIdentity?.id ?? 0) > 0, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 60_000 },
   );
   const name = smsConversationName(conversation);
-  const activeScheduleTeam = useMemo(() => {
-    if (!teamIdentity?.launch27TeamId) return null;
-    return teamSchedule?.teams.find((team) => team.launch27TeamId === teamIdentity.launch27TeamId) ?? null;
-  }, [teamIdentity?.launch27TeamId, teamSchedule?.teams]);
-  const teamRoute = useMemo(() => {
-    if (!activeScheduleTeam) return [];
-    return (teamSchedule?.jobs ?? [])
-      .filter((job) => job.assignment?.teamId === activeScheduleTeam.id)
-      .sort((left, right) => (left.assignment?.routeOrder ?? Number.MAX_SAFE_INTEGER) - (right.assignment?.routeOrder ?? Number.MAX_SAFE_INTEGER));
-  }, [activeScheduleTeam, teamSchedule?.jobs]);
+  const activeScheduleTeam = teamDay ? { name: teamDay.teamName ?? teamIdentity?.name ?? name } : null;
+  const teamRoute = teamDay?.jobs ?? [];
   const messages = useMemo(() => {
     let parsed: SmsInboxMessage[] = [];
     try { parsed = JSON.parse(detail?.messageHistory ?? "[]") as SmsInboxMessage[]; } catch { parsed = []; }

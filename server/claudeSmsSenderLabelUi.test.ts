@@ -52,7 +52,7 @@ function workspace(options: { initial?: boolean; history?: unknown[] } = {}) {
   const trpc = {
     useUtils: () => ({ commandCenter: { listCommandChatInbox: { invalidate } }, leads: { getCsConversation: { invalidate } } }),
     leads: { getCsConversation: { useQuery: () => ({ data: detail }) }, sendMessage: { useMutation: (callbacks: any) => { replyCallbacks = callbacks; return { isPending: false, mutate: send }; } }, sendWorkspaceMessage: { useMutation: (callbacks: any) => { workspaceCallbacks = callbacks; return { isPending: false, mutate: sendWorkspace }; } } },
-    leadflowJobs: { customerProfile: { useQuery: () => ({ data: null }) }, teamIdentityByPhone: { useQuery: () => ({ data: null }) } },
+    leadflowJobs: { customerProfile: { useQuery: () => ({ data: null }) }, teamIdentityByPhone: { useQuery: () => ({ data: null }) }, teamDayRoute: { useQuery: () => ({ data: null }) } },
     leadflowSchedule: { getSchedule: { useQuery: () => ({ data: null }) } },
     opsChat: { csReply: { useMutation: vi.fn(() => { throw new Error("Removed World-class fallback must not be mounted"); }) } },
     madison: { claudeAlternative: { generate: { useMutation: () => ({ mutateAsync: generate }) }, generateInitialLead: { useMutation: () => ({ mutateAsync: generateInitial }) } } },

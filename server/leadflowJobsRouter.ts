@@ -17,6 +17,7 @@ import { bookingRescheduleDateSchema, bookingRescheduleModeSchema, bookingResche
 import { operationalBookingLocalTime, rescheduleOperationalBooking } from "./bookingRescheduleService";
 import { withLaunch27StaffNotes } from "./leadflowLaunch27VisitNotes";
 import { isPastVisitDate, PAST_VISIT_MESSAGE } from "./pastVisitLock";
+import { cleanerPortalJobOwnership, findCleanerPortalTeam } from "./cleanerPortalOwnership";
 
 const listInput = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -1016,6 +1017,37 @@ export const leadflowJobsRouter = router({
       .limit(1);
 
     return rows[0] ?? null;
+  }),
+
+  // A team's own appointments for one day, for the "Today's schedule" card on the team's text conversation in Command Chat
+  // (owner, 2026-12-12): the same rule as the team's portal — each appointment's own team; an Unassigned appointment is
+  // nobody's, never the booking's default team. Cancelled, rescheduled and removed jobs are left out, as on the Schedule.
+  // Reads only.
+  teamDayRoute: opsChatProcedure.input(z.object({
+    cleanerProfileId: z.number().int().positive(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  })).query(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const team = await findCleanerPortalTeam(db, input.cleanerProfileId);
+    if (!team || team.schedulingTeamId === null) return null;
+    const [schedulingTeam] = await db.select({ name: schedulingTeams.name }).from(schedulingTeams)
+      .where(eq(schedulingTeams.id, team.schedulingTeamId)).limit(1);
+    const jobs = await db.select({
+      id: leadflowJobs.id,
+      serviceDateTime: leadflowJobs.serviceDateTime,
+      customerName: leadflowJobs.customerName,
+      jobStatus: cleanerPortalJobProgress.jobStatus,
+      etaTimestamp: cleanerPortalJobProgress.etaTimestamp,
+    }).from(leadflowJobs)
+      .leftJoin(cleanerPortalJobProgress, eq(cleanerPortalJobProgress.leadflowJobId, leadflowJobs.id))
+      .where(and(
+        eq(leadflowJobs.jobDate, input.date),
+        sql`${leadflowJobs.bookingStatus} NOT IN ('cancelled', 'rescheduled', 'missing_from_launch27')`,
+        cleanerPortalJobOwnership(team),
+      ))
+      .orderBy(asc(leadflowJobs.serviceDateTime), asc(leadflowJobs.id));
+    return { teamName: schedulingTeam?.name ?? null, jobs };
   }),
 
   customerConversationSession: opsChatProcedure.input(z.object({ phone: z.string().trim().min(7).max(30) })).query(async ({ input }) => {
