@@ -1,0 +1,26 @@
+/* Customer drawer: history, calls and messages from the old schedule's customer panel (2026-12-11). */
+.schedule-crm-exact-live .scr-vip-badge { display:inline-flex; align-items:center; gap:3px; margin-left:8px; padding:2px 7px; vertical-align:middle; color:#f3c969; border:1px solid #6b5520; border-radius:999px; background:#2c2412; font-size:10px; font-weight:700; letter-spacing:.04em; }
+.schedule-crm-exact-live .scr-vip-badge svg { width:11px; height:11px; }
+.schedule-crm-exact-live .scr-revenue { color:#68c9a1; }
+.schedule-crm-exact-live .scr-history-row { display:flex; align-items:center; gap:10px; margin-top:7px; padding:9px; border:1px solid #343434; border-radius:7px; background:#202020; }
+.schedule-crm-exact-live .scr-history-date { flex:0 0 46px; color:#8d8d8d; font-size:11px; }
+.schedule-crm-exact-live .scr-history-main { display:grid; flex:1; min-width:0; gap:2px; }
+.schedule-crm-exact-live .scr-history-main b { overflow:hidden; color:#d9d9d9; font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
+.schedule-crm-exact-live .scr-history-main small { overflow:hidden; color:#8d8d8d; font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
+.schedule-crm-exact-live .scr-history-side { display:flex; align-items:center; gap:7px; }
+.schedule-crm-exact-live .scr-history-side b { color:#68c9a1; font-size:11px; }
+.schedule-crm-exact-live .scr-history-side i { display:inline-flex; align-items:center; gap:2px; color:#f3c969; font-size:10px; font-style:normal; font-weight:700; }
+.schedule-crm-exact-live .scr-history-side i svg { width:11px; height:11px; fill:currentColor; }
+.schedule-crm-exact-live .scr-call-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.schedule-crm-exact-live .scr-call-head small { flex-shrink:0; color:#777; font-size:10px; }
+.schedule-crm-exact-live .scr-grade { margin-left:6px; padding:1px 6px; border:1px solid #444; border-radius:999px; color:#bbb; font-size:9px; font-style:normal; font-weight:700; }
+.schedule-crm-exact-live .scr-grade-a { color:#68c9a1; border-color:#2d5a47; }
+.schedule-crm-exact-live .scr-grade-b { color:#7fb2ff; border-color:#2e4a73; }
+.schedule-crm-exact-live .scr-grade-c { color:#f3c969; border-color:#6b5520; }
+.schedule-crm-exact-live .scr-grade-d, .schedule-crm-exact-live .scr-grade-f { color:#ff8a80; border-color:#6e2f2b; }
+.schedule-crm-exact-live .scr-call-transcript { font-style:italic; overflow-wrap:anywhere; }
+.schedule-crm-exact-live .scr-call-more { margin-top:5px; padding:0; color:#b5aaff; border:0; background:transparent; font-size:10px; font-weight:700; cursor:pointer; }
+.schedule-crm-exact-live .scr-message-card { margin-top:7px; }
+.schedule-crm-exact-live .scr-message-card label { display:flex; justify-content:space-between; }
+.schedule-crm-exact-live .scr-message-card p { overflow-wrap:anywhere; }
+.schedule-crm-exact-live .scr-profile-state { margin:0; color:#8d8d8d; font-size:11px; }

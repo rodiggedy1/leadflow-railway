@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { MapView } from "@/components/Map";
 
 const SCHEDULE_ROUTE_NIGHT_STYLE: google.maps.MapTypeStyle[] = [
@@ -37,8 +37,32 @@ export type LeadflowScheduleMapJob = {
   assignment: {
     teamId: number;
     routeOrder: number;
+    driveTimeSecs?: number | null;
   } | null;
 };
+
+/** Smart cards (owner-approved 2026-12-11): pin fill by the card's health; dimmed when Spotlight hides the card. */
+export type LeadflowScheduleMapPinLook = { health: "green" | "amber" | "red"; dimmed: boolean };
+const HEALTH_FILL = { green: "#3fb27f", amber: "#e7a33e", red: "#e5484d" } as const;
+const LONG_LEG_SECONDS = 30 * 60;
+const LONG_LEG_RED = "#e5484d";
+
+function pinIcon(teamColor: string, look: LeadflowScheduleMapPinLook | undefined, isSelected: boolean): google.maps.Symbol {
+  if (!look) return { path: google.maps.SymbolPath.CIRCLE, scale: isSelected ? 18 : 14, fillColor: teamColor, fillOpacity: 1, strokeColor: "white", strokeWeight: 2 };
+  return { path: google.maps.SymbolPath.CIRCLE, scale: isSelected ? 17 : 13, fillColor: HEALTH_FILL[look.health], fillOpacity: 1, strokeColor: teamColor, strokeWeight: isSelected ? 5 : 4 };
+}
+
+function pinLabelColor(look: LeadflowScheduleMapPinLook | undefined): string {
+  return !look || look.health === "red" ? "white" : "#141414";
+}
+
+/** A small "42 min" pill for a long drive, drawn as an image so it reads on the dark map. */
+function legLabelIcon(minutes: number): google.maps.Icon {
+  const text = `${minutes} min`;
+  const width = 12 + text.length * 7;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20"><rect x="0.5" y="0.5" width="${width - 1}" height="19" rx="9.5" fill="#3a1416" stroke="${LONG_LEG_RED}"/><text x="${width / 2}" y="14" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="11" font-weight="700" fill="#ffb0b2">${text}</text></svg>`;
+  return { url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`, anchor: new google.maps.Point(width / 2, 10) };
+}
 
 function formatTime(timestamp: number): string {
   return new Date(timestamp).toLocaleTimeString([], {
@@ -52,16 +76,39 @@ export function LeadflowScheduleMap({
   teams,
   selectedJobId,
   onJobSelect,
+  pinLooks,
 }: {
   jobs: LeadflowScheduleMapJob[];
   teams: LeadflowScheduleMapTeam[];
   selectedJobId: number | null;
   onJobSelect: (id: number) => void;
+  pinLooks?: Map<number, LeadflowScheduleMapPinLook>;
 }) {
   const mapRef = useRef<google.maps.Map | null>(null);
   const markersRef = useRef<google.maps.Marker[]>([]);
   const polylinesRef = useRef<google.maps.Polyline[]>([]);
   const infoWindowRef = useRef<google.maps.InfoWindow | null>(null);
+  // Smart cards: the job pins and route legs, so pin colours and Spotlight dimming update without redrawing the map.
+  const pinLooksRef = useRef(pinLooks);
+  pinLooksRef.current = pinLooks;
+  const jobPinsRef = useRef(new Map<number, { marker: google.maps.Marker; teamColor: string; isSelected: boolean; labelText: string }>());
+  const legsRef = useRef<Array<{ jobId: number; line: google.maps.Polyline; label: google.maps.Marker | null }>>([]);
+  const restyle = useCallback(() => {
+    const looks = pinLooksRef.current;
+    jobPinsRef.current.forEach((pin, jobId) => {
+      const look = looks?.get(jobId);
+      pin.marker.setIcon(pinIcon(pin.teamColor, look, pin.isSelected));
+      pin.marker.setLabel({ text: pin.labelText, color: pinLabelColor(look), fontSize: "11px", fontWeight: "bold" });
+      pin.marker.setOpacity(look?.dimmed ? 0.28 : 1);
+    });
+    legsRef.current.forEach(leg => {
+      const dimmed = Boolean(looks?.get(leg.jobId)?.dimmed);
+      const icons = leg.line.get("icons") as google.maps.IconSequence[] | undefined;
+      if (icons?.[0]?.icon) leg.line.setOptions({ icons: [{ ...icons[0], icon: { ...icons[0].icon, strokeOpacity: dimmed ? 0.2 : 0.9 } }] });
+      leg.label?.setOpacity(dimmed ? 0.3 : 1);
+    });
+  }, []);
+  useEffect(() => { restyle(); }, [pinLooks, restyle]);
 
   const renderMap = useCallback((map: google.maps.Map) => {
     mapRef.current = map;
@@ -71,6 +118,8 @@ export function LeadflowScheduleMap({
     polylinesRef.current.forEach(polyline => polyline.setMap(null));
     markersRef.current = [];
     polylinesRef.current = [];
+    jobPinsRef.current = new Map();
+    legsRef.current = [];
 
     const teamColorMap = new Map(teams.map(team => [team.id, team.color ?? "#6366f1"]));
     const jobsByTeam = new Map<number, LeadflowScheduleMapJob[]>();
@@ -124,45 +173,73 @@ export function LeadflowScheduleMap({
     for (const [teamId, teamJobs] of Array.from(jobsByTeam.entries())) {
       const color = teamColorMap.get(teamId) ?? "#6366f1";
       const team = teams.find(candidate => candidate.id === teamId);
-      const routePoints: google.maps.LatLng[] = [];
-      if (team?.homeLat && team.homeLng) {
-        routePoints.push(new google.maps.LatLng(team.homeLat, team.homeLng));
-      }
+      const home = team?.homeLat && team.homeLng ? new google.maps.LatLng(team.homeLat, team.homeLng) : null;
+      // Stops are kept in route order, and the dashed legs are drawn once every stop of the team is placed, so a
+      // long drive's red leg and minutes always sit between the right two stops.
+      const stops: Array<google.maps.LatLng | null> = teamJobs.map(() => null);
+      let pending = teamJobs.filter(job => Boolean(job.jobAddress)).length;
+      const drawLegs = () => {
+        let previous = home;
+        teamJobs.forEach((job, index) => {
+          const position = stops[index];
+          if (!position) return;
+          if (previous) {
+            const seconds = job.assignment?.driveTimeSecs ?? 0;
+            const isLong = seconds >= LONG_LEG_SECONDS;
+            const legColor = isLong ? LONG_LEG_RED : color;
+            const line = new google.maps.Polyline({
+              path: [previous, position],
+              geodesic: true,
+              strokeOpacity: 0,
+              icons: [{ icon: { path: "M 0,-1 0,1", strokeColor: legColor, strokeOpacity: 0.9, strokeWeight: isLong ? 3.5 : 3, scale: 3 }, offset: "0", repeat: "11px" }],
+              map,
+              zIndex: isLong ? 3 : 2,
+            });
+            polylinesRef.current.push(line);
+            let label: google.maps.Marker | null = null;
+            if (isLong) {
+              const middle = new google.maps.LatLng((previous.lat() + position.lat()) / 2, (previous.lng() + position.lng()) / 2);
+              label = new google.maps.Marker({ position: middle, map, icon: legLabelIcon(Math.round(seconds / 60)), clickable: false, zIndex: 8 });
+              markersRef.current.push(label);
+            }
+            legsRef.current.push({ jobId: job.id, line, label });
+          }
+          previous = position;
+        });
+        restyle();
+      };
 
       for (let index = 0; index < teamJobs.length; index += 1) {
         const job = teamJobs[index];
         if (!job.jobAddress) continue;
         const geocoder = new google.maps.Geocoder();
         geocoder.geocode({ address: job.jobAddress }, (results, status) => {
+          pending -= 1;
           if (status !== "OK" || !results?.[0]) {
+            if (pending === 0) drawLegs();
             maybeFitBounds();
             return;
           }
           const position = results[0].geometry.location;
           bounds.extend(position);
           hasPoints = true;
-          routePoints.push(position);
+          stops[index] = position;
           const isSelected = job.id === selectedJobId;
+          const look = pinLooksRef.current?.get(job.id);
           const marker = new google.maps.Marker({
             position,
             map,
             title: job.customerName ?? "Job",
             label: {
               text: String(index + 1),
-              color: "white",
+              color: pinLabelColor(look),
               fontSize: "11px",
               fontWeight: "bold",
             },
-            icon: {
-              path: google.maps.SymbolPath.CIRCLE,
-              scale: isSelected ? 18 : 14,
-              fillColor: color,
-              fillOpacity: 1,
-              strokeColor: "white",
-              strokeWeight: 2,
-            },
+            icon: pinIcon(color, look, isSelected),
             zIndex: isSelected ? 10 : 5,
           });
+          jobPinsRef.current.set(job.id, { marker, teamColor: color, isSelected, labelText: String(index + 1) });
           marker.addListener("click", () => {
             onJobSelect(job.id);
             infoWindowRef.current?.setContent(`
@@ -175,17 +252,7 @@ export function LeadflowScheduleMap({
             infoWindowRef.current?.open(map, marker);
           });
           markersRef.current.push(marker);
-          if (routePoints.length >= 2) {
-            const polyline = new google.maps.Polyline({
-              path: routePoints.slice(-2),
-              geodesic: true,
-              strokeColor: color,
-              strokeOpacity: 0.7,
-              strokeWeight: 3,
-              map,
-            });
-            polylinesRef.current.push(polyline);
-          }
+          if (pending === 0) drawLegs();
           maybeFitBounds();
         });
       }
@@ -215,6 +282,11 @@ export function LeadflowScheduleMap({
               strokeWeight: 2,
             },
           });
+          const look = pinLooksRef.current?.get(job.id);
+          if (look) {
+            marker.setIcon({ path: google.maps.SymbolPath.CIRCLE, scale: 10, fillColor: HEALTH_FILL[look.health], fillOpacity: 1, strokeColor: "#9ca3af", strokeWeight: 3 });
+            marker.setOpacity(look.dimmed ? 0.28 : 1);
+          }
           markersRef.current.push(marker);
           maybeFitBounds();
         });
@@ -224,7 +296,7 @@ export function LeadflowScheduleMap({
     if (totalGeocodes === 0 && hasPoints && mapRef.current) {
       mapRef.current.fitBounds(bounds, { top: 40, right: 60, bottom: 160, left: 60 });
     }
-  }, [jobs, onJobSelect, selectedJobId, teams]);
+  }, [jobs, onJobSelect, restyle, selectedJobId, teams]);
 
   return (
     <MapView

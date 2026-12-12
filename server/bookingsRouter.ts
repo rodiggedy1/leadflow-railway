@@ -206,10 +206,26 @@ function nativeBookingFutureVisitTotalCents(
   return booking.futureVisitTotalCents;
 }
 
+/** Booking CRM refreshes of the cleaners' field jobs lists still running in the background (see below). */
+const bookingRefreshesRunning = new Set<Promise<void>>();
+
 /** Portal refresh, and (Release 2) the operations rows of this booking's visits follow the change straight away. */
 async function publishNativeBookingRefresh(bookingId?: number) {
   broadcastCleanerPortalJobsChanged();
-  if (bookingId) await refreshNativeOperations({ bookingIds: [bookingId] }, "booking change");
+  if (!bookingId) return;
+  // Today and later days only (owner, 2026-12-11): past appointments are locked, and re-checking past days slowed every save.
+  // The save answers at once (owner, 2026-12-11: no waiting on Assign team): the field jobs lists, and the usual
+  // new-assignment text, follow a few seconds later in the background. Still one refresh per day at a time (no duplicates);
+  // a failure is logged, as before.
+  const run: Promise<void> = refreshNativeOperations({ bookingIds: [bookingId] }, "booking change", { upcomingOnly: true })
+    .then(() => undefined, error => { console.error("[bookings] field jobs refresh after a booking change failed", error); })
+    .finally(() => { bookingRefreshesRunning.delete(run); });
+  bookingRefreshesRunning.add(run);
+}
+
+/** Tests: waits until every background field jobs refresh started by a Booking CRM save has finished. */
+export async function settleBookingRefreshesForTests(): Promise<void> {
+  while (bookingRefreshesRunning.size) await Promise.all(Array.from(bookingRefreshesRunning));
 }
 
 function requestKey(req: {
@@ -1176,6 +1192,8 @@ export const bookingsRouter = router({
     .input(z.object({
       source: z.enum(["booking", "leadflow"]),
       id: z.number().int().positive(),
+      // The appointment the drawer shows (owner, 2026-12-12): its own team's portal, never the booking's default team.
+      jobId: z.number().int().positive().optional(),
     }).strict())
     .query(async ({ input }) => {
       const db = await getDb();
@@ -1187,7 +1205,14 @@ export const bookingsRouter = router({
         const [booking] = await db.select({ id: bookings.id }).from(bookings)
           .where(eq(bookings.id, input.id)).limit(1);
         if (!booking) throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found." });
-        const assignment = (await activeAssignmentsByBookingId(db, [booking.id])).get(booking.id);
+        let assignment: { teamId: number | null; teamName: string | null } | undefined;
+        if (input.jobId !== undefined) {
+          const [visit] = await db.select({ bookingId: leadflowJobs.bookingId, teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName })
+            .from(leadflowJobs).where(eq(leadflowJobs.id, input.jobId)).limit(1);
+          if (!visit || visit.bookingId !== booking.id) throw new TRPCError({ code: "NOT_FOUND", message: "Appointment not found for this booking." });
+          if (visit.teamId === null) throw new TRPCError({ code: "NOT_FOUND", message: "This appointment is unassigned." });
+          assignment = visit;
+        } else assignment = (await activeAssignmentsByBookingId(db, [booking.id])).get(booking.id);
         if (assignment?.teamId !== null && assignment?.teamId !== undefined) {
           const [team] = await db.select({ launch27TeamId: schedulingTeams.launch27TeamId })
             .from(schedulingTeams).where(eq(schedulingTeams.id, assignment.teamId)).limit(1);
@@ -1217,7 +1242,7 @@ export const bookingsRouter = router({
           throw new TRPCError({ code: "CONFLICT", message: "The assigned team's portal mapping could not be verified." });
         }
       }
-      return { cleanerProfileId: profiles[0].id, source: input.source, id: input.id, teamName };
+      return { cleanerProfileId: profiles[0].id, source: input.source, id: input.id, ...(input.jobId !== undefined ? { jobId: input.jobId } : {}), teamName };
     }),
   assignTeam: bookingsAgentProcedure
     .input(

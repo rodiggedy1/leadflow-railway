@@ -1502,8 +1502,9 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
           </section>
           {/* One-line team card (owner, 2026-12-10): same dropdown and same portal-link button, side by side. */}
           <section className="bcr-editor-section bcr-v10-team" aria-label="Team">
-            <small className="bcr-v10-label" title={active.source === "booking" ? "Booking default team. Each appointment's own team is shown under Appointments." : undefined}>
-              {active.source === "booking" ? "Default team" : "Assigned team"}
+            {/* The appointment's own team (owner, 2026-12-12): the appointment the drawer was opened from, else the next one. */}
+            <small className="bcr-v10-label" title={active.source === "booking" ? "The appointment's own team. Each appointment's team is shown under Appointments." : undefined}>
+              {active.source === "booking" ? "Team" : "Assigned team"}
             </small>
             {active.source === "booking" ? (
               <label className="bcr-team-assignment-picker">
@@ -1520,14 +1521,23 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                       : "?"}
                   </i>
                   <strong>
-                    {active.assignedTeamName ?? "Choose a cleaning team"}
+                    {active.assignedTeamName ??
+                      (active.teamAppointment === "loading"
+                        ? "Loading…"
+                        : active.teamAppointment
+                          ? "Unassigned"
+                          : "Choose a cleaning team")}
                   </strong>
                   <small data-saving={model.assignBookingTeam.isPending ? "true" : undefined}>
                     {model.assignBookingTeam.isPending
                       ? "Saving assignment…"
-                      : active.assignedTeamName
-                        ? "Native booking assignment"
-                        : "Select an active team"}
+                      : active.teamAppointment === "loading"
+                        ? "Loading appointments…"
+                        : active.teamAppointment
+                          ? `${active.teamAppointment.next ? "Next appointment" : "This appointment"} · ${appointmentLabel(active.teamAppointment.date, active.teamAppointment.time)}`
+                          : active.assignedTeamName
+                            ? "Native booking assignment"
+                            : "Select an active team"}
                   </small>
                 </span>
                 <select
@@ -1535,6 +1545,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                   value={active.assignedTeamId ?? ""}
                   disabled={
                     model.assignBookingTeam.isPending ||
+                    active.teamAppointment === "loading" ||
                     model.bookingTeamsQuery.isLoading ||
                     model.bookingTeams.length === 0
                   }
@@ -1592,6 +1603,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
                 key={`${active.key}:${active.assignedTeamId ?? "unassigned"}:${active.source === "booking" && (model.assignBookingTeam.isPending || model.detailQuery.isFetching) ? "refreshing" : "ready"}`}
                 source={active.source}
                 id={active.id}
+                jobId={active.source === "booking" && active.teamAppointment && active.teamAppointment !== "loading" ? active.teamAppointment.jobId : undefined}
                 assignedTeamName={active.assignedTeamName}
                 assignmentVersionRef={model.teamPortalLinkVersion}
                 disabled={active.source === "booking" && (model.assignBookingTeam.isPending || model.detailQuery.isFetching)}

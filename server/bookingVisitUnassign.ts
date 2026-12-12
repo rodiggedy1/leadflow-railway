@@ -34,9 +34,11 @@ export async function unassignVisit(tx: Tx, input: { bookingId: number; jobId: n
 /** Upcoming appointments that are Unassigned with no team stay that way through `change` (a booking details save).
  * An appointment the save cancelled stays cancelled. */
 export async function keepingUnassignedVisits<T>(tx: Tx, bookingId: number, today: string, change: () => Promise<T>): Promise<T> {
+  // A locking read (owner, 2026-12-12): on TiDB a plain read inside the transaction sees the appointments as they were when
+  // the save began. A team assigned while the save was waiting for the booking was then put back to Unassigned.
   const rows: Array<{ id: number; jobDate: string; bookingStatus: string; teamId: number | null; teamName: string | null }> = await tx
     .select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, bookingStatus: leadflowJobs.bookingStatus, teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName })
-    .from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId));
+    .from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId)).for("update");
   const ids = rows.filter(row => row.jobDate >= today && statusOf(row.bookingStatus) === "unassigned" && row.teamId == null && !row.teamName).map(row => row.id);
   const result = await change();
   if (ids.length) await tx.update(leadflowJobs).set({ teamId: null, teamName: null, bookingStatus: "unassigned", updatedAt: new Date() })

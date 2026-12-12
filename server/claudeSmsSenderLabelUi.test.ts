@@ -9,6 +9,7 @@ import { claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSche
 import { claudeInitialLeadInputSchema, claudeInitialLeadResultSchema } from "../shared/claudeInitialLead";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "../shared/csInboxPhoneNumberRouting";
 import { actualSmsTaskMessageAnchors, expandSmsTaskTimeline } from "./smsTaskTimelineUiHarness";
+import { actualSmsMedia } from "./smsMediaUiHarness";
 
 // Actual UI source only: injected hooks and synthetic tRPC callbacks. No app,
 // router, DB, auth, provider, model, real data, or network imports/invocations.
@@ -52,7 +53,7 @@ function workspace(options: { initial?: boolean; history?: unknown[] } = {}) {
   const trpc = {
     useUtils: () => ({ commandCenter: { listCommandChatInbox: { invalidate } }, leads: { getCsConversation: { invalidate } } }),
     leads: { getCsConversation: { useQuery: () => ({ data: detail }) }, sendMessage: { useMutation: (callbacks: any) => { replyCallbacks = callbacks; return { isPending: false, mutate: send }; } }, sendWorkspaceMessage: { useMutation: (callbacks: any) => { workspaceCallbacks = callbacks; return { isPending: false, mutate: sendWorkspace }; } } },
-    leadflowJobs: { customerProfile: { useQuery: () => ({ data: null }) }, teamIdentityByPhone: { useQuery: () => ({ data: null }) } },
+    leadflowJobs: { customerProfile: { useQuery: () => ({ data: null }) }, teamIdentityByPhone: { useQuery: () => ({ data: null }) }, teamDayRoute: { useQuery: () => ({ data: null }) } },
     leadflowSchedule: { getSchedule: { useQuery: () => ({ data: null }) } },
     opsChat: { csReply: { useMutation: vi.fn(() => { throw new Error("Removed World-class fallback must not be mounted"); }) } },
     madison: { claudeAlternative: { generate: { useMutation: () => ({ mutateAsync: generate }) }, generateInitialLead: { useMutation: () => ({ mutateAsync: generateInitial }) } } },
@@ -82,6 +83,8 @@ function workspace(options: { initial?: boolean; history?: unknown[] } = {}) {
     InstinctCustomerCard: () => null,
     // Command chat's AI switch (owner, 2026-12-02): its own bar, rendered as nothing in this drawer test.
     InstinctPauseBar: () => null,
+    // Photos in texts (owner-approved 2026-12-12): the actual photo helpers and components.
+    ...actualSmsMedia,
     ...Object.fromEntries(["Users", "Eye", "X", "CalendarClock", "Sparkles", "ChevronRight", "Loader2", "RefreshCw", "ChevronDown", "Pencil", "Send", "CircleDollarSign"].map(name => [name, icon])), Avatar: avatar,
     smsConversationName: (value: any) => value.leadName, customerPortraitFor: () => "/synthetic.png", displayLeadSource: () => "CS", renderMessageBody: (value: string) => value, formatTime: () => "10:00 AM",
     fetch: fetchMock, crypto: { randomUUID: () => REQUEST }, AbortController, TextDecoder, console: { warn: vi.fn() }, requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(), Date,

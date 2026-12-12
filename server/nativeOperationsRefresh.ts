@@ -29,7 +29,9 @@ const MAX_DATES = 40;
 
 export async function refreshNativeOperations(input: { bookingIds?: number[]; visitIds?: number[] }, by: string,
   // Launch27 migration (owner, 2026-12-09: nothing is sent to teams): the visits only go on the list, no new-assignment text.
-  options: { assignmentText?: boolean } = {}): Promise<{ dates: string[]; errors: string[] }> {
+  // Booking CRM saves (owner, 2026-12-11: assigning a team took very long): only today and later days are refreshed. Past
+  // appointments are locked, so a save never changes a past day's list; re-checking every past day made each save slow.
+  options: { assignmentText?: boolean; upcomingOnly?: boolean } = {}): Promise<{ dates: string[]; errors: string[] }> {
   const out = { dates: [] as string[], errors: [] as string[] };
   try {
     const db = await getDb();
@@ -43,8 +45,9 @@ export async function refreshNativeOperations(input: { bookingIds?: number[]; vi
     const ids = Array.from(new Set([...visits.map(visit => visit.id), ...visitIds]));
     if (!ids.length) return out;
     // Dates where these visits already have an operations row (it may have to move or leave), and their upcoming dates.
-    const fedDates = (await db.select({ jobDate: cleanerJobs.jobDate }).from(cleanerJobs).where(inArray(cleanerJobs.bookingId, ids.map(id => -id)))).map(row => row.jobDate);
     const today = getEasternBusinessDate();
+    const fedDates = (await db.select({ jobDate: cleanerJobs.jobDate }).from(cleanerJobs).where(inArray(cleanerJobs.bookingId, ids.map(id => -id)))).map(row => row.jobDate)
+      .filter(date => !options.upcomingOnly || date >= today);
     const checkDates = nativeFieldJobsCheckDates();
     const candidates = Array.from(new Set([...fedDates, ...visits.map(visit => visit.jobDate).filter(date => date >= today)])).sort().slice(0, MAX_DATES);
     for (const date of candidates) {

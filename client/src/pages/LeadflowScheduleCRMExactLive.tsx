@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Crown,
   Clock3,
   FileText,
   GripVertical,
@@ -26,11 +27,14 @@ import {
   X,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import ScheduleClientHistory from "@/components/ScheduleClientHistory";
 import { useOpsStream } from "@/hooks/useOpsStream";
 import { toast } from "sonner";
 import LeadflowScheduleCallLogPanel from "@/components/LeadflowScheduleCallLogPanel";
 import LeadflowScheduleIssueDialog from "@/components/LeadflowScheduleIssueDialog";
 import { LeadflowScheduleMap } from "@/components/LeadflowScheduleMap";
+import { SmartCard, SmartTags, SpotlightBar, TeamRiskBadge, useDaySmarts, type SmartCardInfo } from "@/components/ScheduleSmartCards";
+import type { SpotlightKey } from "@shared/scheduleCardSignals";
 import "./operations-crm-review.css";
 import "./schedule-crm-review.css";
 import "./schedule-leads-cohesion.css";
@@ -72,6 +76,7 @@ type Job = {
   staffNotes?: string | null;
   adminNotes?: string | null;
   checklistItems?: string | null;
+  jobTotalCents?: number | null;
   clientHistory?: {
     totalBookings: number;
     lifetimeValue: number;
@@ -196,21 +201,23 @@ function ScheduleSidebar() {
   );
 }
 
-function LiveJobCard({ job, selected, locked, conflict, onSelect }: { job: Job; selected: boolean; locked: boolean; conflict: boolean; onSelect: () => void }) {
+function LiveJobCard({ job, selected, locked, conflict, onSelect, smart }: { job: Job; selected: boolean; locked: boolean; conflict: boolean; onSelect: () => void; smart?: SmartCardInfo }) {
   const name = customerName(job);
   const kind = frequency(job);
   const tagClass = kind.toLowerCase().replaceAll("/", "").replaceAll(" ", "-");
   return (
+    <SmartCard smart={smart} customerNotes={job.customerNotes}>
     <button className={`scr-job-card ${selected ? "is-selected" : ""} ${conflict ? "is-conflict" : ""}`} type="button" onClick={onSelect}>
       <span className="scr-job-person"><CustomerPortrait name={name} /><span className="scr-job-person-name">{name}</span></span>
-      <span className="scr-job-context"><span className="scr-job-service">{service(job)}</span><span className="scr-job-address"><MapPin size={12} />{job.jobAddress || "Address unavailable"}</span>{job.requestedTeam && <span className="scr-request">Requested: {job.requestedTeam}</span>}{conflict && <span className="scr-conflict"><AlertTriangle size={12} />Time conflict — review</span>}</span>
+      <span className="scr-job-context"><span className="scr-job-service">{service(job)}</span><span className="scr-job-address"><MapPin size={12} />{job.jobAddress || "Address unavailable"}</span><SmartTags smart={smart} />{job.requestedTeam && <span className="scr-request">Requested: {job.requestedTeam}</span>}{conflict && <span className="scr-conflict"><AlertTriangle size={12} />Time conflict — review</span>}</span>
       <span className="scr-job-timing"><span className="scr-job-card-top"><GripVertical size={14} /><time>{timeLabel(job.serviceDateTime)}</time><span className={`scr-job-tag ${tagClass}`}>{kind}</span>{locked && <Lock size={12} />}</span></span>
       <span className="scr-drive"><Navigation size={12} />{driveLabel(job.assignment?.driveTimeSecs)}</span>
     </button>
+    </SmartCard>
   );
 }
 
-function TeamRoute({ team, jobs, selectedJobId, lockedJobIds, conflictJobIds, onJobSelect, onTeamSelect }: { team: Team; jobs: Job[]; selectedJobId: number | null; lockedJobIds: Set<number>; conflictJobIds: Set<number>; onJobSelect: (job: Job) => void; onTeamSelect: (team: Team) => void }) {
+function TeamRoute({ team, jobs, selectedJobId, lockedJobIds, conflictJobIds, onJobSelect, onTeamSelect, smarts }: { team: Team; jobs: Job[]; selectedJobId: number | null; lockedJobIds: Set<number>; conflictJobIds: Set<number>; onJobSelect: (job: Job) => void; onTeamSelect: (team: Team) => void; smarts: Map<number, SmartCardInfo> }) {
   const isOff = team.isArchived === 1 || team.workScheduleUnavailable || team.isActive !== 1;
   const isFocused = jobs.some(job => job.id === selectedJobId);
   const teamDrive = jobs.reduce((sum, job) => sum + (job.assignment?.driveTimeSecs || 0), 0);
@@ -218,9 +225,9 @@ function TeamRoute({ team, jobs, selectedJobId, lockedJobIds, conflictJobIds, on
   return (
     <section className={`scr-team-route ${isOff ? "is-off" : ""} ${isFocused ? "is-focused" : ""}`}>
       {isOff && <div className="scr-team-banner"><Calendar size={12} />{team.overrideNote || "Off today (schedule)"}</div>}
-      <header><i className="scr-team-avatar" style={{ background: team.color || "#777b82" }}>{initials(team.name)}</i><button type="button" onClick={() => onTeamSelect(team)}>{team.name}</button>{conflictJobIds.size > 0 && jobs.some(job => conflictJobIds.has(job.id)) && <span className="scr-team-alert">{jobs.filter(job => conflictJobIds.has(job.id)).length} issue</span>}<ChevronDown size={14} /></header>
+      <header><i className="scr-team-avatar" style={{ background: team.color || "#777b82" }}>{initials(team.name)}</i><button type="button" onClick={() => onTeamSelect(team)}>{team.name}</button>{conflictJobIds.size > 0 && jobs.some(job => conflictJobIds.has(job.id)) && <span className="scr-team-alert">{jobs.filter(job => conflictJobIds.has(job.id)).length} issue</span>}<TeamRiskBadge count={jobs.filter(job => smarts.get(job.id)?.health === "red").length} /><ChevronDown size={14} /></header>
       <p>{region}</p>
-      <div className="scr-team-jobs">{jobs.length ? jobs.map(job => <LiveJobCard key={job.id} job={job} selected={selectedJobId === job.id} locked={lockedJobIds.has(job.id)} conflict={conflictJobIds.has(job.id)} onSelect={() => onJobSelect(job)} />) : <div className="scr-empty-team">No jobs assigned</div>}</div>
+      <div className="scr-team-jobs">{jobs.length ? jobs.map(job => <LiveJobCard key={job.id} job={job} selected={selectedJobId === job.id} locked={lockedJobIds.has(job.id)} conflict={conflictJobIds.has(job.id)} onSelect={() => onJobSelect(job)} smart={smarts.get(job.id)} />) : <div className="scr-empty-team">No jobs assigned</div>}</div>
     </section>
   );
 }
@@ -236,21 +243,26 @@ function ClientDrawer({ job, teams, onClose, onRaiseIssue }: { job: Job | null; 
     },
     onError: error => toast.error(error.message),
   });
+  const profileQuery = trpc.leadflowSchedule.clientProfile.useQuery({ jobId: job?.id ?? 0 }, { enabled: Boolean(job), staleTime: 60_000, refetchOnWindowFocus: false });
   if (!job) return null;
   const name = customerName(job);
-  const history = job.clientHistory;
+  const profile = profileQuery.data && profileQuery.data.jobId === job.id ? profileQuery.data : null;
+  const history = profile?.history ?? job.clientHistory ?? null;
+  const size = [job.bedrooms ? `${job.bedrooms} bed` : null, job.bathrooms ? `${job.bathrooms} bath` : null].filter(Boolean).join(" · ");
   const checklist = (() => { try { return job.checklistItems ? JSON.parse(job.checklistItems) as Array<{ text: string; checked: boolean }> : []; } catch { return []; } })();
   return (
     <div className="scr-drawer-backdrop" onClick={onClose}>
       <aside className="scr-client-drawer" onClick={event => event.stopPropagation()} aria-label="Customer schedule profile">
-        <header><div className="scr-client-identity"><CustomerPortrait name={name} detail /><div><span className="scr-overline">CLIENT PROFILE</span><h2>{name}</h2><p><MapPin size={13} />{job.jobAddress || "Address unavailable"}</p></div></div><button type="button" aria-label="Close customer profile" onClick={onClose}><X /></button></header>
+        <header><div className="scr-client-identity"><CustomerPortrait name={name} detail /><div><span className="scr-overline">CLIENT PROFILE</span><h2>{name}{profile?.isVip && <span className="scr-vip-badge"><Crown />VIP</span>}</h2><p><MapPin size={13} />{job.jobAddress || "Address unavailable"}</p></div></div><button type="button" aria-label="Close customer profile" onClick={onClose}><X /></button></header>
         <div className="scr-drawer-scroll">
           <section className="scr-client-stats"><div><b>{history?.totalBookings ?? "—"}</b><span>Cleanings</span></div><div><b>{history ? `$${history.lifetimeValue.toLocaleString()}` : "—"}</b><span>Lifetime</span></div><div><b>{history ? `$${history.avgPrice}` : "—"}</b><span>Avg / visit</span></div><div><b>{history?.usualTeam || job.assignment?.teamName || "—"}</b><span>Usual team</span></div></section>
-          <section><h3><CalendarDays />This Job</h3><div className="scr-detail-grid"><article><label>Service</label><b>{service(job)}</b></article><article><label>Scheduled</label><b>{dateTimeLabel(job.serviceDateTime)}</b></article><article><label>Frequency</label><b>{frequency(job)}</b></article><article><label>Team</label><b>{job.assignment?.teamName || "Unassigned"}</b></article></div></section>
+          <section><h3><CalendarDays />This Job</h3><div className="scr-detail-grid"><article><label>Service</label><b>{service(job)}</b></article><article><label>Scheduled</label><b>{dateTimeLabel(job.serviceDateTime)}</b></article><article><label>Frequency</label><b>{frequency(job)}</b></article><article><label>Team</label><b>{job.assignment?.teamName || "Unassigned"}</b></article>{size && <article><label>Size</label><b>{size}</b></article>}{job.jobTotalCents != null && job.jobTotalCents > 0 && <article><label>Revenue</label><b className="scr-revenue">${(job.jobTotalCents / 100).toLocaleString("en-US", { minimumFractionDigits: job.jobTotalCents % 100 ? 2 : 0, maximumFractionDigits: 2 })}</b></article>}</div></section>
           <section className="scr-assignment-section"><div className="scr-assignment-heading"><h3><Users />Assignment</h3><span>{job.assignment?.teamName || "Unassigned"}</span></div><p>{job.assignment?.source === "booking_default" ? "Defaulted from the team assigned in Bookings. Choose a different team here to override it." : "Choose the team assigned to this service."}</p><button className="scr-assignment-open" type="button" onClick={() => setShowReassign(true)}><Users />{job.assignment?.source === "booking_default" ? "Override booking team" : job.assignment?.teamName ? "Change team" : "Assign a team"}<ChevronDown /></button></section>
           {(job.customerNotes || job.staffNotes || job.adminNotes || checklist.length > 0) && <section><h3><FileText />Notes & checklist</h3>{job.customerNotes && <div className="scr-note-card"><label>Customer notes</label><p>{job.customerNotes}</p></div>}{job.staffNotes && <div className="scr-note-card"><label>Staff notes</label><p>{job.staffNotes}</p></div>}{job.adminNotes && <div className="scr-note-card"><label>Admin notes</label><p>{job.adminNotes}</p></div>}{checklist.length > 0 && <div className="scr-checklist">{checklist.map((item, index) => <span key={`${item.text}-${index}`}>{item.checked ? "✓" : "○"} {item.text}</span>)}</div>}</section>}
-          {job.recentCalls && job.recentCalls.length > 0 && <section><h3><Phone />Recent calls</h3>{job.recentCalls.map((call, index) => <div className="scr-call-card" key={`${call.step}-${index}`}><b>{call.step.replaceAll("_", " ")} <i>{call.outcome}</i></b><p>{call.transcript || call.summary || "No call summary available."}</p></div>)}</section>}
           {history?.aiMemoryBullets && history.aiMemoryBullets.length > 0 && <section><h3><Sparkles />AI memory</h3><ul className="scr-memory">{history.aiMemoryBullets.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></section>}
+          {profile ? <ScheduleClientHistory profile={profile} />
+            : profileQuery.isError ? <section><p className="scr-profile-state">Customer history couldn't be loaded. Close and open the customer again.</p></section>
+            : <section><p className="scr-profile-state">Loading customer history…</p></section>}
         </div>
         <footer><button className="scr-link-button" type="button" onClick={() => onRaiseIssue(job)}><AlertTriangle />Raise issue</button><button type="button" onClick={() => setShowReassign(true)}>Reassign</button><button className="scr-primary-button" type="button" disabled={!job.customerPhone} title={job.customerPhone ? "Customer messaging remains in the existing Inbox workflow" : "No customer phone is available"}>Text customer</button></footer>
         {showReassign && <div className="scr-inline-dialog"><header><b>Reassign {name}</b><button type="button" onClick={() => setShowReassign(false)}><X /></button></header><p>Select a live team. This changes the assignment; use Lock All to lock the current route.</p><div>{teams.filter(team => team.isActive === 1 && !team.isArchived).map(team => <button key={team.id} type="button" disabled={manualAssign.isPending} onClick={() => manualAssign.mutate({ date: job.serviceDateTime?.slice(0, 10) || todayStr(), jobId: job.id, teamId: team.id, sourceTeamId: job.assignment?.teamId })}><i style={{ background: team.color || "#777b82" }} />{team.name}{job.assignment?.teamId === team.id && <small>Current</small>}</button>)}</div></div>}
@@ -280,6 +292,7 @@ export default function LeadflowScheduleCRMExactLive() {
   const [suggestion, setSuggestion] = useState("");
   const [suggestAddress, setSuggestAddress] = useState("");
   const [issueJob, setIssueJob] = useState<Job | null>(null);
+  const [spotlight, setSpotlight] = useState<SpotlightKey | null>(null);
 
   const { data, isLoading } = trpc.leadflowSchedule.getSchedule.useQuery({ date }, { staleTime: 30_000, refetchOnWindowFocus: false });
   const { data: jobLocks = [] } = trpc.leadflowSchedule.getJobLocks.useQuery({ date });
@@ -319,6 +332,7 @@ export default function LeadflowScheduleCRMExactLive() {
     })));
     return conflicts;
   }, [grouped]);
+  const smarts = useDaySmarts(date, filteredJobs, spotlight);
 
   useEffect(() => { setSelectedJob(null); setShowAnalysis(false); }, [date]);
   const hasAssignments = Boolean(data?.hasAssignments);
@@ -332,11 +346,12 @@ export default function LeadflowScheduleCRMExactLive() {
       <nav className="scr-workspace-tabs"><a href="/admin/field-management?tab=board">Day Board</a><a href="/admin/field-management?tab=tower">Control Tower</a><button className="is-active" type="button">Schedule</button><a href="/admin/field-management?tab=log">Job Log</a><a href="/admin/field-management?tab=workflow">Workflow</a><a href="/admin/field-management?tab=concierge">✦ AI Concierge</a></nav>
       <section className="scr-schedule-toolbar"><div className="scr-date-nav"><button type="button" aria-label="Previous day" onClick={() => setDate(value => addDays(value, -1))}><ChevronLeft /></button><Calendar /><b>{dayLabel(date)}</b><button type="button" aria-label="Next day" onClick={() => setDate(value => addDays(value, 1))}><ChevronRight /></button></div><span className="scr-count"><Users />{activeJobs.length} jobs · {currentTeamCount} teams</span><div className="scr-toolbar-right">{hasAssignments && <button type="button" disabled={reset.isPending || optimize.isPending} onClick={() => { if (window.confirm("Clear owned assignments and locks for this day? Jobs will remain unassigned until you assign or optimize them.")) reset.mutate({ date }); }}><RotateCcw />Reset</button>}{hasAssignments && <button type="button" disabled={rerunDistances.isPending || optimize.isPending} onClick={() => rerunDistances.mutate({ date })}><MapPin />Rerun Distances</button>}{assignedUnlocked.length > 0 && <button type="button" disabled={lockJob.isPending} onClick={async () => { for (const job of assignedUnlocked) await lockJob.mutateAsync({ jobId: job.id, date, teamId: job.assignment!.teamId, lockedPosition: job.assignment!.routeOrder ?? 0 }); toast.success(`Locked ${assignedUnlocked.length} job${assignedUnlocked.length === 1 ? "" : "s"}`); }}><Lock />Lock All</button>}</div></section>
       <section className="scr-filter-bar"><span>Filter routes:</span>{(["all", "new", "recurring", "move"] as Filter[]).map(value => <button type="button" key={value} className={filter === value ? "is-active" : ""} onClick={() => setFilter(value)}>{value === "all" ? "All" : value === "move" ? "Move In/Out" : value[0].toUpperCase() + value.slice(1)} <b>{counts[value]}</b></button>)}</section>
+      <SpotlightBar value={spotlight} counts={smarts.counts} onChange={setSpotlight} />
       {showAnalysis && <section className="scr-analysis"><header><span><ShieldAlert />Schedule Analysis</span><button type="button" onClick={() => setShowAnalysis(false)}><X /></button></header>{analysisFetching ? <p><Bot />Analyzing the live schedule…</p> : analysisData ? <><p><Bot />{analysisData.aiSummary || "Live schedule analysis is ready for review."}</p><div>{analysisData.issues.length ? analysisData.issues.map((issue, index) => <article key={`${issue.code}-${index}`}><AlertTriangle /><span><b>{issue.title}</b><small>{issue.detail}</small></span><ChevronDown /></article>) : <article><AlertCircle /><span><b>No issues found</b><small>The selected day has no reported schedule conflicts.</small></span></article>}</div><footer>{analysisData.meta.totalJobs} jobs · {analysisData.meta.assignedJobs} assigned · {analysisData.meta.totalTeams} teams <span>{analysisData.counts.total} issues total</span></footer></> : <p><Bot />Open analysis to inspect the selected live schedule.</p>}</section>}
       <section className="scr-slot-finder"><MapPin /><b>Find best slot</b><input value={suggestion} onChange={event => setSuggestion(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && suggestion.trim()) setSuggestAddress(suggestion.trim()); }} placeholder="Enter customer address…" /><button type="button" disabled={!suggestion.trim() || suggestionFetching} onClick={() => setSuggestAddress(suggestion.trim())}><Search />{suggestionFetching ? "Searching…" : "Search"}</button></section>
       {suggestionData && <section className="scr-live-slots"><b>Best slots for {suggestionData.geocodedAddress}</b>{suggestionData.slots.length ? suggestionData.slots.map((slot, index) => <span key={slot.teamId}><i style={{ background: slot.teamColor }} />{slot.teamName}<small>{slot.suggestedTimeMs ? new Date(slot.suggestedTimeMs).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Time pending"} · +{Math.round(slot.addedDriveSecs / 60)} min drive</small>{index === 0 && <em>Best fit</em>}</span>) : <p>No available teams for this date.</p>}</section>}
-      <section className="scr-schedule-main">{isLoading ? <div className="scr-live-loading">Loading live schedule…</div> : <div className="scr-route-stack">{teams.filter(team => !team.isArchived || (grouped.get(team.id)?.length ?? 0) > 0).map(team => <TeamRoute key={team.id} team={team} jobs={grouped.get(team.id) || []} selectedJobId={selectedJob?.id ?? null} lockedJobIds={lockedJobIds} conflictJobIds={conflictJobIds} onJobSelect={setSelectedJob} onTeamSelect={team => { setSelectedTeam(team); setShowTeams(true); }} />)}{(grouped.get(null) || []).length > 0 && <section className="scr-unassigned"><header><AlertCircle />Unassigned ({(grouped.get(null) || []).length})</header>{(grouped.get(null) || []).map(job => <LiveJobCard key={job.id} job={job} selected={selectedJob?.id === job.id} locked={lockedJobIds.has(job.id)} conflict={conflictJobIds.has(job.id)} onSelect={() => setSelectedJob(job)} />)}</section>}<section className="scr-weekly"><header><CalendarDays />Weekly Team Schedule <ChevronDown /></header><div>{teams.filter(team => team.isActive === 1 && !team.isArchived).map(team => <span key={team.id}>{team.name}<b>{team.workScheduleUnavailable ? "Off today" : "Available"}</b></span>)}</div></section></div>}
-        <aside className="scr-map-panel"><header><span><Navigation />Route map</span><b>{currentTeamCount} teams</b></header><div className="scr-map-grid schedule-crm-live-map">{isLoading ? <div className="scr-live-map-loading">Loading route map…</div> : <LeadflowScheduleMap jobs={filteredJobs as never[]} teams={teams as never[]} selectedJobId={selectedJob?.id ?? null} onJobSelect={id => setSelectedJob(jobs.find(job => job.id === id) ?? null)} />}</div></aside></section>
+      <section className="scr-schedule-main">{isLoading ? <div className="scr-live-loading">Loading live schedule…</div> : <div className="scr-route-stack">{teams.filter(team => !team.isArchived || (grouped.get(team.id)?.length ?? 0) > 0).map(team => <TeamRoute key={team.id} team={team} jobs={grouped.get(team.id) || []} selectedJobId={selectedJob?.id ?? null} lockedJobIds={lockedJobIds} conflictJobIds={conflictJobIds} onJobSelect={setSelectedJob} onTeamSelect={team => { setSelectedTeam(team); setShowTeams(true); }} smarts={smarts.byJob} />)}{(grouped.get(null) || []).length > 0 && <section className="scr-unassigned"><header><AlertCircle />Unassigned ({(grouped.get(null) || []).length})</header>{(grouped.get(null) || []).map(job => <LiveJobCard key={job.id} job={job} selected={selectedJob?.id === job.id} locked={lockedJobIds.has(job.id)} conflict={conflictJobIds.has(job.id)} onSelect={() => setSelectedJob(job)} smart={smarts.byJob.get(job.id)} />)}</section>}<section className="scr-weekly"><header><CalendarDays />Weekly Team Schedule <ChevronDown /></header><div>{teams.filter(team => team.isActive === 1 && !team.isArchived).map(team => <span key={team.id}>{team.name}<b>{team.workScheduleUnavailable ? "Off today" : "Available"}</b></span>)}</div></section></div>}
+        <aside className="scr-map-panel"><header><span><Navigation />Route map</span><b>{currentTeamCount} teams</b></header><div className="scr-map-grid schedule-crm-live-map">{isLoading ? <div className="scr-live-map-loading">Loading route map…</div> : <LeadflowScheduleMap jobs={filteredJobs as never[]} teams={teams as never[]} selectedJobId={selectedJob?.id ?? null} onJobSelect={id => setSelectedJob(jobs.find(job => job.id === id) ?? null)} pinLooks={smarts.byJob} />}</div></aside></section>
     </section>
     {showTeams && <TeamModal teams={teams} selectedTeam={selectedTeam} onClose={() => { setShowTeams(false); setSelectedTeam(null); }} onChanged={() => { utils.leadflowSchedule.getTeams.invalidate(); utils.leadflowSchedule.getSchedule.invalidate({ date }); }} />}
     {showCalls && <LeadflowScheduleCallLogPanel open={showCalls} onClose={() => setShowCalls(false)} jobDate={date} />}

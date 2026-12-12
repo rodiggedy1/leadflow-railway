@@ -3738,20 +3738,25 @@ When the customer gives you their address, ALWAYS confirm it back verbatim befor
         }
 
         // Merge all sessions for this phone (same dedup logic as listCsInbox)
-        type MsgEntry = { role: string; content: string; ts?: number; senderName?: string; opMsgId?: string; media?: string[] };
+        type MsgEntry = { role: string; content: string; ts?: number; senderName?: string; opMsgId?: string; media?: string[]; mediaUrls?: string[] };
         const allMsgs: MsgEntry[] = [];
         for (const s of siblings) {
           let hist: MsgEntry[] = [];
           try { hist = JSON.parse(s.messageHistory ?? "[]"); } catch { /* ignore */ }
           allMsgs.push(...hist);
         }
+        // Photos in texts (owner-approved 2026-12-12): two texts are only the same if their photos match too, so two
+        // different photo-only texts (no words) sent close together are both kept.
+        const photosOf = (entry: MsgEntry) => JSON.stringify([
+          ...(Array.isArray(entry.media) ? entry.media : []), ...(Array.isArray(entry.mediaUrls) ? entry.mediaUrls : []),
+        ]);
         const seenMsgIds = new Set<string>();
         const merged: MsgEntry[] = [];
         for (const m of allMsgs) {
           if (m.opMsgId && seenMsgIds.has(m.opMsgId)) continue;
           if (m.opMsgId) seenMsgIds.add(m.opMsgId);
           const isDup = merged.some(
-            (x) => x.role === m.role && x.content === m.content && Math.abs((x.ts ?? 0) - (m.ts ?? 0)) < 15_000
+            (x) => x.role === m.role && x.content === m.content && photosOf(x) === photosOf(m) && Math.abs((x.ts ?? 0) - (m.ts ?? 0)) < 15_000
           );
           if (isDup) continue;
           merged.push(m);

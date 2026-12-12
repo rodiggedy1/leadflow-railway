@@ -11,8 +11,11 @@ import { bookingAssignments, bookingPaymentProfiles, bookings, cleanerProfiles, 
 
 // ── Fake Stripe: same idempotency key → same answer; holds wait for capture; captures record what was taken. ──
 const fake = vi.hoisted(() => {
-  const state = { calls: [] as Array<{ op: string; args: any[] }>, intents: new Map<string, any>(), byKey: new Map<string, any>(), seq: 0 };
+  const state = { calls: [] as Array<{ op: string; args: any[] }>, intents: new Map<string, any>(), byKey: new Map<string, any>(), seq: 0, nextError: null as Error | null };
   const missing = () => Object.assign(new Error("No such object"), { statusCode: 404 });
+  // Like real Stripe: a hold that already ended (expired after ~7 days, or cancelled in Stripe) can be neither captured nor cancelled.
+  const ended = (intent: any) => { if (intent.status === "canceled") throw Object.assign(new Error(`You cannot cancel this PaymentIntent because it has a status of canceled.`), { statusCode: 400, code: "payment_intent_unexpected_state" }); };
+  const injected = () => { const error = state.nextError; state.nextError = null; if (error) throw error; };
   const stripe = {
     paymentIntents: {
       create: async (params: any, options: { idempotencyKey: string }) => {
@@ -29,10 +32,11 @@ const fake = vi.hoisted(() => {
       capture: async (id: string, params: { amount_to_capture: number }) => {
         state.calls.push({ op: "capture", args: [id, params] });
         const intent = state.intents.get(id); if (!intent) throw missing();
+        injected(); ended(intent);
         intent.status = "succeeded"; intent.amount_received = params.amount_to_capture; return intent;
       },
       retrieve: async (id: string) => { const intent = state.intents.get(id); if (!intent) throw missing(); return intent; },
-      cancel: async (id: string) => { const intent = state.intents.get(id); if (!intent) throw missing(); intent.status = "canceled"; return intent; },
+      cancel: async (id: string) => { const intent = state.intents.get(id); if (!intent) throw missing(); injected(); ended(intent); intent.status = "canceled"; return intent; },
       list: async (params: { customer: string }) => ({ data: [...state.intents.values()].filter(i => i.customer === params.customer).reverse(), has_more: false }),
       search: async () => ({ data: [] }),
     },
@@ -134,7 +138,52 @@ run("First-appointment problems: reproductions on a local database", { timeout: 
     localTimeOf = operationalBookingLocalTime;
   });
   afterAll(async () => { await pool?.end(); });
-  beforeEach(() => { process.env.DATABASE_URL = url; fake.state.calls.length = 0; sent.sms.length = 0; });
+  beforeEach(() => { process.env.DATABASE_URL = url; fake.state.calls.length = 0; fake.state.nextError = null; sent.sms.length = 0; });
+
+  it("Owner, 2026-12-11: a booking hold that already ended in Stripe is released by Cancel hold or Capture; nothing is charged and Pre-authorize works again", async () => {
+    const pay = await payments();
+    const endHoldInStripe = (customer: string) => { for (const intent of fake.state.intents.values()) if (intent.customer === customer) intent.status = "canceled"; };
+    const holdRow = async (bookingId: number) => {
+      const [profile] = await db.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, bookingId));
+      return { profile, authorization: (await db.select().from(paymentAuthorizations).where(eq(paymentAuthorizations.bookingPaymentProfileId, profile.id)))[0] };
+    };
+    const firstOf = async (s: { b: number; firstVisit: number }) => (await visitsOf(s.b)).find((v: any) => v.jobId === s.firstVisit);
+
+    // Cancel hold: Stripe refuses ("status of canceled"); LeadFlow records the hold as released instead of showing an error.
+    const cancelled = await weeklyCardBooking();
+    await legacyBookingPayment(cancelled, "authorized");
+    expect((await firstOf(cancelled))?.paidFromBooking).not.toBeNull();
+    endHoldInStripe(cancelled.customer);
+    await expect(pay.cancelHold({ bookingId: cancelled.b, confirmed: true })).resolves.toMatchObject({ success: true, paymentStatus: "card_on_file" });
+    expect(await holdRow(cancelled.b)).toMatchObject({ authorization: { status: "cancelled" }, profile: { paymentStatus: "card_on_file", stripePaymentIntentId: null } });
+    expect((await pay.getForBooking({ bookingId: cancelled.b })).authorizations.some((a: any) => a.status === "authorized")).toBe(false);
+    expect((await firstOf(cancelled))?.paidFromBooking).toBeNull();
+    expect((await pay.visits.preauthorize({ bookingId: cancelled.b, jobId: cancelled.firstVisit, expectedAmountCents: 20000, confirmed: true })).status).toBe("authorized");
+    expect(takenFromCard(cancelled.customer)).toBe(0);
+
+    // Capture: nothing can be taken from an ended hold. It says so, records the hold as released, and charges nothing.
+    const captured = await weeklyCardBooking();
+    await legacyBookingPayment(captured, "authorized");
+    endHoldInStripe(captured.customer);
+    await expect(pay.captureHold({ bookingId: captured.b, confirmed: true })).rejects.toThrow(/already ended in Stripe.*nothing was charged/);
+    expect(await holdRow(captured.b)).toMatchObject({ authorization: { status: "cancelled" }, profile: { paymentStatus: "card_on_file", stripePaymentIntentId: null } });
+    expect((await firstOf(captured))?.paidFromBooking).toBeNull();
+    expect(takenFromCard(captured.customer)).toBe(0);
+    expect((await pay.visits.preauthorize({ bookingId: captured.b, jobId: captured.firstVisit, expectedAmountCents: 20000, confirmed: true })).status).toBe("authorized");
+
+    // Unchanged: any other Stripe refusal of a hold that is still active keeps the hold active and shows the error.
+    const live = await weeklyCardBooking();
+    await legacyBookingPayment(live, "authorized");
+    fake.state.nextError = Object.assign(new Error("Stripe is temporarily unavailable"), { statusCode: 500 });
+    await expect(pay.cancelHold({ bookingId: live.b, confirmed: true })).rejects.toThrow(/Stripe cancellation failed: Stripe is temporarily unavailable/);
+    expect((await holdRow(live.b)).authorization.status).toBe("authorized");
+    fake.state.nextError = Object.assign(new Error("Stripe is temporarily unavailable"), { statusCode: 500 });
+    await expect(pay.captureHold({ bookingId: live.b, confirmed: true })).rejects.toThrow(/Stripe capture failed: Stripe is temporarily unavailable/);
+    expect((await holdRow(live.b)).authorization.status).toBe("authorized");
+    expect((await firstOf(live))?.paidFromBooking).not.toBeNull();
+    await pay.cancelHold({ bookingId: live.b, confirmed: true });
+    expect((await holdRow(live.b)).authorization.status).toBe("cancelled");
+  });
 
   it("1. FIXED: the charge follows the selected appointment's current price; an earlier booking hold captures no more than it", async () => {
     // a) Price lowered to $150, then the first appointment's own Pre-authorize → Charge (the booking's Charge takes no new payment).

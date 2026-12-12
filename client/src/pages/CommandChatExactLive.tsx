@@ -6,22 +6,27 @@ import {
   AlertTriangle,
   AudioLines,
   Bell,
+  BellOff,
+  BellRing,
   BarChart3,
   CalendarClock,
   CalendarDays,
   CarFront,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleCheck,
   CircleDot,
   CircleDollarSign,
   ClipboardList,
   Copy,
+  ExternalLink,
   Eye,
   Heart,
   Headphones,
   Home,
+  ImageOff,
   MapPin,
   Mail,
   MessageCircle,
@@ -53,6 +58,7 @@ import { useNotificationSound } from "@/hooks/useNotificationSound";
 import { useTabLeader } from "@/hooks/useTabLeader";
 import { IssueEngineOverlay } from "@/components/IssueEngineOverlay";
 import AllThreadsPanel from "@/components/AllThreadsPanel";
+import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEditor, CommandChatSlackProvider, DirectMessageList, DirectMessagePanel, TeamChatSearchPanel, channelDesktopAlerts, chatMessageFlags, directMessageDesktopAlerts, firstLine, useDesktopAlerts, useUnreadTabTitle, type ChatPresence, type TeamChatSearchResult } from "@/components/CommandChatSlack";
 import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
@@ -205,6 +211,9 @@ type SmsInboxMessage = {
   providerMessageId?: string;
   metadata?: { opMsgId?: string; openPhoneId?: string; openPhoneMessageId?: string; providerMessageId?: string };
   smsProvenance?: unknown;
+  // Photos in texts (owner-approved 2026-12-12): saved as `media`, or `mediaUrls` on a new number's first text.
+  media?: unknown;
+  mediaUrls?: unknown;
 };
 
 type QuoteAssistantFields = {
@@ -476,6 +485,26 @@ function mediaUrls(value: string | null) {
   } catch {
     return [value];
   }
+}
+
+// Photos in texts (owner-approved 2026-12-12). A saved text keeps the links to its pictures under `media`
+// (or `mediaUrls` on the very first text from a new number). Only web links are shown, each once.
+function smsMessageMedia(message: { media?: unknown; mediaUrls?: unknown }): string[] {
+  const links = [message.media, message.mediaUrls].flatMap(value => Array.isArray(value) ? value : [])
+    .filter((value): value is string => typeof value === "string").map(value => value.trim())
+    .filter(value => /^https?:\/\//i.test(value));
+  return Array.from(new Set(links));
+}
+
+function smsMediaIsVideo(url: string) {
+  return /\.(mp4|m4v|mov|webm|3gp)(?:[?#]|$)/i.test(url);
+}
+
+// Same rule as the SMS page: our own storage and the recording service go through the media proxy.
+function smsMediaDisplayUrl(url: string) {
+  return url.includes(".r2.dev/") || url.includes("r2.cloudflarestorage.com") || url.includes("storage.vapi.ai")
+    ? `/api/media-proxy?url=${encodeURIComponent(url)}`
+    : url;
 }
 
 function commandAttachmentUrl(url: string) {
@@ -935,7 +964,12 @@ export default function CommandChatExactLive() {
   const channel: ChannelKey = "command";
   const LEAD_ALERT_URL = "https://files.manuscdn.com/user_upload_by_module/session_file/310519663254023424/bMcVRxTSaTukZing.wav";
   const [smsSearch, setSmsSearch] = useState("");
-  const [leftRailTab, setLeftRailTab] = useState<"sms" | "email">("sms");
+  const [leftRailTab, setLeftRailTab] = useState<"sms" | "email" | "direct">("sms");
+  // Command Chat, Slack-style basics (owner-approved 2026-12-12): private messages, search, thread focus.
+  const [dmOpenKey, setDmOpenKey] = useState<string | null>(null);
+  const [dmFocusId, setDmFocusId] = useState<number | null>(null);
+  const [threadFocusId, setThreadFocusId] = useState<number | null>(null);
+  const [teamSearchOpen, setTeamSearchOpen] = useState(false);
   const [issueEngineOpen, setIssueEngineOpen] = useState(false);
   const [issueEngineInitialId, setIssueEngineInitialId] = useState<number | null>(null);
   const [unreadMentionIds, setUnreadMentionIds] = useState<number[]>([]);
@@ -1042,7 +1076,7 @@ export default function CommandChatExactLive() {
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
   });
-  const { data: pendingSuperAlerts = [] } = trpc.opsChat.getPendingSuperAlerts.useQuery(undefined, { enabled: isAuthenticated, staleTime: 0, refetchInterval: 3_000, refetchIntervalInBackground: false });
+  const { data: pendingSuperAlerts = [], isFetched: pendingSuperAlertsFetched } = trpc.opsChat.getPendingSuperAlerts.useQuery(undefined, { enabled: isAuthenticated, staleTime: 0, refetchInterval: 3_000, refetchIntervalInBackground: false });
   const { data: superAlertMessageIds = [] } = trpc.opsChat.getSuperAlertMessageIds.useQuery({ channel }, { enabled: backgroundReady, staleTime: 0, refetchInterval: 60_000, ...background });
   const { data: threadDetail } = trpc.opsChat.getThreadReplies.useQuery({ parentId: threadId ?? 0 }, { enabled: isAuthenticated && threadId !== null });
   const { data: smsInboxRows = [], isLoading: smsInboxLoading } = trpc.commandCenter.listCommandChatInbox.useQuery(
@@ -1313,6 +1347,50 @@ export default function CommandChatExactLive() {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setNotice(""), 3000);
   }, []);
+
+  // ── Command Chat, Slack-style basics (owner-approved 2026-12-12) ─────────────────────────────────────────
+  const { data: chatIdentity = null } = trpc.opsChat.chatIdentity.useQuery(undefined, { enabled: isAuthenticated, staleTime: 5 * 60_000, retry: 1, ...ownRequest });
+  const { data: directInboxData, isLoading: directInboxLoading, isError: directInboxFailed } = trpc.opsChat.directMessageInbox.useQuery(undefined, { enabled: backgroundReady, refetchInterval: 60_000, refetchIntervalInBackground: false, ...background });
+  const directInbox = useMemo(() => directInboxData ?? [], [directInboxData]);
+  const directUnreadTotal = useMemo(() => directInbox.reduce((sum, person) => sum + person.unread, 0), [directInbox]);
+  const dmOpenPerson = useMemo(() => directInbox.find((person) => person.key === dmOpenKey) ?? null, [directInbox, dmOpenKey]);
+  const presenceByAgentId = useMemo(() => new Map<number, ChatPresence>(headerAgentPresence.map((agent) => [agent.id, agent.presence])), [headerAgentPresence]);
+  const openDirectMessage = useCallback((key: string, focusId: number | null = null) => {
+    setThreadId(null);
+    setThreadDraft("");
+    setDmFocusId(focusId);
+    setDmOpenKey(key);
+  }, []);
+  const closeDirectMessage = useCallback(() => { setDmOpenKey(null); setDmFocusId(null); }, []);
+  // Opening a thread closes a private conversation (and the other way round, in openDirectMessage).
+  useEffect(() => {
+    if (threadId !== null) { setDmOpenKey(null); setDmFocusId(null); }
+    else setThreadFocusId(null);
+  }, [threadId]);
+  const openThreadAt = useCallback((parentId: number, focusId: number | null) => {
+    setThreadFocusId(focusId);
+    setThreadId(parentId);
+  }, []);
+  const focusCommandMessage = useCallback((messageId: number) => {
+    const element = document.getElementById(`ccc-command-message-${messageId}`);
+    if (!element) { openThreadAt(messageId, null); return; } // older messages open with their context in the side panel
+    element.scrollIntoView({ behavior: "smooth", block: "center" });
+    element.classList.remove("ccc-live-flash");
+    void element.offsetWidth;
+    element.classList.add("ccc-live-flash");
+    window.setTimeout(() => element.classList.remove("ccc-live-flash"), 2400);
+  }, [openThreadAt]);
+  const openSearchResult = useCallback((result: TeamChatSearchResult) => {
+    setTeamSearchOpen(false);
+    if (result.kind === "dm") {
+      if (result.dmWithKey) { setLeftRailTab("direct"); openDirectMessage(result.dmWithKey, result.id); }
+      return;
+    }
+    if (result.kind === "thread" && result.threadParentId) { openThreadAt(result.threadParentId, result.id); return; }
+    focusCommandMessage(result.id);
+  }, [focusCommandMessage, openDirectMessage, openThreadAt]);
+  const desktopAlerts = useDesktopAlerts(showNotice);
+  useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount);
   const claimCommandLead = trpc.opsChat.claimLead.useMutation({
     onSuccess: (result, variables) => {
       if (!result.success) {
@@ -1592,6 +1670,12 @@ export default function CommandChatExactLive() {
       }
       void utils.opsChat.listActiveThreads.invalidate();
       void utils.opsChat.getChannelCounts.invalidate();
+      // Command Chat (owner-approved 2026-12-12): private messages say only "something changed"; each person reloads their own.
+      if (updatedChannel === "dm") {
+        void utils.opsChat.directMessageInbox.invalidate();
+        void utils.opsChat.directMessageConversation.invalidate();
+      }
+      if (threadId !== null && (!updatedChannel || updatedChannel === "command")) void utils.opsChat.getThreadReplies.invalidate({ parentId: threadId });
     },
     onLeadUpdate: () => {
       void utils.commandCenter.listCommandChatInbox.invalidate();
@@ -1663,6 +1747,58 @@ export default function CommandChatExactLive() {
     }
   }, [channelMessages, effectiveMentionNames, isAuthenticated, isNotifLeader, notifMuted, playSound, showIncomingCommandMessage]);
 
+  // Desktop pop-ups (owner-approved 2026-12-12): only in the leader tab, only when switched on, never for what
+  // was already there when the page opened, and only while Command Chat is in the background.
+  const alertChannelSinceRef = useRef<number | undefined>(undefined);
+  const alertDmSeenRef = useRef<Map<string, number> | null>(null);
+  const alertSuperSeenRef = useRef<Set<number> | null>(null);
+  const notifyDesktop = desktopAlerts.notify;
+  const desktopAlertsOn = desktopAlerts.enabled && isNotifLeader;
+  useEffect(() => {
+    if (!isAuthenticated) { alertChannelSinceRef.current = undefined; return; }
+    const realMessages = (channelMessages as ChannelMessage[]).filter((message) => message.id > 0);
+    if (!realMessages.length) return;
+    const maxId = Math.max(...realMessages.map((message) => message.id));
+    const since = alertChannelSinceRef.current;
+    alertChannelSinceRef.current = Math.max(since ?? 0, maxId);
+    if (since === undefined || maxId <= since || !desktopAlertsOn) return;
+    const identity = chatIdentity ?? { names: Array.from(effectiveMentionNames) };
+    for (const { kind, message } of channelDesktopAlerts(realMessages, since, identity, mentionPattern).slice(-3)) {
+      const parentId = message.threadParentId;
+      if (kind === "lead") notifyDesktop({ title: "New lead", body: firstLine(message.body), tag: `cmd-lead-${message.id}`, onClick: () => focusCommandMessage(message.id) });
+      else if (kind === "mention") notifyDesktop({ title: `${message.from} mentioned you`, body: firstLine(message.body), tag: `cmd-message-${message.id}`, onClick: () => parentId ? openThreadAt(parentId, message.id) : focusCommandMessage(message.id) });
+      else if (parentId) notifyDesktop({ title: `${message.from} replied in a thread`, body: firstLine(message.body), tag: `cmd-message-${message.id}`, onClick: () => openThreadAt(parentId, message.id) });
+    }
+  }, [channelMessages, chatIdentity, desktopAlertsOn, effectiveMentionNames, focusCommandMessage, isAuthenticated, mentionPattern, notifyDesktop, openThreadAt]);
+  useEffect(() => {
+    if (!directInboxData) return;
+    const { next, alerts } = directMessageDesktopAlerts(alertDmSeenRef.current, directInboxData);
+    alertDmSeenRef.current = next;
+    if (!desktopAlertsOn) return;
+    for (const person of alerts.slice(0, 3)) {
+      notifyDesktop({ title: `Private message from ${person.name}`, body: firstLine(person.lastMessage?.body ?? ""), tag: `cmd-dm-${person.key}`, onClick: () => { setLeftRailTab("direct"); openDirectMessage(person.key); } });
+    }
+  }, [desktopAlertsOn, directInboxData, notifyDesktop, openDirectMessage]);
+  useEffect(() => {
+    if (!pendingSuperAlertsFetched) return;
+    const seen = alertSuperSeenRef.current;
+    alertSuperSeenRef.current = new Set([...Array.from(seen ?? []), ...pendingSuperAlerts.map((alert) => alert.id)]);
+    if (!seen || !desktopAlertsOn) return;
+    for (const alert of pendingSuperAlerts.filter((item) => !seen.has(item.id)).slice(0, 2)) {
+      notifyDesktop({ title: `Super Alert from ${alert.senderName}`, body: firstLine(alert.messageBody), tag: `cmd-super-${alert.id}` });
+    }
+  }, [desktopAlertsOn, notifyDesktop, pendingSuperAlerts, pendingSuperAlertsFetched]);
+  // A search result or pop-up inside a thread: bring that reply into view once the thread has loaded.
+  useEffect(() => {
+    if (threadFocusId === null || !threadDetail?.parent) return;
+    const element = document.getElementById(`ccc-thread-entry-${threadFocusId}`);
+    if (!element) return;
+    element.scrollIntoView({ block: "center" });
+    element.classList.add("ccc-live-flash");
+    const timer = window.setTimeout(() => element.classList.remove("ccc-live-flash"), 2400);
+    return () => window.clearTimeout(timer);
+  }, [threadDetail, threadFocusId]);
+
   useEffect(() => {
     const stream = messageStreamRef.current;
     if (!stream) return;
@@ -1732,20 +1868,21 @@ export default function CommandChatExactLive() {
 
   return (
     <ClaudeCustomerTasksProvider callerId={String(agentMe.id)} onOpenConversation={openSmsDrawerFromTask}>
+    <CommandChatSlackProvider identity={chatIdentity} onNotice={showNotice}>
     <main className="ccc-app ccc-widget-app ccc-live" aria-label="MIB Command workspace">
       <section className="ccc-workspace">
         <div className="ccc-command-grid">
           <aside className="ccc-command-panel ccc-left-panel">
             <div className="ccc-left-section ccc-conversations-section ccc-live-left-rail">
               <header className="ccc-live-sms-header">
-                <div className="ccc-live-sms-title"><span><strong>{leftRailTab === "email" ? "Email" : "SMS"}</strong><b>{leftRailTab === "email" ? emailInbox.length : smsInbox.length}</b></span><a href={leftRailTab === "email" ? "/admin/emails" : "/admin/sms"} aria-label={leftRailTab === "email" ? "Open Email workspace" : "Open SMS workspace to compose a new message"}><SquarePen /></a></div>
+                <div className="ccc-live-sms-title"><span><strong>{leftRailTab === "direct" ? "Direct" : leftRailTab === "email" ? "Email" : "SMS"}</strong><b>{leftRailTab === "direct" ? directInbox.length : leftRailTab === "email" ? emailInbox.length : smsInbox.length}</b></span>{leftRailTab !== "direct" && <a href={leftRailTab === "email" ? "/admin/emails" : "/admin/sms"} aria-label={leftRailTab === "email" ? "Open Email workspace" : "Open SMS workspace to compose a new message"}><SquarePen /></a>}</div>
                 <div className="ccc-live-sms-filter-tabs" role="tablist" aria-label="Command Chat conversation views">
-                  <button type="button" className={leftRailTab === "sms" ? "active" : ""} aria-selected={leftRailTab === "sms"} onClick={() => { setLeftRailTab("sms"); setSelectedEmailThreadId(null); }}>SMS</button><button type="button" className={leftRailTab === "email" ? "active" : ""} aria-selected={leftRailTab === "email"} onClick={() => { setLeftRailTab("email"); setSelectedSmsConversation(null); }}>Email</button>
+                  <button type="button" className={leftRailTab === "sms" ? "active" : ""} aria-selected={leftRailTab === "sms"} onClick={() => { setLeftRailTab("sms"); setSelectedEmailThreadId(null); }}>SMS</button><button type="button" className={leftRailTab === "email" ? "active" : ""} aria-selected={leftRailTab === "email"} onClick={() => { setLeftRailTab("email"); setSelectedSmsConversation(null); }}>Email</button><button type="button" className={leftRailTab === "direct" ? "active" : ""} aria-selected={leftRailTab === "direct"} aria-label={directUnreadTotal ? `Direct messages, ${directUnreadTotal} unread` : "Direct messages"} onClick={() => setLeftRailTab("direct")}>Direct{directUnreadTotal > 0 && <span className="ccc-live-tab-badge">{directUnreadTotal > 99 ? "99+" : directUnreadTotal}</span>}</button>
                 </div>
-                <div className="ccc-live-sms-search"><label><Search /><input value={smsSearch} onChange={(event) => setSmsSearch(event.target.value)} placeholder={leftRailTab === "email" ? "Search email threads..." : "Search conversations..."} aria-label={leftRailTab === "email" ? "Search email threads" : "Search SMS conversations"} /></label><button type="button" aria-label="Conversation filter options"><SlidersHorizontal /></button></div>
+                <div className="ccc-live-sms-search"><label><Search /><input value={smsSearch} onChange={(event) => setSmsSearch(event.target.value)} placeholder={leftRailTab === "direct" ? "Search staff..." : leftRailTab === "email" ? "Search email threads..." : "Search conversations..."} aria-label={leftRailTab === "direct" ? "Search staff for private messages" : leftRailTab === "email" ? "Search email threads" : "Search SMS conversations"} /></label><button type="button" aria-label="Conversation filter options"><SlidersHorizontal /></button></div>
               </header>
               <div className="ccc-live-left-rail-content">
-                {leftRailTab === "email" ? <div className="ccc-conversation-list ccc-inbox-list ccc-live-sms-list" aria-label="Email conversations">
+                {leftRailTab === "direct" ? <DirectMessageList people={directInbox} filter={smsSearch} loading={directInboxLoading || !backgroundReady} failed={directInboxFailed} activeKey={dmOpenKey} presenceByAgentId={presenceByAgentId} onOpen={(person) => openDirectMessage(person.key)} /> : leftRailTab === "email" ? <div className="ccc-conversation-list ccc-inbox-list ccc-live-sms-list" aria-label="Email conversations">
                   {visibleEmailInbox.map((thread) => <EmailInboxRow thread={thread} key={thread.threadId} onOpen={() => setSelectedEmailThreadId(thread.threadId)} />)}
                   {!visibleEmailInbox.length && <p className="ccc-live-card-empty">{emailInboxLoading ? "Loading email conversations…" : smsSearch ? "No email threads match your search." : "No active email conversations."}</p>}
                 </div> : <div className="ccc-conversation-list ccc-inbox-list ccc-live-sms-list" aria-label="Text message conversations">
@@ -1763,8 +1900,9 @@ export default function CommandChatExactLive() {
     <span className="ccc-agent-performance-ranges" role="group" aria-label="Performance date range">{(["today", "week", "month"] as const).map((option) => <button type="button" className={`ccc-agent-performance-range ${agentPerformanceRange === option ? "active" : ""}`} aria-pressed={agentPerformanceRange === option} key={option} aria-label={`Show ${option} performance`} onClick={() => setAgentPerformanceRange(option)}>{option === "today" ? "Today" : option === "week" ? "This week" : "This month"}</button>)}</span>
     {agentPerformanceLoading ? <span className="ccc-header-booking-row"><span><b>Loading metrics…</b></span></span> : selectedAgentPerformance ? <><span className="ccc-header-booking-row"><span><b>Bookings</b><small>{performanceDateLabel(selectedAgentPerformance.dateFrom)} – {performanceDateLabel(selectedAgentPerformance.dateTo)}</small></span><em>{selectedAgentPerformance.bookedCount}</em></span><span className="ccc-header-booking-row"><span><b>Conversion</b><small>Claimed leads</small></span><em>{selectedAgentPerformance.conversionRate}%</em></span><span className="ccc-header-booking-row"><span><b>Revenue</b><small>{selectedAgentPerformance.leadsClaimed} claimed leads</small></span><em>${selectedAgentPerformance.bookedRevenue.toLocaleString()}</em></span></> : <span className="ccc-header-booking-row"><span><b>No metrics available</b></span></span>}
   </span>}
-</span>}<span className="ccc-header-metric-money"><CircleDollarSign /><b>${todayRevenue.toLocaleString()}</b> Today</span><button type="button" className="ccc-header-metric-control ccc-header-metric-issues" onClick={() => openIssueEngine()}><AlertTriangle /><b>{openIssues.length}</b> Issues</button><button type="button" className="ccc-header-metric-control ccc-header-metric-mentions" disabled={!metrics.mentions} aria-label="Open next unread mention" onClick={focusNextMention}><Bell /><b>{metrics.mentions}</b></button></div></div></div><div className="ccc-reference-chat-actions"><a className="ccc-header-call-link" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div></div></div></div>
+</span>}<span className="ccc-header-metric-money"><CircleDollarSign /><b>${todayRevenue.toLocaleString()}</b> Today</span><button type="button" className="ccc-header-metric-control ccc-header-metric-issues" onClick={() => openIssueEngine()}><AlertTriangle /><b>{openIssues.length}</b> Issues</button><button type="button" className="ccc-header-metric-control ccc-header-metric-mentions" disabled={!metrics.mentions} aria-label="Open next unread mention" onClick={focusNextMention}><Bell /><b>{metrics.mentions}</b></button></div></div></div><div className="ccc-reference-chat-actions"><button type="button" className={`ccc-header-tool-button ${teamSearchOpen ? "is-on" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search team chat" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>{desktopAlerts.supported && <button type="button" className={`ccc-header-tool-button ${desktopAlerts.enabled ? "is-on" : ""}`} aria-pressed={desktopAlerts.enabled} aria-label={desktopAlerts.enabled ? "Turn desktop alerts off" : "Turn desktop alerts on"} title={desktopAlerts.enabled ? "Desktop alerts are on" : "Desktop alerts are off"} onClick={() => void desktopAlerts.toggle()}>{desktopAlerts.enabled ? <BellRing /> : <BellOff />}</button>}<a className="ccc-header-call-link" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div></div></div></div>
             <>
+              {teamSearchOpen && <TeamChatSearchPanel onClose={() => setTeamSearchOpen(false)} onOpenResult={openSearchResult} />}
               {activePin && <div className="ccc-pin"><Pin /><div><strong>Pinned by {activePin.authorName}</strong><span>{activePin.body}</span></div><button type="button" aria-label="Remove pinned note" disabled={dismissPin.isPending} onClick={() => dismissPin.mutate({ channel })}><X /></button></div>}
               <div className="ccc-day-divider"><span>Live channel · {dateLabel(Date.now())}</span></div>
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
@@ -1785,8 +1923,8 @@ export default function CommandChatExactLive() {
             </>
           </section>
 
-          <aside className={`ccc-command-panel ccc-right-panel ${threadId !== null ? "ccc-right-panel-thread-open" : ""}`}>
-            {threadId !== null ? <ThreadPanel thread={threadDetail} callerName={callerName} draft={threadDraft} pending={sendThreadMessage.isPending} photoMap={photoMap} onDraft={setThreadDraft} onSend={submitThreadReply} onClose={() => { setThreadId(null); setThreadDraft(""); }} /> : <>
+          <aside className={`ccc-command-panel ccc-right-panel ${threadId !== null ? "ccc-right-panel-thread-open" : ""} ${dmOpenKey ? "ccc-right-panel-thread-open ccc-right-panel-dm-open" : ""}`}>
+            {dmOpenKey ? <DirectMessagePanel withKey={dmOpenKey} person={dmOpenPerson} presence={dmOpenPerson ? presenceByAgentId.get(dmOpenPerson.agentId) ?? "offline" : "offline"} focusMessageId={dmFocusId} mediaDisplayUrl={commandAttachmentUrl} onClose={closeDirectMessage} onOpenPhoto={setLightboxUrl} onNotice={showNotice} /> : threadId !== null ? <ThreadPanel thread={threadDetail} callerName={callerName} draft={threadDraft} pending={sendThreadMessage.isPending} photoMap={photoMap} onDraft={setThreadDraft} onSend={submitThreadReply} onClose={() => { setThreadId(null); setThreadDraft(""); }} /> : <>
               <div className="ccc-lead-context-topline"><div className="cct-panel-tabs" role="group" aria-label="Right panel views"><button type="button" aria-pressed={rightPanelTab === "leads"} aria-controls="ccc-leads-panel" onClick={() => setRightPanelTab("leads")}>Leads</button><button type="button" aria-pressed={rightPanelTab === "tasks"} aria-controls="ccc-tasks-panel" onClick={() => setRightPanelTab("tasks")}>Tasks</button></div><div><ServiceAlertPanel alerts={serviceAlerts} /><a href="/admin/leads">Open CRM <ChevronRight /></a></div></div>
               <div id="ccc-leads-panel" className="cct-panel-content" hidden={rightPanelTab !== "leads"}><LeadQueue title="All leads" description="Quote forms and Thumbtack · newest first" leads={allLeads} smsInbox={smsInbox} notesEnabled={isAuthenticated && rightPanelTab === "leads"} claimPending={claimCommandLead.isPending || unclaimCommandLead.isPending} bookingPending={markLeadBookedMutation.isPending || unbookLeadMutation.isPending} callPending={callLeadMutation.isPending} bridgePending={testBridgeMutation.isPending} onClaim={claimLeadFromQueue} onUnclaim={unclaimLeadFromQueue} onCall={callLeadFromQueue} onTestBridge={testBridgeFromQueue} onMarkBooked={requestLeadBooked} onUnbook={unbookLeadFromQueue} onOpenSms={openSmsDrawerFromLead} /></div>
               <div id="ccc-tasks-panel" className="cct-panel-content" hidden={rightPanelTab !== "tasks"}><ClaudeCustomerTasksQueue /></div>
@@ -1865,6 +2003,7 @@ export default function CommandChatExactLive() {
       {notice && <div className="ccc-notice" role="status"><CircleDot />{notice}</div>}
       {showNewMessage && <LiveNewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void utils.commandCenter.listCommandChatInbox.invalidate(); }} />}
     </main>
+    </CommandChatSlackProvider>
     </ClaudeCustomerTasksProvider>
   );
 }
@@ -1928,6 +2067,7 @@ function PhotoLightbox({ url, onClose }: { url: string; onClose: () => void }) {
 }
 
 function LiveMessage({ message, callerName, photoUrl, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlert, reactions, onOpenPhoto, onThread, onReply, onReaction }: { message: ChannelMessage; callerName: string; photoUrl: string | null; voiceCallIdentityByVapiId: Map<string, VoiceCallerIdentity>; voiceCallEvidenceByVapiId: Map<string, VoiceCallEvidence>; mentionPattern: RegExp | null; superAlert: boolean; reactions: Record<string, { count: number; names: string[] }>; onOpenPhoto: (url: string) => void; onThread: () => void; onReply: () => void; onReaction: (emoji: string) => void }) {
+  const [editing, setEditing] = useState(false);
   const mine = message.from === callerName;
   const team = message.role === "agent" && !mine;
   const system = message.role === "system";
@@ -1954,7 +2094,13 @@ function LiveMessage({ message, callerName, photoUrl, voiceCallIdentityByVapiId,
   if (confirmationReply) return <ConfirmationReplyCard alert={confirmationReply} timestamp={message.ts} />;
   if (resolvedCallHandoff) return <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence} timestamp={message.ts} />;
   if (system) return <div className="ccc-message ccc-message-system"><span><Activity />{renderMessageBody(message.body)}<time>{formatTime(message.ts)}</time></span></div>;
-  return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ${superAlert ? "ccc-live-super-alert-message" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div><div className="ccc-message-meta"><strong>{message.from}</strong><em>{team ? "Team" : mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge"><Zap />Super Alert</em>}<time>{formatTime(message.ts)}</time></div><p>{renderMessageBody(message.body, mentionPattern)}</p>{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{media.length > 0 && <div className="ccc-live-message-media">{media.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{message.replyToBody && <button type="button" className="ccc-live-quoted-reply" onClick={onThread}>Replying to {message.replyToAuthor}: {message.replyToBody}</button>}<div className="ccc-live-message-tools">{Object.entries(reactions).map(([emoji, value]) => <button type="button" key={emoji} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}<button type="button" onClick={() => onReaction("👍")}>👍</button><button type="button" className="ccc-live-quote-reply-action" onClick={onReply}>Reply</button><button type="button" onClick={onThread}>Thread {message.replyCount > 0 && <b>{message.replyCount}</b>}</button></div></div></article>;
+  // Command Chat (owner-approved 2026-12-12): deleted messages keep their place (and their thread) but not their words.
+  if (chatMessageFlags(message.metadata).deleted) return <DeletedLiveMessage message={message} mine={mine} team={team} photoUrl={photoUrl} onThread={onThread} />;
+  return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ${superAlert ? "ccc-live-super-alert-message" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div><div className="ccc-message-meta"><strong>{message.from}</strong><em>{team ? "Team" : mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge"><Zap />Super Alert</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>{editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} /> : <p>{renderMessageBody(message.body, mentionPattern)}</p>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{media.length > 0 && <div className="ccc-live-message-media">{media.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{message.replyToBody && <button type="button" className="ccc-live-quoted-reply" onClick={onThread}>Replying to {message.replyToAuthor}: {message.replyToBody}</button>}<div className="ccc-live-message-tools">{Object.entries(reactions).map(([emoji, value]) => <button type="button" key={emoji} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}<button type="button" onClick={() => onReaction("👍")}>👍</button><button type="button" className="ccc-live-quote-reply-action" onClick={onReply}>Reply</button><button type="button" onClick={onThread}>Thread {message.replyCount > 0 && <b>{message.replyCount}</b>}</button>{!editing && <ChatMessageChangeTools message={message} scope="channel" onEdit={() => setEditing(true)} />}</div></div></article>;
+}
+
+function DeletedLiveMessage({ message, mine, team, photoUrl, onThread }: { message: ChannelMessage; mine: boolean; team: boolean; photoUrl: string | null; onThread: () => void }) {
+  return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ccc-live-deleted-message`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div><div className="ccc-message-meta"><strong>{message.from}</strong><time>{formatTime(message.ts)}</time></div><ChatDeletedBody from={message.from} metadata={message.metadata} />{message.replyCount > 0 && <div className="ccc-live-message-tools"><button type="button" onClick={onThread}>Thread <b>{message.replyCount}</b></button></div>}</div></article>;
 }
 
 function formatCallDuration(seconds: number | null) {
@@ -2068,7 +2214,7 @@ function ConfirmationReplyCard({ alert, timestamp }: { alert: ConfirmationReplyA
   </article>;
 }
 
-function ThreadPanel({ thread, callerName, draft, pending, photoMap, onDraft, onSend, onClose }: { thread: { parent: { id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null } | null; replies: Array<{ id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null }> } | undefined; callerName: string; draft: string; pending: boolean; photoMap: Record<string, string | null>; onDraft: (value: string) => void; onSend: () => void; onClose: () => void }) {
+function ThreadPanel({ thread, callerName, draft, pending, photoMap, onDraft, onSend, onClose }: { thread: { parent: { id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null; metadata?: string | null } | null; replies: Array<{ id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null; metadata?: string | null }> } | undefined; callerName: string; draft: string; pending: boolean; photoMap: Record<string, string | null>; onDraft: (value: string) => void; onSend: () => void; onClose: () => void }) {
   return <section className="ccc-live-thread-panel" aria-label="Command thread"><header><div><MessageSquare /><span><strong>Thread</strong><small>Command discussion</small></span></div><button type="button" aria-label="Close command thread" onClick={onClose}><X /></button></header><div className="ccc-live-thread-messages">{!thread?.parent ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading thread…</div> : <><LiveThreadEntry entry={thread.parent} mine={thread.parent.from === callerName} photo={photoMap[thread.parent.from] ?? null} root />{thread.replies.map((entry) => <LiveThreadEntry entry={entry} key={entry.id} mine={entry.from === callerName} photo={photoMap[entry.from] ?? null} />)}</>}</div><footer><textarea value={draft} onChange={(event) => onDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); onSend(); } }} placeholder="Reply in thread…" /><button type="button" disabled={!draft.trim() || pending} onClick={onSend}>{pending ? <Loader2 className="animate-spin" /> : <Send />}</button></footer></section>;
 }
 
@@ -2414,6 +2560,68 @@ function ExactEmailWorkspaceOverlay({ threadId, onClose }: { threadId: string; o
   </div>;
 }
 
+function SmsMediaTile({ url, label, onOpen }: { url: string; label: string; onOpen?: () => void }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <a className="ccc-live-sms-media-missing" href={url} target="_blank" rel="noreferrer"><ImageOff aria-hidden="true" /><span><b>{smsMediaIsVideo(url) ? "Video" : "Photo"} unavailable</b><small>Open original</small></span></a>;
+  }
+  if (smsMediaIsVideo(url)) {
+    return <video className="ccc-live-sms-media-video" controls preload="metadata" src={smsMediaDisplayUrl(url)} aria-label={label} onError={() => setFailed(true)}>Your browser cannot play this video.</video>;
+  }
+  return <button type="button" className="ccc-live-sms-media-photo" onClick={onOpen} aria-label={`Open ${label.toLowerCase()}`} title="Click to enlarge">
+    <img src={smsMediaDisplayUrl(url)} alt={label} loading="lazy" decoding="async" onError={() => setFailed(true)} />
+  </button>;
+}
+
+// The pictures of one text, under its words: one large photo, or a neat grid for several. Videos play in place.
+function SmsMessageMedia({ urls, onOpenPhoto }: { urls: string[]; onOpenPhoto: (viewer: { urls: string[]; index: number }) => void }) {
+  const photos = urls.filter(url => !smsMediaIsVideo(url));
+  return <div className={`ccc-live-sms-media is-count-${Math.min(urls.length, 4)}`} aria-label={urls.length === 1 ? "1 attachment" : `${urls.length} attachments`}>
+    {urls.map(url => {
+      const photoIndex = photos.indexOf(url);
+      const label = smsMediaIsVideo(url) ? "Video sent by text" : photos.length > 1 ? `Photo ${photoIndex + 1} of ${photos.length}` : "Photo sent by text";
+      return <SmsMediaTile key={url} url={url} label={label} onOpen={() => onOpenPhoto({ urls: photos, index: photoIndex })} />;
+    })}
+  </div>;
+}
+
+// Full-screen photo viewer: previous/next, "2 of 4", arrow keys, Escape, and the original picture.
+function SmsPhotoViewer({ viewer, onChange, onClose }: { viewer: { urls: string[]; index: number }; onChange: (index: number) => void; onClose: () => void }) {
+  const { urls, index } = viewer;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
+  const latest = useRef({ index, count: urls.length, onChange, onClose });
+  latest.current = { index, count: urls.length, onChange, onClose };
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      const { index: current, count, onChange: change, onClose: close } = latest.current;
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
+      else if (event.key === "ArrowLeft" && current > 0) { event.preventDefault(); change(current - 1); }
+      else if (event.key === "ArrowRight" && current < count - 1) { event.preventDefault(); change(current + 1); }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => { window.removeEventListener("keydown", onKeyDown, true); opener?.focus(); };
+  }, []);
+  const url = urls[index];
+  if (!url) return null;
+  // Rendered outside the drawer; clicks must not reach the drawer's own close-on-outside-click.
+  return createPortal(<div className="ccc-live-sms-photo-viewer" role="dialog" aria-modal="true" aria-label="Photo viewer"
+    onMouseDown={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}>
+    {brokenUrl === url
+      ? <a className="ccc-live-sms-photo-viewer-missing" href={url} target="_blank" rel="noreferrer"><ImageOff aria-hidden="true" /><b>Photo unavailable</b><small>Open original</small></a>
+      : <img key={url} src={smsMediaDisplayUrl(url)} alt={urls.length > 1 ? `Photo ${index + 1} of ${urls.length}` : "Photo sent by text"} onError={() => setBrokenUrl(url)} />}
+    <div className="ccc-live-sms-photo-viewer-bar">
+      {urls.length > 1 && <span aria-live="polite">{index + 1} of {urls.length}</span>}
+      <a href={url} target="_blank" rel="noreferrer" aria-label="Open original photo" title="Open original"><ExternalLink /></a>
+      <button ref={closeRef} type="button" aria-label="Close photo" title="Close (Esc)" onClick={onClose}><X /></button>
+    </div>
+    {index > 0 && <button type="button" className="ccc-live-sms-photo-viewer-previous" aria-label="Previous photo" onClick={() => onChange(index - 1)}><ChevronLeft /></button>}
+    {index < urls.length - 1 && <button type="button" className="ccc-live-sms-photo-viewer-next" aria-label="Next photo" onClick={() => onChange(index + 1)}><ChevronRight /></button>}
+  </div>, document.body);
+}
+
 function SmsConversationDrawer({ conversation, conversations, callerName, callerPhotoUrl, photoMap, businessDate, leadCardPhone, leadDraft, leadCardSnapshot, lead, onNotice, onOpenLeadDetails, onSessionResolved, onClose }: { conversation: SmsInboxConversation; conversations: SmsInboxConversation[]; callerName: string; callerPhotoUrl: string | null; photoMap: Record<string, string | null>; businessDate: string; leadCardPhone?: string | null; leadDraft?: { scenario: string; jobContext: string } | null; leadCardSnapshot?: CommandLead | null; lead: CommandLead | null; onNotice: (message: string) => void; onOpenLeadDetails: (lead: CommandLead) => void; onSessionResolved: (sessionId: number) => void; onClose: () => void }) {
   // Only explicit, verified Use reply selects assistance. No text/history inference.
   function createSmsDraftAttributionController() {
@@ -2443,6 +2651,8 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
   if (!smsDraftAttributionRef.current) smsDraftAttributionRef.current = createSmsDraftAttributionController();
   const smsDraftAttribution = smsDraftAttributionRef.current;
   const [confirmedOutgoing, setConfirmedOutgoing] = useState<SmsInboxMessage[]>([]);
+  const [smsPhotoViewer, setSmsPhotoViewer] = useState<{ urls: string[]; index: number } | null>(null);
+  useEffect(() => { setSmsPhotoViewer(null); }, [conversation.id]);
   const [quoteAssistantOpen, setQuoteAssistantOpen] = useState(false);
   const [quoteAssistantFields, setQuoteAssistantFields] = useState<QuoteAssistantFields | null>(null);
   const [quoteAssistantMissing, setQuoteAssistantMissing] = useState<string[]>([]);
@@ -2496,25 +2706,20 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
     { phone: contextPhone },
     { enabled: isTeamConversation && Boolean(conversation.leadPhone), staleTime: 5 * 60_000, refetchOnWindowFocus: false },
   );
-  const { data: teamSchedule } = trpc.leadflowSchedule.getSchedule.useQuery(
-    { date: businessDate },
-    { enabled: isTeamConversation && teamIdentity?.launch27TeamId != null, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 60_000 },
+  // Today's schedule card (owner, 2026-12-12): the team's own appointments, by the same rule as the team's portal (each
+  // appointment's own team; an Unassigned appointment is nobody's), in time order. Not the Schedule page's placements.
+  const { data: teamDay } = trpc.leadflowJobs.teamDayRoute.useQuery(
+    { cleanerProfileId: teamIdentity?.id ?? 0, date: businessDate },
+    { enabled: isTeamConversation && teamIdentity?.launch27TeamId != null && (teamIdentity?.id ?? 0) > 0, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 60_000 },
   );
   const name = smsConversationName(conversation);
-  const activeScheduleTeam = useMemo(() => {
-    if (!teamIdentity?.launch27TeamId) return null;
-    return teamSchedule?.teams.find((team) => team.launch27TeamId === teamIdentity.launch27TeamId) ?? null;
-  }, [teamIdentity?.launch27TeamId, teamSchedule?.teams]);
-  const teamRoute = useMemo(() => {
-    if (!activeScheduleTeam) return [];
-    return (teamSchedule?.jobs ?? [])
-      .filter((job) => job.assignment?.teamId === activeScheduleTeam.id)
-      .sort((left, right) => (left.assignment?.routeOrder ?? Number.MAX_SAFE_INTEGER) - (right.assignment?.routeOrder ?? Number.MAX_SAFE_INTEGER));
-  }, [activeScheduleTeam, teamSchedule?.jobs]);
+  const activeScheduleTeam = teamDay ? { name: teamDay.teamName ?? teamIdentity?.name ?? name } : null;
+  const teamRoute = teamDay?.jobs ?? [];
   const messages = useMemo(() => {
     let parsed: SmsInboxMessage[] = [];
     try { parsed = JSON.parse(detail?.messageHistory ?? "[]") as SmsInboxMessage[]; } catch { parsed = []; }
-    const persisted = parsed.filter((message) => Boolean(message.content?.trim()));
+    // A text that is only a photo has no words; it is kept so its picture shows (owner-approved 2026-12-12).
+    const persisted = parsed.filter((message) => Boolean(message.content?.trim()) || smsMessageMedia(message).length > 0);
     const notYetPersisted = confirmedOutgoing.filter((outgoing) => !persisted.some((message) =>
       message.role === outgoing.role && message.content === outgoing.content && Math.abs((message.ts ?? 0) - (outgoing.ts ?? 0)) < 15_000,
     ));
@@ -2525,7 +2730,7 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
     try {
       const parsed: unknown = JSON.parse(verifiedThumbtackHistory.messageHistory ?? "[]");
       if (!Array.isArray(parsed)) return messages;
-      const persisted = (parsed as SmsInboxMessage[]).filter((message) => Boolean(message.content?.trim()));
+      const persisted = (parsed as SmsInboxMessage[]).filter((message) => Boolean(message.content?.trim()) || smsMessageMedia(message).length > 0);
       const notYetPersisted = messages.filter((outgoing) => !persisted.some((message) =>
         message.role === outgoing.role && message.content === outgoing.content && Math.abs((message.ts ?? 0) - (outgoing.ts ?? 0)) < 15_000,
       ));
@@ -2541,7 +2746,8 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
       return customerSmsTaskMessageAnchors(messages).map(id => id !== null && savedIds.has(id) ? id : null);
     } catch { return []; }
   }, [conversation.id, detail?.sessionId, detail?.messageHistory, messages]);
-  const smsConversationContext = useMemo(() => messages.slice(-5)
+  // The Claude reply helper reads the same last five worded texts as before photos were shown.
+  const smsConversationContext = useMemo(() => messages.filter((message) => Boolean(message.content?.trim())).slice(-5)
     .map((message) => `${message.role === "user" ? "Customer" : "Agent"}: ${message.content}`)
     .join("\n"), [messages]);
   // Only original saved turns may identify the request; never the sorted display
@@ -2838,12 +3044,9 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
       ...(claudeDraftSource ? { claudeDraftSource } : {}),
     });
   };
-  return <div className="ccc-live-sms-backdrop" onMouseDown={onClose}><aside className="ccc-live-sms-drawer" onMouseDown={(event) => event.stopPropagation()}>
-    <header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team"><Users /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}<span><strong>{name}{!isTeamConversation && <em className="ccc-live-sms-drawer-source">{lead?.sourceLabel || displayLeadSource(conversation.leadSource)}</em>}</strong><small>{isTeamConversation ? "Team text conversation" : conversation.leadPhone || "Text conversation"}</small>{todayVisit && todayLine && <small className={`ccc-live-sms-drawer-today ${teamRouteStatusClass(todayVisit.jobStatus)}`} aria-label={`Today's cleaning: ${todayLine}`} title={todayLine}><TeamRouteStatusIcon status={todayVisit.jobStatus} />{todayLine}</small>}</span></div><div className="ccc-live-sms-drawer-header-actions">{!isTeamConversation && <button type="button" className="ccc-live-sms-drawer-quote" aria-label={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} title={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} aria-busy={prepareQuoteAssistant.isPending} onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}>{prepareQuoteAssistant.isPending ? <Loader2 className="animate-spin" /> : <CircleDollarSign />}</button>}{!isTeamConversation && lead && <button type="button" className="ccc-live-sms-drawer-detail" aria-label={`View lead details for ${name}`} title="View lead details" onClick={() => onOpenLeadDetails(lead)}><Eye /></button>}<button type="button" aria-label="Close text conversation" onClick={onClose}><X /></button></div></header>
-    {/* What Instinct knows (owner, 2026-12-01): the AI's own booking information for this customer, read-only. */}
-    {!isTeamConversation && conversation.id > 0 && <InstinctCustomerCard sessionId={conversation.id} />}
-    {isTeamConversation && activeScheduleTeam && <section className="ccc-live-sms-team-schedule" aria-label={`${activeScheduleTeam.name} schedule for today`}><header><span><CalendarClock />Today&apos;s schedule</span><b>{teamRoute.length} {teamRoute.length === 1 ? "stop" : "stops"}</b></header>{teamRoute.length ? <ol>{teamRoute.slice(0, 4).map((job) => { const etaLabel = teamRouteEtaLabel(job.jobStatus, job.etaTimestamp); return <li key={job.id}><time>{scheduleTimeLabel(job.serviceDateTime)}</time><strong>{job.customerName || "Customer"}</strong><span className={`ccc-live-sms-job-status ${teamRouteStatusClass(job.jobStatus)}`}><TeamRouteStatusIcon status={job.jobStatus} /><b>{teamRouteStatusLabel(job.jobStatus)}</b>{etaLabel && <small>{etaLabel}</small>}</span></li>; })}</ol> : <p>No scheduled stops today.</p>}{teamRoute.length > 4 && <a href="/admin/schedule">View all {teamRoute.length} stops <ChevronRight /></a>}</section>}
-    {conversation.aiSummary?.trim() && <div className="ccc-live-sms-summary"><Sparkles /><span><b>AI summary</b><small>{conversation.aiSummary}</small></span></div>}
+  // Typing speed (owner-approved 2026-12-12): the drawn text history is kept while a reply is typed and is redrawn
+  // only when the conversation itself changes (a text arrives or is sent, history loads, or a task appears).
+  const messageList = useMemo(() => (
     <div className="ccc-live-sms-messages" ref={messageListRef}><ClaudeSmsConversationTasks sessionId={conversation.id} key={conversation.id}>{afterMessage => displayMessages.length === 0 && (conversation.id > 0 || thumbtackHistorySessionId > 0) && displayHistoryLoading
       ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading text history…</div>
       : displayMessages.length === 0 && (conversation.id > 0 || thumbtackHistorySessionId > 0) && displayHistoryError
@@ -2856,8 +3059,19 @@ function SmsConversationDrawer({ conversation, conversations, callerName, caller
       const automaticSender = message.role === "assistant" && parsedProvenance.success
         && parsedProvenance.data.mode === "automatic" && message.opMsgId === parsedProvenance.data.providerMessageId;
       const senderPhotoUrl = automaticSender ? null : photoMap[senderName] ?? (senderName === callerName ? callerPhotoUrl : null);
-      return <Fragment key={`${message.ts ?? index}-${message.content}`}><article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small><p>{renderMessageBody(message.content)}</p></article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
+      const attachments = smsMessageMedia(message);
+      return <Fragment key={`${message.ts ?? index}-${message.content}`}><article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
     })}</ClaudeSmsConversationTasks></div>
+  ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,
+    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors]);
+  return <div className="ccc-live-sms-backdrop" onMouseDown={onClose}><aside className="ccc-live-sms-drawer" onMouseDown={(event) => event.stopPropagation()}>
+    <header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team"><Users /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}<span><strong>{name}{!isTeamConversation && <em className="ccc-live-sms-drawer-source">{lead?.sourceLabel || displayLeadSource(conversation.leadSource)}</em>}</strong><small>{isTeamConversation ? "Team text conversation" : conversation.leadPhone || "Text conversation"}</small>{todayVisit && todayLine && <small className={`ccc-live-sms-drawer-today ${teamRouteStatusClass(todayVisit.jobStatus)}`} aria-label={`Today's cleaning: ${todayLine}`} title={todayLine}><TeamRouteStatusIcon status={todayVisit.jobStatus} />{todayLine}</small>}</span></div><div className="ccc-live-sms-drawer-header-actions">{!isTeamConversation && <button type="button" className="ccc-live-sms-drawer-quote" aria-label={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} title={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} aria-busy={prepareQuoteAssistant.isPending} onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}>{prepareQuoteAssistant.isPending ? <Loader2 className="animate-spin" /> : <CircleDollarSign />}</button>}{!isTeamConversation && lead && <button type="button" className="ccc-live-sms-drawer-detail" aria-label={`View lead details for ${name}`} title="View lead details" onClick={() => onOpenLeadDetails(lead)}><Eye /></button>}<button type="button" aria-label="Close text conversation" onClick={onClose}><X /></button></div></header>
+    {/* What Instinct knows (owner, 2026-12-01): the AI's own booking information for this customer, read-only. */}
+    {!isTeamConversation && conversation.id > 0 && <InstinctCustomerCard sessionId={conversation.id} />}
+    {isTeamConversation && activeScheduleTeam && <section className="ccc-live-sms-team-schedule" aria-label={`${activeScheduleTeam.name} schedule for today`}><header><span><CalendarClock />Today&apos;s schedule</span><b>{teamRoute.length} {teamRoute.length === 1 ? "stop" : "stops"}</b></header>{teamRoute.length ? <ol>{teamRoute.slice(0, 4).map((job) => { const etaLabel = teamRouteEtaLabel(job.jobStatus, job.etaTimestamp); return <li key={job.id}><time>{scheduleTimeLabel(job.serviceDateTime)}</time><strong>{job.customerName || "Customer"}</strong><span className={`ccc-live-sms-job-status ${teamRouteStatusClass(job.jobStatus)}`}><TeamRouteStatusIcon status={job.jobStatus} /><b>{teamRouteStatusLabel(job.jobStatus)}</b>{etaLabel && <small>{etaLabel}</small>}</span></li>; })}</ol> : <p>No scheduled stops today.</p>}{teamRoute.length > 4 && <a href="/admin/schedule">View all {teamRoute.length} stops <ChevronRight /></a>}</section>}
+    {conversation.aiSummary?.trim() && <div className="ccc-live-sms-summary"><Sparkles /><span><b>AI summary</b><small>{conversation.aiSummary}</small></span></div>}
+    {messageList}
+    {smsPhotoViewer && <SmsPhotoViewer viewer={smsPhotoViewer} onChange={(index) => setSmsPhotoViewer(current => current && { ...current, index })} onClose={() => setSmsPhotoViewer(null)} />}
     <footer>
       {claudeDraftVisible && <article className="ccc-live-sms-ai-draft-card" aria-label="Optional Claude draft"><header><span><Sparkles />Claude alternative</span><small>Optional · review only</small></header>
         {currentClaudeDraft && <><small>{currentClaudeDraft.kind === "initial_lead" ? `First lead reply · ${currentClaudeDraft.customerPhone}` : `Reply on ${currentClaudeDraft.receivingPhoneNumber}`}</small><p>{currentClaudeDraft.replyText}</p></>}
@@ -2955,8 +3169,12 @@ function QuoteAssistantModal({ customerName, customerPhone, fields, initialMissi
   </div>;
 }
 
-function LiveThreadEntry({ entry, mine, photo, root = false }: { entry: { from: string; body: string; ts: number }; mine: boolean; photo: string | null; root?: boolean }) {
-  return <article className={`ccc-live-thread-entry ${mine ? "is-mine" : ""} ${root ? "is-root" : ""}`}><Avatar name={entry.from} photoUrl={photo} className="ccc-group-avatar" /><div><div><strong>{entry.from}</strong><time>{formatTime(entry.ts)}</time></div><p>{renderMessageBody(entry.body)}</p></div></article>;
+function LiveThreadEntry({ entry, mine, photo, root = false }: { entry: { from: string; body: string; ts: number; id?: number; role?: string; quickAction?: string | null; metadata?: string | null }; mine: boolean; photo: string | null; root?: boolean }) {
+  const [editing, setEditing] = useState(false);
+  // Command Chat (owner-approved 2026-12-12): "(edited)", deleted replies, and Edit/Delete on your own replies.
+  const deleted = chatMessageFlags(entry.metadata).deleted;
+  const changeable = entry.id !== undefined ? { id: entry.id, from: entry.from, role: entry.role ?? null, quickAction: entry.quickAction ?? null, metadata: entry.metadata ?? null } : null;
+  return <article id={entry.id !== undefined ? `ccc-thread-entry-${entry.id}` : undefined} className={`ccc-live-thread-entry ${mine ? "is-mine" : ""} ${root ? "is-root" : ""}`}><Avatar name={entry.from} photoUrl={photo} className="ccc-group-avatar" /><div><div><strong>{entry.from}</strong><time>{formatTime(entry.ts)}</time><ChatEditedMark metadata={entry.metadata} /></div>{deleted ? <ChatDeletedBody from={entry.from} metadata={entry.metadata} /> : editing && changeable ? <ChatMessageEditor messageId={changeable.id} initialBody={entry.body} onDone={() => setEditing(false)} /> : <p>{renderMessageBody(entry.body)}</p>}{changeable && !editing && !deleted && <div className="ccc-live-thread-tools"><ChatMessageChangeTools message={changeable} scope="channel" onEdit={() => setEditing(true)} /></div>}</div></article>;
 }
 
 function LeadBookingAmountModal({ lead, amount, error, pending, onAmount, onClose, onSubmit }: { lead: CommandLead; amount: string; error: string; pending: boolean; onAmount: (value: string) => void; onClose: () => void; onSubmit: () => void }) {

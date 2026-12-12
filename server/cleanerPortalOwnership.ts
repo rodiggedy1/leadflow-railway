@@ -2,6 +2,10 @@ import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { bookingAssignments, cleanerProfiles, leadflowJobs, schedulingTeams } from "../drizzle/schema";
 import type { SQL } from "drizzle-orm";
 
+/** The same date as PER_VISIT_TEAM_PAYROLL_FROM (leadflowJobsRouter; a test keeps them equal): from then on each native
+ * visit belongs to, and is paid to, the team on the visit itself. */
+export const NATIVE_VISIT_TEAM_ONLY_FROM = "2026-11-29";
+
 export type CleanerPortalTeam = {
   cleanerProfileId: number;
   launch27TeamId: number;
@@ -44,7 +48,8 @@ export async function findCleanerPortalTeam(
  * - existing Launch27-imported jobs retain the exact Launch27-team predicate;
  * - native visits belong to the team on the visit itself (its scheduling team ID), as on the Day Board and in
  *   operations, so a visit kept on a different team than the booking's is that team's (owner, 2026-11-30);
- * - only a native visit without a known team falls back to the booking's active assignment (the default team);
+ * - only a native visit without a known team dated before NATIVE_VISIT_TEAM_ONLY_FROM falls back to the booking's active
+ *   assignment (the default team); from that date a visit without a team of its own is nobody's (owner, 2026-12-12);
  * - a native visit marked unassigned without a team of its own is shown to no team, not even the booking's default team;
  *   one with a team on it is that team's (owner, 2026-12-03).
  * No job row, assignment row, or payroll value is changed by this resolver.
@@ -62,7 +67,9 @@ export function cleanerPortalJobOwnership(team: CleanerPortalTeam): SQL<unknown>
     isNotNull(leadflowJobs.bookingId),
     or(
       eq(leadflowJobs.teamId, team.schedulingTeamId),
-      sql`(LOWER(TRIM(${leadflowJobs.bookingStatus})) <> 'unassigned' AND NOT EXISTS (
+      // The booking's default team is only a fallback for older visits (before per-visit teams, as in payroll): from
+      // NATIVE_VISIT_TEAM_ONLY_FROM a visit without a team of its own is nobody's (owner, 2026-12-12).
+      sql`(${leadflowJobs.jobDate} < ${NATIVE_VISIT_TEAM_ONLY_FROM} AND LOWER(TRIM(${leadflowJobs.bookingStatus})) <> 'unassigned' AND NOT EXISTS (
         SELECT 1
         FROM ${schedulingTeams} AS visit_team
         WHERE visit_team.id = ${leadflowJobs.teamId}

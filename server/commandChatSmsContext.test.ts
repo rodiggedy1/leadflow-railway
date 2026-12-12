@@ -16,10 +16,11 @@ describe("Command Chat SMS booking context", () => {
     const teamLookup = jobsRouter.slice(teamLookupStart, teamLookupEnd);
 
     expect(page).toContain("trpc.leadflowJobs.teamIdentityByPhone.useQuery");
-    expect(page).toContain("trpc.leadflowSchedule.getSchedule.useQuery");
+    // Owner, 2026-12-12: the card lists the team's own appointments (the team portal's rule), not the Schedule placements.
+    expect(page).toContain("trpc.leadflowJobs.teamDayRoute.useQuery");
+    expect(page).not.toContain("trpc.leadflowSchedule.getSchedule.useQuery");
     expect(page).toContain('className="ccc-live-sms-team-schedule"');
-    expect(page).toContain("team.launch27TeamId === teamIdentity.launch27TeamId");
-    expect(page).toContain("job.assignment?.teamId === activeScheduleTeam.id");
+    expect(jobsRouter.slice(jobsRouter.indexOf("teamDayRoute: opsChatProcedure"), teamLookupEnd)).toContain("cleanerPortalJobOwnership(team)");
     expect(styles).toContain(".ccc-live-sms-team-schedule");
 
     expect(teamLookupStart).toBeGreaterThanOrEqual(0);

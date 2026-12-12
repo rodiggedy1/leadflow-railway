@@ -14,10 +14,14 @@ import {
   teamDayUnavailability,
   teamWorkSchedule,
 } from "../drizzle/schema";
-import { agentProcedure, router } from "./_core/trpc";
+import { adminAgentProcedure, agentProcedure, router } from "./_core/trpc";
 import { GeocodingResult, makeRequest } from "./_core/map";
 import { getDb } from "./db";
 import { bookingTeamDefault, readBookingAssignmentsForSchedule } from "./leadflowScheduleAssignmentDefaults";
+import { readScheduleClientProfile } from "./scheduleClientProfile";
+import { readScheduleDaySignals } from "./scheduleDaySignals";
+import { runScheduleRiskCheck } from "./scheduleRiskCheck";
+import { readOverdueRegulars, readScheduleDayRisk } from "./scheduleRiskToday";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type TeamRow = typeof schedulingTeams.$inferSelect;
@@ -532,6 +536,29 @@ export const leadflowScheduleRouter = router({
         hasAssignments: assignments.length > 0,
       };
     }),
+
+  /** The customer drawer's history, calls and messages for one job (owner, 2026-12-11). Reads only. */
+  clientProfile: agentProcedure
+    .input(z.object({ jobId: z.number().int().positive() }))
+    .query(async ({ input }) => readScheduleClientProfile(await requireDb(), input.jobId)),
+
+  /** Smart cards: the facts behind each job card's tags, for the whole day in one lookup (owner, 2026-12-11). Reads only. */
+  daySignals: agentProcedure
+    .input(z.object({ date: dateInput }))
+    .query(async ({ input }) => readScheduleDaySignals(await requireDb(), input.date)),
+
+  /** Schedule risk check (owner, 2026-12-11): tests the cancellation-risk signals against the past year. Admins only; reads only. */
+  riskCheck: adminAgentProcedure
+    .mutation(async () => runScheduleRiskCheck(await requireDb())),
+
+  /** Smart cards part B (owner, 2026-12-11): the "may leave" score for each appointment on the day. Reads only. */
+  dayRisk: agentProcedure
+    .input(z.object({ date: dateInput }))
+    .query(async ({ input }) => readScheduleDayRisk(await requireDb(), input.date)),
+
+  /** Smart cards part B (owner, 2026-12-11): regular customers who are overdue today, with their next appointment. Reads only. */
+  overdueRegulars: agentProcedure
+    .query(async () => readOverdueRegulars(await requireDb())),
 
   getJobLocks: agentProcedure
     .input(z.object({ date: dateInput }))

@@ -116,12 +116,14 @@ run("Release 2: operations use the LeadFlow visit of migrated bookings", { timeo
     // Skip the D+7 visit (Booking CRM): its operations row leaves at once.
     const bookingsApi = (await import("./bookingsRouter")).bookingsRouter.createCaller(ctx);
     await bookingsApi.skipAppointment({ bookingId, jobId: visitD7.id });
+    await (await import("./bookingsRouter")).settleBookingRefreshesForTests(); // Booking CRM saves refresh operations in the background (owner, 2026-12-11)
     expect((await rowsOn(addDays(D, 7))).filter((row: any) => row.bookingId === -visitD7.id)).toEqual([]);
     // A later sync of that date does not bring it (or its Launch27 copy) back.
     await sync(addDays(D, 7));
     expect((await rowsOn(addDays(D, 7))).filter((row: any) => row.bookingId === -visitD7.id || row.bookingId === A[1].id)).toEqual([]);
     // Cancel the whole booking: its remaining operations rows leave.
     await bookingsApi.cancel({ id: bookingId });
+    await (await import("./bookingsRouter")).settleBookingRefreshesForTests();
     const left = await db.select().from(cleanerJobs).where(inArray(cleanerJobs.bookingId, (await visits()).map((visit: any) => -visit.id)));
     expect(left.filter((row: any) => !["rescheduled", "cancelled"].includes(row.bookingStatus))).toEqual([]);
     expect(sent.sms).toEqual([]);

@@ -100,6 +100,10 @@ type WorkspaceRow = {
   migratedHomeLabel?: string | null;
   /** Native booking rows in the day list: the actual appointment (Day Board visit) this row stands for. */
   appointment?: { jobId: number; state: string; bookingVisit: boolean; date: string; time: string | null; amountCents?: number | null } | null;
+  /** An opened native booking: the appointment whose own team the drawer's team card shows (owner, 2026-12-12) — the
+   * appointment it was opened from, else its next upcoming appointment ("next"). Null for a booking with no appointment
+   * (its own team is shown, as before); "loading" while its appointments are still loading. */
+  teamAppointment?: { jobId: number; date: string; time: string | null; next: boolean } | "loading" | null;
 };
 
 const ACTIVE_BOOKING_SOURCES: WorkspaceRow["source"][] = [
@@ -693,6 +697,9 @@ export default function NativeBookingsWorkspace({
   const skipAppointment = trpc.bookings.skipAppointment.useMutation();
   const unassignAppointment = trpc.bookings.unassignAppointment.useMutation();
   const assignBookingTeam = trpc.bookings.assignTeam.useMutation();
+  // Owner, 2026-12-11: the team picked in the drawer shows at once. The saved booking replaces it as soon as the booking
+  // reloads after the save; if the save fails the pick is undone (the drawer shows the team that is really saved).
+  const [pickedTeam, setPickedTeam] = useState<{ bookingId: number; teamId: number; teamName: string; savedAt: number | null } | null>(null);
   const updateBookingDetails = trpc.bookings.updateDetails.useMutation();
   const updateFunnelSchedule = trpc.bookingFunnel.updateSchedule.useMutation();
   const updatePortalSchedule = trpc.bookings.updateStaffRequestSchedule.useMutation();
@@ -1040,6 +1047,36 @@ export default function NativeBookingsWorkspace({
     return appointmentsQuery.data?.appointments?.length === 0 ? null : "Choose the appointment to change: open it from its day, then change its extras.";
   };
 
+  // The opened booking's team card shows an appointment's own team (owner, 2026-12-12): the appointment it was opened
+  // from, else its next upcoming appointment. An appointment without a team reads Unassigned; the booking's default team
+  // is shown only for a booking with no appointment. A team just picked still shows at once (pickedTeam).
+  const appointmentTeam = (booking: { id: number; assignmentStatus: string; assignedTeamId?: number | null; assignedTeamName: string | null }) => {
+    const openedRow = rows.find(row => row.key === activeKey && row.source === "booking" && row.id === booking.id);
+    const opened = openedRow?.appointment ? openedRow : null;
+    const listed = appointmentsQuery.data?.appointments;
+    let shown: { jobId: number; date: string; time: string | null; next: boolean; teamId: number | null; teamName: string | null } | "loading" | null = null;
+    if (opened?.appointment) {
+      const fresh = listed?.find(item => item.jobId === opened.appointment!.jobId);
+      shown = { jobId: opened.appointment.jobId, date: opened.appointment.date, time: opened.appointment.time, next: false,
+        teamId: fresh ? fresh.teamId : opened.assignedTeamId ?? null, teamName: fresh ? fresh.teamName : opened.assignedTeamName };
+    } else if (!listed) {
+      shown = "loading";
+    } else {
+      const today = appointmentsQuery.data?.today ?? "";
+      const next = listed.find(item => item.state === "scheduled" && item.date >= today);
+      if (next) shown = { jobId: next.jobId, date: next.date, time: next.time, next: true, teamId: next.teamId, teamName: next.teamName };
+    }
+    const team = pickedTeam && pickedTeam.bookingId === booking.id
+      ? { assignmentStatus: "assigned", assignedTeamId: pickedTeam.teamId, assignedTeamName: pickedTeam.teamName }
+      : shown === "loading"
+        ? { assignmentStatus: "unassigned", assignedTeamId: null, assignedTeamName: null }
+        : shown
+          ? { assignmentStatus: shown.teamName ? "assigned" : "unassigned", assignedTeamId: shown.teamId, assignedTeamName: shown.teamName }
+          : { assignmentStatus: booking.assignmentStatus, assignedTeamId: booking.assignedTeamId, assignedTeamName: booking.assignedTeamName };
+    const teamAppointment: WorkspaceRow["teamAppointment"] = shown === "loading" || shown === null ? shown
+      : { jobId: shown.jobId, date: shown.date, time: shown.time, next: shown.next };
+    return { ...team, teamAppointment };
+  };
   const active = useMemo<WorkspaceRow | null>(() => {
     if (selectedBookingId !== null && detailQuery.data) {
       const booking = detailQuery.data;
@@ -1064,9 +1101,7 @@ export default function NativeBookingsWorkspace({
         recurrence: booking.recurrence,
         extras: extrasFrom(booking.extras),
         specialRequestNotes: notesFrom(booking.specialRequestNotes),
-        assignmentStatus: booking.assignmentStatus,
-        assignedTeamId: booking.assignedTeamId,
-        assignedTeamName: booking.assignedTeamName,
+        ...appointmentTeam(booking),
         paymentStatus: booking.paymentStatus,
         paymentBrand: null,
         paymentLast4: null,
@@ -1122,13 +1157,21 @@ export default function NativeBookingsWorkspace({
     return rows.find(row => row.key === activeKey) ?? null;
   }, [
     activeKey,
+    appointmentsQuery.data,
     bookings,
     detailQuery.data,
     funnelDetailQuery.data,
+    pickedTeam,
     rows,
     selectedBookingId,
     selectedFunnelId,
   ]);
+  // The booking and its appointments reloaded after the save: from now on the drawer shows the saved team (the
+  // appointment's own, owner 2026-12-12 — so the pick stays until the appointments have reloaded too, with no flicker).
+  useEffect(() => {
+    if (pickedTeam?.savedAt != null && detailQuery.dataUpdatedAt > pickedTeam.savedAt &&
+      appointmentsQuery.dataUpdatedAt > pickedTeam.savedAt) setPickedTeam(null);
+  }, [pickedTeam, detailQuery.dataUpdatedAt, appointmentsQuery.dataUpdatedAt]);
   const activeSaveSelection = useRef(active);
   activeSaveSelection.current = active;
   const copyCustomerMagicLink = () => {
@@ -1245,17 +1288,23 @@ export default function NativeBookingsWorkspace({
     if (!active || active.source !== "booking" || assignBookingTeam.isPending)
       return;
     teamPortalLinkVersion.current += 1;
+    const bookingId = active.id;
+    const pickedName = bookingTeamsQuery.data?.find(team => team.id === teamId)?.name;
+    setPickedTeam(pickedName ? { bookingId, teamId, teamName: pickedName, savedAt: null } : null);
     assignBookingTeam.mutate(
       { bookingId: active.id, teamId },
       {
         onSuccess: ({ teamName }) => {
+          setPickedTeam(current => current?.bookingId === bookingId && current.teamId === teamId ? { ...current, teamName, savedAt: Date.now() } : current);
           setImportSummary(`${active.customerName} assigned to ${teamName}.`);
           refreshBookingAndFunnelQueries();
         },
-        onError: error =>
+        onError: error => {
+          setPickedTeam(current => current?.bookingId === bookingId ? null : current);
           setImportSummary(
             `Team assignment could not be saved: ${error.message}`
-          ),
+          );
+        },
       }
     );
   };

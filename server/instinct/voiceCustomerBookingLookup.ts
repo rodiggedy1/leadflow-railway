@@ -61,10 +61,21 @@ export async function readVoiceCustomerBookingContext(db: VoiceBookingDb, phone:
     .orderBy(desc(bookingAssignments.assignedAt), desc(bookingAssignments.id)) : [];
   const teams = new Map<number, string | null>();
   for (const assignment of assignments) if (!teams.has(assignment.bookingId)) teams.set(assignment.bookingId, assignment.teamName);
+  // The team on the appointment date is the only truth (owner, 2026-12-12): a booking that has appointments reports the team
+  // of its appointment on that date (none when that appointment is Unassigned), never the booking's default team. Only a
+  // booking with no appointment yet reports the team chosen for it.
+  const OPEN = ["assigned", "unassigned"];
+  const bookingTeam = (bookingId: number, date: string): string | null => {
+    const own = jobRows.filter(job => job.bookingId === bookingId);
+    if (!own.length) return teams.get(bookingId) ?? null;
+    const onDate = own.filter(job => job.date === date);
+    const visit = onDate.find(job => OPEN.includes(String(job.status ?? "").trim().toLowerCase())) ?? onDate[0];
+    return visit?.teamName ?? null;
+  };
 
   const records: VoiceBookingRecord[] = [
     ...jobRows.map(row => ({ ...row, source: "leadflow_job" as const })),
-    ...nativeRows.map(row => ({ ...row, source: "native_booking" as const, bookingId: row.id, serviceDateTime: null, teamName: teams.get(row.id) ?? null })),
+    ...nativeRows.map(row => ({ ...row, source: "native_booking" as const, bookingId: row.id, serviceDateTime: null, teamName: bookingTeam(row.id, row.date) })),
   ];
   const contacts: VoiceCustomerContact[] = [
     ...accountRows.map(row => ({ ...row, source: "customer_account" as const })),

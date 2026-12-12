@@ -171,10 +171,10 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(flat).toContain("disabled={ model.customerMagicLink.isPending || !active.customerName || !active.customerPhone }");
     expect(flat).toContain('"Customer name and phone number are required"');
   });
-  it("the team row: Default team for bookings, Assigned team for Launch27 jobs; same dropdown and handlers", () => {
+  it("the team row: the appointment's Team for bookings (owner, 2026-12-12), Assigned team for Launch27 jobs; same dropdown and handlers", () => {
     const booking = markup("booking");
     const team = booking.slice(booking.indexOf('aria-label="Team"'));
-    expect(team).toContain("Default team");
+    expect(team).toContain(">Team</small>");
     expect(team).toContain('aria-label="Assign cleaning team"');
     expect(booking).not.toContain("Booking default team. Each appointment&#x27;s own team is shown under Appointments.</p>");
     expect(markup("leadflow")).toContain("Assigned team");
@@ -189,7 +189,7 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
       const overview = html.slice(html.indexOf('aria-label="Overview"'), html.indexOf(source === "booking" ? 'aria-label="Appointments"' : 'aria-label="Payments"'));
       expect(overview.match(/class="bcr-v10-sheet"/g)?.length).toBe(1);
       // The booking's extras line comes from the price/extras editor, which renders after its data loads (not in this offline render).
-      const labels = source === "booking" ? ["Instructions", "Service", "Frequency", "Default team"] : ["Instructions", "Service", "Extras", "Frequency", "Assigned team"];
+      const labels = source === "booking" ? ["Instructions", "Service", "Frequency", "Team"] : ["Instructions", "Service", "Extras", "Frequency", "Assigned team"];
       const order = labels.map(label => overview.indexOf(`>${label}<`));
       expect(order.every(index => index > 0), `${source} ${order}`).toBe(true);
       expect([...order].sort((a, b) => a - b)).toEqual(order);

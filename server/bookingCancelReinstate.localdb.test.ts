@@ -108,8 +108,10 @@ run("Booking CRM cancel with confirmation, Cancelled tab and reinstate (native a
   const rowsById = async (b: number) => Object.fromEntries((await visitsOf(b)).map((row: any) => [row.id, row]));
   const statusOf = async (id: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.id, id)))[0]?.bookingStatus;
   const seriesOf = async (b: number) => (await db.select().from(bookingSeries).where(eq(bookingSeries.bookingId, b)))[0]?.status;
-  /** The Day Board / Field Management operations row of a visit (cleaner_jobs, bookingId = -visit id), if active. */
-  const opsActive = async (jobId: number) => (await db.select().from(cleanerJobs).where(eq(cleanerJobs.bookingId, -jobId)))
+  /** The Day Board / Field Management operations row of a visit (cleaner_jobs, bookingId = -visit id), if active. Booking CRM
+   * saves refresh these rows in the background (owner, 2026-12-11), so this first waits for that refresh to finish. */
+  const opsActive = async (jobId: number) => (await (await import("./bookingsRouter")).settleBookingRefreshesForTests(),
+    await db.select().from(cleanerJobs).where(eq(cleanerJobs.bookingId, -jobId)))
     .filter((row: any) => !["cancelled", "canceled", "rescheduled"].includes(String(row.bookingStatus).toLowerCase())).length;
   const inPortal = async (jobId: number) => (await portalWeek()).some((job: any) => job.portalJobKey === `leadflow:${jobId}`);
   const cancelled = async () => (await (await api()).cancelledList()).items;
