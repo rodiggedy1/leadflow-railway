@@ -35,8 +35,10 @@ import {
   MapPin,
   MessageCircle,
   MoreHorizontal,
+  Pencil,
   Plus,
   Search,
+  Trash2,
   Users,
   UserPlus,
   WalletCards,
@@ -875,26 +877,32 @@ const noteTime = (at: number | null | undefined) => at
 const noteError = (error: unknown) => (error as { message?: string })?.message || "Please try again.";
 const appointmentLabel = (date: string | null, time: string | null) => date ? `${displayDate(date)}${time ? ` · ${displayTime(time)}` : ""}` : "Appointment";
 type NoteForm = "general" | "appointment" | "staff";
-type NoteRow = { key: string; kind: "general" | "customer" | "imported" | "appointment" | "staff"; label: string; scope?: string; text: string; by?: string | null; at?: number | null };
+const noteName = (row: { label: string }) => row.label.endsWith(" note") ? row.label : `${row.label} note`;
+/** Which note a row is, for Edit and Delete (owner, 2026-12-12). Customer notes can only be deleted. */
+type NoteTargetRef = { type: "general" } | { type: "appointment"; jobId: number; source: "staff" | "ai"; at: number } | { type: "staff"; at: number } | { type: "customer" } | { type: "launch27" };
+type NoteRow = { key: string; kind: "general" | "customer" | "imported" | "appointment" | "staff"; label: string; scope?: string; text: string; by?: string | null; at?: number | null;
+  edited?: string | null; target?: NoteTargetRef; canEdit?: boolean; canDelete?: boolean; locked?: string };
 function BookingNotesSection({ model, bookingId }: { model?: any; bookingId: number }) {
   const notesQuery = trpc.bookings.notes.useQuery({ bookingId }, { staleTime: 10_000 });
   const saveGeneral = trpc.bookings.saveGeneralInstructions.useMutation({ retry: false });
   const addAppointment = trpc.bookings.addAppointmentInstructions.useMutation({ retry: false });
   const addOffice = trpc.bookings.addOfficeNote.useMutation({ retry: false });
+  const changeNote = trpc.bookings.changeNote.useMutation({ retry: false });
   const notes = notesQuery.data;
+  const [editing, setEditing] = useState<{ key: string; text: string } | null>(null);
   const [form, setForm] = useState<NoteForm | null>(null);
   const [generalMode, setGeneralMode] = useState<"add" | "edit">("add");
   const [text, setText] = useState("");
   const [jobId, setJobId] = useState<number | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [showAll, setShowAll] = useState(false);
-  useEffect(() => { setForm(null); setText(""); setJobId(null); setMessage(null); setShowAll(false); }, [bookingId]);
+  useEffect(() => { setForm(null); setText(""); setJobId(null); setMessage(null); setShowAll(false); setEditing(null); }, [bookingId]);
   const upcoming = notes?.upcoming ?? [];
   const selectedJobId = upcoming.some(visit => visit.jobId === jobId) ? jobId : upcoming[0]?.jobId ?? null;
-  const busy = saveGeneral.isPending || addAppointment.isPending || addOffice.isPending;
+  const busy = saveGeneral.isPending || addAppointment.isPending || addOffice.isPending || changeNote.isPending;
   const open = (next: NoteForm) => {
     if (form === next) { setForm(null); return; }
-    setForm(next); setMessage(null); setGeneralMode("add"); setText(""); setJobId(null);
+    setForm(next); setMessage(null); setGeneralMode("add"); setText(""); setJobId(null); setEditing(null);
   };
   const chooseGeneralMode = (mode: "add" | "edit") => { setGeneralMode(mode); setText(mode === "edit" ? notes?.general.text ?? "" : ""); };
   // After a save the notes, and (for instructions) the Appointments list and Day Board rows, show the change at once.
@@ -922,13 +930,47 @@ function BookingNotesSection({ model, bookingId }: { model?: any; bookingId: num
       }
     } catch (error) { failed(error); }
   };
+  // Edit or delete one note (owner, 2026-12-12): saved at once; the notes, the Appointments list, the Day Board rows and the
+  // assigned team's portal show the change straight away. A note someone else changed meanwhile is never overwritten.
+  const saveEdit = async (row: NoteRow, nextText: string | null) => {
+    if (!notes || busy || !row.target) return;
+    try {
+      const target = row.target;
+      if (target.type === "general") {
+        const result = await saveGeneral.mutateAsync({ bookingId, text: nextText ?? "", expectedText: notes.general.text ?? null, append: false });
+        done(!result.changed ? "No changes to save." : nextText === null ? "General note deleted." : `General note saved${result.updatedVisits ? ` · ${result.updatedVisits} upcoming appointment${result.updatedVisits === 1 ? "" : "s"} updated` : ""}.`);
+      } else {
+        const result = await changeNote.mutateAsync(target.type === "appointment" ? { ...target, bookingId, expectedText: row.text, text: nextText }
+          : target.type === "staff" ? { ...target, bookingId, expectedText: row.text, text: nextText }
+          : target.type === "customer" ? { type: "customer", bookingId, expectedText: row.text }
+          : { type: "launch27", bookingId, expectedText: row.text, text: nextText });
+        done(!result.changed ? "No changes to save." : `${noteName(row)} ${nextText === null ? "deleted" : "saved"}.`, target.type !== "staff");
+      }
+      setEditing(null);
+    } catch (error) { failed(error); }
+  };
+  const remove = (row: NoteRow) => {
+    if (!window.confirm(row.kind === "customer" ? "Delete this customer note? It is removed from the booking and from today's and upcoming appointments."
+      : row.kind === "staff" ? "Delete this staff note?" : row.kind === "appointment" ? "Delete this appointment note? That appointment will no longer show it."
+      : `Delete this ${noteName(row).toLowerCase()}? Today's and upcoming appointments will no longer show it.`)) return;
+    void saveEdit(row, null);
+  };
+  const startEdit = (row: NoteRow) => { setForm(null); setMessage(null); setEditing({ key: row.key, text: row.text }); };
+  const PAST = "Past appointment · locked";
   const rows: NoteRow[] = !notes ? [] : [
-    ...(notes.general.text ? [{ key: "general", kind: "general" as const, label: "General", scope: "All upcoming appointments", text: notes.general.text, by: notes.general.updatedBy, at: notes.general.updatedAt }] : []),
-    ...(notes.customerNotes.length ? [{ key: "customer", kind: "customer" as const, label: "Customer note", scope: "From the booking", text: notes.customerNotes.join("\n") }] : []),
-    ...(notes.launch27StaffNotes ? [{ key: "imported", kind: "imported" as const, label: "Launch27 note", scope: "Imported", text: notes.launch27StaffNotes }] : []),
-    ...[...notes.appointments.map((entry, index) => ({ key: `a-${entry.jobId}-${entry.at}-${index}`, kind: "appointment" as const, label: "Appointment",
-        scope: appointmentLabel(entry.jobDate, entry.jobTime), text: entry.text, by: entry.source === "ai" ? `${entry.by} (booking change)` : entry.by, at: entry.at })),
-      ...notes.office.map((entry, index) => ({ key: `s-${entry.at}-${index}`, kind: "staff" as const, label: "Staff", text: entry.text, by: entry.by, at: entry.at }))]
+    ...(notes.general.text ? [{ key: "general", kind: "general" as const, label: "General", scope: "All upcoming appointments", text: notes.general.text, by: notes.general.updatedBy, at: notes.general.updatedAt,
+      target: { type: "general" as const }, canEdit: true, canDelete: true }] : []),
+    ...notes.customerNotes.map((note, index) => ({ key: `customer-${index}`, kind: "customer" as const, label: "Customer note", scope: "From the booking", text: note,
+      target: { type: "customer" as const }, canEdit: false, canDelete: notes.customerNotesDeletable,
+      locked: notes.customerNotesDeletable ? undefined : "Made in the office booking form · cannot be deleted here" })),
+    ...(notes.launch27StaffNotes ? [{ key: "imported", kind: "imported" as const, label: "Launch27 note", scope: "Imported", text: notes.launch27StaffNotes,
+      edited: notes.launch27Edited ? `Edited by ${notes.launch27Edited.by}` : null, target: { type: "launch27" as const }, canEdit: true, canDelete: true }] : []),
+    ...[...notes.appointments.map((entry, index) => ({ key: `a-${entry.jobId}-${entry.source}-${entry.at}-${index}`, kind: "appointment" as const, label: "Appointment",
+        scope: appointmentLabel(entry.jobDate, entry.jobTime), text: entry.text, by: entry.source === "ai" ? `${entry.by} (booking change)` : entry.by, at: entry.at,
+        edited: entry.edited ? `Edited by ${entry.edited.by}` : null, target: { type: "appointment" as const, jobId: entry.jobId, source: entry.source, at: entry.at },
+        canEdit: entry.changeable, canDelete: entry.changeable, locked: entry.changeable ? undefined : PAST })),
+      ...notes.office.map((entry, index) => ({ key: `s-${entry.at}-${index}`, kind: "staff" as const, label: "Staff", text: entry.text, by: entry.by, at: entry.at,
+        edited: entry.edited ? `Edited by ${entry.edited.by}` : null, target: { type: "staff" as const, at: entry.at }, canEdit: true, canDelete: true }))]
       .sort((a, b) => (b.at ?? 0) - (a.at ?? 0)),
   ];
   const LIMIT = 5;
@@ -986,8 +1028,25 @@ function BookingNotesSection({ model, bookingId }: { model?: any; bookingId: num
                 {row.kind === "staff" && <span className="bcr-note-private">Private</span>}
                 {row.scope && <span className={row.kind === "appointment" ? "bcr-note-when" : "bcr-note-scope"}>{row.scope}</span>}
                 {(row.by || row.at) && <span className="bcr-note-by">{[row.by, noteTime(row.at)].filter(Boolean).join(" · ")}</span>}
+                {(row.canEdit || row.canDelete) && editing?.key !== row.key && (
+                  <span className="bcr-note-tools">
+                    {row.canEdit && <button type="button" disabled={busy} aria-label={`Edit ${noteName(row).toLowerCase()}`} title="Edit" onClick={() => startEdit(row)}><Pencil size={12} /></button>}
+                    {row.canDelete && <button type="button" disabled={busy} aria-label={`Delete ${noteName(row).toLowerCase()}`} title="Delete" onClick={() => remove(row)}><Trash2 size={12} /></button>}
+                  </span>
+                )}
               </div>
-              <p>{row.text}</p>
+              {editing?.key === row.key ? (
+                <div className="bcr-note-edit" role="group" aria-label={`Edit ${noteName(row).toLowerCase()}`}>
+                  <textarea autoFocus rows={Math.min(8, Math.max(3, editing.text.split("\n").length + 1))} value={editing.text} disabled={busy}
+                    maxLength={row.kind === "appointment" ? 1000 : row.kind === "staff" ? 2000 : 4000} aria-label={`${noteName(row)} text`}
+                    onChange={event => setEditing({ key: row.key, text: event.target.value })} />
+                  <div className="bcr-notes-actions">
+                    <button type="button" className="primary" disabled={busy || !editing.text.trim() || editing.text.trim() === row.text.trim()} onClick={() => void saveEdit(row, editing.text)}>{busy ? "Saving…" : "Save"}</button>
+                    <button type="button" disabled={busy} onClick={() => setEditing(null)}>Cancel</button>
+                  </div>
+                </div>
+              ) : <p>{row.text}</p>}
+              {(row.edited || row.locked) && <small className="bcr-note-foot">{[row.edited, row.locked].filter(Boolean).join(" · ")}</small>}
             </li>
           ))}
         </ul>}

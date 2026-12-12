@@ -278,7 +278,16 @@ export async function bookingActivity(q: Q, bookingId: number) {
       lines: note.text ? [note.text, ...(note.previousText ? [`Before: ${note.previousText}`] : [])] : [`Before: ${note.previousText ?? "none"}`] });
     else if (note.kind === "appointment_instructions") add({ key: `note:${note.at}:a`, at: note.at, category: "notes", actorType: "staff", actor: by, title: "Appointment note added",
       lines: [note.text ?? ""], appointment: note.jobId ? slotOf(note.jobId) ?? { date: note.jobDate ?? "", time: null } : { date: note.jobDate ?? "", time: null }, scope: SCOPE.visit });
-    else add({ key: `note:${note.at}:o`, at: note.at, category: "notes", actorType: "staff", actor: by, title: "Private staff note added", lines: [note.text ?? ""], privateNote: true });
+    else if (note.kind === "office_note") add({ key: `note:${note.at}:o`, at: note.at, category: "notes", actorType: "staff", actor: by, title: "Private staff note added", lines: [note.text ?? ""], privateNote: true });
+    else if ((note.kind === "note_edit" || note.kind === "note_delete") && note.target) {
+      // Edits and deletes (owner, 2026-12-12): who, when, and the text before.
+      const deleted = note.kind === "note_delete", target = note.target;
+      const name = target.type === "appointment" ? "Appointment note" : target.type === "staff" ? "Private staff note" : target.type === "customer" ? "Customer note" : "Launch27 note";
+      const lines = deleted ? [`Deleted: ${note.previousText ?? ""}`] : [note.text ?? "", `Before: ${note.previousText ?? ""}`];
+      add({ key: `note:${note.at}:${note.kind}:${target.type}`, at: note.at, category: "notes", actorType: "staff", actor: by, title: `${name} ${deleted ? "deleted" : "edited"}`, lines,
+        ...(target.type === "appointment" ? { appointment: slotOf(target.jobId) ?? { date: note.jobDate ?? "", time: null }, scope: SCOPE.visit } : {}),
+        ...(target.type === "staff" ? { privateNote: true } : {}) });
+    }
   }
 
   // Staff cancel / skip / reinstate.

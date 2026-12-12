@@ -275,4 +275,154 @@ run("Booking CRM notes: general instructions, one appointment's instructions, of
     }
     expect(network.calls).toEqual([]);
   });
+
+  // ───────────── Edit and delete (owner, 2026-12-12) ─────────────
+  const titlesOf = async (b: number) => (await (await api()).activity({ bookingId: b })).entries.map((entry: any) => entry.title);
+  const visitNotes = async (id: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.id, id)))[0].customerNotes as string | null;
+  const portalJob = async (id: number) => (await portalWeek()).find((job: any) => job.portalJobKey === `leadflow:${id}`) as any;
+
+  it("appointment notes: edit and delete on today's or upcoming appointments only, on that appointment only; the portal and Activity follow; a stale screen never overwrites", async () => {
+    for (const c of await both()) {
+      const bookingsApi = await api();
+      // A: this week's appointment (shown in the team portal's week); B: a later one with the same note; C: untouched.
+      const [A, C, B] = c.visits;
+      await bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: A, text: "Bring the ladder" });
+      await bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: B, text: "Bring the ladder" });
+      const entry = (await bookingsApi.notes({ bookingId: c.b })).appointments.find((row: any) => row.jobId === A)!;
+      expect(entry, c.kind).toMatchObject({ text: "Bring the ladder", source: "staff", changeable: true, edited: null });
+      const otherBefore = await visitNotes(B), firstBefore = await visitNotes(C), pastBefore = await visitNotes(c.past);
+
+      const edited = await bookingsApi.changeNote({ type: "appointment", bookingId: c.b, jobId: A, source: "staff", at: entry.at, expectedText: "Bring the ladder", text: "Bring the tall ladder" });
+      expect(edited.changed, c.kind).toBe(true);
+      expect(await visitNotes(A), c.kind).toContain("Bring the tall ladder");
+      expect((await visitNotes(A))!.split("\n"), c.kind).not.toContain("Bring the ladder");
+      expect([await visitNotes(B), await visitNotes(C), await visitNotes(c.past)], c.kind).toEqual([otherBefore, firstBefore, pastBefore]);
+      const shown = (await bookingsApi.notes({ bookingId: c.b })).appointments.find((row: any) => row.jobId === A)!;
+      expect(shown, c.kind).toMatchObject({ text: "Bring the tall ladder", at: entry.at, edited: { by: "Jane Office (fictional)" } });
+      expect((await portalJob(A)).customerNotes, c.kind).toContain("Bring the tall ladder");
+      expect((await portalJob(A)).customerNotes.split("\n"), c.kind).not.toContain("Bring the ladder");
+
+      // Someone working from the old text is stopped; nothing changes.
+      await expect(bookingsApi.changeNote({ type: "appointment", bookingId: c.b, jobId: A, source: "staff", at: entry.at, expectedText: "Bring the ladder", text: "Overwrite" }), c.kind)
+        .rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await visitNotes(A), c.kind).toContain("Bring the tall ladder");
+
+      await bookingsApi.changeNote({ type: "appointment", bookingId: c.b, jobId: A, source: "staff", at: entry.at, expectedText: "Bring the tall ladder", text: null });
+      expect(await visitNotes(A) ?? "", c.kind).not.toContain("ladder");
+      expect(await visitNotes(B), c.kind).toBe(otherBefore);                       // the other appointment keeps its own note
+      expect((await bookingsApi.notes({ bookingId: c.b })).appointments.filter((row: any) => row.jobId === A), c.kind).toEqual([]);
+      expect((await portalJob(A)).customerNotes ?? "", c.kind).not.toContain("ladder");
+      expect(await visitNotes(B), c.kind).toContain("Bring the ladder");
+      const titles = await titlesOf(c.b);
+      expect(titles, c.kind).toEqual(expect.arrayContaining(["Appointment note edited", "Appointment note deleted"]));
+      // A deleted note cannot be edited again.
+      await expect(bookingsApi.changeNote({ type: "appointment", bookingId: c.b, jobId: A, source: "staff", at: entry.at, expectedText: "Bring the tall ladder", text: "Back" }), c.kind)
+        .rejects.toMatchObject({ code: "CONFLICT" });
+      await expect(bookingsApi.changeNote({ type: "appointment", bookingId: c.b, jobId: B, source: "staff", at: entry.at - 1, expectedText: "x", text: "  " }), c.kind)
+        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      // A past appointment's note (added while it was upcoming) is locked: shown, but no change is accepted and the visit is untouched.
+      const at = Date.now() - 6 * 86_400_000;
+      await pool.query("INSERT INTO ops_chat_messages (channel, quickAction, authorName, authorRole, body, cardStatus, metadata, lastActivityAt) VALUES ('booking_notes', 'booking_note', 'Jane', 'office', 'x', 'resolved', ?, ?)",
+        [JSON.stringify({ version: 1, kind: "appointment_instructions", bookingId: c.b, jobId: c.past, jobDate: addDays(today(), -5), text: "Last week's own note", by: { id: "7", name: "Jane Office (fictional)" }, at }), at]);
+      expect((await bookingsApi.notes({ bookingId: c.b })).appointments.find((row: any) => row.jobId === c.past), c.kind).toMatchObject({ changeable: false });
+      for (const text of ["Changed", null]) await expect(bookingsApi.changeNote({ type: "appointment", bookingId: c.b, jobId: c.past, source: "staff", at, expectedText: "Last week's own note", text }), c.kind)
+        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await visitNotes(c.past), c.kind).toBe(pastBefore);
+    }
+    expect(network.calls).toEqual([]);
+  });
+
+  it("staff notes: edit and delete, still never shown to cleaners; Activity records it as private", async () => {
+    for (const c of await both()) {
+      const bookingsApi = await api();
+      await bookingsApi.addOfficeNote({ bookingId: c.b, text: "Office: prefers calls" });
+      const note = (await bookingsApi.notes({ bookingId: c.b })).office[0];
+      await bookingsApi.changeNote({ type: "staff", bookingId: c.b, at: note.at, expectedText: "Office: prefers calls", text: "Office: prefers calls after 5pm, secret code 4417" });
+      const shown = (await bookingsApi.notes({ bookingId: c.b })).office;
+      expect(shown.map((row: any) => row.text), c.kind).toEqual(["Office: prefers calls after 5pm, secret code 4417"]);
+      expect(shown[0].edited, c.kind).toMatchObject({ by: "Jane Office (fictional)" });
+      expect(JSON.stringify(await portalWeek()), c.kind).not.toContain("4417");
+      const [[visitHits]] = await pool.query("SELECT COUNT(*) AS n FROM leadflow_jobs WHERE customerNotes LIKE '%4417%'") as any;
+      expect(Number(visitHits.n), c.kind).toBe(0);
+      await expect(bookingsApi.changeNote({ type: "staff", bookingId: c.b, at: note.at, expectedText: "Office: prefers calls", text: null }), c.kind).rejects.toMatchObject({ code: "CONFLICT" });
+      await bookingsApi.changeNote({ type: "staff", bookingId: c.b, at: note.at, expectedText: shown[0].text, text: null });
+      expect((await bookingsApi.notes({ bookingId: c.b })).office, c.kind).toEqual([]);
+      const entries = (await (await api()).activity({ bookingId: c.b })).entries.filter((entry: any) => entry.title.startsWith("Private staff note"));
+      expect(entries.map((entry: any) => entry.title).sort(), c.kind).toEqual(["Private staff note added", "Private staff note deleted", "Private staff note edited"]);
+      expect(entries.every((entry: any) => entry.privateNote), c.kind).toBe(true);
+    }
+    expect(network.calls).toEqual([]);
+  });
+
+  it("customer notes: delete only, from the booking and today's/upcoming appointments (own lines kept, past untouched); blocked for office-form bookings", async () => {
+    for (const c of await both()) {
+      const bookingsApi = await api();
+      if (c.kind === "native") await db.update(bookings).set({ specialRequestNotes: ["Please use the side door"] }).where(eq(bookings.id, c.b));
+      const customer = (await bookingOf(c.b)).specialRequestNotes[0] as string;
+      for (const id of c.visits) {
+        const current = await visitNotes(id);
+        if (!(current ?? "").includes(customer)) await db.update(leadflowJobs).set({ customerNotes: [customer, current].filter(Boolean).join("\n") }).where(eq(leadflowJobs.id, id));
+      }
+      await bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: c.visits[0], text: "Water the plants" });
+      const pastBefore = await visitNotes(c.past), generalBefore = (await bookingOf(c.b)).companyNotes;
+      await expect(bookingsApi.changeNote({ type: "customer", bookingId: c.b, expectedText: "Not this note" }), c.kind).rejects.toMatchObject({ code: "CONFLICT" });
+      await bookingsApi.changeNote({ type: "customer", bookingId: c.b, expectedText: customer });
+      expect((await bookingOf(c.b)).specialRequestNotes, c.kind).toEqual([]);
+      expect((await bookingOf(c.b)).companyNotes, c.kind).toBe(generalBefore);
+      for (const id of c.visits) expect((await visitNotes(id) ?? "").split("\n"), `${c.kind} ${id}`).not.toContain(customer);
+      expect(await visitNotes(c.visits[0]), c.kind).toContain("Water the plants");
+      if (generalBefore) expect(await visitNotes(c.visits[0]), c.kind).toContain(generalBefore);
+      expect(await visitNotes(c.past), c.kind).toBe(pastBefore);
+      expect(((await portalJob(c.visits[0])).customerNotes ?? "").split("\n"), c.kind).not.toContain(customer);
+      expect((await bookingsApi.notes({ bookingId: c.b })).customerNotes, c.kind).toEqual([]);
+      expect(await titlesOf(c.b), c.kind).toContain("Customer note deleted");
+    }
+    // A booking made in the office booking form: its payment record checks the customer's note, so it is not deleted.
+    const office = await nativeCustomer();
+    const snapshot = { ...(await bookingOf(office.b)).priceSnapshot, internalExactForm: { version: 1 } };
+    await db.update(bookings).set({ specialRequestNotes: ["Office form note"], priceSnapshot: snapshot }).where(eq(bookings.id, office.b));
+    const bookingsApi = await api();
+    expect((await bookingsApi.notes({ bookingId: office.b })).customerNotesDeletable).toBe(false);
+    await expect(bookingsApi.changeNote({ type: "customer", bookingId: office.b, expectedText: "Office form note" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await bookingOf(office.b)).specialRequestNotes).toEqual(["Office form note"]);
+    expect(network.calls).toEqual([]);
+  });
+
+  it("Launch27 note: edit and delete LeadFlow's copy; the team portal follows; the booking's saved migration details are unchanged", async () => {
+    const [, c] = await both();
+    const bookingsApi = await api();
+    const original = "Imported staff note: alarm panel left of door";
+    const snapshotBefore = JSON.stringify((await bookingOf(c.b)).priceSnapshot);
+    expect((await portalJob(c.visits[0])).staffNotes).toBe(original);
+    await bookingsApi.changeNote({ type: "launch27", bookingId: c.b, expectedText: original, text: "Alarm panel is now in the garage" });
+    expect(await bookingsApi.notes({ bookingId: c.b })).toMatchObject({ launch27StaffNotes: "Alarm panel is now in the garage", launch27Edited: { by: "Jane Office (fictional)" } });
+    expect((await portalJob(c.visits[0])).staffNotes).toBe("Alarm panel is now in the garage");
+    await expect(bookingsApi.changeNote({ type: "launch27", bookingId: c.b, expectedText: original, text: null })).rejects.toMatchObject({ code: "CONFLICT" });
+    await bookingsApi.changeNote({ type: "launch27", bookingId: c.b, expectedText: "Alarm panel is now in the garage", text: null });
+    expect((await bookingsApi.notes({ bookingId: c.b })).launch27StaffNotes).toBeNull();
+    expect((await portalJob(c.visits[0])).staffNotes).toBeNull();
+    expect(JSON.stringify((await bookingOf(c.b)).priceSnapshot)).toBe(snapshotBefore);
+    expect(await titlesOf(c.b)).toEqual(expect.arrayContaining(["Launch27 note edited", "Launch27 note deleted"]));
+    // A booking that never came from Launch27 has no Launch27 note to change.
+    const native = await nativeCustomer();
+    await expect(bookingsApi.changeNote({ type: "launch27", bookingId: native.b, expectedText: "x", text: "y" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(network.calls).toEqual([]);
+  });
+
+  it("general note: delete clears it from the booking and today's/upcoming appointments, keeping their own notes", async () => {
+    for (const c of await both()) {
+      const bookingsApi = await api();
+      await bookingsApi.saveGeneralInstructions({ bookingId: c.b, text: "Shoes off inside", expectedText: null, append: true });
+      await bookingsApi.addAppointmentInstructions({ bookingId: c.b, jobId: c.visits[1], text: "Fridge inside" });
+      const pastBefore = await visitNotes(c.past);
+      const expected = (await bookingsApi.notes({ bookingId: c.b })).general.text;
+      await bookingsApi.saveGeneralInstructions({ bookingId: c.b, text: "", expectedText: expected, append: false });
+      expect((await bookingOf(c.b)).companyNotes, c.kind).toBeNull();
+      for (const id of c.visits) expect(await visitNotes(id) ?? "", `${c.kind} ${id}`).not.toContain("Shoes off inside");
+      expect(await visitNotes(c.visits[1]), c.kind).toContain("Fridge inside");
+      expect(await visitNotes(c.past), c.kind).toBe(pastBefore);
+      expect(await titlesOf(c.b), c.kind).toContain("General note cleared");
+    }
+  });
 });

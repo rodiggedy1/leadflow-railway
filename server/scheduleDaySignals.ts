@@ -10,7 +10,7 @@ import { TEAM_QUALITY_CATEGORIES } from "../shared/teamQualityIncidents";
 import { findTeamRequest } from "../shared/scheduleTeamRequest";
 import { bookingChangeRecordSchema, BOOKING_CHANGE_ACTION } from "./bookingActivityService";
 import { bookingChangeRecords } from "./bookingAppointmentsService";
-import { bookingNoteRecords } from "./bookingNotesService";
+import { bookingNoteRecords, currentNoteRecords } from "./bookingNotesService";
 import { launch27BillingSwitch } from "./launch27CardMigration";
 import { LAUNCH27_MIGRATION_SOURCE } from "./launch27MigrationRegistry";
 import { isVipCustomer } from "./scheduleClientProfile";
@@ -67,7 +67,8 @@ export async function readScheduleDaySignals(db: Db, date: string, nowMs = Date.
       .from(bookings).where(inArray(bookings.id, bookingIds)) : none<{ id: number; paymentMethod: string; source: string | null; companyNotes: string | null; specialRequestNotes: unknown }>(),
     bookingIds.length ? db.select({ bookingId: bookingPaymentProfiles.bookingId, paymentStatus: bookingPaymentProfiles.paymentStatus, method: bookingPaymentProfiles.stripePaymentMethodId, last4: bookingPaymentProfiles.cardLast4 })
       .from(bookingPaymentProfiles).where(inArray(bookingPaymentProfiles.bookingId, bookingIds)) : none<{ bookingId: number; paymentStatus: string; method: string | null; last4: string | null }>(),
-    bookingNoteRecords(db, bookingIds),
+    // As they stand now: edited notes with their new text, deleted ones left out (owner, 2026-12-12).
+    bookingNoteRecords(db, bookingIds).then(currentNoteRecords),
     bookingChangeRecords(db, bookingIds),
     bookingIds.length ? db.execute(sql`SELECT metadata FROM ops_chat_messages WHERE channel = 'booking_activity' AND quickAction = ${BOOKING_CHANGE_ACTION}
       AND (${sql.join(bookingIds.map(id => sql`metadata LIKE ${`%"bookingId":${id},%`}`), sql` OR `)}) ORDER BY id DESC LIMIT 2000`).then(rowsOf) : none<Record<string, any>>(),

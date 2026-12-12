@@ -85,7 +85,7 @@ import { getEasternBusinessDate } from "./leadflowJobsService";
 import { updateAppointmentExtras, updateAppointmentExtrasInputSchema } from "./bookingAppointmentExtrasService";
 import {
   APPOINTMENT_INSTRUCTIONS_MAX, BookingNotesError, GENERAL_INSTRUCTIONS_MAX, OFFICE_NOTE_MAX, addAppointmentInstructions, addOfficeNote, bookingNotes,
-  keepingAppointmentInstructions, saveGeneralInstructions,
+  changeAppointmentInstructions, changeLaunch27Note, changeOfficeNote, deleteCustomerNote, keepingAppointmentInstructions, saveGeneralInstructions,
 } from "./bookingNotesService";
 import { sendBookingCompletionNotifications } from "./bookingCompletionNotifications";
 import { placeOnScheduleWhenBooked } from "./bookingSchedulePlacement";
@@ -1380,6 +1380,30 @@ export const bookingsRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
       // Staff only: nothing to refresh for cleaners or customers.
       return notesCall(() => db.transaction(tx => addOfficeNote(tx, { ...input, actor: notesActor(ctx) })));
+    }),
+  /** Edit or delete one note (owner, 2026-12-12): `text` is the new text, null deletes. General notes use saveGeneralInstructions. */
+  changeNote: bookingsAgentProcedure
+    .input(z.discriminatedUnion("type", [
+      z.object({ type: z.literal("appointment"), bookingId: z.number().int().positive(), jobId: z.number().int().positive(), source: z.enum(["staff", "ai"]), at: z.number().finite(),
+        expectedText: z.string().max(APPOINTMENT_INSTRUCTIONS_MAX * 4), text: z.string().max(APPOINTMENT_INSTRUCTIONS_MAX).nullable() }).strict(),
+      z.object({ type: z.literal("staff"), bookingId: z.number().int().positive(), at: z.number().finite(),
+        expectedText: z.string().max(OFFICE_NOTE_MAX), text: z.string().max(OFFICE_NOTE_MAX).nullable() }).strict(),
+      z.object({ type: z.literal("customer"), bookingId: z.number().int().positive(), expectedText: z.string().min(1).max(1_000) }).strict(),
+      z.object({ type: z.literal("launch27"), bookingId: z.number().int().positive(), expectedText: z.string().min(1).max(70_000),
+        text: z.string().max(GENERAL_INSTRUCTIONS_MAX).nullable() }).strict(),
+    ]))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      const actor = notesActor(ctx), today = getEasternBusinessDate();
+      const result = await notesCall(() => db.transaction<{ changed: boolean; at: number }>(tx =>
+        input.type === "appointment" ? changeAppointmentInstructions(tx, { ...input, actor, today })
+          : input.type === "staff" ? changeOfficeNote(tx, { ...input, actor })
+          : input.type === "customer" ? deleteCustomerNote(tx, { ...input, actor, today })
+          : changeLaunch27Note(tx, { ...input, actor })));
+      // Staff notes are private: nothing for cleaners to refresh. Every other change reaches the cleaner portal at once.
+      if (result.changed && input.type !== "staff") await notesChanged(input.bookingId);
+      return { changed: result.changed, at: result.at };
     }),
   updateAdditionalServices: bookingsAgentProcedure
     .input(

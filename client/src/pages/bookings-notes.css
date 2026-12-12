@@ -38,3 +38,14 @@
 .bcr-note-by { margin-left: auto; color: #7f7f7f; }
 .bcr-notes-more { justify-self: start; height: 24px; padding: 0; border: 0; background: transparent; color: #a99dff; font-size: 12px; cursor: pointer; }
 .bcr-appointment-note { color: #c9c0ff !important; }
+/* Edit and delete (owner, 2026-12-12): small icon buttons on each note, an inline edit box. */
+.bcr-note-tools { margin-left: auto; display: inline-flex; gap: 2px; }
+.bcr-note-by + .bcr-note-tools { margin-left: 2px; }
+.bcr-note-tools button { width: 24px; height: 24px; display: inline-grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #8f8f8f; cursor: pointer; }
+.bcr-note-tools button:hover:not(:disabled), .bcr-note-tools button:focus-visible { border-color: #3a3a3a; background: #232323; color: #e6e6e6; }
+.bcr-note-tools button:last-child:hover:not(:disabled) { color: #e99a9a; }
+.bcr-note-tools button:disabled { opacity: .4; cursor: default; }
+.bcr-note-edit { display: grid; gap: 6px; }
+.bcr-note-edit textarea { width: 100%; padding: 8px 10px; border: 1px solid #6c59fa; border-radius: 6px; background: #151515; color: #e6e6e6; font-size: 13px; line-height: 18px; resize: vertical; box-sizing: border-box; font-family: inherit; }
+.bcr-note-foot { color: #7f7f7f; font-size: 11px; line-height: 15px; }
+.bcr-note-type.customer { background: rgba(56, 132, 196, .18); color: #a9cdee; }
