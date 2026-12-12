@@ -5,6 +5,7 @@ import { trpc } from "@/lib/trpc";
 type LinkContext = {
   source: "booking" | "leadflow";
   id: number;
+  jobId?: number;
   assignedTeamName: string | null;
   assignmentVersionRef?: { current: number };
   assignmentVersion: number | undefined;
@@ -19,15 +20,17 @@ type LinkFeedback = {
   error?: string;
 };
 
-export function BookingTeamMagicLink({ source, id, assignedTeamName, assignmentVersionRef, disabled = false }: {
+export function BookingTeamMagicLink({ source, id, jobId, assignedTeamName, assignmentVersionRef, disabled = false }: {
   source: "booking" | "leadflow";
   id: number;
+  /** The appointment shown in the drawer (owner, 2026-12-12): the link is for that appointment's own team. */
+  jobId?: number;
   assignedTeamName: string | null;
   assignmentVersionRef?: { current: number };
   disabled?: boolean;
 }) {
   const enabled = Boolean(assignedTeamName) && !disabled;
-  const profile = trpc.bookings.teamPortalProfile.useQuery({ source, id }, { enabled, staleTime: 0, refetchOnMount: "always" });
+  const profile = trpc.bookings.teamPortalProfile.useQuery(jobId === undefined ? { source, id } : { source, id, jobId }, { enabled, staleTime: 0, refetchOnMount: "always" });
   const mutation = trpc.cleaner.getMagicLink.useMutation();
   const mounted = useRef(true);
   const inFlight = useRef(false);
@@ -35,14 +38,15 @@ export function BookingTeamMagicLink({ source, id, assignedTeamName, assignmentV
   const cleanerProfileId = profile.data?.cleanerProfileId;
   const ready = enabled && !profile.isFetching && !profile.error &&
     profile.data?.source === source && profile.data?.id === id &&
+    profile.data?.jobId === jobId &&
     typeof cleanerProfileId === "number" && Number.isInteger(cleanerProfileId) && cleanerProfileId > 0;
   const nextContext: LinkContext = {
-    source, id, assignedTeamName, assignmentVersionRef,
+    source, id, jobId, assignedTeamName, assignmentVersionRef,
     assignmentVersion: assignmentVersionRef?.current, cleanerProfileId, ready,
   };
   const context = useRef(nextContext);
   // Invalidate immediately during render, not in an effect after an old URL can paint.
-  if (context.current.source !== source || context.current.id !== id ||
+  if (context.current.source !== source || context.current.id !== id || context.current.jobId !== jobId ||
     context.current.assignedTeamName !== assignedTeamName ||
     context.current.assignmentVersionRef !== assignmentVersionRef ||
     context.current.assignmentVersion !== nextContext.assignmentVersion ||

@@ -204,7 +204,7 @@ describe("April-only portal link repair with real Drizzle SQL (offline)", () => 
     const mapping = await fixture.client.transaction(tx => portal.findCleanerPortalTeam(tx, 300002));
     expect(mapping).toEqual({ ...result, payPercent: "0.43" });
     const ownershipSql = fixture.client.select().from(leadflowJobs).where(portal.cleanerPortalJobOwnership(mapping!)).toSQL();
-    expect(ownershipSql.params).toEqual([41996, 13, 13]); // the visit's own team, then the booking's team for a visit without one
+    expect(ownershipSql.params).toEqual([41996, 13, "2026-11-29", 13]); // the visit's own team, then the booking's team for an older visit without one (owner, 2026-12-12)
     expect(ownershipSql.sql).toContain("active_assignment.teamId = ?");
     expect(ownershipSql.sql).toContain("active_assignment.status = 'assigned'");
     expect(ownershipSql.sql).toContain("`leadflow_jobs`.`teamId` = ?");

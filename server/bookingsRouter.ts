@@ -1192,6 +1192,8 @@ export const bookingsRouter = router({
     .input(z.object({
       source: z.enum(["booking", "leadflow"]),
       id: z.number().int().positive(),
+      // The appointment the drawer shows (owner, 2026-12-12): its own team's portal, never the booking's default team.
+      jobId: z.number().int().positive().optional(),
     }).strict())
     .query(async ({ input }) => {
       const db = await getDb();
@@ -1203,7 +1205,14 @@ export const bookingsRouter = router({
         const [booking] = await db.select({ id: bookings.id }).from(bookings)
           .where(eq(bookings.id, input.id)).limit(1);
         if (!booking) throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found." });
-        const assignment = (await activeAssignmentsByBookingId(db, [booking.id])).get(booking.id);
+        let assignment: { teamId: number | null; teamName: string | null } | undefined;
+        if (input.jobId !== undefined) {
+          const [visit] = await db.select({ bookingId: leadflowJobs.bookingId, teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName })
+            .from(leadflowJobs).where(eq(leadflowJobs.id, input.jobId)).limit(1);
+          if (!visit || visit.bookingId !== booking.id) throw new TRPCError({ code: "NOT_FOUND", message: "Appointment not found for this booking." });
+          if (visit.teamId === null) throw new TRPCError({ code: "NOT_FOUND", message: "This appointment is unassigned." });
+          assignment = visit;
+        } else assignment = (await activeAssignmentsByBookingId(db, [booking.id])).get(booking.id);
         if (assignment?.teamId !== null && assignment?.teamId !== undefined) {
           const [team] = await db.select({ launch27TeamId: schedulingTeams.launch27TeamId })
             .from(schedulingTeams).where(eq(schedulingTeams.id, assignment.teamId)).limit(1);
@@ -1233,7 +1242,7 @@ export const bookingsRouter = router({
           throw new TRPCError({ code: "CONFLICT", message: "The assigned team's portal mapping could not be verified." });
         }
       }
-      return { cleanerProfileId: profiles[0].id, source: input.source, id: input.id, teamName };
+      return { cleanerProfileId: profiles[0].id, source: input.source, id: input.id, ...(input.jobId !== undefined ? { jobId: input.jobId } : {}), teamName };
     }),
   assignTeam: bookingsAgentProcedure
     .input(

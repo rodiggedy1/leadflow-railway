@@ -23,6 +23,8 @@ const assignSource = initializer("assignActiveBookingTeam").getText(ast);
 const activeMemo = initializer("active");
 if (!ts.isCallExpression(activeMemo)) throw new Error("active must be the actual useMemo");
 const activeSource = activeMemo.arguments[0].getText(ast);
+// The team shown is the appointment's own (owner, 2026-12-12): the active row reads it through appointmentTeam.
+const appointmentTeamSource = initializer("appointmentTeam").getText(ast);
 const clearEffect = findNode((node): node is ts.CallExpression => ts.isCallExpression(node) && node.expression.getText(ast) === "useEffect"
   && node.arguments[0].getText(ast).includes("pickedTeam?.savedAt"));
 const clearSource = clearEffect.arguments[0].getText(ast);
@@ -46,9 +48,11 @@ function harness() {
     refreshBookingAndFunnelQueries: vi.fn(),
     // for the drawer's booking row
     selectedBookingId: 71, selectedFunnelId: null, detailQuery: { data: booking, dataUpdatedAt: 1000 }, rows: [], activeKey: "booking:71",
+    // A booking with no appointment: its own team is shown, as before.
+    appointmentsQuery: { data: { today: "2026-12-12", appointments: [] }, dataUpdatedAt: 1000 },
     extrasFrom: () => [], notesFrom: () => [], get pickedTeam() { return state.pickedTeam; },
   };
-  runInNewContext(compile(`exports.assign = ${assignSource}; exports.activeRow = ${activeSource}; exports.clear = ${clearSource};`), context, { timeout: 1500 });
+  runInNewContext(compile(`var appointmentTeam = ${appointmentTeamSource}; exports.assign = ${assignSource}; exports.activeRow = ${activeSource}; exports.clear = ${clearSource};`), context, { timeout: 1500 });
   const api = context.exports as { assign: (teamId: number) => void; activeRow: () => any; clear: () => void };
   return { state, mutate, context, api };
 }
@@ -67,7 +71,7 @@ describe("Booking CRM drawer: the picked team shows at once (owner, 2026-12-11)"
     expect(shown).toMatchObject({ id: 71, customerName: "Synthetic customer", requestedLocalDate: "2026-12-12" });
   });
 
-  it("after the save, the reloaded booking takes over (the pick is cleared only once the booking has reloaded)", () => {
+  it("after the save, the reloaded booking takes over (the pick is cleared only once the booking and its appointments have reloaded)", () => {
     const { state, context, api } = harness();
     api.assign(5);
     const options = (context.assignBookingTeam.mutate as any).mock.calls[0][1];
@@ -79,8 +83,12 @@ describe("Booking CRM drawer: the picked team shows at once (owner, 2026-12-11)"
     context.detailQuery.dataUpdatedAt = state.pickedTeam.savedAt - 1;
     api.clear();
     expect(api.activeRow().assignedTeamName).toBe("Team Bravo (synthetic)");
-    // Reloaded: the saved booking is shown as it is stored.
+    // The booking reloaded but its appointments not yet: still the picked team (no flicker back).
     context.detailQuery = { data: { ...booking, assignedTeamId: 5, assignedTeamName: "Team Bravo (synthetic)" }, dataUpdatedAt: state.pickedTeam.savedAt + 1 };
+    api.clear();
+    expect(state.pickedTeam).not.toBeNull();
+    // Reloaded: the saved booking is shown as it is stored.
+    context.appointmentsQuery = { ...context.appointmentsQuery, dataUpdatedAt: state.pickedTeam.savedAt + 1 };
     api.clear();
     expect(state.pickedTeam).toBeNull();
     expect(api.activeRow().assignedTeamName).toBe("Team Bravo (synthetic)");
@@ -109,5 +117,50 @@ describe("Booking CRM drawer: the picked team shows at once (owner, 2026-12-11)"
     expect(again.mutate).not.toHaveBeenCalled();
     expect(again.state.pickedTeam).toBeNull();
     void state;
+  });
+
+  // Owner, 2026-12-12: the team card shows the appointment's own team, never the booking's default team in its place.
+  const visit = (jobId: number, date: string, teamId: number | null, teamName: string | null, state = "scheduled") =>
+    ({ jobId, date, time: "09:00", state, teamId, teamName });
+  const openedRow = (jobId: number, date: string, teamId: number | null, teamName: string | null) => ({ key: "booking:71", source: "booking", id: 71,
+    assignedTeamId: teamId, assignedTeamName: teamName, appointment: { jobId, state: "scheduled", bookingVisit: false, date, time: "09:00" } });
+
+  it("opened from a day: that appointment's own team; an unassigned appointment reads Unassigned, not the default team", () => {
+    const { context, api } = harness();
+    context.rows = [openedRow(901, "2026-12-19", null, null)];
+    context.appointmentsQuery = { data: { today: "2026-12-12", appointments: [visit(900, "2026-12-12", 3, "Team Alpha (synthetic)"), visit(901, "2026-12-19", null, null)] }, dataUpdatedAt: 1000 };
+    expect(api.activeRow()).toMatchObject({ assignmentStatus: "unassigned", assignedTeamId: null, assignedTeamName: null,
+      teamAppointment: { jobId: 901, date: "2026-12-19", next: false } });
+    // An appointment on another team shows that team, even though the booking's default is Team Alpha.
+    context.rows = [openedRow(900, "2026-12-12", 5, "Team Bravo (synthetic)")];
+    context.appointmentsQuery.data.appointments[0] = visit(900, "2026-12-12", 5, "Team Bravo (synthetic)");
+    expect(api.activeRow()).toMatchObject({ assignedTeamId: 5, assignedTeamName: "Team Bravo (synthetic)", teamAppointment: { jobId: 900, next: false } });
+  });
+
+  it("opened from search: the next upcoming appointment's team, with its date", () => {
+    const { context, api } = harness();
+    context.appointmentsQuery = { data: { today: "2026-12-12", appointments: [visit(899, "2026-12-05", 3, "Team Alpha (synthetic)", "completed"),
+      visit(902, "2026-12-14", null, null, "skipped"), visit(903, "2026-12-21", 5, "Team Bravo (synthetic)")] }, dataUpdatedAt: 1000 };
+    expect(api.activeRow()).toMatchObject({ assignedTeamId: 5, assignedTeamName: "Team Bravo (synthetic)",
+      teamAppointment: { jobId: 903, date: "2026-12-21", next: true } });
+  });
+
+  it("while the appointments load, the default team is not shown in their place", () => {
+    const { context, api } = harness();
+    context.appointmentsQuery = { data: undefined, dataUpdatedAt: 0 };
+    expect(api.activeRow()).toMatchObject({ assignedTeamId: null, assignedTeamName: null, teamAppointment: "loading" });
+  });
+
+  it("re-picking the booking's default team for an unassigned appointment saves it (same assignTeam) and shows at once", () => {
+    const { state, mutate, context, api } = harness();
+    context.rows = [openedRow(901, "2026-12-19", null, null)];
+    context.appointmentsQuery = { data: { today: "2026-12-12", appointments: [visit(901, "2026-12-19", null, null)] }, dataUpdatedAt: 1000 };
+    expect(api.activeRow().assignedTeamId).toBeNull(); // the dropdown's value: nothing chosen, so Team Alpha can be picked
+    context.active = api.activeRow();
+    api.assign(3);
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(mutate.mock.calls[0][0]).toEqual({ bookingId: 71, teamId: 3 });
+    expect(state.pickedTeam).toMatchObject({ teamId: 3, teamName: "Team Alpha (synthetic)" });
+    expect(api.activeRow()).toMatchObject({ assignedTeamId: 3, assignedTeamName: "Team Alpha (synthetic)", assignmentStatus: "assigned" });
   });
 });

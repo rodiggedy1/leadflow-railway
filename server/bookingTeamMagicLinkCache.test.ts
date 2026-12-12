@@ -192,8 +192,8 @@ function originalOptionControl() {
 describe("Assigned-team portal account cache remount regression (actual component + installed query observer)", () => {
   it("limits the query-options edit to exact freshness, without incidental retry or other link-flow changes", () => {
     const control = originalOptionControl();
-    expect(source).toContain(`useQuery({ source, id }, ${freshnessOptions})`);
-    expect(control).toContain(`useQuery({ source, id }, ${originalOptions})`);
+    expect(source).toContain(`useQuery(jobId === undefined ? { source, id } : { source, id, jobId }, ${freshnessOptions})`);
+    expect(control).toContain(`useQuery(jobId === undefined ? { source, id } : { source, id, jobId }, ${originalOptions})`);
   });
 
   it.each(["booking", "leadflow"] as const)("%s remount reads fresh account 502 inside the inherited 120000ms cache window and blocks Copy while refresh is held", async bookingSource => {

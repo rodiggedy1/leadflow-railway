@@ -396,7 +396,9 @@ describe("protected owners remain byte-preserved from the approved baseline", ()
     };
     for (const tag of ["BookingPaymentActions", "PortalRequestPaymentActions", "BookingTeamMagicLink", "BookingPayrollPanel"]) {
       // Phase 1 (owner, 2026-12-06): the only addition is the finish-only (holdOnly) panel beside an opened appointment.
-      const current = nodes(pageAst, tag).filter(text => !/^<BookingPaymentActions\s+holdOnly\b/.test(text));
+      const current = nodes(pageAst, tag).filter(text => !/^<BookingPaymentActions\s+holdOnly\b/.test(text))
+        // Owner, 2026-12-12: the only change to the portal link is the shown appointment's jobId (its own team's portal).
+        .map(text => tag === "BookingTeamMagicLink" ? text.replace(/\n\s*jobId=\{active\.source === "booking" && active\.teamAppointment && active\.teamAppointment !== "loading" \? active\.teamAppointment\.jobId : undefined\}/, "") : text);
       expect(current, tag).toEqual(nodes(oldPage, tag)); expect(current.length).toBeGreaterThan(0);
     }
   });

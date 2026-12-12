@@ -66,6 +66,16 @@ function withoutSavedHoldSupport(file: string, source: string): string {
     source = source.replace("placeHold.mutate({ bookingId, confirmed: true, ...(holdTotalCents !== undefined ? { expectedAmountCents: holdTotalCents } : {}) });", "placeHold.mutate({ bookingId, confirmed: true });");
   }
   if (file === "server/cleanerPortalOwnership.ts") {
+    // Owner, 2026-12-12 (the appointment's team is the truth): the default team is a fallback only for visits before
+    // NATIVE_VISIT_TEAM_ONLY_FROM (the payroll date). The only change: the date constant, its condition and comments.
+    source = source.replace(
+      '/** The same date as PER_VISIT_TEAM_PAYROLL_FROM (leadflowJobsRouter; a test keeps them equal): from then on each native\n * visit belongs to, and is paid to, the team on the visit itself. */\nexport const NATIVE_VISIT_TEAM_ONLY_FROM = "2026-11-29";\n\n', "");
+    source = source.replace(
+      " * - only a native visit without a known team dated before NATIVE_VISIT_TEAM_ONLY_FROM falls back to the booking's active\n *   assignment (the default team); from that date a visit without a team of its own is nobody's (owner, 2026-12-12);\n",
+      " * - only a native visit without a known team falls back to the booking's active assignment (the default team);\n");
+    source = source.replace(
+      "      // The booking's default team is only a fallback for older visits (before per-visit teams, as in payroll): from\n      // NATIVE_VISIT_TEAM_ONLY_FROM a visit without a team of its own is nobody's (owner, 2026-12-12).\n      sql`(${leadflowJobs.jobDate} < ${NATIVE_VISIT_TEAM_ONLY_FROM} AND LOWER(",
+      "      sql`(LOWER(");
     // Owner, 2026-12-03 (assignment is per job): a visit with the team on it is that team's even if marked Unassigned.
     source = source.replace(
       " * - a native visit marked unassigned without a team of its own is shown to no team, not even the booking's default team;\n *   one with a team on it is that team's (owner, 2026-12-03).\n",

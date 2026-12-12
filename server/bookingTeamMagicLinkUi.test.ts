@@ -249,4 +249,19 @@ describe("Booking detail existing assigned-team portal link", () => {
     expect(text(tree)).toContain("Cleaner not found"); expect(mutation.mutateAsync).toHaveBeenCalledTimes(1);
     expect(h.clipboard.writeText).not.toHaveBeenCalled(); expect(hasUrl(tree)).toBe(false);
   });
+
+  // Owner, 2026-12-12: the link is for the appointment the drawer shows, so its own team's portal.
+  it("passes the shown appointment and copies only once the profile answered for that same appointment", async () => {
+    const forJob = { data: { cleanerProfileId: 502, teamName: "Synthetic Maria", source: "booking", id: 71, jobId: 9001 }, isFetching: false, error: null };
+    const h = harness({ profile: forJob });
+    const shown = { ...props, jobId: 9001, assignedTeamName: "Synthetic Maria" };
+    expect(button(h.render(shown)).props.disabled).toBe(false);
+    expect(h.useQuery).toHaveBeenCalledWith({ source: "booking", id: 71, jobId: 9001 }, { enabled: true, staleTime: 0, refetchOnMount: "always" });
+    await button(h.render(shown)).props.onClick();
+    expect(h.mutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ cleanerProfileId: 502 }));
+    // A profile answered for another appointment (or for the booking) never enables Copy.
+    const stale = harness({ profile: forJob });
+    expect(button(stale.render({ ...shown, jobId: 9002 })).props.disabled).toBe(true);
+    expect(button(stale.render(props)).props.disabled).toBe(true);
+  });
 });
