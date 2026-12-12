@@ -542,7 +542,8 @@ describe("Customer task additive integration and style contract", () => {
     const rawBetween = (start: string, end: string) => pageSource.slice(pageSource.indexOf(start), pageSource.indexOf(end, pageSource.indexOf(start)));
     for (const [start, end, expected] of [
       ["  const smsTaskAnchors = useMemo", "  const smsConversationContext = useMemo", "6f34ade8f1ec274eb2cc330dafcfcfec38caf281fdf8eea3fd86102d1943a4cd"],
-      ['    <div className="ccc-live-sms-messages"', "    <footer>", "0aa7912bee3d026b9ca319eedce47a252cdccd5bb4556dd33aa32357a3d5c65a"],
+      // Typing speed (2026-12-12): the message list moved into a useMemo just above the drawer; its bytes are unchanged.
+      ['    <div className="ccc-live-sms-messages"', "  ), [conversation.id, conversation.personType", "0aa7912bee3d026b9ca319eedce47a252cdccd5bb4556dd33aa32357a3d5c65a"],
       ["function QuoteAssistantModal(", "function LiveThreadEntry(", "abc43f7064cea863c3dac802dd5f5936c08492f06772d5871b671c3b80801b9f"],
     ]) expect(hash(rawBetween(start, end))).toBe(expected);
     // Only the resolver's SMS-specific type annotation and the leading email

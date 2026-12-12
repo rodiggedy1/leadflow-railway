@@ -118,6 +118,10 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
   const generateInitial = vi.fn((_input: ClaudeInitialLeadInput) => initialResponse.promise);
   const send = vi.fn();
   const workspaceSend = vi.fn();
+  // Typing speed (2026-12-12): a steady photo list and the send callbacks, so a test can act like the real page.
+  const photoMap: Record<string, string> = {};
+  let sendCallbacks: { onSuccess?: (result: { duplicate?: boolean }, variables: { message: string }) => void } = {};
+  const renderMessageBody = vi.fn((value: string) => value);
   const notice = vi.fn();
   const noopMutation = { isPending: false, mutate: vi.fn() };
   const useUtils = () => ({ commandCenter: { listCommandChatInbox: { invalidate: vi.fn() } }, leads: { getCsConversation: { invalidate: vi.fn() } } });
@@ -129,7 +133,7 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
       const state = fallback ? options.thumbtackHistoryQueryState : options.historyQueryState;
       return { data, isLoading: query.enabled && (state?.isLoading ?? (data === undefined && !state?.isError)),
         isError: query.enabled && Boolean(state?.isError) };
-    }) }, sendMessage: { useMutation: () => ({ isPending: false, mutate: send }) }, sendWorkspaceMessage: { useMutation: () => ({ isPending: false, mutate: workspaceSend }) } },
+    }) }, sendMessage: { useMutation: (callbacks: typeof sendCallbacks) => { sendCallbacks = callbacks; return { isPending: false, mutate: send }; } }, sendWorkspaceMessage: { useMutation: () => ({ isPending: false, mutate: workspaceSend }) } },
     leadflowJobs: { customerProfile: { useQuery: () => ({ data: null }) }, teamIdentityByPhone: { useQuery: () => ({ data: null }) }, teamDayRoute: { useQuery: () => ({ data: null }) } },
     leadflowSchedule: { getSchedule: { useQuery: () => ({ data: null }) } },
     opsChat: { csReply: { useMutation: fallbackUseMutation } },
@@ -187,17 +191,19 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
     claudeInitialLeadInputSchema, claudeInitialLeadResultSchema, normalizedLeadPhone,
     claudeDraftSourceSchema, reviewedClaudeSmsProvenance, smsSenderLabel, smsSenderProvenanceSchema,
     smsConversationName: (value: Conversation) => value.leadName ?? "Customer", customerPortraitFor: () => "/synthetic.png",
-    displayLeadSource: () => "CS", renderMessageBody: (value: string) => value, formatTime: () => "10:00 AM",
+    displayLeadSource: () => "CS", renderMessageBody, formatTime: () => "10:00 AM",
     fetch: fetchMock, crypto: { randomUUID: uuid }, console: { warn: vi.fn() }, AbortController, TextDecoder,
     requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(),
   }, { timeout: 1500 });
   let tree: React.ReactElement;
+  let drawnTree: React.ReactElement;
   const render = () => {
     for (let pass = 0; pass < 12; pass++) {
       dirty = false; cursor = 0;
-      tree = expandSmsTaskTimeline(module.exports.Drawer({ conversation: selected, conversations: live, callerName: "Synthetic office", callerPhotoUrl: null,
-        photoMap: {}, businessDate: "2026-11-15", leadCardPhone, lead: options.lead ?? null, leadCardSnapshot: snapshot, leadDraft,
-        onNotice: notice, onOpenLeadDetails: vi.fn(), onSessionResolved: vi.fn(), onClose: vi.fn() }), timeline);
+      drawnTree = module.exports.Drawer({ conversation: selected, conversations: live, callerName: "Synthetic office", callerPhotoUrl: null,
+        photoMap, businessDate: "2026-11-15", leadCardPhone, lead: options.lead ?? null, leadCardSnapshot: snapshot, leadDraft,
+        onNotice: notice, onOpenLeadDetails: vi.fn(), onSessionResolved: vi.fn(), onClose: vi.fn() });
+      tree = expandSmsTaskTimeline(drawnTree, timeline);
       const pending = jobs; jobs = []; pending.forEach((run) => run());
       // Check every lifecycle render, including late replies, scope changes and
       // manual sends. Shared Claude card CSS must not be mistaken for World-class UI.
@@ -216,7 +222,8 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
   const edit = (value: string) => (textarea(render()).props.onChange as (event: { target: { value: string } }) => void)({ target: { value } });
   render();
   return { render, settle, html: () => renderToStaticMarkup(render()), edit, generate, claudeResponse, generateInitial, initialResponse, uuid, fetchMock, fallbackUseMutation, fallback, send, workspaceSend,
-    historyQuery: trpc.leads.getCsConversation.useQuery,
+    historyQuery: trpc.leads.getCsConversation.useQuery, drawn: () => drawnTree, renderMessageBody,
+    sendSucceeded: (message: string) => sendCallbacks.onSuccess?.({ duplicate: false }, { message }),
     setDetail: (value: Detail | null | undefined) => { detail = value; }, setLive: (value: Conversation[]) => { live = value; }, setSelected: (value: Conversation) => { selected = value; },
     setThumbtackHistory: (value: Detail | null | undefined) => { thumbtackHistory = value; },
     setSnapshot: (value: LeadSnapshot | null) => { snapshot = value; }, setPhone: (value: string | undefined) => { leadCardPhone = value; },
@@ -232,7 +239,8 @@ describe("optional Claude alternative actual SMS drawer", () => {
     expect(drawerSource).not.toContain('className="ccc-live-sms-ai-draft-status"');
     expect(drawerSource).not.toContain("ccc-live-sms-ai-draft-toggle");
     expect(drawerSource).toContain('aria-label="Optional Claude draft"');
-    expect(hash(between("  const sendReply = trpc.leads.sendMessage.useMutation", '  return <div className="ccc-live-sms-backdrop"'))).toBe("489f0ebb858b6f609a900911679158d3b22202047fd1783293e3350e1848c3eb");
+    // Typing speed (2026-12-12): the memoized message list now sits between these seams; the bytes up to it are unchanged.
+    expect(hash(between("  const sendReply = trpc.leads.sendMessage.useMutation", "  // Typing speed (owner-approved 2026-12-12)"))).toBe("489f0ebb858b6f609a900911679158d3b22202047fd1783293e3350e1848c3eb");
     const composer = source.split(/(?<=\n)/).find((line) => line.includes('<div className="ccc-live-sms-composer"><textarea'))!;
     expect(composer).toContain('placeholder="Write a text reply…"');
     expect(composer).not.toContain("smsAutoDraftLoading");
@@ -855,6 +863,74 @@ describe("SMS tasks in the actual conversation timeline — offline", () => {
     expect(flow(w.render())).toEqual(["Request"]);
     w.setDetail(undefined); expect(text(w.render())).toContain("Loading text history…");
     expect(elements(w.render()).filter(node => node.props["data-synthetic-task-source"])).toHaveLength(0);
+    w.dispose();
+  });
+});
+
+describe("typing speed: the drawn text history is kept while a reply is typed (owner-approved 2026-12-12)", () => {
+  const messageList = (tree: unknown) => elements(tree).find(node => node.props.className === "ccc-live-sms-messages")!;
+  it("keeps the very same drawn message list on every keystroke, and the typed text still shows", () => {
+    const w = workspace();
+    const drawn = messageList(w.drawn());
+    for (const value of ["H", "He", "Hello", "Hello, see you Friday at 10."]) {
+      w.edit(value);
+      const tree = w.render();
+      expect(messageList(w.drawn())).toBe(drawn);
+      expect(textarea(tree).props.value).toBe(value);
+      expect(text(messageList(tree))).toContain("Please confirm Friday.");
+      expect(text(messageList(tree))).toContain("Earlier reply");
+    }
+    expect(w.send).not.toHaveBeenCalled(); expect(w.workspaceSend).not.toHaveBeenCalled();
+    w.dispose();
+  });
+  it("redraws at once when a new text arrives", () => {
+    const w = workspace();
+    w.edit("Half typed");
+    const drawn = messageList(w.drawn());
+    w.setDetail({ sessionId: 42, leadPhone: "+13015550123", messageHistory: JSON.stringify([
+      ...JSON.parse(history()), { role: "user", content: "Actually, can you come Saturday?", ts: 1800000000002, opMsgId: "OM_NEW_INBOUND" },
+    ]) });
+    const tree = w.render();
+    expect(messageList(w.drawn())).not.toBe(drawn);
+    expect(text(messageList(tree))).toContain("Actually, can you come Saturday?");
+    expect(textarea(tree).props.value).toBe("Half typed");
+    w.dispose();
+  });
+  it("redraws at once when the office sends a text, and clears the typing box", () => {
+    const w = workspace();
+    w.edit("See you Friday!");
+    const drawn = messageList(w.drawn());
+    w.sendSucceeded("See you Friday!");
+    const tree = w.render();
+    expect(messageList(w.drawn())).not.toBe(drawn);
+    expect(text(messageList(tree))).toContain("See you Friday!");
+    expect(textarea(tree).props.value).toBe("");
+    w.dispose();
+  });
+  it("still shows a task as soon as it appears, because the task list redraws itself", () => {
+    const taskRows: Record<string, string[]> = {};
+    const w = workspace({ taskRows });
+    w.edit("Typing");
+    const drawn = messageList(w.drawn());
+    expect(text(w.render())).not.toContain("Reschedule to Saturday");
+    taskRows.OM_SYNTHETIC_INBOUND = ["Reschedule to Saturday"];
+    expect(text(messageList(w.render()))).toContain("Reschedule to Saturday");
+    expect(messageList(w.drawn())).toBe(drawn);
+    // In the real page the tasks come from the shared task list, which redraws the task area on its own.
+    const tasksSource = readFileSync(new URL("../client/src/components/ClaudeCustomerTasks.tsx", import.meta.url), "utf8");
+    const seam = tasksSource.slice(tasksSource.indexOf("export function ClaudeSmsConversationTasks("));
+    expect(seam.slice(0, seam.indexOf("\n}\n"))).toContain("const context = useCustomerTasks();");
+    w.dispose();
+  });
+  it("does not redo the per-message work on keystrokes", () => {
+    const w = workspace();
+    const drawn = messageList(w.drawn());
+    w.edit("A");
+    w.render();
+    expect(messageList(w.drawn())).toBe(drawn);
+    expect(source).toContain("  const messageList = useMemo(() => (\n    <div className=\"ccc-live-sms-messages\" ref={messageListRef}>");
+    expect(source).toContain("  ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,\n    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors]);");
+    expect(source).toContain("    {messageList}\n    <footer>");
     w.dispose();
   });
 });
