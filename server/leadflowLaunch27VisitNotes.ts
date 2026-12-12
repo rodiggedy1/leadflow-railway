@@ -42,6 +42,15 @@ export async function withLaunch27StaffNotes<T extends VisitIdentity>(db: NotesR
     for (const row of rows) if (bookingIds.includes(row.id) && row.source === LAUNCH27_MIGRATION_SOURCE)
       migrated.set(row.id, getLaunch27MigrationMarker(row.priceSnapshot)?.staffNotes ?? null);
   }
+  // Staff may edit or delete that note in the Booking CRM (LeadFlow's own copy, owner 2026-12-12): show it as it is now.
+  if (migrated.size) {
+    try {
+      const { launch27NoteChanges } = await import("./bookingNotesService");
+      (await launch27NoteChanges(db as never, Array.from(migrated.keys()))).forEach((text, bookingId) => migrated.set(bookingId, text));
+    } catch (error) {
+      console.warn("[Launch27 notes] edited Launch27 notes unavailable; showing the imported notes:", (error as Error)?.message);
+    }
+  }
   return jobs.map(job => ({ ...job, staffNotes: isImportedVisit(job) ? notes.get(job.launch27BookingId!) ?? null
     : job.bookingId !== null && migrated.has(job.bookingId) ? migrated.get(job.bookingId) ?? null : null }));
 }
