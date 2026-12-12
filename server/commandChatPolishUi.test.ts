@@ -114,8 +114,18 @@ describe("quieter message actions", () => {
     expect(styles).toContain("opacity:0;pointer-events:none;");
     expect(styles).toContain(".ccc-live .ccc-group-message:hover .ccc-live-hover-tools,.ccc-live .ccc-group-message:focus-within .ccc-live-hover-tools,.ccc-live .ccc-live-hover-tools:has(.ccc-live-reaction-grid),.ccc-live .ccc-live-hover-tools:has(.ccc-live-delete-confirm){opacity:1;pointer-events:auto;transform:none}");
   });
-  it("my messages stay on the right with their bar beside them", () => {
+  it("my messages stay on the right with their bar beside them, and the mouse can reach the bar", () => {
     expect(styles).toContain(".ccc-live .ccc-group-message-right .ccc-live-hover-tools{top:22px;right:calc(100% + 6px)}");
+    // Owner report (staging, 2026-12-12): the bar hid while the mouse crossed the gap between my message and the bar.
+    // The space to the left of my message (where the bar sits, about 202px wide) now counts as part of the message.
+    expect(styles).toContain('.ccc-live .ccc-group-message-right::before{content:"";position:absolute;top:0;bottom:0;right:100%;width:216px}');
+    const hoverBlock = styles.slice(styles.indexOf("@media (hover:hover){"));
+    expect(hoverBlock).toContain(".ccc-group-message-right::before");
+    // The "Jump to unread" pill stays above a hovered message (z-index 9) and that space, so it can always be clicked.
+    expect(hoverBlock).toContain(".ccc-live .ccc-live-jump-unread{z-index:10}");
+    expect(hoverBlock).toContain(".ccc-live .ccc-live-jump-unread+.ccc-message-stream{padding-top:60px}");
+    // There is room for it: my messages leave at least 230px free on their left.
+    expect(styles).toContain(".ccc-widget-app.ccc-live .ccc-group-message-right{max-width:min(79%,calc(100% - 230px))}");
   });
   it("the reply quote sits above the message as one line", () => {
     expect(page).toContain('<button type="button" className="ccc-live-quoted-reply" onClick={onThread} title={`Replying to ${message.replyToAuthor ?? "a message"}: ${message.replyToBody}`}><b>{message.replyToAuthor}</b><span>{message.replyToBody}</span></button>');
