@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import "./claude-customer-tasks.css";
 import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
-import { InstinctStepsList, InstinctWorkCard, instinctHandledAt } from "./InstinctCompletion";
+import { InstinctStepsList, InstinctWorkCard, SlimDoneCard, instinctHandledAt, instinctSlim } from "./InstinctCompletion";
 import { PopupCallout, PopupFooterSlot, PopupMessage, PopupRequest } from "./TaskPopupLayout";
 
 export type CustomerTaskView = "open" | "mine" | "done";
@@ -399,6 +399,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   // Instinct handled it without a booking change (cleaner texts, YES confirmations; owner 2026-12-05): same green card.
   const handledAt = !booking.sms || booking.versions.data !== undefined ? (booking.hasRecord ? null : instinctHandledAt(task)) : null;
   const compactWork = handledAt !== null && !expanded;
+  // A task staff finished, in the Command Chat feed: the slim two-line card (owner chose option B, 2026-12-12); Details opens the popup.
+  const slimDone = placement === "stream" && done && !inline && !expanded && !compactInstinct && !compactWork;
+  const slim = slimDone || (placement === "stream" && (compactWork || (compactInstinct && instinctSlim(instinct!))));
   // Task popup (owner's mockup, 2026-12-07): a booking change leads the popup with its own request, message, callout and
   // details; every other task gets the same layout from the task itself. The footer holds the main action.
   const bookingLed = booking.hasRecord && !booking.view.isError && (!call || call.provider === "vapi") && !("email" in task);
@@ -443,9 +446,11 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   })}</ul>;
   const conversationLink = "call" in task ? <CustomerTaskCallEvidence task={task} /> : <button type="button" className="cct-conversation-link" disabled={!canOpenConversation}
     onClick={() => { if (canOpenConversation && onOpenConversation) onOpenConversation(task); }}>Open full conversation</button>;
-  return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}`} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
+  return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}${slim ? " cct-card-slim" : ""}`} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
     {compactInstinct ? <InstinctCompactCard task={task} state={instinct!} placement={placement} now={now} onReview={open} />
-      : compactWork ? <InstinctWorkCard task={task} at={handledAt!} placement={placement} now={now} onReview={open} /> : inline && expanded ? <>
+      : compactWork ? <InstinctWorkCard task={task} at={handledAt!} placement={placement} now={now} onReview={open} />
+      : slimDone ? <SlimDoneCard title={task.title} onOpen={open} meta={<>{name} · {channel} · <span className="cct-slim-by">Done by {task.completedBy?.name || "Staff"}</span> · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></>} />
+      : inline && expanded ? <>
     <header className="cct-popup-head">
       <span className="cct-popup-avatar" aria-hidden="true">{initials(name)}</span>
       <div className="cct-popup-who"><strong>{name}</strong>

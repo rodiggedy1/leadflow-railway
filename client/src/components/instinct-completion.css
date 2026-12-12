@@ -135,3 +135,19 @@
   .ici-reveal, .ici-reveal * { animation: none !important; }
 }
 
+
+/* Command Chat feed: a finished task (done by staff, or handled by Instinct) as a slim two-line card (owner chose
+   option B, 2026-12-12). Open, partly handled and unchecked tasks keep their full card. */
+.cct-card.cct-card-slim, .cct-card.cct-card-instinct.cct-card-slim { padding: 0; border: 0; background: none; }
+.cct-slim { box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; max-width: 540px; padding: 8px 12px; border: 1px solid #2d2d34; border-radius: 10px; background: rgba(35, 35, 41, .78); }
+.cct-slim-icon { display: grid; place-items: center; width: 16px; flex: 0 0 16px; color: #8fd3a8; }
+.cct-slim-instinct { border-color: #22362e; }
+.cct-slim-instinct .cct-slim-icon, .cct-slim-instinct .cct-slim-by { color: #6ee7b7; }
+.cct-slim-text { flex: 1; min-width: 0; }
+.cct-slim-text strong, .cct-slim-text small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cct-slim-text strong { color: #dcdae2; font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+.cct-slim-text small { margin-top: 1px; color: #a19dab; font-size: 12px; line-height: 1.35; }
+.cct-slim-text time { color: inherit; }
+.cct-slim-by { color: #8fd3a8; }
+.cct-card .cct-slim .cct-open { margin: 0 -4px 0 0; }
+.ici-reveal.cct-slim { animation: ici-glow 1.8s ease-out 1; }
