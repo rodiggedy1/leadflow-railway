@@ -58,7 +58,8 @@ import { useNotificationSound } from "@/hooks/useNotificationSound";
 import { useTabLeader } from "@/hooks/useTabLeader";
 import { IssueEngineOverlay } from "@/components/IssueEngineOverlay";
 import AllThreadsPanel from "@/components/AllThreadsPanel";
-import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEditor, CommandChatSlackProvider, DirectMessageList, DirectMessagePanel, TeamChatSearchPanel, channelDesktopAlerts, chatMessageFlags, directMessageDesktopAlerts, firstLine, useDesktopAlerts, useUnreadTabTitle, type ChatPresence, type TeamChatSearchResult } from "@/components/CommandChatSlack";
+import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEditor, CommandChatSlackProvider, DirectMessageList, DirectMessagePanel, TeamChatSearchPanel, channelDesktopAlerts, chatMessageFlags, directMessageDesktopAlerts, firstLine, isMyChatName, useDesktopAlerts, useUnreadTabTitle, type ChatPresence, type TeamChatSearchResult } from "@/components/CommandChatSlack";
+import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
@@ -1143,15 +1144,17 @@ export default function CommandChatExactLive() {
   ), [inboundVoiceCallHistory?.calls]);
 
   const messageIds = useMemo(() => (channelMessages as ChannelMessage[]).map((message) => message.id).filter((id) => id > 0).slice(-500), [channelMessages]);
+  // Command Chat part 2 (owner-approved 2026-12-12): reactions also load for the open thread's replies.
+  const reactionIds = useMemo(() => Array.from(new Set([...messageIds, ...(threadDetail?.replies ?? []).map((reply) => reply.id).filter((id) => id > 0)])).slice(-900), [messageIds, threadDetail?.replies]);
   const reactionsMutation = trpc.opsChat.getReactions.useMutation();
   const [reactionRows, setReactionRows] = useState<Array<{ messageId: number; callerId: string; callerName: string; emoji: string }>>([]);
   useEffect(() => {
-    if (!isAuthenticated || !messageIds.length) {
+    if (!isAuthenticated || !reactionIds.length) {
       setReactionRows([]);
       return;
     }
     let active = true;
-    void reactionsMutation.mutateAsync({ messageIds }).then((result) => {
+    void reactionsMutation.mutateAsync({ messageIds: reactionIds }).then((result) => {
       if (active) setReactionRows(result.reactions);
     }).catch(() => {
       if (active) setReactionRows([]);
@@ -1159,7 +1162,7 @@ export default function CommandChatExactLive() {
     return () => { active = false; };
   // message IDs determine the request; mutation identity is stable from tRPC.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthenticated, messageIds.join(",")]);
+  }, [isAuthenticated, reactionIds.join(",")]);
 
   const sendThreadMessage = trpc.opsChat.sendMessage.useMutation();
   const sendAwayStatusMessage = trpc.opsChat.sendMessage.useMutation();
@@ -1169,7 +1172,7 @@ export default function CommandChatExactLive() {
   const toggleReaction = trpc.opsChat.toggleReaction.useMutation({
     onSuccess: () => {
       void utils.opsChat.listChannelMessages.invalidate({ channel });
-      if (messageIds.length) void reactionsMutation.mutateAsync({ messageIds }).then((result) => setReactionRows(result.reactions));
+      if (reactionIds.length) void reactionsMutation.mutateAsync({ messageIds: reactionIds }).then((result) => setReactionRows(result.reactions));
     },
   });
   const handleReaction = useCallback((messageId: number, emoji: string) => {
@@ -1213,6 +1216,14 @@ export default function CommandChatExactLive() {
     },
     onError: (error) => showNotice(`Pinned note could not be removed: ${error.message}`),
   });
+  // Command Chat part 2 (owner-approved 2026-12-12): several pins, newest first; a message can be pinned from its tools.
+  const { data: commandPins = [] } = trpc.opsChat.listCommandPins.useQuery(undefined, { enabled: backgroundReady, refetchInterval: 30_000, refetchIntervalInBackground: false, ...background });
+  const refreshPins = useCallback(() => {
+    void utils.opsChat.listCommandPins.invalidate();
+    void utils.opsChat.getChannelPin.invalidate({ channel });
+  }, [channel, utils]);
+  const addCommandPin = trpc.opsChat.addCommandPin.useMutation({ onSuccess: refreshPins, onError: (error) => showNotice(error.message || "That could not be pinned. Please try again.") });
+  const removeCommandPin = trpc.opsChat.removeCommandPin.useMutation({ onSuccess: refreshPins, onError: (error) => { refreshPins(); showNotice(error.message || "The pin could not be removed. Please try again."); } });
   const announceBooking = trpc.opsChat.announceBooking.useMutation({ onSuccess: (result) => { setModal(null); setBookingPerson(""); setBookingAmount(""); void utils.opsChat.listChannelMessages.invalidate({ channel: "command" }); if (result.manualHeaderBooking) { void utils.bookings.todayStats.invalidate(); void utils.commandCenter.getAgentPerformance.invalidate(); } } });
   const markLeadBookedMutation = trpc.opsChat.markLeadBooked.useMutation();
   const testBridgeMutation = trpc.commandCenter.startTwilioLeadBridge.useMutation();
@@ -1364,6 +1375,7 @@ export default function CommandChatExactLive() {
   const closeDirectMessage = useCallback(() => { setDmOpenKey(null); setDmFocusId(null); }, []);
   // Opening a thread closes a private conversation (and the other way round, in openDirectMessage).
   useEffect(() => {
+    setThreadMedia([]);
     if (threadId !== null) { setDmOpenKey(null); setDmFocusId(null); }
     else setThreadFocusId(null);
   }, [threadId]);
@@ -1391,6 +1403,108 @@ export default function CommandChatExactLive() {
   }, [focusCommandMessage, openDirectMessage, openThreadAt]);
   const desktopAlerts = useDesktopAlerts(showNotice);
   useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount);
+
+  // ── Command Chat part 2 (owner-approved 2026-12-12): "New messages", "Seen by", "Typing…", thread extras ───────
+  const { data: commandReadState } = trpc.opsChat.commandReadState.useQuery(undefined, { enabled: backgroundReady && Boolean(chatIdentity), refetchInterval: 20_000, refetchIntervalInBackground: false, ...background });
+  const markCommandRead = trpc.opsChat.markCommandRead.useMutation();
+  const [unreadAnchorId, setUnreadAnchorId] = useState<number | null>(null);
+  const [jumpUnreadOpen, setJumpUnreadOpen] = useState(false);
+  const unreadAnchorSetRef = useRef(false);
+  // Where you stopped reading is fixed once, when the channel first loads, so the line doesn't move while you read.
+  useEffect(() => {
+    if (unreadAnchorSetRef.current || !commandReadState || !chatIdentity || messagesLoading) return;
+    unreadAnchorSetRef.current = true;
+    const anchor = firstUnreadMessageId(visibleRootMessages.filter((message) => message.id > 0).map((message) => ({ id: message.id, mine: isMyChatName(message.from, chatIdentity) })), commandReadState.lastReadMessageId);
+    setUnreadAnchorId(anchor);
+    setJumpUnreadOpen(anchor !== null);
+  }, [chatIdentity, commandReadState, messagesLoading, visibleRootMessages]);
+  const unreadSinceCount = useMemo(() => unreadAnchorId === null ? 0 : visibleRootMessages.filter((message) => message.id >= unreadAnchorId && !isMyChatName(message.from, chatIdentity)).length, [chatIdentity, unreadAnchorId, visibleRootMessages]);
+  const jumpToUnread = useCallback(() => {
+    setJumpUnreadOpen(false);
+    document.getElementById("ccc-live-unread-divider")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+  useEffect(() => {
+    const stream = messageStreamRef.current;
+    if (!jumpUnreadOpen || !stream) return;
+    const hideWhenSeen = () => {
+      const divider = document.getElementById("ccc-live-unread-divider");
+      if (!divider) return;
+      const top = divider.getBoundingClientRect().top - stream.getBoundingClientRect().top;
+      if (top >= 0 && top <= stream.clientHeight - 20) setJumpUnreadOpen(false);
+    };
+    stream.addEventListener("scroll", hideWhenSeen, { passive: true });
+    return () => stream.removeEventListener("scroll", hideWhenSeen);
+  }, [jumpUnreadOpen]);
+  // Your read position moves forward only while the channel is on screen and scrolled to the newest message.
+  const latestRootId = useMemo(() => rootMessages.reduce((highest, message) => Math.max(highest, message.id), 0), [rootMessages]);
+  const markedCommandReadRef = useRef(0);
+  const markCommandReadAsync = markCommandRead.mutateAsync;
+  const markCommandReadIfSeen = useCallback(() => {
+    if (!chatIdentity || !latestRootId || latestRootId <= markedCommandReadRef.current) return;
+    if (document.visibilityState !== "visible" || !document.hasFocus() || !centerFeedNearBottomRef.current) return;
+    markedCommandReadRef.current = latestRootId;
+    void markCommandReadAsync({ lastMessageId: latestRootId }).catch(() => { markedCommandReadRef.current = 0; });
+  }, [chatIdentity, latestRootId, markCommandReadAsync]);
+  useEffect(() => {
+    if (!backgroundReady) return;
+    const soon = window.setTimeout(markCommandReadIfSeen, 1_500);
+    const every = window.setInterval(markCommandReadIfSeen, 5_000);
+    window.addEventListener("focus", markCommandReadIfSeen);
+    document.addEventListener("visibilitychange", markCommandReadIfSeen);
+    return () => {
+      window.clearTimeout(soon);
+      window.clearInterval(every);
+      window.removeEventListener("focus", markCommandReadIfSeen);
+      document.removeEventListener("visibilitychange", markCommandReadIfSeen);
+    };
+  }, [backgroundReady, markCommandReadIfSeen]);
+  // "Seen by" under your newest channel message (when it is one of the last ten).
+  const commandSeenBy = useMemo(() => {
+    if (!chatIdentity || !commandReadState) return null;
+    const recent = visibleRootMessages.filter((message) => message.id > 0).slice(-10);
+    const mine = [...recent].reverse().find((message) => isMyChatName(message.from, chatIdentity));
+    if (!mine) return null;
+    const names = commandReadState.readers.filter((reader) => reader.lastReadMessageId >= mine.id).map((reader) => reader.name);
+    return names.length ? { messageId: mine.id, names } : null;
+  }, [chatIdentity, commandReadState, visibleRootMessages]);
+  const commandTypers = useTypers("command", backgroundReady);
+  // Threads: opening one marks it read; "Seen by" under your newest reply; photos and files in replies.
+  const [threadMedia, setThreadMedia] = useState<string[]>([]);
+  const markThreadRead = trpc.opsChat.markRead.useMutation();
+  const markThreadReadAsync = markThreadRead.mutateAsync;
+  const threadMarkedRef = useRef("");
+  const threadLatestId = threadDetail?.replies.at(-1)?.id ?? threadDetail?.parent?.id ?? 0;
+  useEffect(() => {
+    if (threadId === null || threadDetail?.parent?.id !== threadId || !threadLatestId || document.visibilityState !== "visible") return;
+    const marker = `${threadId}:${threadLatestId}`;
+    if (threadMarkedRef.current === marker) return;
+    threadMarkedRef.current = marker;
+    void markThreadReadAsync({ lastMessageId: threadLatestId, channel: `thread:${threadId}` }).then(() => utils.opsChat.listActiveThreads.invalidate()).catch(() => { threadMarkedRef.current = ""; });
+  }, [markThreadReadAsync, threadDetail?.parent?.id, threadId, threadLatestId, utils]);
+  const myLastThreadReplyId = useMemo(() => {
+    if (!threadDetail?.parent || threadDetail.parent.id !== threadId) return 0;
+    const mine = [...threadDetail.replies].reverse().find((reply) => reply.from === callerName || isMyChatName(reply.from, chatIdentity));
+    return mine?.id ?? 0;
+  }, [callerName, chatIdentity, threadDetail, threadId]);
+  const { data: threadSeenData } = trpc.opsChat.getSeenByBulk.useQuery({ messageIds: myLastThreadReplyId ? [myLastThreadReplyId] : [], channel: `thread:${threadId ?? 0}` }, { enabled: threadId !== null && myLastThreadReplyId > 0, refetchInterval: 20_000, refetchIntervalInBackground: false, ...background });
+  const threadSeenBy = useMemo(() => myLastThreadReplyId && threadSeenData?.reads.length ? { messageId: myLastThreadReplyId, names: threadSeenData.reads.map((read) => read.callerName) } : null, [myLastThreadReplyId, threadSeenData]);
+  const pinnedMessageIds = useMemo(() => new Map((commandPins as ChatPin[]).filter((pin) => pin.messageId).map((pin) => [pin.messageId!, pin.id])), [commandPins]);
+  const addCommandPinMutate = addCommandPin.mutate;
+  const removeCommandPinMutate = removeCommandPin.mutate;
+  const chatExtras = useMemo<CommandChatExtras>(() => ({
+    mentionPattern,
+    mentionNames,
+    reactionsByMessage,
+    onReaction: handleReaction,
+    pinnedMessageIds,
+    onPinMessage: (messageId) => addCommandPinMutate({ messageId }, { onSuccess: () => showNotice("Pinned to the top of the channel.") }),
+    onUnpin: (pinId) => removeCommandPinMutate({ pinId }),
+    onOpenPhoto: setLightboxUrl,
+    onNotice: showNotice,
+    threadMedia,
+    setThreadMedia,
+    threadSeenBy,
+  }), [addCommandPinMutate, handleReaction, mentionNames, mentionPattern, pinnedMessageIds, reactionsByMessage, removeCommandPinMutate, showNotice, threadMedia, threadSeenBy]);
   const claimCommandLead = trpc.opsChat.claimLead.useMutation({
     onSuccess: (result, variables) => {
       if (!result.success) {
@@ -1598,6 +1712,8 @@ export default function CommandChatExactLive() {
 
   const addPendingOutgoingMessage = useCallback((message: ChannelMessage) => {
     scrollAfterSendRef.current = true;
+    setUnreadAnchorId(null);
+    setJumpUnreadOpen(false);
     setPendingOutgoingMessages((current) => [...current, message]);
   }, []);
 
@@ -1690,7 +1806,7 @@ export default function CommandChatExactLive() {
       }
     },
     onReactionUpdate: () => {
-      if (messageIds.length) void reactionsMutation.mutateAsync({ messageIds }).then((result) => setReactionRows(result.reactions));
+      if (reactionIds.length) void reactionsMutation.mutateAsync({ messageIds: reactionIds }).then((result) => setReactionRows(result.reactions));
     },
     onReminderUpdate: () => void utils.opsChat.listChannelMessages.invalidate({ channel }),
     onSuperAlert: () => {
@@ -1825,16 +1941,19 @@ export default function CommandChatExactLive() {
 
   const submitThreadReply = () => {
     const parent = threadDetail?.parent;
-    if (!parent || !threadDraft.trim()) return;
+    const media = threadMedia;
+    if (!parent || (!threadDraft.trim() && !media.length) || sendThreadMessage.isPending) return;
     sendThreadMessage.mutate({
       channel,
-      body: threadDraft.trim(),
+      body: threadDraft.trim() || attachmentOnlyBody(media),
+      mediaUrl: media.length ? JSON.stringify(media) : undefined,
       authorName: profile?.name || callerName,
       authorRole: "office",
       threadParentId: parent.id,
     }, {
       onSuccess: () => {
         setThreadDraft("");
+        setThreadMedia([]);
         void utils.opsChat.getThreadReplies.invalidate({ parentId: parent.id });
         void utils.opsChat.listChannelMessages.invalidate({ channel });
       },
@@ -1869,6 +1988,7 @@ export default function CommandChatExactLive() {
   return (
     <ClaudeCustomerTasksProvider callerId={String(agentMe.id)} onOpenConversation={openSmsDrawerFromTask}>
     <CommandChatSlackProvider identity={chatIdentity} onNotice={showNotice}>
+    <CommandChatExtrasProvider value={chatExtras}>
     <main className="ccc-app ccc-widget-app ccc-live" aria-label="MIB Command workspace">
       <section className="ccc-workspace">
         <div className="ccc-command-grid">
@@ -1903,12 +2023,14 @@ export default function CommandChatExactLive() {
 </span>}<span className="ccc-header-metric-money"><CircleDollarSign /><b>${todayRevenue.toLocaleString()}</b> Today</span><button type="button" className="ccc-header-metric-control ccc-header-metric-issues" onClick={() => openIssueEngine()}><AlertTriangle /><b>{openIssues.length}</b> Issues</button><button type="button" className="ccc-header-metric-control ccc-header-metric-mentions" disabled={!metrics.mentions} aria-label="Open next unread mention" onClick={focusNextMention}><Bell /><b>{metrics.mentions}</b></button></div></div></div><div className="ccc-reference-chat-actions"><button type="button" className={`ccc-header-tool-button ${teamSearchOpen ? "is-on" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search team chat" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>{desktopAlerts.supported && <button type="button" className={`ccc-header-tool-button ${desktopAlerts.enabled ? "is-on" : ""}`} aria-pressed={desktopAlerts.enabled} aria-label={desktopAlerts.enabled ? "Turn desktop alerts off" : "Turn desktop alerts on"} title={desktopAlerts.enabled ? "Desktop alerts are on" : "Desktop alerts are off"} onClick={() => void desktopAlerts.toggle()}>{desktopAlerts.enabled ? <BellRing /> : <BellOff />}</button>}<a className="ccc-header-call-link" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div></div></div></div>
             <>
               {teamSearchOpen && <TeamChatSearchPanel onClose={() => setTeamSearchOpen(false)} onOpenResult={openSearchResult} />}
-              {activePin && <div className="ccc-pin"><Pin /><div><strong>Pinned by {activePin.authorName}</strong><span>{activePin.body}</span></div><button type="button" aria-label="Remove pinned note" disabled={dismissPin.isPending} onClick={() => dismissPin.mutate({ channel })}><X /></button></div>}
+              {commandPins.length > 0 ? <PinsBar pins={commandPins as ChatPin[]} removingId={removeCommandPin.isPending ? removeCommandPin.variables?.pinId ?? null : null} onJump={focusCommandMessage} onRemove={(pinId) => removeCommandPin.mutate({ pinId })} /> : activePin && <div className="ccc-pin"><Pin /><div><strong>Pinned by {activePin.authorName}</strong><span>{activePin.body}</span></div><button type="button" aria-label="Remove pinned note" disabled={dismissPin.isPending} onClick={() => dismissPin.mutate({ channel })}><X /></button></div>}
               <div className="ccc-day-divider"><span>Live channel · {dateLabel(Date.now())}</span></div>
+              {jumpUnreadOpen && unreadSinceCount > 0 && <JumpToUnread count={unreadSinceCount} onJump={jumpToUnread} onDismiss={() => setJumpUnreadOpen(false)} />}
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
-                <CommandTimelineFeed messagesLoading={messagesLoading} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} />
+                <CommandTimelineFeed messagesLoading={messagesLoading} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} />
               </div>
               {incomingCommandMessage && <button type="button" className="ccc-live-new-command-message" onClick={dismissIncomingCommandMessage}><ChevronDown />New message from {incomingCommandMessage.from}</button>}
+              <TypingLine typers={commandTypers} />
               <div className="ccc-quick-actions"><AwayStatusControl status={(agentMe?.awayStatus ?? null) as AwayStatus} pending={setAwayStatusMutation.isPending} onSetStatus={setAwayStatus} /><button type="button" onClick={() => setShowNewMessage(true)}><Plus />Start new SMS</button><button type="button" onClick={() => setModal("issue")}><AlertTriangle />Open issue</button><button type="button" onClick={() => setModal("reminder")}><CalendarClock />Set reminder</button><button type="button" onClick={() => setModal("pin")}><Pin />Pin a note</button><button type="button" onClick={() => setModal("booking")}><Sparkles />Announce booking</button><button type="button" onClick={() => showNotice("Use the dedicated SMS workspace for customer broadcasts.")}><Megaphone />Broadcast</button></div>
               <CommandComposer
                 authorName={profile?.name || callerName}
@@ -1939,10 +2061,10 @@ export default function CommandChatExactLive() {
       {lightboxUrl && <PhotoLightbox url={lightboxUrl} onClose={() => setLightboxUrl(null)} />}
       {activeSuperAlert && <SuperAlertOverlay alert={activeSuperAlert} pending={acknowledgeSuperAlert.isPending} onReply={() => { acknowledgeSuperAlert.mutate({ alertId: activeSuperAlert.id }); setThreadId(activeSuperAlert.messageId); }} />}
       {leadBookingDraft && <LeadBookingAmountModal lead={leadBookingDraft.lead} amount={leadBookingDraft.amount} error={leadBookingDraft.error} pending={markLeadBookedMutation.isPending} onAmount={(amount) => setLeadBookingDraft((current) => current ? { ...current, amount, error: "" } : current)} onClose={() => setLeadBookingDraft(null)} onSubmit={() => { void confirmLeadBooked(); }} />}
-      {modal && <ActionModal kind={modal} onClose={() => setModal(null)} issueTitle={issueTitle} issueNotes={issueNotes} issueType={issueType} reminderBody={reminderBody} reminderMinutes={reminderMinutes} pinBody={pinBody} bookingPerson={bookingPerson} bookingAmount={bookingAmount} onIssueTitle={setIssueTitle} onIssueNotes={setIssueNotes} onIssueType={setIssueType} onReminderBody={setReminderBody} onReminderMinutes={setReminderMinutes} onPinBody={setPinBody} onBookingPerson={setBookingPerson} onBookingAmount={setBookingAmount} pending={createIssue.isPending || setReminder.isPending || pinNote.isPending || announceBooking.isPending} onSubmit={() => {
+      {modal && <ActionModal kind={modal} onClose={() => setModal(null)} issueTitle={issueTitle} issueNotes={issueNotes} issueType={issueType} reminderBody={reminderBody} reminderMinutes={reminderMinutes} pinBody={pinBody} bookingPerson={bookingPerson} bookingAmount={bookingAmount} onIssueTitle={setIssueTitle} onIssueNotes={setIssueNotes} onIssueType={setIssueType} onReminderBody={setReminderBody} onReminderMinutes={setReminderMinutes} onPinBody={setPinBody} onBookingPerson={setBookingPerson} onBookingAmount={setBookingAmount} pending={createIssue.isPending || setReminder.isPending || pinNote.isPending || addCommandPin.isPending || announceBooking.isPending} onSubmit={() => {
         if (modal === "issue") createIssue.mutate({ title: issueTitle.trim(), issueType, severity: "medium", notes: issueNotes.trim() || undefined, createdByName: profile?.name || callerName });
         if (modal === "reminder") setReminder.mutate({ channel, body: reminderBody.trim(), authorName: profile?.name || callerName, triggerAt: Date.now() + reminderMinutes * 60_000 });
-        if (modal === "pin") pinNote.mutate({ channel, body: pinBody.trim(), authorName: profile?.name || callerName });
+        if (modal === "pin") addCommandPin.mutate({ body: pinBody.trim() }, { onSuccess: () => { setModal(null); setPinBody(""); } });
         if (modal === "booking") announceBooking.mutate({ channel: "command", personName: bookingPerson.trim(), bookedAmount: Number(bookingAmount.trim()), authorName: profile?.name || callerName });
       }} />}
       <IssueEngineOverlay open={issueEngineOpen} onClose={() => { setIssueEngineOpen(false); setIssueEngineInitialId(null); }} callerName={callerName} agentPhotoMap={photoMap} agentList={agents.agents.map((agent) => ({ id: agent.id, name: agent.name, photoUrl: agent.photoUrl ?? null }))} initialIssueId={issueEngineInitialId} />
@@ -2003,6 +2125,7 @@ export default function CommandChatExactLive() {
       {notice && <div className="ccc-notice" role="status"><CircleDot />{notice}</div>}
       {showNewMessage && <LiveNewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void utils.commandCenter.listCommandChatInbox.invalidate(); }} />}
     </main>
+    </CommandChatExtrasProvider>
     </CommandChatSlackProvider>
     </ClaudeCustomerTasksProvider>
   );
@@ -2072,6 +2195,8 @@ function LiveMessage({ message, callerName, photoUrl, voiceCallIdentityByVapiId,
   const team = message.role === "agent" && !mine;
   const system = message.role === "system";
   const media = mediaUrls(message.mediaUrl);
+  const photos = media.filter((url) => !isChatFileUrl(url));
+  const files = media.filter(isChatFileUrl);
   const confirmationReply = confirmationReplyFromMessage(message);
   const callHandoff = callHandoffFromMessage(message);
   let bookedByAgentName: string | null = null;
@@ -2096,7 +2221,7 @@ function LiveMessage({ message, callerName, photoUrl, voiceCallIdentityByVapiId,
   if (system) return <div className="ccc-message ccc-message-system"><span><Activity />{renderMessageBody(message.body)}<time>{formatTime(message.ts)}</time></span></div>;
   // Command Chat (owner-approved 2026-12-12): deleted messages keep their place (and their thread) but not their words.
   if (chatMessageFlags(message.metadata).deleted) return <DeletedLiveMessage message={message} mine={mine} team={team} photoUrl={photoUrl} onThread={onThread} />;
-  return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ${superAlert ? "ccc-live-super-alert-message" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div><div className="ccc-message-meta"><strong>{message.from}</strong><em>{team ? "Team" : mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge"><Zap />Super Alert</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>{editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} /> : <p>{renderMessageBody(message.body, mentionPattern)}</p>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{media.length > 0 && <div className="ccc-live-message-media">{media.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{message.replyToBody && <button type="button" className="ccc-live-quoted-reply" onClick={onThread}>Replying to {message.replyToAuthor}: {message.replyToBody}</button>}<div className="ccc-live-message-tools">{Object.entries(reactions).map(([emoji, value]) => <button type="button" key={emoji} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}<button type="button" onClick={() => onReaction("👍")}>👍</button><button type="button" className="ccc-live-quote-reply-action" onClick={onReply}>Reply</button><button type="button" onClick={onThread}>Thread {message.replyCount > 0 && <b>{message.replyCount}</b>}</button>{!editing && <ChatMessageChangeTools message={message} scope="channel" onEdit={() => setEditing(true)} />}</div></div></article>;
+  return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ${superAlert ? "ccc-live-super-alert-message" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div><div className="ccc-message-meta"><strong>{message.from}</strong><em>{team ? "Team" : mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge"><Zap />Super Alert</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>{editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} /> : <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}{message.replyToBody && <button type="button" className="ccc-live-quoted-reply" onClick={onThread}>Replying to {message.replyToAuthor}: {message.replyToBody}</button>}<div className="ccc-live-message-tools">{Object.entries(reactions).map(([emoji, value]) => <button type="button" key={emoji} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}<button type="button" onClick={() => onReaction("👍")}>👍</button><ReactionPicker onPick={onReaction} /><button type="button" className="ccc-live-quote-reply-action" onClick={onReply}>Reply</button><button type="button" onClick={onThread}>Thread {message.replyCount > 0 && <b>{message.replyCount}</b>}</button><PinMessageButton messageId={message.id} />{!editing && <ChatMessageChangeTools message={message} scope="channel" onEdit={() => setEditing(true)} />}</div></div></article>;
 }
 
 function DeletedLiveMessage({ message, mine, team, photoUrl, onThread }: { message: ChannelMessage; mine: boolean; team: boolean; photoUrl: string | null; onThread: () => void }) {
@@ -2186,15 +2311,16 @@ function renderMessageBody(body: string, mentionPattern: RegExp | null = null): 
   let cursor = 0;
   for (const match of Array.from(body.matchAll(MESSAGE_URL_PATTERN))) {
     const start = match.index ?? 0;
-    if (start > cursor) content.push(renderMentionBody(body.slice(cursor, start), mentionPattern));
+    if (start > cursor) content.push(<ChatTextSegment key={`t${cursor}`} text={body.slice(cursor, start)} mentionPattern={mentionPattern} renderMentions={renderMentionBody} />);
     const rawUrl = match[0];
     const punctuation = rawUrl.match(/[.,!;:]+$/)?.[0] ?? "";
     const url = punctuation ? rawUrl.slice(0, -punctuation.length) : rawUrl;
-    content.push(<a className="ccc-live-message-link" href={messageUrlHref(url)} target="_blank" rel="noreferrer" key={`${start}-${url}`}>{url}</a>);
+    // In team chat a link shows as a short chip with the site name; everywhere else it is the full link, as before.
+    content.push(<ChatMessageLink key={`${start}-${url}`} url={url} plain={<a className="ccc-live-message-link" href={messageUrlHref(url)} target="_blank" rel="noreferrer">{url}</a>} />);
     if (punctuation) content.push(punctuation);
     cursor = start + rawUrl.length;
   }
-  if (cursor < body.length) content.push(renderMentionBody(body.slice(cursor), mentionPattern));
+  if (cursor < body.length) content.push(<ChatTextSegment key={`t${cursor}`} text={body.slice(cursor)} mentionPattern={mentionPattern} renderMentions={renderMentionBody} />);
   return content.length ? content : body;
 }
 
@@ -2215,7 +2341,29 @@ function ConfirmationReplyCard({ alert, timestamp }: { alert: ConfirmationReplyA
 }
 
 function ThreadPanel({ thread, callerName, draft, pending, photoMap, onDraft, onSend, onClose }: { thread: { parent: { id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null; metadata?: string | null } | null; replies: Array<{ id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null; metadata?: string | null }> } | undefined; callerName: string; draft: string; pending: boolean; photoMap: Record<string, string | null>; onDraft: (value: string) => void; onSend: () => void; onClose: () => void }) {
-  return <section className="ccc-live-thread-panel" aria-label="Command thread"><header><div><MessageSquare /><span><strong>Thread</strong><small>Command discussion</small></span></div><button type="button" aria-label="Close command thread" onClick={onClose}><X /></button></header><div className="ccc-live-thread-messages">{!thread?.parent ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading thread…</div> : <><LiveThreadEntry entry={thread.parent} mine={thread.parent.from === callerName} photo={photoMap[thread.parent.from] ?? null} root />{thread.replies.map((entry) => <LiveThreadEntry entry={entry} key={entry.id} mine={entry.from === callerName} photo={photoMap[entry.from] ?? null} />)}</>}</div><footer><textarea value={draft} onChange={(event) => onDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); onSend(); } }} placeholder="Reply in thread…" /><button type="button" disabled={!draft.trim() || pending} onClick={onSend}>{pending ? <Loader2 className="animate-spin" /> : <Send />}</button></footer></section>;
+  // Command Chat part 2 (owner-approved 2026-12-12): photos and files, @mention suggestions, "Typing…" and reactions in threads.
+  const extras = useCommandChatExtras();
+  const parentId = thread?.parent?.id ?? 0;
+  const typingKey = parentId ? `thread:${parentId}` : "";
+  const typing = useTypingSender(typingKey);
+  const typers = useTypers(typingKey, parentId > 0);
+  const { upload, uploading } = useChatAttachmentUpload(extras.onNotice);
+  const [caret, setCaret] = useState(0);
+  const mention = useMentionSuggestions(extras.mentionNames, draft, caret);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const send = () => { typing.stop(); onSend(); };
+  const pickMention = (name: string) => {
+    const next = mention.pick(name);
+    onDraft(next.draft);
+    setCaret(next.caret);
+    requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(next.caret, next.caret); });
+  };
+  const attach = async (file: File | undefined) => {
+    const url = await upload(file, extras.threadMedia);
+    if (url) extras.setThreadMedia((current) => [...current, url]);
+  };
+  return <section className="ccc-live-thread-panel" aria-label="Command thread"><header><div><MessageSquare /><span><strong>Thread</strong><small>Command discussion</small></span></div><button type="button" aria-label="Close command thread" onClick={onClose}><X /></button></header><div className="ccc-live-thread-messages">{!thread?.parent ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading thread…</div> : <><LiveThreadEntry entry={thread.parent} mine={thread.parent.from === callerName} photo={photoMap[thread.parent.from] ?? null} root />{thread.replies.map((entry) => <LiveThreadEntry entry={entry} key={entry.id} mine={entry.from === callerName} photo={photoMap[entry.from] ?? null} />)}</>}</div><TypingLine typers={typers} /><footer className="ccc-live-dm-composer ccc-live-thread-composer">{mention.suggestions.length > 0 && <div className="ccc-live-mention-picker ccc-live-thread-mention-picker" role="listbox" aria-label="Mention a team member">{mention.suggestions.map((name) => <button type="button" role="option" aria-selected={false} key={name} onMouseDown={(event) => { event.preventDefault(); pickMention(name); }}>@{name}</button>)}</div>}{extras.threadMedia.length > 0 && <div className="ccc-live-attachments">{extras.threadMedia.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => extras.setThreadMedia((current) => current.filter((item) => item !== url))} />)}</div>}<button type="button" className="ccc-live-dm-attach" aria-label="Attach photo or file" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><textarea ref={textareaRef} value={draft} onChange={(event) => { onDraft(event.target.value); setCaret(event.target.selectionStart ?? event.target.value.length); typing.typed(); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (mention.suggestions.length) pickMention(mention.suggestions[0]); else send(); } }} placeholder="Reply in thread…" /><button type="button" aria-label="Send thread reply" disabled={(!draft.trim() && !extras.threadMedia.length) || pending} onClick={send}>{pending ? <Loader2 className="animate-spin" /> : <Send />}</button><input ref={fileRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void attach(file); }} /></footer></section>;
 }
 
 function SmsInboxRow({ conversation, onOpen }: { conversation: SmsInboxConversation; onOpen: () => void }) {
@@ -2247,8 +2395,10 @@ function TeamSmsFeedMessage({ event, onOpen }: { event: TeamSmsStreamEvent; onOp
   return <article className="ccc-group-message ccc-group-message-team ccc-group-message-left ccc-live-team-sms-message"><span className="ccc-group-avatar ccc-group-avatar-team"><Users /></span><div><div className="ccc-message-meta"><strong>{name}</strong><time>{formatTime(timestamp)}</time></div><button type="button" className="ccc-live-team-sms-card" onClick={onOpen} aria-label={`Open and reply to ${name}`}><p>{renderMessageBody(body)}</p><span className="ccc-live-team-reply-hint"><MessageSquare />Reply</span></button><div className="ccc-live-team-sms-reactions" aria-label="Team message reactions"><span><Heart fill="currentColor" /> <b>3</b></span><span><Users /></span></div></div></article>;
 }
 
-const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
+const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
   messagesLoading: boolean;
+  unreadAnchorId: number | null;
+  seenBy: { messageId: number; names: string[] } | null;
   timeline: CommandTimelineEntry[];
   callerName: string;
   photoMap: Record<string, string | null>;
@@ -2266,7 +2416,7 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
 }) {
   if (messagesLoading) return <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading channel…</div>;
   if (timeline.length === 0) return <div className="ccc-live-empty"><MessageSquare />No messages match this view.</div>;
-  return <>{timeline.map((entry) => entry.kind === "internal" ? <LiveMessage key={entry.id} message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} /> : <TeamSmsFeedMessage key={entry.id} event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />)}</>;
+  return <>{timeline.map((entry) => entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}</Fragment> : <TeamSmsFeedMessage key={entry.id} event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />)}</>;
 });
 
 
@@ -2372,6 +2522,11 @@ const CommandComposer = memo(function CommandComposer({
     [mentionNames, mentionQuery],
   );
   const uploadPhoto = trpc.opsChat.uploadOpsPhoto.useMutation({ onError: () => onNotice("Photo upload failed. Please try again.") });
+  // Command Chat part 2 (owner-approved 2026-12-12): files next to photos, and "Typing…" for the others.
+  const uploadFile = trpc.opsChat.uploadChatFile.useMutation({ onError: (error) => onNotice(error.message || "File upload failed. Please try again.") });
+  const typing = useTypingSender("command");
+  const typingTyped = typing.typed;
+  const typingStop = typing.stop;
   const transcribeVoice = trpc.opsChat.transcribeVoiceNote.useMutation({
     onSuccess: (result) => setDraft((value) => [value, result.text].filter(Boolean).join(value ? "\n" : "")),
     onError: () => onNotice("Voice note could not be transcribed."),
@@ -2431,6 +2586,7 @@ const CommandComposer = memo(function CommandComposer({
 
   const updateMentionQuery = useCallback((value: string, selectionStart: number) => {
     setDraft(value);
+    if (value.trim()) typingTyped();
     const before = value.slice(0, selectionStart);
     const match = before.match(/@([\w\s]*)$/);
     if (!match) {
@@ -2440,12 +2596,13 @@ const CommandComposer = memo(function CommandComposer({
     setMentionStart(selectionStart - match[0].length);
     setMentionIndex(0);
     setMentionQuery(match[1]);
-  }, []);
+  }, [typingTyped]);
 
   const submitMessage = useCallback(() => {
     if (sendMessage.isPending) return;
     const body = draft.trim();
     if (!body && !attachmentUrls.length) return;
+    typingStop();
     const sentAttachments = attachmentUrls;
     const sentMediaUrl = sentAttachments.length ? JSON.stringify(sentAttachments) : null;
     const sentAt = Date.now();
@@ -2455,7 +2612,7 @@ const CommandComposer = memo(function CommandComposer({
       ts: sentAt,
       from: authorName,
       role: "office",
-      body: body || "Photo",
+      body: body || attachmentOnlyBody(attachmentUrls),
       mediaUrl: sentMediaUrl,
       quickAction: null,
       metadata: null,
@@ -2491,24 +2648,31 @@ const CommandComposer = memo(function CommandComposer({
         setAttachmentUrls((current) => current.length ? current : sentAttachments);
       },
     });
-  }, [attachmentUrls, authorName, draft, onClearReplyTarget, onOptimisticMessage, onOutgoingFailure, replyTarget, sendMessage, utils]);
+  }, [attachmentUrls, authorName, draft, onClearReplyTarget, onOptimisticMessage, onOutgoingFailure, replyTarget, sendMessage, typingStop, utils]);
 
   const stageImage = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
     const image = event.target.files?.[0];
     event.target.value = "";
     if (!image) return;
-    if (!image.type.startsWith("image/")) {
-      onNotice("Command Chat supports image attachments only.");
+    const problem = chatAttachmentProblem(image);
+    if (problem) {
+      onNotice(problem);
       return;
     }
     try {
       const dataBase64 = await fileToBase64(image);
-      const result = await uploadPhoto.mutateAsync({ filename: image.name, mimeType: image.type, dataBase64 });
+      const result = image.type.startsWith("image/")
+        ? await uploadPhoto.mutateAsync({ filename: image.name, mimeType: image.type, dataBase64 })
+        : await uploadFile.mutateAsync({ filename: image.name, dataBase64 });
+      if (!mediaFits([...attachmentUrls, result.url])) {
+        onNotice("That's as many attachments as fit in one message. Send the rest in a second message.");
+        return;
+      }
       setAttachmentUrls((urls) => [...urls, result.url]);
     } catch {
       // The mutation reports its own failure through the notice callback.
     }
-  }, [onNotice, uploadPhoto]);
+  }, [attachmentUrls, onNotice, uploadFile, uploadPhoto]);
 
   const toggleRecording = useCallback(async () => {
     if (recording) {
@@ -2544,11 +2708,11 @@ const CommandComposer = memo(function CommandComposer({
     {mentionQuery !== null && mentionSuggestions.length > 0 && <div className="ccc-live-mention-picker" role="listbox" aria-label="Mention a team member">{mentionSuggestions.map((name, index) => <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? "active" : ""} key={name} onMouseDown={(event) => { event.preventDefault(); selectMention(name); }}><Avatar name={name} photoUrl={photoMap[name] ?? null} /><span>{name}</span><small>@{name}</small></button>)}</div>}
     <div className="ccc-live-composer-body">
       {replyTarget && <div className="ccc-live-reply-preview"><span><MessageSquare /></span><div><strong>Replying to @{replyTarget.author}</strong><p>{replyTarget.body}</p></div><button type="button" onClick={cancelReply} aria-label="Cancel quoted reply"><X /></button></div>}
-      {attachmentUrls.length > 0 && <div className="ccc-live-attachments">{attachmentUrls.map((url) => <span key={url}><img src={url} alt="Pending command attachment" /><button type="button" onClick={() => setAttachmentUrls((urls) => urls.filter((item) => item !== url))}><X /></button></span>)}</div>}
+      {attachmentUrls.length > 0 && <div className="ccc-live-attachments">{attachmentUrls.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => setAttachmentUrls((urls) => urls.filter((item) => item !== url))} />)}</div>}
       <textarea ref={composerRef} value={draft} onChange={(event) => updateMentionQuery(event.target.value, event.target.selectionStart ?? event.target.value.length)} onKeyDown={(event) => { if (mentionQuery !== null && mentionSuggestions.length > 0) { if (event.key === "ArrowDown") { event.preventDefault(); setMentionIndex((index) => Math.min(index + 1, mentionSuggestions.length - 1)); return; } if (event.key === "ArrowUp") { event.preventDefault(); setMentionIndex((index) => Math.max(index - 1, 0)); return; } if (event.key === "Tab") { event.preventDefault(); selectMention(mentionSuggestions[mentionIndex]); return; } if (event.key === "Escape") { event.preventDefault(); setMentionQuery(null); return; } } if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); setMentionQuery(null); submitMessage(); } }} placeholder={recording ? "Recording voice note…" : "Message the command channel…"} />
-      <div className="ccc-composer-tools"><span><button type="button" aria-label="Attach image" disabled={uploadPhoto.isPending} onClick={() => fileInputRef.current?.click()}>{uploadPhoto.isPending ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><button type="button" aria-label={recording ? "Stop voice recording" : "Record voice note"} disabled={transcribeVoice.isPending} onClick={() => void toggleRecording()}>{recording ? <span className="ccc-live-recording" /> : transcribeVoice.isPending ? <Loader2 className="animate-spin" /> : <Mic />}</button><button type="button" aria-label="Add check mark" onClick={() => setDraft((value) => `${value}${value ? " " : ""}✅`)}><Check /></button></span><button type="button" className="ccc-send" disabled={sendMessage.isPending || (!draft.trim() && !attachmentUrls.length)} onClick={submitMessage}>{sendMessage.isPending ? <Loader2 className="animate-spin" /> : <Send />}Send</button></div>
+      <div className="ccc-composer-tools"><span><button type="button" aria-label="Attach photo or file" disabled={uploadPhoto.isPending || uploadFile.isPending} onClick={() => fileInputRef.current?.click()}>{uploadPhoto.isPending || uploadFile.isPending ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><button type="button" aria-label={recording ? "Stop voice recording" : "Record voice note"} disabled={transcribeVoice.isPending} onClick={() => void toggleRecording()}>{recording ? <span className="ccc-live-recording" /> : transcribeVoice.isPending ? <Loader2 className="animate-spin" /> : <Mic />}</button><button type="button" aria-label="Add check mark" onClick={() => setDraft((value) => `${value}${value ? " " : ""}✅`)}><Check /></button></span><button type="button" className="ccc-send" disabled={sendMessage.isPending || (!draft.trim() && !attachmentUrls.length)} onClick={submitMessage}>{sendMessage.isPending ? <Loader2 className="animate-spin" /> : <Send />}Send</button></div>
     </div>
-    <input ref={fileInputRef} type="file" accept="image/*" className="ccc-live-file-input" onChange={(event) => void stageImage(event)} />
+    <input ref={fileInputRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => void stageImage(event)} />
   </div>;
 });
 
@@ -3169,12 +3333,17 @@ function QuoteAssistantModal({ customerName, customerPhone, fields, initialMissi
   </div>;
 }
 
-function LiveThreadEntry({ entry, mine, photo, root = false }: { entry: { from: string; body: string; ts: number; id?: number; role?: string; quickAction?: string | null; metadata?: string | null }; mine: boolean; photo: string | null; root?: boolean }) {
+function LiveThreadEntry({ entry, mine, photo, root = false }: { entry: { from: string; body: string; ts: number; id?: number; role?: string; quickAction?: string | null; metadata?: string | null; mediaUrl?: string | null }; mine: boolean; photo: string | null; root?: boolean }) {
   const [editing, setEditing] = useState(false);
+  // Command Chat part 2 (owner-approved 2026-12-12): photos, files, reactions, formatting and "Seen by" in threads.
+  const extras = useCommandChatExtras();
+  const media = mediaUrls(entry.mediaUrl ?? null);
+  const photos = media.filter((url) => !isChatFileUrl(url));
+  const files = media.filter(isChatFileUrl);
   // Command Chat (owner-approved 2026-12-12): "(edited)", deleted replies, and Edit/Delete on your own replies.
   const deleted = chatMessageFlags(entry.metadata).deleted;
   const changeable = entry.id !== undefined ? { id: entry.id, from: entry.from, role: entry.role ?? null, quickAction: entry.quickAction ?? null, metadata: entry.metadata ?? null } : null;
-  return <article id={entry.id !== undefined ? `ccc-thread-entry-${entry.id}` : undefined} className={`ccc-live-thread-entry ${mine ? "is-mine" : ""} ${root ? "is-root" : ""}`}><Avatar name={entry.from} photoUrl={photo} className="ccc-group-avatar" /><div><div><strong>{entry.from}</strong><time>{formatTime(entry.ts)}</time><ChatEditedMark metadata={entry.metadata} /></div>{deleted ? <ChatDeletedBody from={entry.from} metadata={entry.metadata} /> : editing && changeable ? <ChatMessageEditor messageId={changeable.id} initialBody={entry.body} onDone={() => setEditing(false)} /> : <p>{renderMessageBody(entry.body)}</p>}{changeable && !editing && !deleted && <div className="ccc-live-thread-tools"><ChatMessageChangeTools message={changeable} scope="channel" onEdit={() => setEditing(true)} /></div>}</div></article>;
+  return <article id={entry.id !== undefined ? `ccc-thread-entry-${entry.id}` : undefined} className={`ccc-live-thread-entry ${mine ? "is-mine" : ""} ${root ? "is-root" : ""}`}><Avatar name={entry.from} photoUrl={photo} className="ccc-group-avatar" /><div><div><strong>{entry.from}</strong><time>{formatTime(entry.ts)}</time><ChatEditedMark metadata={entry.metadata} /></div>{deleted ? <ChatDeletedBody from={entry.from} metadata={entry.metadata} /> : editing && changeable ? <ChatMessageEditor messageId={changeable.id} initialBody={entry.body} onDone={() => setEditing(false)} /> : <TeamChatText mentionPattern={extras.mentionPattern}><p>{renderMessageBody(entry.body)}</p></TeamChatText>}{!deleted && photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => extras.onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{!deleted && files.length > 0 && <ChatFileList urls={files} />}{entry.id !== undefined && entry.id > 0 && !editing && !deleted && <div className="ccc-live-thread-tools"><ReactionRow reactions={extras.reactionsByMessage[entry.id] ?? {}} onReaction={(emoji) => extras.onReaction(entry.id!, emoji)} />{changeable && <ChatMessageChangeTools message={changeable} scope="channel" onEdit={() => setEditing(true)} />}</div>}{extras.threadSeenBy && extras.threadSeenBy.messageId === entry.id && <SeenByLine names={extras.threadSeenBy.names} />}</div></article>;
 }
 
 function LeadBookingAmountModal({ lead, amount, error, pending, onAmount, onClose, onSubmit }: { lead: CommandLead; amount: string; error: string; pending: boolean; onAmount: (value: string) => void; onClose: () => void; onSubmit: () => void }) {

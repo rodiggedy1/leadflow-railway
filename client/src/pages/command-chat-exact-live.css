@@ -450,3 +450,59 @@
 /* Keeps the Send button clear of the round Madison button in the bottom-right corner. */
 .ccc-live-dm-composer>.ccc-live-attachments{grid-column:1/-1;padding:0 0 4px}
 .ccc-live-thread-panel>footer.ccc-live-dm-composer>button.ccc-live-dm-attach{background:#29292c;border:1px solid #414146;color:#c0c0c6}
+
+/* Command Chat part 2 (owner-approved 2026-12-12): New messages, reactions, files, typing / seen, pins, formatting, link chips */
+.ccc-live-unread-divider{display:flex;align-items:center;gap:8px;margin:4px 0;color:#ff7a6b;font-size:10px;font-weight:800;letter-spacing:.02em}
+.ccc-live-unread-divider::before{content:"";flex:1;height:1px;background:#c9483b}
+.ccc-live-jump-unread{position:relative;z-index:8;display:flex;align-items:flex-start;justify-content:center;gap:4px;height:0;overflow:visible}
+.ccc-live .ccc-live-jump-unread>button{display:inline-flex;align-items:center;gap:6px;margin-top:8px;border:1px solid #c9483b;background:#7d2a22;color:#fff;box-shadow:0 8px 22px rgba(0,0,0,.3);font-size:10px;font-weight:800;white-space:nowrap}
+.ccc-live .ccc-live-jump-unread>button:first-child{padding:6px 12px;border-radius:999px}
+.ccc-live .ccc-live-jump-unread>button:last-child{justify-content:center;width:26px;height:26px;padding:0;border-radius:50%}
+.ccc-live-jump-unread svg{width:12px;height:12px}
+.ccc-live-reaction-picker{position:relative;display:inline-flex}
+.ccc-live-reaction-picker>button svg{width:11px;height:11px}
+.ccc-live-reaction-grid{position:absolute;z-index:30;bottom:calc(100% + 6px);left:0;display:grid;grid-template-columns:repeat(8,28px);gap:2px;padding:6px;border:1px solid #444449;border-radius:10px;background:#222225;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.ccc-group-message-right .ccc-live-reaction-grid,.ccc-live-thread-entry.is-mine .ccc-live-reaction-grid{left:auto;right:0}
+.ccc-live .ccc-live-reaction-grid button{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;font-size:16px;line-height:1}
+.ccc-live .ccc-live-reaction-grid button:hover,.ccc-live .ccc-live-reaction-grid button:focus-visible{background:#3a3a40}
+.ccc-live-pin-action.is-pinned{border-color:#8a6a2c!important;color:#e7c27a!important}
+.ccc-live-file-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.ccc-live-file-chip{display:inline-flex;align-items:center;gap:8px;max-width:260px;padding:7px 10px;border:1px solid #444449;border-radius:9px;background:#252528;color:#e8e8eb;text-decoration:none}
+.ccc-live-file-chip:hover{background:#2f2f33;border-color:#5a5a61}
+.ccc-live-file-chip svg{flex:0 0 18px;width:18px;height:18px;color:#8fb7ff}
+.ccc-live-file-chip span{display:grid;min-width:0}
+.ccc-live-file-chip b{overflow:hidden;font-size:11px;font-weight:700;text-overflow:ellipsis;white-space:nowrap}
+.ccc-live-file-chip small{color:#9a9aa2;font-size:9px}
+.ccc-live-attachments>span.ccc-live-pending-file{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:6px;background:#252528;color:#ddd}
+.ccc-live-attachments>span.ccc-live-pending-file svg{width:18px;height:18px;color:#8fb7ff}
+.ccc-live-attachments>span.ccc-live-pending-file b{width:100%;overflow:hidden;font-size:8px;text-align:center;text-overflow:ellipsis;white-space:nowrap}
+.ccc-live-attachments>span.ccc-live-pending-file button svg{width:11px;height:11px;color:#eee}
+.ccc-live-typing-line{position:relative;z-index:6;height:0;overflow:visible;pointer-events:none}
+.ccc-live-typing-line>span{position:absolute;left:18px;bottom:4px;display:inline-flex;align-items:center;gap:3px;padding:3px 9px;border-radius:999px;background:rgba(27,27,30,.92);color:#b8b8bf;font-size:10px;font-style:italic}
+.ccc-live-typing-line i{width:4px;height:4px;border-radius:50%;background:#9a9aa2;animation:ccc-live-typing 1.2s infinite ease-in-out}
+.ccc-live-typing-line i:nth-child(2){animation-delay:.15s}
+.ccc-live-typing-line i:nth-child(3){margin-right:4px;animation-delay:.3s}
+@keyframes ccc-live-typing{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.ccc-live-seen-by{margin:2px 0 0;color:#8d8d95;font-size:9px;text-align:right}
+.ccc-message-stream>.ccc-live-seen-by{margin:-6px 4px 0 0}
+.ccc-live-thread-entry>div>p.ccc-live-seen-by{margin:3px 0 0;padding:0;border:0;border-radius:0;background:none;color:#8d8d95;font-size:9px;line-height:1.3;text-align:right}
+.ccc-live-pins>ul{display:grid;flex:1;min-width:0;gap:6px;margin:0;padding:0;list-style:none}
+.ccc-live-pins>ul>li{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.ccc-live-pins>ul>li>div{display:grid;flex:1;min-width:0}
+.ccc-live-pins>ul>li>div>span,.ccc-live-pins .ccc-live-pin-jump{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ccc-live-pins.is-open>ul>li>div>span,.ccc-live-pins.is-open .ccc-live-pin-jump{white-space:normal}
+.ccc-live .ccc-live-pin-jump{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.ccc-live .ccc-live-pin-jump:hover{text-decoration:underline}
+.ccc-live .ccc-live-pins-more{align-self:center;flex:0 0 auto;padding:3px 9px;border:1px solid #5a4a2a;border-radius:999px;background:transparent;color:#e7c27a;font-size:10px;font-weight:700;white-space:nowrap}
+.ccc-live-pins.is-open{max-height:220px;overflow:auto}
+.ccc-live .ccc-live-link-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;margin:0 1px;padding:1px 7px;border:1px solid #3d5a86;border-radius:999px;background:#1d2a3d;color:#9cc2ff;font-size:.92em;text-decoration:none;vertical-align:baseline;white-space:nowrap}
+.ccc-live .ccc-live-link-chip:hover{background:#26385a}
+.ccc-live .ccc-live-link-chip svg{width:10px;height:10px;flex:0 0 10px}
+.ccc-live .ccc-live-link-chip span{overflow:hidden;text-overflow:ellipsis}
+.ccc-live .ccc-live-chat-code{padding:0 4px;border:1px solid #3c3c42;border-radius:4px;background:#1a1a1d;color:#f0c68a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}
+.ccc-live-thread-panel>footer.ccc-live-thread-composer{position:relative}
+.ccc-live .ccc-live-thread-mention-picker{left:11px;bottom:calc(100% + 4px)}
+.ccc-live-thread-entry .ccc-live-message-media{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.ccc-live-thread-entry .ccc-live-message-media button{padding:0;border:1px solid #444449;border-radius:8px;overflow:hidden;background:none}
+.ccc-live-thread-entry .ccc-live-message-media img{display:block;width:120px;height:90px;object-fit:cover}
+.ccc-live-thread-tools .ccc-live-reaction-count{color:#e6e6ea}

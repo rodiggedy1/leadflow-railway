@@ -10,7 +10,7 @@
  * private part is removed from everything sent to a browser (see publicChatMetadata).
  */
 import { and, desc, eq, inArray, isNotNull, isNull, like, or } from "drizzle-orm";
-import { agents, opsChatMessages, opsChatReads, users } from "../drizzle/schema";
+import { agents, channelPins, opsChatMessages, opsChatReads, users } from "../drizzle/schema";
 
 export const DELETED_MESSAGE_TEXT = "This message was deleted.";
 export const COMMAND_CHANNEL = "command";
@@ -422,19 +422,19 @@ export async function directMessageConversation(db: Db, identity: ChatIdentity, 
   return { with: { agentId: person.id, name: person.name, key: person.email, photoUrl: person.profilePhotoUrl ?? null, active: person.isActive === 1 }, messages };
 }
 
-/** Photos only, as a JSON list of web links (the same format the command channel uses). */
+/** Photos and files, as a JSON list of web links (the same format the command channel uses). */
 export function cleanDirectMessageMedia(mediaUrl: string | undefined): string | null {
   if (!mediaUrl) return null;
   let urls: unknown;
-  try { urls = JSON.parse(mediaUrl); } catch { throw new ChatActionError("BAD_REQUEST", "The attached photo could not be read."); }
-  if (!Array.isArray(urls)) throw new ChatActionError("BAD_REQUEST", "The attached photo could not be read.");
+  try { urls = JSON.parse(mediaUrl); } catch { throw new ChatActionError("BAD_REQUEST", "The attachment could not be read."); }
+  if (!Array.isArray(urls)) throw new ChatActionError("BAD_REQUEST", "The attachment could not be read.");
   // Web links from our photo storage, or links on this site (a single leading slash).
   const clean = urls.filter((url): url is string => typeof url === "string" && (/^https?:\/\//i.test(url) || /^\/(?!\/)/.test(url)) && url.length <= 1024);
-  if (clean.length !== urls.length || clean.length > 6) throw new ChatActionError("BAD_REQUEST", "The attached photo could not be read.");
+  if (clean.length !== urls.length || clean.length > 6) throw new ChatActionError("BAD_REQUEST", "The attachment could not be read.");
   if (!clean.length) return null;
   const stored = JSON.stringify(clean);
   // The photo column holds 512 characters.
-  if (stored.length > 512) throw new ChatActionError("BAD_REQUEST", "Too many photos in one message. Send them in two messages.");
+  if (stored.length > 512) throw new ChatActionError("BAD_REQUEST", "Too many attachments in one message. Send them in two messages.");
   return stored;
 }
 
@@ -442,7 +442,8 @@ export async function sendDirectMessage(db: Db, identity: ChatIdentity, input: {
   const person = await findStaffByKey(db, input.toKey);
   if (!person || person.isActive !== 1 || isMe(person, identity)) throw new ChatActionError("NOT_FOUND", "That person isn't on the active staff list.");
   const mediaUrl = cleanDirectMessageMedia(input.mediaUrl);
-  const body = input.body.trim() || (mediaUrl ? "Photo" : "");
+  const files = mediaUrl ? (JSON.parse(mediaUrl) as string[]).filter((url) => chatFileExtension(url)) : [];
+  const body = input.body.trim() || (mediaUrl ? (files.length ? "File" : "Photo") : "");
   if (!body) throw new ChatActionError("BAD_REQUEST", "Type a message first.");
   if (body.length > MAX_BODY) throw new ChatActionError("BAD_REQUEST", "That message is too long.");
   const dmThread = dmThreadKey(identity.key, person.email);
@@ -481,4 +482,142 @@ export function assertOwnDmKey(identity: ChatIdentity, key: string) {
 }
 export function assertOwnDmThread(identity: ChatIdentity, dmThread: string) {
   if (!isDmParticipant(dmThread, identity)) throw new ChatActionError("FORBIDDEN", "You can only use your own private messages.");
+}
+
+// ── Part 2 (owner-approved 2026-12-12): "New messages" line, "Seen by", file attachments, several pins ──────────
+// Still no change to the database structure: read positions use the existing ops_chat_reads table, files are
+// stored like photos (their links go in the existing media column) and pins use the existing channel_pins table.
+
+/** Command-channel read positions written by the new page use their own caller key, so older screens are unaffected. */
+export function channelReaderId(identity: ChatIdentity) {
+  return `chat:${identity.key}`;
+}
+
+export type ChannelReadState = {
+  /** The last message this person has seen in the channel; null the first time they open it. */
+  lastReadMessageId: number | null;
+  /** Everyone else's read position, for "Seen by". */
+  readers: Array<{ name: string; lastReadMessageId: number }>;
+};
+
+export async function channelReadState(db: Db, identity: ChatIdentity, channel = COMMAND_CHANNEL): Promise<ChannelReadState> {
+  const rows: Array<{ callerId: string; callerName: string; lastReadMessageId: number }> = await db
+    .select({ callerId: opsChatReads.callerId, callerName: opsChatReads.callerName, lastReadMessageId: opsChatReads.lastReadMessageId })
+    .from(opsChatReads)
+    .where(and(eq(opsChatReads.channel, channel), isNull(opsChatReads.cleanerJobId), like(opsChatReads.callerId, "chat:%")));
+  const me = channelReaderId(identity);
+  const mine = rows.find((row) => row.callerId === me);
+  return {
+    lastReadMessageId: mine ? mine.lastReadMessageId : null,
+    readers: rows.filter((row) => row.callerId !== me).map((row) => ({ name: row.callerName, lastReadMessageId: row.lastReadMessageId })),
+  };
+}
+
+/** Moves this person's read position forward only (an older tab can never make messages unread again). */
+export async function markChannelRead(db: Db, identity: ChatIdentity, input: { lastMessageId: number }, channel = COMMAND_CHANNEL) {
+  const callerId = channelReaderId(identity);
+  const [existing] = await db.select({ id: opsChatReads.id, lastReadMessageId: opsChatReads.lastReadMessageId }).from(opsChatReads)
+    .where(and(eq(opsChatReads.callerId, callerId), eq(opsChatReads.channel, channel), isNull(opsChatReads.cleanerJobId))).limit(1);
+  if (existing) {
+    if (existing.lastReadMessageId >= input.lastMessageId) return { lastReadMessageId: existing.lastReadMessageId };
+    await db.update(opsChatReads).set({ lastReadMessageId: input.lastMessageId, callerName: identity.name }).where(eq(opsChatReads.id, existing.id));
+  } else {
+    await db.insert(opsChatReads).values({ callerId, callerName: identity.name, channel, cleanerJobId: null, lastReadMessageId: input.lastMessageId });
+  }
+  return { lastReadMessageId: input.lastMessageId };
+}
+
+/** How far the other person has read a private conversation (for "Seen" under your own last message). */
+export async function directMessageTheirReadId(db: Db, identity: ChatIdentity, withKey: string): Promise<number> {
+  const person = await findStaffByKey(db, withKey);
+  if (!person || isMe(person, identity)) return 0;
+  const rows: Array<{ lastReadMessageId: number }> = await db.select({ lastReadMessageId: opsChatReads.lastReadMessageId }).from(opsChatReads)
+    .where(and(inArray(opsChatReads.callerId, Array.from(new Set([`dm:${person.email}`, `dm:${chatSlug(person.name)}`]))),
+      inArray(opsChatReads.channel, threadsWith(identity, person)), isNull(opsChatReads.cleanerJobId)));
+  return Math.max(0, ...rows.map((row) => row.lastReadMessageId));
+}
+
+/** "Typing…" for a private conversation is only shared between its two people. */
+export function typingKeyAllowed(channelKey: string, identity: ChatIdentity) {
+  if (!channelKey.startsWith("dm:")) return true;
+  return isDmParticipant(channelKey.slice(3), identity);
+}
+
+// ── File attachments ─────────────────────────────────────────────────────────────────────────────────────────
+
+export const MAX_CHAT_FILE_BYTES = 12 * 1024 * 1024;
+/** The kinds of document the owner approved, and the type each is stored as (the browser's own label is not trusted). */
+export const CHAT_FILE_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  csv: "text/csv",
+  txt: "text/plain",
+};
+
+export function chatFileExtension(name: string): string | null {
+  const ext = name.split(/[?#]/)[0].split(".").pop()?.toLowerCase() ?? "";
+  return ext && Object.prototype.hasOwnProperty.call(CHAT_FILE_TYPES, ext) ? ext : null;
+}
+
+/** Where an uploaded file is stored. The file's own name stays at the end so people see it (and downloads keep it). */
+export function chatFileStoragePlan(input: { filename: string; byteLength: number }, now: number, random: string) {
+  const ext = chatFileExtension(input.filename);
+  if (!ext) throw new ChatActionError("BAD_REQUEST", "Only PDF, Word, Excel, CSV and text files can be attached.");
+  if (input.byteLength <= 0) throw new ChatActionError("BAD_REQUEST", "That file is empty.");
+  if (input.byteLength > MAX_CHAT_FILE_BYTES) throw new ChatActionError("BAD_REQUEST", "That file is too large (12 MB at most).");
+  const base = input.filename.slice(0, input.filename.length - ext.length - 1)
+    .normalize("NFKD").replace(/[^A-Za-z0-9._ -]+/g, "").trim().replace(/\s+/g, "-").replace(/-+/g, "-").slice(0, 50) || "file";
+  const safeRandom = random.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "x";
+  return { key: `chat-files/${now.toString(36)}${safeRandom}/${base}.${ext}`, contentType: CHAT_FILE_TYPES[ext], name: `${base}.${ext}` };
+}
+
+// ── Pins: several at once in the command channel ────────────────────────────────────────────────────────────
+
+export const MAX_ACTIVE_PINS = 10;
+const PINNED_MESSAGE_PREFIX = /^\[msg:(\d+)\] /;
+
+/** A pinned message keeps a link to the message so the pin can jump to it. */
+export function readPinBody(body: string): { body: string; messageId: number | null } {
+  const match = body.match(PINNED_MESSAGE_PREFIX);
+  return match ? { body: body.slice(match[0].length), messageId: Number(match[1]) } : { body, messageId: null };
+}
+
+export type ChannelPinView = { id: number; body: string; authorName: string; createdAt: number; messageId: number | null };
+
+export async function listChannelPins(db: Db, channel = COMMAND_CHANNEL): Promise<ChannelPinView[]> {
+  const rows: Array<{ id: number; body: string; authorName: string; createdAt: Date }> = await db
+    .select({ id: channelPins.id, body: channelPins.body, authorName: channelPins.authorName, createdAt: channelPins.createdAt })
+    .from(channelPins).where(and(eq(channelPins.channel, channel), isNull(channelPins.dismissedAt)))
+    .orderBy(desc(channelPins.createdAt), desc(channelPins.id)).limit(MAX_ACTIVE_PINS * 2);
+  return rows.map((row) => ({ id: row.id, ...readPinBody(row.body), authorName: row.authorName, createdAt: row.createdAt.getTime() }));
+}
+
+/** Adds a pin without removing the others. A note, or a typed message from the command channel. */
+export async function addChannelPin(db: Db, identity: ChatIdentity, input: { body?: string; messageId?: number }, channel = COMMAND_CHANNEL) {
+  let body = (input.body ?? "").trim();
+  if (input.messageId) {
+    const [row] = await db.select(messageColumns).from(opsChatMessages).where(eq(opsChatMessages.id, input.messageId)).limit(1) as ChatMessageRow[];
+    if (!row || row.channel !== channel || row.dmThread) throw new ChatActionError("NOT_FOUND", "That message can't be pinned.");
+    if (chatMessageFlags(row.metadata).deleted) throw new ChatActionError("BAD_REQUEST", "A deleted message can't be pinned.");
+    const text = row.body.trim().slice(0, 1800) || "Photo";
+    body = `[msg:${row.id}] ${row.authorName}: ${text}`;
+  }
+  if (!body) throw new ChatActionError("BAD_REQUEST", "Type what to pin first.");
+  if (body.length > 2000) throw new ChatActionError("BAD_REQUEST", "That pin is too long.");
+  const active = await listChannelPins(db, channel);
+  if (input.messageId && active.some((pin) => pin.messageId === input.messageId)) throw new ChatActionError("CONFLICT", "That message is already pinned.");
+  if (active.length >= MAX_ACTIVE_PINS) throw new ChatActionError("CONFLICT", `There are already ${MAX_ACTIVE_PINS} pins. Remove one first.`);
+  await db.insert(channelPins).values({ channel, body, authorName: identity.name });
+  return { ok: true as const };
+}
+
+export async function removeChannelPin(db: Db, input: { pinId: number }, channel = COMMAND_CHANNEL) {
+  const [row] = await db.select({ id: channelPins.id, channel: channelPins.channel, dismissedAt: channelPins.dismissedAt })
+    .from(channelPins).where(eq(channelPins.id, input.pinId)).limit(1);
+  if (!row || row.channel !== channel || row.dismissedAt) throw new ChatActionError("NOT_FOUND", "That pin was already removed.");
+  await db.update(channelPins).set({ dismissedAt: new Date() }).where(eq(channelPins.id, input.pinId));
+  return { ok: true as const };
 }

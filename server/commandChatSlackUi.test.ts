@@ -18,6 +18,11 @@ vi.mock("@/lib/trpc", () => {
         sendDirectMessage: mutation(),
         markDirectMessagesRead: mutation(),
         uploadOpsPhoto: mutation(),
+        // Part 2: files, "Typing…" and "Seen".
+        uploadChatFile: mutation(),
+        setTyping: mutation(),
+        getTyping: { useQuery: () => ({ data: { typers: [] } }) },
+        directMessageSeen: { useQuery: () => ({ data: undefined }) },
         searchTeamChat: { useQuery: () => ({ data: [], isFetching: false, isError: false }) },
         directMessageConversation: { useQuery: () => ({ data: undefined, isLoading: true, isError: false }) },
       },
