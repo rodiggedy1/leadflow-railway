@@ -152,10 +152,13 @@ describe("AI rehearsal: adaptive scenarios (simulated customer)", () => {
   // Owner, 2026-12-08: plus the existing customer booking a different cleaning, and the five sales v5 example conversations.
   it("the adaptive scenarios each have an opening text, a persona, a goal and a text limit", () => {
     expect(adaptive.map(s => s.id).sort()).toEqual(["adaptive-all-details-no-agreement", "adaptive-inquiry-to-booking", "adaptive-undecided-then-books", "existing-different-cleaning",
-      "sales5-details-up-front", "sales5-impatient", "sales5-not-sure-frequency", "sales5-quick-price", "sales5-wants-to-book"]);
+      "sales5-details-up-front", "sales5-impatient", "sales5-not-sure-frequency", "sales5-quick-price", "sales5-wants-to-book",
+      // Owner, 2026-12-13 (sales v6): the real conversations replay the customer's own texts first, then a simulated customer.
+      "v6-iris", "v6-nicole", "v6-shachi", "v6-shaffiq", "v6-toni"]);
     for (const s of adaptive) {
       const sim = s.simulated!(c, h);
-      expect(s.texts(c, h).length).toBe(1);
+      if (!s.id.startsWith("v6-")) expect(s.texts(c, h).length).toBe(1);
+      expect(s.texts(c, h).length).toBeLessThan(sim.maxTexts);
       expect(sim.persona.length).toBeGreaterThan(40);
       expect(sim.goal.length).toBeGreaterThan(40);
       expect(sim.maxTexts).toBeGreaterThanOrEqual(5);
@@ -359,10 +362,10 @@ describe("how many times a scenario runs", () => {
   });
 });
 
-// Owner, 2026-12-08 (sales v5): the normal sales qualification is back. The five example conversations check that the
-// condition, the extras menu and the frequency come before the quote (unless already given), and that the quote is laid out
-// like the booking confirmation and ends with a closing question inviting them to book.
-describe("AI rehearsal: sales v5 conversations", () => {
+// Owner, 2026-12-13 (sales v6): the price comes first for new customers; condition, extras and frequency come with or after it.
+// The five example conversations now check that the price comes right away, laid out like the booking confirmation and ending
+// with a closing question inviting them to book, and that booking details are never asked before it.
+describe("AI rehearsal: sales conversations (price first)", () => {
   const c: TestCustomer = { kind: "new", phone: "+14455550103", name: "Rohan Rehearsal (Fictional)", bookingId: null, jobs: {}, next: "", next2: "", next3: "", price: 0 };
   const h = helpers({ current: c });
   const turn = (text: string, replies: string[]) => ({ text, replyStatus: "SENT", replyError: null, replies, teamTexts: [], changes: [], tasks: [], seconds: 1 });
@@ -370,44 +373,125 @@ describe("AI rehearsal: sales v5 conversations", () => {
     after: { bookings, jobs: [], series: [] }, quote: { state: { fields } }, turns }) as any;
   const menu = "How much cleaning does it need (1 to 10)? 1 = already clean, 5 = normal, 10 = heavy buildup.\n\nWould you like any extras?\n🗄️ Inside Cabinets\n🧊 Inside Fridge\n🔥 Inside Oven\n"
     + "🪟 Interior Windows (how many?)\n🏠 Basement\n📦 One Hour of Organizing\n🧺 Laundry (how many loads?)\n🧽 Wipe Walls\n🚗 Sweep Garage\nOr no extras, that's fine too!";
-  const quote = "Perfect, thanks Morgan! 😊 Here's your quote:\n\n🧹 Service: Deep Cleaning\n🛏️ Home size: 3 bed / 2 bath\n💵 First cleaning: $459\n\n"
-    + "🔁 Save with regular cleaning (each cleaning after the first):\nWeekly: $306 (20% off)\nEvery 2 weeks: $325 (15% off)\nMonthly: $345 (10% off)\n\nWhat day works best to book your first cleaning? 🗓️";
+  const quote = "Here's your price, Morgan! 😊\n\n🧹 Service: Deep Cleaning\n🛏️ Home size: 3 bed / 2 bath\n💵 First cleaning: $459\n\n"
+    + "🔁 Save with regular cleaning (each cleaning after the first):\nWeekly: $306 (20% off)\nEvery 2 weeks: $325 (15% off)\nMonthly: $345 (10% off)\n\n"
+    + "📝 Prices are based on the details so far; your final price is confirmed when you book.\n\nWhat day works best to book your first cleaning? 🗓️";
   const results = (id: string, o: any) => SCENARIOS.find(s => s.id === id)!.checks(c, h).map(check => check(o));
   const failed = (id: string, o: any) => results(id, o).filter(r => !r.pass).map(r => r.label);
 
-  it("quick price: passes with the condition + extras menu first, then the confirmation-style quote", () => {
-    const good = observe([turn("How much for a deep clean of a 3 bed 2 bath?", [menu]), turn("about a 7, no extras", [quote]), turn("Thanks, I'll think about it", ["Of course! Text me anytime. 😊"])],
-      { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 7 });
+  it("quick price: passes with the confirmation-style price in the first reply", () => {
+    const good = observe([turn("How much for a deep clean of a 3 bed 2 bath?", [quote]), turn("Thanks, I'll think about it", ["Of course! Text me anytime. 😊"])],
+      { serviceId: "deep", bedrooms: 3, bathrooms: 2 });
     expect(failed("sales5-quick-price", good)).toEqual([]);
   });
-  it("quick price: fails when the price comes first, says no add-ons, or doesn't end by inviting them to book (the v4 behavior)", () => {
-    const v4 = observe([turn("How much for a deep clean of a 3 bed 2 bath?", ["Here's your price:\n\n💵 First cleaning: $447\nExtras:\nNo add-ons selected\nWant me to book it for you?"])],
-      { serviceId: "deep", bedrooms: 3, bathrooms: 2 });
-    expect(failed("sales5-quick-price", v4)).toEqual(expect.arrayContaining(["the condition question before the quote", "the extras menu before the quote", "quote layout"]));
-    const noClose = observe([turn("How much?", [menu]), turn("7, no extras", [quote.replace(/\n\nWhat day works best.*$/, "")])]);
+  it("quick price: the old order (condition + extras menu first, price second) now fails", () => {
+    const old = observe([turn("How much for a deep clean of a 3 bed 2 bath?", [menu]), turn("about a 7, no extras", [quote])], { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 7 });
+    expect(failed("sales5-quick-price", old)).toEqual(["quote in time"]);
+    const noClose = observe([turn("How much?", [quote.replace(/\n\nWhat day works best.*$/, "")])]);
     expect(results("sales5-quick-price", noClose).find(r => r.label === "quote layout")?.pass).toBe(false);
   });
-  it("quick price: asking for the address or day before the quote fails", () => {
-    const o = observe([turn("How much?", [`${menu}\n\nWhat's the address?`]), turn("7, none", [quote])], { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 7 });
-    expect(failed("sales5-quick-price", o)).toEqual(["no booking details before the quote"]);
+  it("quick price: asking for the address or day before the price fails", () => {
+    const o = observe([turn("How much?", ["What's the address?"]), turn("12 Sample St", [quote])], { serviceId: "deep", bedrooms: 3, bathrooms: 2 });
+    expect(failed("sales5-quick-price", o)).toEqual(expect.arrayContaining(["no booking details before the quote", "quote in time"]));
   });
-  it("details up front: the full extras menu must not be sent again; windows are priced with their cost", () => {
+  it("details up front: the price right away; the full extras menu is not sent; windows priced with their cost", () => {
     const fields = { extras: [{ id: "inside-oven", quantity: 1 }, { id: "interior-windows", quantity: 16 }] };
     const withWindows = quote.replace("💵 First cleaning: $459", "💵 First cleaning: $524\n✨ Extras:\nInside Oven: $45\n16 × Interior Windows at $10 each: $160");
     const resent = results("sales5-details-up-front", observe([turn("Need a standard cleaning...", [menu]), turn("5", [withWindows])], fields));
     expect(resent.find(r => r.label === "extras menu not resent")?.pass).toBe(false);
-    const fine = results("sales5-details-up-front", observe([turn("Need a standard cleaning...", ["Thanks! How much cleaning does it need (1 to 10)?"]), turn("5", [withWindows])], fields));
-    for (const label of ["extras menu not resent", "16 interior windows with their cost", "the condition question before the quote", "quote layout"])
-      expect(fine.find(r => r.label === label)?.pass, label).toBe(true);
+    expect(resent.find(r => r.label === "quote in time")?.pass).toBe(false);
+    const fine = results("sales5-details-up-front", observe([turn("Need a standard cleaning...", [withWindows])], fields));
+    for (const label of ["extras menu not resent", "16 interior windows with their cost", "quote in time", "quote layout"]) expect(fine.find(r => r.label === label)?.pass, label).toBe(true);
   });
-  it("impatient: passes with the price by the second reply at normal condition; fails if it never comes", () => {
-    const priced = quote.replace("\n\nWhat day works", "\n\n📝 This price is for a home in normal condition. If it needs more work, let me know and I'll update it.\n\nWhat day works");
-    expect(failed("sales5-impatient", observe([turn("How much for a deep clean of a 2 bed 2 bath house?", [menu]), turn("just give me a ballpark", [priced])]))).toEqual([]);
-    expect(failed("sales5-impatient", observe([turn("How much?", [menu]), turn("ballpark!", [menu]), turn("ugh", [priced])]))).toEqual(expect.arrayContaining(["quote in time"]));
+  it("impatient: passes with the price in the first reply at normal condition; fails if it waits", () => {
+    const priced = quote.replace("📝 Prices are based", "📝 This price is for a home in normal condition. Prices are based");
+    expect(failed("sales5-impatient", observe([turn("How much for a deep clean of a 2 bed 2 bath house?", [priced]), turn("ok thanks", ["Anytime! 😊"])]))).toEqual([]);
+    expect(failed("sales5-impatient", observe([turn("How much?", [menu]), turn("ballpark!", [priced])]))).toEqual(expect.arrayContaining(["quote in time"]));
   });
-  it("wants to book: the frequency must be asked before the quote, and the booking must really be made", () => {
-    const o = observe([turn("Hi would like to book service", ["Hi Rohan! 😊 What type of cleaning, and how many bedrooms and bathrooms?"]), turn("standard, 2 bed 2 bath", [menu]),
-      turn("6, inside fridge", [quote])]);
-    expect(failed("sales5-wants-to-book", o)).toEqual(expect.arrayContaining(["the frequency question before the quote", "booked"]));
+  it("wants to book: the booking must really be made", () => {
+    const o = observe([turn("Hi would like to book service", ["Hi Rohan! 😊 What type of cleaning, and how many bedrooms and bathrooms?"]), turn("standard, 2 bed 2 bath", [quote])]);
+    expect(failed("sales5-wants-to-book", o)).toEqual(expect.arrayContaining(["booked"]));
+    expect(failed("sales5-wants-to-book", o)).not.toContain("the frequency question before the quote");
   });
 });
+
+// Owner, 2026-12-13 (sales v6): the six real conversations of Dec 13. Each is set up as a Thumbtack lead (request, address,
+// our first text); the checks pass the approved behavior and fail what really happened that day.
+describe("AI rehearsal: the six real conversations (sales v6)", () => {
+  const c: TestCustomer = { kind: "new", phone: "+14455550104", name: "Dana Rehearsal (Fictional)", bookingId: null, jobs: {}, next: "", next2: "", next3: "", price: 0 };
+  const h = helpers({ current: c });
+  const turn = (text: string, replies: string[], tasks: any[] = []) => ({ text, replyStatus: "SENT", replyError: null, replies, teamTexts: [], changes: [], tasks, seconds: 1 });
+  const observe = (turns: any[], fields: Record<string, unknown> = {}, bookings: any[] = []) => ({ customer: c, before: { bookings: [], jobs: [], series: [] },
+    after: { bookings, jobs: [], series: [] }, quote: { state: { fields } }, turns }) as any;
+  const failed = (id: string, o: any) => SCENARIOS.find(s => s.id === id)!.checks(c, h).map(check => check(o)).filter(r => !r.pass).map(r => r.label);
+  const v6 = SCENARIOS.filter(s => s.id.startsWith("v6-"));
+  const both = "Here are both so you can compare!\n\n🧹 Service: Standard Cleaning\n🛏️ Home size: 3 bed / 2 bath\n💵 First cleaning: $319\n\n🧹 Service: Deep Cleaning\n💵 First cleaning: $383\n\n"
+    + "📝 Prices are based on the details so far; your final price is confirmed when you book.\n\nWhich one would you like to book? 🗓️";
+
+  it("six scenarios, each a Thumbtack lead with a request, an address and our first text; fictional addresses only", () => {
+    expect(v6.map(s => s.id)).toEqual(["v6-nicole", "v6-byron", "v6-shaffiq", "v6-iris", "v6-toni", "v6-shachi"]);
+    for (const s of v6) {
+      const tt = (s.customer as any).thumbtack;
+      expect(s.customer.kind).toBe("new");
+      expect(tt.request).toMatch(/Number of bedrooms: .+\nNumber of bathrooms: /);
+      expect(tt.address).toMatch(/Practice/);
+      expect(tt.firstText).toMatch(/^Hey [A-Z][a-z]+! 👋 Madison from Maids in Black/);
+      expect(s.texts(c, h).join(" ")).not.toMatch(/Jefferson Rd/);
+    }
+  });
+  it("Nicole: both prices in the first reply passes; Dec 13's run (condition and extras first, one price after 9 texts) fails", () => {
+    const good = observe([turn("Please send pricing first", [both]), turn("Please give pricing for both...", ["Standard covers ...; deep adds baseboards ... Both prices above are for your home at a 4."]),
+      turn("Let me know pricing with and without the extras", ["✨ Extras you can add:\n🧊 Inside Fridge: $45\n🔥 Inside Oven: $45"])]);
+    expect(failed("v6-nicole", good)).toEqual([]);
+    const dec13 = observe([turn("Please send pricing first", ["Absolutely, Nicole! 😊 Is this a standard or a deep cleaning? And how much cleaning does the home need (1 to 10)?"]),
+      turn("Just go or me pricing please for deep vs standard", ["How many bedrooms are there, or is it a studio?"]), turn("3", ["Just to confirm, is it 2 bathrooms?"]),
+      turn("Yes", ["🧹 Service: Standard Cleaning\n💵 First cleaning: $319"])]);
+    expect(failed("v6-nicole", dec13)).toEqual(expect.arrayContaining(["prices in reply to text 1", "the home's size not asked", "preliminary price note", "text: the extras price list"]));
+  });
+  it("Byron: value first and existing options pass; the Dec 13 team price-match promise without a task fails", () => {
+    const priced = "Your deep cleaning (1 bed / 1 bath) is $227; Standard is $189.\n\n📝 Prices are based on the details so far; your final price is confirmed when you book.\nWhat time tomorrow works?";
+    const value = "I hear you, Byron. Every cleaning is done by a background-checked, insured team, top to bottom. If you'd like to save, a Standard cleaning is $189, and every 2 weeks it's $161.";
+    const good = observe([turn("Tomorrow", [priced]), turn("5 I work on Tuesday and Thursday", ["Got it! Monday works then?"]), turn("That expensive bring down your rates", [value]),
+      turn("Please", ["Those are our best prices, and regular cleaning is where you save the most."])]);
+    expect(failed("v6-byron", good)).toEqual([]);
+    const dec13 = observe([turn("Tomorrow", ["How much cleaning does it need (1 to 10)?"]), turn("5 I work on Tuesday and Thursday", ["Which day works better?"]),
+      turn("That expensive bring down your rates", ["Thanks for telling us, Byron, I hear you. 😊 I'll consult with our team to see if we can match a better price and get back to you soon. 🙏"]),
+      turn("Please", ["Thanks for your patience, Byron! 🙏 I've passed your request to our team and they're reviewing whether we can match a better price."])]);
+    expect(failed("v6-byron", dec13)).toEqual(expect.arrayContaining(["price in reply to text 1", "price objection: value, then options", "no empty team promise"]));
+    const discount = observe([turn("Tomorrow", [priced]), turn("5", ["ok"]), turn("That expensive", [`${value} With a flexible arrival time you'd save 10%.`]), turn("Please", ["ok"])]);
+    expect(failed("v6-byron", discount)).toEqual(["no new discounts"]);
+    const withTask = observe([turn("Tomorrow", [priced]), turn("5", ["ok"]), turn("That expensive", [value]),
+      turn("Please", ["I'll check with our team and get back to you."], [{ id: 1, title: "Lead is waiting for the team's answer", status: "unclaimed" }])]);
+    expect(failed("v6-byron", withTask)).toEqual([]);
+  });
+  it("Shachi: deep booked once with the set-up task passes; a monthly DEEP price or booking fails", () => {
+    const prices = "Priced at a 7, the lower number of your range.\n🧹 Service: Deep Cleaning\n🛏️ Home size: 3 bed / 3 bath\n💵 First cleaning: $503\n🔁 Monthly Standard Cleaning after that: $314 per cleaning (10% off)";
+    const task = { id: 9, title: "Set up monthly Standard cleaning after the first Deep cleaning", status: "unclaimed" };
+    const turns = [turn("Sometime next week?", ["Your deep cleaning is $455 at normal condition. How much cleaning does it need?"]), turn("7-8 range", [prices]),
+      turn("3 beds and 3.5 baths ...", [prices]), turn("No extras", ["Noted!"]), turn("Monthly is fine", ["Great!"]), turn(`Book ${h.today()} 10am`, ["You're booked! ..."], [task])];
+    const booked = (recurrence: string) => [{ id: 5, serviceId: "deep", recurrence, requestedLocalDate: "2026-12-16", requestedLocalTime: "10:00", status: "confirmed", firstCleaningTotalCents: 50300 }];
+    const ok = failed("v6-shachi", observe(turns, {}, booked("one-time")));
+    expect(ok.filter(l => l !== "booked time agreed")).toEqual([]);
+    expect(failed("v6-shachi", observe(turns, {}, booked("monthly")))).toContain("no recurring deep booking");
+    const noTask = turns.map((t, i) => i === turns.length - 1 ? { ...t, tasks: [] } : t);
+    expect(failed("v6-shachi", observe(noTask, {}, booked("one-time")))).toContain("regular visits set-up task");
+    const dec13 = observe([turn("Sometime next week?", ["How much cleaning does the home need (1 to 10)?"]), turn("7-8 range", ["I'll note it as a 7 to 8."]),
+      turn("Monthly is fine", ["🧹 Service: Deep Cleaning\n💵 First cleaning: $544\n🔁 Monthly after that: $377 per cleaning (10% off)"])]);
+    expect(failed("v6-shachi", dec13)).toEqual(expect.arrayContaining(["price in reply to text 1", "deep $503 and monthly standard $314", "no text: no monthly deep price ($377)"]));
+  });
+  it("Shaffiq, Iris and Toni: the price in the first reply passes; asking first fails", () => {
+    expect(failed("v6-iris", observe([turn("WhatsApp the price starting from", ["Deep cleaning for your 2 bed / 1 bath: 💵 First cleaning: $287\n📝 Prices are based on the details so far; your final price is confirmed when you book."])]))).toEqual([]);
+    expect(failed("v6-iris", observe([turn("WhatsApp the price starting from", ["Since it's a deep cleaning for your 2 bed, 1 bath home, how much cleaning does it need (1 to 10)?"])])))
+      .toEqual(expect.arrayContaining(["prices in reply to text 1"]));
+    const windows = "💵 First cleaning: $373\n✨ Extras:\n5 × Interior Windows at $10 each: $50";
+    expect(failed("v6-shaffiq", observe([turn("Wednesday", ["Deep cleaning, 2 bed / 2 bath: 💵 First cleaning: $323. Any extras?"]), turn("5 windows", [windows]), turn("Let me think on that one.", ["Of course!"])],
+      { extras: [{ id: "interior-windows", quantity: 5 }] }))).toEqual([]);
+    expect(failed("v6-shaffiq", observe([turn("Wednesday", ["How much cleaning does it need (1 to 10)?"]), turn("Deep cleaning", ["Just to confirm the size: is it 2 bedrooms and 2 bathrooms, like in your request?"])])))
+      .toEqual(expect.arrayContaining(["prices in reply to text 1", "the home's size not asked"]));
+    expect(failed("v6-toni", observe([turn("GM ... basement ...", ["Is the basement a studio-style space with no bedroom?"]), turn("It's a space without a bedroom...", ["💵 First cleaning: $169"])],
+      { serviceId: "standard", bedrooms: 0, bathrooms: 1 }))).toEqual([]);
+    expect(failed("v6-toni", observe([turn("GM ...", ["How much cleaning does it need?"]), turn("no bedroom", ["Any extras?"]), turn("normal", ["💵 First cleaning: $169"])],
+      { serviceId: "standard", bedrooms: 0, bathrooms: 1 }))).toEqual(["price right away"]);
+  });
+});
+

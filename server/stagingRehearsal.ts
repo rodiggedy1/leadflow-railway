@@ -15,15 +15,18 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { sql } from "drizzle-orm";
-import { bookingAssignments, bookings, bookingSeries, cleanerProfiles, leadflowJobs, schedulingTeams } from "../drizzle/schema";
+import { bookingAssignments, bookings, bookingSeries, cleanerProfiles, conversationSessions, leadflowJobs, madisonSmsDrafts, schedulingTeams } from "../drizzle/schema";
 import { createPublicBookingPriceSnapshot } from "../shared/publicBookingPricing";
 import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "./leadflowJobsService";
 import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "./bookingLifecycleService";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 
 // ───────────────────────── types (scenarios use these) ─────────────────────────
+/** A new customer who came in through Thumbtack (owner, 2026-12-13, sales v6 replays): their request as Thumbtack sends it,
+ * the address they gave, and the first text we sent them. Set up exactly as the Thumbtack first-response step saves a lead. */
+export interface ThumbtackLeadSpec { name: string; request: string; address: string; firstText: string; serviceType?: string; bedrooms?: string; bathrooms?: string }
 export type CustomerSpec =
-  | { kind: "new" }
+  | { kind: "new"; thumbtack?: ThumbtackLeadSpec }
   | { kind: "past" }
   | { kind: "one-time"; inDays?: number; on?: { weekday: number; from: number }; time?: string; extras?: Array<{ id: string; quantity: number }> }
   | { kind: "weekly"; inDays?: number };
@@ -312,7 +315,7 @@ export async function makeCustomer(db: Db, spec: CustomerSpec, phone: string, te
   const today = getEasternBusinessDate(), now = new Date();
   const name = { new: "Dana Rehearsal", past: "Otto Rehearsal", "one-time": "Rita Rehearsal", weekly: "Nora Rehearsal" }[spec.kind] + " (Fictional)";
   const base: TestCustomer = { kind: spec.kind, phone, name, bookingId: null, jobs: {}, next: "", next2: "", next3: "", price: 0 };
-  if (spec.kind === "new") return base;
+  if (spec.kind === "new") { if (spec.thumbtack) await thumbtackLead(db, phone, spec.thumbtack); return base; }
   const time = spec.kind === "one-time" ? spec.time ?? "10:00" : "10:00";
   const recurrence = spec.kind === "weekly" ? "weekly" : "one-time";
   const extras = spec.kind === "one-time" ? spec.extras ?? [] : [];
@@ -350,10 +353,27 @@ export async function makeCustomer(db: Db, spec: CustomerSpec, phone: string, te
   }
   return c;
 }
+/** The same records the Thumbtack first-response step saves for a new lead (claudeThumbtackFirstResponseStore.ts): the
+ * conversation (source thumbtack, with our first text in it) and the first-response record holding the customer's request.
+ * Both carry this run's fictional phone number, so the usual cleanup removes them. */
+async function thumbtackLead(db: Db, phone: string, lead: ThumbtackLeadSpec) {
+  const now = new Date(), sentAt = Date.now() - 60_000;
+  const history = [{ role: "assistant", content: lead.firstText, ts: sentAt, senderName: "Madison", opMsgId: `RHTT${sentAt}${digits(phone)}` }];
+  const [inserted] = await db.insert(conversationSessions).values({ leadPhone: phone, leadName: lead.name, stage: "AVAILABILITY",
+    serviceType: lead.serviceType ?? null, bedrooms: lead.bedrooms ?? null, bathrooms: lead.bathrooms ?? null, extras: "[]", address: lead.address,
+    messageHistory: JSON.stringify(history), leadSource: "thumbtack", barkQA: "Thumbtack ID: rehearsal",
+    lastMessageText: lead.firstText.slice(0, 255), lastMessageTs: sentAt, lastMessageRole: "assistant", messageCount: 1 } as any) as any;
+  const sessionId = Number(inserted.insertId);
+  if (!Number.isSafeInteger(sessionId) || sessionId <= 0) throw new Error("The practice Thumbtack conversation was not saved.");
+  await db.insert(madisonSmsDrafts).values({ inboundOpenPhoneId: `rehearsal-thumbtack-${digits(phone)}-${sentAt}`, sessionId, fromPhone: phone,
+    senderName: lead.name, senderType: "customer", status: "SENT", capability: "claude_thumbtack_first_response_v1", capabilityVersion: 1,
+    capabilityResult: { phase: "sent", rehearsal: true }, originalMessage: lead.request, observations: [], suggestedActions: [], followUps: [],
+    sendPolicyMode: "automatic", sendPolicyEnabled: 1, sendPolicyEvaluatedAt: now, createdAt: now, updatedAt: now } as any);
+}
 async function snapshot(db: Db, phone: string): Promise<Snapshot> {
   const forms = [phone, phone.slice(2), phone.slice(1)];
   const list = sql.join(forms.map(v => sql`${v}`), sql`, `);
-  const books = await q(db, sql`SELECT id, status, recurrence, requestedLocalDate, requestedLocalTime, firstCleaningTotalCents, futureVisitTotalCents, extras FROM bookings WHERE customerPhone IN (${list}) ORDER BY id`);
+  const books = await q(db, sql`SELECT id, status, serviceId, recurrence, requestedLocalDate, requestedLocalTime, firstCleaningTotalCents, futureVisitTotalCents, extras FROM bookings WHERE customerPhone IN (${list}) ORDER BY id`);
   const jobs = await q(db, sql`SELECT id, bookingId, jobDate, serviceDateTime, bookingStatus, jobTotalCents, extras, customerNotes, teamName FROM leadflow_jobs WHERE customerPhone IN (${list}) ORDER BY jobDate, id`);
   const series = books.length ? await q(db, sql`SELECT bookingId, status, frequency FROM booking_series WHERE bookingId IN (${sql.join(books.map(b => sql`${Number(b.id)}`), sql`, `)})`) : [];
   return { bookings: books.map(b => ({ ...b, id: Number(b.id) })), jobs: jobs.map(j => ({ ...j, id: Number(j.id), serviceDateTime: j.serviceDateTime instanceof Date ? j.serviceDateTime.toISOString() : String(j.serviceDateTime) })), series };

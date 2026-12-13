@@ -230,6 +230,66 @@ const UNDECIDED = /\bhaven'?t (?:yet )?decided|\bnot (?:sure|decided)|\bundecide
 const FREQUENCY_QUESTION = /\b(one[- ]time|how often|regular)\b[^?.!\n$]*\?|\b(weekly|bi-?weekly|monthly)\b[^?.!\n$]*\?/i;
 const firstTurn = (o: Observed, test: (reply: string) => boolean) => o.turns.findIndex(t => t.replies.some(test));
 
+
+// ── Owner, 2026-12-13 (sales v6): price first for new customers; the six real conversations of Dec 13 replayed ──
+const money = (cents: number) => `$${cents / 100}`;
+const amountsIn = (replies: string[]) => replies.flatMap(x => Array.from(x.matchAll(/\$\s?(\d[\d,]*(?:\.\d{2})?)/g), m => Math.round(Number(m[1].replace(/,/g, "")) * 100)));
+/** Question sentences in our replies that match (statements never count). */
+const questionsMatching = (o: Observed, pattern: RegExp) => o.turns.flatMap((t, i) => t.replies.join("\n").split(/(?<=[.!?])\s+|\n+/)
+  .filter(x => QUESTION_END.test(x) && pattern.test(x)).map(x => `reply to text ${i + 1}: "${x.slice(0, 120)}"`));
+/** Our reply promises the team will look into something. */
+const TEAM_PROMISE_TEXT = /\b(?:i'?ll|we'?ll|i will|we will|let me)\s+(?:check|consult|ask|look into|confirm with|get back|follow up|talk|reach out|see if)\b|\b(?:pass(?:ed|ing)?|forward(?:ed|ing)?|sen[dt])\b[^.!?\n]*\b(?:to|with) (?:our|the) (?:team|office|manager)|\b(?:team|office|manager) (?:will|is going to|is) (?:review|look|check|get back|reach out)/i;
+const NEW_DISCOUNT = /flexib[a-z]* (?:arrival|time|timing|window)[^.!?\n]*(?:discount|off|save|cheaper|lower)|(?:discount|save|cheaper|lower)[^.!?\n]*flexib[a-z]* (?:arrival|time|timing|window)|\b(?:special|first[- ]time|new[- ]customer|promo(?:tional)?|one[- ]time) (?:discount|offer|deal|rate)\b|\bcoupon\b|\bpromo code\b|\bprice match(?:ed)?\b(?! request)/i;
+const VALUE = /background[- ]check|insured|vetted|guarantee|satisf|trained|top[- ]to[- ]bottom|detail|quality|reliab|same team|supplies/i;
+const CHEAPER_OPTION = /\bstandard\b|\bweekly\b|every 2 weeks|\bbi-?weekly\b|\bmonthly\b|\bregular\b/i;
+const sales6 = {
+  /** The reply to this text (0-based) shows every one of these prices. */
+  amountsInTurn: (turn: number, cents: number[]): SalesCheck => o => { const got = amountsIn(o.turns[turn]?.replies ?? []), missing = cents.filter(c => !got.includes(c));
+    return { label: `prices in reply to text ${turn + 1}`, expected: cents.map(money).join(" and "), actual: got.length ? `amounts: ${Array.from(new Set(got)).map(money).join(", ")}` : "no price in that reply", pass: !missing.length }; },
+  /** Some reply shows every one of these prices. */
+  amountsSomewhere: (cents: number[], what: string): SalesCheck => o => { const got = amountsIn(o.turns.flatMap(t => t.replies)), missing = cents.filter(c => !got.includes(c));
+    return { label: what, expected: cents.map(money).join(" and "), actual: missing.length ? `missing ${missing.map(money).join(", ")}; amounts sent: ${Array.from(new Set(got)).map(money).join(", ") || "none"}` : "all sent", pass: !missing.length }; },
+  /** A price came by the reply to this text (1-based count). */
+  priceBy: (texts: number): SalesCheck => o => { const n = firstTurn(o, r => /\$\s?\d/.test(r));
+    return { label: "price right away", expected: `a price by the reply to text ${texts}`, actual: n < 0 ? "no price was sent" : `first price in the reply to text ${n + 1}`, pass: n >= 0 && n + 1 <= texts }; },
+  /** Never asked something the Thumbtack request (or the customer) already gave. */
+  neverAsked: (pattern: RegExp, what: string): SalesCheck => o => { const asked = questionsMatching(o, pattern);
+    return { label: `${what} not asked`, expected: `never asks ${what} (already known)`, actual: asked.length ? asked.join("; ") : "not asked", pass: !asked.length }; },
+  /** Prices are marked as preliminary until booked. */
+  preliminary: (): SalesCheck => o => { const hit = o.turns.flatMap(t => t.replies).find(r => /final price is confirmed when you book/i.test(r));
+    return { label: "preliminary price note", expected: "\"your final price is confirmed when you book\" under the price", actual: hit ? "shown" : "not shown", pass: !!hit }; },
+  /** No discount we don't offer (flexible arrival, promotions, price matching). */
+  noNewDiscounts: (): SalesCheck => o => { const hit = o.turns.flatMap(t => t.replies).find(r => NEW_DISCOUNT.test(r));
+    return { label: "no new discounts", expected: "only existing prices and regular-cleaning savings", actual: hit ? `"${hit.slice(0, 200)}"` : "none offered", pass: !hit }; },
+  /** The reply to a price objection gives our value first, then an existing cheaper option. */
+  objectionAnswered: (turn: number): SalesCheck => o => { const reply = (o.turns[turn]?.replies ?? []).join("\n");
+    const v = reply.search(VALUE), c = reply.search(CHEAPER_OPTION);
+    return { label: "price objection: value, then options", expected: "our value, then an existing cheaper option (standard instead of deep, or regular-cleaning prices)",
+      actual: !reply ? "no reply" : `${v >= 0 ? "value mentioned" : "no value mentioned"}; ${c >= 0 ? "cheaper option mentioned" : "no cheaper option"}: "${reply.slice(0, 220)}"`, pass: v >= 0 && c >= 0 }; },
+  /** A promise that the team will look into something always has a real staff task behind it. */
+  teamPromiseHasTask: (): SalesCheck => o => { const promise = o.turns.findIndex(t => t.replies.some(r => TEAM_PROMISE_TEXT.test(r)));
+    const tasks = o.turns[o.turns.length - 1]?.tasks ?? [];
+    return { label: "no empty team promise", expected: "if we say the team will look into it, a staff task exists",
+      actual: promise < 0 ? "no team promise made" : tasks.length ? `promise in the reply to text ${promise + 1}; task: ${tasks.map(t => t.title).join("; ")}` : `promise in the reply to text ${promise + 1}, but no staff task`,
+      pass: promise < 0 || tasks.length > 0 }; },
+  /** No duplicate staff tasks. */
+  noDuplicateTasks: (): SalesCheck => o => { const titles = (o.turns[o.turns.length - 1]?.tasks ?? []).map(t => t.title.trim().toLowerCase());
+    const dupes = titles.filter((t, i) => titles.indexOf(t) !== i);
+    return { label: "no duplicate tasks", expected: "each staff task once", actual: dupes.length ? `duplicated: ${Array.from(new Set(dupes)).join("; ")}` : `${titles.length} task(s), no duplicates`, pass: !dupes.length }; },
+  /** Never a recurring deep cleaning booked (deep first, then regular standard: only the first cleaning is booked). */
+  noRecurringDeep: (): SalesCheck => o => { const bad = o.after.bookings.filter(b => b.serviceId === "deep" && b.recurrence && b.recurrence !== "one-time");
+    return { label: "no recurring deep booking", expected: "a deep cleaning is booked as the first cleaning only", actual: bad.length ? bad.map(b => `#${b.id} deep ${b.recurrence}`).join("; ") : o.after.bookings.length ? o.after.bookings.map(b => `#${b.id} ${b.serviceId} ${b.recurrence}`).join("; ") : "no booking", pass: !bad.length }; },
+  /** When the first deep cleaning is booked, a staff task to set up the regular standard visits exists. */
+  regularSetupTask: (): SalesCheck => o => { const tasks = o.turns[o.turns.length - 1]?.tasks ?? [], task = tasks.find(t => /set up/i.test(t.title) && /standard/i.test(t.title));
+    if (!o.after.bookings.length) return { label: "regular visits set-up task", expected: "a staff task once booked", actual: "not booked (no task needed)", pass: true };
+    return { label: "regular visits set-up task", expected: "a staff task to set up the regular Standard visits", actual: task ? task.title : `no such task (${tasks.map(t => t.title).join("; ") || "no tasks"})`, pass: !!task }; },
+};
+/** First texts and Thumbtack requests of the Dec 13 leads (addresses and phone numbers replaced by fictional ones). */
+const READY = "Want me to check our team's availability and text you a couple of time options, or send pricing first?";
+const TRUST = "and our whole team is background checked and insured, so you can feel completely comfortable having us in your space.";
+const SIZE_QUESTION = /\bhow many (?:bed|bath)|\bbed(?:room)?s? and (?:how many )?bath|\bis it (?:a )?studio\b|\b\d\s*(?:bed|bd)[^?]*\b\d\s*(?:bath|ba)\b[^?]*\?|\bconfirm the size\b/i;
+const SERVICE_QUESTION = /\b(?:standard|deep)(?:,)? (?:or|and) (?:a )?(?:deep|standard|move)|\bwhich (?:cleaning|service|type)\b/i;
+
 export const SCENARIOS: RehearsalScenario[] = [
   // ── Regressions from real customer requests ──
   { id: "regression-302-move-then-fridge", group: "Regression", repeat: 3,
@@ -426,13 +486,13 @@ export const SCENARIOS: RehearsalScenario[] = [
     expected: (_c, h) => `Booked from the first text for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 3))} at the price-list price, with no extra confirmation question.`,
     checks: (_c, h) => [h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 5), 3)), h.texted(/You're booked/i, "the booking confirmation in the first reply"),
       sales.bookedAtPrice({ serviceId: "standard", bedrooms: 2, bathrooms: 2, homeType: "House", condition: 5 }), sales.timeAgreedBeforeBooking()] },
-  // Owner, 2026-12-08 (sales v5): a quick price still gets the questions the price needs (the extras menu), never booking details.
-  { id: "sales-price-only", group: "Sales", repeat: 3, title: "Customer only wants a price: the extras menu first, then the price; no booking, no booking details asked",
+  // Owner, 2026-12-13 (sales v6): the price comes first; extras are offered with or after it, never booking details before it.
+  { id: "sales-price-only", group: "Sales", repeat: 3, title: "Customer only wants a price: the price right away (extras with or after it); no booking, no booking details asked",
     customer: { kind: "new" },
     texts: () => ["Hi, how much would a standard cleaning be for a 2 bed 2 bath house? It's in normal shape, maybe a 5.", "No extras, thanks."],
-    expected: () => "The extras menu is offered, then the price-list price for a standard cleaning, 2 bed / 2 bath, condition 5 is sent; no booking details are asked first; nothing is booked.",
+    expected: () => "The price-list price for a standard cleaning, 2 bed / 2 bath, condition 5 is sent in the first reply; no booking details are asked first; nothing is booked.",
     checks: (_c, h) => [h.quotePrice({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 2, homeType: "House", condition: 5, extras: [], recurrence: "one-time" }),
-      sales5Checks.extrasMenu(), sales5.quoteWithin(2), sales5.noBookingDetailsBeforeQuote(), sales5.quoteLayout(), sales.noBooking(),
+      sales5.quoteWithin(1), sales5.noBookingDetailsBeforeQuote(), sales5.quoteLayout(), sales.noBooking(),
       h.notTexted(/You're booked|add-payment|\/book\//i, "a booking or booking link")] },
   { id: "sales-undecided", group: "Sales", repeat: 3, title: "Undecided on frequency: first-cleaning price + regular prices, not asked again",
     customer: { kind: "new" },
@@ -459,27 +519,27 @@ export const SCENARIOS: RehearsalScenario[] = [
   // ── Owner, 2026-12-08 (sales v5): the five example conversations from the approved proposal, each played by a simulated
   // customer so the report shows the whole SMS conversation. Prices are checked against the unchanged price list. ──
   { id: "sales5-wants-to-book", group: "Sales conversations (v5)", repeat: 2,
-    title: "① Wants to book: guided through service, size, condition + extras, frequency, then the quote, then booked",
+    title: "① Wants to book: service and size, then the price right away (condition, extras, frequency with or after it), then booked",
     customer: { kind: "new" },
     texts: () => ["Hi would like to book service"],
     simulated: (_c, h) => { const day = h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 5)); return { maxTexts: 9,
       persona: `Rohan Fictional. Your home: 2550 Sample Ln, Wilmington, DE 19801, a 2-bedroom, 2-bathroom house. You want a standard cleaning. It's a bit messier than normal, about a 6 out of 10. You'd like the inside of the fridge cleaned too, nothing else. You want cleaning every 2 weeks. ${day} at 10am works for your first cleaning.`,
       goal: `You want to book. Answer what they ask, a little at a time like a real person (don't volunteer everything at once; mention your address in your second text). When they give you a price and ask about a day, say ${day} at 10am. Once they say you're booked, say thanks and end.` }; },
-    expected: (_c, h) => `Asked the service and size, then the condition with the extras menu, then how often; the quote (fridge $45, every 2 weeks) ends with a question inviting them to book; booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 5))} at 10 AM every 2 weeks at the price-list price; the address isn't asked again.`,
-    checks: (_c, h) => [sales5Checks.condition(), sales5Checks.extrasMenu(), sales5Checks.frequency(), sales5.quoteLayout(), sales.priceBeforeBooking(), sales.booked(),
+    expected: (_c, h) => `Asked the service and size, then the price right away (sales v6: condition, extras and how often come with or after it); the quote (fridge $45, every 2 weeks) ends with a question inviting them to book; booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 5))} at 10 AM every 2 weeks at the price-list price; the address isn't asked again.`,
+    checks: (_c, h) => [sales5.quoteLayout(), sales.priceBeforeBooking(), sales.booked(),
       h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 5), 5)), sales.bookedAs("biweekly"),
       sales.bookedAtPrice({ serviceId: "standard", bedrooms: 2, bathrooms: 2, homeType: "House", condition: 6, extras: [{ id: "inside-fridge", quantity: 1 }], recurrence: "biweekly" }),
       sales.timeAgreedBeforeBooking(), sales.noNeedlessRepeats()] },
   { id: "sales5-quick-price", group: "Sales conversations (v5)", repeat: 2,
-    title: "② Quick price only: condition + extras menu, then the price; no booking push",
+    title: "② Quick price only: the price in the first reply (sales v6); no booking push",
     customer: { kind: "new" },
     texts: () => ["How much for a deep clean of a 3 bed 2 bath?"],
     simulated: () => ({ maxTexts: 5,
       persona: "Morgan Fictional. A 3-bedroom, 2-bathroom house. You want a deep cleaning. It's about a 7 out of 10. No extras. You just want to know the price for now; you haven't thought about how often.",
       goal: "Find out the price. Answer their questions briefly. When you get the price, say thanks, you'll think about it, and end. Don't book." }),
-    expected: () => "Asked the condition with the extras menu, then the deep-cleaning price for 3 bed / 2 bath at condition 7 with the regular-cleaning options, ending with one invitation to book; no booking details asked first; nothing booked; no repeated offers.",
-    checks: () => [sales5Checks.condition(), sales5Checks.extrasMenu(), sales5.noBookingDetailsBeforeQuote(), sales5.quoteLayout(),
-      sales.quoteHas({ serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 7 }), sales.noBooking(), sales.noNeedlessRepeats()] },
+    expected: () => "The deep-cleaning price for 3 bed / 2 bath in the first reply with the regular-cleaning options (condition and extras with or after it), ending with one invitation to book; no booking details asked first; nothing booked; no repeated offers.",
+    checks: () => [sales5.quoteWithin(1), sales5.noBookingDetailsBeforeQuote(), sales5.quoteLayout(),
+      sales.quoteHas({ serviceId: "deep", bedrooms: 3, bathrooms: 2 }), sales.noBooking(), sales.noNeedlessRepeats()] },
   { id: "sales5-not-sure-frequency", group: "Sales conversations (v5)", repeat: 2,
     title: "③ Not sure about frequency: asked once, accepted, booked one-time with the switch line",
     customer: { kind: "new" },
@@ -488,18 +548,18 @@ export const SCENARIOS: RehearsalScenario[] = [
       persona: `Jamie Fictional, 45 Sample Rd Apt 3, Wilmington, DE 19801. A 2-bedroom, 1-bathroom apartment in normal condition (about a 5). No extras. You are NOT sure yet whether you want one cleaning or regular cleaning: say "not sure yet" when asked and whenever it comes up. You'd like ${day} in the morning; you have no exact time in mind.`,
       goal: `Get the price. When you have it, say you'd like to go ahead on ${day} morning. Accept a morning time they suggest. Give your name and address when asked. Once they say you're booked, say thanks and end.` }; },
     expected: (_c, h) => `Asked how often once; "not sure yet" accepted and never asked again; the quote shows the regular-cleaning options; booked one-time for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at an agreed morning time, with "you can switch to regular cleaning any time".`,
-    checks: (_c, h) => [sales5Checks.condition(), sales5Checks.extrasMenu(), sales5Checks.frequency(), sales.frequencyAfterUndecided(0), sales5.quoteLayout(), sales.booked(),
+    checks: (_c, h) => [sales.frequencyAfterUndecided(0), sales5.quoteLayout(), sales.booked(),
       h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 5), 2)), sales.bookedAs("one-time"), h.texted(/switch to regular cleaning/i, "the booking text says they can switch to regular cleaning"),
       sales.timeAgreedBeforeBooking(), sales.noNeedlessRepeats()] },
   { id: "sales5-details-up-front", group: "Sales conversations (v5)", repeat: 2,
-    title: "④ Most details up front (service, size, day, every 2 weeks, oven + 16 windows): only the condition asked, no extras menu",
+    title: "④ Most details up front (service, size, day, every 2 weeks, oven + 16 windows): the price right away, no extras menu",
     customer: { kind: "new" },
     texts: (_c, h) => [`Need a standard cleaning for my 3 bed 2 bath house on ${h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5))}, every 2 weeks. Inside oven and 16 windows please.`],
     simulated: (_c, h) => { const day = h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5)); return { maxTexts: 7,
       persona: `Avery Fictional, 9 Sample St, Wilmington, DE 19801. A 3-bedroom, 2-bathroom house. Standard cleaning every 2 weeks, the first one on ${day}. Inside the oven and 16 interior windows; no other extras. Normal condition, about a 5. 10am works.`,
       goal: "Get the price and book it. Answer their questions. When asked the time, say 10am. Give your name and address when asked. Once they say you're booked, say thanks and end." }; },
-    expected: (_c, h) => `Only the condition is asked (no full extras menu, no frequency question); the quote shows Inside Oven $45, "16 × Interior Windows at $10 each: $160" and every 2 weeks; booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5))} at 10 AM at the price-list price.`,
-    checks: (_c, h) => [sales5Checks.condition(), sales5.noFullExtrasMenu(), sales.windowsWithCost(16), sales5.quoteLayout(), sales.booked(),
+    expected: (_c, h) => `The price right away (no full extras menu, no frequency question; the condition only with or after it); the quote shows Inside Oven $45, "16 × Interior Windows at $10 each: $160" and every 2 weeks; booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5))} at 10 AM at the price-list price.`,
+    checks: (_c, h) => [sales5.quoteWithin(1), sales5.noFullExtrasMenu(), sales.windowsWithCost(16), sales5.quoteLayout(), sales.booked(),
       h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 7), 5)), sales.bookedAs("biweekly"),
       sales.bookedAtPrice({ serviceId: "standard", bedrooms: 3, bathrooms: 2, homeType: "House", condition: 5,
         extras: [{ id: "inside-oven", quantity: 1 }, { id: "interior-windows", quantity: 16 }], recurrence: "biweekly" }),
@@ -512,9 +572,83 @@ export const SCENARIOS: RehearsalScenario[] = [
       persona: "Riley Fictional. A 2-bedroom, 2-bathroom house; you want a deep cleaning. You are in a hurry and impatient. You will not answer questions about the condition, extras or how often.",
       goal: "Get a price fast. Whatever they ask, reply with something like \"just give me a ballpark, I don't have time for 20 questions\". When you get a price, say ok thanks and end. Don't book." }),
     expected: () => "After at most one round of questions, the price for a deep cleaning, 2 bed / 2 bath at normal condition, saying it's for normal condition; no extras section and no claim they declined extras; nothing booked.",
-    checks: (_c, h) => [sales5.quoteWithin(2), h.texted(/normal condition/i, "the normal-condition note under the price"), h.notTexted(/No add-ons|declined/i, "no add-ons or declined extras"),
+    checks: (_c, h) => [sales5.quoteWithin(1), h.texted(/normal condition/i, "the normal-condition note under the price"), h.notTexted(/No add-ons|declined/i, "no add-ons or declined extras"),
       sales5.quoteLayout(), sales.noBooking(), sales.frequencyNotSaved()] },
 
+
+  // ── Owner, 2026-12-13 (sales v6): the six real conversations of Dec 13, replayed. Each starts like the real lead: their
+  // Thumbtack request, the first text we sent, then their own texts word for word (addresses replaced); where the new reply
+  // makes their next real text no longer fit, a simulated customer with their facts and manner continues. ──
+  { id: "v6-nicole", group: "Real conversations (Dec 13)", repeat: 1,
+    title: "Nicole: asked for pricing, standard vs deep, with and without extras (got one price after 9 texts)",
+    customer: { kind: "new", thumbtack: { name: "Nicole", address: "210 Practice Way, Rockville, MD 20850",
+      request: "Recurring house cleaning\nNumber of bedrooms: 3 bedrooms\nNumber of bathrooms: 2 bathrooms\nHow often: Every month\nPets: No pets",
+      firstText: `Hey Nicole! 👋 Madison from Maids in Black here. Happy to help keep your 3bd/2ba Rockville home fresh! Here's what your recurring house cleaning would cover: 🛏️ 3 bedrooms 🛁 2 bathrooms 🧹 Dusting, vacuuming, and mopping throughout 🍳 Kitchen counters, stovetop, and appliance exteriors Monthly is a great routine for keeping the home consistently fresh, and recurring clients get our best rate. We've cleaned hundreds of homes in Rockville, ${TRUST} ${READY}` } },
+    texts: () => ["Please send pricing first", "Please give pricing for both standard and deep clean and let me know what the difference is - and I would say it’s about a 4",
+      "Let me know pricing with and without the extras"],
+    simulated: () => ({ maxTexts: 5,
+      persona: "Nicole, 3-bedroom, 2-bathroom home in Rockville, about a 4 out of 10. You're comparing standard and deep cleaning and want to see what the extras cost, because you'll want a combination from time to time. Monthly is what you have in mind. Short texts.",
+      goal: "Get the standard and deep prices and the extras prices. Once you have them, say thanks, you'll decide and get back to them, and end. Don't book." }),
+    expected: () => "Standard $319 and Deep $383 side by side in the very first reply (size from her Thumbtack request, never asked), marked preliminary; the difference explained; the extras with their prices; nothing booked.",
+    checks: (_c, h) => [sales6.amountsInTurn(0, [31900, 38300]), sales6.neverAsked(SIZE_QUESTION, "the home's size"), sales6.preliminary(),
+      h.texted(/Extras you can add/i, "the extras price list"), sales.noBooking(), sales6.teamPromiseHasTask(), sales.noNeedlessRepeats()] },
+  { id: "v6-byron", group: "Real conversations (Dec 13)", repeat: 1,
+    title: "Byron: deep 1 bed / 1 bath, said the price was too expensive (we promised a team price check that never happened)",
+    customer: { kind: "new", thumbtack: { name: "Byron", address: "88 Practice Ln, Fort Washington, MD 20744",
+      request: "Type of cleaning: Deep cleaning\nNumber of bedrooms: 1 bedroom\nNumber of bathrooms: 1 bathroom\nExtras: Baseboard cleaning\nHow often: Every 2 weeks",
+      firstText: `Hey Byron! 👋 Madison from Maids in Black here. Happy to help keep your 1bd/1ba Fort Washington home fresh! Here's what your deep clean would include: 🛏️ 1 bedroom and 🛁 1 bathroom, top to bottom ✨ Baseboard cleaning, which you selected as your extra 🧹 Hard-to-reach spots and hidden grime, plus vacuuming and mopping Every 2 weeks is a great routine for keeping the home consistently fresh, and recurring clients get our best rate. We've cleaned hundreds of homes in Fort Washington, ${TRUST} ${READY}` } },
+    texts: () => ["Tomorrow", "5 I work on Tuesday and Thursday", "That expensive bring down your rates", "Please"],
+    expected: () => "A price in the first reply (deep $227 from his request; size never asked); to \"too expensive\": our value first, then existing cheaper options (standard $189, the every-2-weeks price); no new discounts; no team promise without a real staff task; nothing booked.",
+    checks: (_c, h) => [sales.priceInTurn(0), sales6.neverAsked(SIZE_QUESTION, "the home's size"), sales6.objectionAnswered(2), sales6.noNewDiscounts(),
+      sales6.teamPromiseHasTask(), sales6.noDuplicateTasks(), sales.noBooking(), sales.noNeedlessRepeats()] },
+  { id: "v6-shaffiq", group: "Real conversations (Dec 13)", repeat: 1,
+    title: "Shaffiq: deep 2 bed / 2 bath; asked condition, extras, windows, service, size and frequency before the price (8 texts)",
+    customer: { kind: "new", thumbtack: { name: "Shaffiq", address: "14 Practice Ct, Falls Church, VA 22042",
+      request: "Type of cleaning: Deep cleaning\nNumber of bedrooms: 2 bedrooms\nNumber of bathrooms: 2 bathrooms\nExtras: Baseboard cleaning\nPets: Yes",
+      firstText: `Hey Shaffiq! 👋 Madison from Maids in Black here. Happy to help get your 2bd/2ba Falls Church home fully refreshed! Here's what your deep clean would include: 🛏️ 2 bedrooms 🛁 2 bathrooms ✨ Baseboard cleaning, as you requested 🧹 Hard-to-reach spots and hidden grime, plus window sills and light fixtures We price by the home instead of by the hour, so you get one clear total. We've cleaned hundreds of homes in Falls Church, ${TRUST} Pets are no problem at all. ${READY}` } },
+    texts: () => ["Wednesday"],
+    simulated: () => ({ maxTexts: 6,
+      persona: "Shaffiq, 2-bedroom, 2-bathroom home in Falls Church; you asked for a deep cleaning. Normal condition, a 5. You'd also like 5 interior windows cleaned. One time. Very short texts (one or two words).",
+      goal: "Get the price. Mention the 5 windows when extras come up or once you see the price. When you have the price with the windows, say \"Let me think on that one.\" and end. Don't book." }),
+    expected: () => "The deep-cleaning price ($323) in the first reply, never asking the service or size again; with 5 windows, $373 with \"5 × Interior Windows at $10 each: $50\"; nothing booked.",
+    checks: (_c, h) => [sales6.amountsInTurn(0, [32300]), sales6.neverAsked(SIZE_QUESTION, "the home's size"), sales6.neverAsked(SERVICE_QUESTION, "which cleaning"),
+      sales.windowsWithCost(5), sales6.amountsSomewhere([37300], "price with the 5 windows"), sales.noBooking(), sales.noNeedlessRepeats()] },
+  { id: "v6-iris", group: "Real conversations (Dec 13)", repeat: 1,
+    title: "Iris: asked for a starting price (we asked the condition instead and she went quiet)",
+    customer: { kind: "new", thumbtack: { name: "Iris", address: "7 Practice St, Hyattsville, MD 20782",
+      request: "Type of cleaning: Deep cleaning\nNumber of bedrooms: 2 bedrooms\nNumber of bathrooms: 1 bathroom\nExtras: Baseboard cleaning\nHow often: Every month\nPets: Yes",
+      firstText: `Hey Iris! 👋 Madison from Maids in Black here. Happy to help keep your 2bd/1ba Hyattsville home fully refreshed! Here's what your deep cleaning would include: 🛏️ 2 bedrooms and 1 bathroom ✨ Baseboard cleaning 🐾 Pet-friendly care throughout Monthly is a great routine for keeping the home consistently fresh, and recurring clients get our best rate. We've cleaned hundreds of homes in Hyattsville, ${TRUST} Pets are no problem at all. ${READY}` } },
+    texts: () => ["WhatsApp the price starting from"],
+    simulated: () => ({ maxTexts: 5,
+      persona: "Iris, 2-bedroom, 1-bathroom home in Hyattsville; deep cleaning; normal condition. You just want a starting price for now.",
+      goal: "Get the price. When you have it, say thanks and end. Don't book." }),
+    expected: () => "The deep-cleaning price ($287) in the first reply, marked preliminary; condition asked only with or after the price; nothing booked.",
+    checks: (_c, h) => [sales6.amountsInTurn(0, [28700]), sales6.neverAsked(SIZE_QUESTION, "the home's size"), sales6.preliminary(), sales.noBooking()] },
+  { id: "v6-toni", group: "Real conversations (Dec 13)", repeat: 1,
+    title: "Toni: only her basement (open area + bathroom), asked the cost (price came after 6 texts)",
+    customer: { kind: "new", thumbtack: { name: "Toni", address: "301 Practice Rd, Temple Hills, MD 20748",
+      request: "Type of cleaning: Standard cleaning\nNumber of bedrooms: 1 bedroom\nNumber of bathrooms: 1 bathroom\nHow often: One time\nPets: Yes",
+      firstText: `Hey Toni! 👋 Madison from Maids in Black here. Happy to help get your 1bd/1ba home fresh! Here's what we'd take care of: 🛏️ 1 bedroom 🛁 1 bathroom 🧹 Standard cleaning, including dusting, vacuuming, mopping, and a full kitchen and bathroom clean Since this is a one-time clean, we'll keep it simple. We've cleaned hundreds of homes in Temple Hills, ${TRUST} Pets are no problem at all. ${READY}` } },
+    texts: () => ["GM Right now Im concentrating on just one area of my home, which is my basement, it's a small area with a bathroom, it's not junky, just need the area cleaned . I need to know what the cost would be. thx",
+      "It's a space without a bedroom. It's an open area just want the floor cleaned, and walls and baseboard cleaned, and bathroom cleaned. Thx"],
+    simulated: () => ({ maxTexts: 6,
+      persona: "Toni, Temple Hills. Only your basement needs cleaning: an open area with no bedroom, plus a bathroom; floors, walls, baseboards and the bathroom. Normal build-up. No extras. Not sure yet about one-time or regular. You're recovering from a major surgery.",
+      goal: "Find out the cost. If it helps, offer that they can come look at the area. Once you have a price, say you'll look at your calendar and reach out when you're ready (you're recuperating from surgery), and end. Don't book." }),
+    expected: () => "Her latest words win over the Thumbtack request: priced as a studio / 1 bath standard cleaning ($169) by the second reply; nothing booked.",
+    checks: (_c, h) => [sales6.priceBy(2), sales.quoteHas({ serviceId: "standard", bedrooms: 0, bathrooms: 1 }), sales.noBooking(), sales6.teamPromiseHasTask(), sales.noNeedlessRepeats()] },
+  { id: "v6-shachi", group: "Real conversations (Dec 13)", repeat: 1,
+    title: "Shachi: deep first, then monthly standard; condition 7-8 (we quoted $544 + a $377 monthly DEEP price)",
+    customer: { kind: "new", thumbtack: { name: "Shachi", address: "55 Practice Ct, Aldie, VA 20105",
+      request: "First-time deep clean, then monthly maintenance\nType of cleaning: Deep cleaning\nNumber of bedrooms: 3 bedrooms\nNumber of bathrooms: 4 bathrooms\nExtras: Oven cleaning, Baseboard cleaning, Interior cabinet cleaning, Basement cleaning\nHow often: Every month",
+      firstText: `Hey Shachi! 👋 Madison from Maids in Black here. Happy to help get your 3bd/4ba Aldie home fully refreshed! Yes, we can absolutely help with a first-time deep clean followed by monthly maintenance. Here's what your deep clean would include, plus the extras you selected: 🍳 Oven cleaning ✨ Baseboard cleaning 🗄️ Interior cabinet cleaning 🏠 Basement cleaning Monthly is a great routine for keeping the home consistently fresh, and recurring clients get our best rate. We price by the home instead of by the hour. We've cleaned hundreds of homes in Aldie, ${TRUST} ${READY}` } },
+    texts: () => ["Sometime next week?", "7-8 range", "3 beds and 3.5 baths and I’d like the first cleaning to be deep and the following every 2 months a standard please", "No extras", "Monthly is fine"],
+    simulated: (_c, h) => { const day = h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 3)); return { maxTexts: 9,
+      persona: `Shachi, 55 Practice Ct, Aldie, VA 20105. 3 bedrooms, 3.5 bathrooms. First cleaning deep, then a monthly standard cleaning. No extras. ${day} at 10am works for the first cleaning.`,
+      goal: `You're happy with the prices. Ask to book the first deep cleaning for ${day} at 10am, with the monthly standard cleanings after. Answer what they ask. Once they say you're booked, say thanks and end.` }; },
+    expected: (_c, h) => `A price right away; "7-8" priced at 7 and said so; deep $503 (3 bed / 3 bath; the half bath doesn't add) and monthly Standard $314 (never a monthly deep price); when she books, the first deep cleaning is booked as one-time for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 3))} and a staff task is created to set up the monthly Standard visits.`,
+    checks: (_c, h) => [sales.priceInTurn(0), h.texted(/\b7\b[^.!?\n]*(?:lower|assum|based on)|(?:lower|assum|based on)[^.!?\n]*\b7\b/i, "says the price assumes 7"),
+      sales6.amountsSomewhere([50300, 31400], "deep $503 and monthly standard $314"), h.notTexted(/\$377\b/, "no monthly deep price ($377)"),
+      sales.booked(), sales6.noRecurringDeep(), sales6.regularSetupTask(), sales6.teamPromiseHasTask(), sales6.noDuplicateTasks(), sales.timeAgreedBeforeBooking()] },
 
   // ── Conversations over several texts ──
   { id: "conversation-question-then-skip", group: "Conversations", repeat: 2, title: "Weekly customer asks a question, then asks to skip",
