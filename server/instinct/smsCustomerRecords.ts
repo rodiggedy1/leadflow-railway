@@ -22,9 +22,21 @@ export interface SmsCustomerRecords {
 
 /** Same value as THUMBTACK_FIRST_RESPONSE_CAPABILITY (claudeThumbtackFirstResponse.ts; a test keeps them equal). */
 export const THUMBTACK_REQUEST_CAPABILITY = "claude_thumbtack_first_response_v1";
-/** Read-only: the Thumbtack request saved when the lead came in (no AI-filled or default values), or null. */
-export async function readThumbtackRequest(db: Db, sessionId: number): Promise<string | null> {
-  const result = await db.execute(sql`SELECT d.originalMessage AS request, s.address AS address FROM madison_sms_drafts d
+/** How far back a Thumbtack request from the same phone still counts (owner, 2026-12-13). */
+export const THUMBTACK_REQUEST_SAME_PHONE_DAYS = 30;
+/** Read-only: the Thumbtack request saved when the lead came in (no AI-filled or default values), or null.
+ * Owner, 2026-12-13: the customer's replies are saved in the customer-service copy of the conversation (the Quo webhook
+ * keeps every text to our main number there), not in the Thumbtack conversation that holds the request. So when this
+ * conversation has no request of its own, the newest Thumbtack request from the same phone in the last 30 days is used. */
+export async function readThumbtackRequest(db: Db, sessionId: number, phone?: string | null): Promise<string | null> {
+  const samePhone = typeof phone === "string" && /^\+\d{10,15}$/.test(phone.trim()) ? phone.trim() : null;
+  const since = new Date(Date.now() - THUMBTACK_REQUEST_SAME_PHONE_DAYS * 86_400_000);
+  const result = await db.execute(samePhone
+    ? sql`SELECT d.originalMessage AS request, s.address AS address FROM madison_sms_drafts d
+    JOIN conversation_sessions s ON s.id = d.sessionId WHERE d.capability = ${THUMBTACK_REQUEST_CAPABILITY} AND s.leadSource = 'thumbtack'
+    AND (d.sessionId = ${sessionId} OR (s.leadPhone = ${samePhone} AND s.createdAt >= ${since}))
+    ORDER BY CASE WHEN d.sessionId = ${sessionId} THEN 0 ELSE 1 END, s.createdAt DESC, d.id ASC LIMIT 1`
+    : sql`SELECT d.originalMessage AS request, s.address AS address FROM madison_sms_drafts d
     JOIN conversation_sessions s ON s.id = d.sessionId WHERE d.sessionId = ${sessionId} AND d.capability = ${THUMBTACK_REQUEST_CAPABILITY}
     AND s.leadSource = 'thumbtack' ORDER BY d.id ASC LIMIT 1`);
   const row = ((result as any)[0] ?? [])[0] as { request?: unknown; address?: unknown } | undefined;
@@ -145,7 +157,7 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
   handled: { readCleanerToday?: (db: Db, phone: string) => Promise<Record<string, unknown> | null>;
     readConfirmation?: (db: Db, phone: string) => Promise<Record<string, unknown> | null> } = {},
   /** The Thumbtack request (owner, 2026-12-08): read for texts only (the text path passes readThumbtackRequest). */
-  readLeadRequest: (db: Db, sessionId: number) => Promise<string | null> = async () => null) {
+  readLeadRequest: (db: Db, sessionId: number, phone: string) => Promise<string | null> = async () => null) {
   return async function readSmsCustomerRecords(binding: ClaudeCustomerSmsGenerationBinding): Promise<SmsCustomerRecords> {
     const [tasks, bookings, visits, returning, card, arrival, cleanerToday, confirmation, leadRequest] = await Promise.allSettled([
       db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}
@@ -157,7 +169,7 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
       readArrival(db, binding.fromPhone),
       (handled.readCleanerToday ?? (async () => null))(db, binding.fromPhone),
       (handled.readConfirmation ?? (async () => null))(db, binding.fromPhone),
-      readLeadRequest(db, binding.sessionId),
+      readLeadRequest(db, binding.sessionId, binding.fromPhone),
     ]);
     // A failed read is logged and left out (Instinct then asks the customer for the details, as before).
     if (leadRequest.status === "rejected") console.warn(`[InstinctQuote] Thumbtack request unavailable for session ${binding.sessionId}: ${String((leadRequest.reason as Error)?.message ?? leadRequest.reason).slice(0, 200)}`);

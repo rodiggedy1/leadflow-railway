@@ -1,7 +1,7 @@
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it, vi } from "vitest";
 import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
-import { createSmsCustomerRecordsReader, modelBookingContext, openStaffTasksFromRows, readThumbtackRequest, THUMBTACK_REQUEST_CAPABILITY } from "./smsCustomerRecords";
+import { createSmsCustomerRecordsReader, modelBookingContext, openStaffTasksFromRows, readThumbtackRequest, THUMBTACK_REQUEST_CAPABILITY, THUMBTACK_REQUEST_SAME_PHONE_DAYS } from "./smsCustomerRecords";
 import { THUMBTACK_FIRST_RESPONSE_CAPABILITY } from "./claudeThumbtackFirstResponse";
 import { projectVoiceCustomerBookingContext, type VoiceBookingRecord } from "./voiceCustomerBookingContext";
 import type { ClaudeCustomerSmsGenerationBinding } from "./claudeCustomerSmsGeneration";
@@ -119,18 +119,45 @@ describe("the Thumbtack request (read-only, Thumbtack leads only)", () => {
     expect(query.params).toEqual([42, THUMBTACK_FIRST_RESPONSE_CAPABILITY]);
     expect(query.sql).toMatch(/^\s*SELECT/);
   });
-  it("is the same capability the Thumbtack first response saves", () => expect(THUMBTACK_REQUEST_CAPABILITY).toBe(THUMBTACK_FIRST_RESPONSE_CAPABILITY));
+  // Owner, 2026-12-13: the customer's replies land in the customer-service copy of the conversation, so the request is
+  // also found by the same phone (newest Thumbtack lead in the last 30 days; this conversation's own request first).
+  it("also finds the request saved on the same phone's Thumbtack conversation (last 30 days)", async () => {
+    const execute = vi.fn(async (_query: unknown) => [[{ request: "Deep cleaning\nNumber of bedrooms: 1 bedroom", address: "1 Synthetic Rd" }]]);
+    const before = Date.now();
+    expect(await readThumbtackRequest({ execute } as never, 42, "+13025550101")).toBe("My Thumbtack request:\nDeep cleaning\nNumber of bedrooms: 1 bedroom\nAddress: 1 Synthetic Rd");
+    const query = dialect.sqlToQuery(execute.mock.calls[0][0] as never), text = query.sql.replace(/\s+/g, " ");
+    expect(text).toContain("WHERE d.capability = ? AND s.leadSource = 'thumbtack' AND (d.sessionId = ? OR (s.leadPhone = ? AND s.createdAt >= ?))");
+    expect(text).toContain("ORDER BY CASE WHEN d.sessionId = ? THEN 0 ELSE 1 END, s.createdAt DESC, d.id ASC LIMIT 1");
+    expect(query.params.slice(0, 3)).toEqual([THUMBTACK_FIRST_RESPONSE_CAPABILITY, 42, "+13025550101"]);
+    const since = (query.params[3] as Date).getTime();
+    expect(before - since).toBeGreaterThanOrEqual(THUMBTACK_REQUEST_SAME_PHONE_DAYS * 86_400_000 - 5);
+    expect(before - since).toBeLessThan(THUMBTACK_REQUEST_SAME_PHONE_DAYS * 86_400_000 + 60_000);
+    expect(query.params[4]).toBe(42);
+    expect(THUMBTACK_REQUEST_SAME_PHONE_DAYS).toBe(30);
+    expect(query.sql).toMatch(/^\s*SELECT/);
+  });
+  it("without a usable phone, reads only this conversation (as before)", async () => {
+    for (const phone of [undefined, null, "", "not a phone", "3025550101"]) {
+      const execute = vi.fn(async (_query: unknown) => [[]]);
+      expect(await readThumbtackRequest({ execute } as never, 42, phone as never)).toBeNull();
+      const query = dialect.sqlToQuery(execute.mock.calls[0][0] as never);
+      expect(query.sql).not.toContain("leadPhone");
+      expect(query.params).toEqual([42, THUMBTACK_FIRST_RESPONSE_CAPABILITY]);
+    }
+  });
+  it("is the same capability the Thumbtack first response saves", () =>expect(THUMBTACK_REQUEST_CAPABILITY).toBe(THUMBTACK_FIRST_RESPONSE_CAPABILITY));
   it("no saved request (not a Thumbtack lead) means none", async () => {
     expect(await readThumbtackRequest({ execute: async () => [[]] } as never, 42)).toBeNull();
     expect(await readThumbtackRequest({ execute: async () => [[{ request: "  ", address: null }]] } as never, 42)).toBeNull();
   });
   it("is added to the records only when the text path asks for it; a failed read is left out and blocks nothing", async () => {
-    const reader = (readLeadRequest?: (db: never, sessionId: number) => Promise<string | null>) => createSmsCustomerRecordsReader({ execute: async () => [[]] } as never,
+    const reader = (readLeadRequest?: (db: never, sessionId: number, phone?: string) => Promise<string | null>) => createSmsCustomerRecordsReader({ execute: async () => [[]] } as never,
       async () => projectVoiceCustomerBookingContext({ phone, bookings: [], contacts: [], now }), async () => [], async () => false, async () => null, undefined, {}, readLeadRequest)(binding);
     expect(await reader()).not.toHaveProperty("leadRequest");
-    const asked: number[] = [];
-    expect((await reader(async (_db, sessionId) => { asked.push(sessionId); return "My Thumbtack request:\n2 bedrooms"; })).leadRequest).toBe("My Thumbtack request:\n2 bedrooms");
+    const asked: number[] = [], phones: string[] = [];
+    expect((await reader(async (_db, sessionId, askedPhone?: string) => { asked.push(sessionId); phones.push(String(askedPhone)); return "My Thumbtack request:\n2 bedrooms"; })).leadRequest).toBe("My Thumbtack request:\n2 bedrooms");
     expect(asked).toEqual([42]);
+    expect(phones).toEqual([binding.fromPhone]);
     const failed = await reader(async () => { throw new Error("down"); });
     expect(failed).not.toHaveProperty("leadRequest"); expect(failed.unavailableRecords).toEqual([]);
   });

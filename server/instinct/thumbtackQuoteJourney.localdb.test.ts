@@ -276,4 +276,29 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
     expect(out.task?.title).toBe("No quote was sent — send it by hand");
     expect(out.booked).toBeNull();
   });
+  // Owner, 2026-12-13 (Dec 13 review): our first Thumbtack text goes from the main line, and the Quo webhook keeps every text
+  // to that line in a customer-service ("cs-inbound") copy of the conversation. The customer's replies land there, not in
+  // the Thumbtack conversation that holds the request, so the request is also found by the same phone.
+  it("finds the Thumbtack request when the customer's reply is saved in the customer-service copy (same phone, last 30 days)", async () => {
+    const lead = await thumbtackLeadArrives();
+    const [cs] = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, leadSource, stage, messageHistory, createdAt, updatedAt) VALUES (?, 'Rosa Prueba', 'cs-inbound', 'OPEN', ?, NOW(), NOW())",
+      [lead.phone, JSON.stringify([{ role: "assistant", content: lead.firstText, ts: Date.now() - 5000 }, { role: "user", content: "How much?", ts: Date.now() }])]) as any;
+    const csSessionId = Number(cs.insertId);
+    const { readThumbtackRequest, createSmsCustomerRecordsReader } = await import("./smsCustomerRecords");
+    const { projectVoiceCustomerBookingContext } = await import("./voiceCustomerBookingContext");
+    const expected = "My Thumbtack request:\nStandard cleaning please. We have a friendly dog.\nHome size: 2 bedrooms and 2 bathrooms\nCleaning type: Standard cleaning\nFrequency: One time\nAddress: 45 Invented Lane";
+    // Before (session only): nothing. Now (same phone): the request.
+    expect(await readThumbtackRequest(db, csSessionId)).toBeNull();
+    expect(await readThumbtackRequest(db, csSessionId, lead.phone)).toBe(expected);
+    const records = await createSmsCustomerRecordsReader(db, async () => projectVoiceCustomerBookingContext({ phone: lead.phone, bookings: [], contacts: [] }),
+      async () => [], async () => false, async () => null, undefined, {}, readThumbtackRequest)({ sessionId: csSessionId, fromPhone: lead.phone } as ClaudeCustomerSmsGenerationBinding);
+    expect(records.leadRequest).toBe(expected);
+    // Another phone never sees it.
+    expect(await readThumbtackRequest(db, csSessionId, "+13025559999")).toBeNull();
+    // A Thumbtack lead older than 30 days no longer counts.
+    await pool.query("UPDATE conversation_sessions SET createdAt = DATE_SUB(NOW(), INTERVAL 31 DAY) WHERE id = ?", [lead.sessionId]);
+    expect(await readThumbtackRequest(db, csSessionId, lead.phone)).toBeNull();
+    // The Thumbtack conversation itself still reads its own request (as before), whatever its age.
+    expect(await readThumbtackRequest(db, lead.sessionId, lead.phone)).toBe(expected);
+  });
 });
