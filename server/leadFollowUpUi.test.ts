@@ -126,7 +126,8 @@ describe("Lead list: newest first, Follow-ups tab, found-lead label, Thumbtack p
     expect(page).toContain("const followUps = board ? followUpStream(orderedLeads, board) : null;");
     expect(page).toContain(': orderedLeads.length ? <div className="ccc-live-lead-list">{orderedLeads.map(renderLeadCard)}</div>');
     expect(page).toMatch(/onClick=\{\(\) => setLeadView\("all"\)\}>All leads <b>\{orderedLeads\.length\}<\/b>/);
-    expect(page).toMatch(/onClick=\{\(\) => setLeadView\("followups"\)\}>Follow-ups <b>\{followUps\.now\.length\}<\/b>/);
+    // Lead follow-ups (owner-approved 2026-12-13): the count of leads that need you now is a red bubble, plus "+N coming up".
+    expect(page).toMatch(/onClick=\{\(\) => setLeadView\("followups"\)\}>Follow-ups <b className=\{followUps\.now\.length \? "is-due" : undefined\}>\{followUps\.now\.length\}<\/b>\{followUps\.upcoming\.length > 0 && <small>\+\{followUps\.upcoming\.length\} coming up<\/small>\}/);
     expect(page).not.toContain("groupLeadsForBoard");
   });
   it("found leads carry a small grey label", () => {

@@ -82,9 +82,16 @@ export const SMS_ANSWER_SCHEMA = obj({
   askTeamForEta: { type: "boolean", description: "true only as described in TODAY'S ARRIVAL STATUS; otherwise false." },
   confirmAppointment: { type: "boolean", description: "true only as described in APPOINTMENT CONFIRMATION; otherwise false." },
   cleanerArrivedJob: str("the jobKey only as described in CLEANER TEXT; otherwise \"\""),
+  // Lead follow-ups (owner-approved 2026-12-13): internal note for our team, never shown to the customer.
+  leadFollowUp: nullOr(obj({
+    date: str("YYYY-MM-DD, or \"\" if the customer named no day", DATE_OR_EMPTY),
+    time: str("HH:MM (24-hour), or \"\" if the customer named no time", TIME_OR_EMPTY),
+    reason: str("a few words, e.g. checking with husband"),
+    evidenceQuote: str(),
+  }, "Only as described in LEAD FOLLOW-UP; otherwise null.")),
 });
 /** Added after the first enforced shape (2026-12-05): an answer may come without them. */
-const LATER_FIELDS = new Set(["askTeamForEta", "confirmAppointment", "cleanerArrivedJob", "changesInReply"]);
+const LATER_FIELDS = new Set(["askTeamForEta", "confirmAppointment", "cleanerArrivedJob", "changesInReply", "leadFollowUp"]);
 
 /** Execution safeguard (owner-approved 2026-12-08). Instinct's reply said a booking change is being made, but the answer
  * doesn't ask LeadFlow to make it. The answer is not used: the existing one retry runs, and after it the existing holding
@@ -209,6 +216,7 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
   const complaint = isObj(answer.qualityComplaint) ? { ...answer.qualityComplaint, serviceDate: orNull(answer.qualityComplaint.serviceDate) } : null;
   return { value: { replyText, task, bookingQuote, quoteTextTemplate: null, quotePresentationLanguage: language,
     ...(complaint ? { qualityComplaint: complaint } : {}), ...(answer.askTeamForEta === true ? { askTeamForEta: true } : {}),
-    ...(answer.confirmAppointment === true ? { confirmAppointment: true } : {}), ...(text(answer.cleanerArrivedJob) ? { cleanerArrivedJob: text(answer.cleanerArrivedJob) } : {}) }, dropped,
+    ...(answer.confirmAppointment === true ? { confirmAppointment: true } : {}), ...(text(answer.cleanerArrivedJob) ? { cleanerArrivedJob: text(answer.cleanerArrivedJob) } : {}),
+    ...(isObj(answer.leadFollowUp) ? { leadFollowUp: answer.leadFollowUp } : {}) }, dropped,
     ...(quotePromised ? { quotePromised: true as const } : {}) };
 }

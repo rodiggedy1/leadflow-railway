@@ -66,7 +66,7 @@ import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
-import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, newestFirst, unlistedLeadId, withoutLostLeads, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
+import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, leadCardTone, newestFirst, newlyNeedingYou, unlistedLeadId, withoutLostLeads, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -853,11 +853,29 @@ function LeadQueue({ title, description, leads, smsInbox, board = null, onFollow
   const callNotesTrigger = useRef<HTMLButtonElement | null>(null);
   const [leadView, setLeadView] = useState<"all" | "followups">("all");
   const [lostUndo, setLostUndo] = useState<LeadLostUndo | null>(null);
+  // Lead follow-ups (owner-approved 2026-12-13): the Follow-ups tab flashes for a few seconds when a lead moves into
+  // "Needs you now" (not on page load, and the list never switches tabs by itself).
+  const needingYouIds = useRef<Set<number> | null>(null);
+  const [followUpsFlash, setFollowUpsFlash] = useState(0);
+  const nowIdsKey = followUps ? followUps.now.map((lead) => lead.id).join(",") : null;
+  useEffect(() => {
+    if (!followUps) return;
+    const fresh = newlyNeedingYou(needingYouIds.current, followUps.now);
+    needingYouIds.current = new Set(followUps.now.map((lead) => lead.id));
+    if (fresh.length) setFollowUpsFlash((count) => count + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nowIdsKey]);
+  useEffect(() => {
+    if (!followUpsFlash) return;
+    const id = window.setTimeout(() => setFollowUpsFlash(0), 6_000);
+    return () => window.clearTimeout(id);
+  }, [followUpsFlash]);
   useEffect(() => {
     setSelectedLead((current) => current ? leads.find((lead) => lead.id === current.id) ?? current : current);
   }, [leads]);
   const copyPhone = (phone: string) => { void navigator.clipboard?.writeText(phone); };
-  const renderLeadCard = (lead: CommandLead) => { const status = leadCardStatus(lead, smsInbox); const conversation = leadCardConversation(lead, smsInbox); return <section className={`ccc-live-lead-primary${lead.claimedBy ? "" : " is-unclaimed"}${status.kind === "booked" ? " is-booked" : ""}`} key={lead.id} role="button" tabIndex={0} onClick={() => setSelectedLead(lead)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedLead(lead); } }}>
+  const renderLeadCard = (lead: CommandLead) => { const status = leadCardStatus(lead, smsInbox); const conversation = leadCardConversation(lead, smsInbox); const tone = status.kind === "booked" ? null : leadCardTone(board?.get(String(lead.id))); return <section className={`ccc-live-lead-primary${lead.claimedBy ? "" : " is-unclaimed"}${status.kind === "booked" ? " is-booked" : ""}${tone ? ` has-tone is-tone-${tone.tone}${tone.pulse ? " is-pulse" : ""}` : ""}`} key={lead.id} role="button" tabIndex={0} onClick={() => setSelectedLead(lead)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedLead(lead); } }}>
+    {tone && <span className={`ccc-lead-tone-badge is-tone-${tone.tone}`}>{tone.badge}</span>}
     <div className="ccc-live-lead-primary-identity"><img src={customerPortraitFor(lead.name)} alt={`Client portrait illustration for ${lead.name}`} /><span><strong>{lead.name}{lead.unlisted && <i className="ccc-lead-found-tag" title={FOUND_LEAD_HINT}>{FOUND_LEAD_LABEL}</i>}</strong><small>{lead.queue === "web" ? `Quote requested · ${lead.sourceLabel}` : `${lead.sourceLabel} · ${lead.detail}`}</small><em className={`is-${status.kind}`}><i /> <span>{status.label}</span><time>{formatRelative(status.ts)}</time></em></span>{lead.priceLabel && <b>{lead.priceLabel}</b>}</div>
     <div className="ccc-live-lead-activity"><span>Received {formatRelative(lead.receivedAt ?? lead.ts)}</span>{conversation?.calledAt && <span>Called {formatRelative(conversation.calledAt)}</span>}</div>
     {board?.get(String(lead.id)) && <LeadFollowUpStrip entry={board.get(String(lead.id))!} lead={lead} onSaved={() => onFollowUpSaved?.()} onNotice={(message) => onNotice?.(message)} onLost={setLostUndo} />}
@@ -872,9 +890,9 @@ function LeadQueue({ title, description, leads, smsInbox, board = null, onFollow
       <header><span><Users />{title}</span><b>{leads.length}</b></header>
       <p className="ccc-live-lead-queue-description">{description}</p>
       {lostUndo && <LeadLostUndoBar key={lostUndo.sessionId} undo={lostUndo} onClose={() => setLostUndo(null)} onSaved={() => onFollowUpSaved?.()} onNotice={(message) => onNotice?.(message)} />}
-      {followUps && <div className="ccc-lead-view-tabs" role="group" aria-label="Lead views"><button type="button" aria-pressed={leadView === "all"} onClick={() => setLeadView("all")}>All leads <b>{orderedLeads.length}</b></button><button type="button" aria-pressed={leadView === "followups"} onClick={() => setLeadView("followups")}>Follow-ups <b>{followUps.now.length}</b></button></div>}
+      {followUps && <div className="ccc-lead-view-tabs" role="group" aria-label="Lead views"><button type="button" aria-pressed={leadView === "all"} onClick={() => setLeadView("all")}>All leads <b>{orderedLeads.length}</b></button><button type="button" className={followUpsFlash ? "is-flashing" : undefined} aria-pressed={leadView === "followups"} aria-label={`Follow-ups: ${followUps.now.length} need you now, ${followUps.upcoming.length} coming up`} onClick={() => setLeadView("followups")}>Follow-ups <b className={followUps.now.length ? "is-due" : undefined}>{followUps.now.length}</b>{followUps.upcoming.length > 0 && <small>+{followUps.upcoming.length} coming up</small>}</button></div>}
       {followUps && leadView === "followups" ? <div className="ccc-live-lead-list">
-        <section className="ccc-lead-group is-act_now" aria-label="Needs you now"><h4 className="ccc-lead-group-header">Needs you now <b>{followUps.now.length}</b></h4>{followUps.now.length ? followUps.now.map(renderLeadCard) : <p className="ccc-lead-group-empty">No replies, missed calls or calls due right now.</p>}</section>
+        <section className="ccc-lead-group is-act_now" aria-label="Needs you now"><h4 className="ccc-lead-group-header">Needs you now <b>{followUps.now.length}</b></h4>{followUps.now.length ? followUps.now.map(renderLeadCard) : <p className="ccc-lead-group-empty">No replies, missed calls, follow-ups or calls due right now.</p>}</section>
         {followUps.upcoming.length > 0 && <section className="ccc-lead-group is-follow_up" aria-label="Coming up"><h4 className="ccc-lead-group-header">Coming up <b>{followUps.upcoming.length}</b></h4>{followUps.upcoming.map(renderLeadCard)}</section>}
       </div> : orderedLeads.length ? <div className="ccc-live-lead-list">{orderedLeads.map(renderLeadCard)}</div> : <p className="ccc-live-card-empty">No leads in this queue.</p>}
       {selectedLead && <LeadDetailPanel lead={selectedLead} followUp={board?.get(String(selectedLead.id)) ?? null} onClose={() => setSelectedLead(null)} onClaim={onClaim} onUnclaim={onUnclaim} claimPending={claimPending} bookingPending={bookingPending} onMarkBooked={onMarkBooked} onUnbook={onUnbook} onOpenSms={onOpenSms} onTestBridge={onTestBridge} bridgePending={bridgePending} onCopyPhone={copyPhone} />}
@@ -1417,9 +1435,16 @@ export default function CommandChatExactLive() {
     if (!leadBoard) return;
     const moments = leadQueueLeads.flatMap((lead) => {
       const entry = leadBoard.get(String(lead.id));
-      return entry?.group === "act_now" && (entry.actNowReason === "replied" || entry.actNowReason === "missed_call") && entry.waitingSinceMs !== null
-        ? [{ key: `${lead.id}:${entry.actNowReason}:${entry.waitingSinceMs}`, text: entry.actNowReason === "replied" ? `${lead.name} replied — needs you (Leads, Follow-ups).` : `${lead.name} called and nobody picked up — call back (Leads, Follow-ups).` }]
-        : [];
+      if (entry?.group !== "act_now" || entry.waitingSinceMs === null) return [];
+      const key = `${lead.id}:${entry.actNowReason}:${entry.waitingSinceMs}`;
+      switch (entry.actNowReason) {
+        case "replied": return [{ key, text: `${lead.name} replied — needs you (Leads, Follow-ups).` }];
+        case "missed_call": return [{ key, text: `${lead.name} called and nobody picked up — call back (Leads, Follow-ups).` }];
+        // Lead follow-ups (owner-approved 2026-12-13): a follow-up or callback that just came due.
+        case "follow_up_due": return [{ key, text: `${lead.name} — follow-up due${entry.followUp?.reason ? `: ${entry.followUp.reason}` : ""} (Leads, Follow-ups).` }];
+        case "callback_due": return [{ key, text: `${lead.name} — callback due (Leads, Follow-ups).` }];
+        default: return [];
+      }
     });
     if (seenLeadMoments.current === null) { seenLeadMoments.current = new Set(moments.map((moment) => moment.key)); return; }
     const fresh = moments.filter((moment) => !seenLeadMoments.current!.has(moment.key));

@@ -110,7 +110,8 @@ function storedResult(value: unknown): CallResult | null {
   return CALL_RESULTS.includes(value as CallResult) ? value as CallResult : null;
 }
 
-/** Calls with these leads since `sinceMs`: Quo/manual rows plus office-bridge calls (with any saved result). */
+/** Calls with these leads since `sinceMs`: Quo/manual rows plus office-bridge calls (with any saved result). Follow-ups
+ * (source "followup", see leadFollowUpStore) are not calls and are left out. */
 export async function listLeadCalls(db: Executor, input: { phones: string[]; sessionIds: number[]; sinceMs: number }, now = Date.now()): Promise<StoredAttempt[]> {
   const phones = Array.from(new Set(input.phones.map(leadPhoneKey).filter((p): p is string => p !== null)));
   const sessionIds = Array.from(new Set(input.sessionIds.filter(id => Number.isSafeInteger(id) && id > 0)));
@@ -122,6 +123,7 @@ export async function listLeadCalls(db: Executor, input: { phones: string[]; ses
   const rows = rowsOf(await db.execute(sql`SELECT callKey, source, sessionId, leadPhone, direction, agentName, startedAtMs, durationSec, outcome,
       result, resultNote, callbackAtMs, resultByName
     FROM lead_call_attempts WHERE (${sql.join(where as any[], sql` OR `)}) AND startedAtMs >= ${input.sinceMs}
+      AND source <> 'followup'
     ORDER BY startedAtMs DESC LIMIT 5000`));
   const bridgeOverlays = new Map<string, any>();
   const attempts: StoredAttempt[] = [];

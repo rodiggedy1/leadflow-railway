@@ -17,6 +17,7 @@ import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQu
 import { historyWindowStart } from "./claudeHistoryWindow";
 import { quoteNotSentNote, readInstinctAnswer, withDroppedNote, withoutQuotePromise } from "./lenientReply";
 import { fromStructuredAnswer, SMS_ANSWER_SCHEMA } from "./structuredAnswer";
+import { SMS_LEAD_FOLLOW_UP_INSTRUCTIONS, validateLeadFollowUpNote, type LeadFollowUpNote } from "../leads/leadFollowUpNote";
 import { conversationSoFar, smsLeadflowFeedback, type SmsLeadflowFeedback } from "./smsSalesContext";
 import { PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS } from "./smsProductionQuoteInstructions";
 import type { SmsCustomerRecords } from "./smsCustomerRecords";
@@ -53,6 +54,9 @@ export type SmsBookingQuoteGenerationOptions = ClaudeCustomerSmsGenerationOption
   /** Cleaner texts and YES confirmations (owner, 2026-12-05): called once, after the reply plan is final, when the text came
    * from a cleaner or Instinct confirmed the appointment. The caller does the work only after the reply is sent. */
   onHandledWork?: (work: Omit<import("./instinctHandledWork").InstinctHandledWork, "binding">, binding: ClaudeCustomerSmsGenerationBinding) => void;
+  /** Lead follow-ups (owner-approved 2026-12-13): called once, after the reply plan is final, when Instinct noted that a lead
+   * put off the decision ("I have to check with my husband"). Leads only. The caller saves it; nothing is sent to the customer. */
+  onLeadFollowUp?: (note: LeadFollowUpNote, binding: ClaudeCustomerSmsGenerationBinding) => void;
 };
 
 const extendedReplySchema = customerReplyPlanSchema.extend({
@@ -67,6 +71,8 @@ const extendedReplySchema = customerReplyPlanSchema.extend({
   // Cleaner texts and YES confirmations (owner, 2026-12-05). Acted on only when the matching saved record was shown.
   confirmAppointment: z.boolean().optional(),
   cleanerArrivedJob: z.string().optional(),
+  // Lead follow-ups (owner-approved 2026-12-13): accepted in any shape here and checked separately, so it can never fail the reply.
+  leadFollowUp: z.unknown().optional(),
 }).strict();
 type ExtendedReply = z.infer<typeof extendedReplySchema>;
 const fail = (code: string): never => { throw new Error(code); };
@@ -189,6 +195,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     let askTeam = false;
     // Confirmation / cleaner-arrived flags from that same final answer (same rule).
     let handled: { confirm: boolean; arrivedJob: string | null } = { confirm: false, arrivedJob: null };
+    // Lead follow-up note from that same final answer (same rule).
+    let followUpLabel: unknown;
     // Owner, 2026-12-08 (sales v3): what LeadFlow couldn't do with Instinct's first answer, given back to Instinct once.
     let leadflowFeedback: SmsLeadflowFeedback | null = null;
     const operation = async (): Promise<SmsBookingQuoteReplyPlan> => {
@@ -253,7 +261,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
           ...(leadflowFeedback ? { leadflowFeedback } : {}),
         } };
         request = { ...runnerOptions,
-          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${sales ? SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS : PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.cleanerToday ? `${SMS_CLEANER_TEXT_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.appointmentConfirmation ? `${SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS}\n\n` : ""}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
+          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${sales ? SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS : PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.cleanerToday ? `${SMS_CLEANER_TEXT_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.appointmentConfirmation ? `${SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS}\n\n` : ""}${isExistingCustomer(records) ? "" : `${SMS_LEAD_FOLLOW_UP_INSTRUCTIONS}\n\n`}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
           userPrompt: JSON.stringify(indexedPayload),
           // The answer's shape is enforced by the Claude API (owner, 2026-12-02); the instructions are unchanged by it.
           outputSchema: SMS_ANSWER_SCHEMA,
@@ -281,7 +289,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       ? { ...generated, replyText: generated.replyText.replace(/\{\{[^{}]*\}\}/g, "").replace(/[{}]/g, "").replace(/[ \t]{2,}/g, " ").trim() || generated.replyText.replace(/[{}]/g, "") }
       : generated;
     if (output.bookingQuote === null) {
-      qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
+      qualityLabel = output.qualityComplaint; followUpLabel = output.leadFollowUp; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       // Owner, 2026-12-08: a quote was asked for but couldn't be read: its promise is not sent (holding text instead).
       return withDroppedNote(quotePromised ? withoutQuotePromise(plan) : plan, dropped, binding.inboundText);
     }
@@ -320,7 +328,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     const finish = (): SmsBookingQuoteReplyPlan => {
       const missingQuestion = createSmsBookingQuoteMissingQuestion(advanced, update.action, language);
       const offerInstead = advanced.bookingBlocked && advanced.priceOnly && missingQuestion === null ? BOOKING_OFFER_TEXT[language] : null;
-      qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
+      qualityLabel = output.qualityComplaint; followUpLabel = output.leadFollowUp; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       return withDroppedNote({ ...plan, replyText: missingQuestion ?? offerInstead ?? plan.replyText,
         smsBookingQuote: { previous, update, originalConversation: conversation, quoteTextTemplate: presentation,
           ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } }, dropped, binding.inboundText);
@@ -340,7 +348,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     } catch (error) {
       // A quote update that can't be used is left out; the reply still goes out (owner, 2026-12-02).
       if (options.signal?.aborted) throw error;
-      qualityLabel = output.qualityComplaint; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
+      qualityLabel = output.qualityComplaint; followUpLabel = output.leadFollowUp; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       const code = error instanceof Error ? error.message.slice(0, 60) : "unknown";
       console.warn("[SmsBookingQuote] quote update left out; reply kept", { code });
       // Owner, 2026-12-08: when a quote was asked for, its promise is not sent; the customer gets the holding text instead.
@@ -352,6 +360,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     reportQualityComplaint(qualityLabel, binding, options.onQualityComplaint);
     reportEtaRequest(askTeam, records, binding, options.onEtaRequest);
     reportHandledWork(handled, records, binding, result.task !== null, options.onHandledWork);
+    reportLeadFollowUp(followUpLabel, records, binding, options.onLeadFollowUp);
     return result;
   };
 }
@@ -379,6 +388,18 @@ function reportHandledWork(flags: { confirm: boolean; arrivedJob: string | null 
     const confirmAppointment = flags.confirm && confirmation;
     if (!cleanerToday && !confirmAppointment) return;
     onHandledWork?.({ cleanerText: Boolean(cleanerToday), confirmAppointment, arrivedJobKey, staffTask }, binding);
+  } catch { /* the reply plan is already final and is returned unchanged */ }
+}
+
+/** Lead follow-ups: checked independently, for leads only. Never throws and never alters the returned reply plan. */
+function reportLeadFollowUp(label: unknown, records: SmsCustomerRecords | undefined, binding: ClaudeCustomerSmsGenerationBinding,
+  onLeadFollowUp: SmsBookingQuoteGenerationOptions["onLeadFollowUp"]): void {
+  try {
+    if (label === undefined || label === null) return;
+    if (isExistingCustomer(records)) { console.warn(`[LeadFollowUp] note ignored for session ${binding.sessionId}: not a lead`); return; }
+    const { note, dropped } = validateLeadFollowUpNote(label, binding.inboundText);
+    if (dropped) console.warn(`[LeadFollowUp] note ignored for session ${binding.sessionId} (${dropped}); reply unaffected`);
+    if (note) onLeadFollowUp?.(note, binding);
   } catch { /* the reply plan is already final and is returned unchanged */ }
 }
 

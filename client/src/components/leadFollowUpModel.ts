@@ -3,13 +3,15 @@
  */
 export type LeadBoardEntry = {
   group: "act_now" | "follow_up" | "done";
-  actNowReason: "replied" | "missed_call" | "callback_due" | "new_not_called" | "call_due" | null;
+  actNowReason: "replied" | "missed_call" | "callback_due" | "follow_up_due" | "new_not_called" | "call_due" | null;
   doneReason: "booked" | "talked" | "lost" | "opted_out" | "max_attempts" | "expired" | null;
   callCount: number;
   talked: boolean;
   callInProgress: boolean;
   nextCall: { number: number; dueAtMs: number } | null;
   callbackAtMs: number | null;
+  /** The lead's follow-up (from the conversation or set by staff), when it decides the card. */
+  followUp?: LeadFollowUpInfo | null;
   waitingSinceMs: number | null;
   label: string;
   sessionId?: number | null;
@@ -23,6 +25,8 @@ export type LeadBoardEntry = {
   /** The $20/$30 offer text went out: the office takes it off after booking. */
   offerSent?: boolean;
 };
+
+export type LeadFollowUpInfo = { dueAtMs: number; setAtMs: number; reason: string | null; byName: string | null };
 
 export type LeadAutoText = {
   step: "t1" | "t2" | "offer" | "last";
@@ -124,11 +128,11 @@ export const FOUND_LEAD_LABEL = "Found lead";
 export const FOUND_LEAD_HINT = "Not posted in Command Chat — found in lead conversations from the last 7 days";
 
 /**
- * Follow-ups tab (owner-approved 2026-12-13). "Needs you now": replied or called us (newest first), then callbacks and
- * calls that are due (earliest due first). "Coming up": the next call or callback is later (soonest first).
+ * Follow-ups tab (owner-approved 2026-12-13). "Needs you now": replied or called us (newest first), then callbacks,
+ * follow-ups and calls that are due (earliest due first). "Coming up": the next call or callback is later (soonest first).
  * New leads that were never called stay in All leads (newest first) and are not repeated here.
  */
-const NOW_REASONS = new Set(["replied", "missed_call", "callback_due", "call_due"]);
+const NOW_REASONS = new Set(["replied", "missed_call", "callback_due", "follow_up_due", "call_due"]);
 export function followUpStream<T extends { id: number; ts: number }>(leads: T[], board: Map<string, LeadBoardEntry>) {
   const entryOf = (lead: T) => board.get(String(lead.id));
   const now: T[] = [], upcoming: T[] = [];
@@ -188,4 +192,50 @@ export function combineThumbtackCards<T extends PersonCard>(listed: T[], found: 
     return enrich(card, feed);
   });
   return [...listed.filter(item => !dropped.has(item.id)), ...combined];
+}
+
+/**
+ * Card colours (owner-approved 2026-12-13): red = the lead replied or called us, orange = a follow-up, callback or call is due
+ * (a follow-up or callback pulses when it arrives), green = a new lead nobody has called yet, blue = a follow-up or callback
+ * coming up. Null: no colour (the lead is closed, or only its call plan is waiting).
+ */
+export type LeadCardTone = "hot" | "due" | "new" | "coming";
+export function leadCardTone(entry: LeadBoardEntry | null | undefined): { tone: LeadCardTone; badge: string; pulse: boolean } | null {
+  if (!entry) return null;
+  switch (entry.actNowReason) {
+    case "replied": return { tone: "hot", badge: "Replied", pulse: false };
+    case "missed_call": return { tone: "hot", badge: "Called us", pulse: false };
+    case "follow_up_due": return { tone: "due", badge: "Follow-up due", pulse: true };
+    case "callback_due": return { tone: "due", badge: "Callback due", pulse: true };
+    case "call_due": return { tone: "due", badge: "Call due", pulse: false };
+    case "new_not_called": return { tone: "new", badge: "New", pulse: false };
+  }
+  if (entry.group === "follow_up" && entry.followUp) return { tone: "coming", badge: "Follow-up set", pulse: false };
+  if (entry.group === "follow_up" && entry.callbackAtMs !== null) return { tone: "coming", badge: "Callback set", pulse: false };
+  return null;
+}
+
+/** "Fri 10:00 AM" style label for a follow-up time (browser time zone). */
+export function followUpWhen(ms: number, now: number): string {
+  const date = new Date(ms), today = new Date(now);
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (sameDay(date, today)) return `today ${time}`;
+  if (sameDay(date, new Date(now + 86_400_000))) return `tomorrow ${time}`;
+  const withinWeek = ms - now < 6 * 86_400_000;
+  return `${date.toLocaleDateString(undefined, withinWeek ? { weekday: "short" } : { weekday: "short", month: "short", day: "numeric" })} ${time}`;
+}
+
+/** "Follow up…" default: tomorrow 10:00 AM (browser time zone), as a datetime-local value. */
+export function defaultFollowUpInput(now: number): string {
+  const date = new Date(now + 86_400_000);
+  date.setHours(10, 0, 0, 0);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Lead ids that just moved into "Needs you now" (for the Follow-ups tab flash). Empty on the first look (page load). */
+export function newlyNeedingYou(previous: ReadonlySet<number> | null, now: ReadonlyArray<{ id: number }>): number[] {
+  if (previous === null) return [];
+  return now.map(lead => lead.id).filter(id => !previous.has(id));
 }

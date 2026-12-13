@@ -21,7 +21,9 @@ const candidates: Record<string, string> = {
   // 2026-11-24; it now pins the reviewed bytes again.)
   // Owner-approved 2026-12-08 (sales v5, restore the sales qualification): the price lead-in is one friendly line and the
   // quote itself ends with the closing question that invites them to book. Nothing else changed.
-  "server/instinct/smsBookingQuoteGeneration.ts": "10b0f447811040c56eb47941df4796261e426a84c01693d961a1153efa846452",
+  // Owner-approved 2026-12-13 (lead follow-ups): a new lead's text also gets the LEAD FOLLOW-UP paragraph, and a valid
+  // follow-up note from the same answer is handed on (an internal note; the reply and everything sent are unchanged).
+  "server/instinct/smsBookingQuoteGeneration.ts": "a70a46414f6f409b3f78e15433be9c2cfd7f05e0b8c569c0a5169048d4c0d7b2",
   "server/instinct/claudeInitialLead.ts": "2e33c4f9d5aeb307517fe5ed5ed5ff0fa439e2f2115d27444a8a0b96da4cc391",
   "server/instinct/claudeSmsAlternative.ts": "a9f2e906787cfda63d32a9d9612e7b0a7b8555d1ee2249ba8698dd3947979ee6",
   "server/instinct/generationRecovery.ts": "17aa260660577dcc59c5d99f1d7d24e765205f82cb3885620b6580a7b395e3ea",
@@ -79,7 +81,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // booking is on the schedule (the same placement, now awaited; office alerts still start right away). Nothing else changed.
     // Thumbtack leads (owner-approved 2026-12-08): the text path also reads the customer's own Thumbtack request (read-only) for
     // Instinct. Nothing else changed.
-    "server/instinct/claudeCustomerSmsApplication.ts": "0c4e2ab5b20d8bda8d05ba4c1be07b87e155f774be80a89909c7089378335bd5",
+    // Lead follow-ups (owner-approved 2026-12-13): after the reply, a lead's follow-up note is saved for the lead board
+    // (lead_call_attempts row; nothing is sent). Nothing else changed.
+    "server/instinct/claudeCustomerSmsApplication.ts": "413c34b97e62f55ff866b135b1caf97e39204c5a7bfb0ecdca58c50730907b93",
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
     // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): the preparer also passes the booking Instinct made
     // to the caller (onBooked), used only after the reply is saved. Nothing else changed.
@@ -150,7 +154,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // booking is on the schedule (the same placement, now awaited; office alerts still start right away). Nothing else changed.
     // Thumbtack leads (owner-approved 2026-12-08): the text path also reads the customer's own Thumbtack request (read-only) for
     // Instinct. Nothing else changed.
-    "server/instinct/claudeCustomerSmsApplication.ts": "0c4e2ab5b20d8bda8d05ba4c1be07b87e155f774be80a89909c7089378335bd5",
+    // Lead follow-ups (owner-approved 2026-12-13): after the reply, a lead's follow-up note is saved for the lead board
+    // (lead_call_attempts row; nothing is sent). Nothing else changed.
+    "server/instinct/claudeCustomerSmsApplication.ts": "413c34b97e62f55ff866b135b1caf97e39204c5a7bfb0ecdca58c50730907b93",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.

@@ -63,6 +63,8 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   let etaRequest: import("./claudeCustomerSmsGeneration").ClaudeCustomerSmsGenerationBinding | null = null;
   // Cleaner texts and YES confirmations (owner, 2026-12-05): done and checked only once the reply is sent.
   let handledWork: import("./instinctHandledWork").InstinctHandledWork | null = null;
+  // Lead follow-ups (owner-approved 2026-12-13): "I have to check with my husband" → saved for the lead list once Instinct is done.
+  let leadFollowUp: { note: import("../leads/leadFollowUpNote").LeadFollowUpNote; binding: import("./claudeCustomerSmsGeneration").ClaudeCustomerSmsGenerationBinding } | null = null;
   const taskStore = createClaudeCustomerTasksStore(db, {
     preparePlan: createSmsBookingQuotePlanPreparer(quoteStore, Date.now, () => { linkPrepared = true; }, booking => { booked.push(booking); }),
   });
@@ -79,7 +81,7 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
     // Owner, 2026-12-02: when nothing usable came back even after the retry (for example the AI service is down), the
     // customer gets the holding text and staff get the task, instead of silence. The checks that keep the reply with the
     // right customer and conversation, and a cancelled run, still stop it.
-    generate: (binding, session, signal) => (etaRequest = null, handledWork = null, withHoldingReply(binding.inboundText, signal, () => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
+    generate: (binding, session, signal) => (etaRequest = null, handledWork = null, leadFollowUp = null, withHoldingReply(binding.inboundText, signal, () => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
       signal,
       smsBookingQuote: { readState: quoteStore.read },
       readCustomerRecords: readCustomerRecords,
@@ -88,6 +90,7 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       onQualityComplaint: (complaint, generated) => recordSmsQualityComplaintInBackground(complaint, generated),
       onEtaRequest: generated => { etaRequest = generated; },
       onHandledWork: (work, generated) => { handledWork = { ...work, binding: generated }; },
+      onLeadFollowUp: (note, generated) => { leadFollowUp = { note, binding: generated }; },
     }))(binding, session))),
     store: { ...taskStore, prepare: async (claim, plan, failure) => {
       linkPrepared = false;
@@ -141,6 +144,17 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       try { (await import("./instinctHandledWork")).startInstinctHandledWorkInBackground(work); }
       catch (error) { console.error("[InstinctHandled] not started:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
     } else if (work) console.warn(`[InstinctHandled] session ${input.sessionId}: reply not sent (${result?.outcome ?? "error"}); nothing recorded or sent`);
+    // The lead's follow-up for the Command chat lead list (what the customer said stands even if our reply wasn't sent).
+    // Internal only: nothing is sent to the customer. A failure here never changes the reply.
+    const followUp = leadFollowUp as { note: import("../leads/leadFollowUpNote").LeadFollowUpNote; binding: import("./claudeCustomerSmsGeneration").ClaudeCustomerSmsGenerationBinding } | null;
+    if (followUp && result?.outcome !== "paused" && followUp.binding.providerMessageId === input.providerMessageId) {
+      try {
+        await (await import("../leads/leadFollowUpStore")).saveInstinctLeadFollowUp(db, {
+          phone: followUp.binding.fromPhone, sessionId: followUp.binding.sessionId, receivedAtMs: followUp.binding.receivedAt, note: followUp.note,
+        });
+        console.log(`[LeadFollowUp] Instinct set a follow-up for session ${input.sessionId} (${followUp.note.reason ?? "no reason given"})`);
+      } catch (error) { console.error("[LeadFollowUp] not saved:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
+    }
   }
 }
 
