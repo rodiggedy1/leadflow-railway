@@ -1,7 +1,7 @@
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it, vi } from "vitest";
 import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
-import { createSmsCustomerRecordsReader, modelBookingContext, openStaffTasksFromRows, readThumbtackRequest, THUMBTACK_REQUEST_CAPABILITY, THUMBTACK_REQUEST_SAME_PHONE_DAYS } from "./smsCustomerRecords";
+import { createSmsCustomerRecordsReader, modelBookingContext, openStaffTasksFromRows, readThumbtackRequest, THUMBTACK_REQUEST_CAPABILITY, thumbtackIdFromLead } from "./smsCustomerRecords";
 import { THUMBTACK_FIRST_RESPONSE_CAPABILITY } from "./claudeThumbtackFirstResponse";
 import { projectVoiceCustomerBookingContext, type VoiceBookingRecord } from "./voiceCustomerBookingContext";
 import type { ClaudeCustomerSmsGenerationBinding } from "./claudeCustomerSmsGeneration";
@@ -110,45 +110,63 @@ describe("records reader: read-only, scoped to this conversation, never blocking
 // message, so its details can be used for the quote.
 describe("the Thumbtack request (read-only, Thumbtack leads only)", () => {
   const dialect = new MySqlDialect();
-  it("reads only this conversation's saved Thumbtack request and address", async () => {
-    const execute = vi.fn(async (_query: unknown) => [[{ request: "Need a standard clean\nNumber of bedrooms: 2 bedrooms\nNumber of bathrooms: 2 bathrooms", address: "123 Synthetic Street" }]]);
-    expect(await readThumbtackRequest({ execute } as never, 42)).toBe(
-      "My Thumbtack request:\nNeed a standard clean\nNumber of bedrooms: 2 bedrooms\nNumber of bathrooms: 2 bathrooms\nAddress: 123 Synthetic Street");
-    const query = dialect.sqlToQuery(execute.mock.calls[0][0] as never);
-    expect(query.sql.replace(/\s+/g, " ")).toContain("FROM madison_sms_drafts d JOIN conversation_sessions s ON s.id = d.sessionId WHERE d.sessionId = ? AND d.capability = ? AND s.leadSource = 'thumbtack'");
-    expect(query.params).toEqual([42, THUMBTACK_FIRST_RESPONSE_CAPABILITY]);
-    expect(query.sql).toMatch(/^\s*SELECT/);
+  // Owner, 2026-12-13: read straight from the endpoint's own record of what Thumbtack sent (never a copy); the lead is the
+  // customer's most recent Thumbtack lead (by phone), however old, because replies land in the customer-service copy.
+  const payload = (negotiationID: string, extra: Record<string, unknown> = {}) => JSON.stringify({ data: { negotiationID, customer: { firstName: "Rosa", phone: "+13025550101" },
+    request: { description: "Need a standard clean", location: { address1: "123 Synthetic Street", city: "Testville", state: "DE", zipCode: "19901" },
+      details: [{ question: "Number of bedrooms", answer: "2 bedrooms" }, { question: "Number of bathrooms", answer: "2 bathrooms" }] }, ...extra } });
+  /** A fake database: the lead lookup first, then the endpoint's record. */
+  const fakeDb = (lead: Record<string, unknown> | null, capture: Record<string, unknown> | null) => {
+    const execute = vi.fn(async (_query: unknown) => execute.mock.calls.length === 1 ? [lead ? [lead] : []] : [capture ? [capture] : []]);
+    return execute;
+  };
+  const EXPECTED = "My Thumbtack request:\nNeed a standard clean\nNumber of bedrooms: 2 bedrooms\nNumber of bathrooms: 2 bathrooms\nAddress: 123 Synthetic Street";
+  it("reads the request from the endpoint's record of what Thumbtack sent, found through the customer's most recent Thumbtack lead", async () => {
+    const execute = fakeDb({ id: 7, barkQA: "Need a standard clean | Frequency: One time | Thumbtack ID: neg-123", address: "Old copy address" },
+      { raw_payload: payload("neg-123") });
+    expect(await readThumbtackRequest({ execute } as never, 42, "+13025550101")).toBe(EXPECTED);
+    const lead = dialect.sqlToQuery(execute.mock.calls[0][0] as never), leadSql = lead.sql.replace(/\s+/g, " ");
+    expect(leadSql).toContain("FROM conversation_sessions WHERE leadSource = 'thumbtack' AND (id = ? OR RIGHT(REGEXP_REPLACE(leadPhone, '[^0-9]', ''), 10) = ?)");
+    expect(leadSql).toContain("ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, createdAt DESC, id DESC LIMIT 1");
+    // No age limit (owner: the most recent Thumbtack lead, however old).
+    expect(leadSql).not.toMatch(/createdAt\s*>=/);
+    expect(lead.params).toEqual([42, "3025550101", 42]);
+    const endpoint = dialect.sqlToQuery(execute.mock.calls[1][0] as never);
+    expect(endpoint.sql.replace(/\s+/g, " ")).toContain("SELECT raw_payload FROM webhook_events WHERE source = 'thumbtack' AND event_type = 'NegotiationCreatedV4' AND TRIM(JSON_UNQUOTE(JSON_EXTRACT(raw_payload, '$.data.negotiationID'))) = ?");
+    expect(endpoint.params).toEqual(["neg-123"]);
+    // Never the saved copy of the request.
+    for (const call of execute.mock.calls) expect(dialect.sqlToQuery(call[0] as never).sql).not.toContain("madison_sms_drafts");
+    for (const call of execute.mock.calls) expect(dialect.sqlToQuery(call[0] as never).sql).toMatch(/^\s*SELECT/);
   });
-  // Owner, 2026-12-13: the customer's replies land in the customer-service copy of the conversation, so the request is
-  // also found by the same phone (newest Thumbtack lead in the last 30 days; this conversation's own request first).
-  it("also finds the request saved on the same phone's Thumbtack conversation (last 30 days)", async () => {
-    const execute = vi.fn(async (_query: unknown) => [[{ request: "Deep cleaning\nNumber of bedrooms: 1 bedroom", address: "1 Synthetic Rd" }]]);
-    const before = Date.now();
-    expect(await readThumbtackRequest({ execute } as never, 42, "+13025550101")).toBe("My Thumbtack request:\nDeep cleaning\nNumber of bedrooms: 1 bedroom\nAddress: 1 Synthetic Rd");
-    const query = dialect.sqlToQuery(execute.mock.calls[0][0] as never), text = query.sql.replace(/\s+/g, " ");
-    expect(text).toContain("WHERE d.capability = ? AND s.leadSource = 'thumbtack' AND (d.sessionId = ? OR (s.leadPhone = ? AND s.createdAt >= ?))");
-    expect(text).toContain("ORDER BY CASE WHEN d.sessionId = ? THEN 0 ELSE 1 END, s.createdAt DESC, d.id ASC LIMIT 1");
-    expect(query.params.slice(0, 3)).toEqual([THUMBTACK_FIRST_RESPONSE_CAPABILITY, 42, "+13025550101"]);
-    const since = (query.params[3] as Date).getTime();
-    expect(before - since).toBeGreaterThanOrEqual(THUMBTACK_REQUEST_SAME_PHONE_DAYS * 86_400_000 - 5);
-    expect(before - since).toBeLessThan(THUMBTACK_REQUEST_SAME_PHONE_DAYS * 86_400_000 + 60_000);
-    expect(query.params[4]).toBe(42);
-    expect(THUMBTACK_REQUEST_SAME_PHONE_DAYS).toBe(30);
-    expect(query.sql).toMatch(/^\s*SELECT/);
+  it("works for a lead staff claimed by hand (Thumbtack ID only) as well as an automatic one", async () => {
+    const execute = fakeDb({ id: 8, barkQA: "Thumbtack ID: neg-456", address: null }, { raw_payload: payload("neg-456") });
+    expect(await readThumbtackRequest({ execute } as never, 42, "+13025550101")).toBe(EXPECTED);
+    expect(thumbtackIdFromLead("Deep clean | Frequency: Every month | Thumbtack ID: neg-9")).toBe("neg-9");
+    expect(thumbtackIdFromLead("Thumbtack ID: neg-456")).toBe("neg-456");
+    expect(thumbtackIdFromLead("no id here")).toBeNull();
+    expect(thumbtackIdFromLead(null)).toBeNull();
   });
-  it("without a usable phone, reads only this conversation (as before)", async () => {
+  it("without a usable phone, looks only at this conversation", async () => {
     for (const phone of [undefined, null, "", "not a phone", "3025550101"]) {
-      const execute = vi.fn(async (_query: unknown) => [[]]);
+      const execute = fakeDb(null, null);
       expect(await readThumbtackRequest({ execute } as never, 42, phone as never)).toBeNull();
       const query = dialect.sqlToQuery(execute.mock.calls[0][0] as never);
       expect(query.sql).not.toContain("leadPhone");
-      expect(query.params).toEqual([42, THUMBTACK_FIRST_RESPONSE_CAPABILITY]);
+      expect(query.params).toEqual([42]);
+      expect(execute).toHaveBeenCalledTimes(1);
     }
   });
+  it("nothing when there is no Thumbtack lead, no Thumbtack ID, no endpoint record, a different ID or an unreadable record", async () => {
+    expect(await readThumbtackRequest({ execute: fakeDb(null, null) } as never, 42, "+13025550101")).toBeNull();
+    expect(await readThumbtackRequest({ execute: fakeDb({ id: 7, barkQA: "no id" }, { raw_payload: payload("neg-1") }) } as never, 42, "+13025550101")).toBeNull();
+    expect(await readThumbtackRequest({ execute: fakeDb({ id: 7, barkQA: "Thumbtack ID: neg-1" }, null) } as never, 42, "+13025550101")).toBeNull();
+    expect(await readThumbtackRequest({ execute: fakeDb({ id: 7, barkQA: "Thumbtack ID: neg-1" }, { raw_payload: payload("neg-2") }) } as never, 42, "+13025550101")).toBeNull();
+    expect(await readThumbtackRequest({ execute: fakeDb({ id: 7, barkQA: "Thumbtack ID: neg-1" }, { raw_payload: "{not json" }) } as never, 42, "+13025550101")).toBeNull();
+  });
   it("is the same capability the Thumbtack first response saves", () =>expect(THUMBTACK_REQUEST_CAPABILITY).toBe(THUMBTACK_FIRST_RESPONSE_CAPABILITY));
-  it("no saved request (not a Thumbtack lead) means none", async () => {
-    expect(await readThumbtackRequest({ execute: async () => [[]] } as never, 42)).toBeNull();
-    expect(await readThumbtackRequest({ execute: async () => [[{ request: "  ", address: null }]] } as never, 42)).toBeNull();
+  it("an endpoint record with no request and no address means none", async () => {
+    const empty = JSON.stringify({ data: { negotiationID: "neg-1", request: { description: "  ", details: [] } } });
+    expect(await readThumbtackRequest({ execute: fakeDb({ id: 7, barkQA: "Thumbtack ID: neg-1", address: " " }, { raw_payload: empty }) } as never, 42, "+13025550101")).toBeNull();
   });
   it("is added to the records only when the text path asks for it; a failed read is left out and blocks nothing", async () => {
     const reader = (readLeadRequest?: (db: never, sessionId: number, phone?: string) => Promise<string | null>) => createSmsCustomerRecordsReader({ execute: async () => [[]] } as never,
