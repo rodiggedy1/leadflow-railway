@@ -1,7 +1,7 @@
-// Follow-ups in conversations: the AI writer, the read-only price check and the code checks (owner-approved 2026-12-13).
+// Follow-ups in conversations: the AI writer and the read-only price check (owner-approved 2026-12-13).
 import { describe, expect, it } from "vitest";
 import {
-  amountsInText, buildNudgeUserPrompt, checkNudgeText, NUDGE_OUTPUT_SCHEMA, NUDGE_SYSTEM_PROMPT, parseNudgeAnswer, runPriceCheck, writeNudge,
+  buildNudgeUserPrompt, NUDGE_OUTPUT_SCHEMA, NUDGE_SYSTEM_PROMPT, parseNudgeAnswer, runPriceCheck, writeNudge,
   type NudgePromptInput, type NudgeRunner,
 } from "./conversationFollowUpWriter";
 import type { ThreadMessage } from "./conversationThread";
@@ -21,42 +21,12 @@ function input(extra: Partial<NudgePromptInput> = {}): NudgePromptInput {
 }
 const answer = (value: object) => JSON.stringify({ decision: "send", reason: "r", priceChecks: [], text: "", ...value });
 
-describe("code checks on the AI's text", () => {
-  const ourTexts = ["Standard is $319 for your home.", `Book here: ${LINK}`];
-  it("lets a short, specific text through", () => {
-    expect(checkNudgeText("Hi Nicole, did you want me to check the deep cleaning price for your 3 bed too?", { ourTexts, priceResults: [] })).toEqual({ ok: true });
-  });
-  it("only prices we already gave or the calculator produced", () => {
-    expect(checkNudgeText("Standard is still $319 😊", { ourTexts, priceResults: [] })).toEqual({ ok: true });
-    expect(checkNudgeText("Standard is $319.00", { ourTexts, priceResults: [] })).toEqual({ ok: true });
-    expect(checkNudgeText("Deep would be $450", { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "new_price" });
-    const priced = runPriceCheck({ serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 5, homeType: "House", recurrence: "one-time", extras: [] });
-    const deep = priced.summary.match(/\$[\d,]+(\.\d\d)?/)![0];
-    expect(checkNudgeText(`Deep would be ${deep}`, { ourTexts, priceResults: [priced] })).toEqual({ ok: true });
-  });
-  it("no links except the booking link we already sent", () => {
-    expect(checkNudgeText(`Here it is again: ${LINK}`, { ourTexts, priceResults: [] })).toEqual({ ok: true });
-    expect(checkNudgeText("Here it is: https://book.example.test/book/mib-other-9z9z9z", { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "new_link" });
-    expect(checkNudgeText("See reviews at www.example.com", { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "new_link" });
-    expect(checkNudgeText("See example.com/reviews", { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "new_link" });
-  });
-  it("no discounts, no 'closing out', no booking claims", () => {
-    for (const text of ["I can give you a discount", "Use coupon SAVE", "10% off this week", "$20 off your first cleaning", "We have a promo"]) {
-      expect(checkNudgeText(text, { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "discount_words" });
-    }
-    for (const text of ["I'm closing out your quote today", "Last chance to book!", "Your quote expires Friday"]) {
-      expect(checkNudgeText(text, { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "closing_out_words" });
-    }
-    expect(checkNudgeText("You're booked for Friday!", { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "booking_claim" });
-    expect(checkNudgeText("I've reserved Friday for you", { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "booking_claim" });
-  });
-  it("length, emoji and empty", () => {
-    expect(checkNudgeText("x".repeat(321), { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "too_long" });
-    expect(checkNudgeText("Hi 😊🎉✨", { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "too_many_emoji" });
-    expect(checkNudgeText("  ", { ourTexts, priceResults: [] })).toEqual({ ok: false, reason: "empty" });
-  });
-  it("reads amounts with commas and cents", () => {
-    expect(amountsInText("$1,250 or $373.50 or $ 90")).toEqual([125000, 37350, 9000]);
+describe("no code blocks on the AI's text (owner, 2026-12-13)", () => {
+  it("the owner's rules are instructions to the AI, not checks that hold texts back", () => {
+    expect(NUDGE_SYSTEM_PROMPT).toMatch(/Never offer or mention a discount/);
+    expect(NUDGE_SYSTEM_PROMPT).toMatch(/Never invent a price/);
+    expect(NUDGE_SYSTEM_PROMPT).toMatch(/No links, except repeating the exact booking link/);
+    expect(NUDGE_SYSTEM_PROMPT).toMatch(/Never say they are booked or confirmed/);
   });
 });
 
@@ -119,12 +89,16 @@ describe("writing one follow-up", () => {
       expect(await writeNudge(input(), async () => answer({ decision, reason: "why" }))).toEqual({ kind: decision, reason: "why" });
     }
   });
-  it("a text that fails a code check is kept as blocked, never sent", async () => {
-    expect(await writeNudge(input(), async () => answer({ text: "Deep would be $999!" }))).toMatchObject({ kind: "blocked", check: "new_price", text: "Deep would be $999!" });
-    expect(await writeNudge(input(), async () => "garbage")).toMatchObject({ kind: "blocked", check: "ai_unreadable" });
+  it("the AI's text goes out as written; only an unreadable answer or an empty text is not used", async () => {
+    expect(await writeNudge(input(), async () => answer({ text: "Totally, deep would be $450 for your place." }))).toMatchObject({ kind: "send", text: "Totally, deep would be $450 for your place." });
+    expect(await writeNudge(input(), async () => "garbage")).toMatchObject({ kind: "unusable" });
+    expect(await writeNudge(input(), async () => answer({ text: "  " }))).toMatchObject({ kind: "unusable" });
   });
-  it("an earlier preview follow-up's price counts as ours (preview mode never sent it)", async () => {
-    const result = await writeNudge(input({ earlierFollowUps: ["Deep would be $480 for your home."] }), async () => answer({ text: "Just checking: deep is $480 if you'd like it." }));
-    expect(result).toMatchObject({ kind: "send" });
+  it("a check-in after \"I'll reach out when ready\": the prompt says so and asks for a light, no-pressure text", () => {
+    const prompt = buildNudgeUserPrompt(input({ step: "c3", checkIn: true }), null);
+    expect(prompt).toContain("said they would reach out when ready and we haven't heard from them since");
+    expect(prompt).not.toContain("follow-up 3 of at most 3");
+    expect(NUDGE_SYSTEM_PROMPT).toMatch(/"leave_alone": the customer said they will reach out when they're ready.*we check in once later/);
+    expect(NUDGE_SYSTEM_PROMPT).toMatch(/"skip": a follow-up would not help: they aren't interested, booked elsewhere, asked us to stop/);
   });
 });

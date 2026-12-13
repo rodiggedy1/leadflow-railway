@@ -88,7 +88,7 @@ describe("the silence and acknowledgments", () => {
 describe("the decision for one phone", () => {
   it("waits until the step is due, then writes follow-up 1", () => {
     expect(decideNudge(facts(), et(14, 11, 0))).toMatchObject({ action: "wait", reason: "not_due", step: "c1" });
-    expect(decideNudge(facts(), et(14, 12, 10))).toEqual({ action: "write", step: "c1", anchorMs: ANCHOR, stage: "after_price", dueAtMs: et(14, 12, 5) });
+    expect(decideNudge(facts(), et(14, 12, 10))).toEqual({ action: "write", step: "c1", anchorMs: ANCHOR, stage: "after_price", dueAtMs: et(14, 12, 5), checkIn: false });
   });
   it("continues with step 2 the next morning and step 3 on day 5, then stops", () => {
     const one = [row(ANCHOR, "c1", "sent", et(14, 12, 10))];
@@ -107,13 +107,28 @@ describe("the decision for one phone", () => {
     expect(decideNudge(facts({ messages: [...PRICE_CHAT, them(et(14, 10, 6), "STOP"), us(et(14, 10, 7), "You're unsubscribed")] }), et(14, 12, 10))).toEqual({ action: "none", reason: "opted_out" });
     expect(decideNudge(facts({ isLost: true }), et(14, 12, 10))).toEqual({ action: "none", reason: "lost" });
   });
-  it("handed to staff or 'I'll reach out' ends the silence (also when only previewed)", () => {
-    for (const [status, reason] of [["staff", "needs_staff"], ["stopped", "customer_will_reach_out"], ["preview_staff", "needs_staff"], ["preview_stop", "not_needed"]]) {
+  it("handed to staff or 'won't help' ends the silence (also when only previewed)", () => {
+    for (const [status, reason] of [["staff", "needs_staff"], ["stopped", "not_needed"], ["preview_staff", "needs_staff"], ["preview_stop", "not_needed"]]) {
       expect(decideNudge(facts({ rows: [row(ANCHOR, "c1", status, et(14, 12, 10), reason)] }), et(15, 10, 5))).toEqual({ action: "none", reason: "ended" });
     }
   });
-  it("a code check that blocked step 1 does not end the silence: step 2 is still tried", () => {
-    expect(decideNudge(facts({ rows: [row(ANCHOR, "c1", "blocked", et(14, 12, 10), "check_new_price")] }), et(15, 10, 5))).toMatchObject({ action: "write", step: "c2" });
+  it("'I'll reach out when ready': no follow-up for 5 days, then one light check-in, then nothing more (owner, 2026-12-13)", () => {
+    for (const status of ["waiting", "preview_wait"]) {
+      const said = [row(ANCHOR, "c1", status, et(14, 12, 10), "customer_will_reach_out")];
+      // The next morning's follow-up and the usual day-5 one don't happen: it waits 5 days from when they said it.
+      expect(decideNudge(facts({ rows: said }), et(15, 10, 5))).toMatchObject({ action: "wait", reason: "not_due", step: "c3" });
+      expect(decideNudge(facts({ rows: said }), et(18, 11, 5))).toMatchObject({ action: "wait", reason: "not_due", step: "c3" });
+      expect(decideNudge(facts({ rows: said }), et(19, 12, 15))).toMatchObject({ action: "write", step: "c3", checkIn: true });
+      // Missed by more than a day: skipped, not sent late.
+      expect(decideNudge(facts({ rows: said }), et(20, 13, 0))).toMatchObject({ action: "skip", reason: "too_late", step: "c3" });
+      // After the check-in: nothing more in this silence.
+      expect(decideNudge(facts({ rows: [...said, row(ANCHOR, "c3", "sent", et(19, 12, 15))] }), et(21, 12, 0))).toEqual({ action: "none", reason: "finished" });
+    }
+  });
+  it("if the customer writes again after 'I'll reach out', that is a new conversation with its own follow-ups", () => {
+    const said = [row(ANCHOR, "c1", "waiting", et(14, 12, 10), "customer_will_reach_out")];
+    const later = [...PRICE_CHAT, them(et(16, 15, 0), "Could you do Saturday?"), us(et(16, 15, 5), "Saturday works for a request, want me to set it up?")];
+    expect(decideNudge(facts({ messages: later, rows: said }), et(16, 17, 10))).toMatchObject({ action: "write", step: "c1", checkIn: false });
   });
   it("an open follow-up date (staff or Instinct) skips the step; a pause waits", () => {
     expect(decideNudge(facts({ openFollowUp: true }), et(14, 12, 10))).toMatchObject({ action: "skip", reason: "follow_up_set", step: "c1" });
@@ -137,11 +152,11 @@ describe("the decision for one phone", () => {
     const staffText = [...PRICE_CHAT, us(et(14, 11, 50), "Hi Ana, just checking in")];
     expect(decideNudge(facts({ messages: staffText }), et(14, 12, 10))).toMatchObject({ action: "wait", reason: "recent_text" });
   });
-  it("a skipped or blocked row is not an automatic text for the daily limit", () => {
+  it("a skipped row is not an automatic text for the daily limit", () => {
     const skippedToday = [row(et(10, 9, 0), "t2", "skipped", et(14, 11, 0), "replied")];
     expect(decideNudge(facts({ rows: skippedToday }), et(14, 12, 10))).toMatchObject({ action: "write" });
   });
-  it("silences older than 7 days are left alone", () => {
-    expect(decideNudge(facts(), ANCHOR + 8 * DAY)).toEqual({ action: "none", reason: "too_old" });
+  it("silences older than 10 days are left alone", () => {
+    expect(decideNudge(facts(), ANCHOR + 11 * DAY)).toEqual({ action: "none", reason: "too_old" });
   });
 });

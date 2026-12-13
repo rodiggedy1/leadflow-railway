@@ -412,7 +412,7 @@ export function startInternalCron(): void {
       if ((await readNudgeSettings(db)).mode === "off") return;
       const summary = await runConversationFollowUps(db, await productionNudgeDeps(db));
       if (summary.written || summary.skipped || summary.failed) {
-        console.log(`[InternalCron] ConversationFollowUps (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, blocked ${summary.blocked}, skipped ${summary.skipped}, failed ${summary.failed}`);
+        console.log(`[InternalCron] ConversationFollowUps (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, waiting ${summary.waiting}, skipped ${summary.skipped}, failed ${summary.failed}`);
       }
     } catch (err) {
       console.error("[InternalCron] ConversationFollowUps failed:", err instanceof Error ? err.message : String(err));

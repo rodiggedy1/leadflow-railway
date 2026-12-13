@@ -1,24 +1,20 @@
 /**
- * Follow-ups in conversations (owner-approved 2026-12-13): the AI writes each follow-up from the conversation, and code
- * checks every text before anything can be sent.
+ * Follow-ups in conversations (owner-approved 2026-12-13): the AI writes each follow-up from the conversation.
  *
  * The AI (the same Claude connection Instinct uses for texts) reads the whole conversation and decides:
  *   send        – a short, natural text that continues the sale (answers an open question where it can)
  *   staff       – we promised to check with the office / get back to the customer: a person must answer (no text)
- *   leave_alone – the customer said they'll reach out when ready (or isn't interested): no text, no more follow-ups
- *   skip        – a follow-up would not help now: no text, no more follow-ups in this silence
+ *   leave_alone – the customer said they'll reach out when ready: no text now, one light check-in later (rules file)
+ *   skip        – a follow-up would not help (not interested, booked elsewhere, asked us to stop): no more in this silence
  *
  * Read-only tools: prices come only from the existing price calculator (previewCallBookingQuote, the engine behind the
  * customer booking links). The AI asks for a price check, the code runs the calculator and gives the AI the result.
  * "Availability" is the same 14-day calendar the phone agent uses (upcomingCallDays): LeadFlow cannot check the team's
  * schedule, so the AI never promises that a day or time is open. Nothing here saves, books, sends or charges.
  *
- * Code checks (any failure: nothing is sent, the text is kept as "blocked" for the office to see):
- *   – not empty, at most 320 characters, at most 2 emoji
- *   – every $ amount was already in our texts to this customer or came from the price check
- *   – no link except a booking/payment link we already sent this customer
- *   – no discount, coupon, promo or % off; no "closing out your quote", "last chance" or expiry wording
- *   – never claims the customer is booked or confirmed
+ * The owner's rules (no discounts, no "closing out", only real prices, no new links, never "you're booked") are
+ * instructions to the AI, not code blocks (owner, 2026-12-13: blocks only hold texts back). Code only refuses an
+ * answer that can't be read or has no text.
  */
 import { previewCallBookingQuote, upcomingCallDays } from "../instinct/callBookingQuote";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "../../shared/publicBookingPricing";
@@ -27,7 +23,6 @@ import { isThumbtackRelayNotice, type ThreadMessage } from "./conversationThread
 import { NUDGE_STAGE_LABEL, type NudgeStage, type NudgeStep } from "./conversationFollowUps";
 
 export const NUDGE_MAX_CHARS = 320;
-const MAX_EMOJI = 2;
 const MAX_PRICE_CHECKS = 3;
 const TRANSCRIPT_MESSAGES = 40;
 const TRANSCRIPT_CHARS = 700;
@@ -87,8 +82,8 @@ The goal is not to remind them. It is to continue the sales conversation intelli
 Decision:
 - "send": write the text.
 - "staff": we told the customer we would check with the office or team, or get back to them (for example about matching another company's price, a special request or a question only a person can answer), and nobody has answered yet. A person must answer: no text.
-- "leave_alone": the customer said they will reach out when they're ready, asked us to wait or stop, isn't interested or booked elsewhere. No text and no more follow-ups.
-- "skip": a follow-up would not help right now (for example the conversation was clearly finished). No text.
+- "leave_alone": the customer said they will reach out when they're ready, or asked us to give them some time. No text now; we check in once later if we don't hear from them.
+- "skip": a follow-up would not help: they aren't interested, booked elsewhere, asked us to stop texting, or the conversation was clearly finished. No text and no more follow-ups.
 
 Price check (read-only, the same calculator as our booking links): when a correct answer needs a price that is not already in our texts, return decision "send" with priceChecks (up to ${MAX_PRICE_CHECKS}) and an empty text; you will then get the calculator's results and write the text. Only check when the service (standard, deep or moveout), bedrooms and bathrooms (whole numbers the customer gave) are known. If the condition (1 = already clean, 5 = normal, 10 = heavy buildup) is unknown, use 5 and say the price is for a home in normal condition. homeType: what the customer said, otherwise House. recurrence: what they chose, otherwise one-time. Extras only if the customer wants them, by id: ${EXTRAS_LINE}.
 
@@ -111,6 +106,8 @@ export interface NudgePromptInput {
   earlierFollowUps: string[];
   leadDetails: string | null;
   now: number;
+  /** The customer said they'd reach out when ready and we haven't heard from them since: one light check-in. */
+  checkIn?: boolean;
 }
 
 export function buildNudgeUserPrompt(input: NudgePromptInput, priceResults: PriceCheckResult[] | null): string {
@@ -119,7 +116,9 @@ export function buildNudgeUserPrompt(input: NudgePromptInput, priceResults: Pric
   const days = upcomingCallDays(input.now, 14).map(d => `${d.date} = ${d.day}${d.when ? ` (${d.when})` : ""}`).join("; ");
   const lines = [
     `Now (New York time): ${etStamp(input.now)}.`,
-    `This is follow-up ${input.step.slice(1)} of at most 3 in this silence. Where the conversation stopped: ${NUDGE_STAGE_LABEL[input.stage]}.`,
+    input.checkIn
+      ? `The customer said they would reach out when ready and we haven't heard from them since. This is one light, friendly check-in with no pressure (don't choose leave_alone just because of what they said before). Where the conversation stopped: ${NUDGE_STAGE_LABEL[input.stage]}.`
+      : `This is follow-up ${input.step.slice(1)} of at most 3 in this silence. Where the conversation stopped: ${NUDGE_STAGE_LABEL[input.stage]}.`,
     `Customer first name: ${input.firstName ?? "unknown"}.${input.leadDetails ? ` Lead details: ${input.leadDetails}.` : ""}`,
     `Calendar (dates only, not team availability): ${days}.`,
     "",
@@ -189,42 +188,6 @@ export function runPriceCheck(request: PriceCheckRequest): PriceCheckResult {
   return { request, ok: true, summary: `${what}: first cleaning ${q.priceFormatted}${future}`, amountsCents: amounts };
 }
 
-// ─── Code checks ──────────────────────────────────────────────────────────────
-
-const MONEY = /\$\s?((?:\d{1,3}(?:,\d{3})+|\d+))(?:\.(\d{2}))?/g;
-const URL_LIKE = /\bhttps?:\/\/[^\s]+|\bwww\.[^\s]+|\b[a-z0-9-]+\.(?:com|net|org|co|io|us|biz|info|me|ly)\b(?:\/[^\s]*)?/gi;
-const BOOKING_LINK = /\bhttps?:\/\/[^\s]+\/(?:book|pay)\/[A-Za-z0-9_-]{4,}/gi;
-const DISCOUNT = /\b(discount\w*|coupons?|promo\w*|promotion\w*|percent)\b|%|\$\s?\d[\d,.]*\s*off\b|\boff\s+(?:your|the|first)\b/i;
-const CLOSING = /\bclos(?:e|ing)\s+(?:out|your\s+(?:quote|file|request)|the\s+(?:quote|file|request))|\blast\s+chance\b|\bexpir(?:e|es|ed|ing|ation)\b|\bfinal\s+(?:follow|reminder|notice|text)/i;
-const BOOKED_CLAIM = /\byou(?:'|’)?re\s+(?:all\s+)?(?:booked|confirmed|scheduled|set\s+for)\b|\bi(?:'|’)?ve\s+(?:booked|reserved|scheduled|confirmed)\b|\bi\s+have\s+(?:booked|reserved|scheduled|confirmed)\b/i;
-const EMOJI = new RegExp("\\p{Extended_Pictographic}", "gu");
-
-const cents = (whole: string, fraction: string | undefined) => Number(whole.replace(/,/g, "")) * 100 + (fraction ? Number(fraction) : 0);
-const trimUrl = (url: string) => url.replace(/[).,!?;:'"]+$/, "");
-
-export function amountsInText(text: string): number[] {
-  return Array.from(text.matchAll(MONEY), m => cents(m[1], m[2]));
-}
-
-export type NudgeCheck = { ok: true } | { ok: false; reason: string };
-
-/** Code checks on the AI's text. `ourTexts` = everything we texted this customer before. */
-export function checkNudgeText(text: string, input: { ourTexts: string[]; priceResults: PriceCheckResult[] }): NudgeCheck {
-  const value = text.trim();
-  if (!value) return { ok: false, reason: "empty" };
-  if (value.length > NUDGE_MAX_CHARS) return { ok: false, reason: "too_long" };
-  if ((value.match(EMOJI) ?? []).length > MAX_EMOJI) return { ok: false, reason: "too_many_emoji" };
-  if (DISCOUNT.test(value)) return { ok: false, reason: "discount_words" };
-  if (CLOSING.test(value)) return { ok: false, reason: "closing_out_words" };
-  if (BOOKED_CLAIM.test(value)) return { ok: false, reason: "booking_claim" };
-  const allowedAmounts = new Set<number>([...input.ourTexts.flatMap(amountsInText), ...input.priceResults.flatMap(r => r.amountsCents)]);
-  if (amountsInText(value).some(amount => !allowedAmounts.has(amount))) return { ok: false, reason: "new_price" };
-  const allowedLinks = new Set(input.ourTexts.flatMap(t => Array.from(t.matchAll(BOOKING_LINK), m => trimUrl(m[0]))));
-  const links = Array.from(value.matchAll(URL_LIKE), m => trimUrl(m[0]));
-  if (links.some(link => !allowedLinks.has(link))) return { ok: false, reason: "new_link" };
-  return { ok: true };
-}
-
 // ─── Writing one follow-up ────────────────────────────────────────────────────
 
 /** The Claude call: system + user prompt in, the answer's text out (runInitialLeadDraft in production, a fake in tests). */
@@ -233,23 +196,22 @@ export type NudgeRunner = (request: { systemPrompt: string; userPrompt: string; 
 export type NudgeWriteResult =
   | { kind: "send"; text: string; reason: string; priceResults: PriceCheckResult[] }
   | { kind: "staff" | "leave_alone" | "skip"; reason: string }
-  | { kind: "blocked"; reason: string; check: string; text: string | null };
+  /** The AI's answer could not be read, or it chose "send" with no text: nothing is sent (kept as failed). */
+  | { kind: "unusable"; reason: string };
 
 export async function writeNudge(input: NudgePromptInput, runner: NudgeRunner): Promise<NudgeWriteResult> {
   const ask = async (priceResults: PriceCheckResult[] | null) => parseNudgeAnswer(await runner({
     systemPrompt: NUDGE_SYSTEM_PROMPT, userPrompt: buildNudgeUserPrompt(input, priceResults), outputSchema: NUDGE_OUTPUT_SCHEMA,
   }));
   let answer = await ask(null);
-  if (!answer) return { kind: "blocked", check: "ai_unreadable", reason: "The AI's answer could not be read.", text: null };
+  if (!answer) return { kind: "unusable", reason: "The AI's answer could not be read." };
   let priceResults: PriceCheckResult[] = [];
   if (answer.decision === "send" && answer.priceChecks.length) {
     priceResults = answer.priceChecks.map(runPriceCheck);
     answer = await ask(priceResults);
-    if (!answer) return { kind: "blocked", check: "ai_unreadable", reason: "The AI's answer could not be read.", text: null };
+    if (!answer) return { kind: "unusable", reason: "The AI's answer could not be read." };
   }
   if (answer.decision !== "send") return { kind: answer.decision, reason: answer.reason };
-  const ourTexts = input.messages.filter(m => m.from === "us").map(m => m.text).concat(input.earlierFollowUps);
-  const check = checkNudgeText(answer.text, { ourTexts, priceResults });
-  if (!check.ok) return { kind: "blocked", check: check.reason, reason: answer.reason, text: answer.text.slice(0, 640) || null };
+  if (!answer.text.trim()) return { kind: "unusable", reason: "The AI chose to send but wrote no text." };
   return { kind: "send", text: answer.text.trim(), reason: answer.reason, priceResults };
 }

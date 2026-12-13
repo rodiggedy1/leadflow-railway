@@ -133,7 +133,7 @@ export interface NudgeDeps {
 
 export interface NudgeRunSummary {
   mode: FollowUpTextMode; leads: number; written: number; sent: number; previewed: number; held: number; toStaff: number;
-  stopped: number; blocked: number; skipped: number; failed: number; lostClaims: number;
+  stopped: number; waiting: number; skipped: number; failed: number; lostClaims: number;
 }
 
 async function claimRow(db: Executor, row: { leadPhone: string; sessionId: number; planStartMs: number; step: NudgeStep; stage: NudgeStage; status: NudgeStatus; reason: string | null; dueAtMs: number }, now: number): Promise<boolean> {
@@ -165,7 +165,7 @@ let running = false;
 
 export async function runConversationFollowUps(db: Executor, deps: NudgeDeps, now = Date.now()): Promise<NudgeRunSummary> {
   const settings = await readNudgeSettings(db);
-  const summary: NudgeRunSummary = { mode: settings.mode, leads: 0, written: 0, sent: 0, previewed: 0, held: 0, toStaff: 0, stopped: 0, blocked: 0, skipped: 0, failed: 0, lostClaims: 0 };
+  const summary: NudgeRunSummary = { mode: settings.mode, leads: 0, written: 0, sent: 0, previewed: 0, held: 0, toStaff: 0, stopped: 0, waiting: 0, skipped: 0, failed: 0, lostClaims: 0 };
   if (settings.mode === "off" || settings.sinceMs === null || running) return summary;
   running = true;
   try {
@@ -211,16 +211,16 @@ export async function runConversationFollowUps(db: Executor, deps: NudgeDeps, no
       const earlierFollowUps = phoneRows.filter(row => row.planStartMs === decision.anchorMs && row.body && (row.status === "preview" || row.status === "held")).map(row => row.body!);
       let result;
       try {
-        result = await writeNudge({ firstName: leadFirstName(lead.leadName), step: decision.step, stage: decision.stage, messages, earlierFollowUps, leadDetails: leadDetails(lead), now }, deps.writer);
+        result = await writeNudge({ firstName: leadFirstName(lead.leadName), step: decision.step, stage: decision.stage, messages, earlierFollowUps, leadDetails: leadDetails(lead), now, checkIn: decision.checkIn }, deps.writer);
       } catch (error) {
         await finishRow(db, rowKey, { status: "failed", reason: "ai_error", body: null, note: error instanceof Error ? error.message : String(error), sentAtMs: null, messageId: null }, now);
         summary.failed += 1;
         continue;
       }
       const note = result.reason || null;
-      if (result.kind === "blocked") {
-        await finishRow(db, rowKey, { status: "blocked", reason: `check_${result.check}`.slice(0, 64), body: result.text, note, sentAtMs: null, messageId: null }, now);
-        summary.blocked += 1;
+      if (result.kind === "unusable") {
+        await finishRow(db, rowKey, { status: "failed", reason: "ai_unusable", body: null, note, sentAtMs: null, messageId: null }, now);
+        summary.failed += 1;
         continue;
       }
       if (result.kind === "staff") {
@@ -237,8 +237,13 @@ export async function runConversationFollowUps(db: Executor, deps: NudgeDeps, no
         summary.toStaff += 1;
         continue;
       }
-      if (result.kind === "leave_alone" || result.kind === "skip") {
-        await finishRow(db, rowKey, { status: live ? "stopped" : "preview_stop", reason: result.kind === "leave_alone" ? "customer_will_reach_out" : "not_needed", body: null, note, sentAtMs: null, messageId: null }, now);
+      if (result.kind === "leave_alone") {
+        await finishRow(db, rowKey, { status: live ? "waiting" : "preview_wait", reason: "customer_will_reach_out", body: null, note, sentAtMs: null, messageId: null }, now);
+        summary.waiting += 1;
+        continue;
+      }
+      if (result.kind === "skip") {
+        await finishRow(db, rowKey, { status: live ? "stopped" : "preview_stop", reason: "not_needed", body: null, note, sentAtMs: null, messageId: null }, now);
         summary.stopped += 1;
         continue;
       }

@@ -301,7 +301,7 @@ export const leadBoardRouter = router({
     const settings = await readNudgeSettings(db);
     if (settings.mode === "off") throw new TRPCError({ code: "BAD_REQUEST", message: "Follow-ups in conversations are off. Choose Preview or On first." });
     const summary = await runConversationFollowUps(db, await productionNudgeDeps(db));
-    console.log(`[ConversationFollowUps] Run now by ${ctx.agent.agentName} (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, blocked ${summary.blocked}, skipped ${summary.skipped}, failed ${summary.failed}`);
+    console.log(`[ConversationFollowUps] Run now by ${ctx.agent.agentName} (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, waiting ${summary.waiting}, skipped ${summary.skipped}, failed ${summary.failed}`);
     return summary;
   }),
   /** Lead review (owner, 2026-12-13): where the newest leads stopped, with their conversations. Admins only; reads only. */

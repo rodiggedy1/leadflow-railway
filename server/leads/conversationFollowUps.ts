@@ -16,7 +16,9 @@
  *    together), never more than 6 in 30 days, and never within an hour of any other text we sent.
  *  - Never for silences that started before the switch was turned to Preview/On (no historical blast).
  *  - Stops: booked, opted out (or STOP), lost, Instinct paused (a staff text in the last 3 hours or "Pause AI"), an open
- *    follow-up date set by staff or Instinct, or the AI deciding to hand the lead to staff / leave the customer alone.
+ *    follow-up date set by staff or Instinct, or the AI deciding to hand the lead to staff or that a follow-up won't help.
+ *  - "I'll reach out when I'm ready": no follow-up right away; if we still haven't heard from them after
+ *    REACH_OUT_WAIT_MS, one light check-in (in place of the last follow-up). Owner: 2026-12-13.
  *
  * Pure functions only: no database, nothing is sent here.
  */
@@ -32,14 +34,16 @@ export const NUDGE_STEP_LABEL: Record<NudgeStep, string> = { c1: "Follow-up 1", 
 export type NudgeStage = "before_price" | "after_price" | "after_link";
 export const NUDGE_STAGE_LABEL: Record<NudgeStage, string> = { before_price: "before a price", after_price: "after a price", after_link: "after a booking link" };
 
-/** Row statuses in lead_followup_texts for these steps (B1 statuses plus "blocked" = a code check stopped the AI's text,
- *  "staff" = handed to staff with a follow-up task, "stopped" = the AI decided not to follow up). */
 /** Emoji (and their joiners) – built with the constructor because the project targets ES5 for regex literals. */
 const EMOJI_PARTS = new RegExp("[\\p{Extended_Pictographic}\\u200d\\ufe0f]", "gu");
 
-export type NudgeStatus = "sending" | "sent" | "failed" | "preview" | "held" | "skipped" | "blocked" | "staff" | "stopped" | "preview_staff" | "preview_stop";
+/** Row statuses in lead_followup_texts for these steps (B1 statuses plus "staff" = handed to staff with a follow-up task,
+ *  "stopped" = the AI decided a follow-up won't help, "waiting" = the customer will reach out: one check-in later). */
+export type NudgeStatus = "sending" | "sent" | "failed" | "preview" | "held" | "skipped" | "staff" | "stopped" | "waiting" | "preview_staff" | "preview_stop" | "preview_wait";
 /** Reasons that end the whole silence (no later follow-up in it). */
-export const ENDING_REASONS: ReadonlySet<string> = new Set(["needs_staff", "customer_will_reach_out", "not_needed"]);
+export const ENDING_REASONS: ReadonlySet<string> = new Set(["needs_staff", "not_needed"]);
+/** The customer said they'll reach out when ready: one light check-in if we haven't heard from them after this long. */
+export const REACH_OUT_WAIT_MS = 5 * DAY;
 /** Rows that count as an automatic text to the phone (for one-a-day and the 30-day cap), B1 rows included. */
 export const COUNTED_STATUSES: ReadonlySet<string> = new Set(["sending", "sent", "preview", "held"]);
 
@@ -51,8 +55,8 @@ export const LAST_DAY: Record<NudgeStage, number> = { before_price: 3, after_pri
 export const FIRST_LATEST_MS = 6 * HOUR;
 export const MIN_GAP_AFTER_OUR_TEXT_MS = HOUR;
 export const MAX_PER_30_DAYS = 6;
-/** Silences older than this are no longer followed up (the 5-day plan plus margin). */
-export const MAX_SILENCE_AGE_MS = 7 * DAY;
+/** Silences older than this are no longer followed up (the 5-day plan, or a check-in after "I'll reach out", plus margin). */
+export const MAX_SILENCE_AGE_MS = 10 * DAY;
 
 const LINK_PATTERN = /\/(book|pay)\/[A-Za-z0-9_-]{4,}/i;
 const PRICE_PATTERN = /\$\s?\d/;
@@ -156,7 +160,7 @@ export type NudgeDecision =
   | { action: "none"; reason: string }
   | { action: "wait"; reason: string; step: NudgeStep; anchorMs: number }
   | { action: "skip"; reason: string; step: NudgeStep; anchorMs: number; stage: NudgeStage; dueAtMs: number }
-  | { action: "write"; step: NudgeStep; anchorMs: number; stage: NudgeStage; dueAtMs: number };
+  | { action: "write"; step: NudgeStep; anchorMs: number; stage: NudgeStage; dueAtMs: number; checkIn: boolean };
 
 export function decideNudge(facts: NudgeFacts, now: number): NudgeDecision {
   const messages = [...facts.messages].sort((a, b) => a.atMs - b.atMs);
@@ -172,11 +176,15 @@ export function decideNudge(facts: NudgeFacts, now: number): NudgeDecision {
   const silenceRows = facts.rows.filter(row => row.planStartMs === anchorMs && (NUDGE_STEPS as readonly string[]).includes(row.step));
   if (silenceRows.some(row => row.reason !== null && ENDING_REASONS.has(row.reason))) return { action: "none", reason: "ended" };
   const done = new Set(silenceRows.map(row => row.step));
-  const step = NUDGE_STEPS.find(s => !done.has(s));
+  // "I'll reach out when I'm ready": the next follow-up is a single check-in (the last step), not before the wait is over.
+  const reachOut = silenceRows.find(row => row.reason === "customer_will_reach_out");
+  const step = reachOut ? (done.has("c3") ? undefined : "c3" as const) : NUDGE_STEPS.find(s => !done.has(s));
   if (!step) return { action: "none", reason: "finished" };
 
   const stage = nudgeStage(messages);
-  const { plannedAt, windowEnd } = stepTimes(step, stage, anchorMs);
+  const normal = stepTimes(step, stage, anchorMs);
+  const plannedAt = reachOut ? nextSendTime(Math.max(normal.plannedAt, reachOut.at + REACH_OUT_WAIT_MS)) : normal.plannedAt;
+  const windowEnd = reachOut ? plannedAt + DAY : normal.windowEnd;
   if (now < plannedAt) return { action: "wait", reason: "not_due", step, anchorMs };
   const skip = (reason: string): NudgeDecision => ({ action: "skip", reason, step, anchorMs, stage, dueAtMs: plannedAt });
   if (now >= windowEnd) return skip("too_late");
@@ -188,5 +196,5 @@ export function decideNudge(facts: NudgeFacts, now: number): NudgeDecision {
   const lastOurs = Math.max(-Infinity, ...messages.filter(m => m.from === "us").map(m => m.atMs));
   if (now - lastOurs < MIN_GAP_AFTER_OUR_TEXT_MS) return { action: "wait", reason: "recent_text", step, anchorMs };
   if (counted.some(row => sameEasternDay(row.at, now))) return { action: "wait", reason: "one_per_day", step, anchorMs };
-  return { action: "write", step, anchorMs, stage, dueAtMs: plannedAt };
+  return { action: "write", step, anchorMs, stage, dueAtMs: plannedAt, checkIn: !!reachOut };
 }

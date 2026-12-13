@@ -30,8 +30,8 @@ const deps: NudgeDeps = {
     prompts.push(userPrompt);
     const say = (decision: string, text = "", reason = "test") => JSON.stringify({ decision, reason, priceChecks: [], text });
     if (userPrompt.includes("check with the office")) return say("staff", "", "We promised to check a price match with the office.");
-    if (userPrompt.includes("reach out when")) return say("leave_alone", "", "She said she'll reach out after her surgery.");
-    if (userPrompt.includes("Gus")) return say("send", "Book this week and get $20 off!");
+    if (userPrompt.includes("light, friendly check-in")) return say("send", "Hi Gus, just checking in. Whenever you're ready, I'm happy to get your cleaning set up!", "check-in");
+    if (userPrompt.includes("reach out when")) return say("leave_alone", "", "They said they'll reach out when ready.");
     if (userPrompt.includes("Lisa") || userPrompt.includes("Hal")) return say("send", `Hi! Here's your booking link again if Friday still works: ${LINK}`, "repeat the link");
     return say("send", "Hi Nicole! Standard is still $319 for your 3 bed. Want me to also check deep cleaning for you?", "answer her deep question");
   },
@@ -109,7 +109,7 @@ run("follow-ups in conversations on a real local TiDB", () => {
     await setMessages(ids.old, [us(et(13, 9, 1), "Hi Olga!"), them(et(13, 9, 5), "how much for 2 bed?"), us(et(13, 9, 10), "It's $180."), us(et(14, 9, 5), "It's $180.")]); // touched after the switch, silence from before
 
     const summary = await runConversationFollowUps(db, deps, await at(et(14, 11, 50)));
-    expect(summary).toMatchObject({ mode: "preview", written: 3, previewed: 1, toStaff: 1, stopped: 1, sent: 0 });
+    expect(summary).toMatchObject({ mode: "preview", written: 3, previewed: 1, toStaff: 1, waiting: 1, sent: 0 });
     expect(sent).toEqual([]);
     expect(prompts).toHaveLength(3);
     const nicolePrompt = prompts.find(p => p.includes("Nicole"))!;
@@ -119,7 +119,7 @@ run("follow-ups in conversations on a real local TiDB", () => {
       body: "Hi Nicole! Standard is still $319 for your 3 bed. Want me to also check deep cleaning for you?", error: "answer her deep question" })]);
     expect(await rows("2155550306")).toEqual([expect.objectContaining({ step: "c1", status: "preview_staff", reason: "needs_staff", body: null })]);
     expect(await followUps("2155550306")).toEqual([]); // preview never creates a task
-    expect(await rows("2155550308")).toEqual([expect.objectContaining({ step: "c1", status: "preview_stop", reason: "customer_will_reach_out" })]);
+    expect(await rows("2155550308")).toEqual([expect.objectContaining({ step: "c1", status: "preview_wait", reason: "customer_will_reach_out" })]);
     expect(await rows("2155550304")).toEqual([]); // silence started before the switch
     expect(await rows("2155550316")).toEqual([]); // never replied: the B1 texts' job
 
@@ -128,7 +128,7 @@ run("follow-ups in conversations on a real local TiDB", () => {
     expect(prompts).toHaveLength(3);
   });
 
-  it("next morning: follow-up 2 for Nicole sees the previewed follow-up 1; Byron and Toni get nothing more", async () => {
+  it("next morning: follow-up 2 for Nicole sees the previewed follow-up 1; Byron gets nothing more, Toni waits (no follow-up the next morning)", async () => {
     await runConversationFollowUps(db, deps, await at(et(15, 10, 5)));
     expect(prompts).toHaveLength(4);
     expect(prompts[3]).toContain("follow-up 2 of at most 3");
@@ -180,26 +180,34 @@ run("follow-ups in conversations on a real local TiDB", () => {
     expect(sent.filter(s => s.to === "+12155550314")).toEqual([]);
   });
 
-  it("a text that fails a code check is kept as blocked and never sent; a pause waits; STOP ends everything", async () => {
-    ids.gus = await session("Gus Test", "+12155550318", et(16, 9), [us(et(16, 9, 1), "Hi Gus!"), them(et(16, 9, 5), "how much for 1 bed?"), us(et(16, 9, 10), "Which service would you like?")]);
+  it("On: 'I'll reach out when ready' waits 5 days, then one check-in goes out; a pause still waits; STOP ends everything", async () => {
+    ids.gus = await session("Gus Test", "+12155550318", et(16, 9), [us(et(16, 9, 1), "Hi Gus! How many bedrooms?"), them(et(16, 9, 5), "1 bed. I'll reach out when I'm ready to book"), us(et(16, 9, 10), "Sounds good!")]);
     await runConversationFollowUps(db, deps, await at(et(16, 10, 15)));
-    expect(await rows("2155550318")).toEqual([expect.objectContaining({ step: "c1", status: "blocked", reason: "check_discount_words", body: "Book this week and get $20 off!" })]);
+    expect(await rows("2155550318")).toEqual([expect.objectContaining({ step: "c1", status: "waiting", reason: "customer_will_reach_out", body: null })]);
     expect(sent.filter(s => s.to === "+12155550318")).toEqual([]);
+    await runConversationFollowUps(db, deps, await at(et(17, 10, 5)));
+    await runConversationFollowUps(db, deps, await at(et(18, 11, 5)));
+    expect(await rows("2155550318")).toHaveLength(1); // nothing the next morning or on day 3
 
     pausedPhones.add("+12155550318");
-    await runConversationFollowUps(db, deps, await at(et(17, 10, 5)));
+    await runConversationFollowUps(db, deps, await at(et(21, 10, 20)));
     expect(await rows("2155550318")).toHaveLength(1); // paused: waits, no row
     pausedPhones.delete("+12155550318");
+    await runConversationFollowUps(db, deps, await at(et(21, 10, 25)));
+    expect(prompts[prompts.length - 1]).toContain("said they would reach out when ready and we haven't heard from them since");
+    expect((await rows("2155550318")).map(r => [r.step, r.status])).toEqual([["c1", "waiting"], ["c3", "sent"]]);
+    expect(sent.filter(s => s.to === "+12155550318")).toEqual([{ to: "+12155550318", content: "Hi Gus, just checking in. Whenever you're ready, I'm happy to get your cleaning set up!" }]);
+
     await pool.query("INSERT INTO sms_opt_outs (phone) VALUES ('+12155550318')");
-    await runConversationFollowUps(db, deps, await at(et(17, 10, 10)));
-    expect(await rows("2155550318")).toHaveLength(1);
-    expect(sent.filter(s => s.to === "+12155550318")).toEqual([]);
+    await runConversationFollowUps(db, deps, await at(et(22, 12, 0)));
+    expect(await rows("2155550318")).toHaveLength(2);
+    expect(sent.filter(s => s.to === "+12155550318")).toHaveLength(1);
   });
 
   it("switching Off stops everything immediately", async () => {
-    await saveNudgeSettings(db, { mode: "off", testPhones: "" }, await at(et(18, 11)));
+    await saveNudgeSettings(db, { mode: "off", testPhones: "" }, await at(et(23, 11)));
     const before = { sent: sent.length, prompts: prompts.length };
-    expect(await runConversationFollowUps(db, deps, await at(et(18, 11, 5)))).toMatchObject({ mode: "off", leads: 0 });
+    expect(await runConversationFollowUps(db, deps, await at(et(23, 11, 5)))).toMatchObject({ mode: "off", leads: 0 });
     expect({ sent: sent.length, prompts: prompts.length }).toEqual(before);
   });
 });

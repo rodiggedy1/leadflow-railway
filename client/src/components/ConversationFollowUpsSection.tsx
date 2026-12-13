@@ -17,15 +17,13 @@ const STEP: Record<string, string> = { c1: "Follow-up 1", c2: "Follow-up 2", c3:
 const STAGE: Record<string, string> = { before: "before a price", price: "after a price", link: "after a booking link" };
 const STATUS: Record<string, string> = {
   sending: "Sending…", sent: "Sent", failed: "Didn't send", preview: "Preview", held: "Held (not a test number)", skipped: "Skipped",
-  blocked: "Stopped by a safety check", staff: "Handed to staff", stopped: "Not sent (left alone)",
-  preview_staff: "Preview: would hand to staff", preview_stop: "Preview: would leave them be",
+  staff: "Handed to staff", stopped: "Not sent (won't help)", waiting: "Waiting: they'll reach out (one check-in later)",
+  preview_staff: "Preview: would hand to staff", preview_stop: "Preview: would stop", preview_wait: "Preview: would wait, check in later",
 };
 const REASON: Record<string, string> = {
   too_late: "too late", follow_up_set: "a follow-up date is set", "30_day_limit": "6 automatic texts in 30 days", opted_out: "opted out",
   paused: "staff are handling it", ai_error: "the AI didn't answer", send_failed: "the text didn't go through", staff_task_failed: "couldn't create the task",
-  check_new_price: "used a price we never gave", check_new_link: "had a link we never sent", check_discount_words: "mentioned a discount",
-  check_closing_out_words: "said we're closing out the quote", check_booking_claim: "said they're booked", check_too_long: "too long",
-  check_too_many_emoji: "too many emoji", check_empty: "empty", check_ai_unreadable: "the AI's answer couldn't be read",
+  ai_unusable: "the AI's answer couldn't be used",
 };
 
 export default function ConversationFollowUpsSection() {
@@ -51,7 +49,7 @@ export default function ConversationFollowUpsSection() {
         <article className="settings-live-field"><div><b>Test numbers</b><p>While any are listed, only these numbers get real follow-ups (and staff tasks); for other leads they are only listed.</p>
           <input aria-label="Follow-up test phone numbers" placeholder="(215) 555-0101, (215) 555-0102" value={phones} onChange={event => setTestPhones(event.target.value)} /></div>
           <button type="button" className="settings-quiet" disabled={save.isPending || testPhones === null} onClick={() => { save.mutate({ mode, testPhones: phones }); setTestPhones(null); }}>Save numbers</button></article>
-        <article className="settings-live-field"><div><b>Run now</b><p>Does the same as the 5-minute run.{run.data ? ` Last run: ${run.data.written} written, ${run.data.sent} sent, ${run.data.previewed} preview, ${run.data.held} held, ${run.data.toStaff} to staff, ${run.data.stopped} left alone, ${run.data.blocked} stopped by a check, ${run.data.skipped} skipped, ${run.data.failed} didn't work.` : ""}</p></div>
+        <article className="settings-live-field"><div><b>Run now</b><p>Does the same as the 5-minute run.{run.data ? ` Last run: ${run.data.written} written, ${run.data.sent} sent, ${run.data.previewed} preview, ${run.data.held} held, ${run.data.toStaff} to staff, ${run.data.stopped} stopped, ${run.data.waiting} waiting for them, ${run.data.skipped} skipped, ${run.data.failed} didn't work.` : ""}</p></div>
           <button type="button" className="settings-quiet" disabled={mode === "off" || run.isPending} onClick={() => run.mutate()}>{run.isPending ? <Loader2 size={14} className="animate-spin" /> : null}Run now</button></article>
         {(save.error || run.error) && <small role="alert">{(save.error ?? run.error)?.message}</small>}
         <article className="settings-live-field settings-lead-text-log"><div><b>Latest follow-ups</b>
