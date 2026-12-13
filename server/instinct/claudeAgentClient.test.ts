@@ -518,8 +518,12 @@ describe("MOCKED TRANSPORT ONLY: extracted existing-agent general SMS draft", ()
 
   it("import exposes only opt-in code; no package, application, proxy or data dependency", () => {
     const source = readFileSync(new URL("./claudeAgentClient.ts", import.meta.url), "utf8");
-    // The only import is the official Anthropic SDK (owner-approved for the direct Messages API connection).
-    expect(source.match(/^import\s.*$/gm)).toEqual(['import Anthropic from "@anthropic-ai/sdk";']);
+    // The only imports are the official Anthropic SDK (owner-approved for the direct Messages API connection) and the
+    // staging-only AI Inspector recorder (owner-approved 2026-12-13), which itself uses only Node built-ins (no I/O, no data).
+    expect(source.match(/^import\s.*$/gm)).toEqual(['import Anthropic from "@anthropic-ai/sdk";',
+      'import { aiTraceEvent, aiTraceUsage, currentAiTrace, estimateCostUsd } from "./aiTrace";']);
+    const recorder = readFileSync(new URL("./aiTrace.ts", import.meta.url), "utf8");
+    expect(recorder.match(/^import\s.*$/gm)).toEqual(['import { AsyncLocalStorage } from "node:async_hooks";', 'import { createHash, randomUUID } from "node:crypto";']);
     expect(source).not.toMatch(/invokeLLM|listLLMModels|manus-proxy|createPool|createConnection|\.listen\(/);
     expect(source).not.toContain(["cleaner", "jobs"].join("_"));
     expect(source).not.toContain(["cleaner", "Jobs"].join(""));
