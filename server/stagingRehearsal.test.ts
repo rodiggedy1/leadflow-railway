@@ -326,7 +326,9 @@ describe("staging meter: the structured SMS answer shape", () => {
     const core = JSON.parse(sim.match(/const core = (\[[^\]]+\]);/)![1]), later = JSON.parse(sim.match(/const later = (\[[^\]]+\]);/)![1]);
     expect([...core, ...later].sort()).toEqual(Object.keys((SMS_ANSWER_SCHEMA as any).properties).sort());
     const structured = readFileSync(new URL("./instinct/structuredAnswer.ts", import.meta.url), "utf8");
-    expect(JSON.parse(structured.match(/const LATER_FIELDS = new Set\((\[[^\]]+\])\)/)![1]).sort()).toEqual([...later].sort());
+    const schemaKeys = Object.keys((SMS_ANSWER_SCHEMA as any).properties);
+    expect((JSON.parse(structured.match(/const LATER_FIELDS = new Set\((\[[^\]]+\])\)/)![1]) as string[]).filter(k => schemaKeys.includes(k)).sort()).toEqual([...later].sort());
+    expect(later).not.toContain("leadFollowUp"); // hotfix 2026-12-13
   });
 });
 

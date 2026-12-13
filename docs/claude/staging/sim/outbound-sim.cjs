@@ -301,7 +301,8 @@ if (typeof origFetch === "function") {
           // added later (LATER_FIELDS) when present, and nothing else. 2026-12-13: the earlier exact 8-key count wrongly counted
           // today's 10-key answers as out of shape.
           const core = ["replyText", "task", "bookingQuote", "quotePresentationLanguage", "qualityComplaint"];
-          const later = ["askTeamForEta", "confirmAppointment", "cleanerArrivedJob", "changesInReply", "leadFollowUp"];
+          // Hotfix 2026-12-13: leadFollowUp left the answer format (the API refused the format with it).
+          const later = ["askTeamForEta", "confirmAppointment", "cleanerArrivedJob", "changesInReply"];
           shaped = !!answer && typeof answer === "object" && core.every(k => k in answer) && Object.keys(answer).every(k => core.includes(k) || later.includes(k)); } catch {}
         CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: json?.stop_reason ?? null, shaped, phone, actions }).slice(-2000);
       }, () => { CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: null, shaped: false }).slice(-2000); });
