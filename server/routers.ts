@@ -94,6 +94,7 @@ import { normalizePhoneLegacy as normalizePhone, isValidUSPhone, extractUSDigits
 import { claudeDraftSourceSchema, reviewedClaudeSmsProvenance, type SmsSenderProvenance } from '../shared/smsSenderProvenance';
 import { projectAcceptedCustomerSmsSenders } from './instinct/customerSmsAttribution';
 import { instinctPauseRouter } from './instinctPauseRouter';
+import { leadBoardRouter } from './leadBoardRouter';
 // CS_SUPPORT_NUMBER: customer service line that receives new lead alerts
 const CS_SUPPORT_NUMBER = "+12028885362";
 
@@ -161,6 +162,7 @@ export const appRouter = router({
   teamAvailability: teamAvailabilityRouter,
   responseTemplates: responseTemplatesRouter,
   instinctPause: instinctPauseRouter,
+  leadBoard: leadBoardRouter,
 
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),

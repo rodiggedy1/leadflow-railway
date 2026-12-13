@@ -66,6 +66,7 @@ import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
+import { LeadCallHistory, LeadFollowUpStrip, groupLeadsForBoard, unlistedLeadId, type LeadBoardEntry, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -115,6 +116,8 @@ type QuoteReplyTarget = {
 
 type CommandLead = {
   id: number;
+  /** Leads Phase A: found by the lead list, not from a chat card (no chat message to claim). */
+  unlisted?: boolean;
   sessionId: number | null;
   receivedAt?: number;
   name: string;
@@ -753,6 +756,14 @@ function nativeMatchesLead(lead: CommandLead, native: NativeThumbtackLead) {
   return phoneMatches || nameMatches;
 }
 
+/** Leads Phase A: a lead conversation the lead list found that has no chat card (for example a lead that only texted or called). */
+function unlistedLeadToCommandLead(entry: UnlistedLeadEntry): CommandLead {
+  const sourceLabel = displayLeadSource(entry.source);
+  const detail = [entry.serviceType, entry.bedrooms && entry.bathrooms ? `${entry.bedrooms} Bed · ${entry.bathrooms} Bath` : null].filter(Boolean).join(" · ") || "New inquiry";
+  const priceLabel = entry.price ? (entry.price.startsWith("$") ? entry.price : `$${entry.price}`) : null;
+  return { id: unlistedLeadId(entry.sessionId), unlisted: true, sessionId: entry.sessionId, receivedAt: entry.receivedAtMs, name: entry.name, sourceLabel, detail, phone: entry.phone, address: entry.address, claimedBy: null, isBooked: false, bookedByAgentName: null, priceLabel, ts: entry.receivedAtMs, queue: "incoming", serviceType: entry.serviceType, location: entry.address, requestedDates: null, bedrooms: entry.bedrooms, bathrooms: entry.bathrooms, homeSize: null, rooms: null, propertyType: null, frequency: null, extras: [], summary: null, description: null, negotiationId: null, requestId: null, customerId: null, category: null, categoryId: null, pets: null, travelPreferences: [], nativeDetails: [], proposedTimes: [], status: null, leadPrice: null, leadPriceBreakdown: null, estimate: null, createdAt: null, requestReviewLink: null, refundRequestLink: null, attachments: [], messageId: null };
+}
+
 function nativeLeadToCommandLead(native: NativeThumbtackLead): CommandLead {
   const fallbackId = -Math.abs(native.negotiationId.split("").reduce((hash, char) => ((hash << 5) - hash + char.charCodeAt(0)) | 0, 0));
   return {
@@ -825,7 +836,7 @@ function leadCardStatus(lead: CommandLead, smsInbox: SmsInboxConversation[]) {
       : { kind: "new", label: "New", ts } as const;
 }
 
-function LeadQueue({ title, description, leads, smsInbox, notesEnabled = false, claimPending, bookingPending, callPending, bridgePending, onClaim, onUnclaim, onMarkBooked, onUnbook, onCall, onTestBridge, onOpenSms }: { title: string; description: string; leads: CommandLead[]; smsInbox: SmsInboxConversation[]; notesEnabled?: boolean; claimPending: boolean; bookingPending: boolean; callPending: boolean; bridgePending: boolean; onClaim: (lead: CommandLead) => void; onUnclaim: (lead: CommandLead) => void; onMarkBooked: (lead: CommandLead) => void; onUnbook: (lead: CommandLead) => void; onCall: (lead: CommandLead) => void; onTestBridge: (lead: CommandLead) => void; onOpenSms: (lead: CommandLead) => void }) {
+function LeadQueue({ title, description, leads, smsInbox, board = null, onFollowUpSaved, onNotice, notesEnabled = false, claimPending, bookingPending, callPending, bridgePending, onClaim, onUnclaim, onMarkBooked, onUnbook, onCall, onTestBridge, onOpenSms }: { title: string; description: string; leads: CommandLead[]; smsInbox: SmsInboxConversation[]; notesEnabled?: boolean; claimPending: boolean; bookingPending: boolean; callPending: boolean; bridgePending: boolean; onClaim: (lead: CommandLead) => void; onUnclaim: (lead: CommandLead) => void; onMarkBooked: (lead: CommandLead) => void; onUnbook: (lead: CommandLead) => void; onCall: (lead: CommandLead) => void; onTestBridge: (lead: CommandLead) => void; onOpenSms: (lead: CommandLead) => void; board?: Map<string, LeadBoardEntry> | null; onFollowUpSaved?: () => void; onNotice?: (message: string) => void }) {
 
   const orderedLeads = [...leads].sort((a, b) => b.ts - a.ts);
   const callNotesUtils = trpc.useUtils();
@@ -837,6 +848,7 @@ function LeadQueue({ title, description, leads, smsInbox, notesEnabled = false, 
   const [selectedLead, setSelectedLead] = useState<CommandLead | null>(null);
   const [callNotesLead, setCallNotesLead] = useState<CommandLead | null>(null);
   const callNotesTrigger = useRef<HTMLButtonElement | null>(null);
+  const [showDoneLeads, setShowDoneLeads] = useState(false);
   useEffect(() => {
     setSelectedLead((current) => current ? leads.find((lead) => lead.id === current.id) ?? current : current);
   }, [leads]);
@@ -844,24 +856,29 @@ function LeadQueue({ title, description, leads, smsInbox, notesEnabled = false, 
   const renderLeadCard = (lead: CommandLead) => { const status = leadCardStatus(lead, smsInbox); const conversation = leadCardConversation(lead, smsInbox); return <section className={`ccc-live-lead-primary${lead.claimedBy ? "" : " is-unclaimed"}${status.kind === "booked" ? " is-booked" : ""}`} key={lead.id} role="button" tabIndex={0} onClick={() => setSelectedLead(lead)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedLead(lead); } }}>
     <div className="ccc-live-lead-primary-identity"><img src={customerPortraitFor(lead.name)} alt={`Client portrait illustration for ${lead.name}`} /><span><strong>{lead.name}</strong><small>{lead.queue === "web" ? `Quote requested · ${lead.sourceLabel}` : `${lead.sourceLabel} · ${lead.detail}`}</small><em className={`is-${status.kind}`}><i /> <span>{status.label}</span><time>{formatRelative(status.ts)}</time></em></span>{lead.priceLabel && <b>{lead.priceLabel}</b>}</div>
     <div className="ccc-live-lead-activity"><span>Received {formatRelative(lead.receivedAt ?? lead.ts)}</span>{conversation?.calledAt && <span>Called {formatRelative(conversation.calledAt)}</span>}</div>
+    {board?.get(String(lead.id)) && <LeadFollowUpStrip entry={board.get(String(lead.id))!} lead={lead} onSaved={() => onFollowUpSaved?.()} onNotice={(message) => onNotice?.(message)} />}
     {lead.phone && <div className="ccc-live-lead-primary-contact"><span><Phone />{formatPhoneDisplay(lead.phone)}</span><div><button type="button" aria-label={`Open text conversation with ${lead.name}`} title="Open text conversation" onClick={(event) => { event.stopPropagation(); onOpenSms(lead); }}><MessageSquare /></button><button type="button" aria-label={`Call ${lead.name} through office`} title="Call through office" disabled={callPending} onClick={(event) => { event.stopPropagation(); onCall(lead); }}><Phone /></button></div></div>}
     {lead.location && <p className="ccc-live-lead-primary-detail"><MapPin />{lead.location}</p>}
     <p className="ccc-live-lead-primary-detail"><Sparkles />{lead.serviceType || lead.detail}</p>
     <div className="ccc-live-lead-chip-row">{[lead.requestedDates, lead.bedrooms && lead.bathrooms ? `${lead.bedrooms} Bed · ${lead.bathrooms} Bath` : lead.rooms, lead.frequency].filter(Boolean).map((value) => <span key={value}>{value}</span>)}</div>
-    <footer><button type="button" className={lead.claimedBy ? "is-claimed ccc-live-lead-claim-pill" : "ccc-live-lead-claim-pill"} title={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"} aria-label={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"} disabled={claimPending} onClick={(event) => { event.stopPropagation(); lead.claimedBy ? onUnclaim(lead) : onClaim(lead); }}>{lead.claimedBy ? <><Check />{firstName(lead.claimedBy)}</> : <><Users />Claim</>}</button><button type="button" className={lead.isBooked ? "is-booked" : ""} disabled={bookingPending || !lead.sessionId} onClick={(event) => { event.stopPropagation(); lead.isBooked ? onUnbook(lead) : onMarkBooked(lead); }}>{lead.isBooked ? <><Check />Booked</> : "Book"}</button><LeadCallNotesButton name={lead.name} hasCalls={callNotesAvailableById.get(String(lead.id)) ?? null} onOpen={button => { callNotesTrigger.current = button; setCallNotesLead(lead); }} /><button type="button" className="ccc-live-lead-view-button ccc-live-lead-view-icon" aria-label={`View details for ${lead.name}`} title="View lead details" onClick={(event) => { event.stopPropagation(); setSelectedLead(lead); }}><Eye /></button></footer>
+    <footer><button type="button" className={lead.claimedBy ? "is-claimed ccc-live-lead-claim-pill" : "ccc-live-lead-claim-pill"} title={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"} aria-label={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"} disabled={claimPending || Boolean(lead.unlisted)} onClick={(event) => { event.stopPropagation(); lead.claimedBy ? onUnclaim(lead) : onClaim(lead); }}>{lead.claimedBy ? <><Check />{firstName(lead.claimedBy)}</> : <><Users />Claim</>}</button><button type="button" className={lead.isBooked ? "is-booked" : ""} disabled={bookingPending || !lead.sessionId} onClick={(event) => { event.stopPropagation(); lead.isBooked ? onUnbook(lead) : onMarkBooked(lead); }}>{lead.isBooked ? <><Check />Booked</> : "Book"}</button><LeadCallNotesButton name={lead.name} hasCalls={callNotesAvailableById.get(String(lead.id)) ?? null} onOpen={button => { callNotesTrigger.current = button; setCallNotesLead(lead); }} /><button type="button" className="ccc-live-lead-view-button ccc-live-lead-view-icon" aria-label={`View details for ${lead.name}`} title="View lead details" onClick={(event) => { event.stopPropagation(); setSelectedLead(lead); }}><Eye /></button></footer>
   </section>; };
   return (
     <article className={`ccc-context-card ccc-live-lead-queue ${orderedLeads.length ? "has-leads" : ""}`}>
       <header><span><Users />{title}</span><b>{leads.length}</b></header>
       <p className="ccc-live-lead-queue-description">{description}</p>
-      {orderedLeads.length ? <div className="ccc-live-lead-list">{orderedLeads.map(renderLeadCard)}</div> : <p className="ccc-live-card-empty">No leads in this queue.</p>}
-      {selectedLead && <LeadDetailPanel lead={selectedLead} onClose={() => setSelectedLead(null)} onClaim={onClaim} onUnclaim={onUnclaim} claimPending={claimPending} bookingPending={bookingPending} onMarkBooked={onMarkBooked} onUnbook={onUnbook} onOpenSms={onOpenSms} onTestBridge={onTestBridge} bridgePending={bridgePending} onCopyPhone={copyPhone} />}
+      {orderedLeads.length ? (board ? (() => { const groups = groupLeadsForBoard(orderedLeads, board); return <div className="ccc-live-lead-list">
+        <section className="ccc-lead-group is-act_now" aria-label="Act now"><h4 className="ccc-lead-group-header">Act now <b>{groups.act_now.length}</b></h4>{groups.act_now.length ? groups.act_now.map(renderLeadCard) : <p className="ccc-lead-group-empty">Nobody is waiting on you.</p>}</section>
+        {groups.follow_up.length > 0 && <section className="ccc-lead-group is-follow_up" aria-label="In follow-up"><h4 className="ccc-lead-group-header">In follow-up <b>{groups.follow_up.length}</b></h4>{groups.follow_up.map(renderLeadCard)}</section>}
+        {groups.done.length > 0 && <section className="ccc-lead-group is-done" aria-label="Done"><button type="button" className="ccc-lead-group-header" aria-expanded={showDoneLeads} onClick={() => setShowDoneLeads((value) => !value)}>Booked, talked & closed <b>{groups.done.length}</b> {showDoneLeads ? "▾" : "▸"}</button>{showDoneLeads && groups.done.map(renderLeadCard)}</section>}
+      </div>; })() : <div className="ccc-live-lead-list">{orderedLeads.map(renderLeadCard)}</div>) : <p className="ccc-live-card-empty">No leads in this queue.</p>}
+      {selectedLead && <LeadDetailPanel lead={selectedLead} followUp={board?.get(String(selectedLead.id)) ?? null} onClose={() => setSelectedLead(null)} onClaim={onClaim} onUnclaim={onUnclaim} claimPending={claimPending} bookingPending={bookingPending} onMarkBooked={onMarkBooked} onUnbook={onUnbook} onOpenSms={onOpenSms} onTestBridge={onTestBridge} bridgePending={bridgePending} onCopyPhone={copyPhone} />}
       {callNotesLead && <LeadCallNotesDialog lead={callNotesLead} onClose={() => { setCallNotesLead(null); void callNotesUtils.voice.getLeadCallNotesAvailability.invalidate(callNotesAvailabilityInput); }} returnFocus={() => callNotesTrigger.current?.focus()} />}
     </article>
   );
 }
 
-function LeadDetailPanel({ lead, onClose, onClaim, onUnclaim, claimPending, bookingPending, onMarkBooked, onUnbook, onOpenSms, onTestBridge, bridgePending, onCopyPhone }: { lead: CommandLead; onClose: () => void; onClaim: (lead: CommandLead) => void; onUnclaim: (lead: CommandLead) => void; claimPending: boolean; bookingPending: boolean; onMarkBooked: (lead: CommandLead) => void; onUnbook: (lead: CommandLead) => void; onOpenSms: (lead: CommandLead) => void; onTestBridge: (lead: CommandLead) => void; bridgePending: boolean; onCopyPhone: (phone: string) => void }) {
+function LeadDetailPanel({ lead, followUp = null, onClose, onClaim, onUnclaim, claimPending, bookingPending, onMarkBooked, onUnbook, onOpenSms, onTestBridge, bridgePending, onCopyPhone }: { lead: CommandLead; onClose: () => void; onClaim: (lead: CommandLead) => void; onUnclaim: (lead: CommandLead) => void; claimPending: boolean; bookingPending: boolean; onMarkBooked: (lead: CommandLead) => void; onUnbook: (lead: CommandLead) => void; onOpenSms: (lead: CommandLead) => void; onTestBridge: (lead: CommandLead) => void; bridgePending: boolean; onCopyPhone: (phone: string) => void; followUp?: LeadBoardEntry | null }) {
   return <div className="ccc-lead-detail-backdrop" role="presentation" onMouseDown={onClose}>
     <aside className="ccc-lead-detail-panel" role="dialog" aria-modal="true" aria-label={`${lead.name} lead details`} onMouseDown={(event) => event.stopPropagation()}>
       <header><div><small>LEAD DETAILS</small><h2>{lead.name}</h2><p>{lead.sourceLabel} · {formatRelative(lead.ts)}</p></div><button type="button" aria-label="Close lead details" onClick={onClose}><X /></button></header>
@@ -883,6 +900,7 @@ function LeadDetailPanel({ lead, onClose, onClaim, onUnclaim, claimPending, book
           {lead.pets && <><dt>Pets</dt><dd>{lead.pets}</dd></>}
           {lead.createdAt && <><dt>Thumbtack created at</dt><dd>{new Date(lead.createdAt).toLocaleString()}</dd></>}
         </dl></section>
+        {followUp && <LeadCallHistory entry={followUp} />}
         {lead.summary && <section className="ccc-lead-detail-section"><h3><Sparkles />Customer request summary</h3><p className="ccc-lead-detail-summary">{lead.summary}</p></section>}
         {lead.description && lead.description !== lead.summary && <section className="ccc-lead-detail-section"><h3>Original customer request</h3><p className="ccc-lead-detail-summary">{lead.description}</p></section>}
         {lead.proposedTimes.length > 0 && <section className="ccc-lead-detail-section"><h3><CalendarDays />Proposed time windows</h3><ul className="ccc-lead-detail-list">{lead.proposedTimes.map((time, index) => <li key={`${time.start}-${time.end}-${index}`}>{time.start ? new Date(time.start).toLocaleString() : ""}{time.end ? ` – ${new Date(time.end).toLocaleString()}` : ""}</li>)}</ul></section>}
@@ -1309,6 +1327,26 @@ export default function CommandChatExactLive() {
     });
   }, [leadSessionStatuses, optimisticBookedBySession, optimisticClaimedBy, optimisticUnbookedSessions, rawCommandLeads]);
   const allLeads = useMemo(() => commandLeads, [commandLeads]);
+  // Leads Phase A (owner-approved 2026-12-13): who to call or answer now, calls so far and the next call, for every lead.
+  const leadBoardInput = useMemo(() => ({
+    leads: allLeads.slice(0, 800).map((lead) => {
+      const received = lead.receivedAt ?? lead.ts;
+      return { key: String(lead.id), sessionId: lead.sessionId, phone: lead.phone, receivedAtMs: Number.isFinite(received) ? Math.max(0, Math.round(received)) : Date.now(), isBooked: lead.isBooked };
+    }),
+    includeUnlisted: true,
+  }), [allLeads]);
+  const leadBoardQuery = trpc.leadBoard.board.useQuery(leadBoardInput, { enabled: backgroundReady, refetchInterval: 30_000, refetchIntervalInBackground: false, staleTime: 10_000, retry: false, ...background });
+  const leadBoardData = leadBoardQuery.data;
+  const unlistedLeadCards = useMemo(() => (leadBoardData?.unlisted ?? []).map((entry) => unlistedLeadToCommandLead(entry as UnlistedLeadEntry)), [leadBoardData]);
+  const leadQueueLeads = useMemo(() => unlistedLeadCards.length ? [...allLeads, ...unlistedLeadCards] : allLeads, [allLeads, unlistedLeadCards]);
+  const leadBoard = useMemo(() => {
+    if (!leadBoardData) return null;
+    const map = new Map<string, LeadBoardEntry>();
+    for (const state of leadBoardData.states) map.set(state.key, state as LeadBoardEntry);
+    for (const entry of leadBoardData.unlisted) map.set(String(unlistedLeadId(entry.sessionId)), entry as LeadBoardEntry);
+    return map;
+  }, [leadBoardData]);
+  const actNowLeadCount = useMemo(() => leadBoard ? leadQueueLeads.filter((lead) => (leadBoard.get(String(lead.id))?.group ?? "act_now") === "act_now").length : 0, [leadBoard, leadQueueLeads]);
   const selectedConversationLead = useMemo(
     () => selectedSmsConversation ? leadForConversation(selectedSmsConversation, allLeads) : null,
     [allLeads, selectedSmsConversation],
@@ -1362,6 +1400,21 @@ export default function CommandChatExactLive() {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setNotice(""), 3000);
   }, []);
+  // Leads Phase A: a short notice when a lead texts back or calls in and nobody has answered (once per moment, not on page load).
+  const seenLeadMoments = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!leadBoard) return;
+    const moments = leadQueueLeads.flatMap((lead) => {
+      const entry = leadBoard.get(String(lead.id));
+      return entry?.group === "act_now" && (entry.actNowReason === "replied" || entry.actNowReason === "missed_call") && entry.waitingSinceMs !== null
+        ? [{ key: `${lead.id}:${entry.actNowReason}:${entry.waitingSinceMs}`, text: entry.actNowReason === "replied" ? `${lead.name} replied — needs you (Leads, Act now).` : `${lead.name} called and nobody picked up — call back (Leads, Act now).` }]
+        : [];
+    });
+    if (seenLeadMoments.current === null) { seenLeadMoments.current = new Set(moments.map((moment) => moment.key)); return; }
+    const fresh = moments.filter((moment) => !seenLeadMoments.current!.has(moment.key));
+    for (const moment of fresh) seenLeadMoments.current.add(moment.key);
+    if (fresh.length) showNotice(fresh.length === 1 ? fresh[0].text : `${fresh.length} leads need you now (Leads, Act now).`);
+  }, [leadBoard, leadQueueLeads, showNotice]);
 
   // ── Command Chat, Slack-style basics (owner-approved 2026-12-12) ─────────────────────────────────────────
   const { data: chatIdentity = null } = trpc.opsChat.chatIdentity.useQuery(undefined, { enabled: isAuthenticated, staleTime: 5 * 60_000, retry: 1, ...ownRequest });
@@ -2051,8 +2104,8 @@ export default function CommandChatExactLive() {
 
           <aside className={`ccc-command-panel ccc-right-panel ${threadId !== null ? "ccc-right-panel-thread-open" : ""} ${dmOpenKey ? "ccc-right-panel-thread-open ccc-right-panel-dm-open" : ""}`}>
             {dmOpenKey ? <DirectMessagePanel withKey={dmOpenKey} person={dmOpenPerson} presence={dmOpenPerson ? presenceByAgentId.get(dmOpenPerson.agentId) ?? "offline" : "offline"} focusMessageId={dmFocusId} mediaDisplayUrl={commandAttachmentUrl} onClose={closeDirectMessage} onOpenPhoto={setLightboxUrl} onNotice={showNotice} /> : threadId !== null ? <ThreadPanel thread={threadDetail} callerName={callerName} draft={threadDraft} pending={sendThreadMessage.isPending} photoMap={photoMap} onDraft={setThreadDraft} onSend={submitThreadReply} onClose={() => { setThreadId(null); setThreadDraft(""); }} /> : <>
-              <div className="ccc-lead-context-topline"><div className="cct-panel-tabs" role="group" aria-label="Right panel views"><button type="button" aria-pressed={rightPanelTab === "leads"} aria-controls="ccc-leads-panel" onClick={() => setRightPanelTab("leads")}>Leads</button><button type="button" aria-pressed={rightPanelTab === "tasks"} aria-controls="ccc-tasks-panel" onClick={() => setRightPanelTab("tasks")}>Tasks</button></div><div><ServiceAlertPanel alerts={serviceAlerts} /><a href="/admin/leads">Open CRM <ChevronRight /></a></div></div>
-              <div id="ccc-leads-panel" className="cct-panel-content" hidden={rightPanelTab !== "leads"}><LeadQueue title="All leads" description="Quote forms and Thumbtack · newest first" leads={allLeads} smsInbox={smsInbox} notesEnabled={isAuthenticated && rightPanelTab === "leads"} claimPending={claimCommandLead.isPending || unclaimCommandLead.isPending} bookingPending={markLeadBookedMutation.isPending || unbookLeadMutation.isPending} callPending={callLeadMutation.isPending} bridgePending={testBridgeMutation.isPending} onClaim={claimLeadFromQueue} onUnclaim={unclaimLeadFromQueue} onCall={callLeadFromQueue} onTestBridge={testBridgeFromQueue} onMarkBooked={requestLeadBooked} onUnbook={unbookLeadFromQueue} onOpenSms={openSmsDrawerFromLead} /></div>
+              <div className="ccc-lead-context-topline"><div className="cct-panel-tabs" role="group" aria-label="Right panel views"><button type="button" aria-pressed={rightPanelTab === "leads"} aria-controls="ccc-leads-panel" onClick={() => setRightPanelTab("leads")}>Leads{actNowLeadCount > 0 && <span className="ccc-lead-tab-count" aria-label={`${actNowLeadCount} leads need you now`}>{actNowLeadCount}</span>}</button><button type="button" aria-pressed={rightPanelTab === "tasks"} aria-controls="ccc-tasks-panel" onClick={() => setRightPanelTab("tasks")}>Tasks</button></div><div><ServiceAlertPanel alerts={serviceAlerts} /><a href="/admin/leads">Open CRM <ChevronRight /></a></div></div>
+              <div id="ccc-leads-panel" className="cct-panel-content" hidden={rightPanelTab !== "leads"}><LeadQueue title="All leads" description={leadBoard ? "Act now first · then follow-ups · Mon–Sat 8 AM–7 PM ET" : "Quote forms and Thumbtack · newest first"} leads={leadQueueLeads} smsInbox={smsInbox} board={leadBoard} onFollowUpSaved={() => { void utils.leadBoard.board.invalidate(); void utils.opsChat.getLeadSessionStatuses.invalidate(); }} onNotice={showNotice} notesEnabled={isAuthenticated && rightPanelTab === "leads"} claimPending={claimCommandLead.isPending || unclaimCommandLead.isPending} bookingPending={markLeadBookedMutation.isPending || unbookLeadMutation.isPending} callPending={callLeadMutation.isPending} bridgePending={testBridgeMutation.isPending} onClaim={claimLeadFromQueue} onUnclaim={unclaimLeadFromQueue} onCall={callLeadFromQueue} onTestBridge={testBridgeFromQueue} onMarkBooked={requestLeadBooked} onUnbook={unbookLeadFromQueue} onOpenSms={openSmsDrawerFromLead} /></div>
               <div id="ccc-tasks-panel" className="cct-panel-content" hidden={rightPanelTab !== "tasks"}><ClaudeCustomerTasksQueue /></div>
             </>}
           </aside>

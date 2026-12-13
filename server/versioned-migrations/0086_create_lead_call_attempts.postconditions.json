@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "table": "lead_call_attempts",
+  "columns": [
+    { "name": "id", "columnType": "bigint", "nullable": false, "autoIncrement": true },
+    { "name": "callKey", "columnType": "varchar(96)", "nullable": false },
+    { "name": "source", "columnType": "varchar(16)", "nullable": false },
+    { "name": "sessionId", "columnType": "int", "nullable": true },
+    { "name": "leadPhone", "columnType": "varchar(32)", "nullable": false },
+    { "name": "direction", "columnType": "varchar(16)", "nullable": false },
+    { "name": "agentId", "columnType": "int", "nullable": true },
+    { "name": "agentName", "columnType": "varchar(255)", "nullable": true },
+    { "name": "startedAtMs", "columnType": "bigint unsigned", "nullable": false },
+    { "name": "answeredAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "endedAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "durationSec", "columnType": "int", "nullable": true },
+    { "name": "outcome", "columnType": "varchar(16)", "nullable": false },
+    { "name": "result", "columnType": "varchar(24)", "nullable": true },
+    { "name": "resultNote", "columnType": "varchar(500)", "nullable": true },
+    { "name": "callbackAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "resultByName", "columnType": "varchar(255)", "nullable": true },
+    { "name": "createdAtMs", "columnType": "bigint unsigned", "nullable": false },
+    { "name": "updatedAtMs", "columnType": "bigint unsigned", "nullable": false }
+  ],
+  "indexes": [
+    { "name": "PRIMARY", "columns": ["id"], "unique": true },
+    { "name": "uq_lca_call_key", "columns": ["callKey"], "unique": true },
+    { "name": "idx_lca_session", "columns": ["sessionId"], "unique": false },
+    { "name": "idx_lca_phone_started", "columns": ["leadPhone", "startedAtMs"], "unique": false }
+  ]
+}

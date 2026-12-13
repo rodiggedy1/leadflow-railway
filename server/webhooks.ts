@@ -57,6 +57,7 @@ import { computeSessionSummary } from "./sessionSummary";
 import { getConfiguredCsPhoneNumberIds, getCsOutboundDeliveryRecipient, reconcileDeliveredCsOutbound } from "./quoOutboundReconciliation";
 import { claudeCustomerSmsConfig, customerSmsInstant, isClaudeCustomerSmsPilotPhone, isClaudeCustomerSmsPhoneEligible, isClaudeCustomerSmsPilotCustomerOverride, logClaudeCustomerSmsDiagnostic } from "./instinct/claudeCustomerSms";
 import { dispatchClaudeStaffCallEvent, dispatchClaudeStaffCallTranscriptReady } from "./instinct/claudeStaffCallsApplication";
+import { recordQuoCallEventSafely } from "./leads/leadCallStore";
 
 // Own only a fresh, real pilot message. Missing metadata, STOP and other phones
 // retain their original handling; this predicate never selects a session.
@@ -3428,6 +3429,8 @@ async function handleCallAnswered(event: any): Promise<void> {
   if (!call?.id) return;
   const db = await getDb();
   if (!db) return;
+  // Leads Phase A (owner-approved 2026-12-13): count calls with leads. Best-effort; never throws or delays this handler.
+  recordQuoCallEventSafely(db, call, event?.type);
   await markOutboundOpenPhoneCall(db, call, event?.type);
   // userId identifies the agent who answered (or initiated for outgoing)
   const opUserId: string | undefined = call.userId ?? call.answeredBy ?? call.initiatedBy;
@@ -3588,6 +3591,8 @@ async function handleCallCompleted(event: any): Promise<void> {
   if (!call?.id) return;
   const db = await getDb();
   if (!db) return;
+  // Leads Phase A (owner-approved 2026-12-13): count calls with leads. Best-effort; never throws or delays this handler.
+  recordQuoCallEventSafely(db, call, event?.type);
   await markOutboundOpenPhoneCall(db, call, event?.type);
 
   const callId: string = call.id;
