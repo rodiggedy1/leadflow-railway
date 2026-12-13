@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { CLAUDE_CUSTOMER_TASK_ACTION } from "../../shared/claudeCustomerTasks";
+import { projectThumbtackNativeLead } from "../../shared/thumbtackNativeLead";
 import type { getDb } from "../db";
 import type { ClaudeCustomerSmsGenerationBinding } from "./claudeCustomerSmsGeneration";
 import type { VoiceBookingContextBooking, VoiceCustomerBookingContext } from "./voiceCustomerBookingContext";
@@ -22,26 +23,42 @@ export interface SmsCustomerRecords {
 
 /** Same value as THUMBTACK_FIRST_RESPONSE_CAPABILITY (claudeThumbtackFirstResponse.ts; a test keeps them equal). */
 export const THUMBTACK_REQUEST_CAPABILITY = "claude_thumbtack_first_response_v1";
-/** How far back a Thumbtack request from the same phone still counts (owner, 2026-12-13). */
-export const THUMBTACK_REQUEST_SAME_PHONE_DAYS = 30;
-/** Read-only: the Thumbtack request saved when the lead came in (no AI-filled or default values), or null.
- * Owner, 2026-12-13: the customer's replies are saved in the customer-service copy of the conversation (the Quo webhook
- * keeps every text to our main number there), not in the Thumbtack conversation that holds the request. So when this
- * conversation has no request of its own, the newest Thumbtack request from the same phone in the last 30 days is used. */
+/** The Thumbtack ID our Thumbtack lead conversations save ("Thumbtack ID: <negotiation ID>"), both when the first text goes
+ * out automatically (claudeThumbtackFirstResponseStore.ts) and when staff claim the lead (thumbtackNativeClaim.ts). */
+export function thumbtackIdFromLead(barkQA: unknown): string | null {
+  if (typeof barkQA !== "string") return null;
+  const found = Array.from(barkQA.matchAll(/Thumbtack ID:\s*([^|\s]+)/g));
+  return found.length ? found[found.length - 1][1].trim() || null : null;
+}
+const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+/** Read-only: the customer's Thumbtack request exactly as Thumbtack sent it to our endpoint (the description and Thumbtack's
+ * questions and answers, plus the address), or null.
+ * Owner, 2026-12-13: read straight from the endpoint's own record of what Thumbtack sent (webhook_events), never from a copy.
+ * The customer's replies are saved in the customer-service copy of the conversation (the Quo webhook keeps every text to our
+ * main number there), not in the Thumbtack lead, so the lead is found by the customer's phone: this conversation when it is
+ * itself the Thumbtack lead, otherwise the customer's most recent Thumbtack lead, however old. */
 export async function readThumbtackRequest(db: Db, sessionId: number, phone?: string | null): Promise<string | null> {
-  const samePhone = typeof phone === "string" && /^\+\d{10,15}$/.test(phone.trim()) ? phone.trim() : null;
-  const since = new Date(Date.now() - THUMBTACK_REQUEST_SAME_PHONE_DAYS * 86_400_000);
-  const result = await db.execute(samePhone
-    ? sql`SELECT d.originalMessage AS request, s.address AS address FROM madison_sms_drafts d
-    JOIN conversation_sessions s ON s.id = d.sessionId WHERE d.capability = ${THUMBTACK_REQUEST_CAPABILITY} AND s.leadSource = 'thumbtack'
-    AND (d.sessionId = ${sessionId} OR (s.leadPhone = ${samePhone} AND s.createdAt >= ${since}))
-    ORDER BY CASE WHEN d.sessionId = ${sessionId} THEN 0 ELSE 1 END, s.createdAt DESC, d.id ASC LIMIT 1`
-    : sql`SELECT d.originalMessage AS request, s.address AS address FROM madison_sms_drafts d
-    JOIN conversation_sessions s ON s.id = d.sessionId WHERE d.sessionId = ${sessionId} AND d.capability = ${THUMBTACK_REQUEST_CAPABILITY}
-    AND s.leadSource = 'thumbtack' ORDER BY d.id ASC LIMIT 1`);
-  const row = ((result as any)[0] ?? [])[0] as { request?: unknown; address?: unknown } | undefined;
-  const request = typeof row?.request === "string" ? row.request.trim() : "";
-  const address = typeof row?.address === "string" ? row.address.trim() : "";
+  const digits = typeof phone === "string" && /^\+\d{10,15}$/.test(phone.trim()) ? phone.trim().replace(/\D/g, "").slice(-10) : null;
+  const leads = await db.execute(digits
+    ? sql`SELECT id, barkQA, address FROM conversation_sessions WHERE leadSource = 'thumbtack'
+      AND (id = ${sessionId} OR RIGHT(REGEXP_REPLACE(leadPhone, '[^0-9]', ''), 10) = ${digits})
+      ORDER BY CASE WHEN id = ${sessionId} THEN 0 ELSE 1 END, createdAt DESC, id DESC LIMIT 1`
+    : sql`SELECT id, barkQA, address FROM conversation_sessions WHERE id = ${sessionId} AND leadSource = 'thumbtack' LIMIT 1`);
+  const lead = ((leads as any)[0] ?? [])[0] as { barkQA?: unknown; address?: unknown } | undefined;
+  const thumbtackId = thumbtackIdFromLead(lead?.barkQA);
+  if (!thumbtackId) return null;
+  const captures = await db.execute(sql`SELECT raw_payload FROM webhook_events WHERE source = 'thumbtack' AND event_type = 'NegotiationCreatedV4'
+    AND TRIM(JSON_UNQUOTE(JSON_EXTRACT(raw_payload, '$.data.negotiationID'))) = ${thumbtackId} ORDER BY id ASC LIMIT 1`);
+  const capture = ((captures as any)[0] ?? [])[0] as { raw_payload?: unknown } | undefined;
+  if (!capture) return null;
+  let native: ReturnType<typeof projectThumbtackNativeLead>;
+  try { native = projectThumbtackNativeLead(typeof capture.raw_payload === "string" ? JSON.parse(capture.raw_payload) : capture.raw_payload as any); }
+  catch { return null; }
+  if (!native || native.negotiationId !== thumbtackId) return null;
+  const details = (Array.isArray(native.nativeDetails) ? native.nativeDetails : [])
+    .map(detail => [text(detail?.question), text(detail?.answer)].filter(Boolean).join(": ")).filter(Boolean);
+  const request = [text(native.description), ...details].filter(Boolean).join("\n");
+  const address = text(native.address) || text(native.location) || text(lead?.address);
   if (!request && !address) return null;
   return ["My Thumbtack request:", request, address ? `Address: ${address}` : ""].filter(Boolean).join("\n").slice(0, 4000);
 }
