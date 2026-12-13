@@ -18,12 +18,15 @@ import { historyWindowStart } from "./claudeHistoryWindow";
 import { quoteNotSentNote, readInstinctAnswer, withDroppedNote, withoutQuotePromise } from "./lenientReply";
 import { fromStructuredAnswer, SMS_ANSWER_SCHEMA } from "./structuredAnswer";
 import { SMS_LEAD_FOLLOW_UP_INSTRUCTIONS, validateLeadFollowUpNote, type LeadFollowUpNote } from "../leads/leadFollowUpNote";
-import { conversationSoFar, smsLeadflowFeedback, type SmsLeadflowFeedback } from "./smsSalesContext";
+import { conversationSoFar, LEADFLOW_FEEDBACK_INSTRUCTION, smsLeadflowFeedback, type SmsLeadflowFeedback } from "./smsSalesContext";
+import { readQuotePriceOptions, regularServiceTask, SERVICE_LABEL, thumbtackQuoteFacts, withLeadStaffTask, withThumbtackFacts,
+  type SalesServiceId, type SmsQuotePriceOptions } from "./smsLeadSales";
 import { PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS } from "./smsProductionQuoteInstructions";
 import type { SmsCustomerRecords } from "./smsCustomerRecords";
 import {
   advanceSmsBookingQuote,
   SMS_BOOKING_QUOTE_INSTRUCTIONS,
+  SMS_LEAD_BOOKING_QUOTE_INSTRUCTIONS,
   smsBookingQuoteStateSchema,
   smsBookingQuoteUpdateSchema,
   type SmsBookingQuoteState,
@@ -36,6 +39,8 @@ export interface SmsBookingQuotePreparation {
   originalConversation: any[];
   quoteTextTemplate: string | null;
   missingQuestionLanguage?: "en" | "es";
+  /** New customers (owner, 2026-12-13): prices LeadFlow adds below the quote. Never saved in the quote record. */
+  priceOptions?: SmsQuotePriceOptions & { preliminary?: boolean };
 }
 export type SmsBookingQuoteReplyPlan = CustomerReplyPlan & { smsBookingQuote?: SmsBookingQuotePreparation };
 export type SmsBookingQuoteGenerationOptions = ClaudeCustomerSmsGenerationOptions & {
@@ -73,6 +78,8 @@ const extendedReplySchema = customerReplyPlanSchema.extend({
   cleanerArrivedJob: z.string().optional(),
   // Lead follow-ups (owner-approved 2026-12-13): accepted in any shape here and checked separately, so it can never fail the reply.
   leadFollowUp: z.unknown().optional(),
+  // New customers (owner, 2026-12-13): prices LeadFlow adds below the quote; checked separately, never fails the reply.
+  quoteOptions: z.unknown().optional(),
 }).strict();
 type ExtendedReply = z.infer<typeof extendedReplySchema>;
 const fail = (code: string): never => { throw new Error(code); };
@@ -135,6 +142,8 @@ export const SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS = `APPOINTMENT CONFIRMATI
 
 /** Exposed for prompt-contract tests; the existing email/shared prompts are not changed. */
 export const SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS = `${SMS_BOOKING_QUOTE_INSTRUCTIONS}\n\n${TEMPLATE_INSTRUCTIONS}`;
+/** New customers only (owner, 2026-12-13, sales v6). */
+export const SMS_LEAD_BOOKING_QUOTE_GENERATION_INSTRUCTIONS = `${SMS_LEAD_BOOKING_QUOTE_INSTRUCTIONS}\n\n${TEMPLATE_INSTRUCTIONS}`;
 
 function templateNeutralText(template: string): string {
   const neutral = template.replace(/\{\{([^{}]*)\}\}/g, (_token, name: string) => {
@@ -199,6 +208,10 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     let followUpLabel: unknown;
     // Owner, 2026-12-08 (sales v3): what LeadFlow couldn't do with Instinct's first answer, given back to Instinct once.
     let leadflowFeedback: SmsLeadflowFeedback | null = null;
+    // New-customer sales (owner, 2026-12-13): only for a lead (never a customer with bookings), decided once the records are read.
+    let lead = false;
+    // The staff task for regular visits of another service, from the answer that produced the final reply plan.
+    let leadExtraTask: { title: string; item: string } | null = null;
     const operation = async (): Promise<SmsBookingQuoteReplyPlan> => {
     if (!recordsLoaded && options.readCustomerRecords) {
       recordsLoaded = true;
@@ -211,6 +224,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     // and the save; the stored conversation itself is unchanged.
     const conversation: any[] = records?.leadRequest ? [{ role: "customer", content: records.leadRequest, thumbtackRequest: true }, ...originalConversation] : originalConversation;
     const shift = conversation.length - originalConversation.length;
+    lead = !isExistingCustomer(records);
     if (!setup) {
     const previous = loaded === null ? null : smsBookingQuoteStateSchema.parse(loaded);
     if (previous && (previous.sessionId !== binding.sessionId || previous.customerPhone !== binding.fromPhone
@@ -221,6 +235,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       state: previous,
       currentLocalDate: new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(instant),
       currentLocalTime: new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(instant),
+      // New customers (owner, 2026-12-13): the Thumbtack details LeadFlow puts into the quote itself (customer's later words win).
+      ...(lead && shift > 0 ? thumbtackDetails(conversation[0].content) : {}),
     };
     setup = { previous, nowMs, quoteContext, baseInput: { ...input, context: { ...input.context, smsBookingQuote: quoteContext } } };
     }
@@ -261,7 +277,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
           ...(leadflowFeedback ? { leadflowFeedback } : {}),
         } };
         request = { ...runnerOptions,
-          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${sales ? SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS : PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.cleanerToday ? `${SMS_CLEANER_TEXT_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.appointmentConfirmation ? `${SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS}\n\n` : ""}${isExistingCustomer(records) ? "" : `${SMS_LEAD_FOLLOW_UP_INSTRUCTIONS}\n\n`}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
+          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${lead ? SMS_LEAD_BOOKING_QUOTE_GENERATION_INSTRUCTIONS : sales ? SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS : PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.cleanerToday ? `${SMS_CLEANER_TEXT_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.appointmentConfirmation ? `${SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS}\n\n` : ""}${isExistingCustomer(records) ? "" : `${SMS_LEAD_FOLLOW_UP_INSTRUCTIONS}\n\n`}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
           userPrompt: JSON.stringify(indexedPayload),
           // The answer's shape is enforced by the Claude API (owner, 2026-12-02); the instructions are unchanged by it.
           outputSchema: SMS_ANSWER_SCHEMA,
@@ -295,8 +311,13 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     }
     let update = output.bookingQuote;
     try {
+    // New customers (owner, 2026-12-13): the service and size from their Thumbtack request go into the quote (pointing at the
+    // request) unless the customer said otherwise, so they are never asked again.
+    if (lead) update = withThumbtackFacts(update, previous, conversation).update;
     // Pure validation now; the durable preparation transaction repeats it later.
-    const advanced = advanceSmsBookingQuote(previous, update, { binding, originalConversation: conversation, nowMs });
+    // New customers (owner, 2026-12-13): a price asked for before the service is known shows Standard and Deep side by side.
+    const assumption = lead && update.action === "quote" ? { assumedService: "standard" as const } : {};
+    let advanced = advanceSmsBookingQuote(previous, update, { binding, originalConversation: conversation, nowMs, ...assumption });
     // Owner, 2026-12-08: a fact that didn't point at the customer's own message is left out of what is saved too; the
     // customer is asked for it below when it is still needed.
     if (advanced.unbacked.length) {
@@ -308,6 +329,27 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     // Owner, 2026-12-02: the old template is only a language hint now; its shape never fails the reply (the quote text
     // itself is always the server's own).
     const template = output.quoteTextTemplate;
+    // New customers (owner, 2026-12-13): other services side by side, regular visits of another service, the extras price list.
+    const serviceAssumed = advanced.priceOnly?.serviceAssumed === true;
+    const requested = lead ? readQuotePriceOptions(output.quoteOptions, serviceAssumed ? "standard" : advanced.state.fields.serviceId) : {};
+    const salesOptions: SmsQuotePriceOptions = { ...requested,
+      ...(serviceAssumed ? { assumedService: "standard" as const, alsoPrice: Array.from(new Set<SalesServiceId>(["deep", ...(requested.alsoPrice ?? [])])).filter((_id, index) => index < 2) } : {}) };
+    // Only when there is something to add: a price (preliminary until booked) or the requested additions.
+    const priceOptions: SmsBookingQuotePreparation["priceOptions"] = lead && (update.action === "quote" || Object.keys(salesOptions).length > 0)
+      ? { ...salesOptions, ...(update.action === "quote" ? { preliminary: true } : {}) } : undefined;
+    // Deep first, then regular visits of another service: only the first cleaning is booked, never recurring visits of the
+    // first cleaning's service. If Instinct, after being told, still tries, nothing is booked and the price is sent instead.
+    const regularConflict = () => !!priceOptions?.regularVisitService && advanced.action === "link"
+      && ["weekly", "biweekly", "monthly"].includes(String(advanced.state.fields.recurrence));
+    let regularBlocked = false;
+    if (leadflowFeedback !== null && regularConflict()) {
+      const { bookingIntent: _intent, ...rest } = update;
+      update = { ...rest, action: "quote" };
+      advanced = advanceSmsBookingQuote(previous, update, { binding, originalConversation: conversation, nowMs, ...(lead ? { assumedService: "standard" as const } : {}) });
+      regularBlocked = true;
+      priceOptions!.preliminary = true;
+      console.warn(`[SmsBookingQuote] regular ${priceOptions!.regularVisitService} visits after a different first cleaning: not booked for session ${binding.sessionId}; price sent`);
+    }
     const complete = advanced.input !== null && advanced.preview?.success === true;
     // New output uses only the structured locale hint. Recognize the two existing
     // Spanish legacy quote forms without a classifier or another model turn;
@@ -320,18 +362,21 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     // Owner, 2026-12-08 (sales v3): Instinct leads the conversation. When it tried to book or price and LeadFlow couldn't
     // (details still missing, or the customer's agreement didn't check out), nothing is sent: Instinct is told why and answers
     // the same message again, once, in its own words.
-    const feedback = smsLeadflowFeedback(advanced, update.action);
+    const feedback = smsLeadflowFeedback(advanced, update.action) ?? (regularConflict() ? regularVisitFeedback(advanced.state.fields.serviceId, priceOptions!.regularVisitService!) : null);
     if (advanced.bookingBlocked) console.warn(`[SmsBookingQuote] booking not made for session ${binding.sessionId}: ${advanced.bookingBlocked}`);
     // Last resort only: after being told, Instinct still tried to book or price without what that needs (or its second
     // answer couldn't be had). Its words were written for a booking or a price that isn't coming, so the existing plain
     // question (or the price with an offer to book) is sent instead.
     const finish = (): SmsBookingQuoteReplyPlan => {
       const missingQuestion = createSmsBookingQuoteMissingQuestion(advanced, update.action, language);
-      const offerInstead = advanced.bookingBlocked && advanced.priceOnly && missingQuestion === null ? BOOKING_OFFER_TEXT[language] : null;
+      const offerInstead = (advanced.bookingBlocked || regularBlocked) && advanced.priceOnly && missingQuestion === null ? BOOKING_OFFER_TEXT[language] : null;
+      // The first cleaning booked, regular visits of another service: staff set those up (owner, 2026-12-13).
+      leadExtraTask = priceOptions?.regularVisitService && advanced.action === "link" && advanced.input !== null && advanced.state.fields.serviceId
+        ? regularServiceTask(advanced.state.fields.serviceId, priceOptions.regularVisitService, priceOptions.regularVisitFrequency) : null;
       qualityLabel = output.qualityComplaint; followUpLabel = output.leadFollowUp; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       return withDroppedNote({ ...plan, replyText: missingQuestion ?? offerInstead ?? plan.replyText,
         smsBookingQuote: { previous, update, originalConversation: conversation, quoteTextTemplate: presentation,
-          ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } }, dropped, binding.inboundText);
+          ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}), ...(priceOptions ? { priceOptions } : {}) } }, dropped, binding.inboundText);
     };
     if (feedback && leadflowFeedback === null) {
       console.info(`[SmsBookingQuote] ${feedback.notDone} not done for session ${binding.sessionId} (${feedback.reason}); Instinct answers again`);
@@ -356,13 +401,44 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       return withDroppedNote(promised ? withoutQuotePromise(plan) : plan, [...dropped, quoteNotSentNote(code)], binding.inboundText);
     }
     };
-    const result = await recovery.run(operation);
+    const generated = await recovery.run(operation);
+    // New customers (owner, 2026-12-13): a reply saying the team will look into something always has a staff task, and a task
+    // the same as one already open for this conversation isn't added twice. The reply text is never changed.
+    const result = lead ? leadTasks(generated, binding, records, leadExtraTask) : generated;
     reportQualityComplaint(qualityLabel, binding, options.onQualityComplaint);
     reportEtaRequest(askTeam, records, binding, options.onEtaRequest);
     reportHandledWork(handled, records, binding, result.task !== null, options.onHandledWork);
     reportLeadFollowUp(followUpLabel, records, binding, options.onLeadFollowUp);
     return result;
   };
+}
+
+/** The Thumbtack details for Instinct's view of the quote (the same ones LeadFlow puts into it). */
+function thumbtackDetails(request: unknown): Record<string, unknown> {
+  const facts = thumbtackQuoteFacts(typeof request === "string" ? request : null);
+  const details = Object.fromEntries(Object.entries(facts).map(([key, fact]) => [key, fact!.value]));
+  return Object.keys(details).length ? { thumbtackRequestDetailsInQuote: details } : {};
+}
+
+/** Told to Instinct once when it tried to book regular visits of the first cleaning's service although they will be another. */
+function regularVisitFeedback(first: string | undefined, regular: SalesServiceId): SmsLeadflowFeedback {
+  const firstName = SERVICE_LABEL[first as SalesServiceId] ?? "first";
+  return { notDone: "booking", stillNeeded: [], instruction: LEADFLOW_FEEDBACK_INSTRUCTION,
+    reason: `the first cleaning is ${firstName} but the regular visits will be ${SERVICE_LABEL[regular]}. LeadFlow books only the first cleaning: `
+      + `set recurrence to one-time (citing the customer's message about the first cleaning), keep regularVisitService and regularVisitFrequency, and `
+      + `tell the customer our team will set up their regular ${SERVICE_LABEL[regular]} visits.` };
+}
+
+/** Leads only, after the reply plan is final: the staff-task safety net and duplicate check (never changes the reply text). */
+function leadTasks(plan: SmsBookingQuoteReplyPlan, binding: ClaudeCustomerSmsGenerationBinding, records: SmsCustomerRecords | undefined,
+  extra: { title: string; item: string } | null): SmsBookingQuoteReplyPlan {
+  try {
+    const open = (records?.openStaffTasks ?? []).map(task => task.title);
+    const { plan: next, added, duplicateDropped } = withLeadStaffTask(plan, binding.inboundText, open, extra);
+    if (added) console.info(`[LeadSales] staff task added for session ${binding.sessionId}: ${next.task?.title ?? ""}`);
+    if (duplicateDropped) console.info(`[LeadSales] same task already open for session ${binding.sessionId}; not added again`);
+    return { ...plan, task: next.task };
+  } catch { return plan; }
 }
 
 /** The ask goes ahead only when today's status (read by LeadFlow, not the AI) allows it. Never alters the reply plan. */

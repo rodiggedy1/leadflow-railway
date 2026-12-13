@@ -384,7 +384,8 @@ describe("SMS new-booking quote application: real generator → qualification �
     const preview = previewCallBookingQuote({ pricing, extrasConfirmed: true });
     if (!preview.success) throw Error("Expected canonical price");
     // Owner, 2026-12-08 (sales v5): the quote is laid out like the booking confirmation and ends by inviting them to book.
-    expect(h.send.mock.calls[1][0].content).toBe(renderSmsBookingPriceOnlyText("Here's your price.", null, createPublicBookingPriceSnapshot(pricing), false));
+    // New customers (owner-approved 2026-12-13): a price before booking says it is preliminary.
+    expect(h.send.mock.calls[1][0].content).toBe(renderSmsBookingPriceOnlyText("Here's your price.", null, createPublicBookingPriceSnapshot(pricing), false, false, {}, { preliminary: true }));
     expect(h.send.mock.calls[1][0].content).toContain(preview.priceFormatted);
     expect(h.send.mock.calls[1][0].content).not.toMatch(/https?:|\/book\//);
     expect(h.send.mock.calls[1][0].content).not.toContain("couldn't finish");
@@ -435,7 +436,8 @@ describe("SMS new-booking quote application: real generator → qualification �
     const preview = previewCallBookingQuote({ pricing: selections, extrasConfirmed: true });
     if (!preview.success) throw Error("Expected synthetic canonical price");
     const response = h.send.mock.calls[1][0].content;
-    expect(response).toBe(renderSmsBookingPriceOnlyText("Here's your price.", null, createPublicBookingPriceSnapshot(selections), false));
+    // New customers (owner-approved 2026-12-13): a price before booking says it is preliminary.
+    expect(response).toBe(renderSmsBookingPriceOnlyText("Here's your price.", null, createPublicBookingPriceSnapshot(selections), false, false, {}, { preliminary: true }));
     expect(response).not.toMatch(/https?:|\/book\//);
     expect(response).toContain(preview.priceFormatted); expect(response).toContain(preview.futureVisitPriceFormatted!);
     expect(response).not.toContain("couldn't finish"); expect(h.tasks()).toEqual([]); expect(h.state().funnels).toEqual([]);
@@ -473,7 +475,7 @@ describe("SMS new-booking quote application: real generator → qualification �
       // Sales v5: the quote shows the day, time and address the customer already gave (a time only with its day).
       const known = { ...(fields.address ? { address: fields.address } : {}), ...(fields.requestedLocalDate ? { requestedLocalDate: fields.requestedLocalDate,
         ...(fields.requestedLocalTime ? { requestedLocalTime: fields.requestedLocalTime } : {}) } : {}) };
-      expect(content).toBe(action === "quote" ? renderSmsBookingPriceOnlyText(replyText, null, createPublicBookingPriceSnapshot(pricing), false, false, known) : question);
+      expect(content).toBe(action === "quote" ? renderSmsBookingPriceOnlyText(replyText, null, createPublicBookingPriceSnapshot(pricing), false, false, known, { preliminary: true }) : question); // preliminary: new customers (2026-12-13)
       if (action === "link") { expect(content.match(/\?/g)).toHaveLength(1); expect(content).not.toMatch(/\$/); }
       expect(content).not.toMatch(/https?:|\/book\/|\{\{|complete your booking/i);
       expect(h.quote()?.fields).not.toHaveProperty(field); expect(h.quote()?.link).toBeNull();
@@ -1612,7 +1614,8 @@ describe("price only: a price request never books (owner, 2026-12-08)", () => {
       { replyText: "Thanks! Here's your price for the deep cleaning." });
     expect(value.result).toEqual({ outcome: "accepted" });
     const content = h.send.mock.calls[0][0].content;
-    expect(content).toBe(renderSmsBookingPriceOnlyText("Thanks! Here's your price for the deep cleaning.", null, snapshot, true));
+    // New customers (owner-approved 2026-12-13): a price before booking says it is preliminary.
+    expect(content).toBe(renderSmsBookingPriceOnlyText("Thanks! Here's your price for the deep cleaning.", null, snapshot, true, false, {}, { preliminary: true }));
     expect(content).toContain(`💵 First cleaning: $${snapshot.breakdown.firstCleaningTotalCents / 100}`);
     for (const recurrence of ["weekly", "biweekly", "monthly"] as const) {
       const future = createPublicBookingPriceSnapshot({ ...snapshot.input, recurrence }).breakdown.futureVisitTotalCents!;
@@ -1647,7 +1650,8 @@ describe("price only: a price request never books (owner, 2026-12-08)", () => {
     const withFridge = createPublicBookingPriceSnapshot({ ...snapshot.input, extras: [{ id: "inside-fridge", quantity: 1 }] });
     expect(withFridge.breakdown.firstCleaningTotalCents).toBeGreaterThan(snapshot.breakdown.firstCleaningTotalCents); // the extra is priced (existing price list)
     const content = h.send.mock.calls[0][0].content;
-    expect(content).toBe(renderSmsBookingPriceOnlyText("Here's your price!", null, withFridge, true));
+    // New customers (owner-approved 2026-12-13): a price before booking says it is preliminary.
+    expect(content).toBe(renderSmsBookingPriceOnlyText("Here's your price!", null, withFridge, true, false, {}, { preliminary: true }));
     expect(content).toContain(`💵 First cleaning: $${withFridge.breakdown.firstCleaningTotalCents / 100}`);
     expect(content).toContain("Inside Fridge");
     expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]);
@@ -1666,7 +1670,8 @@ describe("price only: a price request never books (owner, 2026-12-08)", () => {
     await h.turn("How much for a deep clean of my 1 bed 1 bath?", noCondition, "quote", { replyText: "Happy to help! Here's your price:" });
     const content = h.send.mock.calls[0][0].content;
     expect(content).toMatch(/^Happy to help! Here's your price:\n\n🧹 Service: Deep Cleaning\n🛏️ Home size: 1 bed \/ 1 bath\n💵 First cleaning: \$227\n/);
-    expect(content).toContain("\n\n📝 This price is for a home in normal condition. If it needs more work, let me know and I'll update it.\n\n");
+    // New customers (owner-approved 2026-12-13): a price before booking says it is preliminary.
+    expect(content).toContain("\n\n📝 This price is for a home in normal condition. If it needs more work, let me know and I'll update it. Prices are based on the details so far; your final price is confirmed when you book.\n\n");
     expect(h.quote()!.fields.condition).toBeUndefined();
     expect(h.state().funnels).toEqual([]); expect(h.tasks()).toEqual([]);
   });
