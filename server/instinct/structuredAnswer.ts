@@ -82,13 +82,10 @@ export const SMS_ANSWER_SCHEMA = obj({
   askTeamForEta: { type: "boolean", description: "true only as described in TODAY'S ARRIVAL STATUS; otherwise false." },
   confirmAppointment: { type: "boolean", description: "true only as described in APPOINTMENT CONFIRMATION; otherwise false." },
   cleanerArrivedJob: str("the jobKey only as described in CLEANER TEXT; otherwise \"\""),
-  // Lead follow-ups (owner-approved 2026-12-13): internal note for our team, never shown to the customer.
-  leadFollowUp: nullOr(obj({
-    date: str("YYYY-MM-DD, or \"\" if the customer named no day", DATE_OR_EMPTY),
-    time: str("HH:MM (24-hour), or \"\" if the customer named no time", TIME_OR_EMPTY),
-    reason: str("a few words, e.g. checking with husband"),
-    evidenceQuote: str(),
-  }, "Only as described in LEAD FOLLOW-UP; otherwise null.")),
+  // Hotfix (owner-approved 2026-12-13): the leadFollowUp section added earlier today made the Claude API refuse this whole
+  // answer format ("The compiled grammar is too large"), so every answer was read leniently and booking changes were lost.
+  // It is removed here; the schema is again exactly the one in use before today. Do not add fields without a staging
+  // rehearsal showing the format is accepted.
 });
 /** Added after the first enforced shape (2026-12-05): an answer may come without them. */
 const LATER_FIELDS = new Set(["askTeamForEta", "confirmAppointment", "cleanerArrivedJob", "changesInReply", "leadFollowUp"]);

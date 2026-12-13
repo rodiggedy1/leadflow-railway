@@ -126,13 +126,12 @@ describe("Instinct's follow-up note", () => {
   it("its due time follows the same rules", () => {
     expect(noteDueAt({ date: "2026-12-18", time: null, reason: null, evidenceQuote: "x" }, MON_2PM)).toBe(et("2026-12-18T10:00:00"));
   });
-  it("is part of the enforced answer shape and is passed on (an answer without it is still read)", () => {
-    expect(SMS_ANSWER_SCHEMA.required).toContain("leadFollowUp");
+  it("hotfix: is NOT part of the enforced answer shape (it made the API refuse the whole format); an answer without it is read", () => {
+    expect(SMS_ANSWER_SCHEMA.required).not.toContain("leadFollowUp");
+    expect(Object.keys(SMS_ANSWER_SCHEMA.properties)).not.toContain("leadFollowUp");
     const base = { replyText: "No problem! 😊", task: null, bookingQuote: null, quotePresentationLanguage: "none", qualityComplaint: null };
-    const note = { date: "2026-12-18", time: "", reason: "checking with husband", evidenceQuote: "check with my husband" };
-    expect(fromStructuredAnswer(JSON.stringify({ ...base, leadFollowUp: note }), inbound)?.value).toMatchObject({ replyText: "No problem! 😊", leadFollowUp: note });
-    expect(fromStructuredAnswer(JSON.stringify({ ...base, leadFollowUp: null }), inbound)?.value).not.toHaveProperty("leadFollowUp");
     expect(fromStructuredAnswer(JSON.stringify(base), inbound)?.value).toMatchObject({ replyText: "No problem! 😊" });
+    expect(fromStructuredAnswer(JSON.stringify(base), inbound)?.value).not.toHaveProperty("leadFollowUp");
   });
 });
 
@@ -164,14 +163,12 @@ describe("Instinct and lead follow-ups (texts)", () => {
     askTeamForEta: false, confirmAppointment: false, cleanerArrivedJob: "", changesInReply: [],
     leadFollowUp: { date: "", time: "", reason: "checking with husband", evidenceQuote: "check with my husband" } };
   const pastBooking = { mostRecentPastBooking: { date: "2026-11-01", status: "completed" } };
-  it("a lead: the instruction is sent, the reply is unchanged and the note is handed on once", async () => {
+  it("hotfix: a lead's reply is unchanged and no AI follow-up note is handed on (the answer format no longer carries one)", async () => {
     const h = harness(reply, {});
     const plan = await h.generate(fixture(text));
     expect(plan.replyText).toBe("Of course! Take your time 😊");
     expect(h.runner.mock.calls[0][0].systemPrompt.split(SMS_LEAD_FOLLOW_UP_INSTRUCTIONS)).toHaveLength(2);
-    expect(h.onLeadFollowUp).toHaveBeenCalledTimes(1);
-    expect(h.onLeadFollowUp.mock.calls[0][0]).toEqual({ date: null, time: null, reason: "checking with husband", evidenceQuote: "check with my husband" });
-    expect(h.onLeadFollowUp.mock.calls[0][1]).toMatchObject({ sessionId: 9, providerMessageId: "msg-f1" });
+    expect(h.onLeadFollowUp).not.toHaveBeenCalled();
   });
   it("an existing customer: no instruction and nothing handed on, even if the answer has a note", async () => {
     const h = harness(reply, pastBooking);
