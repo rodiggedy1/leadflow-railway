@@ -18,6 +18,7 @@ import { operationalBookingLocalTime, rescheduleOperationalBooking } from "./boo
 import { withLaunch27StaffNotes } from "./leadflowLaunch27VisitNotes";
 import { isPastVisitDate, PAST_VISIT_MESSAGE } from "./pastVisitLock";
 import { cleanerPortalJobOwnership, findCleanerPortalTeam } from "./cleanerPortalOwnership";
+import { portalJobState, removePortalPhoto, reopenPortalJob } from "./portalJobCorrectionService";
 
 const listInput = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -1173,6 +1174,40 @@ export const leadflowJobsRouter = router({
       signedOffAt: cleanerPortalJobSignoffs.signedOffAt,
     }).from(cleanerPortalJobSignoffs).where(eq(cleanerPortalJobSignoffs.leadflowJobId, operationalJobId)).limit(1);
     return rows[0] ?? null;
+  }),
+
+  // Team portal corrections (owner, 2026-12-13): the portal state of the appointment whose photos the drawer shows, Reopen job and
+  // Remove photo. Each is recorded on the booking's Activity tab and sends nothing.
+  staffPortalState: bookingsAgentProcedure.input(bookingPhotoReferenceInput).query(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { source, sourceId } = parseBookingPhotoReference(input.bookingKey);
+    const operationalJobId = await resolveOperationalJobId(db, source, sourceId);
+    if (operationalJobId === null) return null;
+    return portalJobState(db, operationalJobId);
+  }),
+
+  staffReopenPortalJob: bookingsAgentProcedure.input(bookingPhotoReferenceInput.extend({ leadflowJobId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { source, sourceId } = parseBookingPhotoReference(input.bookingKey);
+    const operationalJobId = await resolveOperationalJobId(db, source, sourceId);
+    // The appointment the screen showed must still be the one this booking resolves to.
+    if (operationalJobId === null || operationalJobId !== input.leadflowJobId) throw new TRPCError({ code: "CONFLICT", message: "This appointment changed. Refresh and try again." });
+    const result = await reopenPortalJob(db, { jobId: operationalJobId, actor: { id: String(ctx.agent.agentId), name: ctx.agent.agentName } });
+    broadcastCleanerPortalJobsChanged();
+    return result;
+  }),
+
+  staffRemovePortalPhoto: bookingsAgentProcedure.input(bookingPhotoReferenceInput.extend({ photoId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { source, sourceId } = parseBookingPhotoReference(input.bookingKey);
+    const operationalJobId = await resolveOperationalJobId(db, source, sourceId);
+    if (operationalJobId === null) throw new TRPCError({ code: "NOT_FOUND", message: "Appointment not found." });
+    const result = await removePortalPhoto(db, { jobId: operationalJobId, photoId: input.photoId, actor: { id: String(ctx.agent.agentId), name: ctx.agent.agentName } });
+    broadcastCleanerPortalJobsChanged();
+    return result;
   }),
 
   staffMessages: bookingsAgentProcedure.input(bookingPhotoReferenceInput).query(async ({ input }) => {

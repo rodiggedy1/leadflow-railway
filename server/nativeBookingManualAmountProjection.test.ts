@@ -39,7 +39,7 @@ function matches(row: Row, condition?: Condition): boolean {
 }
 /** The same select/update/insert transaction fixture pattern as bookingRescheduleService.test.ts. */
 class MemoryDb {
-  rows: Record<string, Row[]> = { leadflow_jobs: [], bookings: [] };
+  rows: Record<string, Row[]> = { leadflow_jobs: [], bookings: [], cleaner_portal_job_progress: [], cleaner_profiles: [] };
   events: Event[] = [];
   commits = 0;
   rollbacks = 0;

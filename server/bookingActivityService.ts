@@ -19,6 +19,7 @@ import { bookingChangeRecords } from "./bookingAppointmentsService";
 import { bookingActivityRecords } from "./bookingCancelReinstateService";
 import { bookingNoteRecords } from "./bookingNotesService";
 import { getLaunch27MigrationMarker } from "./launch27MigrationRegistry";
+import { portalJobChangeRecords } from "./portalJobCorrectionService";
 import type { getDb } from "./db";
 
 /** A visit's local start time ("HH:MM") in the booking's time zone, for display only. */
@@ -329,6 +330,23 @@ export async function bookingActivity(q: Q, bookingId: number) {
       : title === "Price updated" ? "price" : title === "Extras updated" || title === "Service changed" ? "extras" : title.includes("note") ? "notes" : "booking";
     add({ key: `chg:${record.at}:${record.source}`, at: record.at, category, actorType: record.actor.type === "customer" ? "customer" : "staff", actor: record.actor.name,
       title, lines, appointment: record.appointment, scope: record.scope ? SCOPE[record.scope] : null, source: SOURCE[record.source] });
+  }
+
+  // Team portal corrections (owner, 2026-12-13): Reopen job and Remove photo, by staff in the Booking CRM.
+  for (const record of await portalJobChangeRecords(q, booking.id)) {
+    const appointment = slotOf(record.leadflowJobId) ?? { date: record.appointment.date, time: operationalBookingLocalTime(record.appointment.serviceDateTime, timeZone) };
+    const when = (at: number | null) => at === null ? null : new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: TZ });
+    const lines: string[] = [];
+    if (record.action === "reopen" && record.previous) {
+      const was = record.previous.jobStatus === "completed" ? "Completed" : record.previous.jobStatus ? record.previous.jobStatus.replace(/_/g, " ") : "Signed off";
+      lines.push(`Was: ${was}${record.previous.portalTeam ? ` by ${record.previous.portalTeam}` : ""}${when(record.previous.updatedAt) ? ` (${when(record.previous.updatedAt)})` : ""}`);
+      if (record.previous.signedOffAt !== null) lines.push(`${record.previous.customerNotHome ? "Customer not home" : "Customer sign-off"} removed (${when(record.previous.signedOffAt)})`);
+      lines.push(...record.effects.filter(effect => !/sign-off/i.test(effect)), "Nothing was sent to the customer or the team");
+    } else if (record.photo) {
+      lines.push(`${record.photo.photoType === "before" ? "Before" : record.photo.photoType === "after" ? "After" : "Job"} photo${record.photo.uploadedBy ? ` added by ${record.photo.uploadedBy}` : ""}${when(record.photo.uploadedAt) ? ` (${when(record.photo.uploadedAt)})` : ""}`);
+    }
+    add({ key: `portal:${record.at}:${record.action}:${record.photo?.id ?? record.leadflowJobId}`, at: record.at, category: "booking", actorType: "staff", actor: record.actor.name,
+      title: record.action === "reopen" ? "Team portal job reopened" : "Team portal photo removed", lines, appointment, scope: SCOPE.visit, source: "Booking CRM" });
   }
 
   // Appointments added by the nightly schedule (grouped per night), excluding those another record already explains.
