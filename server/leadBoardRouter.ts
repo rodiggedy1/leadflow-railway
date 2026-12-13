@@ -19,6 +19,7 @@ import {
   listFollowUpTextsForPhones, listRecentFollowUpTexts, readFollowUpTextSettings, runLeadFollowUpTexts, saveFollowUpTextSettings,
   type FollowUpTextRow,
 } from "./leads/leadFollowUpTextJob";
+import { LOST_REASONS, LOST_REASON_LABEL, markLeadLost, undoLeadLost } from "./leads/leadLostStore";
 
 const DAY = 86_400_000;
 const LOST_STAGES = new Set(["LOST", "NOT_INTERESTED"]);
@@ -136,6 +137,43 @@ export const leadBoardRouter = router({
       return { success: true, callKey: saved.callKey };
     } catch (error) {
       throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The result could not be saved." });
+    }
+  }),
+
+  /**
+   * "Lost" button on a lead card (owner-approved 2026-12-13): same change as leads.markAsLost, and returns what the lead
+   * looked like before so the card can offer Undo. Sends nothing.
+   */
+  markLost: agentProcedure.input(z.object({
+    sessionId: z.number().int().positive(),
+    reason: z.enum(LOST_REASONS),
+  })).mutation(async ({ input, ctx }) => {
+    const db = await database();
+    try {
+      const marked = await markLeadLost(db, input);
+      console.log(`[LeadLost] ${ctx.agent.agentName} marked lead conversation ${input.sessionId} as lost (${LOST_REASON_LABEL[input.reason]})`);
+      return { success: true, previous: marked.previous, alreadyLost: marked.alreadyLost };
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The lead could not be marked lost." });
+    }
+  }),
+  /** Undo for "Lost": puts the lead back the way it was, only while it is still lost. Sends nothing. */
+  undoLost: agentProcedure.input(z.object({
+    sessionId: z.number().int().positive(),
+    previous: z.object({
+      stage: z.string().min(1).max(40),
+      aiMode: z.union([z.literal(0), z.literal(1)]),
+      isBooked: z.union([z.literal(0), z.literal(1)]),
+      lostReason: z.string().max(50).nullable(),
+    }),
+  })).mutation(async ({ input, ctx }) => {
+    const db = await database();
+    try {
+      const undone = await undoLeadLost(db, input);
+      console.log(`[LeadLost] ${ctx.agent.agentName} undid lost for lead conversation ${input.sessionId} (${undone.restored ? "restored" : "no longer lost, left as is"})`);
+      return { success: true, restored: undone.restored };
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The lead could not be restored." });
     }
   }),
 

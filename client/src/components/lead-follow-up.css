@@ -16,6 +16,15 @@
 .ccc-lead-followup-offer{margin:0;padding:4px 7px;border-radius:7px;background:rgba(245,184,76,.12);color:#f5c36b;font-weight:600;overflow-wrap:anywhere}
 .ccc-lead-followup-log{justify-self:start;padding:3px 9px;border:1px solid rgba(255,255,255,.16);border-radius:999px;background:transparent;color:#e6e6ea;font:inherit;font-size:10px;font-weight:700;cursor:pointer}
 .ccc-lead-followup-log:hover{background:rgba(255,255,255,.07)}
+.ccc-lead-followup-actions{display:flex;flex-wrap:wrap;gap:6px}
+.ccc-lead-followup-log.is-lost{color:#c9c9d1;border-color:rgba(255,255,255,.12)}
+.ccc-lead-followup-log.is-lost:hover:not(:disabled){background:rgba(255,99,99,.12);border-color:rgba(255,99,99,.35);color:#ffb3b3}
+.ccc-lead-followup-results small.is-lead{flex-basis:100%;color:#b9b9c2}
+.ccc-lead-lost-undo{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:7px 10px;border:1px solid rgba(255,255,255,.16);border-radius:9px;background:#24242b;color:#f0f0f3;font-size:11px;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.ccc-lead-lost-undo span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ccc-lead-lost-undo button{padding:3px 10px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(255,255,255,.1);color:#fff;font:inherit;font-size:10px;font-weight:800;cursor:pointer}
+.ccc-lead-lost-undo button.is-cancel{padding:3px 6px;border-color:transparent;background:transparent;color:#a5a5ae}
+.ccc-lead-lost-undo button:disabled{opacity:.5;cursor:default}
 .ccc-lead-followup-results{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 .ccc-lead-followup-results button{padding:4px 8px;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:rgba(255,255,255,.06);color:#f0f0f3;font:inherit;font-size:10px;font-weight:700;cursor:pointer}
 .ccc-lead-followup-results button:hover:not(:disabled){background:rgba(255,255,255,.13)}

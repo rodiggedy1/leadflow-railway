@@ -101,3 +101,38 @@ export function groupLeadsForBoard<T extends { id: number; ts: number }>(leads: 
   groups.done.sort((a, b) => b.ts - a.ts);
   return groups;
 }
+
+/** "Lost" button on a lead card (owner-approved 2026-12-13): the reasons staff can pick (same values as leads.markAsLost). */
+export const LOST_REASON_OPTIONS = [
+  { value: "price", label: "Price" },
+  { value: "timing", label: "Timing" },
+  { value: "no_response", label: "No response" },
+  { value: "competitor", label: "Went with someone else" },
+  { value: "other", label: "Other" },
+] as const;
+export type LostReasonValue = typeof LOST_REASON_OPTIONS[number]["value"];
+
+/** What a lead looked like before "Lost" (from leadBoard.markLost), kept for a few seconds so staff can Undo. */
+export type LeadLostUndo = {
+  sessionId: number; name: string;
+  previous: { stage: string; aiMode: 0 | 1; isBooked: 0 | 1; lostReason: string | null };
+};
+export const LOST_UNDO_MS = 10_000;
+
+/** True only for a real US phone number (10 digits, or 11 starting with 1, with ordinary separators). */
+export function isRealLeadPhone(phone: string | null | undefined): boolean {
+  if (typeof phone !== "string" || !/^[\d\s+().-]+$/.test(phone.trim())) return false;
+  const digits = phone.replace(/\D/g, "");
+  return digits.length === 10 || (digits.length === 11 && digits.startsWith("1"));
+}
+
+/**
+ * TEMPORARY (owner request 2026-12-13): Bark leads without a real phone number (their "phone" is a Bark ID such as
+ * "bark-sms-1796648284946") are hidden from the Command chat lead list and left out of every count. Set to false to
+ * show them again. Bark leads with a real phone number are not affected.
+ */
+export const HIDE_BARK_LEADS_WITHOUT_PHONE = true;
+export function isHiddenBarkLead(lead: { phone: string | null; sourceLabel?: string | null; name?: string | null }): boolean {
+  if (!HIDE_BARK_LEADS_WITHOUT_PHONE || isRealLeadPhone(lead.phone)) return false;
+  return [lead.phone, lead.sourceLabel, lead.name].some(value => typeof value === "string" && /\bbark\b/i.test(value.replace(/[-_]+/g, " ")));
+}

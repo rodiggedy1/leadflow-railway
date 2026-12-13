@@ -44,6 +44,16 @@ export function isOptOutText(text: unknown): boolean {
   return typeof text === "string" && OPT_OUT_PATTERN.test(text);
 }
 
+/**
+ * True only for a real US phone number: digits with ordinary separators (+ - . ( ) spaces), 10 digits or 11 starting
+ * with 1. Lead "phones" such as Bark's "bark-sms-1796648284946" (an ID, not a number) are never texted.
+ */
+export function isTextableLeadPhone(phone: unknown): boolean {
+  if (typeof phone !== "string" || !/^[\d\s+().-]+$/.test(phone.trim())) return false;
+  const digits = phone.replace(/\D/g, "");
+  return digits.length === 10 || (digits.length === 11 && digits.startsWith("1"));
+}
+
 /** Half the leads get the offer on day 2, half on day 5 (by the last digit of the phone number). */
 export function offerVariant(phoneKey: string): OfferVariant {
   const last = Number(phoneKey.slice(-1));

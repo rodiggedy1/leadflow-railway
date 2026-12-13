@@ -14,7 +14,7 @@ import { sql } from "drizzle-orm";
 import type { LeadCallAttempt } from "./leadFollowUpRules";
 import { findUnlistedLeads, leadPhoneKey, listLeadCalls, type LeadSessionFacts } from "./leadCallStore";
 import {
-  decideFollowUpText, followUpTextBody, isOptOutText, leadFirstName, nextStep, offerVariant, parseMode,
+  decideFollowUpText, followUpTextBody, isOptOutText, isTextableLeadPhone, leadFirstName, nextStep, offerVariant, parseMode,
   parseTestPhones, serviceWords, stepPlannedAt,
   type ConversationMessage, type FollowUpStep, type FollowUpTextMode, type FollowUpTextStatus,
 } from "./leadFollowUpTexts";
@@ -147,7 +147,8 @@ export async function runLeadFollowUpTexts(db: Executor, deps: SendDeps, now = D
   try {
     const sinceMs = Math.max(settings.sinceMs, now - LOOKBACK_MS);
     const leads = (await findUnlistedLeads(db, { sinceMs, excludeSessionIds: [], excludePhones: [], limit: 300 }))
-      .filter((lead): lead is LeadSessionFacts & { createdAtMs: number } => lead.createdAtMs !== null && lead.createdAtMs >= settings.sinceMs!);
+      .filter((lead): lead is LeadSessionFacts & { createdAtMs: number } => lead.createdAtMs !== null && lead.createdAtMs >= settings.sinceMs!)
+      .filter(lead => isTextableLeadPhone(lead.leadPhone)); // never text an ID such as "bark-sms-…" (owner-approved 2026-12-13)
     summary.leads = leads.length;
     if (!leads.length) return summary;
     const keys = leads.map(lead => leadPhoneKey(lead.leadPhone)!);

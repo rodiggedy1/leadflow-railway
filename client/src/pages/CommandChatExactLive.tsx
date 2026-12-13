@@ -66,7 +66,7 @@ import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
-import { LeadCallHistory, LeadFollowUpStrip, groupLeadsForBoard, unlistedLeadId, type LeadBoardEntry, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
+import { LeadCallHistory, LeadFollowUpStrip, LeadLostUndoBar, groupLeadsForBoard, isHiddenBarkLead, unlistedLeadId, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -849,6 +849,7 @@ function LeadQueue({ title, description, leads, smsInbox, board = null, onFollow
   const [callNotesLead, setCallNotesLead] = useState<CommandLead | null>(null);
   const callNotesTrigger = useRef<HTMLButtonElement | null>(null);
   const [showDoneLeads, setShowDoneLeads] = useState(false);
+  const [lostUndo, setLostUndo] = useState<LeadLostUndo | null>(null);
   useEffect(() => {
     setSelectedLead((current) => current ? leads.find((lead) => lead.id === current.id) ?? current : current);
   }, [leads]);
@@ -856,7 +857,7 @@ function LeadQueue({ title, description, leads, smsInbox, board = null, onFollow
   const renderLeadCard = (lead: CommandLead) => { const status = leadCardStatus(lead, smsInbox); const conversation = leadCardConversation(lead, smsInbox); return <section className={`ccc-live-lead-primary${lead.claimedBy ? "" : " is-unclaimed"}${status.kind === "booked" ? " is-booked" : ""}`} key={lead.id} role="button" tabIndex={0} onClick={() => setSelectedLead(lead)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedLead(lead); } }}>
     <div className="ccc-live-lead-primary-identity"><img src={customerPortraitFor(lead.name)} alt={`Client portrait illustration for ${lead.name}`} /><span><strong>{lead.name}</strong><small>{lead.queue === "web" ? `Quote requested · ${lead.sourceLabel}` : `${lead.sourceLabel} · ${lead.detail}`}</small><em className={`is-${status.kind}`}><i /> <span>{status.label}</span><time>{formatRelative(status.ts)}</time></em></span>{lead.priceLabel && <b>{lead.priceLabel}</b>}</div>
     <div className="ccc-live-lead-activity"><span>Received {formatRelative(lead.receivedAt ?? lead.ts)}</span>{conversation?.calledAt && <span>Called {formatRelative(conversation.calledAt)}</span>}</div>
-    {board?.get(String(lead.id)) && <LeadFollowUpStrip entry={board.get(String(lead.id))!} lead={lead} onSaved={() => onFollowUpSaved?.()} onNotice={(message) => onNotice?.(message)} />}
+    {board?.get(String(lead.id)) && <LeadFollowUpStrip entry={board.get(String(lead.id))!} lead={lead} onSaved={() => onFollowUpSaved?.()} onNotice={(message) => onNotice?.(message)} onLost={setLostUndo} />}
     {lead.phone && <div className="ccc-live-lead-primary-contact"><span><Phone />{formatPhoneDisplay(lead.phone)}</span><div><button type="button" aria-label={`Open text conversation with ${lead.name}`} title="Open text conversation" onClick={(event) => { event.stopPropagation(); onOpenSms(lead); }}><MessageSquare /></button><button type="button" aria-label={`Call ${lead.name} through office`} title="Call through office" disabled={callPending} onClick={(event) => { event.stopPropagation(); onCall(lead); }}><Phone /></button></div></div>}
     {lead.location && <p className="ccc-live-lead-primary-detail"><MapPin />{lead.location}</p>}
     <p className="ccc-live-lead-primary-detail"><Sparkles />{lead.serviceType || lead.detail}</p>
@@ -867,6 +868,7 @@ function LeadQueue({ title, description, leads, smsInbox, board = null, onFollow
     <article className={`ccc-context-card ccc-live-lead-queue ${orderedLeads.length ? "has-leads" : ""}`}>
       <header><span><Users />{title}</span><b>{leads.length}</b></header>
       <p className="ccc-live-lead-queue-description">{description}</p>
+      {lostUndo && <LeadLostUndoBar key={lostUndo.sessionId} undo={lostUndo} onClose={() => setLostUndo(null)} onSaved={() => onFollowUpSaved?.()} onNotice={(message) => onNotice?.(message)} />}
       {orderedLeads.length ? (board ? (() => { const groups = groupLeadsForBoard(orderedLeads, board); return <div className="ccc-live-lead-list">
         <section className="ccc-lead-group is-act_now" aria-label="Act now"><h4 className="ccc-lead-group-header">Act now <b>{groups.act_now.length}</b></h4>{groups.act_now.length ? groups.act_now.map(renderLeadCard) : <p className="ccc-lead-group-empty">Nobody is waiting on you.</p>}</section>
         {groups.follow_up.length > 0 && <section className="ccc-lead-group is-follow_up" aria-label="In follow-up"><h4 className="ccc-lead-group-header">In follow-up <b>{groups.follow_up.length}</b></h4>{groups.follow_up.map(renderLeadCard)}</section>}
@@ -1338,7 +1340,8 @@ export default function CommandChatExactLive() {
   const leadBoardQuery = trpc.leadBoard.board.useQuery(leadBoardInput, { enabled: backgroundReady, refetchInterval: 30_000, refetchIntervalInBackground: false, staleTime: 10_000, retry: false, ...background });
   const leadBoardData = leadBoardQuery.data;
   const unlistedLeadCards = useMemo(() => (leadBoardData?.unlisted ?? []).map((entry) => unlistedLeadToCommandLead(entry as UnlistedLeadEntry)), [leadBoardData]);
-  const leadQueueLeads = useMemo(() => unlistedLeadCards.length ? [...allLeads, ...unlistedLeadCards] : allLeads, [allLeads, unlistedLeadCards]);
+  // TEMPORARY (owner request 2026-12-13): Bark leads without a real phone number are hidden and not counted (see isHiddenBarkLead).
+  const leadQueueLeads = useMemo(() => (unlistedLeadCards.length ? [...allLeads, ...unlistedLeadCards] : allLeads).filter((lead) => !isHiddenBarkLead(lead)), [allLeads, unlistedLeadCards]);
   const leadBoard = useMemo(() => {
     if (!leadBoardData) return null;
     const map = new Map<string, LeadBoardEntry>();
