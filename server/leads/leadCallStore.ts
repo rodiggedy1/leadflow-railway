@@ -209,6 +209,8 @@ export interface LeadSessionFacts {
   id: number; leadPhone: string | null; leadName: string | null; leadSource: string | null; stage: string | null;
   isBooked: boolean; optedOut: boolean; lostReason: string | null; customerSpokeLast: boolean; lastCustomerMessageAtMs: number | null;
   createdAtMs: number | null; serviceType: string | null; bedrooms: string | null; bathrooms: string | null; quotedPrice: string | null; address: string | null;
+  /** Found leads only: the city from the "City: …" note Thumbtack text leads carry (null when there is none). */
+  city?: string | null;
 }
 
 const SESSION_COLUMNS = sql`id, leadPhone, leadName, leadSource, stage, isBooked, smsOptOut, lostReason, lastMessageRole, lastCustomerReplyAt, createdAt,
@@ -254,8 +256,15 @@ export const NEW_LEAD_SOURCES = ["form", "widget", "widget-popup", "webform", "q
  * texted or called, or whose card scrolled out of the loaded chat). A phone that already had an older conversation
  * (a returning customer) is left out.
  */
+/** Pure: the city from a lead note such as "City: Cherry Hill | Link: …" (Thumbtack text leads). Exported for tests. */
+export function cityFromLeadNote(note: unknown): string | null {
+  if (typeof note !== "string") return null;
+  const match = /(?:^|\|)\s*City:\s*([^|\n]+)/i.exec(note);
+  return match ? text(match[1], 80) : null;
+}
+
 export async function findUnlistedLeads(db: Executor, input: { sinceMs: number; excludeSessionIds: number[]; excludePhones: string[]; limit?: number }): Promise<LeadSessionFacts[]> {
-  const rows = rowsOf(await db.execute(sql`SELECT ${SESSION_COLUMNS} FROM conversation_sessions
+  const rows = rowsOf(await db.execute(sql`SELECT ${SESSION_COLUMNS}, barkQA FROM conversation_sessions
     WHERE createdAt >= ${new Date(input.sinceMs)} AND isBooked = 0
       AND leadSource IN (${sql.join(NEW_LEAD_SOURCES.map(s => sql`${s}`), sql`, `)})
     ORDER BY createdAt DESC LIMIT 400`));
@@ -263,7 +272,7 @@ export async function findUnlistedLeads(db: Executor, input: { sinceMs: number; 
   const candidates: LeadSessionFacts[] = [];
   const seenPhones = new Set<string>();
   for (const row of rows) {
-    const facts = sessionFacts(row);
+    const facts = { ...sessionFacts(row), city: cityFromLeadNote(row.barkQA) };
     const key = leadPhoneKey(facts.leadPhone);
     if (!key || excludeIds.has(facts.id) || excludePhones.has(key) || seenPhones.has(key) || INTERNAL_NUMBERS.has(key)) continue;
     seenPhones.add(key);

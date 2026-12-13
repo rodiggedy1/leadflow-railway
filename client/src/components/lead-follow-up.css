@@ -46,3 +46,8 @@ button.ccc-lead-group-header{cursor:pointer}
 .ccc-lead-call-history li span{color:#a5a5ae;margin-right:6px}
 .ccc-lead-call-history li q{display:block;color:#c9c9d1;font-style:italic}
 .ccc-lead-call-history-state{margin:0 0 8px;font-size:12px}
+.ccc-lead-found-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,.08);color:#9a9aa3;font-size:9px;font-style:normal;font-weight:700;letter-spacing:.02em;vertical-align:middle;white-space:nowrap}
+.ccc-lead-view-tabs{display:flex;gap:6px;margin:0 0 10px}
+.ccc-lead-view-tabs button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 8px;border:1px solid rgba(255,255,255,.14);border-radius:9px;background:transparent;color:#bdbdc6;font:inherit;font-size:11px;font-weight:800;cursor:pointer}
+.ccc-lead-view-tabs button[aria-pressed="true"]{background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.24)}
+.ccc-lead-view-tabs button b{padding:1px 6px;border-radius:999px;background:rgba(255,255,255,.1);font-size:9px}

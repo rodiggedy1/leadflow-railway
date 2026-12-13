@@ -66,7 +66,7 @@ import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
-import { LeadCallHistory, LeadFollowUpStrip, LeadLostUndoBar, groupLeadsForBoard, isHiddenBarkLead, unlistedLeadId, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
+import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, newestFirst, unlistedLeadId, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -760,8 +760,10 @@ function nativeMatchesLead(lead: CommandLead, native: NativeThumbtackLead) {
 function unlistedLeadToCommandLead(entry: UnlistedLeadEntry): CommandLead {
   const sourceLabel = displayLeadSource(entry.source);
   const detail = [entry.serviceType, entry.bedrooms && entry.bathrooms ? `${entry.bedrooms} Bed · ${entry.bathrooms} Bath` : null].filter(Boolean).join(" · ") || "New inquiry";
-  const priceLabel = entry.price ? (entry.price.startsWith("$") ? entry.price : `$${entry.price}`) : null;
-  return { id: unlistedLeadId(entry.sessionId), unlisted: true, sessionId: entry.sessionId, receivedAt: entry.receivedAtMs, name: entry.name, sourceLabel, detail, phone: entry.phone, address: entry.address, claimedBy: null, isBooked: false, bookedByAgentName: null, priceLabel, ts: entry.receivedAtMs, queue: "incoming", serviceType: entry.serviceType, location: entry.address, requestedDates: null, bedrooms: entry.bedrooms, bathrooms: entry.bathrooms, homeSize: null, rooms: null, propertyType: null, frequency: null, extras: [], summary: null, description: null, negotiationId: null, requestId: null, customerId: null, category: null, categoryId: null, pets: null, travelPreferences: [], nativeDetails: [], proposedTimes: [], status: null, leadPrice: null, leadPriceBreakdown: null, estimate: null, createdAt: null, requestReviewLink: null, refundRequestLink: null, attachments: [], messageId: null };
+  // A Thumbtack card's dollar amount is the Thumbtack lead price; our quote is never shown in its place (owner, 2026-12-13).
+  const priceLabel = entry.price && sourceLabel !== "Thumbtack" ? (entry.price.startsWith("$") ? entry.price : `$${entry.price}`) : null;
+  const location = entry.address ?? entry.city ?? null;
+  return { id: unlistedLeadId(entry.sessionId), unlisted: true, sessionId: entry.sessionId, receivedAt: entry.receivedAtMs, name: entry.name, sourceLabel, detail, phone: entry.phone, address: entry.address, claimedBy: null, isBooked: false, bookedByAgentName: null, priceLabel, ts: entry.receivedAtMs, queue: "incoming", serviceType: entry.serviceType, location, requestedDates: null, bedrooms: entry.bedrooms, bathrooms: entry.bathrooms, homeSize: null, rooms: null, propertyType: null, frequency: null, extras: [], summary: null, description: null, negotiationId: null, requestId: null, customerId: null, category: null, categoryId: null, pets: null, travelPreferences: [], nativeDetails: [], proposedTimes: [], status: null, leadPrice: null, leadPriceBreakdown: null, estimate: null, createdAt: null, requestReviewLink: null, refundRequestLink: null, attachments: [], messageId: null };
 }
 
 function nativeLeadToCommandLead(native: NativeThumbtackLead): CommandLead {
@@ -838,7 +840,8 @@ function leadCardStatus(lead: CommandLead, smsInbox: SmsInboxConversation[]) {
 
 function LeadQueue({ title, description, leads, smsInbox, board = null, onFollowUpSaved, onNotice, notesEnabled = false, claimPending, bookingPending, callPending, bridgePending, onClaim, onUnclaim, onMarkBooked, onUnbook, onCall, onTestBridge, onOpenSms }: { title: string; description: string; leads: CommandLead[]; smsInbox: SmsInboxConversation[]; notesEnabled?: boolean; claimPending: boolean; bookingPending: boolean; callPending: boolean; bridgePending: boolean; onClaim: (lead: CommandLead) => void; onUnclaim: (lead: CommandLead) => void; onMarkBooked: (lead: CommandLead) => void; onUnbook: (lead: CommandLead) => void; onCall: (lead: CommandLead) => void; onTestBridge: (lead: CommandLead) => void; onOpenSms: (lead: CommandLead) => void; board?: Map<string, LeadBoardEntry> | null; onFollowUpSaved?: () => void; onNotice?: (message: string) => void }) {
 
-  const orderedLeads = [...leads].sort((a, b) => b.ts - a.ts);
+  const orderedLeads = newestFirst(leads); // All leads: newest first, always (owner, 2026-12-13)
+  const followUps = board ? followUpStream(orderedLeads, board) : null;
   const callNotesUtils = trpc.useUtils();
   const callNotesAvailabilityInput = useMemo(() => ({ leads: leads.map(lead => ({ key: String(lead.id), sessionId: lead.sessionId, phone: lead.phone })) }), [leads]);
   const callNotesAvailability = trpc.voice.getLeadCallNotesAvailability.useQuery(callNotesAvailabilityInput, {
@@ -848,14 +851,14 @@ function LeadQueue({ title, description, leads, smsInbox, board = null, onFollow
   const [selectedLead, setSelectedLead] = useState<CommandLead | null>(null);
   const [callNotesLead, setCallNotesLead] = useState<CommandLead | null>(null);
   const callNotesTrigger = useRef<HTMLButtonElement | null>(null);
-  const [showDoneLeads, setShowDoneLeads] = useState(false);
+  const [leadView, setLeadView] = useState<"all" | "followups">("all");
   const [lostUndo, setLostUndo] = useState<LeadLostUndo | null>(null);
   useEffect(() => {
     setSelectedLead((current) => current ? leads.find((lead) => lead.id === current.id) ?? current : current);
   }, [leads]);
   const copyPhone = (phone: string) => { void navigator.clipboard?.writeText(phone); };
   const renderLeadCard = (lead: CommandLead) => { const status = leadCardStatus(lead, smsInbox); const conversation = leadCardConversation(lead, smsInbox); return <section className={`ccc-live-lead-primary${lead.claimedBy ? "" : " is-unclaimed"}${status.kind === "booked" ? " is-booked" : ""}`} key={lead.id} role="button" tabIndex={0} onClick={() => setSelectedLead(lead)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedLead(lead); } }}>
-    <div className="ccc-live-lead-primary-identity"><img src={customerPortraitFor(lead.name)} alt={`Client portrait illustration for ${lead.name}`} /><span><strong>{lead.name}</strong><small>{lead.queue === "web" ? `Quote requested · ${lead.sourceLabel}` : `${lead.sourceLabel} · ${lead.detail}`}</small><em className={`is-${status.kind}`}><i /> <span>{status.label}</span><time>{formatRelative(status.ts)}</time></em></span>{lead.priceLabel && <b>{lead.priceLabel}</b>}</div>
+    <div className="ccc-live-lead-primary-identity"><img src={customerPortraitFor(lead.name)} alt={`Client portrait illustration for ${lead.name}`} /><span><strong>{lead.name}{lead.unlisted && <i className="ccc-lead-found-tag" title={FOUND_LEAD_HINT}>{FOUND_LEAD_LABEL}</i>}</strong><small>{lead.queue === "web" ? `Quote requested · ${lead.sourceLabel}` : `${lead.sourceLabel} · ${lead.detail}`}</small><em className={`is-${status.kind}`}><i /> <span>{status.label}</span><time>{formatRelative(status.ts)}</time></em></span>{lead.priceLabel && <b>{lead.priceLabel}</b>}</div>
     <div className="ccc-live-lead-activity"><span>Received {formatRelative(lead.receivedAt ?? lead.ts)}</span>{conversation?.calledAt && <span>Called {formatRelative(conversation.calledAt)}</span>}</div>
     {board?.get(String(lead.id)) && <LeadFollowUpStrip entry={board.get(String(lead.id))!} lead={lead} onSaved={() => onFollowUpSaved?.()} onNotice={(message) => onNotice?.(message)} onLost={setLostUndo} />}
     {lead.phone && <div className="ccc-live-lead-primary-contact"><span><Phone />{formatPhoneDisplay(lead.phone)}</span><div><button type="button" aria-label={`Open text conversation with ${lead.name}`} title="Open text conversation" onClick={(event) => { event.stopPropagation(); onOpenSms(lead); }}><MessageSquare /></button><button type="button" aria-label={`Call ${lead.name} through office`} title="Call through office" disabled={callPending} onClick={(event) => { event.stopPropagation(); onCall(lead); }}><Phone /></button></div></div>}
@@ -869,11 +872,11 @@ function LeadQueue({ title, description, leads, smsInbox, board = null, onFollow
       <header><span><Users />{title}</span><b>{leads.length}</b></header>
       <p className="ccc-live-lead-queue-description">{description}</p>
       {lostUndo && <LeadLostUndoBar key={lostUndo.sessionId} undo={lostUndo} onClose={() => setLostUndo(null)} onSaved={() => onFollowUpSaved?.()} onNotice={(message) => onNotice?.(message)} />}
-      {orderedLeads.length ? (board ? (() => { const groups = groupLeadsForBoard(orderedLeads, board); return <div className="ccc-live-lead-list">
-        <section className="ccc-lead-group is-act_now" aria-label="Act now"><h4 className="ccc-lead-group-header">Act now <b>{groups.act_now.length}</b></h4>{groups.act_now.length ? groups.act_now.map(renderLeadCard) : <p className="ccc-lead-group-empty">Nobody is waiting on you.</p>}</section>
-        {groups.follow_up.length > 0 && <section className="ccc-lead-group is-follow_up" aria-label="In follow-up"><h4 className="ccc-lead-group-header">In follow-up <b>{groups.follow_up.length}</b></h4>{groups.follow_up.map(renderLeadCard)}</section>}
-        {groups.done.length > 0 && <section className="ccc-lead-group is-done" aria-label="Done"><button type="button" className="ccc-lead-group-header" aria-expanded={showDoneLeads} onClick={() => setShowDoneLeads((value) => !value)}>Booked, talked & closed <b>{groups.done.length}</b> {showDoneLeads ? "▾" : "▸"}</button>{showDoneLeads && groups.done.map(renderLeadCard)}</section>}
-      </div>; })() : <div className="ccc-live-lead-list">{orderedLeads.map(renderLeadCard)}</div>) : <p className="ccc-live-card-empty">No leads in this queue.</p>}
+      {followUps && <div className="ccc-lead-view-tabs" role="group" aria-label="Lead views"><button type="button" aria-pressed={leadView === "all"} onClick={() => setLeadView("all")}>All leads <b>{orderedLeads.length}</b></button><button type="button" aria-pressed={leadView === "followups"} onClick={() => setLeadView("followups")}>Follow-ups <b>{followUps.now.length}</b></button></div>}
+      {followUps && leadView === "followups" ? <div className="ccc-live-lead-list">
+        <section className="ccc-lead-group is-act_now" aria-label="Needs you now"><h4 className="ccc-lead-group-header">Needs you now <b>{followUps.now.length}</b></h4>{followUps.now.length ? followUps.now.map(renderLeadCard) : <p className="ccc-lead-group-empty">No replies, missed calls or calls due right now.</p>}</section>
+        {followUps.upcoming.length > 0 && <section className="ccc-lead-group is-follow_up" aria-label="Coming up"><h4 className="ccc-lead-group-header">Coming up <b>{followUps.upcoming.length}</b></h4>{followUps.upcoming.map(renderLeadCard)}</section>}
+      </div> : orderedLeads.length ? <div className="ccc-live-lead-list">{orderedLeads.map(renderLeadCard)}</div> : <p className="ccc-live-card-empty">No leads in this queue.</p>}
       {selectedLead && <LeadDetailPanel lead={selectedLead} followUp={board?.get(String(selectedLead.id)) ?? null} onClose={() => setSelectedLead(null)} onClaim={onClaim} onUnclaim={onUnclaim} claimPending={claimPending} bookingPending={bookingPending} onMarkBooked={onMarkBooked} onUnbook={onUnbook} onOpenSms={onOpenSms} onTestBridge={onTestBridge} bridgePending={bridgePending} onCopyPhone={copyPhone} />}
       {callNotesLead && <LeadCallNotesDialog lead={callNotesLead} onClose={() => { setCallNotesLead(null); void callNotesUtils.voice.getLeadCallNotesAvailability.invalidate(callNotesAvailabilityInput); }} returnFocus={() => callNotesTrigger.current?.focus()} />}
     </article>
@@ -1341,7 +1344,12 @@ export default function CommandChatExactLive() {
   const leadBoardData = leadBoardQuery.data;
   const unlistedLeadCards = useMemo(() => (leadBoardData?.unlisted ?? []).map((entry) => unlistedLeadToCommandLead(entry as UnlistedLeadEntry)), [leadBoardData]);
   // TEMPORARY (owner request 2026-12-13): Bark leads without a real phone number are hidden and not counted (see isHiddenBarkLead).
-  const leadQueueLeads = useMemo(() => (unlistedLeadCards.length ? [...allLeads, ...unlistedLeadCards] : allLeads).filter((lead) => !isHiddenBarkLead(lead)), [allLeads, unlistedLeadCards]);
+  // Found Thumbtack cards take the Thumbtack feed's lead price, city and details; an unlinked feed card for the same lead is not shown twice.
+  const leadQueueLeads = useMemo(() => combineThumbtackCards(allLeads, unlistedLeadCards, (found, feed) => ({
+    ...feed, id: found.id, unlisted: true, sessionId: found.sessionId, name: found.name, phone: found.phone ?? feed.phone,
+    receivedAt: found.receivedAt, ts: found.ts, queue: found.queue, claimedBy: null, isBooked: found.isBooked || feed.isBooked,
+    location: feed.location ?? found.location, address: feed.address ?? found.address, messageId: null,
+  })).filter((lead) => !isHiddenBarkLead(lead)), [allLeads, unlistedLeadCards]);
   const leadBoard = useMemo(() => {
     if (!leadBoardData) return null;
     const map = new Map<string, LeadBoardEntry>();
@@ -1349,7 +1357,7 @@ export default function CommandChatExactLive() {
     for (const entry of leadBoardData.unlisted) map.set(String(unlistedLeadId(entry.sessionId)), entry as LeadBoardEntry);
     return map;
   }, [leadBoardData]);
-  const actNowLeadCount = useMemo(() => leadBoard ? leadQueueLeads.filter((lead) => (leadBoard.get(String(lead.id))?.group ?? "act_now") === "act_now").length : 0, [leadBoard, leadQueueLeads]);
+  const followUpNowCount = useMemo(() => leadBoard ? followUpStream(leadQueueLeads, leadBoard).now.length : 0, [leadBoard, leadQueueLeads]);
   const selectedConversationLead = useMemo(
     () => selectedSmsConversation ? leadForConversation(selectedSmsConversation, allLeads) : null,
     [allLeads, selectedSmsConversation],
@@ -1410,13 +1418,13 @@ export default function CommandChatExactLive() {
     const moments = leadQueueLeads.flatMap((lead) => {
       const entry = leadBoard.get(String(lead.id));
       return entry?.group === "act_now" && (entry.actNowReason === "replied" || entry.actNowReason === "missed_call") && entry.waitingSinceMs !== null
-        ? [{ key: `${lead.id}:${entry.actNowReason}:${entry.waitingSinceMs}`, text: entry.actNowReason === "replied" ? `${lead.name} replied — needs you (Leads, Act now).` : `${lead.name} called and nobody picked up — call back (Leads, Act now).` }]
+        ? [{ key: `${lead.id}:${entry.actNowReason}:${entry.waitingSinceMs}`, text: entry.actNowReason === "replied" ? `${lead.name} replied — needs you (Leads, Follow-ups).` : `${lead.name} called and nobody picked up — call back (Leads, Follow-ups).` }]
         : [];
     });
     if (seenLeadMoments.current === null) { seenLeadMoments.current = new Set(moments.map((moment) => moment.key)); return; }
     const fresh = moments.filter((moment) => !seenLeadMoments.current!.has(moment.key));
     for (const moment of fresh) seenLeadMoments.current.add(moment.key);
-    if (fresh.length) showNotice(fresh.length === 1 ? fresh[0].text : `${fresh.length} leads need you now (Leads, Act now).`);
+    if (fresh.length) showNotice(fresh.length === 1 ? fresh[0].text : `${fresh.length} leads need you now (Leads, Follow-ups).`);
   }, [leadBoard, leadQueueLeads, showNotice]);
 
   // ── Command Chat, Slack-style basics (owner-approved 2026-12-12) ─────────────────────────────────────────
@@ -2107,8 +2115,8 @@ export default function CommandChatExactLive() {
 
           <aside className={`ccc-command-panel ccc-right-panel ${threadId !== null ? "ccc-right-panel-thread-open" : ""} ${dmOpenKey ? "ccc-right-panel-thread-open ccc-right-panel-dm-open" : ""}`}>
             {dmOpenKey ? <DirectMessagePanel withKey={dmOpenKey} person={dmOpenPerson} presence={dmOpenPerson ? presenceByAgentId.get(dmOpenPerson.agentId) ?? "offline" : "offline"} focusMessageId={dmFocusId} mediaDisplayUrl={commandAttachmentUrl} onClose={closeDirectMessage} onOpenPhoto={setLightboxUrl} onNotice={showNotice} /> : threadId !== null ? <ThreadPanel thread={threadDetail} callerName={callerName} draft={threadDraft} pending={sendThreadMessage.isPending} photoMap={photoMap} onDraft={setThreadDraft} onSend={submitThreadReply} onClose={() => { setThreadId(null); setThreadDraft(""); }} /> : <>
-              <div className="ccc-lead-context-topline"><div className="cct-panel-tabs" role="group" aria-label="Right panel views"><button type="button" aria-pressed={rightPanelTab === "leads"} aria-controls="ccc-leads-panel" onClick={() => setRightPanelTab("leads")}>Leads{actNowLeadCount > 0 && <span className="ccc-lead-tab-count" aria-label={`${actNowLeadCount} leads need you now`}>{actNowLeadCount}</span>}</button><button type="button" aria-pressed={rightPanelTab === "tasks"} aria-controls="ccc-tasks-panel" onClick={() => setRightPanelTab("tasks")}>Tasks</button></div><div><ServiceAlertPanel alerts={serviceAlerts} /><a href="/admin/leads">Open CRM <ChevronRight /></a></div></div>
-              <div id="ccc-leads-panel" className="cct-panel-content" hidden={rightPanelTab !== "leads"}><LeadQueue title="All leads" description={leadBoard ? "Act now first · then follow-ups · Mon–Sat 8 AM–7 PM ET" : "Quote forms and Thumbtack · newest first"} leads={leadQueueLeads} smsInbox={smsInbox} board={leadBoard} onFollowUpSaved={() => { void utils.leadBoard.board.invalidate(); void utils.opsChat.getLeadSessionStatuses.invalidate(); }} onNotice={showNotice} notesEnabled={isAuthenticated && rightPanelTab === "leads"} claimPending={claimCommandLead.isPending || unclaimCommandLead.isPending} bookingPending={markLeadBookedMutation.isPending || unbookLeadMutation.isPending} callPending={callLeadMutation.isPending} bridgePending={testBridgeMutation.isPending} onClaim={claimLeadFromQueue} onUnclaim={unclaimLeadFromQueue} onCall={callLeadFromQueue} onTestBridge={testBridgeFromQueue} onMarkBooked={requestLeadBooked} onUnbook={unbookLeadFromQueue} onOpenSms={openSmsDrawerFromLead} /></div>
+              <div className="ccc-lead-context-topline"><div className="cct-panel-tabs" role="group" aria-label="Right panel views"><button type="button" aria-pressed={rightPanelTab === "leads"} aria-controls="ccc-leads-panel" onClick={() => setRightPanelTab("leads")}>Leads{followUpNowCount > 0 && <span className="ccc-lead-tab-count" aria-label={`${followUpNowCount} follow-ups need you now`}>{followUpNowCount}</span>}</button><button type="button" aria-pressed={rightPanelTab === "tasks"} aria-controls="ccc-tasks-panel" onClick={() => setRightPanelTab("tasks")}>Tasks</button></div><div><ServiceAlertPanel alerts={serviceAlerts} /><a href="/admin/leads">Open CRM <ChevronRight /></a></div></div>
+              <div id="ccc-leads-panel" className="cct-panel-content" hidden={rightPanelTab !== "leads"}><LeadQueue title="All leads" description={leadBoard ? "Newest first · Follow-ups: replies, missed calls and calls due" : "Quote forms and Thumbtack · newest first"} leads={leadQueueLeads} smsInbox={smsInbox} board={leadBoard} onFollowUpSaved={() => { void utils.leadBoard.board.invalidate(); void utils.opsChat.getLeadSessionStatuses.invalidate(); }} onNotice={showNotice} notesEnabled={isAuthenticated && rightPanelTab === "leads"} claimPending={claimCommandLead.isPending || unclaimCommandLead.isPending} bookingPending={markLeadBookedMutation.isPending || unbookLeadMutation.isPending} callPending={callLeadMutation.isPending} bridgePending={testBridgeMutation.isPending} onClaim={claimLeadFromQueue} onUnclaim={unclaimLeadFromQueue} onCall={callLeadFromQueue} onTestBridge={testBridgeFromQueue} onMarkBooked={requestLeadBooked} onUnbook={unbookLeadFromQueue} onOpenSms={openSmsDrawerFromLead} /></div>
               <div id="ccc-tasks-panel" className="cct-panel-content" hidden={rightPanelTab !== "tasks"}><ClaudeCustomerTasksQueue /></div>
             </>}
           </aside>

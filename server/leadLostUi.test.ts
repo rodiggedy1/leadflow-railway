@@ -32,8 +32,8 @@ describe("Bark leads without a real phone number (temporary)", () => {
   });
   it("the lead list filters them before every count (All leads, groups, Leads tab badge, hot cards)", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toMatch(/const leadQueueLeads = useMemo\(\(\) => \(unlistedLeadCards\.length \? \[\.\.\.allLeads, \.\.\.unlistedLeadCards\] : allLeads\)\.filter\(\(lead\) => !isHiddenBarkLead\(lead\)\)/);
-    expect(page).toMatch(/const actNowLeadCount = useMemo\(\(\) => leadBoard \? leadQueueLeads\.filter/);
+    expect(page).toMatch(/const leadQueueLeads = useMemo\(\(\) => combineThumbtackCards\(allLeads, unlistedLeadCards, [\s\S]*?\}\)\)\.filter\(\(lead\) => !isHiddenBarkLead\(lead\)\), \[allLeads, unlistedLeadCards\]\);/);
+    expect(page).toMatch(/const followUpNowCount = useMemo\(\(\) => leadBoard \? followUpStream\(leadQueueLeads, leadBoard\)\.now\.length/);
     expect(page).toMatch(/const moments = leadQueueLeads\.flatMap/);
     expect(page).toMatch(/<LeadQueue title="All leads"[^\n]*leads=\{leadQueueLeads\}/);
   });
@@ -76,5 +76,15 @@ describe("Lost button with Undo", () => {
     }
     expect(store.match(/UPDATE conversation_sessions/g)?.length).toBe(2);
     expect(store).not.toMatch(/INSERT|DELETE|ALTER|CREATE/);
+  });
+});
+
+describe("Found leads: city from the lead note (read only)", () => {
+  it("reads the city from notes like Thumbtack text leads carry", async () => {
+    const { cityFromLeadNote } = await import("./leads/leadCallStore");
+    expect(cityFromLeadNote("City: Cherry Hill | Link: https://example.test/x")).toBe("Cherry Hill");
+    expect(cityFromLeadNote("City: Voorhees")).toBe("Voorhees");
+    expect(cityFromLeadNote("Thumbtack ID: 123")).toBeNull();
+    expect(cityFromLeadNote(null)).toBeNull();
   });
 });

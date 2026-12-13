@@ -74,6 +74,8 @@ export function callSummary(call: LeadBoardEntry["calls"][number]): string {
 export type UnlistedLeadEntry = LeadBoardEntry & {
   sessionId: number; name: string; phone: string | null; source: string | null; receivedAtMs: number;
   serviceType: string | null; bedrooms: string | null; bathrooms: string | null; price: string | null; address: string | null;
+  /** City from the lead's note (Thumbtack text leads), when there is one. */
+  city?: string | null;
 };
 
 /** Card id for a lead the list found without a chat card (kept far away from chat message ids and Thumbtack ids). */
@@ -81,26 +83,6 @@ export function unlistedLeadId(sessionId: number): number {
   return -(3_000_000_000 + sessionId);
 }
 
-const ACT_NOW_ORDER = { replied: 0, missed_call: 1, callback_due: 2, new_not_called: 3, call_due: 4 } as const;
-
-/** Act now (who waits longest first, replies and missed calls on top), in follow-up (next call soonest), done (newest). */
-export function groupLeadsForBoard<T extends { id: number; ts: number }>(leads: T[], board: Map<string, LeadBoardEntry>) {
-  const groups = { act_now: [] as T[], follow_up: [] as T[], done: [] as T[] };
-  const entryOf = (lead: T) => board.get(String(lead.id));
-  for (const lead of leads) {
-    const entry = entryOf(lead);
-    groups[entry ? entry.group : "act_now"].push(lead); // a lead the list has not checked yet is shown on top
-  }
-  groups.act_now.sort((a, b) => {
-    const ea = entryOf(a), eb = entryOf(b);
-    const ra = ea?.actNowReason ? ACT_NOW_ORDER[ea.actNowReason] : -1, rb = eb?.actNowReason ? ACT_NOW_ORDER[eb.actNowReason] : -1;
-    return ra - rb || (ea?.waitingSinceMs ?? a.ts) - (eb?.waitingSinceMs ?? b.ts);
-  });
-  const nextAt = (lead: T) => { const e = entryOf(lead); return e?.callbackAtMs ?? e?.nextCall?.dueAtMs ?? Number.MAX_SAFE_INTEGER; };
-  groups.follow_up.sort((a, b) => nextAt(a) - nextAt(b) || b.ts - a.ts);
-  groups.done.sort((a, b) => b.ts - a.ts);
-  return groups;
-}
 
 /** "Lost" button on a lead card (owner-approved 2026-12-13): the reasons staff can pick (same values as leads.markAsLost). */
 export const LOST_REASON_OPTIONS = [
@@ -135,4 +117,70 @@ export const HIDE_BARK_LEADS_WITHOUT_PHONE = true;
 export function isHiddenBarkLead(lead: { phone: string | null; sourceLabel?: string | null; name?: string | null }): boolean {
   if (!HIDE_BARK_LEADS_WITHOUT_PHONE || isRealLeadPhone(lead.phone)) return false;
   return [lead.phone, lead.sourceLabel, lead.name].some(value => typeof value === "string" && /\bbark\b/i.test(value.replace(/[-_]+/g, " ")));
+}
+
+/** Small grey label on cards the lead list found in lead conversations (owner-approved 2026-12-13). */
+export const FOUND_LEAD_LABEL = "Found lead";
+export const FOUND_LEAD_HINT = "Not posted in Command Chat — found in lead conversations from the last 7 days";
+
+/**
+ * Follow-ups tab (owner-approved 2026-12-13). "Needs you now": replied or called us (newest first), then callbacks and
+ * calls that are due (earliest due first). "Coming up": the next call or callback is later (soonest first).
+ * New leads that were never called stay in All leads (newest first) and are not repeated here.
+ */
+const NOW_REASONS = new Set(["replied", "missed_call", "callback_due", "call_due"]);
+export function followUpStream<T extends { id: number; ts: number }>(leads: T[], board: Map<string, LeadBoardEntry>) {
+  const entryOf = (lead: T) => board.get(String(lead.id));
+  const now: T[] = [], upcoming: T[] = [];
+  for (const lead of leads) {
+    const entry = entryOf(lead);
+    if (entry?.group === "act_now" && entry.actNowReason && NOW_REASONS.has(entry.actNowReason)) now.push(lead);
+    else if (entry?.group === "follow_up") upcoming.push(lead);
+  }
+  const isHot = (lead: T) => { const r = entryOf(lead)?.actNowReason; return r === "replied" || r === "missed_call"; };
+  const dueAt = (lead: T) => { const e = entryOf(lead); return e?.callbackAtMs ?? e?.nextCall?.dueAtMs ?? e?.waitingSinceMs ?? lead.ts; };
+  now.sort((a, b) => {
+    const ha = isHot(a), hb = isHot(b);
+    if (ha !== hb) return ha ? -1 : 1;
+    if (ha) return (entryOf(b)?.waitingSinceMs ?? b.ts) - (entryOf(a)?.waitingSinceMs ?? a.ts) || b.ts - a.ts;
+    return dueAt(a) - dueAt(b) || b.ts - a.ts;
+  });
+  const nextAt = (lead: T) => { const e = entryOf(lead); return e?.callbackAtMs ?? e?.nextCall?.dueAtMs ?? Number.MAX_SAFE_INTEGER; };
+  upcoming.sort((a, b) => nextAt(a) - nextAt(b) || b.ts - a.ts);
+  return { now, upcoming };
+}
+
+/** All leads: newest first, always. */
+export function newestFirst<T extends { ts: number }>(leads: T[]): T[] {
+  return [...leads].sort((a, b) => b.ts - a.ts);
+}
+
+const phone10 = (phone: string | null | undefined) => typeof phone === "string" ? phone.replace(/\D/g, "").slice(-10) : "";
+const nameParts = (name: string) => name.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
+/** Same person: the same real phone number; when either has no real number, the same name (first name + last initial). */
+export function samePerson(a: { name: string; phone: string | null }, b: { name: string; phone: string | null }): boolean {
+  const pa = phone10(a.phone), pb = phone10(b.phone);
+  if (pa.length === 10 && pb.length === 10 && isRealLeadPhone(a.phone) && isRealLeadPhone(b.phone)) return pa === pb;
+  const na = nameParts(a.name), nb = nameParts(b.name);
+  if (na.length < 2 || nb.length < 2) return false;
+  return na[0] === nb[0] && (na[1] === nb[1] || na[1][0] === nb[1][0]);
+}
+
+type PersonCard = { id: number; name: string; phone: string | null; sessionId: number | null; sourceLabel: string; unlisted?: boolean };
+/**
+ * Thumbtack found leads (owner request 2026-12-13): a found Thumbtack card takes the Thumbtack feed card's lead price,
+ * city and details (enrich). When that feed card is not linked to any conversation, it is the same lead shown twice, so
+ * only the found card (which carries the conversation, calls and Lost) stays. A found Thumbtack card with no feed match
+ * is left as it is (it shows no price: our quote is not the Thumbtack lead price).
+ */
+export function combineThumbtackCards<T extends PersonCard>(listed: T[], found: T[], enrich: (foundCard: T, feedCard: T) => T): T[] {
+  const dropped = new Set<number>();
+  const combined = found.map(card => {
+    if (card.sourceLabel !== "Thumbtack") return card;
+    const feed = listed.find(item => !item.unlisted && item.sourceLabel === "Thumbtack" && samePerson(item, card));
+    if (!feed) return card;
+    if (feed.sessionId === null) dropped.add(feed.id);
+    return enrich(card, feed);
+  });
+  return [...listed.filter(item => !dropped.has(item.id)), ...combined];
 }

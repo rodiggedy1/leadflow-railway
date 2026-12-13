@@ -111,7 +111,7 @@ export const leadBoardRouter = router({
       const receivedAtMs = session.createdAtMs ?? now;
       return {
         sessionId: session.id, name: session.leadName ?? "New lead", phone: session.leadPhone, source: session.leadSource, receivedAtMs,
-        serviceType: session.serviceType, bedrooms: session.bedrooms, bathrooms: session.bathrooms, price: session.quotedPrice, address: session.address,
+        serviceType: session.serviceType, bedrooms: session.bedrooms, bathrooms: session.bathrooms, price: session.quotedPrice, address: session.address, city: session.city ?? null,
         ...boardEntry({ receivedAtMs, isBooked: false, session, calls: callsFor(calls, session.id, leadPhoneKey(session.leadPhone)) }, now),
         ...textsFor(textRows, leadPhoneKey(session.leadPhone)),
       };

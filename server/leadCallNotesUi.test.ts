@@ -8,6 +8,7 @@ import * as ts from "typescript";
 import * as icons from "lucide-react";
 import { describe, expect, it, vi } from "vitest";
 import * as jsxRuntime from "react/jsx-runtime";
+import * as leadFollowUpModel from "../client/src/components/leadFollowUpModel";
 
 const path = "client/src/components/LeadCallNotes.tsx";
 const source = readFileSync(path, "utf8");
@@ -64,7 +65,7 @@ function queue(availability: Record<string, any> = {}): Record<string, any> {
   const code = `import React, {useState,useRef,useEffect,useMemo} from "react";\nexport ${declaration(page, "LeadQueue")}`;
   const module = { exports: {} as Record<string, any> };
   runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText,
-    { module, exports: module.exports, ...icons, ...component, Map: globalThis.Map, trpc, LeadDetailPanel: div, leadCardStatus: () => ({ kind: "new", label: "New", ts: 1_800_000_000_000 }), leadCardConversation: () => null,
+    { module, exports: module.exports, ...icons, ...component, ...leadFollowUpModel, Map: globalThis.Map, trpc, LeadDetailPanel: div, leadCardStatus: () => ({ kind: "new", label: "New", ts: 1_800_000_000_000 }), leadCardConversation: () => null,
       customerPortraitFor: () => "https://example.invalid/synthetic.png", formatPhoneDisplay: (p: string) => p, formatRelative: () => "now", firstName: (s: string) => s,
       navigator: { clipboard: { writeText: vi.fn() } }, require: (id: string) => { if (id === "react") return ReactMock; throw new Error(id); } }, { timeout: 1500 });
   return { ...component, props, availabilityUseQuery, invalidateAvailability, render: () => { cursor = 0; return module.exports.LeadQueue(props) as Element; } };
