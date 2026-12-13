@@ -20,9 +20,9 @@ import {
   type ClaudeCustomerReplyInput,
   type ClaudeCustomerSmsGenerationBinding,
 } from "./claudeCustomerSmsGeneration";
-import { advanceSmsBookingQuote, SMS_BOOKING_QUOTE_INSTRUCTIONS, type SmsBookingQuoteFields, type SmsBookingQuoteState, type SmsBookingQuoteUpdate } from "./smsBookingQuote";
+import { advanceSmsBookingQuote, SMS_BOOKING_QUOTE_INSTRUCTIONS, SMS_LEAD_BOOKING_QUOTE_INSTRUCTIONS, type SmsBookingQuoteFields, type SmsBookingQuoteState, type SmsBookingQuoteUpdate } from "./smsBookingQuote";
 import { PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS } from "./smsProductionQuoteInstructions";
-import { createSmsBookingQuoteReplyGenerator, usesSalesInstructions, SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS, SMS_CUSTOMER_CARD_INSTRUCTIONS, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_ACCESS_INFO_INSTRUCTION, SMS_QUALITY_COMPLAINT_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
+import { createSmsBookingQuoteReplyGenerator, usesSalesInstructions, SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, SMS_LEAD_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS, SMS_CUSTOMER_CARD_INSTRUCTIONS, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_ACCESS_INFO_INSTRUCTION, SMS_QUALITY_COMPLAINT_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
 
 const NOW = Date.parse("2026-11-17T17:00:00.000Z");
 const FUTURE_DATE = new Date(NOW + 86400000).toISOString().split("T")[0];
@@ -110,8 +110,9 @@ describe("SMS-only additive quote generation", () => {
     const prompts = h.runner.mock.calls[0][0];
     // Book again by text (owner-approved 2026-12-01): a new lead (no earlier LeadFlow booking) never gets the book-again block.
     // Lead follow-ups (owner-approved 2026-12-13): a new lead gets the LEAD FOLLOW-UP paragraph (an internal note only).
-    expect(prompts.systemPrompt).toBe(`=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${SMS_LEAD_FOLLOW_UP_INSTRUCTIONS}\n\n${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${baseRunner.mock.calls[0][0].systemPrompt}`);
-    expect(prompts.systemPrompt).toContain(SMS_BOOKING_QUOTE_INSTRUCTIONS);
+    // New-customer sales (owner-approved 2026-12-13, sales v6): a new customer gets the new-customer sales instructions.
+    expect(prompts.systemPrompt).toBe(`=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_LEAD_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${SMS_LEAD_FOLLOW_UP_INSTRUCTIONS}\n\n${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${baseRunner.mock.calls[0][0].systemPrompt}`);
+    expect(prompts.systemPrompt).toContain(SMS_LEAD_BOOKING_QUOTE_INSTRUCTIONS);
     expect(prompts.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS);
     // Texts use their own acting instructions (owner, 2026-12-01); email keeps the original ones.
     expect(prompts.systemPrompt).not.toContain("need staff review");
@@ -159,9 +160,12 @@ describe("SMS-only additive quote generation", () => {
       const session = { contact: { sessionId: "42", rawPhone: binding.fromPhone, phone: binding.fromPhone, displayName: binding.customerName, contactGap: null },
         messageHistory: input.context.originalConversation, lastInboundPhoneNumberId: binding.receivingPhoneNumberId };
       const plan = await createClaudeCustomerSmsGeneratorWithReply(h.generate)(binding, session);
-      expect(plan).toEqual({ replyText, task: null });
+      // New customers (owner-approved 2026-12-13): value first, existing cheaper options, then the team check, which always
+      // comes with a staff task (LeadFlow adds it when the reply promises one and has none).
+      expect(plan).toEqual({ replyText, task: { title: "Lead is waiting for the team's answer", items: [{ title: "Reply to the customer about their request", evidenceQuote: incoming }] } });
       expect(plan).not.toHaveProperty("smsBookingQuote");
-      expect(h.runner.mock.calls[0][0].systemPrompt).toContain("will consult with our team to see if we can match their quote");
+      expect(h.runner.mock.calls[0][0].systemPrompt).toContain("Only if they still want us to match another company's price, say we'll check with our team and get back to them, and include a staff task for it.");
+      expect(h.runner.mock.calls[0][0].systemPrompt).not.toContain("will consult with our team to see if we can match their quote");
       const payload = JSON.parse(h.runner.mock.calls[0][0].userPrompt);
       expect(payload.incomingMessage).toBe(incoming);
       expect(payload.context.smsBookingQuote.state).toEqual(state);
@@ -455,9 +459,11 @@ describe("SMS-only additive quote generation", () => {
     const input = fixture("Please send a new cleaning quote"), bookingQuote = update(input, {}, { action, evidence: {} });
     const h = harness(active(input, { replyText: "How many bedrooms and bathrooms are in your home?", bookingQuote, quoteTextTemplate: null }));
     const plan = await h.generate(input);
-    expect(plan.replyText).toBe("Would you like a standard, deep or move-out cleaning?");
+    // New customers (owner-approved 2026-12-13): a price never waits for the service (Standard and Deep are shown side by
+    // side), so a price request asks for the size first; booking still needs the service.
+    expect(plan.replyText).toBe(action === "quote" ? "How many bedrooms are there, or is it a studio?" : "Would you like a standard, deep or move-out cleaning?");
     expect(plan.smsBookingQuote).toEqual({ previous: null, update: bookingQuote, originalConversation: input.context.originalConversation,
-      quoteTextTemplate: null, missingQuestionLanguage: "en" });
+      quoteTextTemplate: null, missingQuestionLanguage: "en", ...(action === "quote" ? { priceOptions: { preliminary: true } } : {}) });
   });
 
   it("price only (owner, 2026-12-08): a complete quote action keeps Instinct's reply and gets the price-only presentation (no link)", async () => {
@@ -1402,7 +1408,9 @@ describe("existing customers keep the production instructions (owner, 2026-12-08
     expect(customer.system).not.toContain(SMS_BOOKING_QUOTE_INSTRUCTIONS);
     expect(customer.system).not.toContain("SALES JUDGMENT");
     expect(customer.context).not.toHaveProperty("conversationSoFar");
-    expect(newLead.system.startsWith(`${OVERLAY}${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}`)).toBe(true);
+    // New-customer sales (owner-approved 2026-12-13): a new lead gets the new-customer version; existing customers don't.
+    expect(newLead.system.startsWith(`${OVERLAY}${SMS_LEAD_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}`)).toBe(true);
+    expect(customer.system).not.toContain("NEW-CUSTOMER SALES");
     expect(newLead.context).toHaveProperty("conversationSoFar");
     // Everything after the quote instructions (access info, book again, customer card, task and booking-change rules) is the same text.
     const after = (system: string, overlay: string) => system.slice(OVERLAY.length + overlay.length);

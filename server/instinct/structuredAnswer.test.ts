@@ -121,6 +121,15 @@ describe("reading an answer in the enforced shape", () => {
     expect(read.value.quotePresentationLanguage).toBe("es");
   });
 
+  // New-customer sales (owner-approved 2026-12-13): the prices LeadFlow adds travel beside the quote update, never inside it.
+  it("price options come out beside the quote update", () => {
+    const priceOptions = { alsoPrice: ["deep"], regularVisitService: "same", regularVisitFrequency: "", extrasPriceList: true };
+    const read = fromStructuredAnswer(answer({ bookingQuote: { action: "quote", restart: false, intentEvidenceQuote: "how much", changes: [], priceOptions } }), "how much")!;
+    expect(read.value.quoteOptions).toEqual(priceOptions);
+    expect(read.value.bookingQuote).toEqual({ action: "quote", intentEvidenceQuote: "how much", fields: {}, evidence: {} });
+    expect(fromStructuredAnswer(answer({}), "hi")!.value).not.toHaveProperty("quoteOptions");
+  });
+
   // Owner, 2026-12-08: why the customer wants to book. "none" means no booking intent (LeadFlow then never books).
   it("booking intent: asked_to_book and accepted_offer are kept; none is left out", () => {
     const read = (bookingIntent: unknown) => fromStructuredAnswer(answer({ bookingQuote: { action: "link", restart: false, intentEvidenceQuote: "yes",

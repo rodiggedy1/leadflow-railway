@@ -14,6 +14,15 @@ const preparationSchema = z.object({
   originalConversation: z.array(reviewJsonSchema),
   quoteTextTemplate: z.string().nullable(),
   missingQuestionLanguage: z.enum(["en", "es"]).optional(),
+  // New-customer price additions (owner, 2026-12-13); checked again here, never saved in the quote record.
+  priceOptions: z.object({
+    alsoPrice: z.array(z.enum(["standard", "deep", "moveout"])).max(2).optional(),
+    regularVisitService: z.enum(["standard", "deep", "moveout"]).optional(),
+    regularVisitFrequency: z.enum(["weekly", "biweekly", "monthly"]).optional(),
+    extrasPriceList: z.boolean().optional(),
+    assumedService: z.literal("standard").optional(),
+    preliminary: z.boolean().optional(),
+  }).strict().optional(),
 }).strict();
 const preparedReplySchema = customerReplyPlanSchema.extend({ smsBookingQuote: preparationSchema }).strict();
 type Store = ReturnType<typeof createSmsBookingQuoteStore>;
