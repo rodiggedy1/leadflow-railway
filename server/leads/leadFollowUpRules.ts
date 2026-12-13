@@ -52,10 +52,28 @@ export interface LeadFacts {
   customerSpokeLast: boolean;
   lastCustomerMessageAtMs: number | null;
   attempts: LeadCallAttempt[];
+  /** The lead's open follow-up (set by Instinct from the conversation or by staff), if any. */
+  followUp?: LeadFollowUpFacts | null;
 }
 
+/**
+ * Lead follow-ups (owner-approved 2026-12-13): "I have to check with my husband" → a follow-up on a day. Nothing is sent to
+ * the customer; the lead card shows it under "Coming up" and moves to "Needs you now" when it is due.
+ */
+export interface LeadFollowUpFacts {
+  dueAtMs: number;
+  /** When it was set: the customer's message for an Instinct follow-up, the click for staff. */
+  setAtMs: number;
+  reason: string | null;
+  byName: string | null;
+}
+/** A customer message this long after the one that set the follow-up replaces it (the customer is talking again). */
+export const FOLLOW_UP_REPLY_GRACE_MS = 2 * 60_000;
+/** A call to the lead from this long before the follow-up is due counts as doing it. */
+export const FOLLOW_UP_EARLY_CALL_MS = 30 * 60_000;
+
 export type LeadGroup = "act_now" | "follow_up" | "done";
-export type ActNowReason = "replied" | "missed_call" | "callback_due" | "new_not_called" | "call_due";
+export type ActNowReason = "replied" | "missed_call" | "callback_due" | "follow_up_due" | "new_not_called" | "call_due";
 export type DoneReason = "booked" | "talked" | "lost" | "opted_out" | "max_attempts" | "expired";
 
 export interface LeadBoardState {
@@ -69,6 +87,8 @@ export interface LeadBoardState {
   lastCall: LeadCallAttempt | null;
   nextCall: { number: number; dueAtMs: number } | null;
   callbackAtMs: number | null;
+  /** The follow-up that decides the card (null when there is none, or a callback or newer activity replaced it). */
+  followUp: LeadFollowUpFacts | null;
   /** When the current "Act now" reason started (for the waiting timer). */
   waitingSinceMs: number | null;
   label: string;
@@ -198,6 +218,40 @@ export function callPlanEndsAt(receivedAtMs: number): number {
   return easternToMs(wall.year, wall.month, wall.day, OFFICE_CLOSE_HOUR, 0);
 }
 
+// ─── Follow-ups ─────────────────────────────────────────────────────────────────
+
+/**
+ * When a follow-up is due: the day the customer named (or the next office day when they named none), at the time they named
+ * or 10:00 AM, moved into office hours. A time already passed becomes the next office day at 10:00 AM.
+ */
+export function followUpDueAt(input: { date: string | null; time: string | null }, fromMs: number): number {
+  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(input.date ?? "");
+  const time = /^(\d{2}):(\d{2})$/.exec(input.time ?? "");
+  const named = time && Number(time[1]) < 24 && Number(time[2]) < 60 ? { hour: Number(time[1]), minute: Number(time[2]) } : null;
+  /** 10:00 AM on the first office day (Mon–Sat) on or after the given calendar day. */
+  const officeDayAtTen = (day: WallTime) => {
+    const noon = Date.UTC(day.year, day.month - 1, day.day, 12);
+    const sunday = new Date(noon).getUTCDay() === 0;
+    const next = sunday ? new Date(noon + DAY) : new Date(noon);
+    return easternToMs(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), 10, 0);
+  };
+  const nextDay = () => officeDayAtTen(easternDayStart(fromMs, 1));
+  const at = (day: WallTime) => named ? nextOfficeTime(easternToMs(day.year, day.month, day.day, named.hour, named.minute)) : officeDayAtTen(day);
+  // No day named: a time later today when they gave one, otherwise the next office day.
+  const target = date ? at({ year: Number(date[1]), month: Number(date[2]), day: Number(date[3]), hour: 0, minute: 0, weekday: 0 })
+    : named ? at(easternWallTime(fromMs)) : nextDay();
+  return target > fromMs ? target : nextDay();
+}
+
+/** The follow-up still in force: not replaced by the customer writing again, or by a call made once it was (nearly) due. */
+export function activeFollowUp(facts: Pick<LeadFacts, "followUp" | "lastCustomerMessageAtMs" | "attempts">, now: number): LeadFollowUpFacts | null {
+  const followUp = facts.followUp ?? null;
+  if (!followUp) return null;
+  if (facts.lastCustomerMessageAtMs !== null && facts.lastCustomerMessageAtMs > followUp.setAtMs + FOLLOW_UP_REPLY_GRACE_MS) return null;
+  const called = countedCalls(facts.attempts, now).some(call => call.startedAtMs >= Math.max(followUp.setAtMs, followUp.dueAtMs - FOLLOW_UP_EARLY_CALL_MS));
+  return called ? null : followUp;
+}
+
 // ─── Labels ─────────────────────────────────────────────────────────────────────
 
 const timeFormatter = new Intl.DateTimeFormat("en-US", { timeZone: OFFICE_TIME_ZONE, hour: "numeric", minute: "2-digit" });
@@ -235,8 +289,11 @@ export function leadBoardState(facts: LeadFacts, now = Date.now()): LeadBoardSta
   const callbackAtMs = lastCallback && !attempts.some(attempt => attempt.startedAtMs > lastCallback.startedAtMs && attempt.result !== "callback" && attemptTalked(attempt, now))
     ? lastCallback.callbackAtMs : null;
   const ageMs = now - facts.receivedAtMs;
-  const base = { callCount, talked, callInProgress, lastCall, callbackAtMs };
-  const done = (doneReason: DoneReason, label: string): LeadBoardState => ({ ...base, group: "done", actNowReason: null, doneReason, nextCall: null, waitingSinceMs: null, label });
+  // A follow-up decides the card unless a callback was promised after it was set.
+  const openFollowUp = activeFollowUp(facts, now);
+  const followUpWins = openFollowUp !== null && (callbackAtMs === null || !lastCallback || openFollowUp.setAtMs > lastCallback.startedAtMs);
+  const base = { callCount, talked, callInProgress, lastCall, callbackAtMs, followUp: followUpWins ? openFollowUp : null };
+  const done = (doneReason: DoneReason, label: string): LeadBoardState => ({ ...base, followUp: null, group: "done", actNowReason: null, doneReason, nextCall: null, waitingSinceMs: null, label });
   const actNow = (actNowReason: ActNowReason, label: string, waitingSinceMs: number, nextCall: LeadBoardState["nextCall"] = null): LeadBoardState => ({ ...base, group: "act_now", actNowReason, doneReason: null, nextCall, waitingSinceMs, label });
   const followUp = (label: string, nextCall: LeadBoardState["nextCall"] = null): LeadBoardState => ({ ...base, group: "follow_up", actNowReason: null, doneReason: null, nextCall, waitingSinceMs: null, label });
 
@@ -255,7 +312,13 @@ export function leadBoardState(facts: LeadFacts, now = Date.now()): LeadBoardSta
     && (!lastOutgoing || lastOutgoing.startedAtMs < lastIncoming.startedAtMs)) {
     return actNow("missed_call", "Called us — call back", lastIncoming.startedAtMs);
   }
-  // 3. A callback someone promised.
+  // 3. A follow-up (from the conversation or set by staff), even after a talk or the end of the call plan.
+  if (followUpWins && openFollowUp) {
+    const why = openFollowUp.reason ? ` · ${openFollowUp.reason}` : "";
+    if (openFollowUp.dueAtMs <= now) return actNow("follow_up_due", `Follow-up due${why}`, openFollowUp.dueAtMs);
+    return followUp(`Follow-up ${formatDue(openFollowUp.dueAtMs, now)}${why}`);
+  }
+  // 4. A callback someone promised.
   if (callbackAtMs !== null) {
     if (callbackAtMs <= now) return actNow("callback_due", "Callback due", callbackAtMs);
     return followUp(`Callback ${formatDue(callbackAtMs, now)}`);
@@ -282,6 +345,7 @@ export function actNowRank(state: LeadBoardState): number {
     case "replied": return 0;
     case "missed_call": return 1;
     case "callback_due": return 2;
+    case "follow_up_due": return 2;
     case "new_not_called": return 3;
     case "call_due": return 4;
     default: return 9;
