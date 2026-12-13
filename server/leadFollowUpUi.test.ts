@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { autoTextSummary, callSummary, combineThumbtackCards, followUpStream, latestAutoText, newestFirst, samePerson, unlistedLeadId, waitingLabel, type LeadBoardEntry } from "../client/src/components/leadFollowUpModel";
+import { autoTextSummary, callSummary, combineThumbtackCards, followUpStream, latestAutoText, newestFirst, samePerson, withoutLostLeads, unlistedLeadId, waitingLabel, type LeadBoardEntry } from "../client/src/components/leadFollowUpModel";
 
 function entry(partial: Partial<LeadBoardEntry>): LeadBoardEntry {
   return { group: "follow_up", actNowReason: null, doneReason: null, callCount: 0, talked: false, callInProgress: false, nextCall: null, callbackAtMs: null, waitingSinceMs: null, label: "", calls: [], ...partial };
@@ -13,6 +13,16 @@ describe("Command chat lead list groups (Leads Phase A)", () => {
   it("All leads is newest first, always, whatever the follow-up state (owner, 2026-12-13)", () => {
     const dec6 = { id: 1, ts: Date.UTC(2026, 11, 6) }, dec12 = { id: 2, ts: Date.UTC(2026, 11, 12) }, dec9 = { id: 3, ts: Date.UTC(2026, 11, 9) };
     expect(newestFirst([dec6, dec12, dec9]).map(l => l.id)).toEqual([2, 3, 1]);
+  });
+  it("lost leads (marked Lost, or a call logged as not interested) leave the list; booked and other leads stay", () => {
+    const leads = [1, 2, 3, 4].map(id => ({ id, ts: id }));
+    const board = new Map<string, LeadBoardEntry>([
+      ["1", entry({ group: "done", doneReason: "lost", label: "Not interested" })],
+      ["2", entry({ group: "done", doneReason: "booked" })],
+      ["3", entry({ group: "act_now", actNowReason: "new_not_called" })],
+    ]);
+    expect(withoutLostLeads(leads, board).map(l => l.id)).toEqual([2, 3, 4]);
+    expect(withoutLostLeads(leads, null).map(l => l.id)).toEqual([1, 2, 3, 4]); // board not loaded yet: nothing hidden
   });
   it("Follow-ups: replies and missed calls newest first, then calls due (earliest first); coming up by next call; new leads stay in All leads", () => {
     const leads = [1, 2, 3, 4, 5, 6, 7, 8].map(id => ({ id, ts: id * 1000 }));
@@ -112,7 +122,7 @@ describe("automatic follow-up texts on the lead card and in Settings (Leads Phas
 describe("Lead list: newest first, Follow-ups tab, found-lead label, Thumbtack price (owner-approved 2026-12-13)", () => {
   const page = readFileSync("client/src/pages/CommandChatExactLive.tsx", "utf8");
   it("All leads shows every lead newest first; Follow-ups is a separate view", () => {
-    expect(page).toContain("const orderedLeads = newestFirst(leads);");
+    expect(page).toContain("const orderedLeads = newestFirst(withoutLostLeads(leads, board));");
     expect(page).toContain("const followUps = board ? followUpStream(orderedLeads, board) : null;");
     expect(page).toContain(': orderedLeads.length ? <div className="ccc-live-lead-list">{orderedLeads.map(renderLeadCard)}</div>');
     expect(page).toMatch(/onClick=\{\(\) => setLeadView\("all"\)\}>All leads <b>\{orderedLeads\.length\}<\/b>/);

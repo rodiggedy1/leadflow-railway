@@ -155,6 +155,11 @@ export function newestFirst<T extends { ts: number }>(leads: T[]): T[] {
   return [...leads].sort((a, b) => b.ts - a.ts);
 }
 
+/** Lost leads (marked Lost, or a call logged as not interested) leave the lead list (owner, 2026-12-13). */
+export function withoutLostLeads<T extends { id: number }>(leads: T[], board: Map<string, LeadBoardEntry> | null | undefined): T[] {
+  return board ? leads.filter(lead => board.get(String(lead.id))?.doneReason !== "lost") : leads;
+}
+
 const phone10 = (phone: string | null | undefined) => typeof phone === "string" ? phone.replace(/\D/g, "").slice(-10) : "";
 const nameParts = (name: string) => name.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
 /** Same person: the same real phone number; when either has no real number, the same name (first name + last initial). */

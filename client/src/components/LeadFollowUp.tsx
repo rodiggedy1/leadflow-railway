@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import "./lead-follow-up.css";
 import { LEAD_PLAN_CALLS, LOST_REASON_OPTIONS, LOST_UNDO_MS, RESULT_LABEL, autoTextSummary, callSummary, latestAutoText, waitingLabel, type LeadBoardEntry, type LeadLostUndo, type LostReasonValue } from "./leadFollowUpModel";
-export { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LEAD_PLAN_CALLS, combineThumbtackCards, followUpStream, isHiddenBarkLead, newestFirst, unlistedLeadId, callSummary, waitingLabel, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "./leadFollowUpModel";
+export { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LEAD_PLAN_CALLS, combineThumbtackCards, followUpStream, isHiddenBarkLead, newestFirst, unlistedLeadId, withoutLostLeads, callSummary, waitingLabel, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "./leadFollowUpModel";
 
 function callTime(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });

@@ -66,7 +66,7 @@ import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
-import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, newestFirst, unlistedLeadId, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
+import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, newestFirst, unlistedLeadId, withoutLostLeads, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -840,7 +840,7 @@ function leadCardStatus(lead: CommandLead, smsInbox: SmsInboxConversation[]) {
 
 function LeadQueue({ title, description, leads, smsInbox, board = null, onFollowUpSaved, onNotice, notesEnabled = false, claimPending, bookingPending, callPending, bridgePending, onClaim, onUnclaim, onMarkBooked, onUnbook, onCall, onTestBridge, onOpenSms }: { title: string; description: string; leads: CommandLead[]; smsInbox: SmsInboxConversation[]; notesEnabled?: boolean; claimPending: boolean; bookingPending: boolean; callPending: boolean; bridgePending: boolean; onClaim: (lead: CommandLead) => void; onUnclaim: (lead: CommandLead) => void; onMarkBooked: (lead: CommandLead) => void; onUnbook: (lead: CommandLead) => void; onCall: (lead: CommandLead) => void; onTestBridge: (lead: CommandLead) => void; onOpenSms: (lead: CommandLead) => void; board?: Map<string, LeadBoardEntry> | null; onFollowUpSaved?: () => void; onNotice?: (message: string) => void }) {
 
-  const orderedLeads = newestFirst(leads); // All leads: newest first, always (owner, 2026-12-13)
+  const orderedLeads = newestFirst(withoutLostLeads(leads, board)); // All leads: newest first, always; lost leads leave the list (owner, 2026-12-13)
   const followUps = board ? followUpStream(orderedLeads, board) : null;
   const callNotesUtils = trpc.useUtils();
   const callNotesAvailabilityInput = useMemo(() => ({ leads: leads.map(lead => ({ key: String(lead.id), sessionId: lead.sessionId, phone: lead.phone })) }), [leads]);
