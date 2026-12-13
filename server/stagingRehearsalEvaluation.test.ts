@@ -202,3 +202,12 @@ describe("the rehearsal report shows the baseline and each text's Inspector reco
     expect(report).toContain("  Inspector: 1 AI call(s)");
   });
 });
+
+describe("the full rehearsal fits the reserved fictional numbers", () => {
+  it("every scenario with its repeats needs no more numbers than are reserved (one per run)", async () => {
+    const { BLOCK, rehearsalRunsFor } = await import("./stagingRehearsal");
+    const runs = SCENARIOS.reduce((n, s) => n + rehearsalRunsFor(s, { mode: "full" }), 0);
+    expect(BLOCK).toHaveLength(99);
+    expect(runs).toBeLessThanOrEqual(BLOCK.length);
+  });
+});

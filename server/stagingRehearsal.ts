@@ -535,7 +535,9 @@ export async function startRehearsal(db: Db, scenarios: RehearsalScenario[], inp
   if (!chosen.length) throw new Error("Choose at least one scenario.");
   const items: RunItem[] = chosen.flatMap(s => Array.from({ length: rehearsalRunsFor(s, input) }, (_, i) => ({ key: `${s.id}#${i + 1}`, scenarioId: s.id, title: s.title,
     group: s.group, rep: i + 1, status: "waiting" as const, phone: null, customerKind: s.customer.kind, expected: "", turns: [], checks: [], failures: [], seconds: 0 })));
-  if (items.length > 90) throw new Error("Too many scenario runs for one rehearsal (90 at most).");
+  // Each run uses its own reserved fictional number (99 in all); the check below also refuses if too few are unused right now.
+  // 2026-12-13: was a fixed 90, below the full rehearsal's 95 runs.
+  if (items.length > BLOCK.length) throw new Error(`Too many scenario runs for one rehearsal (${BLOCK.length} at most).`);
   const { AUTOPILOT_SWITCH_KEYS, autopilotSettingDefault } = await import("../shared/claudeBookingActions");
   const { getSetting } = await import("./settingsRouter");
   const off: string[] = [];
