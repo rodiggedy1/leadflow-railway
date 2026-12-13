@@ -79,3 +79,13 @@
 .settings-live .settings-team-phone-row input { flex: 0 1 180px; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid #d8dce1; border-radius: 6px; font-size: 12px; }
 .settings-live .settings-team-phone-row input.is-missing { border-color: #e5484d; background: #fff5f5; }
 .settings-live .settings-team-phone-row .is-missing { color: #c62a2f; }
+/* Automatic lead follow-up texts (Leads Phase B1) */
+.settings-live .settings-lead-text-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.settings-live .settings-lead-text-modes button, .settings-live .settings-live-field > .settings-quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid #3a3a3f; border-radius: 6px; background: #242427; color: #dedee3; font-size: 11px; font-weight: 800; cursor: pointer; }
+.settings-live .settings-lead-text-modes button.is-active { border-color: transparent; background: #e9e9eb; color: #202023; }
+.settings-live .settings-lead-text-modes button:disabled, .settings-live .settings-live-field > .settings-quiet:disabled { opacity: .55; cursor: default; }
+.settings-live .settings-live-field input[aria-label="Test phone numbers"] { width: 100%; max-width: 360px; margin-top: 6px; height: 30px; padding: 0 8px; border: 1px solid #3a3a3f; border-radius: 6px; background: #1c1c1f; color: #e6e6ea; font-size: 12px; }
+.settings-live .settings-lead-text-log { grid-template-columns: 1fr; }
+.settings-live .settings-lead-text-log ul { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; max-height: 420px; overflow-y: auto; }
+.settings-live .settings-lead-text-log li { display: grid; gap: 3px; font-size: 11.5px; color: #c9c9cf; overflow-wrap: anywhere; }
+.settings-live .settings-lead-text-log q { color: #9a9aa2; font-style: italic; }

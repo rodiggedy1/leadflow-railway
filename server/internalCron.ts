@@ -376,6 +376,31 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] NativeRecurrence: scheduled (11:40 PM ET nightly; runs only when switched on in Settings)");
 
+  // ── Automatic lead follow-up texts (Leads Phase B1, owner-approved 2026-12-13): every 5 minutes. Does nothing unless the
+  // owner set Settings → General → "Automatic lead follow-up texts" to Preview or On (Off by default). The rules only send
+  // Mon–Sat 8 AM–7 PM ET, and only to leads that arrived after it was switched on.
+  cron.schedule("0 */5 * * * *", async () => {
+    try {
+      const db = await getDb();
+      if (!db) return;
+      const { runLeadFollowUpTexts } = await import("./leads/leadFollowUpTextJob");
+      const { sendSms } = await import("./openphone");
+      const { appendCsOutboundMessage } = await import("./sms/appendCsOutboundMessage");
+      const summary = await runLeadFollowUpTexts(db, {
+        sendSms: ({ to, content }) => sendSms({ to, content }),
+        appendToConversation: ({ phone, name, message, sentAtMs, messageId }) => appendCsOutboundMessage({
+          db: db as any, recipientPhone: phone, recipientName: name ?? undefined, message, senderName: "Madison (automatic follow-up)", sentAt: sentAtMs, openPhoneMessageId: messageId,
+        }),
+      });
+      if (summary.mode !== "off" && (summary.sent || summary.previewed || summary.held || summary.failed || summary.skipped)) {
+        console.log(`[InternalCron] LeadFollowUpTexts (${summary.mode}): sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, skipped ${summary.skipped}, failed ${summary.failed}`);
+      }
+    } catch (err) {
+      console.error("[InternalCron] LeadFollowUpTexts failed:", err instanceof Error ? err.message : String(err));
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] LeadFollowUpTexts: scheduled (every 5 min; does nothing unless switched on in Settings)");
+
   // ── AI Insights cache warm-up: DISABLED (AI Center page hidden, saving LLM tokens) ──
   // cron.schedule("0 0,30 * * * *", async () => { ... }, { timezone: "America/New_York" });
   console.log("[InternalCron] AiCacheWarmUp: DISABLED (AI Center hidden)");

@@ -663,6 +663,14 @@
       "sha256": "13ebc7b984d5c4b8fcd90090582cc9142e122fee5792df991102e34bb089b4db",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0086_create_lead_call_attempts.postconditions.json"
+    },
+    {
+      "id": "0087_create_lead_followup_texts",
+      "mode": "create-table",
+      "sqlFile": "0087_create_lead_followup_texts.sql",
+      "sha256": "31f7632d3afc2d51984f4b81be60eb042feefb9b970fd5d3de27e65a913b13da",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0087_create_lead_followup_texts.postconditions.json"
     }
   ]
 }

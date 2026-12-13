@@ -58,6 +58,7 @@ import { getConfiguredCsPhoneNumberIds, getCsOutboundDeliveryRecipient, reconcil
 import { claudeCustomerSmsConfig, customerSmsInstant, isClaudeCustomerSmsPilotPhone, isClaudeCustomerSmsPhoneEligible, isClaudeCustomerSmsPilotCustomerOverride, logClaudeCustomerSmsDiagnostic } from "./instinct/claudeCustomerSms";
 import { dispatchClaudeStaffCallEvent, dispatchClaudeStaffCallTranscriptReady } from "./instinct/claudeStaffCallsApplication";
 import { recordQuoCallEventSafely } from "./leads/leadCallStore";
+import { recordInboundOptOutSafely } from "./leads/leadFollowUpTextJob";
 
 // Own only a fresh, real pilot message. Missing metadata, STOP and other phones
 // retain their original handling; this predicate never selects a session.
@@ -2269,6 +2270,9 @@ async function handleCsInboundMessage(msg: any) {
     inboundText = ttRelayMatch[2].trim();
     console.log(`[CS] Thumbtack relay detected — sender: ${thumbtackRelaySenderName}, stripped header`);
   }
+  // Leads Phase B1 (owner-approved 2026-12-13): remember a STOP texted straight to a main line. Best-effort; never throws or
+  // delays this handler; sends nothing. Thumbtack relays come from Thumbtack's number, so they are never recorded.
+  if (!ttRelayMatch) recordInboundOptOutSafely(db, fromPhone, rawInboundTextCs);
   // ── Thumbtack / carrier system message filter ───────────────────────────────
   // Thumbtack sends automated system messages like:
   //   "Thumbtack: Our automated system only responds to the words HELP, STOP and START..."
