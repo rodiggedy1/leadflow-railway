@@ -1,6 +1,5 @@
 import type { CreateCustomerBookingLinkInput } from "../../shared/bookingFunnel";
-import { createPublicBookingPriceSnapshot, PUBLIC_BOOKING_PRICED_EXTRAS, type PublicBookingPriceSnapshot } from "../../shared/publicBookingPricing";
-import type { SmsQuotePriceOptions } from "./smsLeadSales";
+import { createPublicBookingPriceSnapshot, type PublicBookingPriceSnapshot } from "../../shared/publicBookingPricing";
 import type { CallBookingQuoteReceipt } from "./callBookingQuoteStore";
 
 export type BookingQuotePresentationLanguage = "en" | "es";
@@ -107,8 +106,7 @@ export function smsQuoteClosingQuestion(language: BookingQuotePresentationLangua
  * decided how often, the first-cleaning price (the same either way) plus each regular-cleaning price. When the condition
  * isn't known, the price is for normal condition and says so. It ends with a closing question that invites them to book. */
 export function renderSmsBookingPriceOnlyText(base: string, presentation: string | null | undefined,
-  snapshot: PublicBookingPriceSnapshot, recurrenceUndecided: boolean, conditionAssumed = false, known: SmsQuoteKnownDetails = {},
-  options: SmsQuotePriceOptions & { preliminary?: boolean } = {}): string {
+  snapshot: PublicBookingPriceSnapshot, recurrenceUndecided: boolean, conditionAssumed = false, known: SmsQuoteKnownDetails = {}): string {
   const language = presentation === createSmsBookingQuotePresentation(snapshot, false, "es") ? "es" : "en";
   const es = language === "es";
   const locale = es ? "es-US" : "en-US";
@@ -135,79 +133,26 @@ export function renderSmsBookingPriceOnlyText(base: string, presentation: string
   const names = es ? { weekly: "Semanal", biweekly: "Cada 2 semanas", monthly: "Mensual" } as const
     : { weekly: "Weekly", biweekly: "Every 2 weeks", monthly: "Monthly" } as const;
   const sections = [lines.join("\n")];
-  // Every regular-cleaning price and its discount, straight from the price list (no new price math).
-  const regularOptions = (pricing: PublicBookingPriceSnapshot["input"]) => (["weekly", "biweekly", "monthly"] as const).map(recurrence => {
-    const option = createPublicBookingPriceSnapshot({ ...pricing, recurrence }).breakdown;
-    return option.futureVisitTotalCents === null ? null
-      : `${names[recurrence]}: ${money(option.futureVisitTotalCents)}${percentOff(option.discountPercent)}`;
-  }).filter((line): line is string => line !== null);
-  const afterThat = (pricing: PublicBookingPriceSnapshot["input"], recurrence: "weekly" | "biweekly" | "monthly", serviceName = "") => {
-    const option = createPublicBookingPriceSnapshot({ ...pricing, recurrence }).breakdown;
-    return option.futureVisitTotalCents === null ? null : `🔁 ${es ? `${names[recurrence]}${serviceName ? ` (${serviceName})` : ""} después de la primera` : `${names[recurrence]}${serviceName ? ` ${serviceName}` : ""} after that`}: ${money(option.futureVisitTotalCents)}${es ? " por limpieza" : " per cleaning"}${percentOff(option.discountPercent)}`;
-  };
-  const regularService = options.regularVisitService;
-  if (regularService) {
-    // Deep first, then regular visits of another service (owner, 2026-12-13): the regular price is that service's own price.
-    const regularInput = { ...input, serviceId: regularService };
-    const regularName = createPublicBookingPriceSnapshot(regularInput).serviceName;
-    const frequency = options.regularVisitFrequency ?? (input.recurrence !== "one-time" && !recurrenceUndecided ? input.recurrence : undefined);
-    const line = frequency ? afterThat(regularInput, frequency, regularName) : null;
-    if (line) sections[0] += `\n${line}`;
-    else {
-      const regular = regularOptions(regularInput);
-      if (regular.length) sections.push(`🔁 ${es ? `Limpieza regular (${regularName}), cada limpieza después de la primera` : `Regular ${regularName} (each cleaning after the first)`}:\n${regular.join("\n")}`);
-    }
-  } else if (!recurrenceUndecided && input.recurrence !== "one-time" && breakdown.futureVisitTotalCents !== null) {
+  if (!recurrenceUndecided && input.recurrence !== "one-time" && breakdown.futureVisitTotalCents !== null) {
     sections[0] += `\n🔁 ${es ? `${names[input.recurrence]} después de la primera` : `${names[input.recurrence]} after that`}: ${money(breakdown.futureVisitTotalCents)}${es ? " por limpieza" : " per cleaning"}${percentOff(breakdown.discountPercent)}`;
   }
   if (breakdown.extras.length) sections[0] += `\n✨ ${es ? "Servicios adicionales" : "Extras"}:\n${bookingQuoteFacts(snapshot, language, true).extras}`;
-  if (regularService) { /* the regular prices are shown above */ }
-  else if (recurrenceUndecided) {
-    const regular = regularOptions(input);
-    if (regular.length) sections.push(`🔁 ${es ? "Ahorra con limpieza regular (cada limpieza después de la primera)" : "Save with regular cleaning (each cleaning after the first)"}:\n${regular.join("\n")}`);
+  if (recurrenceUndecided) {
+    // Each regular-cleaning price and its discount, straight from the price list (no new price math).
+    const options = (["weekly", "biweekly", "monthly"] as const).map(recurrence => {
+      const option = createPublicBookingPriceSnapshot({ ...input, recurrence }).breakdown;
+      return option.futureVisitTotalCents === null ? null
+        : `${names[recurrence]}: ${money(option.futureVisitTotalCents)}${percentOff(option.discountPercent)}`;
+    }).filter((line): line is string => line !== null);
+    if (options.length) sections.push(`🔁 ${es ? "Ahorra con limpieza regular (cada limpieza después de la primera)" : "Save with regular cleaning (each cleaning after the first)"}:\n${options.join("\n")}`);
   } else if (input.recurrence === "one-time") {
     const best = Math.max(...(["weekly", "biweekly", "monthly"] as const).map(recurrence => createPublicBookingPriceSnapshot({ ...input, recurrence }).breakdown.discountPercent));
     if (best > 0) sections.push(es ? `💡 Con limpieza regular ahorras hasta un ${best}% en cada limpieza después de la primera.`
       : `💡 Regular cleaning saves up to ${best}% on every cleaning after the first.`);
   }
-  // Other services for the same home, side by side (owner, 2026-12-13), each from the price list.
-  for (const serviceId of options.alsoPrice ?? []) {
-    if (serviceId === input.serviceId || input.pricingMode !== "home") continue;
-    const other = createPublicBookingPriceSnapshot({ ...input, serviceId });
-    const otherLines = [`🧹 ${es ? "Servicio" : "Service"}: ${other.serviceName}`, `💵 ${es ? "Primera limpieza" : "First cleaning"}: ${money(other.breakdown.firstCleaningTotalCents)}`];
-    if (!recurrenceUndecided && input.recurrence !== "one-time") { const line = afterThat(other.input, input.recurrence); if (line) otherLines.push(line); }
-    else if (recurrenceUndecided) {
-      const regular = regularOptions(other.input);
-      if (regular.length) otherLines.push(`🔁 ${es ? "Con limpieza regular" : "With regular cleaning"}: ${regular.join(" · ")}`);
-    }
-    sections.push(otherLines.join("\n"));
-  }
-  if (options.extrasPriceList) sections.push(extrasPriceList(language));
-  const notes = [conditionAssumed ? NORMAL_CONDITION_NOTE[language] : null, options.preliminary ? PRELIMINARY_PRICE_NOTE[language] : null].filter(Boolean);
-  if (notes.length) sections.push(`📝 ${notes.join(" ")}`);
+  if (conditionAssumed) sections.push(`📝 ${NORMAL_CONDITION_NOTE[language]}`);
   sections.push(smsQuoteClosingQuestion(language, date, time));
   return `${base}\n\n${sections.join("\n\n")}`;
-}
-
-/** Said under a new customer's price (owner, 2026-12-13): the price is from the details so far; the booking confirms it. */
-export const PRELIMINARY_PRICE_NOTE = {
-  en: "Prices are based on the details so far; your final price is confirmed when you book.",
-  es: "Los precios se basan en los detalles hasta ahora; tu precio final se confirma al reservar.",
-} as const;
-
-const EXTRA_EMOJI: Readonly<Record<string, string>> = {
-  "inside-fridge": "🧊", "inside-oven": "🔥", "inside-cabinets": "🗄️", "interior-windows": "🪟", basement: "🏠",
-  "organizing-hour": "🗂️", "laundry-load": "🧺", "wipe-walls-room": "🧽", "sweep-garage": "🚗",
-};
-const SPANISH_UNITS: Readonly<Record<string, string>> = { window: "ventana", hour: "hora", load: "carga", room: "habitación" };
-/** Every extra with its own price, straight from the price list (owner, 2026-12-13). */
-export function extrasPriceList(language: BookingQuotePresentationLanguage = "en"): string {
-  const es = language === "es";
-  const lines = Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS).map(([id, extra]) => {
-    const unit = extra.quantityUnit ? (es ? ` por ${SPANISH_UNITS[extra.quantityUnit] ?? extra.quantityUnit}` : ` per ${extra.quantityUnit}`) : "";
-    return `${EXTRA_EMOJI[id] ?? "✨"} ${es ? spanishExtras[id] ?? extra.label : extra.label}: ${money(extra.unitPrice * 100)}${unit}`;
-  });
-  return `✨ ${es ? "Servicios adicionales que puedes agregar" : "Extras you can add"}:\n${lines.join("\n")}`;
 }
 
 /** Said in the booking text when the customer hadn't decided how often (owner, 2026-12-08). */

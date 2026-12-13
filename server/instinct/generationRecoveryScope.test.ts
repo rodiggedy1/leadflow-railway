@@ -23,7 +23,7 @@ const candidates: Record<string, string> = {
   // quote itself ends with the closing question that invites them to book. Nothing else changed.
   // Owner-approved 2026-12-13 (lead follow-ups): a new lead's text also gets the LEAD FOLLOW-UP paragraph, and a valid
   // follow-up note from the same answer is handed on (an internal note; the reply and everything sent are unchanged).
-  "server/instinct/smsBookingQuoteGeneration.ts": "ec6c3b276cad7e1acf3a0cf5820c51479903c8c3b3a190d3fd840f6f7953d7a0",
+  "server/instinct/smsBookingQuoteGeneration.ts": "a70a46414f6f409b3f78e15433be9c2cfd7f05e0b8c569c0a5169048d4c0d7b2",
   "server/instinct/claudeInitialLead.ts": "2e33c4f9d5aeb307517fe5ed5ed5ff0fa439e2f2115d27444a8a0b96da4cc391",
   "server/instinct/claudeSmsAlternative.ts": "a9f2e906787cfda63d32a9d9612e7b0a7b8555d1ee2249ba8698dd3947979ee6",
   "server/instinct/generationRecovery.ts": "17aa260660577dcc59c5d99f1d7d24e765205f82cb3885620b6580a7b395e3ea",
@@ -89,7 +89,7 @@ describe("one-extra-generation recovery exact local scope", () => {
     // to the caller (onBooked), used only after the reply is saved. Nothing else changed.
     // Owner-approved 2026-12-08: the staff task for a quote that couldn't be saved says so in plain words (no codes), and the
     // customer is not told a quote is coming when it couldn't be saved (holding text instead). Nothing else changed.
-    "server/instinct/smsBookingQuoteApplication.ts": "acf3041764e1cda88418bacd37d204729e4f28233ea9e61a870989d770a1983a",
+    "server/instinct/smsBookingQuoteApplication.ts": "388ae04e56be29908f3902183374243e572065615a62131d747bdddd85a4a93a",
     // Owner-approved 2026-12-08: when a quote fact was just left out (it didn't point at the customer's own message), a
     // "quote" answer asks the customer for it (the existing question) instead of promising a quote. Nothing else changed.
     // Owner-approved 2026-12-08 (price only): a price request asks only for a missing pricing fact, and asks nothing once
@@ -109,7 +109,7 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Owner-approved 2026-12-08 (sales v5): the price text is laid out like the "You're booked" text (emoji lines, extras only
     // when there are some, recurring savings from the price list) and ends with a closing question inviting them to book.
     // Display only: prices come from the unchanged price list.
-    "server/instinct/bookingQuotePresentation.ts": "a231b9f4d366be5a961d92c382ff3bcc7c1968bb947be021058f623de72c27b6",
+    "server/instinct/bookingQuotePresentation.ts": "053de9db3449b3ab57ab0e86e7ba920db5f86031446bb77f3d0ceb7d4ac5a99c",
     // Phase 1 booking changes (2026-11-26): optional bookingAction on the reply plan (never stored in the task) and
     // attaching a proposal to its own private record when the task is created. Nothing else changed.
     // Receiving-line reliability (2026-11-27): reportUnverifiedLineFailure creates the existing failure-review task when

@@ -13,7 +13,6 @@ import { createSmsBookingQuotePresentation, renderSmsBookingPriceOnlyText, type 
 import { bookSmsQuote, quoteLinkBookingClosed, type SmsQuoteBooking } from "./smsQuoteBooking";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import type { CustomerSmsBinding } from "./claudeCustomerTasksStore";
-import type { SmsQuotePriceOptions } from "./smsLeadSales";
 import {
   advanceSmsBookingQuote, assertSmsBookingQuoteModelText, smsBookingQuoteStateSchema, smsBookingQuoteUpdateSchema,
   type SmsBookingQuoteState, type SmsBookingQuoteUpdate,
@@ -61,8 +60,6 @@ export interface SmsBookingQuotePrepareInput {
   replyText: string;
   quoteTextTemplate?: string | null;
   missingQuestionLanguage?: "en" | "es";
-  /** New-customer price additions (owner, 2026-12-13): other services, regular-visit service, extras price list. Never saved. */
-  priceOptions?: SmsQuotePriceOptions & { preliminary?: boolean };
   /** Application-owned: keep the original acknowledgment for mixed human work. */
   preserveTaskAcknowledgment?: boolean;
 }
@@ -206,8 +203,8 @@ function renderQuoteText(base: string, template: string | null | undefined, snap
   return reply;
 }
 function renderPriceOnlyText(base: string, template: string | null | undefined, snapshot: PublicBookingPriceSnapshot, recurrenceUndecided: boolean, conditionAssumed = false,
-  known: SmsQuoteKnownDetails = {}, priceOptions: SmsBookingQuotePrepareInput["priceOptions"] = {}): string {
-  const reply = claudeSmsAlternativeReplySchema.parse({ replyText: renderSmsBookingPriceOnlyText(base, template, snapshot, recurrenceUndecided, conditionAssumed, known, priceOptions) }).replyText;
+  known: SmsQuoteKnownDetails = {}): string {
+  const reply = claudeSmsAlternativeReplySchema.parse({ replyText: renderSmsBookingPriceOnlyText(base, template, snapshot, recurrenceUndecided, conditionAssumed, known) }).replyText;
   if (/[{}]/.test(reply) || reply.includes("/book/")) throw new Error("SMS_QUOTE_INVALID_RENDERED_TEXT");
   return reply;
 }
@@ -270,7 +267,6 @@ export function createSmsBookingQuoteStore(db: Db, storeOptions: SmsBookingQuote
       const advanced = advanceSmsBookingQuote(previous, update, {
         binding: { ...options.binding, fromPhone: identity.customerPhone }, originalConversation: options.originalConversation,
         ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
-        ...(options.priceOptions?.assumedService ? { assumedService: options.priceOptions.assumedService } : {}),
       });
       let state = smsBookingQuoteStateSchema.parse(advanced.state);
       if (state.revision !== (current?.state.revision ?? 0) + 1) return conflict();
@@ -331,9 +327,8 @@ export function createSmsBookingQuoteStore(db: Db, storeOptions: SmsBookingQuote
           // Only earlier versions of THIS quote are replaced; a separate new quote (restart) never touches another booking.
           booking = await bookSmsQuote(tx, { token: state.link!.token, quote: input, nowMs: now,
             earlierTokens: quotes.filter(quote => quote.quoteId === state.quoteId).map(quote => quote.link.token) });
-          // Deep first, then regular visits of another service: staff set those up (their task), so no "switch any time" line.
           planReplyText = renderBookedText(base, options.quoteTextTemplate, snapshot, state.link!, input, booking.paymentUrl, options.preserveTaskAcknowledgment === true,
-            advanced.recurrenceDefaulted === true && !options.priceOptions?.regularVisitService);
+            advanced.recurrenceDefaulted === true);
         } else planReplyText = renderQuoteText(base, options.quoteTextTemplate, snapshot, state.link, input, options.preserveTaskAcknowledgment === true,
           advanced.recurrenceDefaulted === true);
         linkIncluded = true;
@@ -350,7 +345,7 @@ export function createSmsBookingQuoteStore(db: Db, storeOptions: SmsBookingQuote
             ? { requestedLocalTime: fields.requestedLocalTime } : {}),
           ...(fields.address !== undefined ? { address: fields.address } : {}),
           ...(fields.notes !== undefined ? { notes: fields.notes } : {}),
-        }, options.priceOptions);
+        });
       }
       state = smsBookingQuoteStateSchema.parse(state);
       verifyState(state, identity);

@@ -25,7 +25,7 @@ import {
   type SmsBookingQuoteState,
   type SmsBookingQuoteUpdate,
 } from "./smsBookingQuote";
-import { createSmsBookingQuoteReplyGenerator, SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, SMS_LEAD_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_QUALITY_COMPLAINT_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
+import { createSmsBookingQuoteReplyGenerator, SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS, SMS_QUALITY_COMPLAINT_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import { withoutApprovedStaffCallFeature } from "../staffCallSourceControl";
 
@@ -318,8 +318,7 @@ describe("ordinary SMS uses the same additive writing rules without changing sha
     expect(plan.replyText).toBe(replyText); expect(plan.task).toBeNull();
     expect(plan.smsBookingQuote!.update).toEqual(update(input, {}, "collect"));
     expect(h.runner).toHaveBeenCalledTimes(1);
-    // New-customer sales (owner-approved 2026-12-13): a new customer gets the new-customer version of the instructions.
-    expect(h.runner.mock.calls[0][0].systemPrompt).toContain(SMS_LEAD_BOOKING_QUOTE_GENERATION_INSTRUCTIONS);
+    expect(h.runner.mock.calls[0][0].systemPrompt).toContain(SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS);
   });
   // Owner, 2026-12-02: assistant field evidence still never becomes quote facts; the reply still goes out, with no second
   // attempt.

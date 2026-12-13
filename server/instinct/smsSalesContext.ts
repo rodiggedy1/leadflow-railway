@@ -26,7 +26,7 @@ export interface SmsLeadflowFeedback {
   notTaken?: string[];
   instruction: string;
 }
-export const LEADFLOW_FEEDBACK_INSTRUCTION = "Your previous answer to this same message was NOT sent. Write your answer again. Nothing is booked: never say or "
+const INSTRUCTION = "Your previous answer to this same message was NOT sent. Write your answer again. Nothing is booked: never say or "
   + "imply it is. Handle this the way a good salesperson would, in your own words: if the customer wants to book, ask for what's still "
   + "needed naturally (together when that's sensible); you can give the price now (action quote) and come back to the rest when it "
   + "matters; or simply answer what they asked. Don't just list missing fields. If the customer did give a detail that wasn't taken, "
@@ -36,14 +36,14 @@ export const LEADFLOW_FEEDBACK_INSTRUCTION = "Your previous answer to this same 
 export function smsLeadflowFeedback(advanced: SmsBookingQuoteAdvanceResult, requested: SmsBookingQuoteUpdate["action"]): SmsLeadflowFeedback | null {
   const notTaken = advanced.unbacked.length ? { notTaken: plain(advanced.unbacked) } : {};
   if (requested === "link" && !(advanced.input !== null && advanced.preview?.success)) {
-    if (advanced.bookingBlocked) return { notDone: "booking", ...notTaken, instruction: LEADFLOW_FEEDBACK_INSTRUCTION,
+    if (advanced.bookingBlocked) return { notDone: "booking", ...notTaken, instruction: INSTRUCTION,
       reason: `the customer hasn't clearly agreed to book: ${advanced.bookingBlocked}. Book only when they ask to book or say yes to your offer to book.`,
       stillNeeded: plain(advanced.missing) };
-    return { notDone: "booking", ...notTaken, instruction: LEADFLOW_FEEDBACK_INSTRUCTION,
+    return { notDone: "booking", ...notTaken, instruction: INSTRUCTION,
       reason: advanced.missing.length ? "some details a booking needs are still missing" : "the price list couldn't price these details",
       stillNeeded: plain(advanced.missing) };
   }
-  if (requested === "quote" && !advanced.priceOnly) return { notDone: "price", ...notTaken, instruction: LEADFLOW_FEEDBACK_INSTRUCTION,
+  if (requested === "quote" && !advanced.priceOnly) return { notDone: "price", ...notTaken, instruction: INSTRUCTION,
     reason: (advanced.priceMissing ?? []).length ? "some details the price needs are still missing" : "the price list couldn't price these details",
     stillNeeded: plain(advanced.priceMissing ?? []) };
   return null;

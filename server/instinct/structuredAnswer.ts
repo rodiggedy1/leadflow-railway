@@ -69,13 +69,6 @@ export const SMS_ANSWER_SCHEMA = obj({
       turnIndex: { type: "integer" },
       quote: str(),
     }), "The quote update's fields and their evidence: one entry per supplied or corrected field."),
-    // New-customer price additions (owner, 2026-12-13): LeadFlow adds these prices from the price list below the quote.
-    priceOptions: obj({
-      alsoPrice: list({ type: "string", enum: ["standard", "deep", "moveout"] }, "Other services to price for the same home, as described in the instructions; [] if none."),
-      regularVisitService: { type: "string", enum: ["same", "standard", "deep", "moveout"], description: "The service of the regular visits after the first cleaning when it differs from the first cleaning; otherwise same." },
-      regularVisitFrequency: { type: "string", enum: ["", "weekly", "biweekly", "monthly"], description: "How often those different regular visits will be, when the customer said; otherwise \"\"." },
-      extrasPriceList: { type: "boolean", description: "true to show every extra with its price, as described in the instructions." },
-    }, "Prices LeadFlow adds below the quote, as described in the instructions."),
   }, "The NEW-quote update described in the instructions, or null.")),
   quotePresentationLanguage: { type: "string", enum: ["en", "es", "none"] },
   qualityComplaint: nullOr(obj({
@@ -197,9 +190,8 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
   const missing = changesMissingFromAnswer(answer.changesInReply, task);
   if (missing.length) throw new ChangeInReplyMissingError(raw.slice(0, 300), missing);
 
-  let bookingQuote: unknown = null, quotePromised = false, quoteOptions: Json | null = null;
+  let bookingQuote: unknown = null, quotePromised = false;
   if (isObj(answer.bookingQuote)) {
-    if (isObj(answer.bookingQuote.priceOptions)) quoteOptions = answer.bookingQuote.priceOptions;
     const fields: Json = {}, evidence: Json = {};
     for (const change of Array.isArray(answer.bookingQuote.changes) ? answer.bookingQuote.changes.filter(isObj) : []) {
       const field = String(change.field);
@@ -225,6 +217,6 @@ export function fromStructuredAnswer(raw: string, inboundText: string): { value:
   return { value: { replyText, task, bookingQuote, quoteTextTemplate: null, quotePresentationLanguage: language,
     ...(complaint ? { qualityComplaint: complaint } : {}), ...(answer.askTeamForEta === true ? { askTeamForEta: true } : {}),
     ...(answer.confirmAppointment === true ? { confirmAppointment: true } : {}), ...(text(answer.cleanerArrivedJob) ? { cleanerArrivedJob: text(answer.cleanerArrivedJob) } : {}),
-    ...(isObj(answer.leadFollowUp) ? { leadFollowUp: answer.leadFollowUp } : {}), ...(quoteOptions ? { quoteOptions } : {}) }, dropped,
+    ...(isObj(answer.leadFollowUp) ? { leadFollowUp: answer.leadFollowUp } : {}) }, dropped,
     ...(quotePromised ? { quotePromised: true as const } : {}) };
 }

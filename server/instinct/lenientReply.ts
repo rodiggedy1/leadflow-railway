@@ -103,13 +103,6 @@ export function readInstinctAnswer(raw: string, inboundText: string): { value: R
   const task = rawTask === null ? null : repairTask(rawTask, inboundText);
   if (rawTask !== null && task === null) dropped.push("the staff task (it couldn't be read)");
   let bookingQuote: unknown = answer.bookingQuote ?? null, quotePromised = false;
-  // New-customer price additions (owner, 2026-12-13): read beside the quote update, never part of it.
-  let quoteOptions: unknown = object(answer.quoteOptions) ?? null;
-  const withOptions = object(bookingQuote);
-  if (withOptions && "priceOptions" in withOptions) {
-    const { priceOptions, ...rest } = withOptions;
-    quoteOptions = object(priceOptions) ?? quoteOptions; bookingQuote = rest;
-  }
   if (bookingQuote !== null) {
     // Booking intent (owner, 2026-12-08): a "none" or unreadable one is left out on its own (then LeadFlow never books).
     const quote = object(bookingQuote);
@@ -127,8 +120,7 @@ export function readInstinctAnswer(raw: string, inboundText: string): { value: R
   return { value: { replyText, task, bookingQuote, quoteTextTemplate: bookingQuote === null ? null : template, quotePresentationLanguage: language,
     ...(answer.qualityComplaint !== undefined ? { qualityComplaint: answer.qualityComplaint } : {}),
     ...(answer.askTeamForEta === true ? { askTeamForEta: true } : {}), ...(answer.confirmAppointment === true ? { confirmAppointment: true } : {}),
-    ...(typeof answer.cleanerArrivedJob === "string" && answer.cleanerArrivedJob.trim() ? { cleanerArrivedJob: answer.cleanerArrivedJob.trim() } : {}),
-    ...(bookingQuote !== null && quoteOptions !== null ? { quoteOptions } : {}) }, dropped,
+    ...(typeof answer.cleanerArrivedJob === "string" && answer.cleanerArrivedJob.trim() ? { cleanerArrivedJob: answer.cleanerArrivedJob.trim() } : {}) }, dropped,
     ...(quotePromised ? { quotePromised: true as const } : {}) };
 }
 
