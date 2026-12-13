@@ -7,6 +7,7 @@ import { cleanerPortalJobPhotos, cleanerPortalJobProgress, cleanerProfiles, lead
 import { calculateEffectivePayroll } from "./payrollCalculator";
 import { normalizePayrollPercent } from "./payrollNormalization";
 import { legacyPayrollProcedures } from "./legacyPayrollProcedures";
+import { loadPayPercentHistory, payPercentOn } from "./payPercentHistory";
 
 /** Existing Team Pay procedures stay LeadFlow-owned; legacy payroll reads are isolated. */
 export function getPayWeekStart(date: Date): Date {
@@ -35,7 +36,7 @@ type Item = {
 };
 
 async function loadItems(db: Db, weekStart: string, weekEnd: string, teamName?: string): Promise<Item[]> {
-  const rows = await db.select({ job: leadflowJobs, payPercent: cleanerProfiles.payPercent })
+  const rows = await db.select({ job: leadflowJobs, payPercent: cleanerProfiles.payPercent, profileId: cleanerProfiles.id })
     .from(leadflowJobs)
     .leftJoin(schedulingTeams, eq(schedulingTeams.id, leadflowJobs.teamId))
     .leftJoin(cleanerProfiles, eq(cleanerProfiles.launch27TeamId, schedulingTeams.launch27TeamId))
@@ -48,18 +49,21 @@ async function loadItems(db: Db, weekStart: string, weekEnd: string, teamName?: 
     .orderBy(leadflowJobs.jobDate, leadflowJobs.serviceDateTime, leadflowJobs.id);
   const ids = rows.map(r => r.job.id);
   if (!ids.length) return [];
-  const [photos, progress, adjustments] = await Promise.all([
+  const [photos, progress, adjustments, history] = await Promise.all([
     db.select({ jobId: cleanerPortalJobPhotos.leadflowJobId, count: sql<number>`count(*)` })
       .from(cleanerPortalJobPhotos).where(inArray(cleanerPortalJobPhotos.leadflowJobId, ids)).groupBy(cleanerPortalJobPhotos.leadflowJobId),
     db.select({ jobId: cleanerPortalJobProgress.leadflowJobId, status: cleanerPortalJobProgress.jobStatus })
       .from(cleanerPortalJobProgress).where(inArray(cleanerPortalJobProgress.leadflowJobId, ids)),
     db.select().from(leadflowJobPayrollAdjustments).where(inArray(leadflowJobPayrollAdjustments.leadflowJobId, ids)),
+    loadPayPercentHistory(db),
   ]);
   const photoMap = new Map(photos.map(p => [p.jobId, Number(p.count)]));
   const progressMap = new Map(progress.map(p => [p.jobId, p.status]));
   const adjustmentMap = new Map<number, typeof adjustments>();
   for (const a of adjustments) adjustmentMap.set(a.leadflowJobId, [...(adjustmentMap.get(a.leadflowJobId) ?? []), a]);
-  return rows.map(({ job, payPercent }) => {
+  return rows.map(({ job, payPercent: currentPercent, profileId }) => {
+    // The % that applied on the job's date: a later pay % change never reaches back (owner, 2026-12-13).
+    const payPercent = payPercentOn(history, profileId, currentPercent, job.jobDate);
     const list = adjustmentMap.get(job.id) ?? [];
     const complaints = list.filter(a => a.reason.startsWith("Customer complaint:"));
     const complaintAdjustmentCents = complaints.reduce((s, a) => s + a.amountCents, 0);
@@ -71,11 +75,12 @@ async function loadItems(db: Db, weekStart: string, weekEnd: string, teamName?: 
 }
 async function loadPayPercentForJob(db: Db, job: Job): Promise<number> {
   if (!job.teamId) return 50;
-  const rows = await db.select({ payPercent: cleanerProfiles.payPercent })
+  const rows = await db.select({ payPercent: cleanerProfiles.payPercent, profileId: cleanerProfiles.id })
     .from(schedulingTeams)
     .leftJoin(cleanerProfiles, eq(cleanerProfiles.launch27TeamId, schedulingTeams.launch27TeamId))
     .where(eq(schedulingTeams.id, job.teamId)).limit(1);
-  return normalizePayrollPercent(rows[0]?.payPercent, 50);
+  const history = await loadPayPercentHistory(db);
+  return normalizePayrollPercent(rows[0] ? payPercentOn(history, rows[0].profileId, rows[0].payPercent, job.jobDate) : null, 50);
 }
 function payroll(item: Item) { return calculateEffectivePayroll({ jobDate: item.job.jobDate, jobRevenue: item.job.jobTotalCents / 100, payPercent: normalizePayrollPercent(item.payPercent, 50), manualAdjustment: item.manualAdjustmentCents / 100 }); }
 function labelStatus(item: Item, today: string): string {

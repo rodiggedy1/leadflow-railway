@@ -28,7 +28,7 @@ vi.mock("./bookingUpsellEngine", () => ({ applyCanonicalAdditionalServices: mock
 vi.mock("./bookingsService", () => ({ NativeBookingIdempotencyConflictError: class extends Error {}, NativeBookingInputError: class extends Error {}, buildPreparedCanonicalBooking: mocks.external, prepareNativeBooking: mocks.external }));
 vi.mock("../drizzle/schema", () => {
   const table = (name: string) => new Proxy({ name }, { get: (target, field: string) => field === "name" ? target.name : { table: name, field } });
-  return Object.fromEntries(["bookings", "bookingSeries", "bookingAssignments", "bookingFunnelRecords", "bookingPaymentProfiles", "customerPortalServiceRequests", "leadflowJobs", "appSettings", "cleanerProfiles", "conversationSessions", "schedulingTeams"].map(name => [name, table(name)]));
+  return Object.fromEntries(["bookings", "bookingSeries", "bookingAssignments", "bookingFunnelRecords", "bookingPaymentProfiles", "customerPortalServiceRequests", "leadflowJobs", "appSettings", "cleanerProfiles", "conversationSessions", "schedulingTeams", "cleanerPortalJobProgress"].map(name => [name, table(name)]));
 });
 vi.mock("drizzle-orm", () => ({
   eq: (column: Column, value: unknown) => ({ op: "eq", column, value }),
@@ -54,7 +54,7 @@ function matches(row: Row, condition?: Condition): boolean {
   return condition.op === "eq" ? row[condition.column.field] === condition.value : row[condition.column.field] > condition.value;
 }
 class MemoryDb {
-  state: Record<string, Row[]> = { bookings: [], bookingSeries: [], bookingAssignments: [], bookingFunnelRecords: [], customerPortalServiceRequests: [], leadflowJobs: [] };
+  state: Record<string, Row[]> = { bookings: [], bookingSeries: [], bookingAssignments: [], bookingFunnelRecords: [], customerPortalServiceRequests: [], leadflowJobs: [], cleanerPortalJobProgress: [] };
   writes: Array<{ table: string; values: Row }> = [];
   attempts: Array<{ table: string; values: Row }> = [];
   transactions = 0;

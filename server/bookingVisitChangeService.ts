@@ -22,6 +22,7 @@ import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts
 import type { getDb } from "./db";
 import { buildRecurringLeadflowJobValues, getRecurringInterval, isSameLeadflowJobIdentity, nextRecurringBusinessDate } from "./leadflowJobsService";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
+import { COMPLETED_VISIT_MESSAGE, portalCompletedJobIds } from "./completedVisitLock";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -66,6 +67,8 @@ export async function planVisitChange(q: Q, input: VisitChangeInput): Promise<Vi
   const wholeBooking = kind !== "skip_visit" && (scope === "future" || !recurring);
   const later = scope === "future" ? bookingJobs.filter(row => row.id !== job.id && row.jobDate > job.jobDate && row.jobDate >= today && visitActive(row)) : [];
   const changed = [job, ...later];
+  // A visit the team completed in the portal is locked (owner, 2026-12-13): no skip, cancel or team change. Instructions stay allowed.
+  if (kind !== "update_instructions" && (await portalCompletedJobIds(q, [job.id])).size) manual.push(COMPLETED_VISIT_MESSAGE);
   if (later.length) {
     const progress = await q.select({ leadflowJobId: cleanerPortalJobProgress.leadflowJobId, jobStatus: cleanerPortalJobProgress.jobStatus, startedAt: cleanerPortalJobProgress.startedAt })
       .from(cleanerPortalJobProgress).where(inArray(cleanerPortalJobProgress.leadflowJobId, later.map(row => row.id)));

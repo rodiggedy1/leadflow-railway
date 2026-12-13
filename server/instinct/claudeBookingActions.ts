@@ -30,6 +30,7 @@ import { operationalBookingLocalTime, rescheduleOperationalBooking } from "../bo
 import { bookingDateShiftDays, isRecurringBookingFrequency, shiftBookingDate } from "../../shared/bookingReschedule";
 import { SHORT_GAP_DAYS, extrasDeltaCents, extrasWords, rescheduleScopeOf, resolveExtraChanges, type ExtraChange } from "../../shared/claudeBookingActions";
 import { effectiveNativeVisitAmount, parseNativeBookingManualAmounts } from "../../shared/nativeBookingManualAmounts";
+import { COMPLETED_VISIT_MESSAGE, portalCompletedJobIds } from "../completedVisitLock";
 import { applyVisitChange, notesSha, planVisitChange, protectedFingerprint, readBackVisitChange, type VisitChangeKind, type VisitChangePlan } from "../bookingVisitChangeService";
 import type { getDb } from "../db";
 import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "../leadflowJobsService";
@@ -1333,6 +1334,8 @@ function hasExtra(booking: BookingRow, job: JobRow, extra: ExtraChange): boolean
   return (job.customerNotes ?? "").toLowerCase().includes(extra.label.toLowerCase());
 }
 async function assessExtras(q: Q, items: ExtraChange[], scope: "visit" | "future", booking: BookingRow, job: JobRow, manual: string[], warnings: string[]) {
+  // A visit the team completed in the portal is locked (owner, 2026-12-13).
+  if ((await portalCompletedJobIds(q, [job.id])).size) { manual.push(COMPLETED_VISIT_MESSAGE); return; }
   const unpriced = items.filter(extra => extra.id === null || extra.unitPriceCents === null);
   if (unpriced.length) manual.push(`${unpriced.map(extra => extra.label).join(", ")} isn't on the price list, so staff set the price.`);
   for (const extra of items) if (extra.action === "remove" && extra.id && !hasExtra(booking, job, extra)) manual.push(`They don't have ${extra.label} on that cleaning.`);
@@ -1360,6 +1363,10 @@ async function applyExtrasChange(tx: Tx, input: { booking: BookingRow; job: JobR
   const { job, items, scope, actor } = input;
   const [booking] = await tx.select().from(bookings).where(eq(bookings.id, input.booking.id)).limit(1).for("update");
   if (!booking) return fail("NOT_FOUND", "Booking not found.");
+  // A visit the team completed in the portal is locked (owner, 2026-12-13): refused when chosen, left as is otherwise.
+  const portalCompleted = await portalCompletedJobIds(tx, (await tx.select({ id: leadflowJobs.id }).from(leadflowJobs)
+    .where(eq(leadflowJobs.bookingId, booking.id))).map(row => row.id));
+  if (portalCompleted.has(job.id)) return fail("CONFLICT", COMPLETED_VISIT_MESSAGE);
   const delta = extrasDeltaCents(items), before = cleaningPrice(booking, job), after = Math.max(0, before + delta);
   const firstVisit = job.jobDate === booking.requestedLocalDate;
   let method: "booking" | "appointment" = "appointment";
@@ -1381,7 +1388,7 @@ async function applyExtrasChange(tx: Tx, input: { booking: BookingRow; job: JobR
     const revision = parseNativeBookingManualAmounts(current.manualAmountOverrides)?.revision ?? 0;
     const { updateNativeBookingManualAmount } = await import("../nativeBookingManualAmountService");
     await updateNativeBookingManualAmount(tx as never, { bookingId: booking.id, expectedDate: job.jobDate, expectedAmountCents: now, expectedRevision: revision,
-      amountCents: after, scope: scope === "future" && booking.recurrence !== "one-time" ? "subsequent" : "visit", requestId: crypto.randomUUID() }, { id: actor.id, name: actor.name });
+      amountCents: after, scope: scope === "future" && booking.recurrence !== "one-time" ? "subsequent" : "visit", requestId: crypto.randomUUID() }, { id: actor.id, name: actor.name }, { portalCompletedJobIds: portalCompleted });
   }
   return { items, jobId: job.id, date: job.jobDate, beforeCents: before, afterCents: after, method };
 }

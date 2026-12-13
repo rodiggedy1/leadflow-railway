@@ -18,7 +18,9 @@ function loadProjection() {
   const source = readFileSync(resolve(root, "server/bookingLifecycleService.ts"), "utf8");
   const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports: any = {};
-  const modules: any = { "@trpc/server": { TRPCError }, "drizzle-orm": operations, "../drizzle/schema": tables, "./db": {}, "./utils/businessTime": { businessLocalDateTimeToUtcMs: (date: string) => Date.parse(date + "T14:00:00Z") }, "../shared/nativeBookingManualAmounts": { effectiveNativeVisitAmount } };
+  const modules: any = { "@trpc/server": { TRPCError }, "drizzle-orm": operations, "../drizzle/schema": tables, "./db": {}, "./utils/businessTime": { businessLocalDateTimeToUtcMs: (date: string) => Date.parse(date + "T14:00:00Z") }, "../shared/nativeBookingManualAmounts": { effectiveNativeVisitAmount },
+    // No visit here was completed in the team portal (owner rule 2026-12-13 is covered by completedVisitLock tests).
+    "./completedVisitLock": { portalCompletedJobIds: async () => new Set() } };
   vm.runInNewContext(output, { exports, Date, require: (name: string) => { if (!(name in modules)) throw Error("Unexpected import " + name); return modules[name]; } });
   return exports.syncNativeBookingOperationalProjection;
 }
@@ -31,7 +33,8 @@ function assignment(db: any) {
   const output = ts.transpileModule("exports.run = " + arrow.getText(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports: any = {};
   vm.runInNewContext(output, { exports, ...tables, ...operations, Date, TRPCError, getDb: async () => db, syncNativeBookingOperationalProjection: loadProjection(), publishNativeBookingRefresh: () => {},
-    keepingAppointmentInstructions: async (_tx: unknown, _bookingId: number, _today: string, change: () => Promise<unknown>) => change(), getEasternBusinessDate: () => "2030-01-01" });
+    keepingAppointmentInstructions: async (_tx: unknown, _bookingId: number, _today: string, change: () => Promise<unknown>) => change(), getEasternBusinessDate: () => "2030-01-01",
+    portalCompletedJobIds: async () => new Set() });
   return exports.run;
 }
 function metadata(amounts: number[]) {

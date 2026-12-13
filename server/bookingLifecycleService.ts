@@ -9,6 +9,7 @@ import {
 } from "../drizzle/schema";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { getDb } from "./db";
+import { portalCompletedJobIds } from "./completedVisitLock";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type TransactionClient = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -253,6 +254,12 @@ export async function syncNativeBookingOperationalProjection(
       currentRows.forEach(row => { if (cancelled.has(row.id)) row.bookingStatus = "cancelled"; });
       matchingRows = matchingRows.filter(row => !cancelled.has(row.id));
     }
+  }
+  // A visit the team completed in the portal is locked like a past visit (owner, 2026-12-13): a booking save, Assign team or
+  // cancellation leaves it as it is. It is treated as no longer open here (its stored status is not changed).
+  if (!options?.commercialOnly) {
+    const portalCompleted = await portalCompletedJobIds(tx, currentRows.map(row => row.id));
+    currentRows.forEach(row => { if (portalCompleted.has(row.id)) row.bookingStatus = "completed"; });
   }
   // Owner, 2026-12-03 (no more "cannot be selected safely" refusals): when the booking's visit can't be picked out by the
   // booking's date (it was moved to another day, or two visits share that day), the save goes ahead without guessing a

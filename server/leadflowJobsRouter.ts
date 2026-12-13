@@ -12,6 +12,8 @@ import { teamLeaderboardEvidenceRouter } from "./teamLeaderboardEvidenceRouter";
 import { teamLeaderboardPublicationRouter } from "./teamLeaderboardPublicationRouter";
 import { sendSms } from "./openphone";
 import { calculateEffectivePayroll } from "./payrollCalculator";
+import { loadPayPercentHistory, payPercentOn } from "./payPercentHistory";
+import { refusePortalCompleted } from "./completedVisitLock";
 import { summarizeDashboardServices, summarizeDashboardSources } from "./dashboardAnalyticsPresentation";
 import { bookingRescheduleDateSchema, bookingRescheduleModeSchema, bookingRescheduleTimeSchema } from "../shared/bookingReschedule";
 import { operationalBookingLocalTime, rescheduleOperationalBooking } from "./bookingRescheduleService";
@@ -198,7 +200,7 @@ async function bookingPayrollPayoutSummary(
     };
   }
 
-  const cleaners = await db.select({ payPercent: cleanerProfiles.payPercent })
+  const cleaners = await db.select({ id: cleanerProfiles.id, payPercent: cleanerProfiles.payPercent })
     .from(cleanerProfiles)
     .where(eq(cleanerProfiles.launch27TeamId, payrollTeamId))
     .limit(1);
@@ -230,7 +232,8 @@ async function bookingPayrollPayoutSummary(
   const basePayCents = Math.round(calculateEffectivePayroll({
     jobDate: job.jobDate,
     jobRevenue: job.jobTotalCents / 100,
-    payPercent: payrollPercent(cleaner.payPercent),
+    // The % that applied on the job's date (owner, 2026-12-13).
+    payPercent: payrollPercent(payPercentOn(await loadPayPercentHistory(db), cleaner.id, cleaner.payPercent, job.jobDate)),
   }).finalPay * 100);
 
   return {
@@ -341,12 +344,14 @@ async function leadflowPayrollProjection(db: Db, weekStart: string, requestedTea
   }
 
   const payableRows = rows.filter((row) => row.job.teamId !== null && row.cleanerProfileId !== null && row.payrollTeamId !== null);
+  const payHistory = payableRows.length ? await loadPayPercentHistory(db) : new Map();
   const jobs = payableRows.map((row) => {
     const adjustmentCents = adjustmentCentsByJob.get(row.job.id) ?? 0;
     const payroll = calculateEffectivePayroll({
       jobDate: row.job.jobDate,
       jobRevenue: row.job.jobTotalCents / 100,
-      payPercent: payrollPercent(row.payPercent),
+      // The % that applied on the job's date: a later pay % change never reaches back (owner, 2026-12-13).
+      payPercent: payrollPercent(payPercentOn(payHistory, row.cleanerProfileId, row.payPercent, row.job.jobDate)),
       manualAdjustment: adjustmentCents / 100,
     });
     return {
@@ -1355,6 +1360,8 @@ export const leadflowJobsRouter = router({
     if (job.bookingStatus.toLowerCase() === "cancelled") return { id: job.id, bookingStatus: "cancelled" };
     // Past visits are locked (owner, 2026-12-10), completed or not.
     if (isPastVisitDate(job.jobDate)) throw new TRPCError({ code: "BAD_REQUEST", message: PAST_VISIT_MESSAGE });
+    // A visit the team completed is locked too (owner, 2026-12-13).
+    await refusePortalCompleted(db, [job.id]);
     const { recordBookingChangeSafely, snapshotBooking } = await import("./bookingActivityService");
     const before = job.bookingId ? await snapshotBooking(db, job.bookingId) : null;
     await db.update(leadflowJobs).set({

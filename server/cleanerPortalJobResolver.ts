@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { loadPayPercentHistory, payPercentOn } from "./payPercentHistory";
 import { and, asc, eq, gte, inArray, lte, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { cleanerPortalJobProgress, cleanerProfiles, leadflowJobs, schedulingTeams } from "../drizzle/schema";
@@ -68,17 +69,22 @@ export async function listOwnedLeadflowJobs(cleanerId: number, startDate: string
     : [];
   const launch27Ids = Array.from(new Set(teamRows.map(row => row.launch27TeamId).filter((id): id is number => id !== null)));
   const profileRows = launch27Ids.length
-    ? await db.select({ launch27TeamId: cleanerProfiles.launch27TeamId, payPercent: cleanerProfiles.payPercent })
+    ? await db.select({ id: cleanerProfiles.id, launch27TeamId: cleanerProfiles.launch27TeamId, payPercent: cleanerProfiles.payPercent })
       .from(cleanerProfiles)
       .where(inArray(cleanerProfiles.launch27TeamId, launch27Ids))
     : [];
-  const payByLaunch27Id = new Map(profileRows.map(row => [row.launch27TeamId, row.payPercent]));
+  const profileByLaunch27Id = new Map(profileRows.map(row => [row.launch27TeamId, row]));
+  const payHistory = await loadPayPercentHistory(db);
   const launch27BySchedulingId = new Map(teamRows.filter(row => row.launch27TeamId !== null).map(row => [row.id, row.launch27TeamId!]));
-  const jobsWithPay = jobs.map(row => ({
-    ...row,
-    payPercent: row.job.teamId === null
-      ? team.payPercent
-      : payByLaunch27Id.get(launch27BySchedulingId.get(row.job.teamId) ?? row.job.teamId) ?? team.payPercent,
-  }));
+  // The % that applied on each job's date: a later pay % change never reaches back (owner, 2026-12-13).
+  const jobsWithPay = jobs.map(row => {
+    const profile = row.job.teamId === null ? undefined : profileByLaunch27Id.get(launch27BySchedulingId.get(row.job.teamId) ?? row.job.teamId);
+    return {
+      ...row,
+      // Same fallback as before: no % for the job's team means the signed-in team's own %.
+      payPercent: (profile ? payPercentOn(payHistory, profile.id, profile.payPercent, row.job.jobDate) : null)
+        ?? payPercentOn(payHistory, team.cleanerProfileId, team.payPercent, row.job.jobDate),
+    };
+  });
   return { db, team, jobs: jobsWithPay };
 }

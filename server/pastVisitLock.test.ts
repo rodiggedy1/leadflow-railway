@@ -28,7 +28,8 @@ describe("cancelling a whole booking leaves past visits as they are", () => {
     const dialect = new MySqlDialect();
     const updates: Array<{ table: string; where: string; params: unknown[] }> = [];
     const tx: any = {
-      select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ id: 7 }] }) }) }),
+      // The booking lookup (limit) finds the booking; the upcoming-visits lookup (no limit) finds none completed in the portal.
+      select: () => ({ from: () => ({ where: () => Object.assign(Promise.resolve([]), { limit: async () => [{ id: 7 }] }) }) }),
       update: (table: any) => ({ set: () => ({ where: async (condition: any) => {
         const query = dialect.sqlToQuery(condition);
         updates.push({ table: table[Symbol.for("drizzle:Name")], where: query.sql, params: query.params });

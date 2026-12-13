@@ -5,6 +5,7 @@ import { bookings, leadflowJobs } from "../drizzle/schema";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "../shared/publicBookingPricing";
 import { effectiveNativeVisitAmount, parseNativeBookingManualAmounts } from "../shared/nativeBookingManualAmounts";
 import { isOpenVisit } from "./bookingLifecycleService";
+import { COMPLETED_VISIT_MESSAGE, portalCompletedJobIds } from "./completedVisitLock";
 import { updateNativeBookingManualAmount, type NativeBookingManualAmountActor, type NativeBookingManualAmountTx } from "./nativeBookingManualAmountService";
 
 /**
@@ -39,6 +40,9 @@ export async function updateAppointmentExtras(tx: NativeBookingManualAmountTx, r
   const job = jobs.find(row => row.id === input.jobId);
   if (!job) fail("NOT_FOUND", "Appointment not found on this booking.");
   if (!isOpenVisit(job!, today)) fail("CONFLICT", "Only an upcoming appointment's extras can be changed.");
+  // A visit the team completed in the portal is locked (owner, 2026-12-13): refused when chosen, skipped with "this and future".
+  const portalCompleted = await portalCompletedJobIds(tx, jobs.map(row => row.id));
+  if (portalCompleted.has(job!.id)) fail("BAD_REQUEST", COMPLETED_VISIT_MESSAGE);
   if (!sameIds(idsOf(job!.extras), input.previous.map(extra => extra.id)))
     fail("CONFLICT", "This appointment's extras were changed by someone else. Reload the booking and try again.");
 
@@ -53,7 +57,7 @@ export async function updateAppointmentExtras(tx: NativeBookingManualAmountTx, r
   const added = Array.from(after.keys()).filter(id => !before.has(id));
   const removed = Array.from(before.keys()).filter(id => !after.has(id));
   // This appointment, and (this and future) each later upcoming appointment, each with its own extras and price kept.
-  const targets = (input.scope === "future" ? jobs.filter(row => row.id === job!.id || (row.jobDate > job!.jobDate && isOpenVisit(row, today))) : [job!])
+  const targets = (input.scope === "future" ? jobs.filter(row => row.id === job!.id || (row.jobDate > job!.jobDate && isOpenVisit(row, today) && !portalCompleted.has(row.id))) : [job!])
     .sort((a, b) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
   /** The change for one appointment: an extra it already has is not added (or charged) again; one it lacks is not removed. */
   const changeFor = (row: typeof job) => {
@@ -86,7 +90,7 @@ export async function updateAppointmentExtras(tx: NativeBookingManualAmountTx, r
   let revision = parseNativeBookingManualAmounts(booking!.manualAmountOverrides)?.revision ?? 0;
   const setPrice = async (row: NonNullable<typeof job>, from: number, to: number, scope: "visit" | "subsequent") => {
     revision = (await updateNativeBookingManualAmount(tx, { bookingId: booking!.id, expectedDate: row.jobDate, expectedAmountCents: from,
-      expectedRevision: revision, amountCents: Math.max(0, to), scope, requestId: crypto.randomUUID() }, actor)).manualAmountRevision;
+      expectedRevision: revision, amountCents: Math.max(0, to), scope, requestId: crypto.randomUUID() }, actor, { portalCompletedJobIds: portalCompleted })).manualAmountRevision;
   };
   for (const { row, deltaCents } of changes) {
     if (deltaCents === 0) continue;

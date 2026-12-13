@@ -1772,6 +1772,7 @@ function CleanerProfilesSection() {
                           placeholder="45"
                           className="h-8 text-sm"
                         />
+                        <p className="text-[11px] text-muted-foreground mt-1">Applies from today. Past weeks keep the % they had.</p>
                       </div>
                       <div>
                         <label className="text-xs font-medium text-muted-foreground block mb-1">Portal Language</label>

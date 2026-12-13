@@ -23,6 +23,7 @@ import { and, desc, eq, gte, inArray, isNull, isNotNull, not, or, sql, count, lt
 import { router, agentProcedure, publicProcedure } from "./_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
+import { recordPayPercentChange } from "./payPercentHistory";
 
 import {
   cleanerProfiles,
@@ -1542,11 +1543,18 @@ export const qualityRouter = router({
         language: z.enum(["en", "es", "pt"]).optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
       const { id, ...updates } = input;
-      await db.update(cleanerProfiles).set(updates).where(eq(cleanerProfiles.id, id));
+      // A pay % change applies from today; past weeks keep the % they had (owner, 2026-12-13).
+      await db.transaction(async tx => {
+        if (updates.payPercent !== undefined) {
+          const [current] = await tx.select({ payPercent: cleanerProfiles.payPercent }).from(cleanerProfiles).where(eq(cleanerProfiles.id, id)).limit(1).for("update");
+          if (current) await recordPayPercentChange(tx, { profileId: id, from: current.payPercent, to: updates.payPercent, by: ctx.agent.agentName ?? "staff" });
+        }
+        await tx.update(cleanerProfiles).set(updates).where(eq(cleanerProfiles.id, id));
+      });
       return { ok: true };
     }),
 
