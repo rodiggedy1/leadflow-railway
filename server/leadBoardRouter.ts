@@ -1,0 +1,124 @@
+/**
+ * Command chat lead list (Leads Phase A, owner-approved 2026-12-13): which leads need a call or a reply now, how many times
+ * each was called and with what result, and when the next call is due. Signed-in staff only.
+ * Nothing here sends a text or places a call; "Save result" only records what staff tell us about a call.
+ */
+import { z } from "zod";
+import { TRPCError } from "@trpc/server";
+import { agentProcedure, router } from "./_core/trpc";
+import { getDb } from "./db";
+import {
+  CALL_RESULTS, isOfficeOpen, leadBoardState, actNowRank,
+  type CallResult, type LeadBoardState,
+} from "./leads/leadFollowUpRules";
+import {
+  findUnlistedLeads, leadPhoneKey, listLeadCalls, readLeadSessions, saveLeadCallResult,
+  type LeadSessionFacts, type StoredAttempt,
+} from "./leads/leadCallStore";
+
+const DAY = 86_400_000;
+const LOST_STAGES = new Set(["LOST", "NOT_INTERESTED"]);
+
+const boardInput = z.object({
+  leads: z.array(z.object({
+    key: z.string().min(1).max(64),
+    sessionId: z.number().int().positive().nullable(),
+    phone: z.string().max(40).nullable(),
+    receivedAtMs: z.number().int().nonnegative(),
+    isBooked: z.boolean(),
+  })).max(800),
+  includeUnlisted: z.boolean().default(true),
+});
+
+async function database() {
+  const db = await getDb();
+  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "The lead list is unavailable right now. Please try again." });
+  return db;
+}
+
+export interface BoardCall {
+  callKey: string; source: "quo" | "bridge" | "manual"; direction: "outgoing" | "incoming"; startedAtMs: number; durationSec: number | null;
+  outcome: string; result: CallResult | null; callbackAtMs: number | null; agentName: string | null; resultNote: string | null; resultByName: string | null;
+}
+
+function boardCall(attempt: StoredAttempt): BoardCall {
+  return {
+    callKey: attempt.callKey, source: attempt.source, direction: attempt.direction, startedAtMs: attempt.startedAtMs, durationSec: attempt.durationSec,
+    outcome: attempt.outcome, result: attempt.result, callbackAtMs: attempt.callbackAtMs, agentName: attempt.agentName,
+    resultNote: attempt.resultNote, resultByName: attempt.resultByName,
+  };
+}
+
+/** Pure: the board entry for one lead from its conversation facts and its calls. Exported for tests. */
+export function boardEntry(input: { receivedAtMs: number; isBooked: boolean; session: LeadSessionFacts | null; calls: StoredAttempt[] }, now: number): LeadBoardState & { calls: BoardCall[] } {
+  const session = input.session;
+  const state = leadBoardState({
+    receivedAtMs: input.receivedAtMs,
+    isBooked: input.isBooked || Boolean(session?.isBooked),
+    isLost: session ? LOST_STAGES.has(session.stage ?? "") : false,
+    optedOut: Boolean(session?.optedOut),
+    customerSpokeLast: Boolean(session?.customerSpokeLast),
+    lastCustomerMessageAtMs: session?.lastCustomerMessageAtMs ?? null,
+    attempts: input.calls,
+  }, now);
+  return { ...state, calls: input.calls.slice(-10).reverse().map(boardCall) };
+}
+
+function callsFor(calls: StoredAttempt[], sessionId: number | null, phoneKey: string | null): StoredAttempt[] {
+  return calls.filter(call => (sessionId !== null && call.sessionId === sessionId) || (phoneKey !== null && call.leadPhone === phoneKey));
+}
+
+export const leadBoardRouter = router({
+  board: agentProcedure.input(boardInput).query(async ({ input }) => {
+    const db = await database();
+    const now = Date.now();
+    const leads = input.leads;
+    const sessionIds = leads.map(lead => lead.sessionId).filter((id): id is number => id !== null);
+    const phonesWithoutSession = leads.filter(lead => lead.sessionId === null).map(lead => lead.phone ?? "");
+    const sessions = await readLeadSessions(db, { sessionIds, phones: phonesWithoutSession });
+    const unlisted = input.includeUnlisted
+      ? await findUnlistedLeads(db, { sinceMs: now - 7 * DAY, excludeSessionIds: [...sessionIds, ...Array.from(sessions.byPhone.values()).map(s => s.id)], excludePhones: leads.map(lead => lead.phone ?? "") })
+      : [];
+    const oldest = Math.min(now, ...leads.map(lead => lead.receivedAtMs), ...unlisted.map(lead => lead.createdAtMs ?? now));
+    const sinceMs = Math.max(oldest - DAY, now - 30 * DAY);
+    const allPhones = [...leads.map(lead => lead.phone ?? ""), ...unlisted.map(lead => lead.leadPhone ?? "")];
+    const allSessionIds = [...sessionIds, ...unlisted.map(lead => lead.id)];
+    const calls = await listLeadCalls(db, { phones: allPhones, sessionIds: allSessionIds, sinceMs }, now);
+
+    const states = leads.map(lead => {
+      const phoneKey = leadPhoneKey(lead.phone);
+      const session = lead.sessionId !== null ? sessions.byId.get(lead.sessionId) ?? null : phoneKey ? sessions.byPhone.get(phoneKey) ?? null : null;
+      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, session?.id ?? lead.sessionId, phoneKey) }, now) };
+    });
+    const unlistedEntries = unlisted.map(session => {
+      const receivedAtMs = session.createdAtMs ?? now;
+      return {
+        sessionId: session.id, name: session.leadName ?? "New lead", phone: session.leadPhone, source: session.leadSource, receivedAtMs,
+        serviceType: session.serviceType, bedrooms: session.bedrooms, bathrooms: session.bathrooms, price: session.quotedPrice, address: session.address,
+        ...boardEntry({ receivedAtMs, isBooked: false, session, calls: callsFor(calls, session.id, leadPhoneKey(session.leadPhone)) }, now),
+      };
+    }).filter(entry => entry.group !== "done"); // closed leads that were never on the list stay off it
+    return { serverNow: now, officeOpen: isOfficeOpen(now), states, unlisted: unlistedEntries.sort((a, b) => actNowRank(a) - actNowRank(b) || b.receivedAtMs - a.receivedAtMs) };
+  }),
+
+  saveResult: agentProcedure.input(z.object({
+    phone: z.string().min(7).max(40),
+    sessionId: z.number().int().positive().nullable(),
+    callKey: z.string().min(1).max(96).nullable(),
+    result: z.enum(CALL_RESULTS as unknown as [CallResult, ...CallResult[]]),
+    note: z.string().max(500).nullable().optional(),
+    callbackAtMs: z.number().int().positive().nullable().optional(),
+  })).mutation(async ({ input, ctx }) => {
+    const db = await database();
+    try {
+      const saved = await saveLeadCallResult(db, {
+        phone: input.phone, sessionId: input.sessionId, callKey: input.callKey, result: input.result, note: input.note ?? null,
+        callbackAtMs: input.callbackAtMs ?? null, byName: ctx.agent.agentName, byAgentId: ctx.agent.agentId,
+      });
+      console.log(`[LeadCalls] ${ctx.agent.agentName} saved "${input.result}" for lead …${input.phone.replace(/\D/g, "").slice(-4)}`);
+      return { success: true, callKey: saved.callKey };
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The result could not be saved." });
+    }
+  }),
+});

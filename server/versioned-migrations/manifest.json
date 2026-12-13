@@ -655,6 +655,14 @@
       "sha256": "8d39b0dd79303730669dba72d7a367d0251fbd0fd5c401f825591ef20177d01d",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0085_create_instinct_conversation_pauses.postconditions.json"
+    },
+    {
+      "id": "0086_create_lead_call_attempts",
+      "mode": "create-table",
+      "sqlFile": "0086_create_lead_call_attempts.sql",
+      "sha256": "13ebc7b984d5c4b8fcd90090582cc9142e122fee5792df991102e34bb089b4db",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0086_create_lead_call_attempts.postconditions.json"
     }
   ]
 }
