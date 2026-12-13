@@ -24,6 +24,7 @@ import {
   finishLeadFollowUp, followUpFor, listAllOpenLeadFollowUps, listOpenLeadFollowUps, setLeadFollowUp,
   type StoredFollowUp,
 } from "./leads/leadFollowUpStore";
+import { runLeadReview } from "./leads/leadReview";
 
 const DAY = 86_400_000;
 const LOST_STAGES = new Set(["LOST", "NOT_INTERESTED"]);
@@ -279,4 +280,7 @@ export const leadBoardRouter = router({
     console.log(`[LeadTexts] Run now by ${ctx.agent.agentName} (${summary.mode}): sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, skipped ${summary.skipped}, failed ${summary.failed}`);
     return summary;
   }),
+  /** Lead review (owner, 2026-12-13): where the newest leads stopped, with their conversations. Admins only; reads only. */
+  review: adminAgentProcedure.input(z.object({ limit: z.number().int().min(10).max(100).default(30) }).optional())
+    .mutation(async ({ input }) => runLeadReview(await database(), input?.limit ?? 30)),
 });

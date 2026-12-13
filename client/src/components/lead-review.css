@@ -1,0 +1,15 @@
+/* Settings → Lead review (2026-12-13). Builds on the Schedule risk check styles (schedule-risk-check.css). */
+.settings-live .lrv .lrv-limit { height: 30px; padding: 0 8px; border: 1px solid #3a3a3f; border-radius: 6px; background: #242427; color: #dedee3; font-size: 9.5px; font-weight: 700; }
+.settings-live .lrv .lrv-two .srk-row { grid-template-columns: minmax(0, 1fr) 60px; }
+.settings-live .lrv .lrv-two .srk-row b { color: #f2f2f5; }
+.settings-live .lrv .lrv-sources .srk-row { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); }
+.settings-live .lrv .lrv-leads .srk-row { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.2fr) repeat(2, minmax(0, .8fr)) minmax(0, 1.1fr) minmax(0, .6fr); }
+.settings-live .lrv .lrv-outcome { font-weight: 600; }
+.settings-live .lrv .lrv-outcome.is-booked { color: #4fb37a; }
+.settings-live .lrv .lrv-outcome.is-waiting_on_us { color: #e0565b; }
+.settings-live .lrv .lrv-outcome.is-quiet_after_link, .settings-live .lrv .lrv-outcome.is-quiet_after_price { color: #e3a03a; }
+.settings-live .lrv .lrv-outcome.is-lost, .settings-live .lrv .lrv-outcome.is-opted_out { color: #8b8b93; }
+@media (max-width: 640px) {
+  .settings-live .lrv .lrv-leads .srk-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, .9fr); }
+  .settings-live .lrv .lrv-leads .srk-row > :nth-child(n+4) { display: none; }
+}
