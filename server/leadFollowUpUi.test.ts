@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { callSummary, groupLeadsForBoard, unlistedLeadId, waitingLabel, type LeadBoardEntry } from "../client/src/components/leadFollowUpModel";
+import { autoTextSummary, callSummary, groupLeadsForBoard, latestAutoText, unlistedLeadId, waitingLabel, type LeadBoardEntry } from "../client/src/components/leadFollowUpModel";
 
 function entry(partial: Partial<LeadBoardEntry>): LeadBoardEntry {
   return { group: "follow_up", actNowReason: null, doneReason: null, callCount: 0, talked: false, callInProgress: false, nextCall: null, callbackAtMs: null, waitingSinceMs: null, label: "", calls: [], ...partial };
@@ -54,5 +54,33 @@ describe("page wiring", () => {
     expect(strip).toContain("trpc.leadBoard.saveResult.useMutation()");
     expect(strip).toContain("trpc.leads.markAsLost.useMutation()");
     expect(strip).not.toMatch(/sendSms|sendMessage|startTwilioLeadBridge|opsChat\./);
+  });
+});
+
+describe("automatic follow-up texts on the lead card and in Settings (Leads Phase B1)", () => {
+  it("summarizes each text in plain words", () => {
+    expect(autoTextSummary({ step: "t2", status: "sent", atMs: 1, reason: null })).toBe("Text 2 sent");
+    expect(autoTextSummary({ step: "offer", status: "skipped", atMs: 1, reason: "replied" })).toBe("Offer text skipped (lead replied)");
+    expect(autoTextSummary({ step: "t1", status: "preview", atMs: 1, reason: "preview_mode" })).toBe("Text 1 preview only");
+    expect(autoTextSummary({ step: "last", status: "failed", atMs: 1, reason: "send_failed" })).toBe("Last text didn't send");
+  });
+  it("the card shows the newest text that went out (skipped steps are left out)", () => {
+    expect(latestAutoText({ texts: [] })).toBeNull();
+    expect(latestAutoText({})).toBeNull();
+    const texts = [
+      { step: "t1", status: "sent", atMs: 10, reason: null },
+      { step: "t2", status: "held", atMs: 20, reason: "not_a_test_number" },
+      { step: "offer", status: "skipped", atMs: 30, reason: "too_late" },
+    ] as const;
+    expect(latestAutoText({ texts: [...texts] })).toMatchObject({ step: "t2" });
+  });
+  it("the strip shows the latest text and the offer badge; Settings has Off / Preview only / On, test numbers and Run now", () => {
+    const strip = readFileSync("client/src/components/LeadFollowUp.tsx", "utf8");
+    expect(strip).toContain("{entry.offerSent && <p className=\"ccc-lead-followup-offer\">🏷️ Offer sent: $20 off the first cleaning ($30 if weekly or every 2 weeks). Take it off after they book.</p>}");
+    const settings = readFileSync("client/src/pages/SettingsExactLive.tsx", "utf8");
+    expect(settings).toContain("<NativeRecurrenceLive /><LeadFollowUpTextsLive />");
+    expect(settings).toContain("trpc.leadBoard.setFollowUpTexts.useMutation(");
+    expect(settings).toContain("trpc.leadBoard.runFollowUpTextsNow.useMutation(");
+    expect(settings).toMatch(/next === "on" && !window\.confirm\(/); // On always asks first
   });
 });

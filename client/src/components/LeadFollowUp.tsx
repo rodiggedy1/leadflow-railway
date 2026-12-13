@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import "./lead-follow-up.css";
-import { LEAD_PLAN_CALLS, RESULT_LABEL, callSummary, waitingLabel, type LeadBoardEntry } from "./leadFollowUpModel";
+import { LEAD_PLAN_CALLS, RESULT_LABEL, autoTextSummary, callSummary, latestAutoText, waitingLabel, type LeadBoardEntry } from "./leadFollowUpModel";
 export { LEAD_PLAN_CALLS, groupLeadsForBoard, unlistedLeadId, callSummary, waitingLabel, type LeadBoardEntry, type UnlistedLeadEntry } from "./leadFollowUpModel";
 
 function callTime(ms: number): string {
@@ -56,6 +56,7 @@ export function LeadFollowUpStrip({ entry, lead, onSaved, onNotice }: {
   };
 
   const showWaiting = entry.group === "act_now" && entry.waitingSinceMs !== null;
+  const autoText = latestAutoText(entry);
   return <div className={`ccc-lead-followup is-${entry.group}${entry.actNowReason ? ` is-${entry.actNowReason}` : ""}`} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
     <div className="ccc-lead-followup-line">
       <strong>{entry.label}{showWaiting && <time> · {waitingLabel(entry.waitingSinceMs!, now)}</time>}</strong>
@@ -64,6 +65,8 @@ export function LeadFollowUpStrip({ entry, lead, onSaved, onNotice }: {
       </span>
     </div>
     {lastCall && <p className="ccc-lead-followup-last">📞 {lastCall.direction === "incoming" ? "Called us" : `Call ${Math.max(1, entry.callCount)}`} · {callSummary(lastCall)}{lastCall.agentName ? ` · ${lastCall.agentName.split(" ")[0]}` : ""} · {callTime(lastCall.startedAtMs)}</p>}
+    {autoText && <p className="ccc-lead-followup-last">💬 {autoTextSummary(autoText)} · {callTime(autoText.atMs)}</p>}
+    {entry.offerSent && <p className="ccc-lead-followup-offer">🏷️ Offer sent: $20 off the first cleaning ($30 if weekly or every 2 weeks). Take it off after they book.</p>}
     {entry.group !== "done" && lead.phone && !open && <button type="button" className="ccc-lead-followup-log" disabled={pending} onClick={() => setOpen(true)}>Log call</button>}
     {open && <div className="ccc-lead-followup-results" role="group" aria-label={`Call result for ${lead.name}`}>
       {callbackAt === null ? <>
@@ -91,6 +94,10 @@ export function LeadCallHistory({ entry }: { entry: LeadBoardEntry | null }) {
       <span>{call.direction === "incoming" ? "Called us" : call.source === "bridge" ? "Office bridge" : "Call"} · {callTime(call.startedAtMs)}</span>
       <b>{callSummary(call)}</b>{call.agentName && <em> · {call.agentName}</em>}{call.callbackAtMs && <em> · back {callTime(call.callbackAtMs)}</em>}{call.resultNote && <q>{call.resultNote}</q>}
     </li>)}</ul> : <p>No calls yet.</p>}
+    {entry.offerSent && <p className="ccc-lead-followup-offer">🏷️ Offer sent: $20 off the first cleaning ($30 if weekly or every 2 weeks). Take it off after they book.</p>}
+    {entry.texts && entry.texts.length > 0 && <ul className="ccc-lead-detail-list ccc-lead-auto-texts" aria-label="Automatic texts">{entry.texts.map(text => <li key={`${text.step}-${text.atMs}`}>
+      <span>Automatic text · {callTime(text.atMs)}</span><b>{autoTextSummary(text)}</b>
+    </li>)}</ul>}
   </section>;
 }
 

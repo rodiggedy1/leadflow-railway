@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "table": "lead_followup_texts",
+  "columns": [
+    { "name": "id", "columnType": "bigint", "nullable": false, "autoIncrement": true },
+    { "name": "leadPhone", "columnType": "varchar(32)", "nullable": false },
+    { "name": "sessionId", "columnType": "int", "nullable": true },
+    { "name": "planStartMs", "columnType": "bigint unsigned", "nullable": false },
+    { "name": "step", "columnType": "varchar(16)", "nullable": false },
+    { "name": "variant", "columnType": "varchar(8)", "nullable": true },
+    { "name": "status", "columnType": "varchar(16)", "nullable": false },
+    { "name": "reason", "columnType": "varchar(64)", "nullable": true },
+    { "name": "body", "columnType": "varchar(640)", "nullable": true },
+    { "name": "dueAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "sentAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "quoMessageId", "columnType": "varchar(64)", "nullable": true },
+    { "name": "error", "columnType": "varchar(255)", "nullable": true },
+    { "name": "createdAtMs", "columnType": "bigint unsigned", "nullable": false },
+    { "name": "updatedAtMs", "columnType": "bigint unsigned", "nullable": false }
+  ],
+  "indexes": [
+    { "name": "PRIMARY", "columns": ["id"], "unique": true },
+    { "name": "uq_lft_phone_plan_step", "columns": ["leadPhone", "planStartMs", "step"], "unique": true },
+    { "name": "idx_lft_created", "columns": ["createdAtMs"], "unique": false }
+  ]
+}

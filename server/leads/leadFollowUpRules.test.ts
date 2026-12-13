@@ -201,10 +201,15 @@ describe("board entry from a conversation", () => {
 
 describe("scope (owner-approved Phase A)", () => {
   it("rules and store send no texts and place no calls", () => {
-    for (const file of ["server/leads/leadFollowUpRules.ts", "server/leads/leadCallStore.ts", "server/leadBoardRouter.ts"]) {
+    for (const file of ["server/leads/leadFollowUpRules.ts", "server/leads/leadCallStore.ts"]) {
       const source = readFileSync(file, "utf8");
       expect(source).not.toMatch(/sendSms|sendOpenPhone|startTwilioLeadBridge|calls\.create|messages\.create|stripe/i);
     }
+    // Phase B1 added admin-only automatic-text procedures at the end of the router; the board and results part sends nothing.
+    const router = readFileSync("server/leadBoardRouter.ts", "utf8");
+    const boardPart = router.slice(0, router.indexOf("followUpTexts: adminAgentProcedure"));
+    expect(boardPart.length).toBeGreaterThan(1000);
+    expect(boardPart).not.toMatch(/sendSms|sendOpenPhone|startTwilioLeadBridge|calls\.create|messages\.create|stripe/i);
   });
   it("the Quo webhooks record calls best-effort without awaiting", () => {
     const webhooks = readFileSync("server/webhooks.ts", "utf8");
@@ -219,9 +224,10 @@ describe("scope (owner-approved Phase A)", () => {
     const { createHash } = await import("node:crypto");
     const manifest = JSON.parse(readFileSync("server/versioned-migrations/manifest.json", "utf8"));
     const ids = manifest.migrations.map((m: { id: string }) => m.id);
-    expect(ids.at(-1)).toBe("0086_create_lead_call_attempts");
-    expect(ids.at(-2)).toBe("0085_create_instinct_conversation_pauses");
-    const entry = manifest.migrations.at(-1);
+    const index = ids.indexOf("0086_create_lead_call_attempts");
+    expect(index).toBeGreaterThan(0);
+    expect(ids[index - 1]).toBe("0085_create_instinct_conversation_pauses");
+    const entry = manifest.migrations[index];
     const sqlText = readFileSync(`server/versioned-migrations/${entry.sqlFile}`, "utf8");
     expect(entry).toMatchObject({ mode: "create-table", replayMode: "verified-idempotent", sha256: createHash("sha256").update(sqlText).digest("hex") });
     const post = JSON.parse(readFileSync(`server/versioned-migrations/${entry.postconditionsFile}`, "utf8"));

@@ -13,6 +13,7 @@
 .ccc-lead-followup-dots i{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.16)}
 .ccc-lead-followup-dots i.is-made{background:#7fd3a0}
 .ccc-lead-followup-last{margin:0;color:#a5a5ae;overflow-wrap:anywhere}
+.ccc-lead-followup-offer{margin:0;padding:4px 7px;border-radius:7px;background:rgba(245,184,76,.12);color:#f5c36b;font-weight:600;overflow-wrap:anywhere}
 .ccc-lead-followup-log{justify-self:start;padding:3px 9px;border:1px solid rgba(255,255,255,.16);border-radius:999px;background:transparent;color:#e6e6ea;font:inherit;font-size:10px;font-weight:700;cursor:pointer}
 .ccc-lead-followup-log:hover{background:rgba(255,255,255,.07)}
 .ccc-lead-followup-results{display:flex;flex-wrap:wrap;align-items:center;gap:5px}

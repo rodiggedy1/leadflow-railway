@@ -116,6 +116,7 @@ function fixture(options: FixtureOptions = {}, nonCs = false) {
     tryStoreJobSmsReply: vi.fn(async () => undefined), tryHandleCleanerRatingReply: vi.fn(async () => undefined),
     tryHandleConfirmationSmsReply: vi.fn(async () => undefined), markReactivationContactReplied: vi.fn(async () => undefined),
     markAlwaysOnContactReplied: vi.fn(async () => null), sendPushToAll: vi.fn(async () => undefined), logActivity: vi.fn(async () => undefined),
+    recordInboundOptOutSafely: vi.fn(), // Leads Phase B1: STOP recording (best-effort, returns nothing)
     ENV: { openPhoneCsNumberId: "PN-cs", openPhoneNumberId: "PN-leads", openPhoneBarkNumberId: "PN-bark" },
   };
   // Supply inert schema symbols imported by the source, without importing any DB.

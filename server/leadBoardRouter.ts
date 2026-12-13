@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { agentProcedure, router } from "./_core/trpc";
+import { adminAgentProcedure, agentProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import {
   CALL_RESULTS, isOfficeOpen, leadBoardState, actNowRank,
@@ -15,6 +15,10 @@ import {
   findUnlistedLeads, leadPhoneKey, listLeadCalls, readLeadSessions, saveLeadCallResult,
   type LeadSessionFacts, type StoredAttempt,
 } from "./leads/leadCallStore";
+import {
+  listFollowUpTextsForPhones, listRecentFollowUpTexts, readFollowUpTextSettings, runLeadFollowUpTexts, saveFollowUpTextSettings,
+  type FollowUpTextRow,
+} from "./leads/leadFollowUpTextJob";
 
 const DAY = 86_400_000;
 const LOST_STAGES = new Set(["LOST", "NOT_INTERESTED"]);
@@ -64,6 +68,16 @@ export function boardEntry(input: { receivedAtMs: number; isBooked: boolean; ses
   return { ...state, calls: input.calls.slice(-10).reverse().map(boardCall) };
 }
 
+/** Automatic follow-up texts for the lead card (Phase B1): what went out (or would have, in preview) and whether the offer did. */
+export interface BoardText { step: FollowUpTextRow["step"]; status: FollowUpTextRow["status"]; atMs: number; reason: string | null }
+function textsFor(rows: FollowUpTextRow[], phoneKey: string | null): { texts: BoardText[]; offerSent: boolean } {
+  const mine = phoneKey ? rows.filter(row => row.leadPhone === phoneKey) : [];
+  return {
+    texts: mine.map(row => ({ step: row.step, status: row.status, atMs: row.sentAtMs ?? row.createdAtMs, reason: row.reason })),
+    offerSent: mine.some(row => row.step === "offer" && (row.status === "sent" || row.status === "sending")),
+  };
+}
+
 function callsFor(calls: StoredAttempt[], sessionId: number | null, phoneKey: string | null): StoredAttempt[] {
   return calls.filter(call => (sessionId !== null && call.sessionId === sessionId) || (phoneKey !== null && call.leadPhone === phoneKey));
 }
@@ -84,11 +98,13 @@ export const leadBoardRouter = router({
     const allPhones = [...leads.map(lead => lead.phone ?? ""), ...unlisted.map(lead => lead.leadPhone ?? "")];
     const allSessionIds = [...sessionIds, ...unlisted.map(lead => lead.id)];
     const calls = await listLeadCalls(db, { phones: allPhones, sessionIds: allSessionIds, sinceMs }, now);
+    // Best-effort: the lead list still works if the follow-up text log cannot be read.
+    const textRows = await listFollowUpTextsForPhones(db, allPhones, sinceMs).catch(() => [] as FollowUpTextRow[]);
 
     const states = leads.map(lead => {
       const phoneKey = leadPhoneKey(lead.phone);
       const session = lead.sessionId !== null ? sessions.byId.get(lead.sessionId) ?? null : phoneKey ? sessions.byPhone.get(phoneKey) ?? null : null;
-      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, session?.id ?? lead.sessionId, phoneKey) }, now) };
+      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, session?.id ?? lead.sessionId, phoneKey) }, now), ...textsFor(textRows, phoneKey) };
     });
     const unlistedEntries = unlisted.map(session => {
       const receivedAtMs = session.createdAtMs ?? now;
@@ -96,6 +112,7 @@ export const leadBoardRouter = router({
         sessionId: session.id, name: session.leadName ?? "New lead", phone: session.leadPhone, source: session.leadSource, receivedAtMs,
         serviceType: session.serviceType, bedrooms: session.bedrooms, bathrooms: session.bathrooms, price: session.quotedPrice, address: session.address,
         ...boardEntry({ receivedAtMs, isBooked: false, session, calls: callsFor(calls, session.id, leadPhoneKey(session.leadPhone)) }, now),
+        ...textsFor(textRows, leadPhoneKey(session.leadPhone)),
       };
     }).filter(entry => entry.group !== "done"); // closed leads that were never on the list stay off it
     return { serverNow: now, officeOpen: isOfficeOpen(now), states, unlisted: unlistedEntries.sort((a, b) => actNowRank(a) - actNowRank(b) || b.receivedAtMs - a.receivedAtMs) };
@@ -120,5 +137,36 @@ export const leadBoardRouter = router({
     } catch (error) {
       throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The result could not be saved." });
     }
+  }),
+
+  /** Automatic lead follow-up texts (Phase B1, owner-approved 2026-12-13): the switch, test numbers and the latest texts. Admin only. */
+  followUpTexts: adminAgentProcedure.query(async () => {
+    const db = await database();
+    return { settings: await readFollowUpTextSettings(db), recent: await listRecentFollowUpTexts(db, 60) };
+  }),
+  setFollowUpTexts: adminAgentProcedure.input(z.object({
+    mode: z.enum(["off", "preview", "on"]),
+    testPhones: z.string().max(400).default(""),
+  })).mutation(async ({ input, ctx }) => {
+    const db = await database();
+    const settings = await saveFollowUpTextSettings(db, input);
+    console.log(`[LeadTexts] ${ctx.agent.agentName} set automatic lead texts to "${settings.mode}" (${settings.testPhones.length} test numbers)`);
+    return settings;
+  }),
+  /** Same work as the 5-minute run (useful where scheduled jobs are off, like staging). Refused while switched off. */
+  runFollowUpTextsNow: adminAgentProcedure.mutation(async ({ ctx }) => {
+    const db = await database();
+    const settings = await readFollowUpTextSettings(db);
+    if (settings.mode === "off") throw new TRPCError({ code: "BAD_REQUEST", message: "Automatic lead texts are off. Choose Preview or On first." });
+    const { sendSms } = await import("./openphone");
+    const { appendCsOutboundMessage } = await import("./sms/appendCsOutboundMessage");
+    const summary = await runLeadFollowUpTexts(db, {
+      sendSms: ({ to, content }) => sendSms({ to, content }),
+      appendToConversation: ({ phone, name, message, sentAtMs, messageId }) => appendCsOutboundMessage({
+        db: db as any, recipientPhone: phone, recipientName: name ?? undefined, message, senderName: "Madison (automatic follow-up)", sentAt: sentAtMs, openPhoneMessageId: messageId,
+      }),
+    });
+    console.log(`[LeadTexts] Run now by ${ctx.agent.agentName} (${summary.mode}): sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, skipped ${summary.skipped}, failed ${summary.failed}`);
+    return summary;
   }),
 });

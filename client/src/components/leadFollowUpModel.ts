@@ -18,7 +18,37 @@ export type LeadBoardEntry = {
     outcome: string; result: "voicemail" | "talked" | "callback" | "not_interested" | null; callbackAtMs: number | null;
     agentName: string | null; resultNote: string | null; resultByName: string | null;
   }>;
+  /** Automatic follow-up texts (Phase B1). */
+  texts?: LeadAutoText[];
+  /** The $20/$30 offer text went out: the office takes it off after booking. */
+  offerSent?: boolean;
 };
+
+export type LeadAutoText = {
+  step: "t1" | "t2" | "offer" | "last";
+  status: "sending" | "sent" | "failed" | "preview" | "held" | "skipped";
+  atMs: number;
+  reason: string | null;
+};
+
+export const AUTO_TEXT_LABEL = { t1: "Text 1", t2: "Text 2", offer: "Offer text", last: "Last text" } as const;
+const AUTO_TEXT_STATUS = { sending: "sent", sent: "sent", failed: "didn't send", preview: "preview only", held: "held (not a test number)", skipped: "skipped" } as const;
+const SKIP_REASON: Record<string, string> = {
+  booked: "booked", opted_out: "opted out", not_interested: "not interested", talked: "already talked", callback_set: "callback set",
+  replied: "lead replied", called_us: "lead called us", too_late: "too late", no_unanswered_call: "no unanswered call",
+};
+
+export function autoTextSummary(text: LeadAutoText): string {
+  const status = AUTO_TEXT_STATUS[text.status];
+  const reason = text.status === "skipped" && text.reason ? ` (${SKIP_REASON[text.reason] ?? text.reason.replace(/_/g, " ")})` : "";
+  return `${AUTO_TEXT_LABEL[text.step]} ${status}${reason}`;
+}
+
+/** The latest automatic text that went out (or would have, in preview), for the lead card. */
+export function latestAutoText(entry: Pick<LeadBoardEntry, "texts">): LeadAutoText | null {
+  const shown = (entry.texts ?? []).filter(text => text.status !== "skipped");
+  return shown.length ? shown.reduce((latest, text) => text.atMs > latest.atMs ? text : latest) : null;
+}
 
 export const LEAD_PLAN_CALLS = 5;
 export const RESULT_LABEL = { voicemail: "Voicemail", talked: "Talked", callback: "Callback", not_interested: "Not interested" } as const;
