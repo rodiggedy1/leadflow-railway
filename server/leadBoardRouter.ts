@@ -25,6 +25,7 @@ import {
   type StoredFollowUp,
 } from "./leads/leadFollowUpStore";
 import { runLeadReview } from "./leads/leadReview";
+import { listRecentNudges, productionNudgeDeps, readNudgeSettings, runConversationFollowUps, saveNudgeSettings } from "./leads/conversationFollowUpJob";
 
 const DAY = 86_400_000;
 const LOST_STAGES = new Set(["LOST", "NOT_INTERESTED"]);
@@ -278,6 +279,29 @@ export const leadBoardRouter = router({
       }),
     });
     console.log(`[LeadTexts] Run now by ${ctx.agent.agentName} (${summary.mode}): sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, skipped ${summary.skipped}, failed ${summary.failed}`);
+    return summary;
+  }),
+  /** Follow-ups in conversations (owner-approved 2026-12-13): the switch, test numbers and the latest follow-ups. Admin only. */
+  conversationFollowUps: adminAgentProcedure.query(async () => {
+    const db = await database();
+    return { settings: await readNudgeSettings(db), recent: await listRecentNudges(db, 60) };
+  }),
+  setConversationFollowUps: adminAgentProcedure.input(z.object({
+    mode: z.enum(["off", "preview", "on"]),
+    testPhones: z.string().max(400).default(""),
+  })).mutation(async ({ input, ctx }) => {
+    const db = await database();
+    const settings = await saveNudgeSettings(db, input);
+    console.log(`[ConversationFollowUps] ${ctx.agent.agentName} set follow-ups in conversations to "${settings.mode}" (${settings.testPhones.length} test numbers)`);
+    return settings;
+  }),
+  /** Same work as the 5-minute run (useful where scheduled jobs are off, like staging). Refused while switched off. */
+  runConversationFollowUpsNow: adminAgentProcedure.mutation(async ({ ctx }) => {
+    const db = await database();
+    const settings = await readNudgeSettings(db);
+    if (settings.mode === "off") throw new TRPCError({ code: "BAD_REQUEST", message: "Follow-ups in conversations are off. Choose Preview or On first." });
+    const summary = await runConversationFollowUps(db, await productionNudgeDeps(db));
+    console.log(`[ConversationFollowUps] Run now by ${ctx.agent.agentName} (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, blocked ${summary.blocked}, skipped ${summary.skipped}, failed ${summary.failed}`);
     return summary;
   }),
   /** Lead review (owner, 2026-12-13): where the newest leads stopped, with their conversations. Admins only; reads only. */

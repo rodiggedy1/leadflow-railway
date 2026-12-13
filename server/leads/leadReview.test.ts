@@ -90,6 +90,32 @@ describe("lead review: helpers", () => {
   });
 });
 
+describe("lead review: owner fixes (2026-12-13)", () => {
+  const NOTICE = "We couldn’t connect you yet. To contact this customer, accept the lead on Thumbtack.";
+
+  it("Thumbtack's 'accept the lead' notice is not a customer reply (not waiting on us, not a reply)", () => {
+    const row = reviewLead(lead({ source: "thumbtack", messages: [us(T0 + MIN, "Hi Ana! Madison here."), them(T0 + 2 * MIN, NOTICE)] }), NOW);
+    expect(row).toMatchObject({ outcome: "never_replied", replies: 0, customerMessages: 0 });
+    const report = buildLeadReview([lead({ source: "thumbtack", messages: [us(T0 + MIN, "Hi Ana!"), them(T0 + 2 * MIN, NOTICE)] })], 30, NOW).text;
+    expect(report).toContain("THUMBTACK NOTICE (not the customer)");
+  });
+
+  it("a real reply after the notice still counts", () => {
+    const row = reviewLead(lead({ messages: [us(T0 + MIN, "Hi Ana!"), them(T0 + 2 * MIN, NOTICE), them(T0 + HOUR, "How much for 2 bed?")] }), NOW);
+    expect(row).toMatchObject({ outcome: "waiting_on_us", replies: 1, customerMessages: 1 });
+  });
+
+  it("masks street addresses and ZIP codes typed in messages, but keeps rooms, prices, times and square feet", () => {
+    expect(maskForReport("1407 Jefferson Rd., Fort Washington MD 20744")).toBe("[address]");
+    expect(maskForReport("Address is 22 north main street apt 4, Bethesda md 20814. Thanks")).toBe("Address is [address]. Thanks");
+    expect(maskForReport("We live at 5 Deer Run Silver Spring")).toBe("We live at [address] Silver Spring");
+    expect(maskForReport("zip 20852")).toBe("zip [zip]");
+    for (const keep of ["I have 3 bedrooms, no way", "3 bed 2 bath, $373 first cleaning", "Call me at 10:30", "1200 sq ft house", "2 bed 2 bath around 1500 square feet"]) {
+      expect(maskForReport(keep)).toBe(keep);
+    }
+  });
+});
+
 describe("lead review: the whole report", () => {
   it("counts outcomes, sources and link results, and writes a text report without full phone numbers", () => {
     const leads = [
@@ -122,7 +148,7 @@ describe("lead review: wiring (admins only, reads only)", () => {
     const router = readFileSync("server/leadBoardRouter.ts", "utf8");
     expect(router).toContain("review: adminAgentProcedure.input(z.object({ limit: z.number().int().min(10).max(100).default(30) }).optional())");
     const settings = readFileSync("client/src/pages/SettingsExactLive.tsx", "utf8");
-    expect(settings).toContain("<NativeRecurrenceLive /><LeadFollowUpTextsLive /><LeadReviewSection /><ScheduleRiskCheckSection />");
+    expect(settings).toContain("<LeadReviewSection /><ScheduleRiskCheckSection />");
   });
 
   it("the review module never writes: no INSERT, UPDATE, DELETE, send or call", () => {

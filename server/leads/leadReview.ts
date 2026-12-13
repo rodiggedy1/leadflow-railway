@@ -5,12 +5,15 @@
  *
  * READS ONLY: nothing is saved, changed, sent, called or charged. Only admins can run it (leadBoardRouter.review).
  * The text report masks long numbers (phones, card numbers) to their last 4 digits, hides e-mail addresses and booking-link
- * tokens, and leaves out street addresses.
+ * tokens, and replaces street addresses and ZIP codes typed in messages with [address] / [zip].
+ * Owner-approved fixes (2026-12-13): Thumbtack's automatic "accept the lead" notice is not counted as a customer reply,
+ * and a text saved in two conversations (lead + inbox copy) is counted once (conversationThread.ts).
  */
 import { sql } from "drizzle-orm";
 import { attemptTalked } from "./leadFollowUpRules";
 import { leadPhoneKey, listLeadCalls, NEW_LEAD_SOURCES, type StoredAttempt } from "./leadCallStore";
-import { conversationMessages, listFollowUpTextsForPhones, type FollowUpTextRow } from "./leadFollowUpTextJob";
+import { listFollowUpTextsForPhones, type FollowUpTextRow } from "./leadFollowUpTextJob";
+import { isThumbtackRelayNotice, threadMessages } from "./conversationThread";
 import type { ConversationMessage } from "./leadFollowUpTexts";
 import { followUpFor, listAllOpenLeadFollowUps, type StoredFollowUp } from "./leadFollowUpStore";
 
@@ -148,10 +151,24 @@ export function firstLinkMessage(messages: ConversationMessage[]): { atMs: numbe
   return null;
 }
 
-/** Mask what should not be copied around: long numbers to their last 4 digits, e-mails, link tokens. */
+const STREET_WORDS = "St|Street|Rd|Road|Ave|Av|Avenue|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Pl|Place|Ter|Terrace|Pkwy|Parkway|Cir|Circle|Hwy|Highway|Trl|Trail|Pike|Turnpike|Tpke";
+/** Street words that are also everyday words ("no way", "square feet"): only when capitalized. */
+const CAPITAL_STREET_WORDS = "Way|Run|Row|Loop|Square";
+const addressPattern = (words: string, flags: string) =>
+  new RegExp(`\\b\\d{1,6}\\s+(?:[A-Za-z0-9.'-]+\\s+){0,4}?(?:${words})\\b\\.?(?:[^\\n$]{0,60}?\\b\\d{5}(?:-\\d{4})?\\b)?`, flags);
+/** "1407 Jefferson Rd., Fort Washington MD 20744" → "[address]" (house number, up to 4 words, a street word, and the
+ *  city/state/ZIP that follows on the same line). */
+const ADDRESS_PATTERNS = [addressPattern(STREET_WORDS, "gi"), addressPattern(CAPITAL_STREET_WORDS, "g")];
+const ZIP_PATTERN = /\b\d{5}(?:-\d{4})?\b/g;
+
+/** Mask what should not be copied around: e-mails, link tokens, street addresses and ZIP codes, and long numbers to
+ *  their last 4 digits. */
 export function maskForReport(value: string): string {
   return value
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]")
+    .replace(ADDRESS_PATTERNS[0], "[address]")
+    .replace(ADDRESS_PATTERNS[1], "[address]")
+    .replace(ZIP_PATTERN, "[zip]")
     .replace(/\/(book|pay)\/[A-Za-z0-9_-]+/gi, (_match, kind: string) => `/${kind}/[link]`)
     .replace(/(?:\+|\()?\d[\d\s().-]{6,}\d/g, match => {
       const digits = match.replace(/\D/g, "");
@@ -174,7 +191,7 @@ export function reviewLead(lead: ReviewLeadInput, now: number): LeadReviewRow {
   const calls = lead.calls.filter(c => c.startedAtMs >= from).sort((a, b) => a.startedAtMs - b.startedAtMs);
   const outCalls = calls.filter(c => c.direction === "outgoing");
   const ours = messages.filter(m => m.from === "us");
-  const theirs = messages.filter(m => m.from === "customer");
+  const theirs = messages.filter(m => m.from === "customer" && !isThumbtackRelayNotice(m.text));
   const firstContactAt = Math.min(ours[0]?.atMs ?? Infinity, outCalls[0]?.startedAtMs ?? Infinity);
   const contacted = Number.isFinite(firstContactAt);
   const replies = contacted ? theirs.filter(m => m.atMs > firstContactAt).length : 0;
@@ -255,7 +272,7 @@ function leadSection(lead: ReviewLeadInput, row: LeadReviewRow, now: number): st
   const from = lead.createdAtMs - BEFORE_LEAD_MS;
   type Event = { atMs: number; line: string };
   const events: Event[] = [
-    ...lead.messages.filter(m => m.atMs >= from).map(m => ({ atMs: m.atMs, line: `${m.from === "customer" ? "CUSTOMER" : "US"}: ${maskForReport(m.text).replace(/\s+/g, " ").trim().slice(0, MESSAGE_CHARS)}` })),
+    ...lead.messages.filter(m => m.atMs >= from).map(m => ({ atMs: m.atMs, line: `${m.from === "us" ? "US" : isThumbtackRelayNotice(m.text) ? "THUMBTACK NOTICE (not the customer)" : "CUSTOMER"}: ${maskForReport(m.text).replace(/\s+/g, " ").trim().slice(0, MESSAGE_CHARS)}` })),
     ...lead.calls.filter(c => c.startedAtMs >= from).map(c => ({ atMs: c.startedAtMs, line: `CALL — ${callLine(c, now)}` })),
     ...lead.autoTexts.map(t => ({ atMs: t.sentAtMs ?? t.createdAtMs, line: `AUTO TEXT ${t.step} (${t.status}${t.reason ? `: ${t.reason}` : ""})${t.body ? `: ${maskForReport(t.body).slice(0, MESSAGE_CHARS)}` : ""}` })),
     ...lead.linkRecords.filter(l => l.atMs >= from).map(l => ({ atMs: l.atMs, line: `BOOKING LINK made (${l.kind}), now at stage "${l.stage ?? "?"}"${l.totalCents ? `, first cleaning $${(l.totalCents / 100).toFixed(0)}` : ""}` })),
@@ -399,16 +416,7 @@ export async function readLeadReviewInput(db: Executor, limit: number, now = Dat
     const createdAtMs = Math.min(...group.sessions.map(s => s.createdAtMs));
     const sessionIds = new Set(group.sessions.map(s => s.id));
     const related = phoneKey ? historyRows.filter(r => leadPhoneKey(r.leadPhone) === phoneKey) : noPhoneRows.filter(r => sessionIds.has(Number(r.id)));
-    const seen = new Set<string>();
-    const messages: ConversationMessage[] = [];
-    for (const row of related) {
-      for (const message of conversationMessages(row.messageHistory)) {
-        const id = `${message.from}|${message.atMs}|${message.text.slice(0, 80)}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        messages.push(message);
-      }
-    }
+    const messages: ConversationMessage[] = threadMessages(related.map(row => row.messageHistory)).map(({ from, atMs, text }) => ({ from, atMs, text }));
     const isBooked = group.sessions.some(s => s.isBooked) || related.some(r => Number(r.isBooked) === 1);
     const optedOut = group.sessions.some(s => s.optedOut) || related.some(r => Number(r.smsOptOut) === 1);
     const lostRow = related.find(r => LOST_STAGES.has(String(r.stage)) || text(r.lostReason, 50));

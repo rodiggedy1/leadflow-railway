@@ -29,14 +29,21 @@ export type LeadBoardEntry = {
 export type LeadFollowUpInfo = { dueAtMs: number; setAtMs: number; reason: string | null; byName: string | null };
 
 export type LeadAutoText = {
-  step: "t1" | "t2" | "offer" | "last";
-  status: "sending" | "sent" | "failed" | "preview" | "held" | "skipped";
+  /** t1…last: B1 texts to leads who never replied; c1…c3: follow-ups in conversations (owner-approved 2026-12-13). */
+  step: "t1" | "t2" | "offer" | "last" | "c1" | "c2" | "c3";
+  status: "sending" | "sent" | "failed" | "preview" | "held" | "skipped" | "blocked" | "staff" | "stopped" | "preview_staff" | "preview_stop";
   atMs: number;
   reason: string | null;
 };
 
-export const AUTO_TEXT_LABEL = { t1: "Text 1", t2: "Text 2", offer: "Offer text", last: "Last text" } as const;
-const AUTO_TEXT_STATUS = { sending: "sent", sent: "sent", failed: "didn't send", preview: "preview only", held: "held (not a test number)", skipped: "skipped" } as const;
+export const AUTO_TEXT_LABEL = { t1: "Text 1", t2: "Text 2", offer: "Offer text", last: "Last text", c1: "Follow-up 1", c2: "Follow-up 2", c3: "Follow-up 3" } as const;
+const AUTO_TEXT_STATUS = {
+  sending: "sent", sent: "sent", failed: "didn't send", preview: "preview only", held: "held (not a test number)", skipped: "skipped",
+  blocked: "stopped by a safety check", staff: "handed to staff", stopped: "not sent (AI: leave them be)",
+  preview_staff: "preview: would hand to staff", preview_stop: "preview: would leave them be",
+} as const;
+/** Statuses that are an automatic text (sent, or would have been). */
+const TEXT_STATUSES = new Set<LeadAutoText["status"]>(["sending", "sent", "failed", "preview", "held"]);
 const SKIP_REASON: Record<string, string> = {
   booked: "booked", opted_out: "opted out", not_interested: "not interested", talked: "already talked", callback_set: "callback set",
   replied: "lead replied", called_us: "lead called us", too_late: "too late", no_unanswered_call: "no unanswered call",
@@ -50,7 +57,7 @@ export function autoTextSummary(text: LeadAutoText): string {
 
 /** The latest automatic text that went out (or would have, in preview), for the lead card. */
 export function latestAutoText(entry: Pick<LeadBoardEntry, "texts">): LeadAutoText | null {
-  const shown = (entry.texts ?? []).filter(text => text.status !== "skipped");
+  const shown = (entry.texts ?? []).filter(text => TEXT_STATUSES.has(text.status));
   return shown.length ? shown.reduce((latest, text) => text.atMs > latest.atMs ? text : latest) : null;
 }
 

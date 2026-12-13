@@ -14,7 +14,7 @@ import { sql } from "drizzle-orm";
 import type { LeadCallAttempt } from "./leadFollowUpRules";
 import { findUnlistedLeads, leadPhoneKey, listLeadCalls, type LeadSessionFacts } from "./leadCallStore";
 import {
-  decideFollowUpText, followUpTextBody, isOptOutText, isTextableLeadPhone, leadFirstName, nextStep, offerVariant, parseMode,
+  decideFollowUpText, FOLLOW_UP_STEPS, followUpTextBody, isOptOutText, isTextableLeadPhone, leadFirstName, nextStep, offerVariant, parseMode,
   parseTestPhones, serviceWords, stepPlannedAt,
   type ConversationMessage, type FollowUpStep, type FollowUpTextMode, type FollowUpTextStatus,
 } from "./leadFollowUpTexts";
@@ -161,7 +161,9 @@ export async function runLeadFollowUpTexts(db: Executor, deps: SendDeps, now = D
     // starts the texts over.
     const planStartOf = (lead: { leadPhone: string | null; createdAtMs: number }) => {
       const key = leadPhoneKey(lead.leadPhone)!;
-      const earlier = rows.filter(row => row.leadPhone === key && row.planStartMs >= now - LOOKBACK_MS).map(row => row.planStartMs);
+      // Only this plan's own steps: the table also holds the follow-ups in conversations (c1–c3), whose rows start at
+      // the silence, not at the lead (owner-approved 2026-12-13).
+      const earlier = rows.filter(row => row.leadPhone === key && row.planStartMs >= now - LOOKBACK_MS && FOLLOW_UP_STEPS.includes(row.step)).map(row => row.planStartMs);
       return Math.min(lead.createdAtMs, ...earlier);
     };
     // Cheap first pass: only leads whose next step is planned by now need the conversation read.
@@ -267,6 +269,7 @@ export async function listRecentFollowUpTexts(db: Executor, limit = 60): Promise
   return rowsOf(await db.execute(sql`SELECT t.leadPhone, t.sessionId, t.step, t.variant, t.status, t.reason, t.body, t.dueAtMs, t.sentAtMs, t.createdAtMs, t.error,
       s.leadName
     FROM lead_followup_texts t LEFT JOIN conversation_sessions s ON s.id = t.sessionId
+    WHERE t.step IN (${sql.join(FOLLOW_UP_STEPS.map(step => sql`${step}`), sql`, `)})
     ORDER BY t.createdAtMs DESC LIMIT ${Math.max(1, Math.min(200, limit))}`)).map(textRow);
 }
 
