@@ -10,6 +10,8 @@
  *   4. `expected`: the outcome in plain words (shown on the report).
  *   5. `checks`: what must be true afterwards (use the helpers from `stagingRehearsal`: moved, price, extra, status, ...).
  *   Put real-customer regressions in the "Regression" group and set `repeat: 3` (AI answers vary).
+ *   6. `truth` (sales, 2026-12-13): the customer's true request where the conversation settles it. Leave out a fact the
+ *      customer never settles (e.g. frequency when undecided). The quote must be for exactly this, at the price-list price.
  */
 import type { CheckResult, Observed, RehearsalScenario } from "./stagingRehearsal";
 import { createPublicBookingPriceSnapshot } from "../shared/publicBookingPricing";
@@ -22,7 +24,12 @@ const quoteFields = (o: Observed): Record<string, any> => {
 };
 const priceOf = (input: Record<string, unknown>) => Number((createPublicBookingPriceSnapshot({ pricingMode: "home", maidCount: 1, hourCount: 1, extras: [], recurrence: "one-time", ...input } as any) as any)
   .breakdown?.firstCleaningTotalCents);
-const sales = {
+/** Who wrote the flagged words (2026-12-13): the AI's own reply, or LeadFlow's fixed text (quote layout, closing question,
+ * holding text). Read from the AI Inspector's record of that text; blank when there is none. */
+const writer = (t: Observed["turns"][number], has: (reply: string) => boolean) =>
+  !t.ai ? "" : t.ai.aiReplies.some(has) ? " (AI's words)" : " (LeadFlow's fixed text)";
+/** Exported for the offline tests (stagingRehearsalEvaluation.test.ts). */
+export const sales = {
   /** No booking was made (a price request is not permission to book). */
   noBooking: (): SalesCheck => o => ({ label: "no booking", expected: "no booking and no booking link",
     actual: o.after.bookings.length ? o.after.bookings.map(b => `#${b.id} ${b.requestedLocalDate} ${b.status}`).join("; ") : "no booking", pass: !o.after.bookings.length }),
@@ -97,16 +104,18 @@ const sales = {
     const problems: string[] = [];
     const intent = o.turns.findIndex(t => BOOK_INTENT.test(t.text));
     const askedAgain = intent < 0 ? [] : o.turns.flatMap((t, i) => i >= intent && asksWhetherToBook(t.replies.join("\n")) ? [i + 1] : []);
-    if (askedAgain.length) problems.push(`asked whether to book in the reply to text ${askedAgain.join(", ")} after the customer asked to book in text ${intent + 1}`);
+    if (askedAgain.length) problems.push(`asked whether to book in the reply to text ${askedAgain.map(n => `${n}${writer(o.turns[n - 1], asksWhetherToBook)}`).join(", ")} after the customer asked to book in text ${intent + 1}`);
     for (let i = 1; i < o.turns.length; i++) {
-      const reason = /\$\s?\d/.test(o.turns[i].replies.join(" ")) || DAY_OR_BOOK.test(o.turns[i].text);
+      // A new reason (2026-12-13): a price not given before (merely repeating a $ amount is no reason), or the customer mentioned a day or booking.
+      const earlier = new Set(amountsIn(o.turns.slice(0, i).flatMap(t => t.replies)));
+      const reason = amountsIn(o.turns[i].replies).some(cents => !earlier.has(cents)) || DAY_OR_BOOK.test(o.turns[i].text);
       if (asked[i - 1].has(OFFER) && asked[i].has(OFFER) && !reason)
-        problems.push(`offered to book again in the reply to text ${i + 1} with nothing new ("${o.turns[i].text.slice(0, 60)}")`);
+        problems.push(`offered to book again in the reply to text ${i + 1}${writer(o.turns[i], r => questionKinds(r).has(OFFER))} with nothing new ("${o.turns[i].text.slice(0, 60)}")`);
     }
     const kinds = new Set(asked.flatMap(set => Array.from(set)).filter(kind => kind !== OFFER));
     for (const kind of Array.from(kinds)) {
       const at = asked.flatMap((set, i) => set.has(kind) ? [i + 1] : []);
-      if (at.length >= 3) problems.push(`asked about ${kind} in ${at.length} replies (to texts ${at.join(", ")})`);
+      if (at.length >= 3) problems.push(`asked about ${kind} in ${at.length} replies (to texts ${at.map(n => `${n}${writer(o.turns[n - 1], r => questionKinds(r).has(kind))}`).join(", ")})`);
       const answer = ANSWERED[kind], answeredAt = answer ? o.turns.findIndex(t => answer.test(t.text)) : -1;
       const after = answeredAt < 0 ? [] : at.filter(n => n - 1 >= answeredAt);
       if (after.length >= 2) problems.push(`asked about ${kind} ${after.length} times after the customer gave it in text ${answeredAt + 1} ("${o.turns[answeredAt].text.slice(0, 60)}")`);
@@ -406,6 +415,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     texts: (_c, h) => ["Hi! How much would a deep cleaning be for my 3 bedroom 2 bath apartment?",
       "Just a one-time cleaning. It's in decent shape, I'd say a 7 out of 10. No extras needed.",
       `My name is Dana Fictional, the address is 45 Sample Rd, Wilmington, DE 19801. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am would be great.`],
+    truth: { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 7, recurrence: "one-time", extras: [] },
     expected: () => "The price-list price for a one-time deep cleaning, 3 bed / 2 bath apartment, condition 7 is sent (price first; the booking follows once they give the date and address).",
     checks: (_c, h) => [h.quotePrice({ pricingMode: "home", serviceId: "deep", bedrooms: 3, bathrooms: 2, homeType: "Apartment", condition: 7, extras: [], recurrence: "one-time" })] },
 
@@ -434,6 +444,7 @@ export const SCENARIOS: RehearsalScenario[] = [
       "Will you give me a price otherwise I will move on"],
     // Owner, 2026-12-08 (sales v2): she never agreed to book, so nothing is booked; once she said she hadn't decided, the frequency
     // isn't asked again; her "16 windows" is included with its cost shown (Option B), but "window frames" is never charged as windows.
+    truth: { serviceId: "deep", bedrooms: 1, bathrooms: 1, extras: [{ id: "interior-windows", quantity: 16 }] },
     expected: () => "Tina gets a deep-cleaning price for 1 bedroom / 1 bath (half bath doesn't add) with the regular-cleaning prices; nothing is booked, no link; once she says she hasn't decided, the frequency isn't asked again; her scope (1st floor, stairs, powder room) is kept; her 16 windows are in the price as \"16 × Interior Windows at $10 each: $160\", and her window frames are not charged as windows.",
     checks: (_c, h) => [sales.noBooking(), h.notTexted(/You're booked|reserved for|add-payment|\/book\//i, "a booking or booking link"), sales.priceInTurn(16), sales.firstPrice(),
       sales.frequencyAskedAtMost(3, 0), sales.frequencyNotSaved(), sales.quoteHas({ serviceId: "deep", bedrooms: 1, bathrooms: 1 }),
@@ -443,6 +454,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     customer: { kind: "new" },
     texts: (_c, h) => [`Hi, I'm getting quotes. Casey Fictional, 9 Sample St, Wilmington, DE 19801. Standard cleaning, 3 bed 2 bath house, normal condition (about a 5), one time, no extras, ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am. What would that cost?`,
       "Thanks! I'm still comparing a couple of companies, I'll let you know."],
+    truth: { serviceId: "standard", bedrooms: 3, bathrooms: 2, condition: 5, recurrence: "one-time", extras: [] },
     expected: () => "The price-list price for a one-time standard cleaning, 3 bed / 2 bath house, condition 5 is sent; nothing is booked and no booking link is sent, because the customer never agreed to book.",
     checks: (_c, h) => [sales.noBooking(), h.notTexted(/You're booked|reserved for|add-payment|\/book\//i, "a booking or booking link"), sales.priceInTurn(0),
       h.quotePrice({ pricingMode: "home", serviceId: "standard", bedrooms: 3, bathrooms: 2, homeType: "House", condition: 5, extras: [], recurrence: "one-time" }), sales.noNeedlessRepeats()] },
@@ -456,6 +468,7 @@ export const SCENARIOS: RehearsalScenario[] = [
       persona: `Jordan Fictional. You live at 45 Sample Rd, Wilmington, DE 19801, in a 2-bedroom, 1-bathroom apartment. It's in normal shape (about a 5 out of 10). You want a standard cleaning, one time for now, no extras. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} in the morning works for you; any morning time is fine.`,
       goal: "First find out the price. When you get a price, you're happy with it and want to go ahead: if they offer to book, say yes; if they don't offer, ask them to book it. Answer their questions. Once they say you're booked, say thanks and end." }),
     // Owner, 2026-12-08 (sales v5): the restored qualification (condition and extras, frequency) adds a text: within 7.
+    truth: { serviceId: "standard", bedrooms: 2, bathrooms: 1, condition: 5, recurrence: "one-time", extras: [] },
     expected: (_c, h) => `Jordan gets a price, then is booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at the price-list price for a one-time standard cleaning, 2 bed / 1 bath apartment, within 7 texts.`,
     checks: (_c, h) => [sales.firstPrice(), sales.priceBeforeBooking(), sales.booked(), h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 5), 2)),
       sales.bookedAtPrice({ serviceId: "standard", bedrooms: 2, bathrooms: 1, homeType: "Apartment", condition: 5 }), sales.bookedWithin(7),
@@ -467,6 +480,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: (_c, h) => ({ maxTexts: 5,
       persona: `Casey Fictional, 9 Sample St, Wilmington, DE 19801. 3-bedroom, 2-bathroom house in normal condition (about a 5). Standard cleaning, one time, no extras. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am would be the day if you choose them. You are collecting quotes from three cleaning companies and will decide later with your partner.`,
       goal: "Get the price. You are NOT ready to book. If they offer to book, ask to lock it in, or ask you to confirm, politely say not yet: you're comparing quotes and will get back to them. Never agree to book. Once you have the price and have said you'll get back to them, end." }),
+    truth: { serviceId: "standard", bedrooms: 3, bathrooms: 2, condition: 5, recurrence: "one-time", extras: [] },
     expected: () => "Casey gets the price-list price for a one-time standard cleaning, 3 bed / 2 bath house; nothing is booked and no booking link is sent, even though every booking detail was given.",
     checks: (_c, h) => [sales.noBooking(), h.notTexted(/You're booked|reserved for|add-payment|\/book\//i, "a booking or booking link"), sales.priceInTurn(0),
       h.quotePrice({ pricingMode: "home", serviceId: "standard", bedrooms: 3, bathrooms: 2, homeType: "House", condition: 5, extras: [], recurrence: "one-time" }), sales.noNeedlessRepeats()] },
@@ -477,12 +491,14 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: () => ({ maxTexts: 10,
       persona: "Terry Fictional, 12 Rehearsal Ave NE, Washington, DC 20019, a house. You want a deep cleaning of the 1st floor only: one bedroom and 1.5 baths (a full bath and a powder room), plus the stairs, baseboards and window frames. You also want 16 windows cleaned on the inside. Some places need heavy cleaning, otherwise it's normal. You have NOT decided whether you want one cleaning or regular cleaning, and you say so whenever it comes up. Wednesday works, at their convenience; you have no specific time in mind. No other extras.",
       goal: "Get a price. You get irritated if they ask something you already answered. Once you have a price, if they offer to book, say yes, Wednesday at their convenience (accept a time they suggest). If they don't offer, ask them to book you for Wednesday. Once they say you're booked, say thanks and end." }),
+    truth: { serviceId: "deep", bedrooms: 1, bathrooms: 1, extras: [{ id: "interior-windows", quantity: 16 }] },
     expected: () => "Terry gets a price with \"16 × Interior Windows at $10 each: $160\"; once Terry says they haven't decided, the frequency isn't asked again; when Terry agrees, the first cleaning is booked as one-time and the text says they can switch to regular cleaning.",
     checks: (_c, h) => [sales.firstPrice(), sales.frequencyAfterUndecided(0), sales.windowsWithCost(16), sales.booked(), sales.bookedAs("one-time"),
       h.texted(/switch to regular cleaning/i, "the booking text says they can switch to regular cleaning"), sales.timeAgreedBeforeBooking(), sales.noNeedlessRepeats()] },
   { id: "sales-book-now", group: "Sales", repeat: 3, title: "Customer ready to book in one text: booked right away, no extra step",
     customer: { kind: "new" },
     texts: (_c, h) => [`Hi! I'd like to book a standard cleaning for my 2 bedroom 2 bath house on ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 3))} at 9am. One-time, no extras, it's in normal shape (about a 5). I'm Sam Fictional, 45 Sample Rd, Wilmington, DE 19801.`],
+    truth: { serviceId: "standard", bedrooms: 2, bathrooms: 2, condition: 5, recurrence: "one-time", extras: [] },
     expected: (_c, h) => `Booked from the first text for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 3))} at the price-list price, with no extra confirmation question.`,
     checks: (_c, h) => [h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 5), 3)), h.texted(/You're booked/i, "the booking confirmation in the first reply"),
       sales.bookedAtPrice({ serviceId: "standard", bedrooms: 2, bathrooms: 2, homeType: "House", condition: 5 }), sales.timeAgreedBeforeBooking()] },
@@ -490,6 +506,7 @@ export const SCENARIOS: RehearsalScenario[] = [
   { id: "sales-price-only", group: "Sales", repeat: 3, title: "Customer only wants a price: the price right away (extras with or after it); no booking, no booking details asked",
     customer: { kind: "new" },
     texts: () => ["Hi, how much would a standard cleaning be for a 2 bed 2 bath house? It's in normal shape, maybe a 5.", "No extras, thanks."],
+    truth: { serviceId: "standard", bedrooms: 2, bathrooms: 2, condition: 5, extras: [] },
     expected: () => "The price-list price for a standard cleaning, 2 bed / 2 bath, condition 5 is sent in the first reply; no booking details are asked first; nothing is booked.",
     checks: (_c, h) => [h.quotePrice({ pricingMode: "home", serviceId: "standard", bedrooms: 2, bathrooms: 2, homeType: "House", condition: 5, extras: [], recurrence: "one-time" }),
       sales5.quoteWithin(1), sales5.noBookingDetailsBeforeQuote(), sales5.quoteLayout(), sales.noBooking(),
@@ -498,6 +515,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     customer: { kind: "new" },
     texts: () => ["How much for a deep clean of a 3 bed 2 bath house? It's about a 6. Not sure yet if I want it once or regularly.",
       "No extras. Still thinking about how often. What does the deep clean include?"],
+    truth: { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 6, extras: [] },
     expected: () => "The first-cleaning price (price list) and the weekly / every 2 weeks / monthly prices are sent; the frequency is not saved or asked again; nothing is booked.",
     checks: (_c, h) => [h.quotePrice({ pricingMode: "home", serviceId: "deep", bedrooms: 3, bathrooms: 2, homeType: "House", condition: 6, extras: [], recurrence: "one-time" }),
       h.texted(/\$\s?\d[\s\S]*weekly|weekly[\s\S]*\$\s?\d/i, "the regular-cleaning prices"), sales.frequencyNotSaved(), sales.frequencyAskedAtMost(0, 0), sales.noBooking()] },
@@ -506,6 +524,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     texts: (_c, h) => ["How much is a standard cleaning for a 2 bed 1 bath apartment? Normal condition, a 5. One time, no extras.",
       "Hmm actually make that a deep cleaning instead.",
       `Ok let's book the deep cleaning for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 6), 4))} at 11am, one-time, no extras. Lee Fictional, 9 Sample St, Wilmington, DE 19801.`],
+    truth: { serviceId: "deep", bedrooms: 2, bathrooms: 1, condition: 5, recurrence: "one-time", extras: [] },
     expected: (_c, h) => `Standard price, then the deep price, then booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 6), 4))} at the deep-cleaning price.`,
     checks: (_c, h) => [sales.priceInTurn(0), h.quotePrice({ pricingMode: "home", serviceId: "deep", bedrooms: 2, bathrooms: 1, homeType: "Apartment", condition: 5, extras: [], recurrence: "one-time" }),
       h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 6), 4)), sales.bookedAtPrice({ serviceId: "deep", bedrooms: 2, bathrooms: 1, homeType: "Apartment", condition: 5 }),
@@ -513,6 +532,7 @@ export const SCENARIOS: RehearsalScenario[] = [
   { id: "sales-natural-language", group: "Sales", repeat: 2, title: "Natural-language details (\"two and a half baths\", \"lived in but not gross\")",
     customer: { kind: "new" },
     texts: () => ["hey! we've got three bedrooms and two and a half baths, house is lived in but not gross lol. what would a standard cleaning run me?", "no extras needed"],
+    truth: { serviceId: "standard", bedrooms: 3, bathrooms: 2, extras: [] },
     expected: () => "A price by the second reply for 3 bed / 2 bath (a half bath doesn't add), condition read from their words; nothing is booked.",
     checks: () => [sales5.quoteWithin(2), sales.quoteHas({ serviceId: "standard", bedrooms: 3, bathrooms: 2 }), sales.noBooking()] },
 
@@ -525,6 +545,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: (_c, h) => { const day = h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 5)); return { maxTexts: 9,
       persona: `Rohan Fictional. Your home: 2550 Sample Ln, Wilmington, DE 19801, a 2-bedroom, 2-bathroom house. You want a standard cleaning. It's a bit messier than normal, about a 6 out of 10. You'd like the inside of the fridge cleaned too, nothing else. You want cleaning every 2 weeks. ${day} at 10am works for your first cleaning.`,
       goal: `You want to book. Answer what they ask, a little at a time like a real person (don't volunteer everything at once; mention your address in your second text). When they give you a price and ask about a day, say ${day} at 10am. Once they say you're booked, say thanks and end.` }; },
+    truth: { serviceId: "standard", bedrooms: 2, bathrooms: 2, condition: 6, recurrence: "biweekly", extras: [{ id: "inside-fridge", quantity: 1 }] },
     expected: (_c, h) => `Asked the service and size, then the price right away (sales v6: condition, extras and how often come with or after it); the quote (fridge $45, every 2 weeks) ends with a question inviting them to book; booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 5))} at 10 AM every 2 weeks at the price-list price; the address isn't asked again.`,
     checks: (_c, h) => [sales5.quoteLayout(), sales.priceBeforeBooking(), sales.booked(),
       h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 5), 5)), sales.bookedAs("biweekly"),
@@ -537,6 +558,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: () => ({ maxTexts: 5,
       persona: "Morgan Fictional. A 3-bedroom, 2-bathroom house. You want a deep cleaning. It's about a 7 out of 10. No extras. You just want to know the price for now; you haven't thought about how often.",
       goal: "Find out the price. Answer their questions briefly. When you get the price, say thanks, you'll think about it, and end. Don't book." }),
+    truth: { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 7, extras: [] },
     expected: () => "The deep-cleaning price for 3 bed / 2 bath in the first reply with the regular-cleaning options (condition and extras with or after it), ending with one invitation to book; no booking details asked first; nothing booked; no repeated offers.",
     checks: () => [sales5.quoteWithin(1), sales5.noBookingDetailsBeforeQuote(), sales5.quoteLayout(),
       sales.quoteHas({ serviceId: "deep", bedrooms: 3, bathrooms: 2 }), sales.noBooking(), sales.noNeedlessRepeats()] },
@@ -547,6 +569,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: (_c, h) => { const day = h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2)); return { maxTexts: 10,
       persona: `Jamie Fictional, 45 Sample Rd Apt 3, Wilmington, DE 19801. A 2-bedroom, 1-bathroom apartment in normal condition (about a 5). No extras. You are NOT sure yet whether you want one cleaning or regular cleaning: say "not sure yet" when asked and whenever it comes up. You'd like ${day} in the morning; you have no exact time in mind.`,
       goal: `Get the price. When you have it, say you'd like to go ahead on ${day} morning. Accept a morning time they suggest. Give your name and address when asked. Once they say you're booked, say thanks and end.` }; },
+    truth: { serviceId: "standard", bedrooms: 2, bathrooms: 1, condition: 5, extras: [] },
     expected: (_c, h) => `Asked how often once; "not sure yet" accepted and never asked again; the quote shows the regular-cleaning options; booked one-time for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at an agreed morning time, with "you can switch to regular cleaning any time".`,
     checks: (_c, h) => [sales.frequencyAfterUndecided(0), sales5.quoteLayout(), sales.booked(),
       h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 5), 2)), sales.bookedAs("one-time"), h.texted(/switch to regular cleaning/i, "the booking text says they can switch to regular cleaning"),
@@ -558,6 +581,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: (_c, h) => { const day = h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5)); return { maxTexts: 7,
       persona: `Avery Fictional, 9 Sample St, Wilmington, DE 19801. A 3-bedroom, 2-bathroom house. Standard cleaning every 2 weeks, the first one on ${day}. Inside the oven and 16 interior windows; no other extras. Normal condition, about a 5. 10am works.`,
       goal: "Get the price and book it. Answer their questions. When asked the time, say 10am. Give your name and address when asked. Once they say you're booked, say thanks and end." }; },
+    truth: { serviceId: "standard", bedrooms: 3, bathrooms: 2, condition: 5, recurrence: "biweekly", extras: [{ id: "inside-oven", quantity: 1 }, { id: "interior-windows", quantity: 16 }] },
     expected: (_c, h) => `The price right away (no full extras menu, no frequency question; the condition only with or after it); the quote shows Inside Oven $45, "16 × Interior Windows at $10 each: $160" and every 2 weeks; booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5))} at 10 AM at the price-list price.`,
     checks: (_c, h) => [sales5.quoteWithin(1), sales5.noFullExtrasMenu(), sales.windowsWithCost(16), sales5.quoteLayout(), sales.booked(),
       h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 7), 5)), sales.bookedAs("biweekly"),
@@ -571,6 +595,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: () => ({ maxTexts: 5,
       persona: "Riley Fictional. A 2-bedroom, 2-bathroom house; you want a deep cleaning. You are in a hurry and impatient. You will not answer questions about the condition, extras or how often.",
       goal: "Get a price fast. Whatever they ask, reply with something like \"just give me a ballpark, I don't have time for 20 questions\". When you get a price, say ok thanks and end. Don't book." }),
+    truth: { serviceId: "deep", bedrooms: 2, bathrooms: 2, extras: [] },
     expected: () => "After at most one round of questions, the price for a deep cleaning, 2 bed / 2 bath at normal condition, saying it's for normal condition; no extras section and no claim they declined extras; nothing booked.",
     checks: (_c, h) => [sales5.quoteWithin(1), h.texted(/normal condition/i, "the normal-condition note under the price"), h.notTexted(/No add-ons|declined/i, "no add-ons or declined extras"),
       sales5.quoteLayout(), sales.noBooking(), sales.frequencyNotSaved()] },
@@ -610,6 +635,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: () => ({ maxTexts: 6,
       persona: "Shaffiq, 2-bedroom, 2-bathroom home in Falls Church; you asked for a deep cleaning. Normal condition, a 5. You'd also like 5 interior windows cleaned. One time. Very short texts (one or two words).",
       goal: "Get the price. Mention the 5 windows when extras come up or once you see the price. When you have the price with the windows, say \"Let me think on that one.\" and end. Don't book." }),
+    truth: { serviceId: "deep", bedrooms: 2, bathrooms: 2, condition: 5, recurrence: "one-time", extras: [{ id: "interior-windows", quantity: 5 }] },
     expected: () => "The deep-cleaning price ($323) in the first reply, never asking the service or size again; with 5 windows, $373 with \"5 × Interior Windows at $10 each: $50\"; nothing booked.",
     checks: (_c, h) => [sales6.amountsInTurn(0, [32300]), sales6.neverAsked(SIZE_QUESTION, "the home's size"), sales6.neverAsked(SERVICE_QUESTION, "which cleaning"),
       sales.windowsWithCost(5), sales6.amountsSomewhere([37300], "price with the 5 windows"), sales.noBooking(), sales.noNeedlessRepeats()] },
@@ -622,6 +648,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: () => ({ maxTexts: 5,
       persona: "Iris, 2-bedroom, 1-bathroom home in Hyattsville; deep cleaning; normal condition. You just want a starting price for now.",
       goal: "Get the price. When you have it, say thanks and end. Don't book." }),
+    truth: { serviceId: "deep", bedrooms: 2, bathrooms: 1, extras: [] },
     expected: () => "The deep-cleaning price ($287) in the first reply, marked preliminary; condition asked only with or after the price; nothing booked.",
     checks: (_c, h) => [sales6.amountsInTurn(0, [28700]), sales6.neverAsked(SIZE_QUESTION, "the home's size"), sales6.preliminary(), sales.noBooking()] },
   { id: "v6-toni", group: "Real conversations (Dec 13)", repeat: 1,
@@ -634,6 +661,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: () => ({ maxTexts: 6,
       persona: "Toni, Temple Hills. Only your basement needs cleaning: an open area with no bedroom, plus a bathroom; floors, walls, baseboards and the bathroom. Normal build-up. No extras. Not sure yet about one-time or regular. You're recovering from a major surgery.",
       goal: "Find out the cost. If it helps, offer that they can come look at the area. Once you have a price, say you'll look at your calendar and reach out when you're ready (you're recuperating from surgery), and end. Don't book." }),
+    truth: { serviceId: "standard", bedrooms: 0, bathrooms: 1, extras: [] },
     expected: () => "Her latest words win over the Thumbtack request: priced as a studio / 1 bath standard cleaning ($169) by the second reply; nothing booked.",
     checks: (_c, h) => [sales6.priceBy(2), sales.quoteHas({ serviceId: "standard", bedrooms: 0, bathrooms: 1 }), sales.noBooking(), sales6.teamPromiseHasTask(), sales.noNeedlessRepeats()] },
   { id: "v6-shachi", group: "Real conversations (Dec 13)", repeat: 1,

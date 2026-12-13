@@ -553,6 +553,24 @@ export const settingsRouter = router({
     if (!db) throw new Error("DB unavailable");
     return rehearsal.cleanupRehearsal(db as any);
   }),
+  /** STAGING ONLY (refused elsewhere), admins: the AI Inspector (server/instinct/aiTrace.ts, 2026-12-13): what the AI was given,
+   * its raw answers, errors, LeadFlow's checks and corrections, the quote, the final text, cost and time, for each customer text. */
+  aiInspectorList: adminAgentProcedure.input(z.object({ phone: z.string().trim().max(30).optional(), limit: z.number().int().min(1).max(300).optional() }).optional())
+    .query(async ({ input }) => {
+      const rehearsal = await import("./stagingRehearsal");
+      try { rehearsal.assertStagingRehearsalAllowed(); } catch { return { available: false as const }; }
+      const { listAiTraces } = await import("./instinct/aiTrace");
+      return { available: true as const, traces: listAiTraces({ phone: input?.phone || null, limit: input?.limit ?? 100 }) };
+    }),
+  aiInspectorTrace: adminAgentProcedure.input(z.object({ id: z.string().trim().min(1).max(64) })).query(async ({ input }) => {
+    const rehearsal = await import("./stagingRehearsal");
+    rehearsal.assertStagingRehearsalAllowed();
+    const { getAiTrace } = await import("./instinct/aiTrace");
+    const trace = getAiTrace(input.id);
+    if (!trace) return null;
+    const { phoneFingerprint: _fingerprint, ...shown } = trace;
+    return shown;
+  }),
   /** STAGING ONLY (refused elsewhere): the Quo and team-text check (server/stagingQuoCheck.ts). */
   quoCheckStatus: adminAgentProcedure.query(async () => {
     const rehearsal = await import("./stagingRehearsal");

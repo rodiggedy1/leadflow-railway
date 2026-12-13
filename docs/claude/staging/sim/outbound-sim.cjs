@@ -297,9 +297,12 @@ if (typeof origFetch === "function") {
         try { const answer = JSON.parse(json.content.find(b => b.type === "text").text);
           actions = answer && answer.task && Array.isArray(answer.task.items)
             ? answer.task.items.map(item => (item && item.bookingAction && item.bookingAction.type) || null) : (answer && "task" in answer ? [] : null);
-          // The SMS answer shape as the Claude API enforces it (server/instinct/structuredAnswer.ts SMS_ANSWER_SCHEMA, 8 keys since 2026-12-05).
-          const keys = ["replyText", "task", "bookingQuote", "quotePresentationLanguage", "qualityComplaint", "askTeamForEta", "confirmAppointment", "cleanerArrivedJob"];
-          shaped = keys.every(k => k in answer) && Object.keys(answer).length === keys.length; } catch {}
+          // The SMS answer shape (server/instinct/structuredAnswer.ts SMS_ANSWER_SCHEMA): the first five keys always, the fields
+          // added later (LATER_FIELDS) when present, and nothing else. 2026-12-13: the earlier exact 8-key count wrongly counted
+          // today's 10-key answers as out of shape.
+          const core = ["replyText", "task", "bookingQuote", "quotePresentationLanguage", "qualityComplaint"];
+          const later = ["askTeamForEta", "confirmAppointment", "cleanerArrivedJob", "changesInReply", "leadFollowUp"];
+          shaped = !!answer && typeof answer === "object" && core.every(k => k in answer) && Object.keys(answer).every(k => core.includes(k) || later.includes(k)); } catch {}
         CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: json?.stop_reason ?? null, shaped, phone, actions }).slice(-2000);
       }, () => { CLAUDE.log = (CLAUDE.log || []).concat({ at: Date.now(), format, status: response.status, stopReason: null, shaped: false }).slice(-2000); });
       return response;

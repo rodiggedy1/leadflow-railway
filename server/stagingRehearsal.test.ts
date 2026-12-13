@@ -318,12 +318,15 @@ describe("AI rehearsal: team texts only for today's cleanings (owner, 2026-12-02
 });
 
 describe("staging meter: the structured SMS answer shape", () => {
-  it("counts an answer as shaped with exactly the keys the Claude API enforces (SMS_ANSWER_SCHEMA)", async () => {
+  // 2026-12-13: the first five keys always, the later optional fields when present, nothing else (was an exact 8-key count).
+  it("counts an answer as shaped with the keys the Claude API enforces (SMS_ANSWER_SCHEMA), later fields optional", async () => {
     const { readFileSync } = await import("node:fs");
     const { SMS_ANSWER_SCHEMA } = await import("./instinct/structuredAnswer");
     const sim = readFileSync(new URL("../docs/claude/staging/sim/outbound-sim.cjs", import.meta.url), "utf8");
-    const keys = JSON.parse(sim.match(/const keys = (\[[^\]]+\]);/)![1]);
-    expect(keys).toEqual(Object.keys((SMS_ANSWER_SCHEMA as any).properties));
+    const core = JSON.parse(sim.match(/const core = (\[[^\]]+\]);/)![1]), later = JSON.parse(sim.match(/const later = (\[[^\]]+\]);/)![1]);
+    expect([...core, ...later].sort()).toEqual(Object.keys((SMS_ANSWER_SCHEMA as any).properties).sort());
+    const structured = readFileSync(new URL("./instinct/structuredAnswer.ts", import.meta.url), "utf8");
+    expect(JSON.parse(structured.match(/const LATER_FIELDS = new Set\((\[[^\]]+\])\)/)![1]).sort()).toEqual([...later].sort());
   });
 });
 
@@ -419,19 +422,20 @@ describe("AI rehearsal: sales conversations (price first)", () => {
 // Owner, 2026-12-13 (sales v6): the six real conversations of Dec 13. Each is set up as a Thumbtack lead (request, address,
 // our first text); the checks pass the approved behavior and fail what really happened that day.
 describe("AI rehearsal: the six real conversations (sales v6)", () => {
-  // Owner, 2026-12-13: as live, a practice Thumbtack lead's request is read from the endpoint's record (webhook_events).
-  it("each practice Thumbtack lead's request reads back through the same reader Instinct uses", async () => {
-    const { readThumbtackRequest } = await import("./instinct/smsCustomerRecords");
+  // 2026-12-13 (Sales v6 paused): staging runs the production reader, which reads the request from the Thumbtack first-response
+  // record of the conversation. The practice lead is saved that same way (capability, request text, address), so the reader finds it.
+  it("each practice Thumbtack lead's request reads back through the production reader Instinct uses", async () => {
+    const { readThumbtackRequest, THUMBTACK_REQUEST_CAPABILITY } = await import("./instinct/smsCustomerRecords");
+    const { readFileSync } = await import("node:fs");
+    expect(readFileSync(new URL("./stagingRehearsal.ts", import.meta.url), "utf8")).toContain(`capability: "${THUMBTACK_REQUEST_CAPABILITY}"`);
     const v6 = SCENARIOS.filter(s => s.id.startsWith("v6-"));
     expect(v6).toHaveLength(6);
     for (const scenario of v6) {
       const lead = (scenario.customer as any).thumbtack;
-      const payload = practiceThumbtackPayload("rehearsal-1", "+14455550100", lead);
-      let call = 0;
-      const execute = async () => ++call === 1 ? [[{ id: 1, barkQA: "Thumbtack ID: rehearsal-1", address: null }]] : [[{ raw_payload: JSON.stringify(payload) }]];
-      const read = await readThumbtackRequest({ execute } as never, 5, "+14455550100");
-      const lines = lead.request.split("\n").map((l: string) => l.trim()).filter(Boolean);
-      expect(read, scenario.id).toBe(["My Thumbtack request:", ...lines.filter((l: string) => !/^[^:]{2,60}:\s*\S/.test(l)), ...lines.filter((l: string) => /^[^:]{2,60}:\s*\S/.test(l)), `Address: ${lead.address}`].join("\n"));
+      expect(practiceThumbtackPayload("rehearsal-1", "+14455550100", lead).data.customer.firstName).toBe(lead.name);
+      const execute = async () => [[{ request: lead.request, address: lead.address }]];
+      const read = await readThumbtackRequest({ execute } as never, 5);
+      expect(read, scenario.id).toBe(["My Thumbtack request:", lead.request.trim(), `Address: ${lead.address}`].join("\n"));
     }
   });
   const c: TestCustomer = { kind: "new", phone: "+14455550104", name: "Dana Rehearsal (Fictional)", bookingId: null, jobs: {}, next: "", next2: "", next3: "", price: 0 };

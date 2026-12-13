@@ -20,6 +20,8 @@ import { createPublicBookingPriceSnapshot } from "../shared/publicBookingPricing
 import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "./leadflowJobsService";
 import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "./bookingLifecycleService";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
+import { aiTracesForPhone } from "./instinct/aiTrace";
+import { priceMatchesRequest, rehearsalBaseline, standardChecks, turnAi, type CheckCategory, type PricingTruth, type RehearsalBaseline, type TurnAi } from "./stagingRehearsalEvaluation";
 
 // ───────────────────────── types (scenarios use these) ─────────────────────────
 /** A new customer who came in through Thumbtack (owner, 2026-12-13, sales v6 replays): their request as Thumbtack sends it,
@@ -36,9 +38,10 @@ export interface TurnResult { text: string; replyStatus: string; replyError: str
   changes: Array<{ taskId: number; type: string; outcome: string; notes: string[] }>; tasks: Array<{ id: number; title: string; status: string }>; seconds: number;
   /** Rehearsal diagnosis (staging only, 2026-12-08): the booking-change types each of Instinct's answers for this text asked for. */
   aiActions?: Array<Array<string | null>>;
-  /** Written by the simulated customer (adaptive scenarios), not scripted. */ simulated?: boolean }
+  /** Written by the simulated customer (adaptive scenarios), not scripted. */ simulated?: boolean;
+  /** What the AI Inspector recorded for this text (staging, 2026-12-13): the AI's own reply, errors, server corrections, quotes, cost, time. */ ai?: TurnAi }
 export interface Observed { customer: TestCustomer; turns: TurnResult[]; before: Snapshot; after: Snapshot; quote: any }
-export interface CheckResult { label: string; expected: string; actual: string; pass: boolean }
+export interface CheckResult { label: string; expected: string; actual: string; pass: boolean; /** Scenario checks are "outcome". */ category?: CheckCategory }
 type Check = (o: Observed) => CheckResult;
 /** A customer played by Claude: who they are, what they want, and the most texts they send in all (scripted ones included). */
 export interface SimulatedCustomer { persona: string; goal: string; maxTexts: number }
@@ -49,6 +52,8 @@ export interface RehearsalScenario {
   expected: (c: TestCustomer, h: Helpers) => string;
   checks: (c: TestCustomer, h: Helpers) => Check[];
   simulated?: (c: TestCustomer, h: Helpers) => SimulatedCustomer;
+  /** The customer's true request, when the scenario settles it: the quote must be for exactly this, at the price-list price. */
+  truth?: PricingTruth;
 }
 interface Snapshot { bookings: any[]; jobs: any[]; series: any[] }
 
@@ -196,7 +201,8 @@ export interface RehearsalRun { id: string; mode: "quick" | "full"; status: "run
   simulatedCustomerCalls?: number;
   /** Claude calls during the run: with the enforced answer format, accepted by the API (200), finished normally, answered in exactly the structured shape;
    * format rejected (400, then sent once without it); refusals or cut-off answers. */
-  structured: { calls: number; withFormat: number; accepted: number; endTurn: number; shaped: number; rejected: number; withoutFormat: number; otherStops: string[] } | null }
+  structured: { calls: number; withFormat: number; accepted: number; endTurn: number; shaped: number; rejected: number; withoutFormat: number; otherStops: string[] } | null;
+  /** The baseline figures across all conversations and repeats (2026-12-13). */ baseline?: RehearsalBaseline | null }
 let current: RehearsalRun | null = null, last: RehearsalRun | null = null;
 /** The Quo and team-text check (stagingQuoCheck.ts) uses the same fictional numbers and team: never both at once. */
 let otherCheck: string | null = null;
@@ -451,14 +457,15 @@ async function runTurn(db: Db, port: number, c: TestCustomer, text: string): Pro
     replies: sent.filter(m => m.to.some(to => digits(to) === digits(c.phone))).map(m => m.content),
     teamTexts: sent.filter(m => m.to.some(to => digits(to) === digits(TEAM_PHONE)) && ownTeamText(m.content)).map(m => m.content),
     changes: found.changes, tasks: found.tasks, seconds: Math.round((Date.now() - started) / 1000),
-    aiActions: (claude().log ?? []).filter(e => e.at >= started && e.phone === digits(c.phone).slice(-10) && Array.isArray(e.actions)).map(e => e.actions as Array<string | null>) };
+    aiActions: (claude().log ?? []).filter(e => e.at >= started && e.phone === digits(c.phone).slice(-10) && Array.isArray(e.actions)).map(e => e.actions as Array<string | null>),
+    ai: turnAi(aiTracesForPhone(c.phone, started)) };
 }
 
 // ───────────────────────── the simulated customer (adaptive scenarios) ─────────────────────────
 export const SIMULATED_CUSTOMER_MODEL = "claude-sonnet-5-5";
 const END = "[END]";
 /** The simulated customer's instructions and the conversation so far (Instinct's actual texts). */
-export function simulatedCustomerPrompt(sim: SimulatedCustomer, turns: Array<Pick<TurnResult, "text" | "replies">>): { system: string; user: string } {
+export function simulatedCustomerPrompt(sim: SimulatedCustomer, turns: Array<Pick<TurnResult, "text" | "replies">>, opening: string[] = []): { system: string; user: string } {
   const system = [
     "You are playing a customer in a test of a house-cleaning company's text-message assistant. You are texting Maids in Black, a cleaning company. Stay in character the whole time.",
     "", "WHO YOU ARE:", sim.persona, "", "WHAT YOU WANT:", sim.goal, "",
@@ -470,9 +477,14 @@ export function simulatedCustomerPrompt(sim: SimulatedCustomer, turns: Array<Pic
     "- If the company asks something you already answered, react the way a real customer would.",
     `- When the conversation is over for you (you got what you wanted, you were booked, or you decided to stop), write exactly ${END}`,
   ].join("\n");
-  const lines = turns.flatMap(t => [`You: ${t.text}`, ...(t.replies.length ? t.replies.map(r => `Maids in Black: ${r}`) : ["Maids in Black: (no reply)"])]);
+  const lines = [...opening, ...turns.flatMap(t => [`You: ${t.text}`, ...(t.replies.length ? t.replies.map(r => `Maids in Black: ${r}`) : ["Maids in Black: (no reply)"])])];
   const user = `The conversation so far, oldest first:\n\n${lines.join("\n\n")}\n\nWrite your next text message now, or ${END} if the conversation is over for you.`;
   return { system, user };
+}
+/** A Thumbtack customer's conversation starts on Thumbtack: their request and our first message come first (2026-12-13). */
+export function thumbtackOpening(spec: CustomerSpec): string[] {
+  if (spec.kind !== "new" || !spec.thumbtack) return [];
+  return [`You (your request on Thumbtack): ${spec.thumbtack.request}`, `Maids in Black (on Thumbtack): ${spec.thumbtack.firstText}`];
 }
 /** The simulated customer's answer: the text to send (none when it only ended the conversation), and whether it ended it. */
 export function readSimulatedCustomerText(raw: string): { text: string | null; end: boolean } {
@@ -482,13 +494,13 @@ export function readSimulatedCustomerText(raw: string): { text: string | null; e
 }
 type CreateMessage = (body: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message>;
 /** One Claude call for the customer's next text. Its cost goes through the staging meter (spending cap). */
-export async function nextSimulatedCustomerText(sim: SimulatedCustomer, turns: TurnResult[], deps: { create?: CreateMessage; onCall?: () => void } = {}) {
+export async function nextSimulatedCustomerText(sim: SimulatedCustomer, turns: TurnResult[], deps: { create?: CreateMessage; onCall?: () => void; opening?: string[] } = {}) {
   const create: CreateMessage = deps.create ?? (body => {
     const key = process.env.ANTHROPIC_API_KEY;
     if (!key?.trim()) throw new Error("ANTHROPIC_API_KEY is not set on staging.");
     return new Anthropic({ apiKey: key, baseURL: "https://api.anthropic.com", maxRetries: 0 }).messages.create(body);
   });
-  const { system, user } = simulatedCustomerPrompt(sim, turns);
+  const { system, user } = simulatedCustomerPrompt(sim, turns, deps.opening ?? []);
   let message: Anthropic.Message;
   try { message = await create({ model: SIMULATED_CUSTOMER_MODEL, max_tokens: 1024, output_config: { effort: "low" }, system, messages: [{ role: "user", content: user }] } as any); }
   catch (error) { if (!(error instanceof Error && /REHEARSAL_SPENDING_CAP_REACHED/.test(error.message))) deps.onCall?.(); throw error; }
@@ -572,7 +584,7 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: RehearsalRun
           let simProblem: string | null = null;
           for (let ended = false; sim && !ended && turns.length < sim.maxTexts && !meter.stopReason;) {
             let next: { text: string | null; end: boolean };
-            try { next = await nextSimulatedCustomerText(sim, turns, { onCall: () => { run.simulatedCustomerCalls = (run.simulatedCustomerCalls ?? 0) + 1; } }); }
+            try { next = await nextSimulatedCustomerText(sim, turns, { opening: thumbtackOpening(scenario.customer), onCall: () => { run.simulatedCustomerCalls = (run.simulatedCustomerCalls ?? 0) + 1; } }); }
             catch (error) { simProblem = `The simulated customer could not answer: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`; break; }
             ended = next.end;
             if (!next.text) break;
@@ -583,9 +595,15 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: RehearsalRun
           const observed: Observed = { customer, turns, before, after: await snapshot(db, phone), quote: quote?.metadata ?? null };
           const always: CheckResult[] = turns.map((t, i) => ({ label: `reply to text ${i + 1}`, expected: "an AI reply is sent to the customer",
             actual: t.replies.length ? `${t.replyStatus}: "${t.replies[0].slice(0, 160)}"` : `${t.replyStatus}${t.replyError ? ` (${t.replyError})` : ""}, nothing sent`,
-            pass: ["SENT", "DELIVERED"].includes(t.replyStatus) && t.replies.length > 0 }));
-          item.checks = [...always, ...scenario.checks(customer, h).map(check => { try { return check(observed); } catch (error) {
-            return { label: "check", expected: "", actual: `check failed: ${error instanceof Error ? error.message : String(error)}`, pass: false }; } })];
+            pass: ["SENT", "DELIVERED"].includes(t.replyStatus) && t.replies.length > 0, category: "reliability" as const }));
+          // The same standard checks on every scenario (AI errors, server corrections, price-list prices, one question per text), then
+          // the true request's price when the scenario settles it, then the scenario's own outcome checks.
+          const safely = (check: Check, category: CheckCategory): CheckResult => { try { return { category, ...check(observed) }; } catch (error) {
+            return { label: "check", expected: "", actual: `check failed: ${error instanceof Error ? error.message : String(error)}`, pass: false, category }; } };
+          item.checks = [...always,
+            ...(() => { try { return standardChecks(observed); } catch (error) { return [{ label: "standard checks", expected: "", actual: `check failed: ${error instanceof Error ? error.message : String(error)}`, pass: false, category: "reliability" as const }]; } })(),
+            ...(scenario.truth ? [safely(priceMatchesRequest(scenario.truth), "price")] : []),
+            ...scenario.checks(customer, h).map(check => safely(check, "outcome"))];
           item.failures = item.checks.filter(c => !c.pass).map(c => `${c.label}: expected ${c.expected}; actual ${c.actual}`);
           if (simProblem) item.failures.push(simProblem);
           if (meter.stopReason) item.failures.push("Stopped by the spending cap during this scenario.");
@@ -599,6 +617,7 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: RehearsalRun
     await Promise.all([worker(), worker(), worker()]);
     update();
     run.structured = structuredSummary(started, run.simulatedCustomerCalls ?? 0);
+    run.baseline = rehearsalBaseline(run);
     run.cleanup = await cleanupRehearsalRecords(db, owned);
     if (!run.cleanup.leftovers.length) await saveOwnedPhones(db, []);
   } finally {
