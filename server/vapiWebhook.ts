@@ -31,6 +31,7 @@ import { getDb } from "./db";
 import { fieldMgmtCalls, callLog } from "../drizzle/schema";
 import { eq, or } from "drizzle-orm";
 import { ENV } from "./_core/env";
+import { decideVapiWebhookAuth } from "./vapiWebhookAuth";
 import { parseCallBookingQuoteToolArguments, verifyCallBookingQuoteServerToken } from "./instinct/callBookingQuote";
 
 const OWNER_ALERT_NUMBER = "+13029816191";
@@ -107,6 +108,13 @@ export function registerVapiWebhookRoute(app: Express): void {
 
       if (!msgType) {
         return res.status(400).json({ error: "Missing message.type" });
+      }
+
+      // Security fix (2026-12-13): only Vapi knows the header registered on Madison's tools. Forged tool calls are
+      // refused once the header is live; everything else is logged only for now (server/vapiWebhookAuth.ts).
+      if (decideVapiWebhookAuth(msgType, req.headers, ENV.vapiPrivateKey) === "rejected") {
+        const reply = res as unknown as { status: (code: number) => { json: (body: unknown) => unknown } };
+        return reply.status(401).json({ error: "Unauthorized" });
       }
 
       // ── Tool calls (mid-call) ──────────────────────────────────────────────

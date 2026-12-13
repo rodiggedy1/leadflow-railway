@@ -24,6 +24,7 @@ import { eq, desc, and, ne, or } from "drizzle-orm";
 import { notifyOwner } from "./_core/notification";
 import { invokeLLM } from "./_core/llm";
 
+import { markVapiWebhookHeadersRegistered, withVapiWebhookAuthHeader } from "./vapiWebhookAuth";
 import { buildCallBookingQuoteToolDefinitions, callBookingQuoteServerToken, upcomingCallDays, withCallBookingQuoteInstructions } from "./instinct/callBookingQuote";
 import { callBookingChangesOn, callChangeToolMessage, callNewBookingsOn, withCallerBookingDetails, withMadisonBookingChangeLines, withMadisonNewBookingLines } from "./instinct/callBookingChanges";
 
@@ -301,7 +302,13 @@ ${MAIDS_IN_BLACK_KNOWLEDGE_BASE}`;
 
 // ─── Tool definitions ─────────────────────────────────────────────────────────
 
+// Security fix (2026-12-13): every Madison tool's server carries the LeadFlow webhook header, so the webhook can
+// refuse forged tool calls (server/vapiWebhookAuth.ts). Tool content is unchanged.
 function buildToolDefinitions(webhookUrl: string, newBookings = false) {
+  return buildUnauthenticatedToolDefinitions(webhookUrl, newBookings).map(toolDef => withVapiWebhookAuthHeader(toolDef, ENV.vapiPrivateKey));
+}
+
+function buildUnauthenticatedToolDefinitions(webhookUrl: string, newBookings = false) {
   return [
     ...buildCallBookingQuoteToolDefinitions(webhookUrl, callBookingQuoteServerToken(ENV.vapiPrivateKey), newBookings),
     {
@@ -916,6 +923,8 @@ export async function bootstrapVapiAssistant(webhookUrl: string): Promise<string
     const [callBookingChanges, newBookings] = [await callBookingChangesOn(), await callNewBookingsOn()];
     const toolDefs = buildToolDefinitions(webhookUrl, newBookings);
     const toolIds = await Promise.all(toolDefs.map((toolDef) => upsertVapiTool(toolDef)));
+    // Every tool is now saved at Vapi with the webhook header: tool-call checking starts after the grace period.
+    markVapiWebhookHeadersRegistered();
 
     // Step 2: Build assistant config with toolIds and webhook URL
     const config = buildAssistantConfig(toolIds, webhookUrl, callBookingChanges, newBookings);
