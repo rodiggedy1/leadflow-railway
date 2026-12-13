@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { assertStagingRehearsalAllowed, helpers, rehearsalRunsFor, nextSimulatedCustomerText, readSimulatedCustomerText, rehearsalScenarioList, SIMULATED_CUSTOMER_MODEL,
   simulatedCustomerPrompt, type TestCustomer } from "./stagingRehearsal";
 import { SCENARIOS } from "./stagingRehearsalScenarios";
+import { practiceThumbtackPayload } from "./stagingRehearsal";
 
 afterEach(() => { delete (globalThis as any).__stagingSimLoaded; });
 
@@ -418,6 +419,21 @@ describe("AI rehearsal: sales conversations (price first)", () => {
 // Owner, 2026-12-13 (sales v6): the six real conversations of Dec 13. Each is set up as a Thumbtack lead (request, address,
 // our first text); the checks pass the approved behavior and fail what really happened that day.
 describe("AI rehearsal: the six real conversations (sales v6)", () => {
+  // Owner, 2026-12-13: as live, a practice Thumbtack lead's request is read from the endpoint's record (webhook_events).
+  it("each practice Thumbtack lead's request reads back through the same reader Instinct uses", async () => {
+    const { readThumbtackRequest } = await import("./instinct/smsCustomerRecords");
+    const v6 = SCENARIOS.filter(s => s.id.startsWith("v6-"));
+    expect(v6).toHaveLength(6);
+    for (const scenario of v6) {
+      const lead = (scenario.customer as any).thumbtack;
+      const payload = practiceThumbtackPayload("rehearsal-1", "+14455550100", lead);
+      let call = 0;
+      const execute = async () => ++call === 1 ? [[{ id: 1, barkQA: "Thumbtack ID: rehearsal-1", address: null }]] : [[{ raw_payload: JSON.stringify(payload) }]];
+      const read = await readThumbtackRequest({ execute } as never, 5, "+14455550100");
+      const lines = lead.request.split("\n").map((l: string) => l.trim()).filter(Boolean);
+      expect(read, scenario.id).toBe(["My Thumbtack request:", ...lines.filter((l: string) => !/^[^:]{2,60}:\s*\S/.test(l)), ...lines.filter((l: string) => /^[^:]{2,60}:\s*\S/.test(l)), `Address: ${lead.address}`].join("\n"));
+    }
+  });
   const c: TestCustomer = { kind: "new", phone: "+14455550104", name: "Dana Rehearsal (Fictional)", bookingId: null, jobs: {}, next: "", next2: "", next3: "", price: 0 };
   const h = helpers({ current: c });
   const turn = (text: string, replies: string[], tasks: any[] = []) => ({ text, replyStatus: "SENT", replyError: null, replies, teamTexts: [], changes: [], tasks, seconds: 1 });

@@ -356,12 +356,26 @@ export async function makeCustomer(db: Db, spec: CustomerSpec, phone: string, te
 /** The same records the Thumbtack first-response step saves for a new lead (claudeThumbtackFirstResponseStore.ts): the
  * conversation (source thumbtack, with our first text in it) and the first-response record holding the customer's request.
  * Both carry this run's fictional phone number, so the usual cleanup removes them. */
+/** The practice request as Thumbtack would send it to our endpoint: "Question: answer" lines become Thumbtack's details,
+ * the other lines the customer's description. */
+export function practiceThumbtackPayload(negotiationId: string, phone: string, lead: ThumbtackLeadSpec) {
+  const lines = lead.request.split("\n").map(line => line.trim()).filter(Boolean);
+  const details = lines.filter(line => /^[^:]{2,60}:\s*\S/.test(line)).map(line => { const at = line.indexOf(":"); return { question: line.slice(0, at).trim(), answer: line.slice(at + 1).trim() }; });
+  const description = lines.filter(line => !/^[^:]{2,60}:\s*\S/.test(line)).join("\n");
+  return { event: { eventType: "NegotiationCreatedV4", webhookID: `rehearsal-${negotiationId}` },
+    data: { negotiationID: negotiationId, createdAt: new Date().toISOString(), customer: { firstName: lead.name, phone },
+      request: { description, category: { name: "House Cleaning" }, location: { address1: lead.address }, details } } };
+}
 async function thumbtackLead(db: Db, phone: string, lead: ThumbtackLeadSpec) {
   const now = new Date(), sentAt = Date.now() - 60_000;
+  // As live: the endpoint keeps what Thumbtack sent (webhook_events); Instinct reads the request from there.
+  const negotiationId = `rehearsal-${digits(phone)}-${sentAt}`;
+  await db.execute(sql`INSERT INTO webhook_events (source, event_type, event_id, from_phone, to_phone, raw_payload, processed, created_at)
+    VALUES ('thumbtack', 'NegotiationCreatedV4', ${negotiationId}, ${phone}, ${null}, ${JSON.stringify(practiceThumbtackPayload(negotiationId, phone, lead))}, 1, NOW())`);
   const history = [{ role: "assistant", content: lead.firstText, ts: sentAt, senderName: "Madison", opMsgId: `RHTT${sentAt}${digits(phone)}` }];
   const [inserted] = await db.insert(conversationSessions).values({ leadPhone: phone, leadName: lead.name, stage: "AVAILABILITY",
     serviceType: lead.serviceType ?? null, bedrooms: lead.bedrooms ?? null, bathrooms: lead.bathrooms ?? null, extras: "[]", address: lead.address,
-    messageHistory: JSON.stringify(history), leadSource: "thumbtack", barkQA: "Thumbtack ID: rehearsal",
+    messageHistory: JSON.stringify(history), leadSource: "thumbtack", barkQA: `Thumbtack ID: ${negotiationId}`,
     lastMessageText: lead.firstText.slice(0, 255), lastMessageTs: sentAt, lastMessageRole: "assistant", messageCount: 1 } as any) as any;
   const sessionId = Number(inserted.insertId);
   if (!Number.isSafeInteger(sessionId) || sessionId <= 0) throw new Error("The practice Thumbtack conversation was not saved.");
