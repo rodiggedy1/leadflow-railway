@@ -68,7 +68,7 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   const taskStore = createClaudeCustomerTasksStore(db, {
     preparePlan: createSmsBookingQuotePlanPreparer(quoteStore, Date.now, () => { linkPrepared = true; }, booking => { booked.push(booking); }),
   });
-  const service = createClaudeCustomerSmsService({
+  const untracedService = createClaudeCustomerSmsService({
     config: claudeCustomerSmsConfig,
     readSession: async id => {
       const context = await reader(id);
@@ -108,7 +108,13 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       }
       return prepared;
     }, recordAcceptance: (claim, providerMessageId) => taskStore.recordAcceptance(claim, providerMessageId) },
-    send: sendSms,
+    // AI Inspector (staging only; a plain pass-through elsewhere): the exact customer message and the text service's answer.
+    send: async (message: Parameters<typeof sendSms>[0]) => {
+      const { aiTraceEvent } = await import("./aiTrace");
+      aiTraceEvent("final_message", "customer message handed to the text service", { text: message.content });
+      try { const sent = await sendSms(message); aiTraceEvent("final_message", "text service answered", { response: sent }); return sent; }
+      catch (error) { aiTraceEvent("final_message", "text service failed", { error }); throw error; }
+    },
     onFailure: notifyCustomerSmsFailure,
     onTaskChange: async () => {
       const { broadcastOpsUpdate } = await import("../sseBroadcast");
@@ -122,6 +128,12 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
       },
     },
   });
+  // AI Inspector (owner-approved 2026-12-13): on staging every step of this text is recorded; elsewhere this just runs it.
+  const { runWithAiTrace, aiTraceEvent } = await import("./aiTrace");
+  const service = (smsInput: CustomerSmsInput) => runWithAiTrace(
+    { agent: "current_sms_ai", sessionId: smsInput.sessionId, phone: smsInput.fromPhone, inboundText: smsInput.inboundText },
+    async () => { const outcome = await untracedService(smsInput); aiTraceEvent("outcome", `reply ${outcome.outcome}`, outcome); return outcome; },
+    outcome => outcome.outcome);
   let result: Awaited<ReturnType<typeof service>> | undefined;
   try { result = await service(input); return result; }
   finally {
@@ -230,6 +242,8 @@ export async function withHoldingReply<T>(inboundText: string, signal: AbortSign
     const code = error instanceof Error ? error.message : "unknown";
     if (signal?.aborted || KEEP_FAILING.has(code)) throw error;
     console.warn("[ClaudeCustomerSMS] no usable reply after the retry; holding text sent", { code: code.slice(0, 80) });
+    (await import("./aiTrace")).aiTraceEvent("fallback", "no usable reply after the retry: holding text sent and staff task created",
+      { code, rawAnswer: (error as { rawAnswer?: unknown })?.rawAnswer ?? null });
     const { holdingPlan } = await import("./lenientReply");
     const rawAnswer = (error as { rawAnswer?: unknown })?.rawAnswer;
     return holdingPlan(inboundText, code, typeof rawAnswer === "string" ? rawAnswer : undefined) as T;

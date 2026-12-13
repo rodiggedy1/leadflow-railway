@@ -23,10 +23,14 @@ const candidates: Record<string, string> = {
   // quote itself ends with the closing question that invites them to book. Nothing else changed.
   // Owner-approved 2026-12-13 (lead follow-ups): a new lead's text also gets the LEAD FOLLOW-UP paragraph, and a valid
   // follow-up note from the same answer is handed on (an internal note; the reply and everything sent are unchanged).
-  "server/instinct/smsBookingQuoteGeneration.ts": "a70a46414f6f409b3f78e15433be9c2cfd7f05e0b8c569c0a5169048d4c0d7b2",
+  // AI Inspector (owner-approved 2026-12-13, Phase 1): records each step on the staging site only (a no-op elsewhere;
+  // the reply, its send and every check are unchanged).
+  "server/instinct/smsBookingQuoteGeneration.ts": "ae1007607cab7c60afc9e63c55934ca64096595f5974c8ab712edf5e8d5d83f2",
   "server/instinct/claudeInitialLead.ts": "2e33c4f9d5aeb307517fe5ed5ed5ff0fa439e2f2115d27444a8a0b96da4cc391",
   "server/instinct/claudeSmsAlternative.ts": "a9f2e906787cfda63d32a9d9612e7b0a7b8555d1ee2249ba8698dd3947979ee6",
-  "server/instinct/generationRecovery.ts": "17aa260660577dcc59c5d99f1d7d24e765205f82cb3885620b6580a7b395e3ea",
+  // AI Inspector (owner-approved 2026-12-13, Phase 1): records each step on the staging site only (a no-op elsewhere;
+  // the reply, its send and every check are unchanged).
+  "server/instinct/generationRecovery.ts": "e814b3cfe09a005e7463d85a4db89ddecf25f69f8d697ac2dd6c6fc8bde083fc",
 };
 const protectedSources = [
   "server/instinct/claudeCustomerSms.ts", "server/instinct/claudeCustomerSmsApplication.ts",
@@ -83,7 +87,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Instinct. Nothing else changed.
     // Lead follow-ups (owner-approved 2026-12-13): after the reply, a lead's follow-up note is saved for the lead board
     // (lead_call_attempts row; nothing is sent). Nothing else changed.
-    "server/instinct/claudeCustomerSmsApplication.ts": "413c34b97e62f55ff866b135b1caf97e39204c5a7bfb0ecdca58c50730907b93",
+    // AI Inspector (owner-approved 2026-12-13, Phase 1): records each step on the staging site only (a no-op elsewhere;
+    // the reply, its send and every check are unchanged).
+    "server/instinct/claudeCustomerSmsApplication.ts": "838dd259ec57ed4d02cd11b61b80fa56a3c1024b5dfcd1019bc3246e70f9a18e",
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
     // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): the preparer also passes the booking Instinct made
     // to the caller (onBooked), used only after the reply is saved. Nothing else changed.
@@ -156,7 +162,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Instinct. Nothing else changed.
     // Lead follow-ups (owner-approved 2026-12-13): after the reply, a lead's follow-up note is saved for the lead board
     // (lead_call_attempts row; nothing is sent). Nothing else changed.
-    "server/instinct/claudeCustomerSmsApplication.ts": "413c34b97e62f55ff866b135b1caf97e39204c5a7bfb0ecdca58c50730907b93",
+    // AI Inspector (owner-approved 2026-12-13, Phase 1): records each step on the staging site only (a no-op elsewhere;
+    // the reply, its send and every check are unchanged).
+    "server/instinct/claudeCustomerSmsApplication.ts": "838dd259ec57ed4d02cd11b61b80fa56a3c1024b5dfcd1019bc3246e70f9a18e",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.

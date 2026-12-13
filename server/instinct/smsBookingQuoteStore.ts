@@ -13,6 +13,7 @@ import { createSmsBookingQuotePresentation, renderSmsBookingPriceOnlyText, type 
 import { bookSmsQuote, quoteLinkBookingClosed, type SmsQuoteBooking } from "./smsQuoteBooking";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import type { CustomerSmsBinding } from "./claudeCustomerTasksStore";
+import { aiTraceEvent } from "./aiTrace";
 import {
   advanceSmsBookingQuote, assertSmsBookingQuoteModelText, smsBookingQuoteStateSchema, smsBookingQuoteUpdateSchema,
   type SmsBookingQuoteState, type SmsBookingQuoteUpdate,
@@ -357,6 +358,9 @@ export function createSmsBookingQuoteStore(db: Db, storeOptions: SmsBookingQuote
       if (Number(changed.affectedRows) !== 1) return conflict();
       const saved = await locked(tx, identity);
       if (!saved || saved.id !== id || canonicalJson(saved) !== canonicalJson(envelope)) return conflict();
+      // AI Inspector (staging only; no-op elsewhere). Saved inside the reply's transaction (a later rollback is shown by the outcome).
+      aiTraceEvent("quote_state", "quote state saved", { state: saved.state, actionCarriedOut: action, linkCreated, linkIncluded,
+        bookingId: booking?.bookingId ?? null, serverReplyText: planReplyText, claudeReplyText: base });
       return { planReplyText, state: saved.state, linkCreated, linkIncluded, booking };
     },
   };
