@@ -369,6 +369,11 @@ async function thumbtackLead(db: Db, phone: string, lead: ThumbtackLeadSpec) {
     senderName: lead.name, senderType: "customer", status: "SENT", capability: "claude_thumbtack_first_response_v1", capabilityVersion: 1,
     capabilityResult: { phase: "sent", rehearsal: true }, originalMessage: lead.request, observations: [], suggestedActions: [], followUps: [],
     sendPolicyMode: "automatic", sendPolicyEnabled: 1, sendPolicyEvaluatedAt: now, createdAt: now, updatedAt: now } as any);
+  // As live: the Quo webhook keeps our first text (sent from the main line) in a customer-service copy of the conversation,
+  // and the customer's replies land there (server/webhooks.ts handleCsOutboundMessage / handleCsInboundMessage).
+  await db.insert(conversationSessions).values({ leadPhone: phone, leadName: lead.name, leadSource: "cs-inbound", stage: "OPEN",
+    messageHistory: JSON.stringify(history), lastMessageText: lead.firstText.slice(0, 255), lastMessageTs: sentAt, lastMessageRole: "assistant",
+    messageCount: 1, createdAt: now, updatedAt: now } as any);
 }
 async function snapshot(db: Db, phone: string): Promise<Snapshot> {
   const forms = [phone, phone.slice(2), phone.slice(1)];
