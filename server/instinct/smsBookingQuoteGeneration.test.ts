@@ -1,4 +1,5 @@
 import { SMS_ANSWER_SCHEMA } from "./structuredAnswer";
+import { SMS_LEAD_FOLLOW_UP_INSTRUCTIONS } from "../leads/leadFollowUpNote";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -108,7 +109,8 @@ describe("SMS-only additive quote generation", () => {
     await createClaudeCustomerReplyGenerator({ readKnowledge: async () => MAIDS_IN_BLACK_KNOWLEDGE_BASE, runner: baseRunner, planInstructions: CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS })(input); // texts (owner, 2026-12-01)
     const prompts = h.runner.mock.calls[0][0];
     // Book again by text (owner-approved 2026-12-01): a new lead (no earlier LeadFlow booking) never gets the book-again block.
-    expect(prompts.systemPrompt).toBe(`=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${baseRunner.mock.calls[0][0].systemPrompt}`);
+    // Lead follow-ups (owner-approved 2026-12-13): a new lead gets the LEAD FOLLOW-UP paragraph (an internal note only).
+    expect(prompts.systemPrompt).toBe(`=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${SMS_LEAD_FOLLOW_UP_INSTRUCTIONS}\n\n${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${baseRunner.mock.calls[0][0].systemPrompt}`);
     expect(prompts.systemPrompt).toContain(SMS_BOOKING_QUOTE_INSTRUCTIONS);
     expect(prompts.systemPrompt).toContain(CLAUDE_CUSTOMER_SMS_ACTING_PLAN_INSTRUCTIONS);
     // Texts use their own acting instructions (owner, 2026-12-01); email keeps the original ones.

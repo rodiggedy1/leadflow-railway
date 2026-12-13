@@ -94,4 +94,11 @@ run("lead calls on a real local TiDB", () => {
     const names = unlisted.filter(u => u.leadPhone?.startsWith("+1215555")).map(u => u.leadName);
     expect(names).toEqual(["Eli Test"]); // Dana is listed already, the returning caller and the cleaner are left out
   });
+
+  it("a found Thumbtack text lead carries its city from the lead note (no address needed)", async () => {
+    const tt = await session("Tia Test", "+12155550105", { leadSource: "thumbtack-sms", barkQA: "City: Cherry Hill | Link: https://example.test/lead/1" });
+    const unlisted = await findUnlistedLeads(db, { sinceMs: NOW - 7 * DAY, excludeSessionIds: [ids.dana], excludePhones: [] });
+    expect(unlisted.find(u => u.id === tt)).toMatchObject({ leadName: "Tia Test", city: "Cherry Hill" });
+    expect(unlisted.find(u => u.id === ids.eli)).toMatchObject({ city: null });
+  });
 });

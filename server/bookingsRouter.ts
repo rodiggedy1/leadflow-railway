@@ -89,6 +89,7 @@ import {
 } from "./bookingNotesService";
 import { sendBookingCompletionNotifications } from "./bookingCompletionNotifications";
 import { placeOnScheduleWhenBooked } from "./bookingSchedulePlacement";
+import { portalCompletedJobIds } from "./completedVisitLock";
 import {
   NATIVE_BOOKING_OPERATIONAL_ORIGIN,
   nativeBookingCustomerNotes,
@@ -1323,7 +1324,9 @@ export const bookingsRouter = router({
         const waiting = (await tx.select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate }).from(leadflowJobs)
           .where(and(eq(leadflowJobs.bookingId, booking.id), eq(leadflowJobs.bookingStatus, "unassigned"), eq(leadflowJobs.teamId, team.id))))
           .filter(row => row.jobDate >= getEasternBusinessDate());
-        for (const row of waiting) await tx.update(leadflowJobs).set({ bookingStatus: "assigned", updatedAt: new Date() })
+        // A visit the team completed in the portal is left as it is (owner, 2026-12-13).
+        const completedInPortal = await portalCompletedJobIds(tx, waiting.map(row => row.id));
+        for (const row of waiting.filter(row => !completedInPortal.has(row.id))) await tx.update(leadflowJobs).set({ bookingStatus: "assigned", updatedAt: new Date() })
           .where(and(eq(leadflowJobs.id, row.id), eq(leadflowJobs.bookingStatus, "unassigned")));
         return {
           bookingId: input.bookingId,
@@ -1489,10 +1492,12 @@ export const bookingsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
-      const updated = await db.transaction(tx => updateNativeBookingManualAmount(tx, input, {
+      // A visit the team completed in the portal is locked (owner, 2026-12-13): refused when chosen, left as is otherwise.
+      const updated = await db.transaction(async tx => updateNativeBookingManualAmount(tx, input, {
         id: String(ctx.agent.agentId),
         name: ctx.agent.agentName,
-      }));
+      }, { portalCompletedJobIds: await portalCompletedJobIds(tx, (await tx.select({ id: leadflowJobs.id }).from(leadflowJobs)
+        .where(eq(leadflowJobs.bookingId, input.bookingId))).map(row => row.id)) }));
       await publishNativeBookingRefresh(input.bookingId);
       return updated;
     }),

@@ -19,6 +19,13 @@ import {
   listFollowUpTextsForPhones, listRecentFollowUpTexts, readFollowUpTextSettings, runLeadFollowUpTexts, saveFollowUpTextSettings,
   type FollowUpTextRow,
 } from "./leads/leadFollowUpTextJob";
+import { LOST_REASONS, LOST_REASON_LABEL, markLeadLost, undoLeadLost } from "./leads/leadLostStore";
+import {
+  finishLeadFollowUp, followUpFor, listAllOpenLeadFollowUps, listOpenLeadFollowUps, setLeadFollowUp,
+  type StoredFollowUp,
+} from "./leads/leadFollowUpStore";
+import { runLeadReview } from "./leads/leadReview";
+import { listRecentNudges, productionNudgeDeps, readNudgeSettings, runConversationFollowUps, saveNudgeSettings } from "./leads/conversationFollowUpJob";
 
 const DAY = 86_400_000;
 const LOST_STAGES = new Set(["LOST", "NOT_INTERESTED"]);
@@ -53,8 +60,8 @@ function boardCall(attempt: StoredAttempt): BoardCall {
   };
 }
 
-/** Pure: the board entry for one lead from its conversation facts and its calls. Exported for tests. */
-export function boardEntry(input: { receivedAtMs: number; isBooked: boolean; session: LeadSessionFacts | null; calls: StoredAttempt[] }, now: number): LeadBoardState & { calls: BoardCall[] } {
+/** Pure: the board entry for one lead from its conversation facts, its calls and its open follow-up. Exported for tests. */
+export function boardEntry(input: { receivedAtMs: number; isBooked: boolean; session: LeadSessionFacts | null; calls: StoredAttempt[]; followUp?: StoredFollowUp | null }, now: number): LeadBoardState & { calls: BoardCall[] } {
   const session = input.session;
   const state = leadBoardState({
     receivedAtMs: input.receivedAtMs,
@@ -64,6 +71,7 @@ export function boardEntry(input: { receivedAtMs: number; isBooked: boolean; ses
     customerSpokeLast: Boolean(session?.customerSpokeLast),
     lastCustomerMessageAtMs: session?.lastCustomerMessageAtMs ?? null,
     attempts: input.calls,
+    followUp: input.followUp ? { dueAtMs: input.followUp.dueAtMs, setAtMs: input.followUp.setAtMs, reason: input.followUp.reason, byName: input.followUp.byName } : null,
   }, now);
   return { ...state, calls: input.calls.slice(-10).reverse().map(boardCall) };
 }
@@ -82,6 +90,29 @@ function callsFor(calls: StoredAttempt[], sessionId: number | null, phoneKey: st
   return calls.filter(call => (sessionId !== null && call.sessionId === sessionId) || (phoneKey !== null && call.leadPhone === phoneKey));
 }
 
+function logFollowUpReadError(error: unknown): StoredFollowUp[] {
+  console.error("[LeadFollowUp] follow-ups could not be read:", error instanceof Error ? error.message.slice(0, 200) : "unknown");
+  return [];
+}
+
+/** Leads with an open follow-up that are not on the list yet (their conversations), with those follow-ups. */
+export async function followUpOnlyLeads(db: Parameters<typeof listAllOpenLeadFollowUps>[0], input: { knownSessionIds: number[]; knownPhones: string[] }, now: number) {
+  const knownSessions = new Set(input.knownSessionIds);
+  const knownPhones = new Set(input.knownPhones.map(leadPhoneKey).filter((p): p is string => p !== null));
+  const missing = (await listAllOpenLeadFollowUps(db, 200, now)).filter(item => !knownPhones.has(item.leadPhone) && !(item.sessionId !== null && knownSessions.has(item.sessionId)));
+  if (!missing.length) return { sessions: [] as LeadSessionFacts[], followUps: [] as StoredFollowUp[] };
+  const found = await readLeadSessions(db, {
+    sessionIds: missing.map(item => item.sessionId).filter((id): id is number => id !== null),
+    phones: missing.filter(item => item.sessionId === null).map(item => item.leadPhone),
+  });
+  const sessions = new Map<number, LeadSessionFacts>();
+  for (const item of missing) {
+    const session = (item.sessionId !== null ? found.byId.get(item.sessionId) : undefined) ?? found.byPhone.get(item.leadPhone);
+    if (session && !knownSessions.has(session.id) && !knownPhones.has(leadPhoneKey(session.leadPhone) ?? "")) sessions.set(session.id, session);
+  }
+  return { sessions: Array.from(sessions.values()), followUps: missing };
+}
+
 export const leadBoardRouter = router({
   board: agentProcedure.input(boardInput).query(async ({ input }) => {
     const db = await database();
@@ -97,21 +128,33 @@ export const leadBoardRouter = router({
     const sinceMs = Math.max(oldest - DAY, now - 30 * DAY);
     const allPhones = [...leads.map(lead => lead.phone ?? ""), ...unlisted.map(lead => lead.leadPhone ?? "")];
     const allSessionIds = [...sessionIds, ...unlisted.map(lead => lead.id)];
-    const calls = await listLeadCalls(db, { phones: allPhones, sessionIds: allSessionIds, sinceMs }, now);
+    // Lead follow-ups (owner-approved 2026-12-13). Best-effort: the lead list still works if they cannot be read.
+    const followUps = await listOpenLeadFollowUps(db, { phones: allPhones, sessionIds: allSessionIds }, now).catch(logFollowUpReadError);
+    // A lead with an open follow-up stays on the list even when its card is no longer loaded (or it is older than 7 days).
+    const extra = input.includeUnlisted ? await followUpOnlyLeads(db, {
+      knownSessionIds: [...allSessionIds, ...Array.from(sessions.byPhone.values()).map(s => s.id)], knownPhones: allPhones,
+    }, now).catch(error => { logFollowUpReadError(error); return { sessions: [] as LeadSessionFacts[], followUps: [] as StoredFollowUp[] }; }) : { sessions: [] as LeadSessionFacts[], followUps: [] as StoredFollowUp[] };
+    followUps.push(...extra.followUps);
+    unlisted.push(...extra.sessions);
+    allPhones.push(...extra.sessions.map(lead => lead.leadPhone ?? ""));
+    allSessionIds.push(...extra.sessions.map(lead => lead.id));
+    const callsSince = Math.min(sinceMs, ...extra.sessions.map(lead => (lead.createdAtMs ?? now) - DAY));
+    const calls = await listLeadCalls(db, { phones: allPhones, sessionIds: allSessionIds, sinceMs: callsSince }, now);
     // Best-effort: the lead list still works if the follow-up text log cannot be read.
     const textRows = await listFollowUpTextsForPhones(db, allPhones, sinceMs).catch(() => [] as FollowUpTextRow[]);
 
     const states = leads.map(lead => {
       const phoneKey = leadPhoneKey(lead.phone);
       const session = lead.sessionId !== null ? sessions.byId.get(lead.sessionId) ?? null : phoneKey ? sessions.byPhone.get(phoneKey) ?? null : null;
-      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, session?.id ?? lead.sessionId, phoneKey) }, now), ...textsFor(textRows, phoneKey) };
+      const sessionId = session?.id ?? lead.sessionId;
+      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, sessionId, phoneKey), followUp: followUpFor(followUps, sessionId, phoneKey) }, now), ...textsFor(textRows, phoneKey) };
     });
     const unlistedEntries = unlisted.map(session => {
       const receivedAtMs = session.createdAtMs ?? now;
       return {
         sessionId: session.id, name: session.leadName ?? "New lead", phone: session.leadPhone, source: session.leadSource, receivedAtMs,
-        serviceType: session.serviceType, bedrooms: session.bedrooms, bathrooms: session.bathrooms, price: session.quotedPrice, address: session.address,
-        ...boardEntry({ receivedAtMs, isBooked: false, session, calls: callsFor(calls, session.id, leadPhoneKey(session.leadPhone)) }, now),
+        serviceType: session.serviceType, bedrooms: session.bedrooms, bathrooms: session.bathrooms, price: session.quotedPrice, address: session.address, city: session.city ?? null,
+        ...boardEntry({ receivedAtMs, isBooked: false, session, calls: callsFor(calls, session.id, leadPhoneKey(session.leadPhone)), followUp: followUpFor(followUps, session.id, leadPhoneKey(session.leadPhone)) }, now),
         ...textsFor(textRows, leadPhoneKey(session.leadPhone)),
       };
     }).filter(entry => entry.group !== "done"); // closed leads that were never on the list stay off it
@@ -136,6 +179,75 @@ export const leadBoardRouter = router({
       return { success: true, callKey: saved.callKey };
     } catch (error) {
       throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The result could not be saved." });
+    }
+  }),
+
+  /**
+   * Lead follow-ups (owner-approved 2026-12-13): "Follow up…" on a lead card sets (or moves) the lead's follow-up; "Done"
+   * closes it. Nothing is sent to the customer.
+   */
+  setFollowUp: agentProcedure.input(z.object({
+    phone: z.string().min(7).max(40),
+    sessionId: z.number().int().positive().nullable(),
+    dueAtMs: z.number().int().positive(),
+    reason: z.string().max(120).nullable().optional(),
+  })).mutation(async ({ input, ctx }) => {
+    const db = await database();
+    try {
+      const saved = await setLeadFollowUp(db, { phone: input.phone, sessionId: input.sessionId, dueAtMs: input.dueAtMs, reason: input.reason ?? null, byName: ctx.agent.agentName, byAgentId: ctx.agent.agentId });
+      console.log(`[LeadFollowUp] ${ctx.agent.agentName} set a follow-up for lead …${saved.leadPhone.slice(-4)}`);
+      return { success: true, dueAtMs: saved.dueAtMs };
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The follow-up could not be saved." });
+    }
+  }),
+  finishFollowUp: agentProcedure.input(z.object({
+    phone: z.string().min(7).max(40),
+  })).mutation(async ({ input, ctx }) => {
+    const db = await database();
+    try {
+      const finished = await finishLeadFollowUp(db, { phone: input.phone, byName: ctx.agent.agentName });
+      console.log(`[LeadFollowUp] ${ctx.agent.agentName} marked the follow-up done for lead …${input.phone.replace(/\D/g, "").slice(-4)}${finished ? "" : " (none was open)"}`);
+      return { success: true, finished };
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The follow-up could not be closed." });
+    }
+  }),
+
+  /**
+   * "Lost" button on a lead card (owner-approved 2026-12-13): same change as leads.markAsLost, and returns what the lead
+   * looked like before so the card can offer Undo. Sends nothing.
+   */
+  markLost: agentProcedure.input(z.object({
+    sessionId: z.number().int().positive(),
+    reason: z.enum(LOST_REASONS),
+  })).mutation(async ({ input, ctx }) => {
+    const db = await database();
+    try {
+      const marked = await markLeadLost(db, input);
+      console.log(`[LeadLost] ${ctx.agent.agentName} marked lead conversation ${input.sessionId} as lost (${LOST_REASON_LABEL[input.reason]})`);
+      return { success: true, previous: marked.previous, alreadyLost: marked.alreadyLost };
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The lead could not be marked lost." });
+    }
+  }),
+  /** Undo for "Lost": puts the lead back the way it was, only while it is still lost. Sends nothing. */
+  undoLost: agentProcedure.input(z.object({
+    sessionId: z.number().int().positive(),
+    previous: z.object({
+      stage: z.string().min(1).max(40),
+      aiMode: z.union([z.literal(0), z.literal(1)]),
+      isBooked: z.union([z.literal(0), z.literal(1)]),
+      lostReason: z.string().max(50).nullable(),
+    }),
+  })).mutation(async ({ input, ctx }) => {
+    const db = await database();
+    try {
+      const undone = await undoLeadLost(db, input);
+      console.log(`[LeadLost] ${ctx.agent.agentName} undid lost for lead conversation ${input.sessionId} (${undone.restored ? "restored" : "no longer lost, left as is"})`);
+      return { success: true, restored: undone.restored };
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "The lead could not be restored." });
     }
   }),
 
@@ -169,4 +281,30 @@ export const leadBoardRouter = router({
     console.log(`[LeadTexts] Run now by ${ctx.agent.agentName} (${summary.mode}): sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, skipped ${summary.skipped}, failed ${summary.failed}`);
     return summary;
   }),
+  /** Follow-ups in conversations (owner-approved 2026-12-13): the switch, test numbers and the latest follow-ups. Admin only. */
+  conversationFollowUps: adminAgentProcedure.query(async () => {
+    const db = await database();
+    return { settings: await readNudgeSettings(db), recent: await listRecentNudges(db, 60) };
+  }),
+  setConversationFollowUps: adminAgentProcedure.input(z.object({
+    mode: z.enum(["off", "preview", "on"]),
+    testPhones: z.string().max(400).default(""),
+  })).mutation(async ({ input, ctx }) => {
+    const db = await database();
+    const settings = await saveNudgeSettings(db, input);
+    console.log(`[ConversationFollowUps] ${ctx.agent.agentName} set follow-ups in conversations to "${settings.mode}" (${settings.testPhones.length} test numbers)`);
+    return settings;
+  }),
+  /** Same work as the 5-minute run (useful where scheduled jobs are off, like staging). Refused while switched off. */
+  runConversationFollowUpsNow: adminAgentProcedure.mutation(async ({ ctx }) => {
+    const db = await database();
+    const settings = await readNudgeSettings(db);
+    if (settings.mode === "off") throw new TRPCError({ code: "BAD_REQUEST", message: "Follow-ups in conversations are off. Choose Preview or On first." });
+    const summary = await runConversationFollowUps(db, await productionNudgeDeps(db));
+    console.log(`[ConversationFollowUps] Run now by ${ctx.agent.agentName} (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, waiting ${summary.waiting}, skipped ${summary.skipped}, failed ${summary.failed}`);
+    return summary;
+  }),
+  /** Lead review (owner, 2026-12-13): where the newest leads stopped, with their conversations. Admins only; reads only. */
+  review: adminAgentProcedure.input(z.object({ limit: z.number().int().min(10).max(100).default(30) }).optional())
+    .mutation(async ({ input }) => runLeadReview(await database(), input?.limit ?? 30)),
 });

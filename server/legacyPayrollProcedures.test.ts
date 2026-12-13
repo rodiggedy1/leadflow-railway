@@ -69,6 +69,8 @@ beforeEach(() => {
     if (sql.includes(" from `leadflow_jobs`")) return { rows: rawRows(sql, leadflowJobs, nativeJobs) };
     if (sql.includes(" from `leadflow_job_payroll_adjustments`")) return { rows: rawRows(sql, leadflowJobPayrollAdjustments, nativeAdjustments) };
     if (sql.includes(" from `cleaner_portal_job_photos`") || sql.includes(" from `cleaner_portal_job_progress`")) return { rows: [] };
+    // No team pay % change recorded yet (payPercentHistory): every job uses the team's current %.
+    if (sql.includes(" from `app_settings`")) return { rows: [] };
     throw new Error(`Unexpected payroll query: ${sql}`);
   });
   vi.mocked(getDb).mockResolvedValue(db as unknown as NonNullable<Awaited<ReturnType<typeof getDb>>>);

@@ -45,7 +45,7 @@ async function rows(phoneKey: string) {
   return result as Array<{ step: string; status: string; reason: string | null; body: string | null; quoMessageId: string | null; error: string | null; sentAtMs: number | null }>;
 }
 async function cleanup() {
-  await pool.query("DELETE FROM conversation_sessions WHERE leadPhone LIKE '+1215555%'");
+  await pool.query("DELETE FROM conversation_sessions WHERE leadPhone LIKE '+1215555%' OR leadPhone LIKE 'bark-sms-%'");
   await pool.query("DELETE FROM sms_opt_outs WHERE phone LIKE '+1215555%'");
   await pool.query(`DELETE FROM app_settings WHERE \`key\` IN ${SETTING_KEYS}`);
 }
@@ -87,6 +87,9 @@ run("automatic follow-up texts on a real local TiDB", () => {
     await missedCall("2155550202", ids.dana, et(8, 10, 20));
     await missedCall("2155550208", ids.optout, et(8, 10, 20));
     await missedCall("2155550200", ids.early, et(8, 10, 20));
+    // A Bark lead whose "phone" is a Bark ID, not a number: it must never be texted (owner-approved 2026-12-13).
+    ids.bark = await lead("Bark Lead", "bark-sms-1796648284946", et(8, 10), { leadSource: "bark-sms" });
+    await missedCall("6648284946", ids.bark, et(8, 10, 20));
 
     const summary = await runLeadFollowUpTexts(db, deps, await at(et(8, 10, 30)));
     expect(summary).toMatchObject({ mode: "preview", leads: 2, previewed: 1, skipped: 1, sent: 0 });
@@ -94,6 +97,7 @@ run("automatic follow-up texts on a real local TiDB", () => {
     expect(await rows("2155550202")).toEqual([expect.objectContaining({ step: "t1", status: "preview", reason: "preview_mode", body: followUpTextBody("t1", { firstName: "Dana", service: "deep cleaning" }) })]);
     expect(await rows("2155550208")).toEqual([expect.objectContaining({ step: "t1", status: "skipped", reason: "opted_out", body: null })]);
     expect(await rows("2155550200")).toEqual([]); // arrived before the switch
+    expect(await rows("6648284946")).toEqual([]); // Bark ID, not a phone number: never part of the plan
 
     const again = await runLeadFollowUpTexts(db, deps, await at(et(8, 10, 35)));
     expect(again).toMatchObject({ previewed: 0, skipped: 0, lostClaims: 0 });

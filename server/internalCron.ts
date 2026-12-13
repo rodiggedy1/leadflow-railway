@@ -401,6 +401,25 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] LeadFollowUpTexts: scheduled (every 5 min; does nothing unless switched on in Settings)");
 
+  // ── Follow-ups in conversations (owner-approved 2026-12-13): every 5 minutes. Does nothing unless the owner set
+  // Settings → General → "Follow-ups in conversations" to Preview or On (Off by default). Only silences that started after
+  // it was switched on, 9 AM–8 PM ET; the AI writes each follow-up and code checks it before anything is sent.
+  cron.schedule("30 */5 * * * *", async () => {
+    try {
+      const db = await getDb();
+      if (!db) return;
+      const { productionNudgeDeps, readNudgeSettings, runConversationFollowUps } = await import("./leads/conversationFollowUpJob");
+      if ((await readNudgeSettings(db)).mode === "off") return;
+      const summary = await runConversationFollowUps(db, await productionNudgeDeps(db));
+      if (summary.written || summary.skipped || summary.failed) {
+        console.log(`[InternalCron] ConversationFollowUps (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, waiting ${summary.waiting}, skipped ${summary.skipped}, failed ${summary.failed}`);
+      }
+    } catch (err) {
+      console.error("[InternalCron] ConversationFollowUps failed:", err instanceof Error ? err.message : String(err));
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] ConversationFollowUps: scheduled (every 5 min; does nothing unless switched on in Settings)");
+
   // ── AI Insights cache warm-up: DISABLED (AI Center page hidden, saving LLM tokens) ──
   // cron.schedule("0 0,30 * * * *", async () => { ... }, { timezone: "America/New_York" });
   console.log("[InternalCron] AiCacheWarmUp: DISABLED (AI Center hidden)");

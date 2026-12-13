@@ -9,6 +9,7 @@ import { trpc } from "@/lib/trpc";
 import { BookingTeamMagicLink } from "@/components/BookingTeamMagicLink";
 import { CancelBookingDialog, CancelledPanel, Modal, ReinstateDialog } from "@/components/BookingCancelReinstate";
 import { BookingActivityPanel } from "@/components/BookingActivity";
+import { PortalJobStatus, RemovePortalPhoto } from "@/components/PortalJobCorrections";
 import { EditPriceDialog } from "@/components/EditPriceDialog";
 import { BookingCrmSearch } from "@/components/BookingCrmSearch";
 import { BookAgainDialog } from "@/components/BookAgainDialog";
@@ -358,6 +359,9 @@ function PhotoLightbox({ model }: { model: any }) {
           <Download size={15} />
           Download original
         </a>
+        {typeof activePhoto.id === "number" && model.activePhotoBookingKey && (
+          <RemovePortalPhoto key={activePhoto.id} bookingKey={model.activePhotoBookingKey} photoId={activePhoto.id} onRemoved={() => setPhotoLightbox(null)} />
+        )}
         <button
           type="button"
           onClick={() => setPhotoLightbox(null)}
@@ -1818,6 +1822,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
           )}
           </div>
           <div role="tabpanel" className="bcr-v10-panel" aria-label="Field management" hidden={shownTab !== "field"}>
+          {shownTab === "field" && <PortalJobStatus bookingKey={model.activePhotoBookingKey} />}
           <section className="bcr-editor-section">
             <div className="bcr-photo-review-title">
               <div>

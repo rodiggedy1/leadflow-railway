@@ -29,6 +29,7 @@ const childModules: Record<string, unknown> = {
   "@/components/Launch27MoveDialog": { Launch27MoveDialog: noop },
   "@/components/VisitPaymentActions": { VisitPaymentActions },
   "@/components/BookingPaymentLinkActions": { BookingPaymentLinkActions: noop },
+  "@/components/PortalJobCorrections": { PortalJobStatus: noop, RemovePortalPhoto: noop },
   "@shared/publicBookingPricing": { PUBLIC_BOOKING_PRICED_EXTRAS: {} },
   "@/lib/bookingArrivalDisplay": { getBookingArrivalWindowLabel: () => null },
   "@/lib/trpc": { trpc: new Proxy({}, { get() { throw new Error("Offline CRM must not call a backend"); } }) },

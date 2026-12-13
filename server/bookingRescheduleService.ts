@@ -13,6 +13,7 @@ import {
 } from "./leadflowJobsService";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";
+import { portalCompletedRescheduleMessage, portalCompletedVisits } from "./portalJobCorrectionService";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 export type BookingRescheduleTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -139,6 +140,11 @@ export async function rescheduleOperationalBooking(
   const moves = moving.map(row => ({
     row, jobDate: row.id === selected.id ? input.requestedLocalDate : shiftBookingDate(row.jobDate, days),
   })).map(move => ({ ...move, serviceDateTime: localDateTime(move.jobDate, input.requestedLocalTime, timeZone) }));
+  // A visit the team already marked completed in the portal never moves silently with that status, sign-off and photos
+  // (owner, 2026-12-13): staff reopen it first (Booking CRM -> Reopen job) or keep it as done. Every route (Booking CRM,
+  // Day Board, AI) comes through here.
+  const portalDone = await portalCompletedVisits(tx, moves.map(move => move.row.id));
+  if (portalDone.length) badRequest(portalCompletedRescheduleMessage(portalDone[0].portalTeam));
 
   // A visit-only move must not re-anchor the worker on the moved date. Establish
   // the original next visit first, using its original time, identity, and price.

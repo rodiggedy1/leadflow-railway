@@ -70,6 +70,8 @@ beforeEach(() => {
     if (sql.includes(" from `leadflow_job_payroll_adjustments`")) {
       return { rows: selectedRows(sql, adjustments.filter(a => params.includes(a.leadflowJobId)).map(a => ({ leadflow_job_payroll_adjustments: a }))) };
     }
+    // No team pay % change recorded yet (payPercentHistory): every job uses the team's current %.
+    if (sql.includes(" from `app_settings`")) return { rows: [] };
     throw new Error(`Unexpected payroll query: ${sql}`);
   });
   vi.mocked(getDb).mockResolvedValue(db as unknown as NonNullable<Awaited<ReturnType<typeof getDb>>>);

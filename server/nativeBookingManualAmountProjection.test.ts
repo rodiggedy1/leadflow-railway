@@ -39,7 +39,7 @@ function matches(row: Row, condition?: Condition): boolean {
 }
 /** The same select/update/insert transaction fixture pattern as bookingRescheduleService.test.ts. */
 class MemoryDb {
-  rows: Record<string, Row[]> = { leadflow_jobs: [], bookings: [] };
+  rows: Record<string, Row[]> = { leadflow_jobs: [], bookings: [], cleaner_portal_job_progress: [], cleaner_profiles: [] };
   events: Event[] = [];
   commits = 0;
   rollbacks = 0;
@@ -297,7 +297,8 @@ describe("native manual amount operational projection (synthetic transactions on
     expect(db.jobs[1].jobTotalCents).toBe(22200);
     expect(retainedInvoice).toEqual({ occurrenceKey: "job:12", amountCents: 22200, status: "paid" });
     expect(db.writes.filter(event => event.ids?.includes(12)).every(event => !("jobTotalCents" in event.values!))).toBe(true);
-    expect(db.events.filter(event => event.kind === "select").map(event => event.table)).toEqual(["leadflow_jobs"]);
+    // A full save also checks which visits the team completed in the portal (owner, 2026-12-13); a reschedule's commercial step does not.
+    expect(db.events.filter(event => event.kind === "select").map(event => event.table)).toEqual(commercialOnly ? ["leadflow_jobs"] : ["leadflow_jobs", "cleaner_portal_job_progress"]);
     if (commercialOnly) expect(db.writes.every(event => !("jobTotalCents" in event.values!))).toBe(true);
   });
   it.each([[11, 404], [11, 90], [11, 11], [10, 11]].map(futureJobIds => ({ futureJobIds })))("rejects unsafe commercial future IDs $futureJobIds before any writes", async ({ futureJobIds }) => {

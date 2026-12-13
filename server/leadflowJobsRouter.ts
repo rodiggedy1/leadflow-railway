@@ -12,12 +12,15 @@ import { teamLeaderboardEvidenceRouter } from "./teamLeaderboardEvidenceRouter";
 import { teamLeaderboardPublicationRouter } from "./teamLeaderboardPublicationRouter";
 import { sendSms } from "./openphone";
 import { calculateEffectivePayroll } from "./payrollCalculator";
+import { loadPayPercentHistory, payPercentOn } from "./payPercentHistory";
+import { refusePortalCompleted } from "./completedVisitLock";
 import { summarizeDashboardServices, summarizeDashboardSources } from "./dashboardAnalyticsPresentation";
 import { bookingRescheduleDateSchema, bookingRescheduleModeSchema, bookingRescheduleTimeSchema } from "../shared/bookingReschedule";
 import { operationalBookingLocalTime, rescheduleOperationalBooking } from "./bookingRescheduleService";
 import { withLaunch27StaffNotes } from "./leadflowLaunch27VisitNotes";
 import { isPastVisitDate, PAST_VISIT_MESSAGE } from "./pastVisitLock";
 import { cleanerPortalJobOwnership, findCleanerPortalTeam } from "./cleanerPortalOwnership";
+import { portalJobState, removePortalPhoto, reopenPortalJob } from "./portalJobCorrectionService";
 
 const listInput = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -197,7 +200,7 @@ async function bookingPayrollPayoutSummary(
     };
   }
 
-  const cleaners = await db.select({ payPercent: cleanerProfiles.payPercent })
+  const cleaners = await db.select({ id: cleanerProfiles.id, payPercent: cleanerProfiles.payPercent })
     .from(cleanerProfiles)
     .where(eq(cleanerProfiles.launch27TeamId, payrollTeamId))
     .limit(1);
@@ -229,7 +232,8 @@ async function bookingPayrollPayoutSummary(
   const basePayCents = Math.round(calculateEffectivePayroll({
     jobDate: job.jobDate,
     jobRevenue: job.jobTotalCents / 100,
-    payPercent: payrollPercent(cleaner.payPercent),
+    // The % that applied on the job's date (owner, 2026-12-13).
+    payPercent: payrollPercent(payPercentOn(await loadPayPercentHistory(db), cleaner.id, cleaner.payPercent, job.jobDate)),
   }).finalPay * 100);
 
   return {
@@ -340,12 +344,14 @@ async function leadflowPayrollProjection(db: Db, weekStart: string, requestedTea
   }
 
   const payableRows = rows.filter((row) => row.job.teamId !== null && row.cleanerProfileId !== null && row.payrollTeamId !== null);
+  const payHistory = payableRows.length ? await loadPayPercentHistory(db) : new Map();
   const jobs = payableRows.map((row) => {
     const adjustmentCents = adjustmentCentsByJob.get(row.job.id) ?? 0;
     const payroll = calculateEffectivePayroll({
       jobDate: row.job.jobDate,
       jobRevenue: row.job.jobTotalCents / 100,
-      payPercent: payrollPercent(row.payPercent),
+      // The % that applied on the job's date: a later pay % change never reaches back (owner, 2026-12-13).
+      payPercent: payrollPercent(payPercentOn(payHistory, row.cleanerProfileId, row.payPercent, row.job.jobDate)),
       manualAdjustment: adjustmentCents / 100,
     });
     return {
@@ -1175,6 +1181,40 @@ export const leadflowJobsRouter = router({
     return rows[0] ?? null;
   }),
 
+  // Team portal corrections (owner, 2026-12-13): the portal state of the appointment whose photos the drawer shows, Reopen job and
+  // Remove photo. Each is recorded on the booking's Activity tab and sends nothing.
+  staffPortalState: bookingsAgentProcedure.input(bookingPhotoReferenceInput).query(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { source, sourceId } = parseBookingPhotoReference(input.bookingKey);
+    const operationalJobId = await resolveOperationalJobId(db, source, sourceId);
+    if (operationalJobId === null) return null;
+    return portalJobState(db, operationalJobId);
+  }),
+
+  staffReopenPortalJob: bookingsAgentProcedure.input(bookingPhotoReferenceInput.extend({ leadflowJobId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { source, sourceId } = parseBookingPhotoReference(input.bookingKey);
+    const operationalJobId = await resolveOperationalJobId(db, source, sourceId);
+    // The appointment the screen showed must still be the one this booking resolves to.
+    if (operationalJobId === null || operationalJobId !== input.leadflowJobId) throw new TRPCError({ code: "CONFLICT", message: "This appointment changed. Refresh and try again." });
+    const result = await reopenPortalJob(db, { jobId: operationalJobId, actor: { id: String(ctx.agent.agentId), name: ctx.agent.agentName } });
+    broadcastCleanerPortalJobsChanged();
+    return result;
+  }),
+
+  staffRemovePortalPhoto: bookingsAgentProcedure.input(bookingPhotoReferenceInput.extend({ photoId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { source, sourceId } = parseBookingPhotoReference(input.bookingKey);
+    const operationalJobId = await resolveOperationalJobId(db, source, sourceId);
+    if (operationalJobId === null) throw new TRPCError({ code: "NOT_FOUND", message: "Appointment not found." });
+    const result = await removePortalPhoto(db, { jobId: operationalJobId, photoId: input.photoId, actor: { id: String(ctx.agent.agentId), name: ctx.agent.agentName } });
+    broadcastCleanerPortalJobsChanged();
+    return result;
+  }),
+
   staffMessages: bookingsAgentProcedure.input(bookingPhotoReferenceInput).query(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
@@ -1320,6 +1360,8 @@ export const leadflowJobsRouter = router({
     if (job.bookingStatus.toLowerCase() === "cancelled") return { id: job.id, bookingStatus: "cancelled" };
     // Past visits are locked (owner, 2026-12-10), completed or not.
     if (isPastVisitDate(job.jobDate)) throw new TRPCError({ code: "BAD_REQUEST", message: PAST_VISIT_MESSAGE });
+    // A visit the team completed is locked too (owner, 2026-12-13).
+    await refusePortalCompleted(db, [job.id]);
     const { recordBookingChangeSafely, snapshotBooking } = await import("./bookingActivityService");
     const before = job.bookingId ? await snapshotBooking(db, job.bookingId) : null;
     await db.update(leadflowJobs).set({

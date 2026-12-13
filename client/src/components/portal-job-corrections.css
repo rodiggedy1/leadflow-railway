@@ -1,0 +1,19 @@
+/* Team portal corrections (Booking CRM → Field management, photo viewer). */
+.bcr-portal-status .bcr-portal-action { margin-top: 10px; height: 30px; padding: 0 12px; border: 1px solid rgba(214,158,46,.55); border-radius: 6px; background: rgba(214,158,46,.12); color: #f0c674; font-size: 12px; font-weight: 600; cursor: pointer; }
+.bcr-portal-status-note { margin: 8px 0 0; color: #a9b4c4; font-size: 12px; line-height: 16px; }
+.bcr-portal-status-note.ok { color: #8fd6ad; }
+.bcr-portal-status-note.error { color: #f0a0a0; }
+.bcr-portal-confirm { margin-top: 10px; padding: 10px; border: 1px solid rgba(214,158,46,.45); border-radius: 8px; background: rgba(214,158,46,.08); }
+.bcr-portal-confirm p { margin: 0 0 8px; color: #e6e9ee; font-size: 12px; line-height: 17px; }
+.bcr-portal-confirm > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.bcr-portal-confirm button, .bcr-photo-remove-confirm button { height: 30px; padding: 0 12px; border: 1px solid #4a5568; border-radius: 6px; background: #232a35; color: #e6e9ee; font-size: 12px; cursor: pointer; }
+.bcr-portal-confirm button.bcr-portal-danger, .bcr-photo-remove-confirm button.bcr-portal-danger { border-color: rgba(214,92,92,.6); background: rgba(160,52,52,.28); color: #ffd0d0; }
+.bcr-photo-lightbox header .bcr-photo-remove { height: 28px; padding: 0 10px; border: 1px solid rgba(214,92,92,.6); border-radius: 6px; background: rgba(160,52,52,.28); color: #ffd0d0; font-size: 11px; }
+.bcr-photo-lightbox header .bcr-photo-remove-confirm button { height: 30px; padding: 0 12px; border: 1px solid #4a5568; border-radius: 6px; background: #232a35; color: #e6e9ee; font-size: 12px; }
+.bcr-photo-lightbox header .bcr-photo-remove-confirm button.bcr-portal-danger { border-color: rgba(214,92,92,.6); background: rgba(160,52,52,.28); color: #ffd0d0; }
+.bcr-photo-remove-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: min(560px, 70vw); padding: 6px 8px; border: 1px solid rgba(214,92,92,.5); border-radius: 8px; background: rgba(20,20,20,.92); font-size: 11px; line-height: 15px; }
+.bcr-photo-remove-error { color: #f0a0a0; font-size: 11px; }
+@media (max-width: 640px) {
+  .bcr-photo-lightbox header { flex-wrap: wrap; }
+  .bcr-photo-remove-confirm { max-width: 100%; }
+}

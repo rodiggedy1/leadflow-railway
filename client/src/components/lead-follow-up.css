@@ -16,6 +16,15 @@
 .ccc-lead-followup-offer{margin:0;padding:4px 7px;border-radius:7px;background:rgba(245,184,76,.12);color:#f5c36b;font-weight:600;overflow-wrap:anywhere}
 .ccc-lead-followup-log{justify-self:start;padding:3px 9px;border:1px solid rgba(255,255,255,.16);border-radius:999px;background:transparent;color:#e6e6ea;font:inherit;font-size:10px;font-weight:700;cursor:pointer}
 .ccc-lead-followup-log:hover{background:rgba(255,255,255,.07)}
+.ccc-lead-followup-actions{display:flex;flex-wrap:wrap;gap:6px}
+.ccc-lead-followup-log.is-lost{color:#c9c9d1;border-color:rgba(255,255,255,.12)}
+.ccc-lead-followup-log.is-lost:hover:not(:disabled){background:rgba(255,99,99,.12);border-color:rgba(255,99,99,.35);color:#ffb3b3}
+.ccc-lead-followup-results small.is-lead{flex-basis:100%;color:#b9b9c2}
+.ccc-lead-lost-undo{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:7px 10px;border:1px solid rgba(255,255,255,.16);border-radius:9px;background:#24242b;color:#f0f0f3;font-size:11px;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.ccc-lead-lost-undo span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ccc-lead-lost-undo button{padding:3px 10px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(255,255,255,.1);color:#fff;font:inherit;font-size:10px;font-weight:800;cursor:pointer}
+.ccc-lead-lost-undo button.is-cancel{padding:3px 6px;border-color:transparent;background:transparent;color:#a5a5ae}
+.ccc-lead-lost-undo button:disabled{opacity:.5;cursor:default}
 .ccc-lead-followup-results{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 .ccc-lead-followup-results button{padding:4px 8px;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:rgba(255,255,255,.06);color:#f0f0f3;font:inherit;font-size:10px;font-weight:700;cursor:pointer}
 .ccc-lead-followup-results button:hover:not(:disabled){background:rgba(255,255,255,.13)}
@@ -37,3 +46,36 @@ button.ccc-lead-group-header{cursor:pointer}
 .ccc-lead-call-history li span{color:#a5a5ae;margin-right:6px}
 .ccc-lead-call-history li q{display:block;color:#c9c9d1;font-style:italic}
 .ccc-lead-call-history-state{margin:0 0 8px;font-size:12px}
+.ccc-lead-found-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,.08);color:#9a9aa3;font-size:9px;font-style:normal;font-weight:700;letter-spacing:.02em;vertical-align:middle;white-space:nowrap}
+.ccc-lead-view-tabs{display:flex;gap:6px;margin:0 0 10px}
+.ccc-lead-view-tabs button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 8px;border:1px solid rgba(255,255,255,.14);border-radius:9px;background:transparent;color:#bdbdc6;font:inherit;font-size:11px;font-weight:800;cursor:pointer}
+.ccc-lead-view-tabs button[aria-pressed="true"]{background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.24)}
+.ccc-lead-view-tabs button b{padding:1px 6px;border-radius:999px;background:rgba(255,255,255,.1);font-size:9px}
+/* Lead follow-ups (owner-approved 2026-12-13): card colours and badges. Red = replied / called us, orange = a follow-up,
+   callback or call is due (follow-ups and callbacks pulse when they arrive), green = new lead not called yet,
+   blue = a follow-up or callback coming up. */
+.ccc-live .ccc-live-lead-primary.has-tone{position:relative;border-left-width:4px}
+.ccc-live .ccc-live-lead-primary.has-tone.is-tone-hot{border-color:rgba(255,92,92,.75);background:linear-gradient(145deg,rgba(255,92,92,.14),#202023 70%)}
+.ccc-live .ccc-live-lead-primary.has-tone.is-tone-due{border-color:rgba(255,145,64,.85);background:linear-gradient(145deg,rgba(255,145,64,.2),#232020 70%)}
+.ccc-live .ccc-live-lead-primary.has-tone.is-tone-new{border-color:rgba(70,205,130,.7);background:linear-gradient(145deg,rgba(70,205,130,.1),#202023 70%)}
+.ccc-live .ccc-live-lead-primary.has-tone.is-tone-coming{border-color:rgba(110,155,255,.6)}
+.ccc-live .ccc-live-lead-primary.has-tone.is-pulse{animation:ccc-lead-pulse 1.1s ease-in-out 3}
+@keyframes ccc-lead-pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,145,64,0)}50%{box-shadow:0 0 0 4px rgba(255,145,64,.45)}}
+.ccc-lead-tone-badge{justify-self:start;padding:2px 8px;border-radius:999px;font-size:9px;font-weight:850;letter-spacing:.06em;text-transform:uppercase;line-height:1.4}
+.ccc-lead-tone-badge.is-tone-hot{background:#ff5c5c;color:#1b1010}
+.ccc-lead-tone-badge.is-tone-due{background:#ff9140;color:#1f1308}
+.ccc-lead-tone-badge.is-tone-new{background:#46cd82;color:#0d1f15}
+.ccc-lead-tone-badge.is-tone-coming{background:rgba(110,155,255,.25);color:#c7d6ff}
+.ccc-lead-followup.is-act_now.is-follow_up_due{border-color:rgba(255,145,64,.6);background:rgba(255,145,64,.12)}
+.ccc-lead-followup-fu{margin:0;color:#b9c8f0;overflow-wrap:anywhere}
+.ccc-lead-followup-fu.is-due{color:#ffc08f}
+.ccc-lead-followup-log.is-follow-up{border-color:rgba(110,155,255,.45);color:#c7d6ff}
+.ccc-lead-followup-log.is-follow-up:hover:not(:disabled){background:rgba(110,155,255,.14)}
+.ccc-lead-followup-log.is-done{border-color:rgba(70,205,130,.45);color:#a6ecc4}
+.ccc-lead-followup-log.is-done:hover:not(:disabled){background:rgba(70,205,130,.14)}
+.ccc-lead-followup-set input[type="text"]{flex:1 1 140px}
+.ccc-lead-view-tabs button b.is-due{background:#ff5c5c;color:#1b1010}
+.ccc-lead-view-tabs button small{color:#a5a5ae;font-size:9px;font-weight:700}
+.ccc-lead-view-tabs button.is-flashing{animation:ccc-lead-tab-flash .9s ease-in-out 6}
+@keyframes ccc-lead-tab-flash{0%,100%{background:transparent}50%{background:rgba(255,145,64,.35);border-color:rgba(255,145,64,.8);color:#fff}}
+@media (prefers-reduced-motion: reduce){.ccc-live .ccc-live-lead-primary.has-tone.is-pulse,.ccc-lead-view-tabs button.is-flashing{animation:none}.ccc-lead-view-tabs button.is-flashing{border-color:rgba(255,145,64,.8)}}

@@ -30,7 +30,7 @@ function matches(row: Row, condition?: Condition): boolean {
   throw new Error(`Unexpected condition ${condition.op}`);
 }
 class MemoryDb {
-  rows: Record<string, Row[]> = { leadflow_jobs: [], bookings: [] };
+  rows: Record<string, Row[]> = { leadflow_jobs: [], bookings: [], cleaner_portal_job_progress: [], cleaner_profiles: [] };
   writes: Array<{ table: string; values: Row }> = [];
   failUpdateId: number | null = null;
   commits = 0;
@@ -122,6 +122,17 @@ describe("transactional operational rescheduling", () => {
     db.rows.leadflow_jobs = [job({ origin })];
     await expect(db.transaction(tx => rescheduleOperationalBooking(tx, input({ mode: undefined })))).rejects.toThrow("Choose Move only this visit or Shift subsequent visits");
     expect(db.writes).toEqual([]);
+  });
+  // Owner, 2026-12-13: an appointment the team marked completed in the portal never moves silently with that status and its photos.
+  it("refuses a portal-completed visit with the team's name and changes nothing; an unfinished portal status still moves", async () => {
+    db.rows.leadflow_jobs = [job({ frequency: "One time" })];
+    db.rows.cleaner_profiles = [{ id: 3, name: "Team Alba (fictional)" }];
+    db.rows.cleaner_portal_job_progress = [{ id: 1, leadflowJobId: 10, cleanerProfileId: 3, jobStatus: "completed" }];
+    await expect(db.transaction(tx => rescheduleOperationalBooking(tx, input({ mode: undefined }))))
+      .rejects.toThrow("This appointment is marked completed in the portal by Team Alba (fictional) — reopen it first (Booking CRM → Reopen job), or keep it as done.");
+    expect(db.writes).toEqual([]);
+    db.rows.cleaner_portal_job_progress[0].jobStatus = "on_the_way";
+    await expect(db.transaction(tx => rescheduleOperationalBooking(tx, input({ mode: undefined })))).resolves.toMatchObject({ movedCount: 1 });
   });
   it("moves one sparse one-time job by exact ID without linking all-null neighbors", async () => {
     db.rows.leadflow_jobs = [job({ frequency: "One time", customerPhone: null, customerEmail: null, jobAddress: null, serviceName: null }), job({ id: 11, jobDate: "2026-11-02", customerPhone: null, customerEmail: null, jobAddress: null, serviceName: null })];

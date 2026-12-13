@@ -9,6 +9,7 @@
  */
 import { and, eq, inArray } from "drizzle-orm";
 import { leadflowJobs } from "../drizzle/schema";
+import { COMPLETED_VISIT_MESSAGE, portalCompletedJobIds } from "./completedVisitLock";
 
 type Tx = any;
 const OPEN = new Set(["assigned", "unassigned"]);
@@ -25,6 +26,7 @@ export async function unassignVisit(tx: Tx, input: { bookingId: number; jobId: n
   if (!row || row.bookingId !== input.bookingId) throw new VisitUnassignError("NOT_FOUND", "Appointment not found for this booking.");
   if (row.jobDate < input.today) throw new VisitUnassignError("BAD_REQUEST", "Only today's or an upcoming appointment can be unassigned.");
   if (!OPEN.has(statusOf(row.bookingStatus))) throw new VisitUnassignError("BAD_REQUEST", "This appointment is not scheduled, so it can't be unassigned.");
+  if ((await portalCompletedJobIds(tx, [row.id])).size) throw new VisitUnassignError("BAD_REQUEST", COMPLETED_VISIT_MESSAGE);
   if (row.teamId == null && !row.teamName && statusOf(row.bookingStatus) === "unassigned") return { changed: false, date: row.jobDate, previousTeam: null as string | null };
   await tx.update(leadflowJobs).set({ teamId: null, teamName: null, bookingStatus: "unassigned", updatedAt: input.now ?? new Date() })
     .where(and(eq(leadflowJobs.id, row.id), eq(leadflowJobs.bookingStatus, row.bookingStatus)));

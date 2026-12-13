@@ -26,6 +26,7 @@ import { isRecurringBookingFrequency } from "../shared/bookingReschedule";
 import { bookingChangeRecords } from "./bookingAppointmentsService";
 import { operationalBookingLocalTime } from "./bookingRescheduleService";
 import { applyVisitChange, planVisitChange } from "./bookingVisitChangeService";
+import { COMPLETED_VISIT_MESSAGE, portalCompletedJobIds } from "./completedVisitLock";
 import type { getDb } from "./db";
 import { buildRecurringLeadflowJobValues, LEADFLOW_JOB_ORIGIN_RECURRENCE, nextRecurringBusinessDate } from "./leadflowJobsService";
 import { NATIVE_BOOKING_OPERATIONAL_ORIGIN, nativeBookingCustomerNotes, nativeBookingExtras, nativeBookingFrequency, nativeBookingHasCard, nativeBookingServiceDateTime } from "./bookingLifecycleService";
@@ -147,7 +148,9 @@ export async function cancellationPreview(q: Q, input: { bookingId: number; jobI
   const [booking] = await q.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1);
   if (!booking) return fail("NOT_FOUND", "Booking not found.");
   const jobs = (await q.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, booking.id))).sort((a, b) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
-  const choices = jobs.filter(row => takesPlace(row) && (row.jobDate >= input.today || row.id === input.jobId));
+  // A visit the team completed in the portal can't be cancelled (owner, 2026-12-13), so it is not offered.
+  const portalCompleted = await portalCompletedJobIds(q, jobs.map(row => row.id));
+  const choices = jobs.filter(row => takesPlace(row) && !portalCompleted.has(row.id) && (row.jobDate >= input.today || row.id === input.jobId));
   const job = (input.jobId ? choices.find(row => row.id === input.jobId) : null) ?? choices.find(row => row.jobDate >= input.today) ?? choices[0] ?? null;
   const recurring = isRecurring(booking, job);
   const later = job ? choices.filter(row => row.id !== job.id && row.jobDate >= job.jobDate) : [];
@@ -196,6 +199,8 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
   const job = input.jobId === null ? null : jobs.find(row => row.id === input.jobId) ?? fail("NOT_FOUND", "That appointment is not part of this booking.");
   if (job && status(job.bookingStatus) === "completed") fail("BAD_REQUEST", "That appointment is completed. Completed appointments are not cancelled.");
   if (job && !takesPlace(job)) fail("BAD_REQUEST", `That appointment is already ${job.bookingStatus}.`);
+  // A visit the team completed in the portal is locked like a past visit (owner, 2026-12-13).
+  if (job && (await portalCompletedJobIds(tx, [job.id])).size) fail("BAD_REQUEST", COMPLETED_VISIT_MESSAGE);
   // Past visits are locked (owner, 2026-12-10), completed or not.
   if (job && job.jobDate < input.today) fail("BAD_REQUEST", PAST_VISIT_MESSAGE);
   const recurring = isRecurring(booking, job);
@@ -256,9 +261,12 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
   // This and all future appointments (recurring), or the whole one-time booking. Completed appointments are never touched;
   // past appointments are never touched either (owner, 2026-12-10: past visits are locked, completed or not).
   const from = job?.jobDate ?? input.today;
-  const affected = recurring
+  // A visit the team already completed in the portal is left as it is too (owner, 2026-12-13).
+  const candidates = recurring
     ? jobs.filter(row => takesPlace(row) && row.jobDate >= from && row.jobDate >= input.today)
     : jobs.filter(row => takesPlace(row) && row.jobDate >= input.today);
+  const portalCompleted = await portalCompletedJobIds(tx, candidates.map(row => row.id));
+  const affected = candidates.filter(row => !portalCompleted.has(row.id));
   for (const row of affected) await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", updatedAt: now })
     .where(and(eq(leadflowJobs.id, row.id), eq(leadflowJobs.bookingStatus, row.bookingStatus)));
   const cancelledIds = new Set(affected.map(row => row.id));
@@ -266,7 +274,7 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
   const seriesBefore = series[0]?.status ?? null;
   if (series.length) await tx.update(bookingSeries).set({ status: "cancelled", updatedAt: now }).where(eq(bookingSeries.bookingId, booking.id));
   // The booking reads Cancelled once nothing upcoming is left (an earlier upcoming appointment keeps it active).
-  const stillUpcoming = jobs.some(row => !cancelledIds.has(row.id) && takesPlace(row) && row.jobDate >= input.today);
+  const stillUpcoming = jobs.some(row => !cancelledIds.has(row.id) && !portalCompleted.has(row.id) && takesPlace(row) && row.jobDate >= input.today);
   const bookingAfter = stillUpcoming ? booking.status : "cancelled";
   if (!stillUpcoming) await tx.update(bookings).set({ status: "cancelled", updatedAt: now }).where(eq(bookings.id, booking.id));
   const kind = recurring ? "cancel_schedule" as const : "cancel_booking" as const;

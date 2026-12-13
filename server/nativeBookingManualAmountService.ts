@@ -8,6 +8,7 @@ import {
   type UpdateNativeBookingManualAmountInput, type UpdateNativeBookingManualAmountResult,
 } from "../shared/nativeBookingManualAmounts";
 import { easternToday, PAST_VISIT_MESSAGE } from "./pastVisitLock";
+import { COMPLETED_VISIT_MESSAGE } from "./completedVisitLock";
 
 export { updateNativeBookingManualAmountInputSchema };
 export type { NativeBookingManualAmountActor, UpdateNativeBookingManualAmountInput, UpdateNativeBookingManualAmountResult };
@@ -21,7 +22,7 @@ function replaceVisit(metadata: NativeBookingManualAmounts, next: NativeManualAm
 }
 
 /** Staff caller owns authorization, transaction/rollback, and after-commit refresh. */
-export async function updateNativeBookingManualAmount(tx: NativeBookingManualAmountTx, rawInput: UpdateNativeBookingManualAmountInput, rawActor: NativeBookingManualAmountActor, options: { today?: string } = {}): Promise<UpdateNativeBookingManualAmountResult> {
+export async function updateNativeBookingManualAmount(tx: NativeBookingManualAmountTx, rawInput: UpdateNativeBookingManualAmountInput, rawActor: NativeBookingManualAmountActor, options: { today?: string; portalCompletedJobIds?: ReadonlySet<number> } = {}): Promise<UpdateNativeBookingManualAmountResult> {
   const input = updateNativeBookingManualAmountInputSchema.parse(rawInput);
   const actor = nativeBookingManualAmountActorSchema.parse(rawActor);
   const [booking] = await tx.select().from(bookings).where(eq(bookings.id, input.bookingId)).limit(1).for("update");
@@ -55,7 +56,11 @@ export async function updateNativeBookingManualAmount(tx: NativeBookingManualAmo
   if (selected.amountCents !== input.expectedAmountCents) conflict("The current cleaning amount changed. Refresh before saving.");
   // Past visits are locked (owner, 2026-12-10), completed or not. "Subsequent" then starts today or later.
   if (selected.date < (options.today ?? easternToday())) throw new TRPCError({ code: "BAD_REQUEST", message: PAST_VISIT_MESSAGE });
-  const affected = input.scope === "visit" ? [selected] : visits.filter(visit => visit.date >= input.expectedDate);
+  // A visit the team completed in the portal is locked too (owner, 2026-12-13): refused when chosen, left as is otherwise.
+  // The callers look these up (completedVisitLock.portalCompletedJobIds) so this function still reads only the booking and its visits.
+  const portalCompleted = options.portalCompletedJobIds ?? new Set<number>();
+  if (selected.jobId !== null && portalCompleted.has(selected.jobId)) throw new TRPCError({ code: "BAD_REQUEST", message: COMPLETED_VISIT_MESSAGE });
+  const affected = input.scope === "visit" ? [selected] : visits.filter(visit => visit.date >= input.expectedDate && !(visit.jobId !== null && portalCompleted.has(visit.jobId)));
   const boundary = input.expectedDate;
   const futureEligible = input.scope === "subsequent" && ["weekly", "biweekly", "triweekly", "fourweekly", "monthly"].includes(booking.recurrence);
   const futureRuleChanged = futureEligible && (effectiveNativeFutureAmount(booking, boundary) !== input.amountCents || metadata.seriesRules.some(rule => rule.fromDate >= boundary && effectiveNativeFutureAmount(booking, rule.fromDate) !== input.amountCents) || metadata.visits.some(visit => !visit.firstVisit && visit.date >= boundary && visit.amountCents !== input.amountCents));

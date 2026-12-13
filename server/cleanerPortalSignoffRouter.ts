@@ -13,6 +13,15 @@ import { broadcastOpsUpdate } from "./sseBroadcast";
 import { mirrorTeamAppStatus } from "./teamAppFieldJobStatus";
 import { addNativeCompletedVisits } from "./nativeCompletedJobsFeed";
 
+/** A job dated after today (New York) can be viewed but not signed off or completed (owner, 2026-12-13). */
+export const FUTURE_JOB_COMPLETE_MESSAGE = "This job is scheduled for a later day. You can sign off and complete it on the day of the cleaning.";
+function newYorkToday(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+export function refuseFutureJob(job: { jobDate: string }, today: string = newYorkToday()): void {
+  if (job.jobDate > today) throw new TRPCError({ code: "BAD_REQUEST", message: FUTURE_JOB_COMPLETE_MESSAGE });
+}
+
 const responseSchema = z.enum(["great", "touchup", "issue"]);
 
 function firstName(value: string) {
@@ -90,6 +99,7 @@ export const cleanerPortalSignoffRouter = router({
     customerNotes: z.string().trim().max(2000).optional(),
   })).mutation(async ({ ctx, input }) => {
     const { db, cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Customer sign-off is temporarily unavailable.");
+    refuseFutureJob(job);
     const buffer = Buffer.from(input.signatureBase64, "base64");
     if (!buffer.length) throw new TRPCError({ code: "BAD_REQUEST", message: "The signature could not be read. Please sign again." });
     const suffix = Math.random().toString(36).slice(2, 10);
@@ -127,6 +137,7 @@ export const cleanerPortalSignoffRouter = router({
 
   saveNotHome: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema })).mutation(async ({ ctx, input }) => {
     const { db, cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Customer sign-off is temporarily unavailable.");
+    refuseFutureJob(job);
     const now = new Date();
     await db.insert(cleanerPortalJobSignoffs).values({
       leadflowJobId: job.id,
@@ -154,6 +165,7 @@ export const cleanerPortalSignoffRouter = router({
 
   completeAfterSignoff: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema })).mutation(async ({ ctx, input }) => {
     const { db, cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Customer sign-off is temporarily unavailable.");
+    refuseFutureJob(job);
     const signoffRows = await db.select({ signatureUrl: cleanerPortalJobSignoffs.signatureUrl, customerNotHome: cleanerPortalJobSignoffs.customerNotHome }).from(cleanerPortalJobSignoffs).where(eq(cleanerPortalJobSignoffs.leadflowJobId, job.id)).limit(1);
     const signoff = signoffRows[0];
     if (!signoff || (!signoff.signatureUrl && !signoff.customerNotHome)) throw new TRPCError({ code: "BAD_REQUEST", message: "Customer sign-off or not-home confirmation is required before completing this job." });
