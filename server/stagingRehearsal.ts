@@ -68,7 +68,7 @@ const ADDRESS = "12 Rehearsal Ave, Wilmington, DE 19801";
 const rowsOf = (result: unknown): any[] => Array.isArray(result) && Array.isArray(result[0]) ? result[0] : Array.isArray(result) ? result : [];
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export const digits = (phone: string) => phone.replace(/\D/g, "").slice(-10);
-const claude = () => ((globalThis as any).__stagingSimClaude ?? { calls: 0, costUsd: 0, stopReason: null }) as { calls: number; costUsd: number; stopReason: string | null;
+export const claude = () => ((globalThis as any).__stagingSimClaude ?? { calls: 0, costUsd: 0, stopReason: null }) as { calls: number; costUsd: number; stopReason: string | null;
   log?: Array<{ at: number; shaped?: boolean; phone?: string | null; actions?: Array<string | null> | null }> };
 export const outbox = () => ((globalThis as any).__stagingSimOutbox ?? []) as Array<{ at: number; to: string[]; content: string }>;
 
@@ -208,7 +208,8 @@ let current: RehearsalRun | null = null, last: RehearsalRun | null = null;
 /** Every AI Inspector trace of the current or last run, kept by reference (owner, 2026-12-14: preserve the baseline's traces). The Inspector
  * itself keeps only the newest 300 in memory; these stay until the next run starts, so "Download run + traces" has all of them. */
 let runTraces: { runId: string; traces: Map<string, AiTrace> } | null = null;
-function keepRunTraces(traces: AiTrace[]) { if (runTraces) for (const trace of traces) runTraces.traces.set(trace.id, trace); }
+// Only while that rehearsal runs: the sales comparison (stagingSalesCompare.ts) also uses runTurn and must not add to the baseline's traces.
+function keepRunTraces(traces: AiTrace[]) { if (runTraces && current?.id === runTraces.runId) for (const trace of traces) runTraces.traces.set(trace.id, trace); }
 /** The current or last run with all its traces, as one JSON text. Long texts that repeat (the instructions sent with every answer) are stored
  * once under "texts" and referenced as {"$text": "<fingerprint>"}. Phones in traces are already masked by the recorder. */
 export function rehearsalDownload(): { fileName: string; json: string } | null {
@@ -423,7 +424,7 @@ async function thumbtackLead(db: Db, phone: string, lead: ThumbtackLeadSpec) {
     messageHistory: JSON.stringify(history), lastMessageText: lead.firstText.slice(0, 255), lastMessageTs: sentAt, lastMessageRole: "assistant",
     messageCount: 1, createdAt: now, updatedAt: now } as any);
 }
-async function snapshot(db: Db, phone: string): Promise<Snapshot> {
+export async function snapshot(db: Db, phone: string): Promise<Snapshot> {
   const forms = [phone, phone.slice(2), phone.slice(1)];
   const list = sql.join(forms.map(v => sql`${v}`), sql`, `);
   const books = await q(db, sql`SELECT id, status, serviceId, recurrence, requestedLocalDate, requestedLocalTime, firstCleaningTotalCents, futureVisitTotalCents, extras FROM bookings WHERE customerPhone IN (${list}) ORDER BY id`);
@@ -460,7 +461,7 @@ async function changesFor(db: Db, sessionId: number) {
   }
   return { tasks, changes, pending };
 }
-async function runTurn(db: Db, port: number, c: TestCustomer, text: string): Promise<TurnResult> {
+export async function runTurn(db: Db, port: number, c: TestCustomer, text: string): Promise<TurnResult> {
   const started = Date.now(), messageId = await sendText(port, c.phone, text);
   let draft: any = null;
   for (let i = 0; i < 360 && !(draft && ["SENT", "DELIVERED", "FAILED", "DISMISSED"].includes(draft.status)); i++) { // the reply: up to 3 minutes

@@ -1,0 +1,209 @@
+/**
+ * STAGING ONLY: side-by-side sales comparison (owner-approved 2026-12-14, Phase 3). The same sales scenarios run against
+ *  - the CURRENT AI: through staging's real text pipeline, exactly as the AI rehearsal does (stagingRehearsal.runTurn), and
+ *  - the NEW tool-based salesperson (server/instinct/salesAgent), called directly with the conversation so far.
+ * Each side gets its own fictional customer (reserved fictional numbers, the rehearsal's own setup and cleanup), so the new
+ * agent's tools read real staging records: the Thumbtack request, bookings. The new agent sends nothing and writes nothing.
+ * Adaptive scenarios: the same simulated customer (persona and goal) answers each AI's actual texts.
+ * Then a blind grader (Claude, A/B in random order) scores both conversations. Admin-only, one run at a time, never together
+ * with an AI rehearsal or the Quo check, with a spending cap. Results live in memory (a redeploy clears them).
+ */
+import Anthropic from "@anthropic-ai/sdk";
+import { sql } from "drizzle-orm";
+import { aiTraceEvent, aiTraceUsage, currentAiTrace, estimateCostUsd, runWithAiTrace } from "./instinct/aiTrace";
+import { SALES_AGENT_MODEL, SALES_AGENT_NAME, createSalesAgentClient, runSalesAgentTurn, type SalesAgentEffort, type SalesAgentMessage } from "./instinct/salesAgent/agent";
+import { databaseSalesAgentReaders } from "./instinct/salesAgent/readers";
+import {
+  BLOCK, assertStagingRehearsalAllowed, claude, cleanupRehearsalRecords, helpers, makeCustomer, nextSimulatedCustomerText, numbersInUse, ownedPhones,
+  rehearsalTeam, runTurn, saveOwnedPhones, setOtherStagingCheck, stagingTestBusy, thumbtackOpening, type RehearsalScenario, type TestCustomer, type TurnResult,
+} from "./stagingRehearsal";
+import { GRADE_SCHEMA, gradePrompt, readGrade, sideMetrics, transcriptText, type CompareTurn, type Grade, type SideMetrics } from "./stagingSalesCompareEvaluation";
+
+export const COMPARE_CAP_USD = 25;
+const GRADER_MODEL = "claude-sonnet-5-5";
+const rowsOf = (result: unknown): any[] => Array.isArray(result) && Array.isArray(result[0]) ? result[0] : Array.isArray(result) ? result : [];
+type Db = { execute: (query: any) => Promise<any>; insert: any; select: any };
+
+export interface CompareSide { phone: string | null; turns: CompareTurn[]; metrics: SideMetrics | null; problem: string | null; bookingProposal?: Record<string, unknown> | null }
+export interface CompareItem {
+  scenarioId: string; title: string; group: string; status: "waiting" | "running" | "done" | "error" | "not_run";
+  simulatedCustomer: string | null; opening: string[]; current: CompareSide; next: CompareSide; grade: Grade | null; gradeProblem: string | null; seconds: number;
+}
+export interface CompareRun {
+  id: string; status: "running" | "finished" | "stopped"; startedAt: string; finishedAt: string | null; startedBy: string; effort: SalesAgentEffort;
+  capUsd: number; spentUsd: number; claudeCalls: number; warnings: string[]; items: CompareItem[]; cleanup: { deleted: number; leftovers: string[] } | null;
+}
+let current: CompareRun | null = null, last: CompareRun | null = null;
+
+/** The sales scenarios: every rehearsal scenario with a new customer (quotes, sales, adaptive, real-conversation replays). */
+export function salesScenarios(scenarios: RehearsalScenario[]) { return scenarios.filter(s => s.customer.kind === "new"); }
+export function salesCompareStatus() { return { running: current, last, capUsd: COMPARE_CAP_USD }; }
+
+export async function startSalesCompare(db: Db, scenarios: RehearsalScenario[], input: { scenarioIds: string[]; effort: SalesAgentEffort }, startedBy: string, port: number) {
+  assertStagingRehearsalAllowed();
+  if (current) throw new Error("A sales comparison is already running. Wait for it to finish.");
+  const busy = stagingTestBusy();
+  if (busy) throw new Error(busy);
+  if (process.env.STAGING_ALLOW_ANTHROPIC !== "true") throw new Error("Staging may not call Claude yet: set STAGING_ALLOW_ANTHROPIC=true in Railway's staging settings.");
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key?.trim()) throw new Error("ANTHROPIC_API_KEY is not set on staging.");
+  const chosen = salesScenarios(scenarios).filter(s => !input.scenarioIds.length || input.scenarioIds.includes(s.id));
+  if (!chosen.length) throw new Error("Choose at least one sales scenario.");
+  if (chosen.length * 2 > BLOCK.length) throw new Error("Too many scenarios for one comparison.");
+  const empty = (): CompareSide => ({ phone: null, turns: [], metrics: null, problem: null });
+  const run: CompareRun = { id: `compare-${Date.now()}`, status: "running", startedAt: new Date().toISOString(), finishedAt: null, startedBy, effort: input.effort,
+    capUsd: COMPARE_CAP_USD, spentUsd: 0, claudeCalls: 0, warnings: [], cleanup: null,
+    items: chosen.map(s => ({ scenarioId: s.id, title: s.title, group: s.group, status: "waiting", simulatedCustomer: null, opening: thumbtackOpening(s.customer),
+      current: empty(), next: empty(), grade: null, gradeProblem: null, seconds: 0 })) };
+  current = run;
+  // The rehearsal and the Quo check use the same fictional numbers and team: they refuse to start while this runs.
+  setOtherStagingCheck("A sales comparison is running. Wait for it to finish.");
+  void execute(db, chosen, run, port, createSalesAgentClient(key))
+    .catch(error => { run.warnings.push(`The comparison stopped: ${error instanceof Error ? error.message : String(error)}`); run.status = "stopped"; })
+    .finally(() => { run.finishedAt = new Date().toISOString(); if (run.status === "running") run.status = "finished"; last = run; current = null; setOtherStagingCheck(null);
+      console.log(`[staging-sales-compare] ${run.id} ${run.status}: ${run.items.length} scenarios, $${run.spentUsd.toFixed(2)}`); });
+  return { id: run.id, scenarios: chosen.length };
+}
+
+async function execute(db: Db, scenarios: RehearsalScenario[], run: CompareRun, port: number, client: ReturnType<typeof createSalesAgentClient>) {
+  const meter = claude(), startCost = meter.costUsd, startCalls = meter.calls;
+  const update = () => { run.spentUsd = Math.round((meter.costUsd - startCost) * 1000) / 1000; run.claudeCalls = meter.calls - startCalls; };
+  const watch = setInterval(() => { update(); if (run.spentUsd >= run.capUsd && !meter.stopReason) meter.stopReason = "REHEARSAL_SPENDING_CAP_REACHED"; }, 500);
+  const owned: string[] = [];
+  try {
+    const before = await ownedPhones(db);
+    if (before.length) { const done = await cleanupRehearsalRecords(db, before); if (!done.leftovers.length) await saveOwnedPhones(db, []); else run.warnings.push(`Earlier test records could not all be removed: ${done.leftovers.join(", ")}`); }
+    const inUse = await numbersInUse(db), free = BLOCK.filter(p => !inUse.has(p) && !before.includes(p));
+    if (free.length < run.items.length * 2) throw new Error("Not enough unused fictional test numbers. Use Clean up test records, then try again.");
+    const teamId = await rehearsalTeam(db);
+    const take = async () => { const phone = free.shift()!; owned.push(phone); await saveOwnedPhones(db, owned); return phone; };
+    const queue = [...run.items];
+    const worker = async () => {
+      for (let item = queue.shift(); item; item = queue.shift()) {
+        update();
+        if (run.spentUsd >= run.capUsd - 0.5) { item.status = "not_run"; item.gradeProblem = `Not run: the $${run.capUsd} spending cap was reached.`; continue; }
+        const scenario = scenarios.find(s => s.id === item.scenarioId)!;
+        item.status = "running";
+        const started = Date.now();
+        try {
+          await currentSide(db, port, scenario, item, await take(), teamId);
+          await newSide(db, scenario, item, await take(), teamId, client, run.effort);
+          item.current.metrics = sideMetrics(item.current.turns, scenario.truth);
+          item.next.metrics = sideMetrics(item.next.turns, scenario.truth);
+          await grade(scenario, item, client).catch(error => { item.gradeProblem = `The grader could not score it: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`; });
+          item.status = "done";
+        } catch (error) {
+          item.status = "error"; item.gradeProblem = `Could not run: ${error instanceof Error ? error.message : String(error)}`;
+        }
+        item.seconds = Math.round((Date.now() - started) / 1000);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  } finally {
+    clearInterval(watch);
+    if (meter.stopReason === "REHEARSAL_SPENDING_CAP_REACHED") meter.stopReason = null;
+    update();
+    try { run.cleanup = await cleanupRehearsalRecords(db, owned); if (!run.cleanup.leftovers.length) await saveOwnedPhones(db, []); }
+    catch (error) { run.warnings.push(`Cleanup failed: ${error instanceof Error ? error.message : String(error)}. Use Clean up test records.`); }
+  }
+}
+
+/** The customer's next text for an adaptive scenario (same simulated customer for both AIs). */
+async function simulatedNext(scenario: RehearsalScenario, sim: NonNullable<ReturnType<NonNullable<RehearsalScenario["simulated"]>>>, turns: CompareTurn[]) {
+  const asTurns = turns.map(t => ({ text: t.customer, replies: t.replies })) as unknown as TurnResult[];
+  return nextSimulatedCustomerText(sim, asTurns, { opening: thumbtackOpening(scenario.customer) });
+}
+
+/** The current AI, through the real staging pipeline (webhook → reply → simulated outgoing text). */
+async function currentSide(db: Db, port: number, scenario: RehearsalScenario, item: CompareItem, phone: string, teamId: number) {
+  const side = item.current;
+  side.phone = phone;
+  const ref = { current: null as TestCustomer | null }, h = helpers(ref);
+  const customer = await makeCustomer(db, scenario.customer, phone, teamId); ref.current = customer;
+  const sim = scenario.simulated?.(customer, h) ?? null;
+  item.simulatedCustomer = sim ? `${sim.persona} WANTS: ${sim.goal}` : null;
+  const add = (turn: TurnResult, simulated: boolean) => side.turns.push({ customer: turn.text, simulated, replies: turn.replies, latencyMs: turn.ai?.latencyMs ?? turn.seconds * 1000,
+    costUsd: turn.ai?.costUsd ?? 0, modelCalls: turn.ai?.modelCalls ?? 0, quotes: turn.ai?.quotes, traceIds: turn.ai?.traceIds ?? [],
+    error: turn.replies.length ? null : `${turn.replyStatus}${turn.replyError ? ` (${turn.replyError})` : ""}` });
+  for (const text of scenario.texts(customer, h)) add(await runTurn(db, port, customer, text), false);
+  for (let ended = false; sim && !ended && side.turns.length < sim.maxTexts && !claude().stopReason;) {
+    let next: { text: string | null; end: boolean };
+    try { next = await simulatedNext(scenario, sim, side.turns); } catch (error) { side.problem = `The simulated customer could not answer: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`; break; }
+    ended = next.end;
+    if (!next.text) break;
+    add(await runTurn(db, port, customer, next.text), true);
+  }
+}
+
+/** The new salesperson, called directly. Nothing is sent: its reply is what the customer would receive. */
+async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, phone: string, teamId: number, client: ReturnType<typeof createSalesAgentClient>, effort: SalesAgentEffort) {
+  const side = item.next;
+  side.phone = phone;
+  const ref = { current: null as TestCustomer | null }, h = helpers(ref);
+  const customer = await makeCustomer(db, scenario.customer, phone, teamId); ref.current = customer;
+  const sim = scenario.simulated?.(customer, h) ?? null;
+  const thumbtack = scenario.customer.kind === "new" ? scenario.customer.thumbtack : undefined;
+  const [session] = rowsOf(await db.execute(sql`SELECT id FROM conversation_sessions WHERE leadPhone = ${phone} AND leadSource = 'thumbtack' ORDER BY id DESC LIMIT 1`));
+  const sessionId = session ? Number(session.id) : null;
+  const readers = databaseSalesAgentReaders(db as any, phone, sessionId);
+  const history: SalesAgentMessage[] = thumbtack ? [{ from: "agent", text: thumbtack.firstText }] : [];
+  let verified: number[] = [];
+  const turn = async (text: string, simulated: boolean) => {
+    history.push({ from: "customer", text });
+    const started = Date.now();
+    let traceId: string | null = null;
+    try {
+      const reply = await runWithAiTrace({ agent: SALES_AGENT_NAME, sessionId, phone, inboundText: text }, async () => {
+        traceId = currentAiTrace()?.id ?? null;
+        return runSalesAgentTurn({ client, history: [...history], verifiedAmountsCents: verified, customerName: thumbtack?.name ?? null, effort,
+          context: { nowMs: Date.now(), readers },
+          trace: {
+            event: (kind, data) => aiTraceEvent(kind as any, kind === "tool_call" ? `tool: ${String(data.tool)}` : kind, data),
+            usage: (model, usage) => aiTraceUsage({ model, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0,
+              cacheWrite5mTokens: usage.cache_creation_input_tokens ?? 0, cacheWrite1hTokens: 0, latencyMs: 0 }),
+          } });
+      }, result => result.outcome);
+      verified = reply.verifiedAmountsCents;
+      if (reply.bookingProposal) side.bookingProposal = reply.bookingProposal;
+      const sent = reply.outcome === "reply" ? [reply.text] : [];
+      if (sent.length) history.push({ from: "agent", text: reply.text });
+      const cost = estimateCostUsd({ model: SALES_AGENT_MODEL, inputTokens: reply.usage.inputTokens, outputTokens: reply.usage.outputTokens, cacheReadTokens: reply.usage.cacheReadTokens,
+        cacheWrite5mTokens: reply.usage.cacheWriteTokens, cacheWrite1hTokens: 0, latencyMs: 0 }) ?? 0;
+      side.turns.push({ customer: text, simulated, replies: sent, held: reply.outcome === "held" ? { text: reply.text, problems: reply.problems } : null,
+        latencyMs: Date.now() - started, costUsd: Math.round(cost * 100000) / 100000, modelCalls: reply.modelCalls,
+        tools: reply.steps.filter(s => s.kind === "tool_call").map(s => String(s.detail.tool)), traceIds: traceId ? [traceId] : [], error: null });
+    } catch (error) {
+      side.turns.push({ customer: text, simulated, replies: [], latencyMs: Date.now() - started, costUsd: 0, modelCalls: 0, traceIds: traceId ? [traceId] : [],
+        error: error instanceof Error ? error.message.slice(0, 200) : String(error) });
+    }
+  };
+  for (const text of scenario.texts(customer, h)) await turn(text, false);
+  for (let ended = false; sim && !ended && side.turns.length < sim.maxTexts && !claude().stopReason;) {
+    let next: { text: string | null; end: boolean };
+    try { next = await simulatedNext(scenario, sim, side.turns); } catch (error) { side.problem = `The simulated customer could not answer: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`; break; }
+    ended = next.end;
+    if (!next.text) break;
+    await turn(next.text, true);
+  }
+}
+
+/** Blind grading: the two conversations as A and B in random order. */
+async function grade(scenario: RehearsalScenario, item: CompareItem, client: ReturnType<typeof createSalesAgentClient>) {
+  if (claude().stopReason) throw new Error("spending cap reached");
+  const aIs: "current" | "new" = Math.random() < 0.5 ? "current" : "new";
+  const text = (side: CompareSide) => transcriptText(item.opening.map(line => line.replace(/^You/, "Customer").replace(/^Maids in Black/, "Salesperson")), side.turns);
+  const [a, b] = aIs === "current" ? [text(item.current), text(item.next)] : [text(item.next), text(item.current)];
+  const { system, user } = gradePrompt({ scenario: scenario.title, customer: item.simulatedCustomer, truth: scenario.truth, a, b });
+  const message = await client.create({ model: GRADER_MODEL, max_tokens: 2000, output_config: { effort: "medium", format: { type: "json_schema", schema: GRADE_SCHEMA } },
+    system, messages: [{ role: "user", content: user }] } as Anthropic.MessageCreateParamsNonStreaming);
+  const raw = message.content.flatMap(block => block.type === "text" ? [block.text] : []).join("");
+  item.grade = readGrade(raw, aIs);
+}
+
+/** The current or last comparison as one JSON text to save (staging only). */
+export function salesCompareDownload(): { fileName: string; json: string } | null {
+  assertStagingRehearsalAllowed();
+  const run = current ?? last;
+  if (!run) return null;
+  return { fileName: `sales-compare-${run.id}.json`, json: JSON.stringify({ kind: "leadflow-staging-sales-compare", version: 1, exportedAt: new Date().toISOString(), run }) };
+}

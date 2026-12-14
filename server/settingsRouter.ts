@@ -558,6 +558,30 @@ export const settingsRouter = router({
     const rehearsal = await import("./stagingRehearsal");
     return rehearsal.rehearsalDownload();
   }),
+  /** STAGING ONLY (refused elsewhere): side-by-side sales comparison, current AI vs the new tool-based salesperson (2026-12-14). */
+  salesCompareStatus: adminAgentProcedure.query(async () => {
+    const rehearsal = await import("./stagingRehearsal");
+    try { rehearsal.assertStagingRehearsalAllowed(); } catch { return { available: false as const }; }
+    const { SCENARIOS } = await import("./stagingRehearsalScenarios");
+    const compare = await import("./stagingSalesCompare");
+    return { available: true as const, scenarios: rehearsal.rehearsalScenarioList(compare.salesScenarios(SCENARIOS)), ...compare.salesCompareStatus() };
+  }),
+  salesCompareStart: adminAgentProcedure.input(z.object({ scenarioIds: z.array(z.string().max(80)).max(100), effort: z.enum(["low", "medium", "high"]) }))
+    .mutation(async ({ input, ctx }) => {
+      const rehearsal = await import("./stagingRehearsal");
+      rehearsal.assertStagingRehearsalAllowed();
+      const db = await getDb();
+      if (!db) throw new Error("DB unavailable");
+      const { SCENARIOS } = await import("./stagingRehearsalScenarios");
+      const port = Number(ctx.req.socket.localPort);
+      if (!port) throw new Error("Could not find this server's port.");
+      const compare = await import("./stagingSalesCompare");
+      return compare.startSalesCompare(db as any, SCENARIOS, input, ctx.agent.agentName, port);
+    }),
+  salesCompareDownload: adminAgentProcedure.mutation(async () => {
+    const compare = await import("./stagingSalesCompare");
+    return compare.salesCompareDownload();
+  }),
   /** STAGING ONLY (refused elsewhere), admins: the AI Inspector (server/instinct/aiTrace.ts, 2026-12-13): what the AI was given,
    * its raw answers, errors, LeadFlow's checks and corrections, the quote, the final text, cost and time, for each customer text. */
   aiInspectorList: adminAgentProcedure.input(z.object({ phone: z.string().trim().max(30).optional(), limit: z.number().int().min(1).max(300).optional() }).optional())
