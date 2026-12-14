@@ -88,8 +88,8 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: CompareRun, 
         try {
           await currentSide(db, port, scenario, item, await take(), teamId);
           await newSide(db, scenario, item, await take(), teamId, client, run.effort);
-          item.current.metrics = sideMetrics(item.current.turns, scenario.truth);
-          item.next.metrics = sideMetrics(item.next.turns, scenario.truth);
+          item.current.metrics = sideMetrics(item.current.turns, scenario.truth, item.opening);
+          item.next.metrics = sideMetrics(item.next.turns, scenario.truth, item.opening);
           await grade(scenario, item, client).catch(error => { item.gradeProblem = `The grader could not score it: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`; });
           item.status = "done";
         } catch (error) {
@@ -199,6 +199,83 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
     if (!next.text) break;
     await turn(next.text, true);
   }
+}
+
+/** A saved comparison file (Download comparison) read back: only what grading needs, checked field by field. The conversations
+ * themselves are kept exactly as saved; nothing is rerun. */
+export function readSavedComparison(json: string): CompareRun {
+  let file: any;
+  try { file = JSON.parse(json); } catch { throw new Error("That file is not a saved sales comparison (not JSON)."); }
+  const run = file?.run;
+  if (file?.kind !== "leadflow-staging-sales-compare" || !run || !Array.isArray(run.items)) throw new Error("That file is not a saved sales comparison.");
+  const str = (value: unknown, max = 4000) => typeof value === "string" ? value.slice(0, max) : "";
+  const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : 0;
+  const turnOf = (t: any): CompareTurn => ({
+    customer: str(t?.customer), simulated: t?.simulated === true, replies: Array.isArray(t?.replies) ? t.replies.map((r: unknown) => str(r)) : [],
+    held: t?.held && typeof t.held.text === "string" ? { text: str(t.held.text), problems: Array.isArray(t.held.problems) ? t.held.problems.map((p: unknown) => str(p, 400)) : [] } : null,
+    latencyMs: num(t?.latencyMs), costUsd: num(t?.costUsd), modelCalls: num(t?.modelCalls),
+    tools: Array.isArray(t?.tools) ? t.tools.map((x: unknown) => str(x, 60)) : undefined,
+    toolCalls: Array.isArray(t?.toolCalls) ? t.toolCalls.map((c: any) => ({ tool: str(c?.tool, 60), input: c?.input ?? null, result: str(c?.result, 2000), recorded: c?.recorded === true })) : undefined,
+    corrections: Array.isArray(t?.corrections) ? t.corrections.map((c: unknown) => str(c, 600)) : [],
+    quotes: Array.isArray(t?.quotes) ? t.quotes.map((q: any) => ({ firstCleaningTotalCents: typeof q?.firstCleaningTotalCents === "number" ? q.firstCleaningTotalCents : null,
+      futureVisitTotalCents: typeof q?.futureVisitTotalCents === "number" ? q.futureVisitTotalCents : null })) : undefined,
+    traceIds: Array.isArray(t?.traceIds) ? t.traceIds.map((x: unknown) => str(x, 80)) : [], error: t?.error ? str(t.error, 400) : null,
+  });
+  const sideOf = (s: any): CompareSide => ({ phone: s?.phone ? str(s.phone, 30) : null, turns: Array.isArray(s?.turns) ? s.turns.slice(0, 60).map(turnOf) : [], metrics: null,
+    problem: s?.problem ? str(s.problem, 600) : null, bookingProposal: s?.bookingProposal && typeof s.bookingProposal === "object" ? s.bookingProposal : null });
+  return {
+    id: str(run.id, 80) || "compare-saved", status: "finished", startedAt: str(run.startedAt, 40), finishedAt: str(run.finishedAt, 40) || null, startedBy: str(run.startedBy, 120),
+    effort: (["low", "medium", "high"].includes(run.effort) ? run.effort : "medium") as SalesAgentEffort, capUsd: COMPARE_CAP_USD, spentUsd: num(run.spentUsd), claudeCalls: num(run.claudeCalls),
+    warnings: Array.isArray(run.warnings) ? run.warnings.map((w: unknown) => str(w, 600)) : [], cleanup: run.cleanup && typeof run.cleanup === "object" ? run.cleanup : null,
+    items: run.items.slice(0, 100).map((i: any): CompareItem => ({ scenarioId: str(i?.scenarioId, 80), title: str(i?.title, 200), group: str(i?.group, 80),
+      status: ["done", "error", "not_run"].includes(i?.status) ? i.status : "error", simulatedCustomer: i?.simulatedCustomer ? str(i.simulatedCustomer, 2000) : null,
+      opening: Array.isArray(i?.opening) ? i.opening.map((line: unknown) => str(line)) : [], current: sideOf(i?.current), next: sideOf(i?.next),
+      grade: null, gradeProblem: i?.gradeProblem && i?.status !== "done" ? str(i.gradeProblem, 600) : null, seconds: num(i?.seconds) })),
+  };
+}
+
+/** Grades a saved comparison again (owner, 2026-12-14: every grade failed because of the grader's schema): the saved conversations,
+ * unchanged, get today's figures and the blind grader. Only the grader calls Claude (about $0.03 a scenario), under the same cap. */
+export function startSalesCompareRegrade(scenarios: RehearsalScenario[], json: string, startedBy: string) {
+  assertStagingRehearsalAllowed();
+  if (current) throw new Error("A sales comparison is already running. Wait for it to finish.");
+  const busy = stagingTestBusy();
+  if (busy) throw new Error(busy);
+  if (process.env.STAGING_ALLOW_ANTHROPIC !== "true") throw new Error("Staging may not call Claude yet: set STAGING_ALLOW_ANTHROPIC=true in Railway's staging settings.");
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key?.trim()) throw new Error("ANTHROPIC_API_KEY is not set on staging.");
+  const saved = readSavedComparison(json);
+  const original = { spentUsd: saved.spentUsd, claudeCalls: saved.claudeCalls };
+  const run: CompareRun = { ...saved, id: `${saved.id.replace(/-regraded$/, "")}-regraded`, status: "running", startedAt: new Date().toISOString(), finishedAt: null, startedBy,
+    spentUsd: 0, claudeCalls: 0, warnings: [`Regraded from the saved file of ${saved.id} (conversations run ${saved.startedAt.slice(0, 16).replace("T", " ")} UTC; `
+      + `they cost $${original.spentUsd.toFixed(2)} and ${original.claudeCalls} Claude calls then). The conversations were not rerun; the spending shown is for grading only.`,
+      ...saved.warnings.filter(w => !w.startsWith("Regraded from"))] };
+  for (const item of run.items) {
+    const scenario = scenarios.find(s => s.id === item.scenarioId);
+    if (!scenario) { if (item.status === "done") { item.status = "error"; item.gradeProblem = "This scenario no longer exists, so it was not regraded."; } continue; }
+    if (item.status !== "done") continue;
+    item.current.metrics = sideMetrics(item.current.turns, scenario.truth, item.opening);
+    item.next.metrics = sideMetrics(item.next.turns, scenario.truth, item.opening);
+  }
+  current = run;
+  setOtherStagingCheck("A sales comparison is being regraded. Wait for it to finish.");
+  const client = createSalesAgentClient(key);
+  const meter = claude(), startCost = meter.costUsd, startCalls = meter.calls;
+  const update = () => { run.spentUsd = Math.round((meter.costUsd - startCost) * 1000) / 1000; run.claudeCalls = meter.calls - startCalls; };
+  const watch = setInterval(() => { update(); if (run.spentUsd >= run.capUsd && !meter.stopReason) meter.stopReason = "REHEARSAL_SPENDING_CAP_REACHED"; }, 500);
+  const queue = run.items.filter(item => item.status === "done");
+  const worker = async () => {
+    for (let item = queue.shift(); item; item = queue.shift()) {
+      const scenario = scenarios.find(s => s.id === item.scenarioId)!;
+      await grade(scenario, item, client).catch(error => { item.gradeProblem = `The grader could not score it: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`; });
+    }
+  };
+  void Promise.all([worker(), worker(), worker()])
+    .catch(error => { run.warnings.push(`Regrading stopped: ${error instanceof Error ? error.message : String(error)}`); run.status = "stopped"; })
+    .finally(() => { clearInterval(watch); if (meter.stopReason === "REHEARSAL_SPENDING_CAP_REACHED") meter.stopReason = null; update();
+      run.finishedAt = new Date().toISOString(); if (run.status === "running") run.status = "finished"; last = run; current = null; setOtherStagingCheck(null);
+      console.log(`[staging-sales-compare] ${run.id} ${run.status}: regraded ${run.items.length} scenarios, $${run.spentUsd.toFixed(2)}`); });
+  return { id: run.id, scenarios: run.items.filter(i => i.status === "done").length };
 }
 
 /** Blind grading: the two conversations as A and B in random order. */

@@ -1,8 +1,8 @@
 /** STAGING ONLY: offline tests for the sales comparison (no network, no database, no keys). */
 import { afterEach, describe, expect, it } from "vitest";
 import { SCENARIOS } from "./stagingRehearsalScenarios";
-import { salesCompareDownload, salesCompareStatus, salesScenarios, startSalesCompare, toolResultSummary } from "./stagingSalesCompare";
-import { amountsIn, bookingReadiness, expectedPrice, GRADE_KEYS, OPTIONAL_GRADE_KEYS, gradePrompt, questionsOf, readGrade, sideMetrics, transcriptText, validAmounts, type CompareTurn } from "./stagingSalesCompareEvaluation";
+import { readSavedComparison, salesCompareDownload, salesCompareStatus, salesScenarios, startSalesCompare, startSalesCompareRegrade, toolResultSummary } from "./stagingSalesCompare";
+import { amountsIn, bookingReadiness, classifyAmounts, describeAmount, expectedPrice, frequencyNear, GRADE_KEYS, GRADE_SCHEMA, OPTIONAL_GRADE_KEYS, gradePrompt, questionsOf, readGrade, sideMetrics, transcriptText, validAmounts, type CompareTurn } from "./stagingSalesCompareEvaluation";
 import { setOtherStagingCheck } from "./stagingRehearsal";
 
 const turn = (customer: string, reply: string | null, extra: Partial<CompareTurn> = {}): CompareTurn =>
@@ -61,6 +61,55 @@ describe("sales comparison: figures (same rules for both AIs)", () => {
     expect(long.endsWith("…")).toBe(true);
   });
 
+  it("sorts every amount told: correct, preliminary, alternative, another size or scope, not on the price list", () => {
+    // Tina-like: deep 1 bed / 1 bath with 16 windows = $387 ($227 before the windows).
+    const tina = { serviceId: "deep", bedrooms: 1, bathrooms: 1, extras: [{ id: "interior-windows", quantity: 16 }] };
+    expect(expectedPrice(tina).firstCents).toBe(38700);
+    const turns = [
+      turn("Deep clean, just the first floor and the powder room of my 2 bed 2 bath", "For your 2 bed / 2 bath home a deep clean is $323. Regular: weekly $258, biweekly $274, monthly $291."),
+      turn("16 windows", "Deep cleaning for the rooms you want is $227 before the windows, $387 with the 16 windows. A standard clean would be $151 + windows."),
+      turn("and if I add the fridge?", "With the inside fridge it's $432. Our special: $123.45!"),
+    ];
+    const kinds = Object.fromEntries(classifyAmounts(turns, tina).map(a => [a.amount, a.kind]));
+    expect(kinds).toEqual({ $323: "other_size", $258: "other_size", $274: "other_size", $291: "other_size", $227: "preliminary", $387: "correct", $151: "alternative",
+      $432: "alternative", "$123.45": "invalid" });
+    const checks = classifyAmounts(turns, tina);
+    expect(checks.find(a => a.amount === "$323")?.what).toMatch(/deep, 2 bed \/ 2 bath, first cleaning — request is 1 bed \/ 1 bath; the customer did mention this size/);
+    expect(checks.find(a => a.amount === "$274")?.what).toMatch(/each biweekly cleaning/);
+    expect(checks.find(a => a.amount === "$432")?.what).toMatch(/Inside Fridge/);
+    expect(sideMetrics(turns, tina).wrongAmounts).toEqual(["$123.45"]); // only amounts the price list can't produce
+  });
+
+  it("an amount the new agent got from get_price is described by that call's own options and marked as from the engine", () => {
+    const tina = { serviceId: "deep", bedrooms: 1, bathrooms: 1 };
+    const call = { tool: "get_price", input: { service: "standard", bedrooms: 1, bathrooms: 1, extras: [{ id: "wipe-walls-room", quantity: 1 }] }, result: '{"firstCleaning":"$209"}' };
+    const [walls, without] = classifyAmounts([turn("walls too", "Standard with the walls is $209, $189 without.", { toolCalls: [call] })], tina);
+    expect(walls).toMatchObject({ amount: "$209", kind: "alternative", fromEngine: true });
+    expect(walls.what).toMatch(/standard, 1 bed \/ 1 bath, first cleaning, with Wipe Walls/);
+    expect(without.what).toBe("standard, 1 bed / 1 bath, first cleaning");
+    expect(describeAmount(20900, tina, { priceInputs: [call.input] })).toMatchObject({ serviceId: "standard", extras: [{ id: "wipe-walls-room", quantity: 1 }] });
+    expect(frequencyNear("Weekly: $258, biweekly $274 or $291 monthly", 27400)).toBe("biweekly");
+    expect(frequencyNear("Weekly: $258, biweekly $274 or $291 monthly", 29100)).toBe("biweekly"); // nearest word before wins
+    expect(frequencyNear("It is $291", 29100)).toBeNull();
+  });
+
+  it("the correct amount priced for another size is a coincidence, not the correct price (Tina, Dec 14)", () => {
+    const tina = { serviceId: "deep", bedrooms: 1, bathrooms: 1, extras: [{ id: "interior-windows", quantity: 16 }] }; // $387
+    const call = { tool: "get_price", input: { service: "deep", bedrooms: 2, bathrooms: 2, condition: 7 }, result: '{"firstCleaning":"$387"}' };
+    const m = sideMetrics([turn("price?", "For your 2 bed, 2 bath at about a 7 it's $387.", { toolCalls: [call] })], tina);
+    expect(m.toldExpectedPrice).toBe(false);
+    expect(m.amounts[0]).toMatchObject({ amount: "$387", kind: "other_size", fromEngine: true });
+    expect(m.amounts[0].what).toMatch(/deep, 2 bed \/ 2 bath, condition 7, first cleaning — request is 1 bed \/ 1 bath/);
+    expect(sideMetrics([turn("price?", "It's $387 with the 16 windows.")], tina).toldExpectedPrice).toBe(true);
+  });
+
+  it("repeats show what was repeated and where it was said first", () => {
+    const turns = [turn("hi", "We bring all supplies and equipment for every cleaning. What day works?"), turn("ok", "Thanks! We bring all supplies and equipment for every cleaning. What day works?")];
+    expect(sideMetrics(turns, undefined).repeats).toEqual([
+      { kind: "question", text: "What day works?", atText: 2, earlier: "What day works?", earlierAtText: 1 },
+      { kind: "line", text: "We bring all supplies and equipment for every cleaning.", atText: 2, earlier: "We bring all supplies and equipment for every cleaning.", earlierAtText: 1 }]);
+  });
+
   it("reads amounts and questions", () => {
     expect(amountsIn("$1,259 and $45.5")).toEqual([125900, 4550]);
     expect(questionsOf("Great. Which day? And what time works?")).toEqual(["Which day?", "And what time works?"]);
@@ -91,6 +140,17 @@ describe("sales comparison: blind grader", () => {
     const { system } = gradePrompt({ scenario: "s", customer: "c", truth, a: "A", b: "B" });
     expect(system).toMatch(/never reward or penali[sz]e/i);
   });
+
+  it("the grader's schema uses no minimum/maximum (structured outputs refuse them: every grade failed on 2026-12-14)", () => {
+    expect(JSON.stringify(GRADE_SCHEMA)).not.toMatch(/minimum|maximum/);
+    expect(Object.keys((GRADE_SCHEMA.properties.a as any).properties)).toEqual([...GRADE_KEYS]);
+  });
+
+  it("tells the grader the addresses are fictional and the service area must not count either way", () => {
+    const { system } = gradePrompt({ scenario: "s", customer: "c", truth, a: "A", b: "B" });
+    expect(system).toMatch(/fictional/i);
+    expect(system).toMatch(/Never reward or penalize a salesperson for mentioning or not mentioning the service area/);
+  });
 });
 
 describe("sales comparison: scope and safety", () => {
@@ -103,9 +163,24 @@ describe("sales comparison: scope and safety", () => {
     expect(list.map(s => s.id)).toEqual(expect.arrayContaining(["v6-nicole", "sales5-quick-price", "adaptive-inquiry-to-booking", "regression-tina-price-not-booking"]));
   });
 
+  it("reads a saved comparison back for regrading: conversations kept exactly, old grades dropped, other files refused", () => {
+    expect(() => readSavedComparison("not json")).toThrow(/not JSON/);
+    expect(() => readSavedComparison(JSON.stringify({ kind: "leadflow-staging-rehearsal", run: { items: [] } }))).toThrow(/not a saved sales comparison/);
+    const side = { phone: "+15550000001", turns: [{ customer: "hi", simulated: false, replies: ["Hello! A standard clean is $319."], latencyMs: 3000, costUsd: 0.01, modelCalls: 2,
+      toolCalls: [{ tool: "get_price", input: { service: "standard", bedrooms: 3, bathrooms: 2 }, result: "{}", recorded: false }], traceIds: ["t1"], corrections: [] }], metrics: { old: true }, problem: null };
+    const saved = readSavedComparison(JSON.stringify({ kind: "leadflow-staging-sales-compare", version: 1, report: "text", run: { id: "compare-1", status: "finished", startedAt: "2026-12-14T10:00:00Z",
+      effort: "medium", spentUsd: 2.63, claudeCalls: 441, warnings: [], items: [{ scenarioId: "v6-nicole", title: "Nicole", group: "Real", status: "done", opening: ["You: hi"],
+        current: side, next: side, grade: { winner: "new" }, gradeProblem: "The grader could not score it: 400", seconds: 40 }] } }));
+    expect(saved.items[0]).toMatchObject({ scenarioId: "v6-nicole", status: "done", grade: null, gradeProblem: null, opening: ["You: hi"] });
+    expect(saved.items[0].next.turns[0]).toMatchObject({ customer: "hi", replies: ["Hello! A standard clean is $319."], toolCalls: [{ tool: "get_price" }], traceIds: ["t1"] });
+    expect(saved.items[0].current.metrics).toBeNull();
+    expect(saved).toMatchObject({ id: "compare-1", spentUsd: 2.63, claudeCalls: 441 });
+  });
+
   it("refuses outside staging (never production or Preview)", async () => {
     await expect(startSalesCompare({} as any, SCENARIOS, { scenarioIds: [], effort: "medium" }, "test", 1)).rejects.toThrow(/staging site only/);
     expect(() => salesCompareDownload()).toThrow(/staging site only/);
+    expect(() => startSalesCompareRegrade(SCENARIOS, "{}", "test")).toThrow(/staging site only/);
     expect(salesCompareStatus().running).toBeNull();
   });
 });

@@ -578,6 +578,15 @@ export const settingsRouter = router({
       const compare = await import("./stagingSalesCompare");
       return compare.startSalesCompare(db as any, SCENARIOS, input, ctx.agent.agentName, port);
     }),
+  /** STAGING ONLY: grade a downloaded comparison file again (figures + blind grader) without rerunning the conversations. */
+  salesCompareRegrade: adminAgentProcedure.input(z.object({ json: z.string().min(2).max(30_000_000) }))
+    .mutation(async ({ input, ctx }) => {
+      const rehearsal = await import("./stagingRehearsal");
+      rehearsal.assertStagingRehearsalAllowed();
+      const { SCENARIOS } = await import("./stagingRehearsalScenarios");
+      const compare = await import("./stagingSalesCompare");
+      return compare.startSalesCompareRegrade(SCENARIOS, input.json, ctx.agent.agentName);
+    }),
   salesCompareDownload: adminAgentProcedure.mutation(async () => {
     const compare = await import("./stagingSalesCompare");
     return compare.salesCompareDownload();

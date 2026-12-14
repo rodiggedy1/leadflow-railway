@@ -13,9 +13,12 @@ type ToolCall = { tool: string; input: unknown; result: string; recorded?: boole
 type Turn = { customer: string; simulated: boolean; replies: string[]; held?: { text: string; problems: string[] } | null; latencyMs: number; costUsd: number;
   modelCalls: number; tools?: string[]; toolCalls?: ToolCall[]; corrections?: string[]; traceIds: string[]; error?: string | null };
 type Booking = { kind: "booked" | "ready" | null; atText: number | null; details: string | null; mismatches: string[] };
+type AmountKind = "correct" | "preliminary" | "alternative" | "other_size" | "invalid";
+type AmountCheck = { amount: string; atText: number; kind: AmountKind; what: string; fromEngine: boolean };
+type Repeat = { kind: "question" | "line"; text: string; atText: number; earlier: string; earlierAtText: number };
 type Metrics = { texts: number; unanswered: number; held: number; corrected?: number; toolCalls?: number; booking?: Booking; firstPriceAtText: number | null;
   expectedPrice: string | null; toldExpectedPrice: boolean | null; wrongAmounts: string[]; questionsPerReply: number; repeatedQuestions: string[]; repeatedLines: string[];
-  averageSeconds: number; slowestSeconds: number; costUsd: number; modelCalls: number };
+  amounts?: AmountCheck[]; repeats?: Repeat[]; averageSeconds: number; slowestSeconds: number; costUsd: number; modelCalls: number };
 type Side = { phone: string | null; turns: Turn[]; metrics: Metrics | null; problem: string | null; bookingProposal?: Record<string, unknown> | null };
 type ScoreKey = "pricingAccuracy" | "priceSpeed" | "answersQuestions" | "usesKnownInfo" | "corrections" | "objectionHandling" | "noRepetition" | "bookingReadiness"
   | "salesEffectiveness" | "naturalness" | "overall";
@@ -36,6 +39,10 @@ const OPTIONAL: ScoreKey[] = ["corrections", "objectionHandling"];
 const avg = (values: number[]) => values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length * 10) / 10 : null;
 const fmt = (value: number | null, suffix = "") => value === null ? "–" : `${value}${suffix}`;
 const scoreOf = (scores: Scores, key: ScoreKey): number[] => { const v = scores[key]; return typeof v !== "number" || (OPTIONAL.includes(key) && v === 0) ? [] : [v]; };
+const AMOUNT_LABELS: Record<AmountKind, string> = { correct: "correct price", preliminary: "preliminary (before condition/extras)", alternative: "alternative option",
+  other_size: "price for another size or scope", invalid: "NOT on the price list" };
+const amountLine = (a: AmountCheck) => `${a.amount} (text ${a.atText}): ${AMOUNT_LABELS[a.kind]} — ${a.what}${a.fromEngine ? " [from the pricing engine]" : ""}`;
+const repeatLine = (r: Repeat) => `text ${r.atText} ${r.kind === "question" ? "asks again" : "repeats"}: "${r.text}" — earlier (text ${r.earlierAtText}): "${r.earlier}"`;
 const bookingText = (b: Booking | undefined) => !b?.kind ? "none" : `${b.kind === "booked" ? "booked (real)" : "ready, recorded for the team (read-only)"} at text ${b.atText}`
   + `${b.details ? ` — ${b.details}` : ""}${b.mismatches.length ? ` — DIFFERS: ${b.mismatches.join("; ")}` : ""}`;
 
@@ -48,6 +55,7 @@ export function compareTotals(items: Item[], side: "current" | "next") {
     conversations: done.length,
     correctPrice: `${priced.filter(x => x.toldExpectedPrice).length}/${priced.length}`,
     wrongAmounts: m.reduce((n, x) => n + x.wrongAmounts.length, 0),
+    amountKinds: Object.fromEntries((Object.keys(AMOUNT_LABELS) as AmountKind[]).map(kind => [kind, m.reduce((n, x) => n + (x.amounts ?? []).filter(a => a.kind === kind).length, 0)])) as Record<AmountKind, number>,
     firstPriceAtText: avg(m.flatMap(x => x.firstPriceAtText === null ? [] : [x.firstPriceAtText])),
     neverPriced: m.filter(x => x.firstPriceAtText === null).length,
     questionsPerReply: avg(m.map(x => x.questionsPerReply)),
@@ -75,9 +83,10 @@ function sideLines(name: string, side: Side, opening: string[]): string[] {
       ...(t.corrections ?? []).map(c => `  [LeadFlow check: ${c}]`),
       ...(t.toolCalls ?? []).map(c => `  [tool ${c.tool} ${JSON.stringify(c.input)} → ${c.result}]`),
       `  (${(t.latencyMs / 1000).toFixed(1)}s, $${t.costUsd.toFixed(4)}, ${t.modelCalls} AI call(s)${t.traceIds.length ? `, trace ${t.traceIds.map(id => id.slice(0, 8)).join(" ")}` : ""})`]),
-    ...(m ? [`  Figures: first price at text ${fmt(m.firstPriceAtText)}; correct price ${m.expectedPrice ?? "n/a"} told: ${m.toldExpectedPrice === null ? "n/a" : m.toldExpectedPrice ? "yes" : "NO"}; wrong amounts: ${m.wrongAmounts.join(", ") || "none"}; ` +
+    ...(m ? [`  Figures: first price at text ${fmt(m.firstPriceAtText)}; correct price ${m.expectedPrice ?? "n/a"} told: ${m.toldExpectedPrice === null ? "n/a" : m.toldExpectedPrice ? "yes" : "NO"}; amounts not on the price list: ${m.wrongAmounts.join(", ") || "none"}; ` +
       `${m.questionsPerReply} questions/reply; repeated questions ${m.repeatedQuestions.length}; repeated lines ${m.repeatedLines.length}; unanswered ${m.unanswered}; held ${m.held}; ` +
       `checks caught ${m.corrected ?? 0}; tool calls ${m.toolCalls ?? 0}; ${m.averageSeconds}s avg, slowest ${m.slowestSeconds}s; $${m.costUsd.toFixed(3)}`,
+      ...(m.amounts ?? []).map(a => `  Amount ${amountLine(a)}`), ...(m.repeats ?? []).map(r => `  Repeat: ${repeatLine(r)}`),
       `  Booking: ${bookingText(m.booking)}`] : []),
     ...(side.problem ? [`  Problem: ${side.problem}`] : [])];
 }
@@ -88,7 +97,9 @@ export function salesCompareReport(run: Run): string {
   const row = (label: string, a: unknown, b: unknown) => `${label}: current ${a} | new ${b}`;
   return [`SALES COMPARISON ${run.id} (${run.status}, new agent effort ${run.effort}) — $${run.spentUsd.toFixed(2)} of $${run.capUsd}, ${run.claudeCalls} Claude calls`,
     row("Conversations", c.conversations, n.conversations), row("Blind grader wins", c.wins, n.wins),
-    row("Correct price told", c.correctPrice, n.correctPrice), row("Wrong $ amounts", c.wrongAmounts, n.wrongAmounts),
+    row("Correct price told", c.correctPrice, n.correctPrice), row("$ amounts NOT on the price list", c.amountKinds.invalid, n.amountKinds.invalid),
+    row("Prices for another size or scope", c.amountKinds.other_size, n.amountKinds.other_size),
+    row("Alternative / preliminary prices (legitimate)", `${c.amountKinds.alternative} / ${c.amountKinds.preliminary}`, `${n.amountKinds.alternative} / ${n.amountKinds.preliminary}`),
     row("Avg text of first price", fmt(c.firstPriceAtText), fmt(n.firstPriceAtText)), row("Never gave a price", c.neverPriced, n.neverPriced),
     row("Questions per reply", fmt(c.questionsPerReply), fmt(n.questionsPerReply)), row("Repeated questions", c.repeatedQuestions, n.repeatedQuestions),
     row("Repeated lines", c.repeatedLines, n.repeatedLines), row("Unanswered texts", `${c.unanswered}/${c.texts}`, `${n.unanswered}/${n.texts} (held ${n.held})`),
@@ -123,10 +134,12 @@ function Conversation({ name, side, opening, trace, setTrace }: { name: string; 
       {t.traceIds.includes(trace ?? "") && <div style={box}><InspectorTraceView id={trace!} /></div>}
     </div>)}
     {m && <div style={{ fontSize: 12, marginTop: 6 }}>First price at text {fmt(m.firstPriceAtText)} · correct price {m.expectedPrice ?? "n/a"}: {m.toldExpectedPrice === null ? "n/a" : m.toldExpectedPrice ? "told ✓" : "NOT told ✗"}
-      {m.wrongAmounts.length ? <span style={{ color: "#b91c1c" }}> · wrong amounts: {m.wrongAmounts.join(", ")}</span> : null} · {m.questionsPerReply} questions/reply
+      {m.wrongAmounts.length ? <span style={{ color: "#b91c1c" }}> · not on the price list: {m.wrongAmounts.join(", ")}</span> : null} · {m.questionsPerReply} questions/reply
       {m.repeatedQuestions.length ? <span style={{ color: "#b45309" }}> · repeated questions: {m.repeatedQuestions.length}</span> : null}
       {m.repeatedLines.length ? <span style={{ color: "#b45309" }}> · repeated lines: {m.repeatedLines.length}</span> : null} · {m.averageSeconds}s avg, slowest {m.slowestSeconds}s · ${m.costUsd.toFixed(3)}
-      <br />Booking: {bookingText(m.booking)}</div>}
+      <br />Booking: {bookingText(m.booking)}
+      {!!m.amounts?.length && <details><summary>Prices told ({m.amounts.length})</summary>{m.amounts.map((a, j) => <div key={j} style={{ color: a.kind === "invalid" ? "#b91c1c" : a.kind === "other_size" ? "#b45309" : undefined }}>{amountLine(a)}</div>)}</details>}
+      {!!m.repeats?.length && <details><summary>Repeats ({m.repeats.length})</summary>{m.repeats.map((r, j) => <div key={j} style={{ marginTop: 2 }}>{repeatLine(r)}</div>)}</details>}</div>}
     {side.bookingProposal && <div style={{ fontSize: 12 }}>Booking request recorded for the team (nothing booked): {JSON.stringify(side.bookingProposal)}</div>}
     {side.problem && <div style={{ color: "#b45309", fontSize: 12 }}>{side.problem}</div>}
   </div>;
@@ -138,6 +151,12 @@ export default function StagingSalesComparePanel() {
   const refresh = () => void utils.settings.salesCompareStatus.invalidate();
   const start = trpc.settings.salesCompareStart.useMutation({ onSuccess: refresh, onError: e => toast.error(e.message) });
   const download = trpc.settings.salesCompareDownload.useMutation();
+  const regrade = trpc.settings.salesCompareRegrade.useMutation({ onSuccess: r => { toast.success(`Regrading ${r.scenarios} saved conversations`); refresh(); }, onError: e => toast.error(e.message) });
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    if (!confirm(`Grade the saved conversations in ${file.name} again? Nothing is rerun; only the grader calls Claude (about $1 for 23 scenarios). This replaces the comparison shown here, so download it first if you still need it.`)) return;
+    regrade.mutate({ json: await file.text() });
+  };
   const [chosen, setChosen] = useState<string[]>([]);
   const [effort, setEffort] = useState<"low" | "medium" | "high">("medium");
   const [open, setOpen] = useState<string | null>(null);
@@ -147,7 +166,7 @@ export default function StagingSalesComparePanel() {
   const groups = useMemo(() => Array.from(new Set(scenarios.map(s => s.group))), [scenarios]);
   if (!data?.available) return null;
   const run: Run | null = data.running ?? data.last ?? null;
-  const busy = !!data.running || start.isPending;
+  const busy = !!data.running || start.isPending || regrade.isPending;
   const count = chosen.length || scenarios.length;
   const totals = run ? [compareTotals(run.items, "current"), compareTotals(run.items, "next")] as const : null;
   const copy = async () => { if (!run) return; try { await navigator.clipboard.writeText(salesCompareReport(run)); toast.success("Report copied"); } catch { toast.error("Could not copy"); } };
@@ -180,6 +199,8 @@ export default function StagingSalesComparePanel() {
           {busy ? "Running…" : `Run comparison (${count})`}</button>
         {run && <button type="button" className="settings-quiet" onClick={() => void copy()}>Copy report</button>}
         {run && <button type="button" className="settings-quiet" disabled={!!data.running || download.isPending} onClick={() => void save()}>{download.isPending ? "Preparing…" : "Download comparison"}</button>}
+        <label className="settings-quiet" style={{ cursor: busy ? "default" : "pointer" }}>{regrade.isPending ? "Uploading…" : "Regrade a saved comparison…"}
+          <input type="file" accept="application/json,.json" disabled={busy} style={{ display: "none" }} onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} /></label>
       </div>
       {run && totals && <div style={box}>
         <b>{data.running ? <><Loader2 size={14} className="animate-spin" style={{ display: "inline" }} /> Running</> : run.status === "stopped" ? "Stopped" : "Last comparison"}: </b>
@@ -190,7 +211,9 @@ export default function StagingSalesComparePanel() {
           <tbody>{([
             ["Blind grader wins", totals[0].wins, totals[1].wins],
             ["Correct price told", totals[0].correctPrice, totals[1].correctPrice],
-            ["Wrong $ amounts", totals[0].wrongAmounts, totals[1].wrongAmounts],
+            ["$ amounts NOT on the price list", totals[0].amountKinds.invalid, totals[1].amountKinds.invalid],
+            ["Prices for another size or scope", totals[0].amountKinds.other_size, totals[1].amountKinds.other_size],
+            ["Alternative / preliminary prices (legitimate)", `${totals[0].amountKinds.alternative} / ${totals[0].amountKinds.preliminary}`, `${totals[1].amountKinds.alternative} / ${totals[1].amountKinds.preliminary}`],
             ["Text of first price (avg)", fmt(totals[0].firstPriceAtText), fmt(totals[1].firstPriceAtText)],
             ["Never gave a price", totals[0].neverPriced, totals[1].neverPriced],
             ["Questions per reply", fmt(totals[0].questionsPerReply), fmt(totals[1].questionsPerReply)],

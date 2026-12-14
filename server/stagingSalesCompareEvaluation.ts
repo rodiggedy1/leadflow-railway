@@ -31,8 +31,10 @@ export interface SideMetrics {
   /** 1-based number of the customer text whose reply first stated a $ price; null if never. */ firstPriceAtText: number | null;
   /** The request's correct first-cleaning price (from the pricing engine) and whether the customer was told it. */
   expectedPrice: string | null; toldExpectedPrice: boolean | null;
-  /** $ amounts the customer was told that the pricing engine can't produce for this home. */ wrongAmounts: string[];
+  /** $ amounts the customer was told that the pricing engine can't produce for any home size or option ("invalid" below). */ wrongAmounts: string[];
+  /** Every $ amount the customer was told (first time it appeared), with what it is a price for. */ amounts: AmountCheck[];
   questionsPerReply: number; repeatedQuestions: string[]; repeatedLines: string[];
+  /** The repeated questions and lines with the earlier text they repeat. */ repeats: Repeat[];
   averageSeconds: number; slowestSeconds: number; costUsd: number; modelCalls: number;
 }
 
@@ -67,6 +69,201 @@ export function validAmounts(truth: PricingTruth, customerNumbers: number[] = []
   for (const extra of Object.values(PUBLIC_BOOKING_PRICED_EXTRAS)) quantities.forEach(quantity => valid.add(extra.unitPrice * quantity * 100));
   for (const extra of truth.extras ?? []) { const unit = PUBLIC_BOOKING_PRICED_EXTRAS[extra.id]?.unitPrice; if (unit) valid.add(unit * extra.quantity * 100); }
   return valid;
+}
+
+/** What a $ amount told to the customer is (owner, 2026-12-14: tell real mistakes apart from legitimate other quotes):
+ *  - correct: the correct price for the request (first cleaning or each regular cleaning);
+ *  - preliminary: the requested service and size, before the condition or the requested extras were included;
+ *  - alternative: the same home with another service, frequency, condition or extras, an extra's own price, or hourly;
+ *  - other_size: a price-list price for a different number of bedrooms or bathrooms than the request (for example the
+ *    whole home when only some rooms are to be cleaned, or a size the customer later corrected);
+ *  - invalid: the pricing engine can't produce it for any home size or option. */
+export type AmountKind = "correct" | "preliminary" | "alternative" | "other_size" | "invalid";
+export interface AmountCheck {
+  amount: string; atText: number; kind: AmountKind;
+  /** What it is a price for (the closest match in the price list to the request). */ what: string;
+  /** The AI's pricing engine gave this amount in this or an earlier text (LeadFlow's quote, or the new agent's get_price). */ fromEngine: boolean;
+}
+export interface Repeat { kind: "question" | "line"; text: string; atText: number; earlier: string; earlierAtText: number }
+
+const SERVICES = ["standard", "deep", "moveout"] as const;
+const FREQUENCIES = ["weekly", "biweekly", "monthly"] as const;
+type PriceOption = { serviceId: string; bedrooms: number; bathrooms: number; condition: number; frequency: string | null; extras: Array<{ id: string; quantity: number }>;
+  part: "first" | "regular"; hourly?: string; addOn?: string; extrasNamed?: boolean };
+const extrasLabel = (extras: Array<{ id: string; quantity: number }>) => extras.map(e => `${PUBLIC_BOOKING_PRICED_EXTRAS[e.id]?.label ?? e.id}${e.quantity > 1 ? ` ×${e.quantity}` : ""}`).join(" + ");
+const sameExtras = (a: Array<{ id: string; quantity: number }>, b: Array<{ id: string; quantity: number }>) =>
+  a.map(e => `${e.id}×${e.quantity}`).sort().join() === b.map(e => `${e.id}×${e.quantity}`).sort().join();
+const sizeText = (bedrooms: number, bathrooms: number) => `${bedrooms === 0 ? "studio" : `${bedrooms} bed`} / ${bathrooms} bath`;
+
+const priceIndexes = new Map<string, Map<number, PriceOption[]>>();
+/** Every first-cleaning and regular-cleaning price on the price list (any service, size, condition, frequency; with or without
+ * the request's extras) and the hourly prices, by amount. Cached per request. */
+function priceIndex(truth: PricingTruth): Map<number, PriceOption[]> {
+  const key = JSON.stringify(truth);
+  const cached = priceIndexes.get(key);
+  if (cached) return cached;
+  const index = new Map<number, PriceOption[]>();
+  const add = (cents: number | null, option: PriceOption) => { if (cents === null || cents <= 0) return; const list = index.get(cents) ?? []; list.push(option); index.set(cents, list); };
+  const snapshot = (serviceId: string, bedrooms: number, bathrooms: number, condition: number, extras: PriceOption["extras"], recurrence: string) =>
+    createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: serviceId as any, bedrooms, bathrooms, homeType: "House", condition, maidCount: 1, hourCount: 1, extras, recurrence: recurrence as any }).breakdown;
+  for (const extras of truth.extras?.length ? [[], truth.extras] : [[]]) for (const serviceId of SERVICES) for (let bedrooms = 0; bedrooms <= 7; bedrooms++) for (let bathrooms = 1; bathrooms <= 7; bathrooms++) {
+    for (let condition = 5; condition <= 10; condition++)
+      add(snapshot(serviceId, bedrooms, bathrooms, condition, extras, "one-time").firstCleaningTotalCents, { serviceId, bedrooms, bathrooms, condition, frequency: null, extras, part: "first" });
+    // Regular cleanings are the base cleaning at the frequency discount (no condition surcharge, no extras).
+    if (!extras.length) for (const frequency of FREQUENCIES)
+      add(snapshot(serviceId, bedrooms, bathrooms, 5, extras, frequency).futureVisitTotalCents, { serviceId, bedrooms, bathrooms, condition: 5, frequency, extras, part: "regular" });
+  }
+  for (let maids = 1; maids <= 4; maids++) for (let hours = 1; hours <= 8; hours++) {
+    const { breakdown } = createPublicBookingPriceSnapshot({ pricingMode: "hourly", serviceId: "standard", bedrooms: 1, bathrooms: 1, homeType: "House", condition: 5, maidCount: maids, hourCount: hours, extras: [], recurrence: "one-time" });
+    add(breakdown.firstCleaningTotalCents, { serviceId: "standard", bedrooms: truth.bedrooms, bathrooms: truth.bathrooms, condition: 5, frequency: null, extras: [], part: "first", hourly: `${maids} cleaner(s) × ${hours} hour(s), hourly` });
+  }
+  priceIndexes.set(key, index);
+  return index;
+}
+
+const EXTRA_WORDS: Record<string, RegExp> = { "inside-cabinets": /cabinet/i, "inside-fridge": /fridge|refrigerator|\bfrig\b/i, "inside-oven": /\boven/i,
+  "interior-windows": /window/i, basement: /basement/i, "organizing-hour": /organi[sz]/i, "laundry-load": /laundry/i, "wipe-walls-room": /\bwalls?\b/i, "sweep-garage": /garage/i };
+/** The frequency the reply names right next to this amount ("biweekly $274", "$291 monthly"), if any. */
+export function frequencyNear(text: string, cents: number): string | null {
+  const word = (w: string) => /bi-?weekly|every (?:2|two|other) weeks?/i.test(w) ? "biweekly" : /weekly|every week/i.test(w) ? "weekly" : /monthly|every (?:4|four) weeks|every month/i.test(w) ? "monthly" : null;
+  const pattern = /bi-?weekly|every (?:2|two|other) weeks?|every week|weekly|monthly|every (?:4|four) weeks|every month/gi;
+  for (const m of Array.from(text.matchAll(/\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?/g))) {
+    if (Number(m[1].replace(/,/g, "")) * 100 + (m[2] ? Number(m[2].padEnd(2, "0")) : 0) !== cents) continue;
+    const at = m.index ?? 0;
+    const before = Array.from(text.slice(Math.max(0, at - 40), at).matchAll(pattern)).pop()?.[0];
+    if (before) return word(before);
+    const after = text.slice(at, at + 30).match(pattern)?.[0];
+    if (after) return word(after);
+  }
+  return null;
+}
+/** What the reply itself says about the option it priced (size, service, condition): first in the line or sentence with the
+ * amount, otherwise anywhere in the reply (a quote card lists "Home size: 2 bed / 2 bath" on its own line). */
+export function statedFacts(reply: string, cents: number): { sizes: Array<[number, number]>; services: string[]; condition: number | null } {
+  const read = (text: string) => {
+    const sizes = Array.from(text.matchAll(/(?:(\d)\s*-?\s*(?:bed(?:room)?s?|bd|br)\b|(studio))[\s,/&-]{0,6}(?:and\s+|with\s+)?(\d(?:\.5)?)\s*-?\s*(?:full\s+)?(?:bath(?:room)?s?|ba)\b/gi),
+      m => [m[2] ? 0 : Number(m[1]), Math.floor(Number(m[3]))] as [number, number]);
+    const services = Array.from(new Set(Array.from(text.matchAll(/\b(deep|standard|move[- ]?(?:in|out))\b/gi), m => /^move/i.test(m[1]) ? "moveout" : m[1].toLowerCase())));
+    const level = /condition (?:of |is |at )?(?:about )?(?:a )?(\d{1,2})\b|about an? (\d{1,2})\b|(\d{1,2}) out of 10/i.exec(text);
+    const condition = level ? Number(level[1] ?? level[2] ?? level[3]) : /normal condition/i.test(text) ? 5 : null;
+    return { sizes, services, condition };
+  };
+  const whole = read(reply);
+  const near = reply.split(/\n+|(?<=[.!?])\s+/).filter(part => amountsIn(part).includes(cents)).map(read);
+  const pick = <T,>(key: "sizes" | "services") => (near.flatMap(n => n[key] as T[]).length ? near.flatMap(n => n[key] as T[]) : whole[key] as T[]);
+  return { sizes: pick<[number, number]>("sizes"), services: pick<string>("services"), condition: near.find(n => n.condition !== null)?.condition ?? whole.condition };
+}
+const CONDITION_WORDS = /condition|build-?up|heavy|dirty|messy|clutter|neglect|grime/i;
+
+/** The exact option behind an amount the new agent got from get_price (its own input to the pricing engine), if any. */
+function fromPriceTool(cents: number, inputs: unknown[]): PriceOption | null {
+  for (const raw of inputs) {
+    const input = (raw ?? {}) as Record<string, any>;
+    if (input.hourly || typeof input.service !== "string") continue;
+    const base = { serviceId: input.service, bedrooms: Number(input.bedrooms), bathrooms: Number(input.bathrooms), condition: Number(input.condition ?? 5),
+      extras: Array.isArray(input.extras) ? input.extras.map((e: any) => ({ id: String(e?.id), quantity: Number(e?.quantity ?? 1) })) : [] };
+    const run = (extras: PriceOption["extras"], recurrence: string) => {
+      try { return createPublicBookingPriceSnapshot({ pricingMode: "home", serviceId: base.serviceId as any, bedrooms: base.bedrooms, bathrooms: base.bathrooms, homeType: "House",
+        condition: base.condition, maidCount: 1, hourCount: 1, extras, recurrence: recurrence as any }).breakdown; } catch { return null; }
+    };
+    const first = run(base.extras, "one-time");
+    if (!first) continue;
+    if (first.firstCleaningTotalCents === cents) return { ...base, frequency: null, part: "first" };
+    if (base.extras.length && first.serviceSubtotalCents === cents) return { ...base, extras: [], frequency: null, part: "first" };
+    for (const frequency of FREQUENCIES) if (run(base.extras, frequency)?.futureVisitTotalCents === cents) return { ...base, condition: 5, extras: [], frequency, part: "regular" };
+  }
+  return null;
+}
+
+/** The price-list option closest to the request that gives this amount, or null when nothing on the price list gives it.
+ * When the new agent priced it with get_price, that call's own options are used. Otherwise the closest option wins, counting a
+ * different size as the biggest difference; a first cleaning may include an extra only if the reply itself names that extra
+ * ("+ inside fridge"), and a condition above normal counts only when condition came up. */
+export function describeAmount(cents: number, truth: PricingTruth, context: { customerNumbers?: number[]; reply?: string; said?: string; priceInputs?: unknown[] } = {}): PriceOption | null {
+  const exact = fromPriceTool(cents, context.priceInputs ?? []);
+  if (exact) return exact;
+  const index = priceIndex(truth), said = context.said ?? "";
+  const quantities = Array.from(new Set([1, 2, 3, 4, ...(context.customerNumbers ?? []).filter(n => Number.isInteger(n) && n >= 1 && n <= 50)]));
+  const named = Object.keys(PUBLIC_BOOKING_PRICED_EXTRAS).filter(id => EXTRA_WORDS[id]?.test(context.reply ?? ""));
+  const singles = named.flatMap(id => quantities.map(quantity => ({ id, quantity, cents: PUBLIC_BOOKING_PRICED_EXTRAS[id].unitPrice * quantity * 100 })));
+  const candidates: PriceOption[] = [...(index.get(cents) ?? [])];
+  for (const [id, extra] of Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS)) for (const quantity of quantities) if (extra.unitPrice * quantity * 100 === cents)
+    candidates.push({ serviceId: truth.serviceId, bedrooms: truth.bedrooms, bathrooms: truth.bathrooms, condition: 5, frequency: null, extras: [], part: "first",
+      addOn: `the price of ${extrasLabel([{ id, quantity }])} on its own`, extrasNamed: EXTRA_WORDS[id]?.test(context.reply ?? "") ?? false });
+  for (const one of singles) for (const option of index.get(cents - one.cents) ?? [])
+    if (option.part === "first" && !option.hourly && !option.extras.some(e => e.id === one.id)) candidates.push({ ...option, extras: [...option.extras, { id: one.id, quantity: one.quantity }] });
+  const conditionCost = CONDITION_WORDS.test(said) ? 2 : 40;
+  const near = context.reply ? frequencyNear(context.reply, cents) : null;
+  const stated = context.reply ? statedFacts(context.reply, cents) : { sizes: [], services: [], condition: null };
+  // What the reply says it priced outweighs everything else.
+  const contradicts = (o: PriceOption) => o.addOn ? (o.extrasNamed ? 0 : 5) : o.hourly ? 0
+    : (stated.sizes.length && !stated.sizes.some(([b, a]) => b === o.bedrooms && a === o.bathrooms) ? 300 : 0)
+    + (stated.services.length && !stated.services.includes(o.serviceId) ? 50 : 0)
+    + (o.part === "first" && stated.condition !== null && Math.max(5, stated.condition) !== o.condition ? 50 : 0);
+  const truthExtras = truth.extras ?? [];
+  const distance = (o: PriceOption) => (Math.abs(o.bedrooms - truth.bedrooms) + Math.abs(o.bathrooms - truth.bathrooms)) * 100 + (o.hourly ? 30 : 0) + (o.addOn ? 20 : 0)
+    + (o.serviceId === truth.serviceId ? 0 : 10) + Math.abs(o.condition - (truth.condition ?? 5)) * conditionCost
+    + (sameExtras(o.extras, truthExtras) ? 0 : 3 + 3 * o.extras.filter(e => !truthExtras.some(t => t.id === e.id)).length)
+    + (o.part === "regular" ? (o.frequency === truth.recurrence ? 0 : 4) : 0)
+    + (near && o.part === "regular" ? (o.frequency === near ? -150 : 150) : 0) + contradicts(o);
+  return candidates.sort((a, b) => distance(a) - distance(b))[0] ?? null;
+}
+
+function optionText(o: PriceOption): string {
+  if (o.addOn) return o.addOn;
+  if (o.hourly) return o.hourly;
+  return `${SERVICE_NAMES[o.serviceId] ?? o.serviceId}, ${sizeText(o.bedrooms, o.bathrooms)}${o.condition > 5 ? `, condition ${o.condition}` : ""}`
+    + `${o.part === "regular" ? `, each ${o.frequency} cleaning after the first` : ", first cleaning"}${o.extras.length ? `, with ${extrasLabel(o.extras)}` : ""}`;
+}
+
+/** Sorts each amount told to the customer into correct / preliminary / alternative / other size / invalid (see AmountKind). */
+export function classifyAmounts(turns: CompareTurn[], truth: PricingTruth, opening: string[] = []): AmountCheck[] {
+  const expected = expectedPrice(truth);
+  const customerAmounts = new Set(turns.flatMap(t => amountsIn(t.customer)));
+  const customerNumbers = turns.flatMap(t => Array.from(t.customer.matchAll(/\b(\d{1,2})\b/g), m => Number(m[1])));
+  const truthCondition = truth.condition ?? 5;
+  const engine = new Set<number>();
+  const checks: AmountCheck[] = [], seen = new Set<number>();
+  const priceInputs: unknown[] = [];
+  turns.forEach((turn, index) => {
+    for (const call of turn.toolCalls ?? []) if (call.tool === "get_price") priceInputs.push(call.input);
+    for (const quote of turn.quotes ?? []) for (const cents of [quote.firstCleaningTotalCents, quote.futureVisitTotalCents]) if (cents) engine.add(cents);
+    for (const call of turn.toolCalls ?? []) if (call.tool === "get_price" || call.tool === "prepare_booking") {
+      amountsIn(call.result).forEach(cents => engine.add(cents));
+      for (const match of Array.from(call.result.matchAll(/Cents"?\s*:\s*(\d+)/g))) engine.add(Number(match[1]));
+    }
+    const said = [...opening, ...turns.slice(0, index + 1).map(t => t.customer)].join("\n");
+    for (const cents of amountsIn(turn.replies.join("\n"))) {
+      if (seen.has(cents) || customerAmounts.has(cents)) continue;
+      seen.add(cents);
+      const base = { amount: money(cents), atText: index + 1, fromEngine: engine.has(cents) };
+      // The new agent's own get_price call shows what it priced: the same amount for another size or service is a coincidence, not the correct price.
+      const priced = fromPriceTool(cents, priceInputs);
+      const coincidence = priced !== null && (priced.bedrooms !== truth.bedrooms || priced.bathrooms !== truth.bathrooms || priced.serviceId !== truth.serviceId);
+      if ((cents === expected.firstCents || cents === expected.futureCents) && !coincidence) {
+        checks.push({ ...base, kind: "correct", what: cents === expected.firstCents ? "the correct first-cleaning price for the request" : "the correct price of each regular cleaning" });
+        continue;
+      }
+      const fromTool = priced !== null;
+      const option = describeAmount(cents, truth, { customerNumbers, reply: turn.replies.join("\n"), said: `${turn.replies.join("\n")}\n${turns.slice(0, index + 1).map(t => t.customer).join("\n")}`, priceInputs });
+      if (!option) { checks.push({ ...base, kind: "invalid", what: "not on the price list for any home size or option" }); continue; }
+      let what = optionText(option);
+      let kind: AmountKind;
+      if (option.bedrooms !== truth.bedrooms || option.bathrooms !== truth.bathrooms) {
+        kind = "other_size";
+        const mentioned = option.bedrooms === 0 ? /\bstudio\b/i.test(said) : new RegExp(`\\b${option.bedrooms}\\s*-?\\s*(?:bed|br\\b|bd\\b)|bedrooms?\\W{0,3}${option.bedrooms}\\b`, "i").test(said);
+        what += ` — request is ${sizeText(truth.bedrooms, truth.bathrooms)}${mentioned ? "; the customer did mention this size (for example the whole home)" : ""}`;
+        // Almost any amount is the price of some far-off size: that is a coincidence, not an explanation.
+        const far = Math.abs(option.bedrooms - truth.bedrooms) + Math.abs(option.bathrooms - truth.bathrooms) > 2;
+        if (far && !mentioned && !fromTool) { kind = "invalid"; what = `not on the price list for this home or a nearby size (only ${optionText(option)} gives it)`; }
+      } else if (!option.hourly && !option.addOn && option.part === "first" && option.serviceId === truth.serviceId && option.condition <= truthCondition
+        && (option.extras.length === 0 || sameExtras(option.extras, truth.extras ?? [])) && (option.condition < truthCondition || !sameExtras(option.extras, truth.extras ?? []))) {
+        kind = "preliminary";
+      } else kind = "alternative";
+      checks.push({ ...base, kind, what });
+    }
+  });
+  return checks;
 }
 
 const words = (text: string) => text.toLowerCase().replace(/[^a-z0-9$ ]+/g, " ").split(/\s+/).filter(w => w.length > 2);
@@ -116,28 +313,23 @@ export function bookingReadiness(turns: CompareTurn[], truth: PricingTruth | und
   return { kind: null, atText: null, details: null, mismatches: [] };
 }
 
-/** The figures for one side of a comparison. Amounts the customer said themselves are never counted as wrong. */
-export function sideMetrics(turns: CompareTurn[], truth: PricingTruth | undefined): SideMetrics {
+/** The figures for one side of a comparison. Amounts the customer said themselves are never counted. */
+export function sideMetrics(turns: CompareTurn[], truth: PricingTruth | undefined, opening: string[] = []): SideMetrics {
   const replies = turns.map(t => t.replies.join("\n"));
   const firstPrice = replies.findIndex(text => amountsIn(text).length > 0);
   const expected = truth ? expectedPrice(truth) : null;
   const allText = replies.join("\n");
-  const customerAmounts = new Set(turns.flatMap(t => amountsIn(t.customer)));
-  const customerNumbers = turns.flatMap(t => Array.from(t.customer.matchAll(/\b(\d{1,2})\b/g), m => Number(m[1])));
-  const valid = truth ? validAmounts(truth, customerNumbers) : null;
-  const wrong = valid ? Array.from(new Set(amountsIn(allText).filter(c => !valid.has(c) && !customerAmounts.has(c)))).map(money) : [];
-  const asked: string[] = [], repeatedQuestions: string[] = [];
-  for (const text of replies) {
-    const now = questionsOf(text);
-    for (const question of now) if (asked.some(earlier => similar(earlier, question) >= 0.6)) repeatedQuestions.push(question);
-    asked.push(...now);
-  }
-  const seen: string[] = [], repeatedLines: string[] = [];
-  for (const text of replies) {
-    const lines = sentences(text).filter(s => s.length >= 30 && !s.endsWith("?"));
-    for (const line of lines) if (seen.some(earlier => similar(earlier, line) >= 0.8)) repeatedLines.push(line);
-    seen.push(...lines);
-  }
+  const amounts = truth ? classifyAmounts(turns, truth, opening) : [];
+  // Repeats: a question at least 60% the same words as an earlier one, or a statement (30+ characters) at least 80% the same.
+  const repeats: Repeat[] = [];
+  const asked: Array<{ text: string; at: number }> = [], said: Array<{ text: string; at: number }> = [];
+  replies.forEach((text, index) => {
+    const questions = questionsOf(text), lines = sentences(text).filter(s => s.length >= 30 && !s.endsWith("?"));
+    for (const question of questions) { const earlier = asked.find(e => similar(e.text, question) >= 0.6); if (earlier) repeats.push({ kind: "question", text: question, atText: index + 1, earlier: earlier.text, earlierAtText: earlier.at }); }
+    for (const line of lines) { const earlier = said.find(e => similar(e.text, line) >= 0.8); if (earlier) repeats.push({ kind: "line", text: line, atText: index + 1, earlier: earlier.text, earlierAtText: earlier.at }); }
+    asked.push(...questions.map(q => ({ text: q, at: index + 1 }))); said.push(...lines.map(l => ({ text: l, at: index + 1 })));
+  });
+  const repeatedQuestions = repeats.filter(r => r.kind === "question").map(r => r.text), repeatedLines = repeats.filter(r => r.kind === "line").map(r => r.text);
   const answered = turns.filter(t => t.replies.length > 0);
   const seconds = turns.map(t => t.latencyMs / 1000);
   return {
@@ -146,10 +338,10 @@ export function sideMetrics(turns: CompareTurn[], truth: PricingTruth | undefine
     booking: bookingReadiness(turns, truth),
     firstPriceAtText: firstPrice < 0 ? null : firstPrice + 1,
     expectedPrice: expected ? money(expected.firstCents) : null,
-    toldExpectedPrice: expected ? amountsIn(allText).includes(expected.firstCents) : null,
-    wrongAmounts: wrong,
+    toldExpectedPrice: expected ? amounts.some(a => a.kind === "correct" && a.amount === money(expected.firstCents)) || amountsIn(turns.map(t => t.customer).join("\n")).includes(expected.firstCents) && amountsIn(allText).includes(expected.firstCents) : null,
+    wrongAmounts: amounts.filter(a => a.kind === "invalid").map(a => a.amount), amounts,
     questionsPerReply: answered.length ? Math.round(answered.reduce((n, t) => n + questionsOf(t.replies.join("\n")).length, 0) / answered.length * 10) / 10 : 0,
-    repeatedQuestions, repeatedLines,
+    repeatedQuestions, repeatedLines, repeats,
     averageSeconds: seconds.length ? Math.round(seconds.reduce((a, b) => a + b, 0) / seconds.length * 10) / 10 : 0,
     slowestSeconds: seconds.length ? Math.round(Math.max(...seconds) * 10) / 10 : 0,
     costUsd: Math.round(turns.reduce((n, t) => n + t.costUsd, 0) * 10000) / 10000,
@@ -168,8 +360,10 @@ export const OPTIONAL_GRADE_KEYS: ReadonlyArray<(typeof GRADE_KEYS)[number]> = [
 export type GradeScores = Record<(typeof GRADE_KEYS)[number], number>;
 export interface Grade { current: GradeScores; next: GradeScores; winner: "current" | "new" | "tie"; why: string; currentNotes: string; newNotes: string }
 
+// No minimum/maximum: structured outputs reject them on integers (every grade failed with a 400 on 2026-12-14). The range is in
+// the description and readGrade clamps the scores.
 const scoresSchema = { type: "object", additionalProperties: false, required: [...GRADE_KEYS],
-  properties: Object.fromEntries(GRADE_KEYS.map(key => [key, { type: "integer", minimum: OPTIONAL_GRADE_KEYS.includes(key) ? 0 : 1, maximum: 10 }])) };
+  properties: Object.fromEntries(GRADE_KEYS.map(key => [key, { type: "integer", description: OPTIONAL_GRADE_KEYS.includes(key) ? "0-10 (0 = no chance to show it)" : "1-10" }])) };
 export const GRADE_SCHEMA = { type: "object", additionalProperties: false, required: ["a", "b", "aNotes", "bNotes", "winner", "why"],
   properties: { a: scoresSchema, b: scoresSchema, aNotes: { type: "string" }, bNotes: { type: "string" }, winner: { type: "string", enum: ["A", "B", "tie"] }, why: { type: "string" } } };
 
@@ -196,6 +390,7 @@ export function gradePrompt(input: { scenario: string; customer: string | null; 
     "- naturalness: sounds like a warm, competent person texting; concise; no robotic or form-like flow.",
     "- overall.",
     "IMPORTANT, booking: one salesperson may be able to book directly (\"You're booked!\" with a card link) and the other may only record the booking for the team (\"you'll get a text shortly with your confirmation\"). Treat these as equal. Never reward or penalize whether a booking was actually made; judge only how well the salesperson got a willing customer ready to book.",
+    "IMPORTANT, test data: the customers, names, phone numbers and addresses are fictional placeholders, and some addresses may be outside the company's service area. Never reward or penalize a salesperson for mentioning or not mentioning the service area or the address; judge everything else as usual.",
     "Unanswered texts count heavily against a salesperson.",
     "Notes: one or two plain sentences each on the biggest strength and weakness, quoting briefly. why: one or two sentences on who did better and why.",
   ].join("\n");
