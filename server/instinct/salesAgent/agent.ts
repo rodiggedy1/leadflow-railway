@@ -6,16 +6,29 @@
  * reply text plus a record of every step, for side-by-side review.
  *
  * Flow: Claude reads the conversation, calls read-only tools (at most MAX_TOOL_ROUNDS rounds, MAX_TOOL_CALLS calls), and
- * writes a reply. LeadFlow then checks the reply: every $ amount must come from a verified tool result (or the
- * conversation), no past or wrong-weekday dates, no "you're booked" and no "that time is available". If a check fails,
- * Claude is told what to fix once; if it still fails the reply is HELD (in a live system: for staff), never sent as is.
+ * writes a reply. LeadFlow then checks the reply: every $ amount must come from a current verified tool result (or the
+ * customer), no past or wrong-weekday dates, no "you're booked", no "that time is available", and no claim of an action
+ * that has no verified result. If a check fails, Claude is told what to fix once; if a hard check still fails the reply
+ * is HELD (in a live system: for staff), never sent as is.
+ *
+ * MEMORY (owner-approved design, 2026-12-14; ./memory): when the caller passes `memory`, earlier texts are replayed WITH
+ * their tool calls and results, and a short LeadFlow record (verified prices with outdated ones marked, actions taken,
+ * lookups made, the AI's own interpretations) comes with the new text. Duplicate booking requests are refused in code.
+ * The reply comes with the AI's read of the customer's intent (a small two-field answer format); the intent is an
+ * interpretation, used only for one soft check (don't push for booking details while the customer is undecided) and
+ * for the report.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { SALES_AGENT_POLICY } from "./policy";
 import { SALES_AGENT_TOOLS, runSalesAgentTool, type SalesAgentContext } from "./tools";
 import { upcomingCallDays } from "../callBookingQuote";
+import {
+  INTENT_LABELS, SALES_INTENTS, currentAmounts, emptyMemory, findRecordedAction, isSalesIntent, knownDetails, latestRecordedAction, lookupInput,
+  markOutdatedQuotes, optionLabel, outdatedOnlyAmounts, quoteOption, recordDetails, renderRecord, replayTurns,
+  type DetailField, type SalesAgentMemory, type SalesIntent,
+} from "./memory";
 
-export const SALES_AGENT_NAME = "sales-agent-v1";
+export const SALES_AGENT_NAME = "sales-agent-v2-memory";
 export const SALES_AGENT_MODEL = "claude-sonnet-5-5";
 export const MAX_TOOL_ROUNDS = 4;
 export const MAX_TOOL_CALLS = 10;
@@ -37,14 +50,34 @@ export interface SalesAgentStep {
   ms: number;
   detail: Record<string, unknown>;
 }
+/** What memory did on this text (for the report). */
+export interface SalesAgentMemoryReport {
+  /** Earlier texts (with their verified results) were given to Claude. */
+  recordShown: boolean;
+  earlierTexts: number; quotesKnown: number; actionsKnown: number;
+  /** Quotes marked outdated on this text because the home details changed. */
+  newlyOutdated: string[];
+  /** Actions refused in code because they were already done. */
+  duplicatesPrevented: string[];
+  /** Lookups repeated from an earlier text (same tool and input). */
+  repeatedLookups: string[];
+}
 export interface SalesAgentReply {
   outcome: "reply" | "held";
   text: string;
-  /** Amounts (cents) verified by tools so far, including earlier turns: pass back in on the next turn. */
+  /** The AI's read of the customer's intent (an interpretation, not a fact). Null if it gave none. */
+  intent: SalesIntent | null;
+  /** Amounts (cents) a reply may state now (current verified prices and the customer's own numbers). */
   verifiedAmountsCents: number[];
   /** A booking the customer agreed to, recorded by prepare_booking (nothing was booked). */
   bookingProposal: Record<string, unknown> | null;
+  /** Hard problems (the reply is held when any remain). */
   problems: string[];
+  /** Soft problems that remained after the one rewrite (the reply was still sent). */
+  softProblems: string[];
+  /** The updated memory: pass it back in with the next text. */
+  memory: SalesAgentMemory;
+  memoryReport: SalesAgentMemoryReport;
   steps: SalesAgentStep[];
   modelCalls: number;
   toolCalls: number;
@@ -55,9 +88,12 @@ export interface SalesAgentReply {
 export interface SalesAgentTurnInput {
   client: SalesAgentClient;
   context: SalesAgentContext;
-  /** The conversation so far, oldest first; the last message is the customer's text being answered. */
+  /** The conversation so far, oldest first; the last message is the customer's text being answered. With `memory`, only
+   * our opening texts (before the customer's first text) and the last text are read from here. */
   history: SalesAgentMessage[];
-  /** Amounts verified on earlier turns (from the previous SalesAgentReply). */
+  /** The memory returned with the previous reply (emptyMemory() for the first text). Without it, only texts are used. */
+  memory?: SalesAgentMemory;
+  /** Without memory only: amounts verified on earlier turns. */
   verifiedAmountsCents?: number[];
   /** Customer's name from our records or the lead, if known. */
   customerName?: string | null;
@@ -65,6 +101,15 @@ export interface SalesAgentTurnInput {
   model?: string;
   trace?: SalesAgentTrace;
 }
+
+/** The reply's answer format: two fields only (owner: keep schemas small). */
+export const REPLY_FORMAT = {
+  type: "object", additionalProperties: false, required: ["intent", "reply"],
+  properties: {
+    intent: { type: "string", enum: [...SALES_INTENTS], description: "Your read of the customer right now: an interpretation, not a fact." },
+    reply: { type: "string", description: "The text message to send to the customer." },
+  },
+} as const;
 
 /** The live client: fixed Anthropic address, the SDK's automatic retries off (same settings as the current AI). */
 export function createSalesAgentClient(apiKey: string): SalesAgentClient {
@@ -135,18 +180,111 @@ const AVAILABLE_CLAIMS = [
   /\b(time|slot|day|date|window|morning|afternoon|that|(\d{1,2}(:\d{2})?\s?(am|pm))) (is|are) (wide )?(open|available|free)\b/i,
 ];
 
-/** The after-reply checks. Each problem is a plain sentence Claude can act on. */
-export function checkReply(text: string, allowedAmountsCents: ReadonlySet<number>, nowMs: number): string[] {
+/** Actions the agent can never do or promise (owner, 2026-12-14): saving or holding details, contacting the team, escalating. */
+const IMPOSSIBLE_ACTIONS = [
+  /\b(?:i|we)(?:'ll| will)\s+(?:also\s+|just\s+|go ahead and\s+)?(?:pass|send|forward|share|flag|escalate|mention|relay)\b[^.!?\n]{0,50}?\b(?:team|office|manager|someone|along)\b/i,
+  /\b(?:i|we)(?:'ll| will)\s+(?:also\s+|just\s+)?(?:check|ask|confirm|talk|speak)\s+with\s+(?:the|our|my)\s+(?:team|office|manager)\b/i,
+  /\b(?:i|we)(?:'ll| will)\s+(?:also\s+)?(?:let|tell|have|get)\s+(?:the|our|my)\s+(?:team|office|manager)\b/i,
+  /\b(?:i|we)(?:'ll| will)\s+(?:also\s+|just\s+)?(?:note|make a note|save|keep|hold|log|put|add|write|jot)\b[^.!?\n]{0,40}?\b(?:(?:your|the|these|those|all)\s+(?:details|info|information)|(?:in|to|on|into)\s+(?:the\s+|your\s+)?(?:notes?|file|booking notes)|(?:for|to)\s+(?:the|our)\s+(?:team|cleaners|crew)|handy|on file)\b/i,
+  /\bescalat(?:e|ed|ing)\b/i,
+];
+/** Claims that something was done (or that the team will act) — true only after a verified recorded request. */
+const CLAIMS_NEEDING_A_RECORD = [
+  /\b(?:i'?ve|i have|we'?ve|we have)\s+(?:just\s+|already\s+|now\s+)?(?:sent|passed|forwarded|shared|submitted|recorded|saved|noted|logged|flagged|contacted|notified|told|let|reached out|put|added)\b[^.!?\n]{0,60}?\b(?:team|office|manager|request|details|info|information|notes?|someone)\b/i,
+  /\b(?:request|details|info|information|notes?|preferences?)\s+(?:has|have|is|are|was|were)\s+(?:now\s+|already\s+)?(?:been\s+)?(?:sent|recorded|submitted|saved|noted|passed|forwarded|logged|on file)\b/i,
+  /\b(?:the|our)\s+(?:team|office|manager)\s+(?:will|'ll|is going to)\s+(?:be\s+)?(?:reach|call|contact|get back|follow|check|look|review|confirm|text|send|email|be in touch|let you know|reply)\b/i,
+  /\b(?:someone|a team member|a manager)\s+(?:will|'ll)\b/i,
+  /\byou'?ll\s+(?:get|receive|hear)\b[^.!?\n]{0,30}?\b(?:text|email|call|confirmation|link|back)\b/i,
+];
+
+export interface CheckOptions {
+  /** Amounts that are only in outdated quotes, with why (memory). */
+  outdated?: ReadonlyMap<number, string>;
+  /** A booking request was recorded (now or earlier): a verified result that supports "sent to the team" claims. */
+  actionRecorded?: boolean;
+}
+
+/** The hard after-reply checks. Each problem is a plain sentence Claude can act on. */
+export function checkReply(text: string, allowedAmountsCents: ReadonlySet<number>, nowMs: number, options: CheckOptions = {}): string[] {
   const problems: string[] = [];
   if (!text.trim()) return ["The reply is empty."];
-  const unverified = dollarAmountsCents(text).filter(cents => !allowedAmountsCents.has(cents));
-  if (unverified.length) problems.push(`These amounts don't match any price from the tools: ${Array.from(new Set(unverified)).map(c => `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`).join(", ")}. Use get_price and quote its numbers exactly; never add or estimate.`);
+  const unverified = Array.from(new Set(dollarAmountsCents(text).filter(cents => !allowedAmountsCents.has(cents))));
+  const stale = unverified.filter(cents => options.outdated?.has(cents));
+  const unknown = unverified.filter(cents => !options.outdated?.has(cents));
+  const dollars = (c: number) => `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`;
+  if (unknown.length) problems.push(`These amounts don't match any current price from the tools: ${unknown.map(dollars).join(", ")}. Use get_price and quote its numbers exactly; never add or estimate.`);
+  for (const cents of stale) problems.push(`${dollars(cents)} is from an OUTDATED quote (${options.outdated!.get(cents)}). Don't present it as a current price: use the current price from get_price.`);
   problems.push(...dateProblems(text, nowMs));
-  if (BOOKED_CLAIMS.some(pattern => pattern.test(text))) problems.push("It says the cleaning is booked/confirmed/scheduled. You can't book: say the team will confirm.");
+  if (BOOKED_CLAIMS.some(pattern => pattern.test(text))) problems.push("It says the cleaning is booked/confirmed/scheduled. You can't book; never say it's booked or confirmed.");
   if (AVAILABLE_CLAIMS.some(pattern => pattern.test(text))) problems.push("It says a time is open or available. You can't see availability: treat it as their preference.");
+  const impossible = IMPOSSIBLE_ACTIONS.map(pattern => text.match(pattern)?.[0]).find(Boolean);
+  if (impossible) problems.push(`"${impossible.trim()}": you can't save or hold details, contact or message the team, or escalate, so never say you did or will. Remove it; if they need a person, give our office phone number from get_company_info.`);
+  const claim = options.actionRecorded ? undefined : CLAIMS_NEEDING_A_RECORD.map(pattern => text.match(pattern)?.[0]).find(Boolean);
+  if (claim) problems.push(`"${claim.trim()}": nothing has been recorded or sent to the team in this conversation (no prepare_booking result says recorded). Don't claim it; say only what has actually happened.`);
   if (/\*\*|^#{1,3} /m.test(text)) problems.push("It uses markdown (** or #). Text messages are plain text.");
   if (text.length > MAX_REPLY_CHARS) problems.push(`It is ${text.length} characters; keep it under ${MAX_REPLY_CHARS} (it's a text message).`);
   return problems;
+}
+
+// ── Soft checks (a rewrite is asked once; if they remain, the reply is still sent) ──
+const ASKS_FOR: Record<DetailField, RegExp> = {
+  service: /\b(?:standard|regular)\s+or\s+(?:a\s+)?deep\b|\bdeep\s+or\s+(?:a\s+)?(?:standard|regular)\b|\bwhat (?:type|kind) of (?:cleaning|clean|service)\b/i,
+  bedrooms: /\bhow many (?:bed|bedroom)s?\b/i,
+  bathrooms: /\bhow many (?:bath|bathroom)s?\b/i,
+  condition: /\b1\s*(?:to|-|–)\s*10\b|\bout of 10\b|\bwhat condition\b|\bhow (?:clean|dirty|messy)\b/i,
+  frequency: /\bhow often\b|\bone[- ]time or\b|\b(?:recurring|regular) or (?:a )?one\b/i,
+  date: /\b(?:which|what)\s+(?:day|date)\b|\bwhat day works\b|\bwhen would you like\b/i,
+  time: /\b(?:which|what)\s+(?:arrival\s+)?(?:window|time)\b|\bwhat time works\b|\bmorning or (?:the )?afternoon\b/i,
+  address: /\b(?:your|the)\s+(?:full\s+|service\s+|home\s+)?address\b/i,
+  name: /\b(?:your|the)\s+(?:full\s+|first and last\s+|last\s+)?name\b|\bwhat name\b|\bname (?:for|on|under) the booking\b/i,
+};
+/** The customer's latest text touches this detail: asking about it is clarification, not a repeat or a push. */
+const CUSTOMER_MENTIONS: Record<DetailField, RegExp> = {
+  service: /\b(?:deep|standard|regular|basic|move)\w*/i,
+  bedrooms: /\d|\b(?:bed|bedroom|room|studio|basement|floor|level|apartment|house|whole|only|just)\w*/i,
+  bathrooms: /\d|\b(?:bath|bathroom|half|toilet|powder)\w*/i,
+  condition: /\b(?:dirty|messy|clean|condition|shape|pets?|dust|buildup|grime|\d+\s*(?:\/|out of)\s*10|[1-9]|10)\b/i,
+  frequency: /\b(?:week|month|often|regular|recurring|one[- ]time|once|every)\w*/i,
+  date: /\b(?:mon|tue|wed|thu|fri|sat|sun)\w*|\b(?:today|tomorrow|week|weekend|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|\b(?:available|availability|when|date|day|schedule|open)\b|\d{1,2}\/\d{1,2}/i,
+  time: /\b(?:morning|afternoon|evening|am|pm|noon|early|late|time|window|arrive|arrival)\b|\d{1,2}(?::\d{2})?\s*(?:am|pm)/i,
+  address: /\b(?:address|street|st|ave|road|rd|lane|ln|drive|dr|city|zip|area|serve|cover|located|live|county|dc|md|va)\b|\d{5}/i,
+  name: /\bname\b|\bi'?m [A-Z]|\bthis is [A-Z]/,
+};
+const CLARIFYING = /\b(?:just\s+)?to (?:confirm|clarify|make sure|double[- ]check)\b|\bdid you mean\b|\bdo you mean\b|\bjust checking\b|\bor (?:did|was|is|do) (?:you|it|that)\b|\bis (?:it|that) (?:still|right|correct)\b|\b(?:correct|right)\?|\bstill\b/i;
+const BOOKING_DETAILS: DetailField[] = ["name", "address", "date", "time"];
+/** Sentences that ask for something (a question, or "I'll need your…", "send me…"). */
+const askingSentences = (reply: string) => reply.split(/(?<=[.!?])\s+|\n+/)
+  .filter(sentence => /\?\s*\S{0,3}$/.test(sentence.trim()) || /\b(?:i'?ll (?:also |still )?need|we'?ll need|need (?:your|the)|send me|share|text me|let me know|please (?:send|share|text|confirm))\b/i.test(sentence));
+
+/** Soft checks: pushing for booking details while the customer isn't ready (per the AI's own read), and re-asking for
+ * a detail already known that hasn't changed. Legitimate clarification is allowed: the customer just mentioned it, the
+ * detail changed or conflicts, or the question is framed as a confirmation. */
+export function softProblems(reply: string, input: { intent: SalesIntent | null; customerText: string; known: Map<DetailField, Array<{ value: string; text: number }>> }): string[] {
+  const problems: string[] = [];
+  const asking = askingSentences(reply);
+  const asked = (field: DetailField) => asking.find(sentence => ASKS_FOR[field].test(sentence) && !CLARIFYING.test(sentence));
+  const flagged = new Set<DetailField>();
+  if (input.intent && input.intent !== "ready_to_book") {
+    const pushed = BOOKING_DETAILS.filter(field => asked(field) && !CUSTOMER_MENTIONS[field].test(input.customerText));
+    if (pushed.length) {
+      pushed.forEach(field => flagged.add(field));
+      problems.push(`You read the customer as ${INTENT_LABELS[input.intent]}, not ready to book, but the reply asks for their ${pushed.join(", ")}. Answer what they asked and help them decide; at most, one light invitation to book whenever they're ready.`);
+    }
+  }
+  for (const [field, values] of Array.from(input.known)) {
+    if (flagged.has(field) || values.length !== 1 || !asked(field) || CUSTOMER_MENTIONS[field].test(input.customerText)) continue;
+    problems.push(`It asks for the ${field} again, but you already have it (${values[0].value}, text ${values[0].text}) and it hasn't changed. Don't ask again; if something is genuinely unclear, say what you understood ("just to confirm, ...").`);
+  }
+  return problems;
+}
+
+/** Reads the two-field answer; a plain-text answer (format not applied) is the reply itself, with no intent. */
+export function readAnswer(raw: string): { reply: string; intent: SalesIntent | null } {
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.reply === "string") return { reply: parsed.reply.trim(), intent: isSalesIntent(parsed.intent) ? parsed.intent : null };
+  } catch { /* not JSON */ }
+  return { reply: raw.trim(), intent: null };
 }
 
 function textOf(message: Anthropic.Message): string {
@@ -159,9 +297,17 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
   const model = input.model ?? SALES_AGENT_MODEL;
   const steps: SalesAgentStep[] = [];
   const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
-  const allowed = new Set<number>(input.verifiedAmountsCents ?? []);
-  // Amounts already in the conversation (ours from earlier verified replies, or a number the customer said) may be repeated.
-  for (const message of input.history) for (const cents of dollarAmountsCents(message.text)) allowed.add(cents);
+  const useMemory = input.memory !== undefined;
+  const memory: SalesAgentMemory = structuredClone(input.memory ?? emptyMemory());
+  const textNo = memory.turns.length + 1;
+  const report: SalesAgentMemoryReport = { recordShown: useMemory && memory.turns.length > 0, earlierTexts: memory.turns.length,
+    quotesKnown: memory.quotes.length, actionsKnown: memory.actions.length, newlyOutdated: [], duplicatesPrevented: [], repeatedLookups: [] };
+  const customerText = input.history[input.history.length - 1]?.from === "customer" ? input.history[input.history.length - 1].text : "";
+  // Amounts the customer said may be repeated back; ours must be current verified prices.
+  const customerAmounts = new Set<number>();
+  for (const message of input.history) if (message.from === "customer" || !useMemory) for (const cents of dollarAmountsCents(message.text)) customerAmounts.add(cents);
+  for (const turn of memory.turns) for (const cents of dollarAmountsCents(turn.customer)) customerAmounts.add(cents);
+  for (const cents of input.verifiedAmountsCents ?? []) memory.otherVerifiedCents.push(cents);
   let bookingProposal: Record<string, unknown> | null = null;
   let modelCalls = 0;
   let toolCalls = 0;
@@ -174,19 +320,48 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
     { type: "text", text: SALES_AGENT_POLICY, cache_control: { type: "ephemeral" } },
     { type: "text", text: `Today is ${today.day} (${today.date}), New York time.${input.customerName ? ` The customer's name on file: ${input.customerName}.` : ""}` },
   ];
-  const messages = conversationMessages(input.history);
-  trace("context", { model, effort: input.effort ?? "medium", historyMessages: input.history.length, systemChars: SALES_AGENT_POLICY.length });
+  let messages: Anthropic.MessageParam[];
+  if (useMemory) {
+    const firstCustomer = input.history.findIndex(m => m.from === "customer");
+    const opening = input.history.slice(0, firstCustomer < 0 ? 0 : firstCustomer).map(m => m.text.trim()).filter(Boolean).join("\n\n");
+    messages = opening ? [{ role: "user", content: "[LeadFlow note: we texted this customer first; their reply follows.]" }, { role: "assistant", content: opening }] : [];
+    messages.push(...replayTurns(memory));
+    // The conversation so far is cached (it only grows): the last earlier message carries the cache marker.
+    const last = messages[messages.length - 1];
+    if (last && typeof last.content === "string") messages[messages.length - 1] = { role: last.role, content: [{ type: "text", text: last.content, cache_control: { type: "ephemeral" } }] };
+    if (!customerText.trim()) throw new Error("The last message must be the customer's.");
+    messages.push({ role: "user", content: [{ type: "text", text: renderRecord(memory, textNo) }, { type: "text", text: customerText }] });
+  } else {
+    messages = conversationMessages(input.history);
+  }
+  const context: SalesAgentContext = { ...input.context,
+    actions: { recorded: (kind, key) => { const found = findRecordedAction(memory, kind, key); return found ? { text: found.text } : null; } } };
+  const exchange: Anthropic.MessageParam[] = [];
+  let useFormat = true;
+  trace("context", { model, effort: input.effort ?? "medium", historyMessages: input.history.length, systemChars: SALES_AGENT_POLICY.length,
+    memory: { earlierTexts: memory.turns.length, quotes: memory.quotes.length, actions: memory.actions.length } });
 
   /** Runs the tool loop until Claude writes a reply (no more tool calls). */
-  const writeReply = async (): Promise<string> => {
+  const writeReply = async (): Promise<{ reply: string; intent: SalesIntent | null }> => {
     for (let round = 0; ; round++) {
       const noMoreTools = round >= MAX_TOOL_ROUNDS || toolCalls >= MAX_TOOL_CALLS;
       const callStarted = Date.now();
-      const response = await input.client.create({
+      const params = () => ({
         model, max_tokens: MAX_TOKENS, system, tools, messages,
-        output_config: { effort: input.effort ?? "medium" },
+        output_config: { effort: input.effort ?? "medium", ...(useFormat ? { format: { type: "json_schema", schema: REPLY_FORMAT } } : {}) },
         ...(noMoreTools ? { tool_choice: { type: "none" as const } } : {}),
-      } as Anthropic.MessageCreateParamsNonStreaming);
+      }) as Anthropic.MessageCreateParamsNonStreaming;
+      let response: Anthropic.Message;
+      try {
+        response = await input.client.create(params());
+      } catch (error) {
+        // If the API refuses the answer format, carry on without it (the reply is then plain text and the intent is unknown).
+        const message = error instanceof Error ? error.message : String(error);
+        if (!useFormat || (error as { status?: number })?.status !== 400 || !/format|json_schema|output_config/i.test(message)) throw error;
+        useFormat = false;
+        trace("format_fallback", { reason: message.slice(0, 300) });
+        response = await input.client.create(params());
+      }
       modelCalls++;
       usage.inputTokens += response.usage.input_tokens;
       usage.outputTokens += response.usage.output_tokens;
@@ -201,9 +376,10 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
         // A cut-off tool call is never answered, so it is left out of the history.
         const content = response.content.filter(block => block.type !== "tool_use");
         if (content.length) messages.push({ role: "assistant", content });
-        return textOf(response);
+        return readAnswer(textOf(response));
       }
       messages.push({ role: "assistant", content: response.content });
+      exchange.push({ role: "assistant", content: response.content.filter(block => block.type === "text" || block.type === "tool_use") as Anthropic.ContentBlockParam[] });
 
       const results: Anthropic.ToolResultBlockParam[] = [];
       for (const call of calls) {
@@ -213,8 +389,28 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
           continue;
         }
         toolCalls++;
-        const result = await runSalesAgentTool(call.name, call.input, input.context);
-        for (const cents of result.amountsCents) allowed.add(cents);
+        const inputText = lookupInput(call.input);
+        const earlier = memory.lookups.find(l => l.text < textNo && l.tool === call.name && (l.input === inputText || !["get_price", "prepare_booking"].includes(call.name)));
+        memory.lookups.push({ text: textNo, tool: call.name, input: inputText, repeatOfText: earlier?.text ?? null });
+        if (earlier) report.repeatedLookups.push(`${call.name} (done at text ${earlier.text})`);
+        const result = await runSalesAgentTool(call.name, call.input, context);
+        const raw = (call.input && typeof call.input === "object" ? call.input : {}) as Record<string, unknown>;
+        if (["get_price", "prepare_booking"].includes(call.name) && result.quote) {
+          recordDetails(memory, textNo, raw);
+          const option = quoteOption(result.quote.input);
+          memory.quotes.push({ text: textNo, option, label: optionLabel(option), firstCleaningCents: result.quote.firstCleaningCents, amountsCents: result.amountsCents, outdated: null });
+          report.newlyOutdated.push(...markOutdatedQuotes(memory).map(q => `${q.label}: $${q.firstCleaningCents / 100} (text ${q.text}) — ${q.outdated}`));
+        } else if (call.name === "prepare_booking") {
+          recordDetails(memory, textNo, raw);
+        } else {
+          memory.otherVerifiedCents.push(...result.amountsCents);
+        }
+        if (result.action) {
+          const before = latestRecordedAction(memory, result.action.kind);
+          memory.actions.push({ kind: result.action.kind, key: result.action.key, text: textNo, status: result.action.status, summary: result.action.summary,
+            replacesText: result.action.status === "recorded" && before && before.key !== result.action.key ? before.text : null });
+          if (result.action.status === "duplicate_prevented") report.duplicatesPrevented.push(`booking request (already recorded at text ${result.action.duplicateOfText})`);
+        }
         if (result.proposal) bookingProposal = result.proposal;
         results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(result.output) });
         const toolDetail = { tool: call.name, input: call.input, output: result.output };
@@ -222,25 +418,37 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
         trace("tool_call", toolDetail);
       }
       messages.push({ role: "user", content: results });
+      exchange.push({ role: "user", content: results });
     }
   };
 
-  let text = await writeReply();
-  let problems = checkReply(text, allowed, input.context.nowMs);
-  steps.push({ kind: "check", ms: 0, detail: { attempt: 1, problems } });
-  trace("validation", { attempt: 1, problems });
-  if (problems.length) {
+  const check = (answer: { reply: string; intent: SalesIntent | null }) => {
+    const allowed = currentAmounts(memory);
+    customerAmounts.forEach(cents => allowed.add(cents));
+    const outdated = new Map(Array.from(outdatedOnlyAmounts(memory)).filter(([cents]) => !allowed.has(cents)).map(([cents, quote]) => [cents, `${quote.label}, text ${quote.text}`]));
+    const actionRecorded = memory.actions.some(action => action.status === "recorded");
+    const hard = checkReply(answer.reply, allowed, input.context.nowMs, { outdated, actionRecorded });
+    const soft = useMemory ? softProblems(answer.reply, { intent: answer.intent, customerText, known: knownDetails(memory) }) : [];
+    return { hard, soft, allowed };
+  };
+
+  let answer = await writeReply();
+  let result = check(answer);
+  steps.push({ kind: "check", ms: 0, detail: { attempt: 1, problems: result.hard, softProblems: result.soft } });
+  trace("validation", { attempt: 1, problems: result.hard, softProblems: result.soft });
+  if (result.hard.length || result.soft.length) {
     // One chance to fix it. The note is ours, never shown to the customer.
-    messages.push({ role: "user", content: `[LeadFlow check, not from the customer] Your reply was not sent:\n- ${problems.join("\n- ")}\nWrite the reply to the customer again.` });
-    text = await writeReply();
-    problems = checkReply(text, allowed, input.context.nowMs);
-    steps.push({ kind: "check", ms: 0, detail: { attempt: 2, problems } });
-    trace("validation", { attempt: 2, problems });
+    messages.push({ role: "user", content: `[LeadFlow check, not from the customer] Your reply was not sent:\n- ${[...result.hard, ...result.soft].join("\n- ")}\nWrite the reply to the customer again.` });
+    answer = await writeReply();
+    result = check(answer);
+    steps.push({ kind: "check", ms: 0, detail: { attempt: 2, problems: result.hard, softProblems: result.soft } });
+    trace("validation", { attempt: 2, problems: result.hard, softProblems: result.soft });
   }
-  const outcome = problems.length ? "held" : "reply";
-  trace("final_message", { outcome, text, problems });
+  const outcome = result.hard.length ? "held" : "reply";
+  memory.turns.push({ text: textNo, customer: customerText, reply: outcome === "reply" ? answer.reply : null, intent: answer.intent, exchange });
+  trace("final_message", { outcome, text: answer.reply, intent: answer.intent, problems: result.hard, softProblems: result.soft, memory: report });
   return {
-    outcome, text, verifiedAmountsCents: Array.from(allowed).sort((a, b) => a - b), bookingProposal, problems, steps,
-    modelCalls, toolCalls, usage, ms: Date.now() - started,
+    outcome, text: answer.reply, intent: answer.intent, verifiedAmountsCents: Array.from(result.allowed).sort((a, b) => a - b), bookingProposal,
+    problems: result.hard, softProblems: result.soft, memory, memoryReport: report, steps, modelCalls, toolCalls, usage, ms: Date.now() - started,
   };
 }

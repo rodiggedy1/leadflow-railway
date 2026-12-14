@@ -10,6 +10,12 @@
  *  - get_company_info: the business knowledge base (MAIDS_IN_BLACK_KNOWLEDGE_BASE).
  *  - prepare_booking: checks a booking the customer agreed to and RECORDS it as a proposal. It writes nothing: in this
  *    trial no booking, link, payment or task is created (booking execution comes later, through the existing safeguards).
+ *    An identical request already recorded in this conversation is refused here, in code (context.actions), whatever
+ *    the AI decides (owner, 2026-12-14: duplicate business actions are prevented independently of the AI's judgment).
+ *
+ * Owner decisions 2026-12-14: price only the area being cleaned; inside appliances and the other extras are paid extras
+ * exactly as the pricing engine prices them; two-hour arrival windows plus the exact 8:30 AM start; every 3 / 4 weeks
+ * only when the customer asks (priced as staff-made schedules are: at the monthly rate, bookingsRouter.ts).
  *
  * IDENTITY: no tool takes a phone number, session or customer id from Claude. They come from the conversation itself
  * (SalesAgentContext), so the agent can only ever read the records of the person it is texting.
@@ -24,6 +30,7 @@ import {
 } from "../../../shared/publicBookingPricing";
 import { MAIDS_IN_BLACK_KNOWLEDGE_BASE } from "../../knowledgeBase";
 import { previewCallBookingQuote, upcomingCallDays } from "../callBookingQuote";
+import { bookingKey, optionLabel, quoteOption } from "./memory";
 
 export type SalesAgentToolName = "get_price" | "get_price_list" | "get_lead_request" | "get_customer_history" | "get_calendar"
   | "get_company_info" | "prepare_booking";
@@ -34,13 +41,25 @@ export interface SalesAgentReaders {
   customerCard(): Promise<Record<string, unknown> | null>;
   upcomingVisits(): Promise<Array<Record<string, unknown>>>;
 }
-export interface SalesAgentContext { nowMs: number; readers: SalesAgentReaders }
+/** Business actions already recorded in this conversation (from the agent's memory), so a duplicate is refused in code. */
+export interface SalesAgentActions { recorded(kind: "booking_request", key: string): { text: number } | null }
+export interface SalesAgentContext { nowMs: number; readers: SalesAgentReaders; actions?: SalesAgentActions }
 
 /** Everything a tool returned that the after-reply check may compare with the reply (verified amounts, in cents). */
-export interface SalesAgentToolResult { output: Record<string, unknown>; amountsCents: number[]; proposal?: Record<string, unknown> }
+export interface SalesAgentToolResult {
+  output: Record<string, unknown>; amountsCents: number[]; proposal?: Record<string, unknown>;
+  /** A verified price and the input it was for (kept in the agent's memory). */
+  quote?: { input: Record<string, unknown>; firstCleaningCents: number };
+  /** A business action this call took or refused (kept in the agent's memory). */
+  action?: { kind: "booking_request"; key: string; status: "recorded" | "duplicate_prevented"; summary: string; duplicateOfText: number | null };
+}
 
 const SERVICES = ["standard", "deep", "moveout"] as const;
-const FREQUENCIES = ["one-time", "weekly", "biweekly", "monthly"] as const;
+const FREQUENCIES = ["one-time", "weekly", "biweekly", "monthly", "every-3-weeks", "every-4-weeks"] as const;
+/** Every 3 / 4 weeks are not public options; when a customer asks, they are priced like staff-made schedules: at the
+ * monthly rate (server/bookingsRouter.ts prices triweekly and fourweekly as "monthly"). */
+const ENGINE_FREQUENCY: Record<(typeof FREQUENCIES)[number], "one-time" | "weekly" | "biweekly" | "monthly"> = {
+  "one-time": "one-time", weekly: "weekly", biweekly: "biweekly", monthly: "monthly", "every-3-weeks": "monthly", "every-4-weeks": "monthly" };
 const HOME_TYPES = ["House", "Apartment", "Townhome", "Condo"] as const;
 const EXTRA_IDS = Object.keys(PUBLIC_BOOKING_PRICED_EXTRAS);
 const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
@@ -52,9 +71,9 @@ const extrasSchema = {
 };
 const homeProperties = {
   service: { type: "string", enum: SERVICES, description: "standard, deep, or moveout (move-in/move-out)." },
-  bedrooms: { type: "integer", minimum: 0, maximum: 7, description: "0 = studio." },
-  bathrooms: { type: "integer", minimum: 1, maximum: 7, description: "Full bathrooms. A half bath does not add one (1.5 baths = 1)." },
-  frequency: { type: "string", enum: FREQUENCIES, description: "How often. Use one-time when they haven't decided: the first cleaning costs the same either way, and the result lists every regular-cleaning price." },
+  bedrooms: { type: "integer", minimum: 0, maximum: 7, description: "Bedrooms in the area being cleaned (only part of the home: just that part). 0 = studio / open area." },
+  bathrooms: { type: "integer", minimum: 1, maximum: 7, description: "Full bathrooms in the area being cleaned. A half bath does not add one (1.5 baths = 1)." },
+  frequency: { type: "string", enum: FREQUENCIES, description: "How often. Use one-time when they haven't decided: the first cleaning costs the same either way, and the result lists the weekly, every-two-weeks and monthly prices. every-3-weeks / every-4-weeks only when the customer asks for it." },
   extras: { ...extrasSchema, description: "Paid extras the customer wants, with quantities. Omit or [] for none." },
   condition: { type: "integer", minimum: 1, maximum: 10, description: "1 = already clean, 5 = normal, 10 = heavy buildup. Omit when unknown: the price is then for normal condition." },
   home_type: { type: "string", enum: HOME_TYPES, description: "Only if the customer said it. Omit otherwise (does not change the price)." },
@@ -72,11 +91,11 @@ export const SALES_AGENT_TOOLS = [
     input_schema: { type: "object", additionalProperties: false, properties: {} } },
   { name: "get_customer_history", description: "This customer's history with us, if any: past and active bookings (service, size, price, how often, last cleaning) and upcoming appointments.",
     input_schema: { type: "object", additionalProperties: false, properties: {} } },
-  { name: "get_calendar", description: "Today's date and the next 14 days (New York time) with weekday names, and our arrival windows. Dates only: it does not show availability, so never say a time is open or free.",
+  { name: "get_calendar", description: "Today's date and the next 14 days (New York time) with weekday names, and our arrival options (two-hour windows, or an exact 8:30 AM start). Dates only: it does not show availability, so never say a time is open or free.",
     input_schema: { type: "object", additionalProperties: false, properties: {} } },
   { name: "get_company_info", description: "Facts about Maids in Black: what each service includes, service area, supplies, guarantee, insurance, payment, cancellation policy, FAQs. Check it before answering a question about the company.",
     input_schema: { type: "object", additionalProperties: false, properties: {} } },
-  { name: "prepare_booking", description: "Use ONLY after the customer clearly said they want to book a specific option. Checks the booking details and records the booking request for our team. It does not book, charge or send anything itself.",
+  { name: "prepare_booking", description: "Use ONLY after the customer clearly said they want to book a specific option. Checks the booking details and records the booking request for our team. It does not book, charge or send anything itself. An identical request already recorded is refused (not recorded twice).",
     input_schema: { type: "object", additionalProperties: false, required: ["service", "bedrooms", "bathrooms", "frequency", "customer_agreement"], properties: {
       ...homeProperties,
       date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Requested date YYYY-MM-DD (from get_calendar), if given." },
@@ -92,7 +111,7 @@ type HomeInput = { service?: unknown; bedrooms?: unknown; bathrooms?: unknown; f
 
 /** The engine's own input, with LeadFlow's existing SMS defaults: home pricing, House when the type is unknown (never
  * changes the price), normal condition (5) when unknown, structural maid/hour counts ignored by home pricing. */
-function pricingInput(raw: HomeInput, frequency: (typeof FREQUENCIES)[number]) {
+function pricingInput(raw: HomeInput, frequency: "one-time" | "weekly" | "biweekly" | "monthly") {
   const hourly = raw.hourly && typeof raw.hourly === "object" ? raw.hourly as { cleaners?: unknown; hours?: unknown } : null;
   return {
     pricingMode: hourly ? "hourly" : "home",
@@ -110,7 +129,7 @@ function pricingInput(raw: HomeInput, frequency: (typeof FREQUENCIES)[number]) {
 
 function priceOption(raw: HomeInput): SalesAgentToolResult {
   const frequency = (FREQUENCIES as readonly string[]).includes(String(raw.frequency)) ? raw.frequency as (typeof FREQUENCIES)[number] : "one-time";
-  const preview = previewCallBookingQuote({ pricing: pricingInput(raw, frequency), extrasConfirmed: true });
+  const preview = previewCallBookingQuote({ pricing: pricingInput(raw, ENGINE_FREQUENCY[frequency]), extrasConfirmed: true });
   if (!preview.success) return { output: { ok: false, problem: preview.message }, amountsCents: [] };
   const amounts: number[] = [preview.firstCleaningTotalCents];
   // Every regular-cleaning price, straight from the engine (no price math here).
@@ -120,6 +139,10 @@ function priceOption(raw: HomeInput): SalesAgentToolResult {
     return { frequency: recurrence, eachCleaningAfterTheFirst: option.futureVisitTotalCents === null ? null : money(option.futureVisitTotalCents),
       cents: option.futureVisitTotalCents, discountPercent: option.discountPercent };
   });
+  if (frequency === "every-3-weeks" || frequency === "every-4-weeks") {
+    const monthly = regular.find(r => r.frequency === "monthly")!;
+    regular.push({ ...monthly, frequency: frequency as any, note: "Asked for by the customer: priced at our monthly rate." } as any);
+  }
   const extras = preview.extras.map(extra => { amounts.push(extra.totalCents, extra.unitPriceCents);
     return { extra: extra.label, quantity: extra.quantity, each: money(extra.unitPriceCents), total: money(extra.totalCents) }; });
   const b = preview.priceSnapshot.breakdown;
@@ -136,6 +159,7 @@ function priceOption(raw: HomeInput): SalesAgentToolResult {
       note: "Regular cleanings after the first are the base cleaning at the frequency discount; extras are added only when requested again. The first cleaning is the same price whatever the frequency.",
     },
     amountsCents: amounts,
+    quote: { input: { ...raw, frequency }, firstCleaningCents: preview.firstCleaningTotalCents },
   };
 }
 
@@ -152,12 +176,14 @@ function priceList(): SalesAgentToolResult {
         "Deep cleaning and move-in/move-out cleaning cost 20% more than standard.",
         `Condition: normal (5) or better has no surcharge; each level above 5 adds ${Math.round(PUBLIC_BOOKING_CONDITION_ADJUSTMENT_PER_LEVEL * 100)}% to the first cleaning.`,
         "Regular cleaning: the first cleaning is full price; every cleaning after it is discounted: weekly 20%, every two weeks 15%, monthly 10%.",
+        "Every 3 weeks or every 4 weeks: not offered, but possible if the customer asks; priced at the monthly rate (get_price with that frequency).",
+        "Price only the area being cleaned (its bedrooms and bathrooms), not the whole property.",
         `Hourly service (only on request): $${PUBLIC_BOOKING_HOURLY_RATE} per cleaner per hour.`,
         "Always use get_price for an exact total; do not add these up yourself.",
       ],
       basePrices: bases,
       paidExtras: extras,
-      includedNotExtras: "Deep and move-out cleanings already include baseboards, window sills and light fixtures; move-out includes inside cabinets and appliances. Those are never paid extras.",
+      includedNotExtras: "Deep and move-out cleanings include baseboards, window sills and light fixtures. Inside appliances (fridge, oven), inside cabinets, interior windows and the other extras listed here are paid extras for every service, at these prices.",
     },
     amountsCents: amounts,
   };
@@ -167,12 +193,13 @@ function calendar(nowMs: number): SalesAgentToolResult {
   const days = upcomingCallDays(nowMs, 14);
   const time = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(nowMs));
   return { output: { now: `${days[0].day}, ${time} (New York)`, days,
-    arrivalWindows: ["8:30–10:30 AM", "10:30 AM–12:30 PM", "12:30–2:30 PM", "2:30–4:30 PM", "4:30–6:30 PM"],
-    note: "These are dates and our standard arrival windows, not availability. Treat a requested day and time as the customer's preference." },
+    arrivalOptions: ["8:30 AM exact start", "10:30 AM–12:30 PM", "12:30–2:30 PM", "2:30–4:30 PM", "4:30–6:30 PM"],
+    arrivalNote: "Our standard arrival windows are two hours; the first option is an exact 8:30 AM start.",
+    note: "These are dates and our arrival options, not availability. Treat a requested day and time as the customer's preference." },
   amountsCents: [] };
 }
 
-function prepareBooking(raw: HomeInput & Record<string, unknown>, nowMs: number): SalesAgentToolResult {
+function prepareBooking(raw: HomeInput & Record<string, unknown>, nowMs: number, actions?: SalesAgentActions): SalesAgentToolResult {
   const priced = priceOption(raw);
   if (priced.output.ok !== true) return priced;
   const missing = ["date", "time", "address", "name"].filter(key => typeof raw[key] !== "string" || !String(raw[key]).trim());
@@ -181,13 +208,23 @@ function prepareBooking(raw: HomeInput & Record<string, unknown>, nowMs: number)
   if (typeof raw.customer_agreement !== "string" || raw.customer_agreement.trim().length < 2) return { output: { ok: false, problem: "Quote the customer's own words agreeing to book." }, amountsCents: [] };
   const proposal = { option: priced.output.option, firstCleaning: priced.output.firstCleaning, date: raw.date ?? null, time: raw.time ?? null,
     address: raw.address ?? null, name: raw.name ?? null, notes: raw.notes ?? null, customerAgreement: raw.customer_agreement };
+  const key = bookingKey(raw);
+  const summary = `${optionLabel(quoteOption(raw))}, first cleaning ${String(priced.output.firstCleaning)}, ${raw.date ?? "no date"} ${raw.time ?? ""}, ${raw.address ?? "no address"}, ${raw.name ?? "no name"}`.replace(/\s+/g, " ");
+  const earlier = missing.length ? null : actions?.recorded("booking_request", key) ?? null;
+  if (earlier) {
+    return { output: { ok: true, recorded: false, duplicate: true, alreadyRecordedAtText: earlier.text,
+      note: `This exact booking request was already recorded at text ${earlier.text}. Nothing new was recorded. Don't say it was sent again; if the customer wants a change, record the changed request.` },
+      amountsCents: priced.amountsCents, action: { kind: "booking_request", key, status: "duplicate_prevented", summary, duplicateOfText: earlier.text },
+      ...(priced.quote ? { quote: priced.quote } : {}) };
+  }
   return {
     output: missing.length
       ? { ok: false, recorded: false, stillNeeded: missing, problem: `To book we still need: ${missing.join(", ")}. Ask for them (together, briefly) and keep the agreed option.` }
       : { ok: true, recorded: true, proposal,
-        whatHappensNext: "TRIAL: the booking request is recorded for our team; nothing was booked or sent yet. Tell the customer you're getting it booked and they'll get a text shortly with their confirmation and a secure link to add their card (charged only after the cleaning). Don't say it is already booked or confirmed." },
+        whatHappensNext: "TRIAL: the booking request is recorded for our team; nothing was booked or sent yet. Tell the customer their booking request is in and they'll get a text shortly with their confirmation and a secure link to add their card (charged only after the cleaning). Don't say it is already booked or confirmed." },
     amountsCents: priced.amountsCents,
-    ...(missing.length ? {} : { proposal }),
+    ...(missing.length ? {} : { proposal, action: { kind: "booking_request" as const, key, status: "recorded" as const, summary, duplicateOfText: null } }),
+    ...(priced.quote ? { quote: priced.quote } : {}),
   };
 }
 
@@ -199,7 +236,8 @@ export async function runSalesAgentTool(name: string, input: unknown, context: S
       case "get_price": return priceOption(raw);
       case "get_price_list": return priceList();
       case "get_calendar": return calendar(context.nowMs);
-      case "get_company_info": return { output: { facts: MAIDS_IN_BLACK_KNOWLEDGE_BASE }, amountsCents: [] };
+      case "get_company_info": return { output: { facts: MAIDS_IN_BLACK_KNOWLEDGE_BASE,
+        pricingAndBooking: "These rules win over the facts above: prices, paid extras and what each service includes come from get_price / get_price_list (the pricing engine). Inside appliances and cabinets are paid extras for every service. Arrival: two-hour windows or an exact 8:30 AM start (get_calendar). Offer one-time, weekly, every two weeks and monthly cleaning." }, amountsCents: [] };
       case "get_lead_request": {
         const request = await context.readers.leadRequest();
         return { output: request ? { found: true, request } : { found: false, note: "No saved lead request for this customer." }, amountsCents: [] };
@@ -213,7 +251,7 @@ export async function runSalesAgentTool(name: string, input: unknown, context: S
         return { output: card || visits.length ? { customerFound: true, bookings: card, upcomingAppointments: visits }
           : { customerFound: false, note: "New customer: no bookings with us yet." }, amountsCents: amounts };
       }
-      case "prepare_booking": return prepareBooking(raw, context.nowMs);
+      case "prepare_booking": return prepareBooking(raw, context.nowMs, context.actions);
       default: return { output: { ok: false, problem: `Unknown tool ${name}.` }, amountsCents: [] };
     }
   } catch (error) {

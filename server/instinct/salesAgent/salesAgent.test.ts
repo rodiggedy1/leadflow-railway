@@ -126,7 +126,9 @@ describe("sales agent checks", () => {
     expect(checkReply("We have an opening Tuesday morning.", allowed, NOW)[0]).toMatch(/available/);
     expect(checkReply("**Price:** $319", allowed, NOW)[0]).toMatch(/markdown/);
     expect(checkReply("Inside the fridge is available as an extra for $45.", new Set([4500]), NOW)).toEqual([]);
-    expect(checkReply("Once it's confirmed, the team will text you.", allowed, NOW)).toEqual([]);
+    // Owner, 2026-12-14: a "the team will…" promise needs a verified recorded booking request behind it.
+    expect(checkReply("Once it's confirmed, the team will text you.", allowed, NOW)[0]).toMatch(/nothing has been recorded/);
+    expect(checkReply("Once it's confirmed, the team will text you.", allowed, NOW, { actionRecorded: true })).toEqual([]);
   });
 });
 

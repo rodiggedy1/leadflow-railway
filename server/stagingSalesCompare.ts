@@ -5,6 +5,8 @@
  * Each side gets its own fictional customer (reserved fictional numbers, the rehearsal's own setup and cleanup), so the new
  * agent's tools read real staging records: the Thumbtack request, bookings. The new agent sends nothing and writes nothing.
  * Adaptive scenarios: the same simulated customer (persona and goal) answers each AI's actual texts.
+ * The new agent keeps its conversation memory (verified results, actions, quotes; ./instinct/salesAgent/memory) from text to
+ * text, in memory only; an independent judge checks its read of the customer's intent (owner, 2026-12-14).
  * Then a blind grader (Claude, A/B in random order) scores both conversations. Admin-only, one run at a time, never together
  * with an AI rehearsal or the Quo check, with a spending cap. Results live in memory (a redeploy clears them).
  */
@@ -12,13 +14,16 @@ import Anthropic from "@anthropic-ai/sdk";
 import { sql } from "drizzle-orm";
 import { aiTraceEvent, aiTraceUsage, currentAiTrace, estimateCostUsd, runWithAiTrace } from "./instinct/aiTrace";
 import { SALES_AGENT_MODEL, SALES_AGENT_NAME, createSalesAgentClient, runSalesAgentTurn, type SalesAgentEffort, type SalesAgentMessage } from "./instinct/salesAgent/agent";
+import { emptyMemory, type SalesAgentMemory } from "./instinct/salesAgent/memory";
 import { databaseSalesAgentReaders } from "./instinct/salesAgent/readers";
 import {
   BLOCK, assertStagingRehearsalAllowed, claude, cleanupRehearsalRecords, helpers, makeCustomer, nextSimulatedCustomerText, numbersInUse, ownedPhones,
   rehearsalTeam, runTurn, saveOwnedPhones, setOtherStagingCheck, stagingTestBusy, thumbtackOpening, type RehearsalScenario, type TestCustomer, type TurnResult,
 } from "./stagingRehearsal";
 import { SCENARIO_SET } from "./stagingRehearsalScenarios";
-import { GRADE_SCHEMA, gradePrompt, readGrade, sideMetrics, transcriptText, type CompareTurn, type Grade, type SideMetrics } from "./stagingSalesCompareEvaluation";
+import {
+  GRADE_SCHEMA, INTENT_SCHEMA, gradePrompt, intentPrompt, readGrade, scoreIntents, sideMetrics, transcriptText, type CompareTurn, type Grade, type IntentCheck, type SideMetrics,
+} from "./stagingSalesCompareEvaluation";
 
 export const COMPARE_CAP_USD = 25;
 const GRADER_MODEL = "claude-sonnet-5-5";
@@ -29,6 +34,8 @@ export interface CompareSide { phone: string | null; turns: CompareTurn[]; metri
 export interface CompareItem {
   scenarioId: string; title: string; group: string; status: "waiting" | "running" | "done" | "error" | "not_run";
   simulatedCustomer: string | null; opening: string[]; current: CompareSide; next: CompareSide; grade: Grade | null; gradeProblem: string | null; seconds: number;
+  /** New agent with memory: how often its read of the customer's intent matched an independent judge's (owner, 2026-12-14). */
+  intentCheck?: IntentCheck | null; intentProblem?: string | null;
 }
 export interface CompareRun {
   id: string; status: "running" | "finished" | "stopped"; startedAt: string; finishedAt: string | null; startedBy: string; effort: SalesAgentEffort;
@@ -94,6 +101,7 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: CompareRun, 
           item.current.metrics = sideMetrics(item.current.turns, scenario.truth, item.opening);
           item.next.metrics = sideMetrics(item.next.turns, scenario.truth, item.opening);
           await grade(scenario, item, client).catch(error => { item.gradeProblem = `The grader could not score it: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`; });
+          await judgeIntents(item, client);
           item.status = "done";
         } catch (error) {
           item.status = "error"; item.gradeProblem = `Could not run: ${error instanceof Error ? error.message : String(error)}`;
@@ -157,7 +165,8 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
   const sessionId = session ? Number(session.id) : null;
   const readers = databaseSalesAgentReaders(db as any, phone, sessionId);
   const history: SalesAgentMessage[] = thumbtack ? [{ from: "agent", text: thumbtack.firstText }] : [];
-  let verified: number[] = [];
+  // Memory (owner-approved 2026-12-14): kept in memory for this conversation only, passed from text to text.
+  let memory: SalesAgentMemory = emptyMemory();
   const turn = async (text: string, simulated: boolean) => {
     history.push({ from: "customer", text });
     const started = Date.now();
@@ -165,7 +174,7 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
     try {
       const reply = await runWithAiTrace({ agent: SALES_AGENT_NAME, sessionId, phone, inboundText: text }, async () => {
         traceId = currentAiTrace()?.id ?? null;
-        return runSalesAgentTurn({ client, history: [...history], verifiedAmountsCents: verified, customerName: thumbtack?.name ?? null, effort,
+        return runSalesAgentTurn({ client, history: [...history], memory, customerName: thumbtack?.name ?? null, effort,
           context: { nowMs: Date.now(), readers },
           trace: {
             event: (kind, data) => aiTraceEvent(kind as any, kind === "tool_call" ? `tool: ${String(data.tool)}` : kind, data),
@@ -173,7 +182,7 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
               cacheWrite5mTokens: usage.cache_creation_input_tokens ?? 0, cacheWrite1hTokens: 0, latencyMs: 0 }),
           } });
       }, result => result.outcome);
-      verified = reply.verifiedAmountsCents;
+      memory = reply.memory;
       if (reply.bookingProposal) side.bookingProposal = reply.bookingProposal;
       const sent = reply.outcome === "reply" ? [reply.text] : [];
       if (sent.length) history.push({ from: "agent", text: reply.text });
@@ -183,13 +192,19 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
       // The first check's problems when LeadFlow made the agent write the reply again (held replies are shown separately).
       const firstCheck = reply.steps.find(s => s.kind === "check" && s.detail.attempt === 1);
       const fixed = firstCheck && Array.isArray(firstCheck.detail.problems) ? (firstCheck.detail.problems as string[]) : [];
+      const softFixed = firstCheck && Array.isArray(firstCheck.detail.softProblems) ? (firstCheck.detail.softProblems as string[]) : [];
       side.turns.push({ customer: text, simulated, replies: sent, held: reply.outcome === "held" ? { text: reply.text, problems: reply.problems } : null,
         latencyMs: Date.now() - started, costUsd: Math.round(cost * 100000) / 100000, modelCalls: reply.modelCalls,
         tools: toolSteps.map(s => String(s.detail.tool)),
         toolCalls: toolSteps.map(s => ({ tool: String(s.detail.tool), input: s.detail.input, result: toolResultSummary(s.detail.output),
           recorded: (s.detail.output as any)?.recorded === true })),
-        corrections: fixed.map(problem => `Answered again: ${problem}`), traceIds: traceId ? [traceId] : [], error: null });
+        corrections: [...fixed.map(problem => `Answered again: ${problem}`), ...softFixed.map(problem => `Asked to rewrite (soft): ${problem}`)],
+        traceIds: traceId ? [traceId] : [], error: null, intent: reply.intent, softProblems: reply.softProblems,
+        memory: { recordShown: reply.memoryReport.recordShown, newlyOutdated: reply.memoryReport.newlyOutdated, duplicatesPrevented: reply.memoryReport.duplicatesPrevented,
+          repeatedLookups: reply.memoryReport.repeatedLookups } });
     } catch (error) {
+      // The text stays in memory (unanswered), so the next reply still knows the customer said it.
+      memory = { ...memory, turns: [...memory.turns, { text: memory.turns.length + 1, customer: text, reply: null, intent: null, exchange: [] }] };
       side.turns.push({ customer: text, simulated, replies: [], latencyMs: Date.now() - started, costUsd: 0, modelCalls: 0, traceIds: traceId ? [traceId] : [],
         error: error instanceof Error ? error.message.slice(0, 200) : String(error) });
     }
@@ -223,6 +238,10 @@ export function readSavedComparison(json: string): CompareRun {
     quotes: Array.isArray(t?.quotes) ? t.quotes.map((q: any) => ({ firstCleaningTotalCents: typeof q?.firstCleaningTotalCents === "number" ? q.firstCleaningTotalCents : null,
       futureVisitTotalCents: typeof q?.futureVisitTotalCents === "number" ? q.futureVisitTotalCents : null })) : undefined,
     traceIds: Array.isArray(t?.traceIds) ? t.traceIds.map((x: unknown) => str(x, 80)) : [], error: t?.error ? str(t.error, 400) : null,
+    ...(t && "intent" in t ? { intent: typeof t.intent === "string" ? str(t.intent, 40) : null } : {}),
+    ...(Array.isArray(t?.softProblems) ? { softProblems: t.softProblems.map((p: unknown) => str(p, 600)) } : {}),
+    ...(t?.memory && typeof t.memory === "object" ? { memory: { recordShown: t.memory.recordShown === true,
+      ...Object.fromEntries((["newlyOutdated", "duplicatesPrevented", "repeatedLookups"] as const).map(key => [key, Array.isArray(t.memory[key]) ? t.memory[key].map((x: unknown) => str(x, 400)) : []])) } as CompareTurn["memory"] } : {}),
   });
   const sideOf = (s: any): CompareSide => ({ phone: s?.phone ? str(s.phone, 30) : null, turns: Array.isArray(s?.turns) ? s.turns.slice(0, 60).map(turnOf) : [], metrics: null,
     problem: s?.problem ? str(s.problem, 600) : null, bookingProposal: s?.bookingProposal && typeof s.bookingProposal === "object" ? s.bookingProposal : null });
@@ -272,6 +291,7 @@ export function startSalesCompareRegrade(scenarios: RehearsalScenario[], json: s
     for (let item = queue.shift(); item; item = queue.shift()) {
       const scenario = scenarios.find(s => s.id === item.scenarioId)!;
       await grade(scenario, item, client).catch(error => { item.gradeProblem = `The grader could not score it: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`; });
+      await judgeIntents(item, client);
     }
   };
   void Promise.all([worker(), worker(), worker()])
@@ -293,6 +313,23 @@ async function grade(scenario: RehearsalScenario, item: CompareItem, client: Ret
     system, messages: [{ role: "user", content: user }] } as Anthropic.MessageCreateParamsNonStreaming);
   const raw = message.content.flatMap(block => block.type === "text" ? [block.text] : []).join("");
   item.grade = readGrade(raw, aIs);
+}
+
+/** Intent accuracy (owner, 2026-12-14): an independent judge labels each customer text of the new agent's conversation without
+ * seeing the agent's reads; only for conversations run with memory (they carry the agent's intent). About $0.01 a conversation. */
+async function judgeIntents(item: CompareItem, client: ReturnType<typeof createSalesAgentClient>) {
+  if (!item.next.turns.some(t => t.memory)) return;
+  try {
+    if (claude().stopReason) throw new Error("spending cap reached");
+    const { system, user } = intentPrompt(item.opening.map(line => line.replace(/^You/, "Customer").replace(/^Maids in Black/, "Salesperson")), item.next.turns);
+    const message = await client.create({ model: GRADER_MODEL, max_tokens: 1500, output_config: { effort: "low", format: { type: "json_schema", schema: INTENT_SCHEMA } },
+      system, messages: [{ role: "user", content: user }] } as Anthropic.MessageCreateParamsNonStreaming);
+    item.intentCheck = scoreIntents(message.content.flatMap(block => block.type === "text" ? [block.text] : []).join(""), item.next.turns);
+    item.intentProblem = null;
+  } catch (error) {
+    item.intentCheck = null;
+    item.intentProblem = `The intent check could not run: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`;
+  }
 }
 
 /** The current or last comparison as one JSON text to save (staging only). */

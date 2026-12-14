@@ -11,21 +11,25 @@ import { InspectorTraceView } from "@/components/StagingInspectorPanel";
 
 type ToolCall = { tool: string; input: unknown; result: string; recorded?: boolean };
 type Turn = { customer: string; simulated: boolean; replies: string[]; held?: { text: string; problems: string[] } | null; latencyMs: number; costUsd: number;
-  modelCalls: number; tools?: string[]; toolCalls?: ToolCall[]; corrections?: string[]; traceIds: string[]; error?: string | null };
+  modelCalls: number; tools?: string[]; toolCalls?: ToolCall[]; corrections?: string[]; traceIds: string[]; error?: string | null;
+  intent?: string | null; softProblems?: string[]; memory?: { recordShown: boolean; newlyOutdated: string[]; duplicatesPrevented: string[]; repeatedLookups: string[] } | null };
+type MemoryFigures = { textsWithRecord: number | null; outdatedQuotes: number | null; duplicatesPrevented: number | null; duplicateRequestsRecorded: number;
+  repeatedToolCalls: number; unsupportedClaimsCaught: number; softProblemsLeft: number };
+type IntentCheck = { total: number; matched: number; misses: Array<{ text: number; agent: string | null; acceptable: string[] }> };
 type Booking = { kind: "booked" | "ready" | null; atText: number | null; details: string | null; mismatches: string[] };
 type AmountKind = "correct" | "preliminary" | "alternative" | "other_size" | "invalid";
 type AmountCheck = { amount: string; atText: number; kind: AmountKind; what: string; fromEngine: boolean };
 type Repeat = { kind: "question" | "line"; text: string; atText: number; earlier: string; earlierAtText: number };
 type Metrics = { texts: number; unanswered: number; held: number; corrected?: number; toolCalls?: number; booking?: Booking; firstPriceAtText: number | null;
   expectedPrice: string | null; toldExpectedPrice: boolean | null; wrongAmounts: string[]; questionsPerReply: number; repeatedQuestions: string[]; repeatedLines: string[];
-  amounts?: AmountCheck[]; repeats?: Repeat[]; averageSeconds: number; slowestSeconds: number; costUsd: number; modelCalls: number };
+  amounts?: AmountCheck[]; repeats?: Repeat[]; averageSeconds: number; slowestSeconds: number; costUsd: number; modelCalls: number; memory?: MemoryFigures | null };
 type Side = { phone: string | null; turns: Turn[]; metrics: Metrics | null; problem: string | null; bookingProposal?: Record<string, unknown> | null };
 type ScoreKey = "pricingAccuracy" | "priceSpeed" | "answersQuestions" | "usesKnownInfo" | "corrections" | "objectionHandling" | "noRepetition" | "bookingReadiness"
   | "salesEffectiveness" | "naturalness" | "overall";
 type Scores = Partial<Record<ScoreKey, number>>;
 type Grade = { current: Scores; next: Scores; winner: "current" | "new" | "tie"; why: string; currentNotes: string; newNotes: string };
 type Item = { scenarioId: string; title: string; group: string; status: string; simulatedCustomer: string | null; opening: string[]; current: Side; next: Side;
-  grade: Grade | null; gradeProblem: string | null; seconds: number };
+  grade: Grade | null; gradeProblem: string | null; seconds: number; intentCheck?: IntentCheck | null; intentProblem?: string | null };
 type Run = { id: string; status: string; startedAt: string; finishedAt: string | null; effort: string; capUsd: number; spentUsd: number; claudeCalls: number; warnings: string[];
   items: Item[]; cleanup: { deleted: number; leftovers: string[] } | null; scenarioVersion?: number };
 
@@ -45,6 +49,49 @@ const amountLine = (a: AmountCheck) => `${a.amount} (text ${a.atText}): ${AMOUNT
 const repeatLine = (r: Repeat) => `text ${r.atText} ${r.kind === "question" ? "asks again" : "repeats"}: "${r.text}" — earlier (text ${r.earlierAtText}): "${r.earlier}"`;
 const bookingText = (b: Booking | undefined) => !b?.kind ? "none" : `${b.kind === "booked" ? "booked (real)" : "ready, recorded for the team (read-only)"} at text ${b.atText}`
   + `${b.details ? ` — ${b.details}` : ""}${b.mismatches.length ? ` — DIFFERS: ${b.mismatches.join("; ")}` : ""}`;
+
+const INTENT_NAMES: Record<string, string> = { question: "question", exploring_prices: "exploring prices", comparing_options: "comparing options",
+  considering: "considering", ready_to_book: "ready to book" };
+const intentName = (intent: string | null | undefined) => intent ? INTENT_NAMES[intent] ?? intent : "none given";
+const intentLine = (c: IntentCheck) => `Customer intent: ${c.matched}/${c.total} matched the independent judge`
+  + (c.misses.length ? ` — ${c.misses.map(m => `text ${m.text}: agent "${intentName(m.agent)}", judge "${m.acceptable.map(intentName).join(" or ")}"`).join("; ")}` : "");
+const turnMemoryLine = (t: Turn) => !t.memory ? null : [`intent: ${intentName(t.intent)}`, t.memory.recordShown ? "earlier record in view" : "first text",
+  ...t.memory.newlyOutdated.map(q => `quote OUTDATED: ${q}`), ...t.memory.duplicatesPrevented.map(d => `duplicate PREVENTED: ${d}`),
+  ...t.memory.repeatedLookups.map(r => `repeated lookup: ${r}`), ...(t.softProblems ?? []).map(p => `left after rewrite: ${p}`)].join("; ");
+
+/** Memory figures for one AI (owner, 2026-12-14): "n/a" for the current AI; "–" for figures a pre-memory run can't have. */
+export function memoryTotals(items: Item[], side: "current" | "next") {
+  const m = items.flatMap(i => i[side].metrics?.memory ? [i[side].metrics!.memory!] : []);
+  const withMemory = m.filter(x => x.textsWithRecord !== null);
+  const sum = (pick: (x: MemoryFigures) => number) => m.reduce((n, x) => n + pick(x), 0);
+  const sumMemory = (pick: (x: MemoryFigures) => number | null) => withMemory.length ? withMemory.reduce((n, x) => n + (pick(x) ?? 0), 0) : null;
+  const checks = items.flatMap(i => side === "next" && i.intentCheck ? [i.intentCheck] : []);
+  const matched = checks.reduce((n, c) => n + c.matched, 0), total = checks.reduce((n, c) => n + c.total, 0);
+  const texts = items.filter(i => i[side].metrics?.memory?.textsWithRecord !== undefined && i[side].metrics?.memory?.textsWithRecord !== null)
+    .reduce((n, i) => n + Math.max(0, (i[side].metrics?.texts ?? 0) - 1), 0);
+  return {
+    applies: m.length > 0,
+    textsWithRecord: withMemory.length ? `${sumMemory(x => x.textsWithRecord)}/${texts}` : null,
+    outdatedQuotes: sumMemory(x => x.outdatedQuotes), duplicatesPrevented: sumMemory(x => x.duplicatesPrevented),
+    duplicateRequestsRecorded: sum(x => x.duplicateRequestsRecorded), repeatedToolCalls: sum(x => x.repeatedToolCalls),
+    unsupportedClaimsCaught: sum(x => x.unsupportedClaimsCaught), softProblemsLeft: withMemory.length ? sum(x => x.softProblemsLeft) : null,
+    intentAccuracy: total ? `${matched}/${total} (${Math.round(matched / total * 100)}%)` : null,
+  };
+}
+const memoryRows = (items: Item[]): Array<[string, unknown, unknown]> => {
+  const [c, n] = [memoryTotals(items, "current"), memoryTotals(items, "next")];
+  const show = (t: ReturnType<typeof memoryTotals>, value: unknown) => !t.applies ? "n/a" : value === null ? "– (run before memory)" : value;
+  return [
+    ["Memory: later texts answered with the earlier record", show(c, c.textsWithRecord), show(n, n.textsWithRecord)],
+    ["Quotes marked outdated (home details changed)", show(c, c.outdatedQuotes), show(n, n.outdatedQuotes)],
+    ["Duplicate booking requests prevented in code", show(c, c.duplicatesPrevented), show(n, n.duplicatesPrevented)],
+    ["Duplicate booking requests recorded (should be 0)", show(c, c.duplicateRequestsRecorded), show(n, n.duplicateRequestsRecorded)],
+    ["Repeated tool calls (same lookup as an earlier text)", show(c, c.repeatedToolCalls), show(n, n.repeatedToolCalls)],
+    ["Unsupported action claims caught by checks", show(c, c.unsupportedClaimsCaught), show(n, n.unsupportedClaimsCaught)],
+    ["Pushing / re-asking left after rewrite (sent)", show(c, c.softProblemsLeft), show(n, n.softProblemsLeft)],
+    ["Customer intent accuracy (vs independent judge)", "n/a", n.intentAccuracy ?? (n.applies ? "– (run before memory)" : "n/a")],
+  ];
+};
 
 /** Totals for one AI across the finished scenarios. */
 export function compareTotals(items: Item[], side: "current" | "next") {
@@ -82,12 +129,16 @@ function sideLines(name: string, side: Side, opening: string[]): string[] {
       ...(t.held ? [`  [HELD by LeadFlow checks, not sent: ${t.held.problems.join(" ")} Draft: ${t.held.text}]`] : []),
       ...(t.corrections ?? []).map(c => `  [LeadFlow check: ${c}]`),
       ...(t.toolCalls ?? []).map(c => `  [tool ${c.tool} ${JSON.stringify(c.input)} → ${c.result}]`),
+      ...(turnMemoryLine(t) ? [`  [memory: ${turnMemoryLine(t)}]`] : []),
       `  (${(t.latencyMs / 1000).toFixed(1)}s, $${t.costUsd.toFixed(4)}, ${t.modelCalls} AI call(s)${t.traceIds.length ? `, trace ${t.traceIds.map(id => id.slice(0, 8)).join(" ")}` : ""})`]),
     ...(m ? [`  Figures: first price at text ${fmt(m.firstPriceAtText)}; correct price ${m.expectedPrice ?? "n/a"} told: ${m.toldExpectedPrice === null ? "n/a" : m.toldExpectedPrice ? "yes" : "NO"}; amounts not on the price list: ${m.wrongAmounts.join(", ") || "none"}; ` +
       `${m.questionsPerReply} questions/reply; repeated questions ${m.repeatedQuestions.length}; repeated lines ${m.repeatedLines.length}; unanswered ${m.unanswered}; held ${m.held}; ` +
       `checks caught ${m.corrected ?? 0}; tool calls ${m.toolCalls ?? 0}; ${m.averageSeconds}s avg, slowest ${m.slowestSeconds}s; $${m.costUsd.toFixed(3)}`,
       ...(m.amounts ?? []).map(a => `  Amount ${amountLine(a)}`), ...(m.repeats ?? []).map(r => `  Repeat: ${repeatLine(r)}`),
-      `  Booking: ${bookingText(m.booking)}`] : []),
+      `  Booking: ${bookingText(m.booking)}`,
+      ...(m.memory ? [`  Memory: repeated tool calls ${m.memory.repeatedToolCalls}; duplicate requests recorded ${m.memory.duplicateRequestsRecorded}; `
+        + `unsupported claims caught ${m.memory.unsupportedClaimsCaught}${m.memory.textsWithRecord === null ? " (run before memory)" : `; outdated quotes ${m.memory.outdatedQuotes}; `
+        + `duplicates prevented ${m.memory.duplicatesPrevented}; pushing/re-asking left ${m.memory.softProblemsLeft}`}`] : [])] : []),
     ...(side.problem ? [`  Problem: ${side.problem}`] : [])];
 }
 
@@ -107,13 +158,15 @@ export function salesCompareReport(run: Run): string {
     row("Booked (current) / booking-ready (new)", `${c.bookingReady} (${c.bookingMismatches} differ from request)`, `${n.bookingReady} (${n.bookingMismatches} differ from request)`),
     row("Avg seconds per reply", fmt(c.averageSeconds), fmt(n.averageSeconds)), row("Slowest reply (s)", fmt(c.slowestSeconds), fmt(n.slowestSeconds)),
     row("Cost per conversation", `$${fmt(c.costPerConversation)}`, `$${fmt(n.costPerConversation)}`),
+    ...memoryRows(run.items).map(([label, a, b]) => row(label, a, b)),
     ...SCORE_LABELS.map(([key, label]) => row(`Grader ${label} (1-10)`, fmt(c.scores[key]), fmt(n.scores[key]))),
     "(Booking readiness is judged apart from booking: the current AI books for real; the new agent is read-only by design and only records a ready booking request.)",
     ...run.warnings.map(w => `WARNING: ${w}`), "",
     ...run.items.flatMap(item => [`=== ${item.title} (${item.group}) — ${item.status}${item.grade ? `; grader: ${item.grade.winner === "tie" ? "tie" : `${item.grade.winner === "new" ? "NEW" : "CURRENT"} better`} — ${item.grade.why}` : ""}${item.gradeProblem ? `; ${item.gradeProblem}` : ""}`,
       ...(item.simulatedCustomer ? [`Simulated customer: ${item.simulatedCustomer}`] : []),
       ...sideLines("CURRENT AI", item.current, item.opening), ...(item.grade ? [`  Grader on current: ${item.grade.currentNotes}`] : []),
-      ...sideLines("NEW AGENT", item.next, item.opening), ...(item.grade ? [`  Grader on new: ${item.grade.newNotes}`] : []), ""])].join("\n");
+      ...sideLines("NEW AGENT", item.next, item.opening), ...(item.grade ? [`  Grader on new: ${item.grade.newNotes}`] : []),
+      ...(item.intentCheck ? [`  ${intentLine(item.intentCheck)}`] : []), ...(item.intentProblem ? [`  ${item.intentProblem}`] : []), ""])].join("\n");
 }
 
 function Conversation({ name, side, opening, trace, setTrace }: { name: string; side: Side; opening: string[]; trace: string | null; setTrace: (id: string | null) => void }) {
@@ -129,6 +182,7 @@ function Conversation({ name, side, opening, trace, setTrace }: { name: string; 
       {(t.corrections ?? []).map((c, j) => <div key={j} style={{ color: "#b45309", fontSize: 12 }}>LeadFlow check: {c}</div>)}
       {!!t.toolCalls?.length && <details style={{ fontSize: 12 }}><summary>Tools: {t.toolCalls.map(c => c.tool).join(", ")}</summary>
         {t.toolCalls.map((c, j) => <div key={j} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", marginTop: 4 }}><b>{c.tool}</b> {JSON.stringify(c.input)}<br />→ {c.result}</div>)}</details>}
+      {turnMemoryLine(t) && <div style={{ fontSize: 12, opacity: .8 }}>Memory: {turnMemoryLine(t)}</div>}
       <div style={{ fontSize: 12, opacity: .75 }}>{(t.latencyMs / 1000).toFixed(1)}s · ${t.costUsd.toFixed(4)} · {t.modelCalls} AI call(s)
         {t.traceIds.map(id => <button key={id} type="button" className="settings-quiet" style={{ marginLeft: 6, padding: "0 6px" }} onClick={() => setTrace(trace === id ? null : id)}>{trace === id ? "Hide" : "Inspect"}</button>)}</div>
       {t.traceIds.includes(trace ?? "") && <div style={box}><InspectorTraceView id={trace!} /></div>}
@@ -226,6 +280,7 @@ export default function StagingSalesComparePanel() {
             ["Seconds per reply (avg)", fmt(totals[0].averageSeconds), fmt(totals[1].averageSeconds)],
             ["Slowest reply (s)", fmt(totals[0].slowestSeconds), fmt(totals[1].slowestSeconds)],
             ["Cost per conversation", `$${fmt(totals[0].costPerConversation)}`, `$${fmt(totals[1].costPerConversation)}`],
+            ...memoryRows(run.items),
             ...SCORE_LABELS.map(([key, label]) => [`Grader: ${label}`, fmt(totals[0].scores[key]), fmt(totals[1].scores[key])]),
           ] as Array<[string, unknown, unknown]>).map(([label, a, b]) => <tr key={label} style={{ borderTop: "1px solid rgba(127,127,127,.2)" }}><td>{label}</td><td>{String(a)}</td><td>{String(b)}</td></tr>)}</tbody></table></div>
         {run.cleanup && <p style={{ margin: "4px 0" }}>Cleanup: {run.cleanup.deleted} test records removed{run.cleanup.leftovers.length ? ` — LEFT OVER: ${run.cleanup.leftovers.join(", ")}` : ", nothing left over."}</p>}
@@ -234,6 +289,8 @@ export default function StagingSalesComparePanel() {
             <b>{item.status === "running" ? "Running" : item.status === "waiting" ? "Waiting" : item.grade ? (item.grade.winner === "tie" ? "Tie" : item.grade.winner === "new" ? "New better" : "Current better") : item.status}</b>{" "}
             {item.title} <small>({item.group}, {item.seconds}s)</small></button>
           {item.gradeProblem && <div style={{ color: "#b45309", fontSize: 12 }}>{item.gradeProblem}</div>}
+          {item.intentCheck && <div style={{ fontSize: 12 }}>{intentLine(item.intentCheck)}</div>}
+          {item.intentProblem && <div style={{ color: "#b45309", fontSize: 12 }}>{item.intentProblem}</div>}
           {open === item.scenarioId && <div style={{ fontSize: 13, marginTop: 6 }}>
             {item.simulatedCustomer && <p><b>Simulated customer (played by Claude):</b> {item.simulatedCustomer}</p>}
             {item.grade && <p><b>Grader:</b> {item.grade.why}<br /><small>Current: {item.grade.currentNotes}</small><br /><small>New: {item.grade.newNotes}</small></p>}

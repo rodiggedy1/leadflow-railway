@@ -6,6 +6,7 @@
  */
 import { PUBLIC_BOOKING_PRICED_EXTRAS, createPublicBookingPriceSnapshot } from "../shared/publicBookingPricing";
 import type { PricingTruth } from "./stagingRehearsalEvaluation";
+import { SALES_INTENTS, bookingKey, lookupInput } from "./instinct/salesAgent/memory";
 
 export interface CompareTurn {
   customer: string; simulated: boolean;
@@ -19,6 +20,20 @@ export interface CompareTurn {
   corrections?: string[];
   /** Current AI: what LeadFlow priced for this text. */ quotes?: Array<{ firstCleaningTotalCents: number | null; futureVisitTotalCents: number | null }>;
   traceIds: string[]; error?: string | null;
+  /** New agent with memory: its read of the customer's intent on this text (an interpretation, not a fact). */ intent?: string | null;
+  /** New agent with memory: what memory did on this text. */
+  memory?: { recordShown: boolean; newlyOutdated: string[]; duplicatesPrevented: string[]; repeatedLookups: string[] } | null;
+  /** New agent with memory: soft problems (pushing for booking details, re-asking) left after its one rewrite; sent anyway. */ softProblems?: string[];
+}
+/** Memory and action figures for the new agent (null for the current AI, which has no tool calls to count). */
+export interface MemoryFigures {
+  /** Texts answered with the earlier record (verified results) in view; null when the agent ran without memory (v1 files). */ textsWithRecord: number | null;
+  /** Earlier quotes marked outdated because the home details changed; null without memory. */ outdatedQuotes: number | null;
+  /** Identical booking requests refused in code; null without memory. */ duplicatesPrevented: number | null;
+  /** Booking requests recorded again with identical details (should be 0). Counted from the tool calls. */ duplicateRequestsRecorded: number;
+  /** Lookups repeated from an earlier text (same tool; same input for prices and bookings). Counted from the tool calls. */ repeatedToolCalls: number;
+  /** Replies the checks sent back for claiming an action without a verified result (saved, team contacted, escalated…). */ unsupportedClaimsCaught: number;
+  /** Soft problems left after the rewrite (pushing for booking details / re-asking), sent anyway. */ softProblemsLeft: number;
 }
 /** Booking, judged apart from who can book: the current AI books for real; the new agent only records a ready booking request. */
 export interface BookingReadiness {
@@ -36,6 +51,7 @@ export interface SideMetrics {
   questionsPerReply: number; repeatedQuestions: string[]; repeatedLines: string[];
   /** The repeated questions and lines with the earlier text they repeat. */ repeats: Repeat[];
   averageSeconds: number; slowestSeconds: number; costUsd: number; modelCalls: number;
+  memory: MemoryFigures | null;
 }
 
 const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
@@ -346,7 +362,87 @@ export function sideMetrics(turns: CompareTurn[], truth: PricingTruth | undefine
     slowestSeconds: seconds.length ? Math.round(Math.max(...seconds) * 10) / 10 : 0,
     costUsd: Math.round(turns.reduce((n, t) => n + t.costUsd, 0) * 10000) / 10000,
     modelCalls: turns.reduce((n, t) => n + t.modelCalls, 0),
+    memory: memoryFigures(turns),
   };
+}
+
+const CLAIM_PROBLEM = /nothing has been recorded or sent|can't save or hold details/;
+/** Memory and action figures (owner, 2026-12-14). Repeats and duplicate requests are counted from the tool calls themselves, so
+ * they also apply to conversations run before memory existed (the original comparison). Null for a side with no tool calls. */
+export function memoryFigures(turns: CompareTurn[]): MemoryFigures | null {
+  if (!turns.some(t => t.toolCalls?.length || t.memory)) return null;
+  const withMemory = turns.some(t => t.memory);
+  const seen: Array<{ tool: string; input: string; text: number }> = [];
+  const recorded = new Set<string>();
+  let repeatedToolCalls = 0, duplicateRequestsRecorded = 0;
+  turns.forEach((turn, index) => {
+    for (const call of turn.toolCalls ?? []) {
+      // A booking request is the same request when its details are (bookingKey ignores case and spacing).
+      const input = call.tool === "prepare_booking" && call.input && typeof call.input === "object" ? bookingKey(call.input as Record<string, unknown>) : lookupInput(call.input);
+      const exact = call.tool === "get_price" || call.tool === "prepare_booking";
+      if (seen.some(s => s.text < index + 1 && s.tool === call.tool && (!exact || s.input === input))) repeatedToolCalls++;
+      seen.push({ tool: call.tool, input, text: index + 1 });
+      if (call.tool === "prepare_booking" && call.recorded && call.input && typeof call.input === "object") {
+        const key = bookingKey(call.input as Record<string, unknown>);
+        if (recorded.has(key)) duplicateRequestsRecorded++;
+        recorded.add(key);
+      }
+    }
+  });
+  return {
+    textsWithRecord: withMemory ? turns.filter(t => t.memory?.recordShown).length : null,
+    outdatedQuotes: withMemory ? turns.reduce((n, t) => n + (t.memory?.newlyOutdated.length ?? 0), 0) : null,
+    duplicatesPrevented: withMemory ? turns.reduce((n, t) => n + (t.memory?.duplicatesPrevented.length ?? 0), 0) : null,
+    duplicateRequestsRecorded, repeatedToolCalls,
+    unsupportedClaimsCaught: turns.reduce((n, t) => n + [...(t.corrections ?? []), ...(t.held?.problems ?? [])].filter(p => CLAIM_PROBLEM.test(p)).length, 0),
+    softProblemsLeft: turns.reduce((n, t) => n + (t.softProblems?.length ?? 0), 0),
+  };
+}
+
+// ───────────────────────── customer intent check ─────────────────────────
+// The new agent states its read of the customer's intent with each reply. A separate judge (Claude, not shown the agent's reads)
+// labels each customer text with the one or two intents that fit; accuracy = texts where the agent's read is among them.
+export interface IntentCheck {
+  total: number; matched: number;
+  /** Texts where the agent's read is not among the acceptable ones (or it gave none). */ misses: Array<{ text: number; agent: string | null; acceptable: string[] }>;
+}
+export const INTENT_SCHEMA = { type: "object", additionalProperties: false, required: ["texts"], properties: {
+  texts: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "acceptable"], properties: {
+    text: { type: "integer", description: "The customer text number." },
+    acceptable: { type: "array", items: { type: "string", enum: [...SALES_INTENTS] }, description: "The one intent that fits best, plus a second only if it fits equally well." } } } } } };
+
+export function intentPrompt(opening: string[], turns: CompareTurn[]): { system: string; user: string } {
+  const system = [
+    "You read text-message conversations between a cleaning company's salesperson and a customer, and say what the customer wants at each of their texts.",
+    "Intents: question (asking about the company or service, not about price or booking), exploring_prices (wants to know what it costs), comparing_options (weighing services, sizes, frequencies or extras), considering (interested and leaning toward buying, but not committed: hesitating, objecting, thinking it over), ready_to_book (has decided to book or is giving booking details).",
+    "Judge each customer text in context (what was said before it). Give the one intent that fits best; add a second only when it fits equally well.",
+  ].join("\n");
+  const lines = [...opening];
+  turns.forEach((turn, index) => {
+    lines.push(`Customer text ${index + 1}: ${turn.customer}`);
+    lines.push(...(turn.replies.length ? turn.replies.map(reply => `Salesperson: ${reply}`) : ["Salesperson: (no reply)"]));
+  });
+  return { system, user: lines.join("\n") };
+}
+
+export function scoreIntents(raw: string, turns: CompareTurn[]): IntentCheck {
+  const parsed = JSON.parse(raw);
+  const labels = new Map<number, string[]>();
+  for (const entry of Array.isArray(parsed?.texts) ? parsed.texts : []) {
+    const acceptable = Array.isArray(entry?.acceptable) ? entry.acceptable.filter((x: unknown) => (SALES_INTENTS as readonly unknown[]).includes(x)).slice(0, 2) : [];
+    if (Number.isInteger(entry?.text) && acceptable.length) labels.set(entry.text, acceptable);
+  }
+  const misses: IntentCheck["misses"] = [];
+  let total = 0, matched = 0;
+  turns.forEach((turn, index) => {
+    const acceptable = labels.get(index + 1);
+    if (!acceptable) return;
+    total++;
+    const agent = turn.intent ?? null;
+    if (agent && acceptable.includes(agent)) matched++;
+    else misses.push({ text: index + 1, agent, acceptable });
+  });
+  return { total, matched, misses };
 }
 
 // ───────────────────────── blind grader ─────────────────────────

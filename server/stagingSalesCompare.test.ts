@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { SCENARIO_SET, SCENARIOS } from "./stagingRehearsalScenarios";
 import { readSavedComparison, salesCompareDownload, salesCompareStatus, salesScenarios, startSalesCompare, startSalesCompareRegrade, toolResultSummary } from "./stagingSalesCompare";
-import { amountsIn, bookingReadiness, classifyAmounts, describeAmount, expectedPrice, frequencyNear, GRADE_KEYS, GRADE_SCHEMA, OPTIONAL_GRADE_KEYS, gradePrompt, questionsOf, readGrade, sideMetrics, transcriptText, validAmounts, type CompareTurn } from "./stagingSalesCompareEvaluation";
+import { amountsIn, bookingReadiness, classifyAmounts, describeAmount, expectedPrice, frequencyNear, GRADE_KEYS, GRADE_SCHEMA, INTENT_SCHEMA, OPTIONAL_GRADE_KEYS, gradePrompt, intentPrompt, memoryFigures, questionsOf, readGrade, scoreIntents, sideMetrics, transcriptText, validAmounts, type CompareTurn } from "./stagingSalesCompareEvaluation";
 import { helpers, setOtherStagingCheck } from "./stagingRehearsal";
 
 const turn = (customer: string, reply: string | null, extra: Partial<CompareTurn> = {}): CompareTurn =>
@@ -150,6 +150,59 @@ describe("sales comparison: blind grader", () => {
     const { system } = gradePrompt({ scenario: "s", customer: "c", truth, a: "A", b: "B" });
     expect(system).toMatch(/fictional/i);
     expect(system).toMatch(/Never reward or penalize a salesperson for mentioning or not mentioning the service area/);
+  });
+});
+
+describe("sales comparison: memory, duplicate actions and intent (owner, 2026-12-14)", () => {
+  const booking = { service: "standard", bedrooms: 2, bathrooms: 1, frequency: "biweekly", date: "2026-12-16", time: "10:30", address: "45 Sample Rd, Arlington, VA 22201", name: "Avery Test", customer_agreement: "yes" };
+  const call = (tool: string, input: unknown, recorded = false) => ({ tool, input, result: "{}", recorded });
+
+  it("repeated tool calls and duplicate booking requests are counted from the tool calls (also for runs before memory)", () => {
+    const turns = [
+      turn("3 bed 2 bath?", "It's $319.", { toolCalls: [call("get_company_info", {}), call("get_price", { service: "standard", bedrooms: 3, bathrooms: 2 })] }),
+      turn("deep?", "Deep is $383.", { toolCalls: [call("get_company_info", {}), call("get_price", { service: "deep", bedrooms: 3, bathrooms: 2 })] }),
+      turn("book it", "Your request is in.", { toolCalls: [call("prepare_booking", booking, true)] }),
+      turn("all set?", "Yes, your request is in.", { toolCalls: [call("prepare_booking", { ...booking, name: "avery test" }, true), call("get_price", { bathrooms: 2, bedrooms: 3, service: "standard" })] }),
+    ];
+    const figures = memoryFigures(turns)!;
+    expect(figures).toMatchObject({ repeatedToolCalls: 3, duplicateRequestsRecorded: 1, textsWithRecord: null, outdatedQuotes: null, duplicatesPrevented: null });
+    expect(sideMetrics(turns, truth).memory).toEqual(figures);
+    expect(memoryFigures([turn("hi", "Hello!")])).toBeNull(); // the current AI: no tool calls to count
+  });
+
+  it("with memory: record use, outdated quotes, prevented duplicates, caught claims and soft problems left", () => {
+    const memory = (extra: Partial<NonNullable<CompareTurn["memory"]>> = {}) => ({ recordShown: true, newlyOutdated: [], duplicatesPrevented: [], repeatedLookups: [], ...extra });
+    const turns = [
+      turn("3 bed 2 bath?", "It's $319.", { memory: { ...memory(), recordShown: false }, intent: "exploring_prices", toolCalls: [] }),
+      turn("only 2 bed 1 bath", "It's $239.", { memory: memory({ newlyOutdated: ["3/2 $319"] }), intent: "exploring_prices", toolCalls: [],
+        corrections: ["Answered again: \"I'll pass this along to the team\": you can't save or hold details, contact or message the team, or escalate"] }),
+      turn("book it", "Your request is in.", { memory: memory({ duplicatesPrevented: ["booking request (already recorded at text 2)"] }), intent: "ready_to_book", toolCalls: [],
+        softProblems: ["It asks for the name again"] }),
+    ];
+    expect(memoryFigures(turns)).toMatchObject({ textsWithRecord: 2, outdatedQuotes: 1, duplicatesPrevented: 1, unsupportedClaimsCaught: 1, softProblemsLeft: 1 });
+  });
+
+  it("intent accuracy: an independent judge's labels (one or two acceptable) against the agent's reads", () => {
+    const turns = [turn("how much?", "$319", { intent: "exploring_prices" }), turn("hmm pricey", "...", { intent: "ready_to_book" }), turn("ok book it", "Done", { intent: null })];
+    const check = scoreIntents(JSON.stringify({ texts: [{ text: 1, acceptable: ["exploring_prices"] }, { text: 2, acceptable: ["considering", "comparing_options"] },
+      { text: 3, acceptable: ["ready_to_book"] }] }), turns);
+    expect(check).toEqual({ total: 3, matched: 1, misses: [{ text: 2, agent: "ready_to_book", acceptable: ["considering", "comparing_options"] }, { text: 3, agent: null, acceptable: ["ready_to_book"] }] });
+    // The judge never sees the agent's reads; its schema is small (no minimum/maximum).
+    const { user } = intentPrompt(["Customer: Thumbtack request"], turns);
+    expect(user).toMatch(/Customer text 2: hmm pricey/);
+    expect(user).not.toMatch(/ready_to_book|exploring_prices/);
+    expect(JSON.stringify(INTENT_SCHEMA)).not.toMatch(/minimum|maximum|minItems|maxItems/);
+  });
+
+  it("a saved file keeps each text's intent and memory, and old files read back without them", () => {
+    const savedTurn = { customer: "hi", replies: ["Hello"], latencyMs: 1, costUsd: 0, modelCalls: 1, traceIds: [], intent: "question", softProblems: ["x"],
+      memory: { recordShown: true, newlyOutdated: ["q"], duplicatesPrevented: [], repeatedLookups: ["get_company_info (done at text 1)"] } };
+    const file = (next: unknown) => JSON.stringify({ kind: "leadflow-staging-sales-compare", run: { id: "compare-1", items: [{ scenarioId: "x", status: "done",
+      current: { turns: [{ customer: "hi", replies: ["Hello"] }] }, next }] } });
+    const read = readSavedComparison(file({ turns: [savedTurn] })).items[0];
+    expect(read.next.turns[0]).toMatchObject({ intent: "question", softProblems: ["x"], memory: { recordShown: true, newlyOutdated: ["q"], repeatedLookups: ["get_company_info (done at text 1)"] } });
+    expect(read.current.turns[0].memory).toBeUndefined();
+    expect("intent" in read.current.turns[0]).toBe(false);
   });
 });
 
