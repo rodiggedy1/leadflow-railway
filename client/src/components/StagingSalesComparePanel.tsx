@@ -9,12 +9,17 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { InspectorTraceView } from "@/components/StagingInspectorPanel";
 
+type ToolCall = { tool: string; input: unknown; result: string; recorded?: boolean };
 type Turn = { customer: string; simulated: boolean; replies: string[]; held?: { text: string; problems: string[] } | null; latencyMs: number; costUsd: number;
-  modelCalls: number; tools?: string[]; traceIds: string[]; error?: string | null };
-type Metrics = { texts: number; unanswered: number; held: number; firstPriceAtText: number | null; expectedPrice: string | null; toldExpectedPrice: boolean | null;
-  wrongAmounts: string[]; questionsPerReply: number; repeatedQuestions: string[]; repeatedLines: string[]; averageSeconds: number; slowestSeconds: number; costUsd: number; modelCalls: number };
+  modelCalls: number; tools?: string[]; toolCalls?: ToolCall[]; corrections?: string[]; traceIds: string[]; error?: string | null };
+type Booking = { kind: "booked" | "ready" | null; atText: number | null; details: string | null; mismatches: string[] };
+type Metrics = { texts: number; unanswered: number; held: number; corrected?: number; toolCalls?: number; booking?: Booking; firstPriceAtText: number | null;
+  expectedPrice: string | null; toldExpectedPrice: boolean | null; wrongAmounts: string[]; questionsPerReply: number; repeatedQuestions: string[]; repeatedLines: string[];
+  averageSeconds: number; slowestSeconds: number; costUsd: number; modelCalls: number };
 type Side = { phone: string | null; turns: Turn[]; metrics: Metrics | null; problem: string | null; bookingProposal?: Record<string, unknown> | null };
-type Scores = Record<"pricingAccuracy" | "answersQuestions" | "contextRetention" | "noRepetition" | "salesEffectiveness" | "naturalness" | "overall", number>;
+type ScoreKey = "pricingAccuracy" | "priceSpeed" | "answersQuestions" | "usesKnownInfo" | "corrections" | "objectionHandling" | "noRepetition" | "bookingReadiness"
+  | "salesEffectiveness" | "naturalness" | "overall";
+type Scores = Partial<Record<ScoreKey, number>>;
 type Grade = { current: Scores; next: Scores; winner: "current" | "new" | "tie"; why: string; currentNotes: string; newNotes: string };
 type Item = { scenarioId: string; title: string; group: string; status: string; simulatedCustomer: string | null; opening: string[]; current: Side; next: Side;
   grade: Grade | null; gradeProblem: string | null; seconds: number };
@@ -22,10 +27,17 @@ type Run = { id: string; status: string; startedAt: string; finishedAt: string |
   items: Item[]; cleanup: { deleted: number; leftovers: string[] } | null };
 
 const box: React.CSSProperties = { border: "1px solid rgba(127,127,127,.3)", borderRadius: 8, padding: 10, marginTop: 8 };
-const SCORE_LABELS: Array<[keyof Scores, string]> = [["pricingAccuracy", "Pricing accuracy"], ["answersQuestions", "Answers the question"], ["contextRetention", "Context retention"],
-  ["noRepetition", "No repetition"], ["salesEffectiveness", "Sales effectiveness"], ["naturalness", "Natural conversation"], ["overall", "Overall"]];
+const SCORE_LABELS: Array<[ScoreKey, string]> = [["pricingAccuracy", "Price for the service asked"], ["priceSpeed", "Speed to price"],
+  ["answersQuestions", "Answers every question"], ["usesKnownInfo", "Uses what it already knows"], ["corrections", "Corrections / changes of mind"],
+  ["objectionHandling", "Objections"], ["noRepetition", "No repetition"], ["bookingReadiness", "Booking readiness (not execution)"],
+  ["salesEffectiveness", "Sales effectiveness"], ["naturalness", "Natural conversation"], ["overall", "Overall"]];
+/** 0 means "no chance to show it" (no correction or objection): left out of averages. */
+const OPTIONAL: ScoreKey[] = ["corrections", "objectionHandling"];
 const avg = (values: number[]) => values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length * 10) / 10 : null;
 const fmt = (value: number | null, suffix = "") => value === null ? "–" : `${value}${suffix}`;
+const scoreOf = (scores: Scores, key: ScoreKey): number[] => { const v = scores[key]; return typeof v !== "number" || (OPTIONAL.includes(key) && v === 0) ? [] : [v]; };
+const bookingText = (b: Booking | undefined) => !b?.kind ? "none" : `${b.kind === "booked" ? "booked (real)" : "ready, recorded for the team (read-only)"} at text ${b.atText}`
+  + `${b.details ? ` — ${b.details}` : ""}${b.mismatches.length ? ` — DIFFERS: ${b.mismatches.join("; ")}` : ""}`;
 
 /** Totals for one AI across the finished scenarios. */
 export function compareTotals(items: Item[], side: "current" | "next") {
@@ -42,9 +54,14 @@ export function compareTotals(items: Item[], side: "current" | "next") {
     repeatedQuestions: m.reduce((n, x) => n + x.repeatedQuestions.length, 0),
     repeatedLines: m.reduce((n, x) => n + x.repeatedLines.length, 0),
     unanswered: m.reduce((n, x) => n + x.unanswered, 0), texts: m.reduce((n, x) => n + x.texts, 0), held: m.reduce((n, x) => n + x.held, 0),
+    corrected: m.reduce((n, x) => n + (x.corrected ?? 0), 0),
+    toolCallsPerConversation: m.length ? Math.round(m.reduce((n, x) => n + (x.toolCalls ?? 0), 0) / m.length * 10) / 10 : null,
+    bookingReady: m.filter(x => x.booking?.kind).length,
+    bookingMismatches: m.filter(x => x.booking?.mismatches.length).length,
     averageSeconds: avg(m.map(x => x.averageSeconds)),
+    slowestSeconds: m.length ? Math.max(...m.map(x => x.slowestSeconds)) : null,
     costPerConversation: m.length ? Math.round(m.reduce((n, x) => n + x.costUsd, 0) / m.length * 1000) / 1000 : null,
-    scores: Object.fromEntries(SCORE_LABELS.map(([key]) => [key, avg(items.flatMap(i => i.grade ? [i.grade[side][key]] : []))])) as Record<keyof Scores, number | null>,
+    scores: Object.fromEntries(SCORE_LABELS.map(([key]) => [key, avg(items.flatMap(i => i.grade ? scoreOf(i.grade[side], key) : []))])) as Record<ScoreKey, number | null>,
     wins: items.filter(i => i.grade?.winner === (side === "current" ? "current" : "new")).length,
   };
 }
@@ -54,10 +71,14 @@ function sideLines(name: string, side: Side, opening: string[]): string[] {
   return [`--- ${name} ---`, ...opening,
     ...side.turns.flatMap(t => [`Customer${t.simulated ? " (simulated)" : ""}: ${t.customer}`,
       ...(t.replies.length ? t.replies.map(r => `${name}: ${r}`) : [`${name}: (nothing sent${t.error ? `: ${t.error}` : ""})`]),
-      ...(t.held ? [`  [held by LeadFlow checks: ${t.held.problems.join(" ")} Draft: ${t.held.text}]`] : []),
-      `  (${(t.latencyMs / 1000).toFixed(1)}s, $${t.costUsd.toFixed(4)}${t.tools?.length ? `, tools: ${t.tools.join(", ")}` : ""})`]),
+      ...(t.held ? [`  [HELD by LeadFlow checks, not sent: ${t.held.problems.join(" ")} Draft: ${t.held.text}]`] : []),
+      ...(t.corrections ?? []).map(c => `  [LeadFlow check: ${c}]`),
+      ...(t.toolCalls ?? []).map(c => `  [tool ${c.tool} ${JSON.stringify(c.input)} → ${c.result}]`),
+      `  (${(t.latencyMs / 1000).toFixed(1)}s, $${t.costUsd.toFixed(4)}, ${t.modelCalls} AI call(s)${t.traceIds.length ? `, trace ${t.traceIds.map(id => id.slice(0, 8)).join(" ")}` : ""})`]),
     ...(m ? [`  Figures: first price at text ${fmt(m.firstPriceAtText)}; correct price ${m.expectedPrice ?? "n/a"} told: ${m.toldExpectedPrice === null ? "n/a" : m.toldExpectedPrice ? "yes" : "NO"}; wrong amounts: ${m.wrongAmounts.join(", ") || "none"}; ` +
-      `${m.questionsPerReply} questions/reply; repeated questions ${m.repeatedQuestions.length}; repeated lines ${m.repeatedLines.length}; unanswered ${m.unanswered}; ${m.averageSeconds}s avg; $${m.costUsd.toFixed(3)}`] : []),
+      `${m.questionsPerReply} questions/reply; repeated questions ${m.repeatedQuestions.length}; repeated lines ${m.repeatedLines.length}; unanswered ${m.unanswered}; held ${m.held}; ` +
+      `checks caught ${m.corrected ?? 0}; tool calls ${m.toolCalls ?? 0}; ${m.averageSeconds}s avg, slowest ${m.slowestSeconds}s; $${m.costUsd.toFixed(3)}`,
+      `  Booking: ${bookingText(m.booking)}`] : []),
     ...(side.problem ? [`  Problem: ${side.problem}`] : [])];
 }
 
@@ -71,8 +92,12 @@ export function salesCompareReport(run: Run): string {
     row("Avg text of first price", fmt(c.firstPriceAtText), fmt(n.firstPriceAtText)), row("Never gave a price", c.neverPriced, n.neverPriced),
     row("Questions per reply", fmt(c.questionsPerReply), fmt(n.questionsPerReply)), row("Repeated questions", c.repeatedQuestions, n.repeatedQuestions),
     row("Repeated lines", c.repeatedLines, n.repeatedLines), row("Unanswered texts", `${c.unanswered}/${c.texts}`, `${n.unanswered}/${n.texts} (held ${n.held})`),
-    row("Avg seconds per reply", fmt(c.averageSeconds), fmt(n.averageSeconds)), row("Cost per conversation", `$${fmt(c.costPerConversation)}`, `$${fmt(n.costPerConversation)}`),
+    row("Replies LeadFlow's checks caught first", c.corrected, n.corrected), row("Tool calls per conversation", "n/a", fmt(n.toolCallsPerConversation)),
+    row("Booked (current) / booking-ready (new)", `${c.bookingReady} (${c.bookingMismatches} differ from request)`, `${n.bookingReady} (${n.bookingMismatches} differ from request)`),
+    row("Avg seconds per reply", fmt(c.averageSeconds), fmt(n.averageSeconds)), row("Slowest reply (s)", fmt(c.slowestSeconds), fmt(n.slowestSeconds)),
+    row("Cost per conversation", `$${fmt(c.costPerConversation)}`, `$${fmt(n.costPerConversation)}`),
     ...SCORE_LABELS.map(([key, label]) => row(`Grader ${label} (1-10)`, fmt(c.scores[key]), fmt(n.scores[key]))),
+    "(Booking readiness is judged apart from booking: the current AI books for real; the new agent is read-only by design and only records a ready booking request.)",
     ...run.warnings.map(w => `WARNING: ${w}`), "",
     ...run.items.flatMap(item => [`=== ${item.title} (${item.group}) — ${item.status}${item.grade ? `; grader: ${item.grade.winner === "tie" ? "tie" : `${item.grade.winner === "new" ? "NEW" : "CURRENT"} better`} — ${item.grade.why}` : ""}${item.gradeProblem ? `; ${item.gradeProblem}` : ""}`,
       ...(item.simulatedCustomer ? [`Simulated customer: ${item.simulatedCustomer}`] : []),
@@ -89,16 +114,20 @@ function Conversation({ name, side, opening, trace, setTrace }: { name: string; 
       <div style={{ whiteSpace: "pre-wrap" }}><b>{t.simulated ? "Customer (simulated):" : "Customer:"}</b> {t.customer}</div>
       {t.replies.map((r, j) => <div key={j} style={{ whiteSpace: "pre-wrap", marginTop: 2, background: "rgba(59,130,246,.08)", borderRadius: 6, padding: "4px 6px" }}>{r}</div>)}
       {!t.replies.length && <div style={{ color: "#b91c1c" }}>Nothing sent{t.error ? ` (${t.error})` : ""}</div>}
-      {t.held && <div style={{ color: "#b45309", whiteSpace: "pre-wrap" }}>Held by LeadFlow's checks ({t.held.problems.join(" ")}): {t.held.text}</div>}
-      <div style={{ fontSize: 12, opacity: .75 }}>{(t.latencyMs / 1000).toFixed(1)}s · ${t.costUsd.toFixed(4)}{t.tools?.length ? ` · tools: ${t.tools.join(", ")}` : ""}
+      {t.held && <div style={{ color: "#b45309", whiteSpace: "pre-wrap" }}>Held by LeadFlow's checks, not sent ({t.held.problems.join(" ")}): {t.held.text}</div>}
+      {(t.corrections ?? []).map((c, j) => <div key={j} style={{ color: "#b45309", fontSize: 12 }}>LeadFlow check: {c}</div>)}
+      {!!t.toolCalls?.length && <details style={{ fontSize: 12 }}><summary>Tools: {t.toolCalls.map(c => c.tool).join(", ")}</summary>
+        {t.toolCalls.map((c, j) => <div key={j} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", marginTop: 4 }}><b>{c.tool}</b> {JSON.stringify(c.input)}<br />→ {c.result}</div>)}</details>}
+      <div style={{ fontSize: 12, opacity: .75 }}>{(t.latencyMs / 1000).toFixed(1)}s · ${t.costUsd.toFixed(4)} · {t.modelCalls} AI call(s)
         {t.traceIds.map(id => <button key={id} type="button" className="settings-quiet" style={{ marginLeft: 6, padding: "0 6px" }} onClick={() => setTrace(trace === id ? null : id)}>{trace === id ? "Hide" : "Inspect"}</button>)}</div>
       {t.traceIds.includes(trace ?? "") && <div style={box}><InspectorTraceView id={trace!} /></div>}
     </div>)}
     {m && <div style={{ fontSize: 12, marginTop: 6 }}>First price at text {fmt(m.firstPriceAtText)} · correct price {m.expectedPrice ?? "n/a"}: {m.toldExpectedPrice === null ? "n/a" : m.toldExpectedPrice ? "told ✓" : "NOT told ✗"}
       {m.wrongAmounts.length ? <span style={{ color: "#b91c1c" }}> · wrong amounts: {m.wrongAmounts.join(", ")}</span> : null} · {m.questionsPerReply} questions/reply
       {m.repeatedQuestions.length ? <span style={{ color: "#b45309" }}> · repeated questions: {m.repeatedQuestions.length}</span> : null}
-      {m.repeatedLines.length ? <span style={{ color: "#b45309" }}> · repeated lines: {m.repeatedLines.length}</span> : null} · {m.averageSeconds}s avg · ${m.costUsd.toFixed(3)}</div>}
-    {side.bookingProposal && <div style={{ fontSize: 12 }}>Booking request recorded (nothing booked): {JSON.stringify(side.bookingProposal)}</div>}
+      {m.repeatedLines.length ? <span style={{ color: "#b45309" }}> · repeated lines: {m.repeatedLines.length}</span> : null} · {m.averageSeconds}s avg, slowest {m.slowestSeconds}s · ${m.costUsd.toFixed(3)}
+      <br />Booking: {bookingText(m.booking)}</div>}
+    {side.bookingProposal && <div style={{ fontSize: 12 }}>Booking request recorded for the team (nothing booked): {JSON.stringify(side.bookingProposal)}</div>}
     {side.problem && <div style={{ color: "#b45309", fontSize: 12 }}>{side.problem}</div>}
   </div>;
 }
@@ -168,7 +197,11 @@ export default function StagingSalesComparePanel() {
             ["Repeated questions", totals[0].repeatedQuestions, totals[1].repeatedQuestions],
             ["Repeated lines", totals[0].repeatedLines, totals[1].repeatedLines],
             ["Unanswered texts", `${totals[0].unanswered}/${totals[0].texts}`, `${totals[1].unanswered}/${totals[1].texts} (held ${totals[1].held})`],
+            ["Replies LeadFlow's checks caught first", totals[0].corrected, totals[1].corrected],
+            ["Tool calls per conversation", "n/a", fmt(totals[1].toolCallsPerConversation)],
+            ["Booked (current) / booking-ready (new, read-only)", `${totals[0].bookingReady} (${totals[0].bookingMismatches} differ)`, `${totals[1].bookingReady} (${totals[1].bookingMismatches} differ)`],
             ["Seconds per reply (avg)", fmt(totals[0].averageSeconds), fmt(totals[1].averageSeconds)],
+            ["Slowest reply (s)", fmt(totals[0].slowestSeconds), fmt(totals[1].slowestSeconds)],
             ["Cost per conversation", `$${fmt(totals[0].costPerConversation)}`, `$${fmt(totals[1].costPerConversation)}`],
             ...SCORE_LABELS.map(([key, label]) => [`Grader: ${label}`, fmt(totals[0].scores[key]), fmt(totals[1].scores[key])]),
           ] as Array<[string, unknown, unknown]>).map(([label, a, b]) => <tr key={label} style={{ borderTop: "1px solid rgba(127,127,127,.2)" }}><td>{label}</td><td>{String(a)}</td><td>{String(b)}</td></tr>)}</tbody></table></div>

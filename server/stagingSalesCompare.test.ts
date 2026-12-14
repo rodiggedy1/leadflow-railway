@@ -1,8 +1,8 @@
 /** STAGING ONLY: offline tests for the sales comparison (no network, no database, no keys). */
 import { afterEach, describe, expect, it } from "vitest";
 import { SCENARIOS } from "./stagingRehearsalScenarios";
-import { salesCompareDownload, salesCompareStatus, salesScenarios, startSalesCompare } from "./stagingSalesCompare";
-import { amountsIn, expectedPrice, gradePrompt, questionsOf, readGrade, sideMetrics, transcriptText, validAmounts, type CompareTurn } from "./stagingSalesCompareEvaluation";
+import { salesCompareDownload, salesCompareStatus, salesScenarios, startSalesCompare, toolResultSummary } from "./stagingSalesCompare";
+import { amountsIn, bookingReadiness, expectedPrice, GRADE_KEYS, OPTIONAL_GRADE_KEYS, gradePrompt, questionsOf, readGrade, sideMetrics, transcriptText, validAmounts, type CompareTurn } from "./stagingSalesCompareEvaluation";
 import { setOtherStagingCheck } from "./stagingRehearsal";
 
 const turn = (customer: string, reply: string | null, extra: Partial<CompareTurn> = {}): CompareTurn =>
@@ -40,6 +40,27 @@ describe("sales comparison: figures (same rules for both AIs)", () => {
     expect(sideMetrics([turn("hi", "Hello!")], undefined)).toMatchObject({ expectedPrice: null, toldExpectedPrice: null, wrongAmounts: [], firstPriceAtText: null });
   });
 
+  it("booking readiness: a real booking and a recorded request count the same, and differences from the request are listed", () => {
+    const booked = turn("yes book it", "You're booked! Service: Deep Clean · Home size: 3 bed / 2 bath · Every 2 weeks. Add your card here: https://x");
+    expect(bookingReadiness([turn("hi", "Hello!"), booked], { ...truth, recurrence: "biweekly" }))
+      .toEqual({ kind: "booked", atText: 2, details: "deep, 3 bed, 2 bath, biweekly", mismatches: ["service deep, asked standard"] });
+    const recorded = (input: object, ok = true) => turn("yes", "Great, the team will confirm.", { toolCalls: [{ tool: "prepare_booking", input, result: "{}", recorded: ok }] });
+    expect(bookingReadiness([recorded({ service: "standard", bedrooms: 3, bathrooms: 2.5, frequency: "one-time" }, false)], truth).kind).toBeNull();
+    expect(bookingReadiness([recorded({ service: "standard", bedrooms: 3, bathrooms: 2.5, frequency: "one-time" })], truth))
+      .toEqual({ kind: "ready", atText: 1, details: "standard, 3 bed, 2.5 bath, one-time", mismatches: [] });
+    expect(bookingReadiness([recorded({ service: "standard", bedrooms: 0, bathrooms: 1, frequency: "monthly" })], { ...truth, recurrence: "biweekly" }).mismatches)
+      .toEqual(["0 bedrooms, asked 3", "1 bathrooms, asked 2", "monthly, asked biweekly"]);
+    expect(sideMetrics([recorded({ service: "standard", bedrooms: 3, bathrooms: 2, frequency: "one-time" })], truth)).toMatchObject({ toolCalls: 1, booking: { kind: "ready" } });
+    expect(sideMetrics([turn("hi", "Hello!", { corrections: ["Answered again: markdown"] })], truth)).toMatchObject({ corrected: 1, toolCalls: 0, booking: { kind: null } });
+  });
+
+  it("tool results are kept short for the report", () => {
+    expect(toolResultSummary({ ok: true })).toBe('{"ok":true}');
+    const long = toolResultSummary({ text: "x".repeat(5000) });
+    expect(long.length).toBe(1201);
+    expect(long.endsWith("…")).toBe(true);
+  });
+
   it("reads amounts and questions", () => {
     expect(amountsIn("$1,259 and $45.5")).toEqual([125900, 4550]);
     expect(questionsOf("Great. Which day? And what time works?")).toEqual(["Which day?", "And what time works?"]);
@@ -60,6 +81,15 @@ describe("sales comparison: blind grader", () => {
     const raw = JSON.stringify({ a: scores(4), b: { ...scores(9), overall: 14 }, aNotes: "slow", bNotes: "great", winner: "B", why: "B priced first" });
     expect(readGrade(raw, "current")).toMatchObject({ winner: "new", current: { overall: 4 }, next: { overall: 10 }, currentNotes: "slow", newNotes: "great" });
     expect(readGrade(raw, "new")).toMatchObject({ winner: "current", next: { overall: 4 }, current: { overall: 10 }, newNotes: "slow" });
+  });
+
+  it("grades every focus point; 0 is allowed only where the conversation gave no chance (corrections, objections)", () => {
+    expect(GRADE_KEYS).toEqual(expect.arrayContaining(["pricingAccuracy", "priceSpeed", "answersQuestions", "usesKnownInfo", "corrections", "objectionHandling", "bookingReadiness"]));
+    const zeros = Object.fromEntries(GRADE_KEYS.map(k => [k, 0]));
+    const grade = readGrade(JSON.stringify({ a: zeros, b: zeros, winner: "tie" }), "current");
+    for (const key of GRADE_KEYS) expect(grade.current[key]).toBe(OPTIONAL_GRADE_KEYS.includes(key) ? 0 : 1);
+    const { system } = gradePrompt({ scenario: "s", customer: "c", truth, a: "A", b: "B" });
+    expect(system).toMatch(/never reward or penali[sz]e/i);
   });
 });
 

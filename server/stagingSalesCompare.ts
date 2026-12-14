@@ -124,6 +124,7 @@ async function currentSide(db: Db, port: number, scenario: RehearsalScenario, it
   item.simulatedCustomer = sim ? `${sim.persona} WANTS: ${sim.goal}` : null;
   const add = (turn: TurnResult, simulated: boolean) => side.turns.push({ customer: turn.text, simulated, replies: turn.replies, latencyMs: turn.ai?.latencyMs ?? turn.seconds * 1000,
     costUsd: turn.ai?.costUsd ?? 0, modelCalls: turn.ai?.modelCalls ?? 0, quotes: turn.ai?.quotes, traceIds: turn.ai?.traceIds ?? [],
+    corrections: [...(turn.ai?.errors ?? []), ...(turn.ai?.serverCorrections ?? [])],
     error: turn.replies.length ? null : `${turn.replyStatus}${turn.replyError ? ` (${turn.replyError})` : ""}` });
   for (const text of scenario.texts(customer, h)) add(await runTurn(db, port, customer, text), false);
   for (let ended = false; sim && !ended && side.turns.length < sim.maxTexts && !claude().stopReason;) {
@@ -133,6 +134,12 @@ async function currentSide(db: Db, port: number, scenario: RehearsalScenario, it
     if (!next.text) break;
     add(await runTurn(db, port, customer, next.text), true);
   }
+}
+
+/** A tool's answer in short, for the report (the Inspector trace has it in full). */
+export function toolResultSummary(output: unknown): string {
+  const text = typeof output === "string" ? output : JSON.stringify(output ?? null);
+  return text.length > 1200 ? `${text.slice(0, 1200)}…` : text;
 }
 
 /** The new salesperson, called directly. Nothing is sent: its reply is what the customer would receive. */
@@ -169,9 +176,16 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
       if (sent.length) history.push({ from: "agent", text: reply.text });
       const cost = estimateCostUsd({ model: SALES_AGENT_MODEL, inputTokens: reply.usage.inputTokens, outputTokens: reply.usage.outputTokens, cacheReadTokens: reply.usage.cacheReadTokens,
         cacheWrite5mTokens: reply.usage.cacheWriteTokens, cacheWrite1hTokens: 0, latencyMs: 0 }) ?? 0;
+      const toolSteps = reply.steps.filter(s => s.kind === "tool_call");
+      // The first check's problems when LeadFlow made the agent write the reply again (held replies are shown separately).
+      const firstCheck = reply.steps.find(s => s.kind === "check" && s.detail.attempt === 1);
+      const fixed = firstCheck && Array.isArray(firstCheck.detail.problems) ? (firstCheck.detail.problems as string[]) : [];
       side.turns.push({ customer: text, simulated, replies: sent, held: reply.outcome === "held" ? { text: reply.text, problems: reply.problems } : null,
         latencyMs: Date.now() - started, costUsd: Math.round(cost * 100000) / 100000, modelCalls: reply.modelCalls,
-        tools: reply.steps.filter(s => s.kind === "tool_call").map(s => String(s.detail.tool)), traceIds: traceId ? [traceId] : [], error: null });
+        tools: toolSteps.map(s => String(s.detail.tool)),
+        toolCalls: toolSteps.map(s => ({ tool: String(s.detail.tool), input: s.detail.input, result: toolResultSummary(s.detail.output),
+          recorded: (s.detail.output as any)?.recorded === true })),
+        corrections: fixed.map(problem => `Answered again: ${problem}`), traceIds: traceId ? [traceId] : [], error: null });
     } catch (error) {
       side.turns.push({ customer: text, simulated, replies: [], latencyMs: Date.now() - started, costUsd: 0, modelCalls: 0, traceIds: traceId ? [traceId] : [],
         error: error instanceof Error ? error.message.slice(0, 200) : String(error) });
