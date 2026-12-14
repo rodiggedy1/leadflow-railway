@@ -11,7 +11,9 @@
  *    as a later text prices a different home (bedrooms / bathrooms / condition), so memory never causes a stale price;
  *  - actions: business actions taken (booking requests; later payment links, staff tasks…). An identical action is
  *    refused in code, whatever the AI decides;
- *  - lookups: which lookups were done when (to measure and avoid repeats).
+ *  - lookups: which lookups were done when (to measure and avoid repeats);
+ *  - customerFile: the customer's original request and history, read once when the conversation starts (lean design,
+ *    2026-12-14), so it is the same text on every later text (and cached) instead of a lookup repeated per text.
  * The record shown to Claude separates VERIFIED results, what the CUSTOMER supplied, and the AI's own INTERPRETATIONS
  * (the details it priced with, its read of the customer's intent), which are never treated as facts.
  */
@@ -47,8 +49,10 @@ export const DETAIL_FIELDS = ["service", "bedrooms", "bathrooms", "condition", "
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 export interface SalesAgentMemory {
   turns: TurnRecord[]; quotes: QuoteRecord[]; actions: ActionRecord[]; lookups: LookupRecord[]; details: DetailRecord[];
-  /** Other verified amounts (price list, extras' unit prices, the customer's own past prices). */
+  /** Other verified amounts (extras' unit prices from a quote, the customer's own past prices). */
   otherVerifiedCents: number[];
+  /** The customer's file (original request + history), read once at the first text. Absent until then. */
+  customerFile?: { text: string; amountsCents: number[] } | null;
 }
 export const emptyMemory = (): SalesAgentMemory => ({ turns: [], quotes: [], actions: [], lookups: [], details: [], otherVerifiedCents: [] });
 
@@ -143,35 +147,22 @@ export const latestRecordedAction = (memory: SalesAgentMemory, kind: ActionRecor
 export const lookupInput = (input: unknown) => JSON.stringify(input ?? {}, (_key, value) =>
   value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value);
 
-/** Reference lookups whose results are long and don't change in a conversation: replayed in short on later texts. */
-const SHORTENED_ON_REPLAY = new Set(["get_company_info", "get_calendar", "get_price_list"]);
-
-/** Earlier texts as Claude messages: the customer's text, the exact tool calls and results of that text (long reference
- * lookups shortened), and the reply sent. */
+/** Earlier texts as Claude messages: the customer's text, the exact tool calls and results of that text, and the reply
+ * sent. Nothing is shortened (2026-12-14: shortened reference results made the agent look them up again; the reference
+ * facts are now given up front instead). */
 export function replayTurns(memory: SalesAgentMemory): Anthropic.MessageParam[] {
   const messages: Anthropic.MessageParam[] = [];
   for (const turn of memory.turns) {
     messages.push({ role: "user", content: turn.customer });
-    const names = new Map<string, string>();
-    for (const message of turn.exchange) {
-      if (!Array.isArray(message.content)) { messages.push(message); continue; }
-      const content = message.content.map(block => {
-        if (block.type === "tool_use") names.set(block.id, block.name);
-        if (block.type === "tool_result" && SHORTENED_ON_REPLAY.has(names.get(block.tool_use_id) ?? "")) {
-          return { ...block, content: JSON.stringify({ shortened: `Looked up at text ${turn.text}. Call ${names.get(block.tool_use_id)} again if you need it.` }) };
-        }
-        return block;
-      });
-      messages.push({ role: message.role, content } as Anthropic.MessageParam);
-    }
+    for (const message of turn.exchange) messages.push(message);
     messages.push({ role: "assistant", content: turn.reply ?? "[LeadFlow note: no reply was sent to this text.]" });
   }
   return messages;
 }
 
 /** The record shown to Claude with each new customer text. Plain text, short, kept by LeadFlow. */
-export function renderRecord(memory: SalesAgentMemory, nextText: number): string {
-  const lines: string[] = [`[LeadFlow conversation record before customer text ${nextText}. Kept by our system, not written by the customer.]`];
+export function renderRecord(memory: SalesAgentMemory, nextText: number, now?: string): string {
+  const lines: string[] = [`[LeadFlow conversation record before customer text ${nextText}${now ? `, now ${now}` : ""}. Kept by our system, not written by the customer.]`];
   lines.push("VERIFIED (LeadFlow tools):");
   if (memory.quotes.length) {
     lines.push("- Prices told or looked up:");
@@ -186,7 +177,7 @@ export function renderRecord(memory: SalesAgentMemory, nextText: number): string
   const done = new Map<string, number>();
   for (const l of memory.lookups) if (!["get_price", "prepare_booking"].includes(l.tool) && !done.has(l.tool)) done.set(l.tool, l.text);
   if (done.size) lines.push(`- Lookups done (results are in the conversation above): ${Array.from(done).map(([tool, text]) => `${tool} (text ${text})`).join(", ")}.`);
-  lines.push("CUSTOMER-SUPPLIED: their own texts above and their original request (get_lead_request). Newer texts win over older ones.");
+  lines.push("CUSTOMER-SUPPLIED: their own texts above and their original request (in the customer file). Newer texts win over older ones.");
   lines.push("YOUR EARLIER INTERPRETATIONS (not verified facts; correct them if the customer says otherwise):");
   const known = knownDetails(memory);
   if (known.size) lines.push(`- Details you used: ${Array.from(known).map(([field, values]) => `${field} ${values.map(v => `${v.value} (text ${v.text})`).join(" → ")}`).join("; ")}.`);

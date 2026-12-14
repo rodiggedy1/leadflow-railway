@@ -22,7 +22,7 @@ import {
 } from "./stagingRehearsal";
 import { SCENARIO_SET } from "./stagingRehearsalScenarios";
 import {
-  GRADE_SCHEMA, INTENT_SCHEMA, gradePrompt, intentPrompt, readGrade, scoreIntents, sideMetrics, transcriptText, type CompareTurn, type Grade, type IntentCheck, type SideMetrics,
+  GRADE_SCHEMA, INTENT_SCHEMA, gradePrompt, intentPrompt, readGrade, scoreIntents, sideMetrics, transcriptText, type CallTokens, type CompareTurn, type Grade, type IntentCheck, type SideMetrics,
 } from "./stagingSalesCompareEvaluation";
 
 export const COMPARE_CAP_USD = 25;
@@ -186,8 +186,13 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
       if (reply.bookingProposal) side.bookingProposal = reply.bookingProposal;
       const sent = reply.outcome === "reply" ? [reply.text] : [];
       if (sent.length) history.push({ from: "agent", text: reply.text });
-      const cost = estimateCostUsd({ model: SALES_AGENT_MODEL, inputTokens: reply.usage.inputTokens, outputTokens: reply.usage.outputTokens, cacheReadTokens: reply.usage.cacheReadTokens,
-        cacheWrite5mTokens: reply.usage.cacheWriteTokens, cacheWrite1hTokens: 0, latencyMs: 0 }) ?? 0;
+      const costOf = (tokens: Partial<CallTokens>) => estimateCostUsd({ model: SALES_AGENT_MODEL, inputTokens: tokens.inputTokens ?? 0, outputTokens: tokens.outputTokens ?? 0,
+        cacheReadTokens: tokens.cacheReadTokens ?? 0, cacheWrite5mTokens: tokens.cacheWriteTokens ?? 0, cacheWrite1hTokens: 0, latencyMs: 0 }) ?? 0;
+      const cost = costOf(reply.usage);
+      const round6 = (usd: number) => Math.round(usd * 1000000) / 1000000;
+      const usage = { ...reply.usage, calls: reply.callUsage, costUsd: { input: round6(costOf({ inputTokens: reply.usage.inputTokens })),
+        cacheRead: round6(costOf({ cacheReadTokens: reply.usage.cacheReadTokens })), cacheWrite: round6(costOf({ cacheWriteTokens: reply.usage.cacheWriteTokens })),
+        output: round6(costOf({ outputTokens: reply.usage.outputTokens })) } };
       const toolSteps = reply.steps.filter(s => s.kind === "tool_call");
       // The first check's problems when LeadFlow made the agent write the reply again (held replies are shown separately).
       const firstCheck = reply.steps.find(s => s.kind === "check" && s.detail.attempt === 1);
@@ -201,7 +206,7 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
         corrections: [...fixed.map(problem => `Answered again: ${problem}`), ...softFixed.map(problem => `Asked to rewrite (soft): ${problem}`)],
         traceIds: traceId ? [traceId] : [], error: null, intent: reply.intent, softProblems: reply.softProblems,
         memory: { recordShown: reply.memoryReport.recordShown, newlyOutdated: reply.memoryReport.newlyOutdated, duplicatesPrevented: reply.memoryReport.duplicatesPrevented,
-          repeatedLookups: reply.memoryReport.repeatedLookups } });
+          repeatedLookups: reply.memoryReport.repeatedLookups }, usage });
     } catch (error) {
       // The text stays in memory (unanswered), so the next reply still knows the customer said it.
       memory = { ...memory, turns: [...memory.turns, { text: memory.turns.length + 1, customer: text, reply: null, intent: null, exchange: [] }] };
@@ -228,6 +233,7 @@ export function readSavedComparison(json: string): CompareRun {
   if (file?.kind !== "leadflow-staging-sales-compare" || !run || !Array.isArray(run.items)) throw new Error("That file is not a saved sales comparison.");
   const str = (value: unknown, max = 4000) => typeof value === "string" ? value.slice(0, max) : "";
   const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : 0;
+  const tokensOf = (u: any): CallTokens => ({ inputTokens: num(u?.inputTokens), outputTokens: num(u?.outputTokens), cacheReadTokens: num(u?.cacheReadTokens), cacheWriteTokens: num(u?.cacheWriteTokens) });
   const turnOf = (t: any): CompareTurn => ({
     customer: str(t?.customer), simulated: t?.simulated === true, replies: Array.isArray(t?.replies) ? t.replies.map((r: unknown) => str(r)) : [],
     held: t?.held && typeof t.held.text === "string" ? { text: str(t.held.text), problems: Array.isArray(t.held.problems) ? t.held.problems.map((p: unknown) => str(p, 400)) : [] } : null,
@@ -240,6 +246,8 @@ export function readSavedComparison(json: string): CompareRun {
     traceIds: Array.isArray(t?.traceIds) ? t.traceIds.map((x: unknown) => str(x, 80)) : [], error: t?.error ? str(t.error, 400) : null,
     ...(t && "intent" in t ? { intent: typeof t.intent === "string" ? str(t.intent, 40) : null } : {}),
     ...(Array.isArray(t?.softProblems) ? { softProblems: t.softProblems.map((p: unknown) => str(p, 600)) } : {}),
+    ...(t?.usage && typeof t.usage === "object" ? { usage: { ...tokensOf(t.usage), calls: Array.isArray(t.usage.calls) ? t.usage.calls.slice(0, 40).map(tokensOf) : [],
+      costUsd: { input: num(t.usage.costUsd?.input), cacheRead: num(t.usage.costUsd?.cacheRead), cacheWrite: num(t.usage.costUsd?.cacheWrite), output: num(t.usage.costUsd?.output) } } } : {}),
     ...(t?.memory && typeof t.memory === "object" ? { memory: { recordShown: t.memory.recordShown === true,
       ...Object.fromEntries((["newlyOutdated", "duplicatesPrevented", "repeatedLookups"] as const).map(key => [key, Array.isArray(t.memory[key]) ? t.memory[key].map((x: unknown) => str(x, 400)) : []])) } as CompareTurn["memory"] } : {}),
   });

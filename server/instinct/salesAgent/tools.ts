@@ -1,17 +1,23 @@
 /**
- * Tool-based sales agent (Phase 2 proof of concept, owner-approved 2026-12-14): its READ-ONLY tools.
+ * Tool-based sales agent (Phase 2 proof of concept, owner-approved 2026-12-14): its READ-ONLY tools and the reference facts
+ * it is given up front.
  *
- * Each tool is a thin wrapper around a function LeadFlow already runs; no business logic is rewritten here:
- *  - get_price / get_price_list: the authoritative pricing engine (shared/publicBookingPricing.ts via
- *    previewCallBookingQuote, the same engine customer booking links use). Claude never sets a price.
- *  - get_lead_request: the Thumbtack request saved when the lead came in (readThumbtackRequest).
- *  - get_customer_history: the customer card and upcoming LeadFlow appointments (readCustomerCard, upcomingVisits).
- *  - get_calendar: the next 14 days in New York time (upcomingCallDays) and our arrival windows. Dates only, never availability.
- *  - get_company_info: the business knowledge base (MAIDS_IN_BLACK_KNOWLEDGE_BASE).
+ * LEAN DESIGN (owner-approved 2026-12-14, after the cost investigation): facts that don't depend on the AI's choices are
+ * given to it up front instead of as lookups, so it never spends a Claude call fetching (or re-fetching) them:
+ *  - salesReference(): the business knowledge base (MAIDS_IN_BLACK_KNOWLEDGE_BASE) and the price list (the pricing
+ *    engine's own constants); the same for every conversation, so it is cached across all of them;
+ *  - calendarReference(): the next 14 days in New York time (upcomingCallDays) and our arrival options. Dates only;
+ *  - readCustomerFile(): the Thumbtack request saved when the lead came in and the customer's history with us
+ *    (readThumbtackRequest, readCustomerCard, upcomingVisits), read ONCE when the conversation starts.
+ * Only two tools remain, because they depend on what the customer wants:
+ *  - get_price: the authoritative pricing engine (shared/publicBookingPricing.ts via previewCallBookingQuote, the same
+ *    engine customer booking links use). Claude never sets a price.
  *  - prepare_booking: checks a booking the customer agreed to and RECORDS it as a proposal. It writes nothing: in this
  *    trial no booking, link, payment or task is created (booking execution comes later, through the existing safeguards).
  *    An identical request already recorded in this conversation is refused here, in code (context.actions), whatever
  *    the AI decides (owner, 2026-12-14: duplicate business actions are prevented independently of the AI's judgment).
+ *    The customer's agreement must be genuine (owner, 2026-12-14): their own words from this conversation, more than a
+ *    booking detail, and not saying they haven't agreed. Whether the words agree to book is judged in context by the AI.
  *
  * Owner decisions 2026-12-14: price only the area being cleaned; inside appliances and the other extras are paid extras
  * exactly as the pricing engine prices them; two-hour arrival windows plus the exact 8:30 AM start; every 3 / 4 weeks
@@ -32,8 +38,7 @@ import { MAIDS_IN_BLACK_KNOWLEDGE_BASE } from "../../knowledgeBase";
 import { previewCallBookingQuote, upcomingCallDays } from "../callBookingQuote";
 import { bookingKey, optionLabel, quoteOption } from "./memory";
 
-export type SalesAgentToolName = "get_price" | "get_price_list" | "get_lead_request" | "get_customer_history" | "get_calendar"
-  | "get_company_info" | "prepare_booking";
+export type SalesAgentToolName = "get_price" | "prepare_booking";
 
 /** Read-only lookups, bound to the conversation's own customer. Injected so tests run offline with invented data. */
 export interface SalesAgentReaders {
@@ -43,7 +48,11 @@ export interface SalesAgentReaders {
 }
 /** Business actions already recorded in this conversation (from the agent's memory), so a duplicate is refused in code. */
 export interface SalesAgentActions { recorded(kind: "booking_request", key: string): { text: number } | null }
-export interface SalesAgentContext { nowMs: number; readers: SalesAgentReaders; actions?: SalesAgentActions }
+export interface SalesAgentContext {
+  nowMs: number; readers: SalesAgentReaders; actions?: SalesAgentActions;
+  /** Every text the customer sent in this conversation (the agreement to book must be their own words). */
+  customerTexts?: string[];
+}
 
 /** Everything a tool returned that the after-reply check may compare with the reply (verified amounts, in cents). */
 export interface SalesAgentToolResult {
@@ -85,25 +94,15 @@ const homeProperties = {
 export const SALES_AGENT_TOOLS = [
   { name: "get_price", description: "Exact price from Maids in Black's pricing engine for one cleaning option. Call it (several times in parallel to compare services or frequencies) whenever you state, compare or change a price. Returns the first-cleaning total, the price of each regular cleaning after the first for every frequency, and each extra's price.",
     input_schema: { type: "object", additionalProperties: false, required: ["service", "bedrooms", "bathrooms"], properties: homeProperties } },
-  { name: "get_price_list", description: "Our price list: base prices by home size, bathroom price, deep/move-out premium, every paid extra with its unit price, regular-cleaning discounts and how condition affects the price. Use it to explain pricing or offer extras; use get_price for an actual quote.",
-    input_schema: { type: "object", additionalProperties: false, properties: {} } },
-  { name: "get_lead_request", description: "The customer's original request (for example from Thumbtack): what they asked for, their answers and address, exactly as they sent it. Read it before asking anything it may already answer.",
-    input_schema: { type: "object", additionalProperties: false, properties: {} } },
-  { name: "get_customer_history", description: "This customer's history with us, if any: past and active bookings (service, size, price, how often, last cleaning) and upcoming appointments.",
-    input_schema: { type: "object", additionalProperties: false, properties: {} } },
-  { name: "get_calendar", description: "Today's date and the next 14 days (New York time) with weekday names, and our arrival options (two-hour windows, or an exact 8:30 AM start). Dates only: it does not show availability, so never say a time is open or free.",
-    input_schema: { type: "object", additionalProperties: false, properties: {} } },
-  { name: "get_company_info", description: "Facts about Maids in Black: what each service includes, service area, supplies, guarantee, insurance, payment, cancellation policy, FAQs. Check it before answering a question about the company.",
-    input_schema: { type: "object", additionalProperties: false, properties: {} } },
   { name: "prepare_booking", description: "Use ONLY after the customer clearly said they want to book a specific option. Checks the booking details and records the booking request for our team. It does not book, charge or send anything itself. An identical request already recorded is refused (not recorded twice).",
     input_schema: { type: "object", additionalProperties: false, required: ["service", "bedrooms", "bathrooms", "frequency", "customer_agreement"], properties: {
       ...homeProperties,
-      date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Requested date YYYY-MM-DD (from get_calendar), if given." },
+      date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Requested date YYYY-MM-DD (from the calendar), if given." },
       time: { type: "string", pattern: "^\\d{2}:\\d{2}$", description: "Requested time HH:mm (24h), if given." },
       address: { type: "string", maxLength: 300 },
       name: { type: "string", maxLength: 120 },
       notes: { type: "string", maxLength: 1000, description: "Scope, focus areas, access, pets, layout (e.g. '1 full + 1 half bath')." },
-      customer_agreement: { type: "string", maxLength: 500, description: "The customer's own words agreeing to book, copied exactly." },
+      customer_agreement: { type: "string", maxLength: 500, description: "The customer's own words agreeing to book, copied exactly from their texts (join separate parts with ...). Agreement means they want to book: a yes to booking an option, or asking us to book it. A detail they gave in answer to a question (a time, a day, an address) is not agreement on its own." },
     } } },
 ] as const;
 
@@ -189,23 +188,93 @@ function priceList(): SalesAgentToolResult {
   };
 }
 
-function calendar(nowMs: number): SalesAgentToolResult {
-  const days = upcomingCallDays(nowMs, 14);
+/** The time now in New York ("Monday, December 14, 10:00 AM (New York)"). */
+export function nowLabel(nowMs: number): string {
   const time = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(nowMs));
-  return { output: { now: `${days[0].day}, ${time} (New York)`, days,
-    arrivalOptions: ["8:30 AM exact start", "10:30 AM–12:30 PM", "12:30–2:30 PM", "2:30–4:30 PM", "4:30–6:30 PM"],
-    arrivalNote: "Our standard arrival windows are two hours; the first option is an exact 8:30 AM start.",
-    note: "These are dates and our arrival options, not availability. Treat a requested day and time as the customer's preference." },
-  amountsCents: [] };
+  return `${upcomingCallDays(nowMs, 1)[0].day}, ${time} (New York)`;
 }
 
-function prepareBooking(raw: HomeInput & Record<string, unknown>, nowMs: number, actions?: SalesAgentActions): SalesAgentToolResult {
+/** The calendar given up front: the next 14 days and our arrival options (changes once a day). */
+export function calendarReference(nowMs: number) {
+  return { days: upcomingCallDays(nowMs, 14),
+    arrivalOptions: ["8:30 AM exact start", "10:30 AM–12:30 PM", "12:30–2:30 PM", "2:30–4:30 PM", "4:30–6:30 PM"],
+    arrivalNote: "Our standard arrival windows are two hours; the first option is an exact 8:30 AM start.",
+    note: "These are dates and our arrival options, not availability. Treat a requested day and time as the customer's preference." };
+}
+
+const PRICING_AND_BOOKING = "These rules win over the company facts above: prices, paid extras and what each service includes come from the price list and get_price (the pricing engine). Inside appliances and cabinets are paid extras for every service. Arrival: two-hour windows or an exact 8:30 AM start (the calendar). Offer one-time, weekly, every two weeks and monthly cleaning.";
+
+/** The business facts given up front (the same for every conversation): the knowledge base and the price list. The price
+ * list's amounts are verified amounts a reply may state. */
+export function salesReference(): { text: string; amountsCents: number[] } {
+  const list = priceList();
+  return {
+    text: `# Company facts (LeadFlow knowledge base)\n${MAIDS_IN_BLACK_KNOWLEDGE_BASE.trim()}\n\n${PRICING_AND_BOOKING}\n\n# Price list (LeadFlow pricing engine)\n${JSON.stringify(list.output)}`,
+    amountsCents: list.amountsCents,
+  };
+}
+
+/** This customer's original request and history, read once when the conversation starts. Prices on their own past bookings
+ * are verified amounts (the agent may say "same as last time"). A failed lookup is said plainly; nothing is guessed. */
+export async function readCustomerFile(readers: SalesAgentReaders): Promise<{ text: string; amountsCents: number[] }> {
+  const lines = ["# This customer's file (looked up by LeadFlow when the conversation started)"];
+  const amounts: number[] = [];
+  try {
+    const request = await readers.leadRequest();
+    lines.push(`Original request (from the lead site): ${request ? request : "none saved."}`);
+  } catch (error) {
+    lines.push(`Original request: the lookup failed (${error instanceof Error ? error.message.slice(0, 200) : "error"}); don't guess it.`);
+  }
+  try {
+    const [card, visits] = await Promise.all([readers.customerCard(), readers.upcomingVisits()]);
+    JSON.stringify(card ?? {}, (key, value) => { if (typeof value === "number" && /cents/i.test(key)) amounts.push(value); return value; });
+    for (const match of Array.from(JSON.stringify(card ?? {}).matchAll(/\$(\d[\d,]*(?:\.\d{2})?)/g))) amounts.push(Math.round(Number(match[1].replace(/,/g, "")) * 100));
+    lines.push(`History with us: ${card || visits.length ? JSON.stringify({ bookings: card, upcomingAppointments: visits }) : "new customer, no bookings with us yet."}`);
+  } catch (error) {
+    lines.push(`History with us: the lookup failed (${error instanceof Error ? error.message.slice(0, 200) : "error"}); don't guess it.`);
+  }
+  return { text: lines.join("\n"), amountsCents: amounts };
+}
+
+// ── The customer's agreement to book (owner, 2026-12-14: genuine agreement, judged in context) ──
+const normalized = (text: string) => ` ${text.toLowerCase().replace(/[’‘`]/g, "'").replace(/'/g, "").replace(/[^a-z0-9]+/g, " ").trim()} `;
+/** Words that only give a booking detail or are pleasantries: agreement needs more than these. */
+const DETAIL_WORDS = new Set(("monday tuesday wednesday thursday friday saturday sunday mon tue tues wed thu thur thurs fri sat sun "
+  + "january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec "
+  + "am pm a m p noon morning afternoon evening today tomorrow next this week weekend window arrival time start exact any "
+  + "at on in the an for to of and or by from my is its it im i we our me us that "
+  + "name address zip phone email street st avenue ave road rd lane ln drive dr court ct boulevard blvd place pl way apt unit suite ne nw se sw dc md va "
+  + "thanks thank you hi hello hey please so just").split(" "));
+const NOT_AGREED = / (?:not|dont|didnt|havent|hasnt|isnt|wont|never)(?: \w+){0,3} (?:ready|decided|decide|sure|interested|yet|agree|agreed) | no thanks | think (?:about|it over) | just (?:a |getting )?(?:quote|quotes|price|prices|pricing|looking|browsing) | maybe later /;
+
+/** Why these words are not a genuine agreement to book (null when they can be). Whether they agree to book is the AI's
+ * judgment in context; code makes sure they are the customer's own words, say more than a detail, and don't decline. */
+export function agreementProblem(agreement: unknown, raw: Record<string, unknown>, customerTexts?: string[]): string | null {
+  if (typeof agreement !== "string" || !agreement.trim()) return "no words of agreement were given.";
+  const pieces = agreement.split(/\.{3}|…/).map(normalized).filter(piece => piece.trim());
+  if (!pieces.length) return "no words of agreement were given.";
+  const quoted = `"${agreement.trim().slice(0, 120)}"`;
+  if (customerTexts) {
+    const theirs = customerTexts.map(normalized);
+    if (!pieces.every(piece => theirs.some(text => text.includes(piece)))) return `${quoted} is not in the customer's texts. Copy their own words exactly.`;
+  }
+  if (pieces.some(piece => NOT_AGREED.test(piece))) return `${quoted} says they haven't agreed.`;
+  const given = new Set(normalized(`${raw.name ?? ""} ${raw.address ?? ""}`).trim().split(" "));
+  const words = pieces.join(" ").trim().split(/\s+/).filter(word => !/\d/.test(word) && !DETAIL_WORDS.has(word) && !given.has(word));
+  if (!words.length) return `${quoted} only gives booking details (a day, time, number, name or address), not agreement to book.`;
+  return null;
+}
+
+function prepareBooking(raw: HomeInput & Record<string, unknown>, context: Pick<SalesAgentContext, "nowMs" | "actions" | "customerTexts">): SalesAgentToolResult {
+  const { nowMs, actions } = context;
+  // Agreement first: without the customer's genuine agreement nothing is recorded, whatever else is filled in.
+  const notAgreed = agreementProblem(raw.customer_agreement, raw, context.customerTexts);
+  if (notAgreed) return { output: { ok: false, recorded: false, problem: `Nothing was recorded: ${notAgreed} A booking request needs the customer agreeing to book, in their own words. If they haven't agreed, keep helping them decide.` }, amountsCents: [] };
   const priced = priceOption(raw);
   if (priced.output.ok !== true) return priced;
   const missing = ["date", "time", "address", "name"].filter(key => typeof raw[key] !== "string" || !String(raw[key]).trim());
   const today = upcomingCallDays(nowMs, 1)[0].date;
   if (typeof raw.date === "string" && raw.date < today) return { output: { ok: false, problem: `The date ${raw.date} is in the past (today is ${today}). Ask for another day.` }, amountsCents: [] };
-  if (typeof raw.customer_agreement !== "string" || raw.customer_agreement.trim().length < 2) return { output: { ok: false, problem: "Quote the customer's own words agreeing to book." }, amountsCents: [] };
   const proposal = { option: priced.output.option, firstCleaning: priced.output.firstCleaning, date: raw.date ?? null, time: raw.time ?? null,
     address: raw.address ?? null, name: raw.name ?? null, notes: raw.notes ?? null, customerAgreement: raw.customer_agreement };
   const key = bookingKey(raw);
@@ -234,24 +303,7 @@ export async function runSalesAgentTool(name: string, input: unknown, context: S
   try {
     switch (name as SalesAgentToolName) {
       case "get_price": return priceOption(raw);
-      case "get_price_list": return priceList();
-      case "get_calendar": return calendar(context.nowMs);
-      case "get_company_info": return { output: { facts: MAIDS_IN_BLACK_KNOWLEDGE_BASE,
-        pricingAndBooking: "These rules win over the facts above: prices, paid extras and what each service includes come from get_price / get_price_list (the pricing engine). Inside appliances and cabinets are paid extras for every service. Arrival: two-hour windows or an exact 8:30 AM start (get_calendar). Offer one-time, weekly, every two weeks and monthly cleaning." }, amountsCents: [] };
-      case "get_lead_request": {
-        const request = await context.readers.leadRequest();
-        return { output: request ? { found: true, request } : { found: false, note: "No saved lead request for this customer." }, amountsCents: [] };
-      }
-      case "get_customer_history": {
-        const [card, visits] = await Promise.all([context.readers.customerCard(), context.readers.upcomingVisits()]);
-        const amounts: number[] = [];
-        // Prices on their own past bookings are verified amounts too (the agent may say "same as last time").
-        JSON.stringify(card ?? {}, (key, value) => { if (typeof value === "number" && /cents/i.test(key)) amounts.push(value); return value; });
-        for (const match of Array.from(JSON.stringify(card ?? {}).matchAll(/\$(\d[\d,]*(?:\.\d{2})?)/g))) amounts.push(Math.round(Number(match[1].replace(/,/g, "")) * 100));
-        return { output: card || visits.length ? { customerFound: true, bookings: card, upcomingAppointments: visits }
-          : { customerFound: false, note: "New customer: no bookings with us yet." }, amountsCents: amounts };
-      }
-      case "prepare_booking": return prepareBooking(raw, context.nowMs, context.actions);
+      case "prepare_booking": return prepareBooking(raw, context);
       default: return { output: { ok: false, problem: `Unknown tool ${name}.` }, amountsCents: [] };
     }
   } catch (error) {

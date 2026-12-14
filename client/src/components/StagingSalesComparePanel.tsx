@@ -12,7 +12,9 @@ import { InspectorTraceView } from "@/components/StagingInspectorPanel";
 type ToolCall = { tool: string; input: unknown; result: string; recorded?: boolean };
 type Turn = { customer: string; simulated: boolean; replies: string[]; held?: { text: string; problems: string[] } | null; latencyMs: number; costUsd: number;
   modelCalls: number; tools?: string[]; toolCalls?: ToolCall[]; corrections?: string[]; traceIds: string[]; error?: string | null;
-  intent?: string | null; softProblems?: string[]; memory?: { recordShown: boolean; newlyOutdated: string[]; duplicatesPrevented: string[]; repeatedLookups: string[] } | null };
+  intent?: string | null; softProblems?: string[]; memory?: { recordShown: boolean; newlyOutdated: string[]; duplicatesPrevented: string[]; repeatedLookups: string[] } | null;
+  usage?: (Tokens & { calls: Tokens[]; costUsd: { input: number; cacheRead: number; cacheWrite: number; output: number } }) | null };
+type Tokens = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 type MemoryFigures = { textsWithRecord: number | null; outdatedQuotes: number | null; duplicatesPrevented: number | null; duplicateRequestsRecorded: number;
   repeatedToolCalls: number; unsupportedClaimsCaught: number; softProblemsLeft: number };
 type IntentCheck = { total: number; matched: number; misses: Array<{ text: number; agent: string | null; acceptable: string[] }> };
@@ -78,6 +80,31 @@ export function memoryTotals(items: Item[], side: "current" | "next") {
     intentAccuracy: total ? `${matched}/${total} (${Math.round(matched / total * 100)}%)` : null,
   };
 }
+/** Measured token use and cache (owner, 2026-12-14): from the API's own counts, saved per text; "–" for runs saved before. */
+export function usageRows(items: Item[]): Array<[string, unknown, unknown]> {
+  const side = (key: "current" | "next") => {
+    const turns = items.filter(i => i[key].metrics).flatMap(i => i[key].turns);
+    const measured = turns.filter(t => t.usage);
+    const sum = (pick: (t: Turn) => number) => measured.reduce((n, t) => n + pick(t), 0);
+    const perText = (total: number) => measured.length ? Math.round(total / measured.length).toLocaleString("en-US") : "–";
+    const input = sum(t => t.usage!.inputTokens), read = sum(t => t.usage!.cacheReadTokens), write = sum(t => t.usage!.cacheWriteTokens), output = sum(t => t.usage!.outputTokens);
+    const cost = (pick: (c: NonNullable<Turn["usage"]>["costUsd"]) => number) => `$${sum(t => pick(t.usage!.costUsd)).toFixed(3)}`;
+    return {
+      callsPerText: turns.length ? Math.round(turns.reduce((n, t) => n + t.modelCalls, 0) / turns.length * 100) / 100 : "–",
+      tokens: measured.length ? `${perText(input)} / ${perText(read)} / ${perText(write)} / ${perText(output)}` : "–",
+      hit: measured.length && input + read + write ? `${Math.round(read / (input + read + write) * 100)}%` : "–",
+      split: measured.length ? `${cost(c => c.input)} / ${cost(c => c.cacheRead)} / ${cost(c => c.cacheWrite)} / ${cost(c => c.output)}` : "–",
+    };
+  };
+  const [c, n] = [side("current"), side("next")];
+  return [
+    ["Claude calls per customer text", c.callsPerText, n.callsPerText],
+    ["Tokens per text: new input / read from cache / written to cache / output (incl. reasoning)", c.tokens, n.tokens],
+    ["Cache hit (share of input read from cache)", c.hit, n.hit],
+    ["Cost of the run by kind: new input / cache reads / cache writes / output", c.split, n.split],
+  ];
+}
+
 const memoryRows = (items: Item[]): Array<[string, unknown, unknown]> => {
   const [c, n] = [memoryTotals(items, "current"), memoryTotals(items, "next")];
   const show = (t: ReturnType<typeof memoryTotals>, value: unknown) => !t.applies ? "n/a" : value === null ? "– (run before memory)" : value;
@@ -130,7 +157,7 @@ function sideLines(name: string, side: Side, opening: string[]): string[] {
       ...(t.corrections ?? []).map(c => `  [LeadFlow check: ${c}]`),
       ...(t.toolCalls ?? []).map(c => `  [tool ${c.tool} ${JSON.stringify(c.input)} → ${c.result}]`),
       ...(turnMemoryLine(t) ? [`  [memory: ${turnMemoryLine(t)}]`] : []),
-      `  (${(t.latencyMs / 1000).toFixed(1)}s, $${t.costUsd.toFixed(4)}, ${t.modelCalls} AI call(s)${t.traceIds.length ? `, trace ${t.traceIds.map(id => id.slice(0, 8)).join(" ")}` : ""})`]),
+      `  (${(t.latencyMs / 1000).toFixed(1)}s, $${t.costUsd.toFixed(4)}, ${t.modelCalls} AI call(s)${t.usage ? `, tokens ${t.usage.calls.map(u => `[in ${u.inputTokens}, cached ${u.cacheReadTokens}, written ${u.cacheWriteTokens}, out ${u.outputTokens}]`).join(" ")}` : ""}${t.traceIds.length ? `, trace ${t.traceIds.map(id => id.slice(0, 8)).join(" ")}` : ""})`]),
     ...(m ? [`  Figures: first price at text ${fmt(m.firstPriceAtText)}; correct price ${m.expectedPrice ?? "n/a"} told: ${m.toldExpectedPrice === null ? "n/a" : m.toldExpectedPrice ? "yes" : "NO"}; amounts not on the price list: ${m.wrongAmounts.join(", ") || "none"}; ` +
       `${m.questionsPerReply} questions/reply; repeated questions ${m.repeatedQuestions.length}; repeated lines ${m.repeatedLines.length}; unanswered ${m.unanswered}; held ${m.held}; ` +
       `checks caught ${m.corrected ?? 0}; tool calls ${m.toolCalls ?? 0}; ${m.averageSeconds}s avg, slowest ${m.slowestSeconds}s; $${m.costUsd.toFixed(3)}`,
@@ -158,6 +185,7 @@ export function salesCompareReport(run: Run): string {
     row("Booked (current) / booking-ready (new)", `${c.bookingReady} (${c.bookingMismatches} differ from request)`, `${n.bookingReady} (${n.bookingMismatches} differ from request)`),
     row("Avg seconds per reply", fmt(c.averageSeconds), fmt(n.averageSeconds)), row("Slowest reply (s)", fmt(c.slowestSeconds), fmt(n.slowestSeconds)),
     row("Cost per conversation", `$${fmt(c.costPerConversation)}`, `$${fmt(n.costPerConversation)}`),
+    ...usageRows(run.items).map(([label, a, b]) => row(label, a, b)),
     ...memoryRows(run.items).map(([label, a, b]) => row(label, a, b)),
     ...SCORE_LABELS.map(([key, label]) => row(`Grader ${label} (1-10)`, fmt(c.scores[key]), fmt(n.scores[key]))),
     "(Booking readiness is judged apart from booking: the current AI books for real; the new agent is read-only by design and only records a ready booking request.)",
@@ -280,6 +308,7 @@ export default function StagingSalesComparePanel() {
             ["Seconds per reply (avg)", fmt(totals[0].averageSeconds), fmt(totals[1].averageSeconds)],
             ["Slowest reply (s)", fmt(totals[0].slowestSeconds), fmt(totals[1].slowestSeconds)],
             ["Cost per conversation", `$${fmt(totals[0].costPerConversation)}`, `$${fmt(totals[1].costPerConversation)}`],
+            ...usageRows(run.items),
             ...memoryRows(run.items),
             ...SCORE_LABELS.map(([key, label]) => [`Grader: ${label}`, fmt(totals[0].scores[key]), fmt(totals[1].scores[key])]),
           ] as Array<[string, unknown, unknown]>).map(([label, a, b]) => <tr key={label} style={{ borderTop: "1px solid rgba(127,127,127,.2)" }}><td>{label}</td><td>{String(a)}</td><td>{String(b)}</td></tr>)}</tbody></table></div>

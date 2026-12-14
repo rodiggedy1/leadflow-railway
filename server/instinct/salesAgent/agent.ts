@@ -17,10 +17,19 @@
  * The reply comes with the AI's read of the customer's intent (a small two-field answer format); the intent is an
  * interpretation, used only for one soft check (don't push for booking details while the customer is undecided) and
  * for the report.
+ *
+ * LEAN DESIGN (owner-approved 2026-12-14, after the cost investigation; same model, effort, memory and checks):
+ *  - the business facts (knowledge base, price list), the calendar and the customer's file (original request + history,
+ *    read once per conversation) are given up front, in the cached instructions, instead of as lookups; only get_price
+ *    and prepare_booking remain as tools;
+ *  - the cache follows the conversation: besides the instructions and the earlier texts, the newest message of every call
+ *    carries a cache marker, so a tool result or a text is paid for once and then read from the cache;
+ *  - lookups are never switched off mid-reply (that discards the conversation cache): past the round limit, a tool call
+ *    is answered "limit reached"; switching tools off is kept only as the last resort.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { SALES_AGENT_POLICY } from "./policy";
-import { SALES_AGENT_TOOLS, runSalesAgentTool, type SalesAgentContext } from "./tools";
+import { SALES_AGENT_TOOLS, calendarReference, nowLabel, readCustomerFile, runSalesAgentTool, salesReference, type SalesAgentContext } from "./tools";
 import { upcomingCallDays } from "../callBookingQuote";
 import {
   INTENT_LABELS, SALES_INTENTS, currentAmounts, emptyMemory, findRecordedAction, isSalesIntent, knownDetails, latestRecordedAction, lookupInput,
@@ -28,7 +37,7 @@ import {
   type DetailField, type SalesAgentMemory, type SalesIntent,
 } from "./memory";
 
-export const SALES_AGENT_NAME = "sales-agent-v2-memory";
+export const SALES_AGENT_NAME = "sales-agent-v3-lean";
 export const SALES_AGENT_MODEL = "claude-sonnet-5-5";
 export const MAX_TOOL_ROUNDS = 4;
 export const MAX_TOOL_CALLS = 10;
@@ -45,6 +54,8 @@ export interface SalesAgentClient {
 /** Optional step recorder (the staging Inspector). Never changes the outcome. */
 export interface SalesAgentTrace { event(kind: string, data: Record<string, unknown>): void; usage(model: string, usage: Anthropic.Usage): void }
 
+/** One Claude call's token usage, exactly as the API reported it (for the comparison's cost figures). */
+export interface SalesAgentCallUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 export interface SalesAgentStep {
   kind: "model_call" | "tool_call" | "check";
   ms: number;
@@ -82,6 +93,8 @@ export interface SalesAgentReply {
   modelCalls: number;
   toolCalls: number;
   usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+  /** Each Claude call's usage, in order (the comparison reports them; reasoning is included in output tokens). */
+  callUsage: SalesAgentCallUsage[];
   ms: number;
 }
 
@@ -144,8 +157,11 @@ export function dollarAmountsCents(text: string): number[] {
     match => Number(match[1].replace(/,/g, "")) * 100 + (match[2] ? Number(match[2].padEnd(2, "0")) : 0));
 }
 
+/** A sentence that says the date has passed ("Dec 7 to 9 has already passed") is acknowledging it, not offering it. */
+const ACKNOWLEDGES_PAST = /\b(?:has|have|had|is|are|was|were)\s+(?:already\s+|now\s+|since\s+)?(?:passed|gone by|over|behind us)\b|\balready (?:passed|gone)\b|\bin the past\b/i;
+
 /** Dates written like "Tuesday, December 15" or "Dec 15th": past dates (within the last 60 days) and a weekday that
- * doesn't match the date. Today is taken in New York time. */
+ * doesn't match the date. Today is taken in New York time. A past date in a sentence that says it has passed is allowed. */
 export function dateProblems(text: string, nowMs: number): string[] {
   const today = upcomingCallDays(nowMs, 1)[0].date;
   const [year] = today.split("-").map(Number);
@@ -160,10 +176,16 @@ export function dateProblems(text: string, nowMs: number): string[] {
     let date = at(year);
     const daysAgo = (todayAt - date.getTime()) / 86_400_000;
     if (daysAgo > 60) date = at(year + 1);
-    else if (daysAgo > 0) { problems.push(`"${match[0].trim()}" is in the past (today is ${today}).`); continue; }
+    else if (daysAgo > 0) {
+      const at = match.index ?? 0, end = at + match[0].length;
+      const before = Math.max(...[".", "!", "?", "\n"].map(mark => text.lastIndexOf(mark, at - 1)));
+      const after = Math.min(...[".", "!", "?", "\n"].map(mark => { const i = text.indexOf(mark, end); return i < 0 ? text.length : i; }));
+      if (!ACKNOWLEDGES_PAST.test(text.slice(before + 1, after))) problems.push(`"${match[0].trim()}" is in the past (today is ${today}).`);
+      continue;
+    }
     if (match[1]) {
       const said = WEEKDAYS.findIndex(name => name.startsWith(match[1].toLowerCase().slice(0, 3)));
-      if (said !== date.getUTCDay()) problems.push(`"${match[0].trim()}": that date is a ${WEEKDAYS[date.getUTCDay()][0].toUpperCase()}${WEEKDAYS[date.getUTCDay()].slice(1)}. Use get_calendar.`);
+      if (said !== date.getUTCDay()) problems.push(`"${match[0].trim()}": that date is a ${WEEKDAYS[date.getUTCDay()][0].toUpperCase()}${WEEKDAYS[date.getUTCDay()].slice(1)}. Check the calendar.`);
     }
   }
   return problems;
@@ -191,7 +213,7 @@ const IMPOSSIBLE_ACTIONS = [
 /** Claims that something was done (or that the team will act) — true only after a verified recorded request. */
 const CLAIMS_NEEDING_A_RECORD = [
   /\b(?:i'?ve|i have|we'?ve|we have)\s+(?:just\s+|already\s+|now\s+)?(?:sent|passed|forwarded|shared|submitted|recorded|saved|noted|logged|flagged|contacted|notified|told|let|reached out|put|added)\b[^.!?\n]{0,60}?\b(?:team|office|manager|request|details|info|information|notes?|someone)\b/i,
-  /\b(?:request|details|info|information|notes?|preferences?)\s+(?:has|have|is|are|was|were)\s+(?:now\s+|already\s+)?(?:been\s+)?(?:sent|recorded|submitted|saved|noted|passed|forwarded|logged|on file)\b/i,
+  /\b(?:request|details|info|information|notes?|preferences?)\s+(?:has|have|is|are|was|were)\s+(?:now\s+|already\s+)?(?:been\s+)?(?:sent|recorded|submitted|saved|noted|passed\s+(?:on|along|to)|forwarded|logged|on file)\b/i,
   /\b(?:the|our)\s+(?:team|office|manager)\s+(?:will|'ll|is going to)\s+(?:be\s+)?(?:reach|call|contact|get back|follow|check|look|review|confirm|text|send|email|be in touch|let you know|reply)\b/i,
   /\b(?:someone|a team member|a manager)\s+(?:will|'ll)\b/i,
   /\byou'?ll\s+(?:get|receive|hear)\b[^.!?\n]{0,30}?\b(?:text|email|call|confirmation|link|back)\b/i,
@@ -218,7 +240,7 @@ export function checkReply(text: string, allowedAmountsCents: ReadonlySet<number
   if (BOOKED_CLAIMS.some(pattern => pattern.test(text))) problems.push("It says the cleaning is booked/confirmed/scheduled. You can't book; never say it's booked or confirmed.");
   if (AVAILABLE_CLAIMS.some(pattern => pattern.test(text))) problems.push("It says a time is open or available. You can't see availability: treat it as their preference.");
   const impossible = IMPOSSIBLE_ACTIONS.map(pattern => text.match(pattern)?.[0]).find(Boolean);
-  if (impossible) problems.push(`"${impossible.trim()}": you can't save or hold details, contact or message the team, or escalate, so never say you did or will. Remove it; if they need a person, give our office phone number from get_company_info.`);
+  if (impossible) problems.push(`"${impossible.trim()}": you can't save or hold details, contact or message the team, or escalate, so never say you did or will. Remove it; if they need a person, give our office phone number from the company facts.`);
   const claim = options.actionRecorded ? undefined : CLAIMS_NEEDING_A_RECORD.map(pattern => text.match(pattern)?.[0]).find(Boolean);
   if (claim) problems.push(`"${claim.trim()}": nothing has been recorded or sent to the team in this conversation (no prepare_booking result says recorded). Don't claim it; say only what has actually happened.`);
   if (/\*\*|^#{1,3} /m.test(text)) problems.push("It uses markdown (** or #). Text messages are plain text.");
@@ -287,6 +309,18 @@ export function readAnswer(raw: string): { reply: string; intent: SalesIntent | 
   return { reply: raw.trim(), intent: null };
 }
 
+/** The messages of one call, with a cache marker on the newest block (not stored: one moving marker, never accumulating).
+ * With the instructions (2) and the earlier-texts marker, that is the API's maximum of 4 markers. */
+export function withNewestCached(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
+  const last = messages[messages.length - 1];
+  if (!last) return messages;
+  const blocks = (typeof last.content === "string" ? [{ type: "text", text: last.content }] : last.content.slice()) as Anthropic.ContentBlockParam[];
+  const index = blocks.length - 1;
+  if (index < 0 || !["text", "tool_result", "image", "document"].includes(blocks[index].type)) return messages;
+  blocks[index] = { ...blocks[index], cache_control: { type: "ephemeral" } } as Anthropic.ContentBlockParam;
+  return [...messages.slice(0, -1), { ...last, content: blocks } as Anthropic.MessageParam];
+}
+
 function textOf(message: Anthropic.Message): string {
   return message.content.filter((block): block is Anthropic.TextBlock => block.type === "text").map(block => block.text).join("\n").trim();
 }
@@ -309,16 +343,21 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
   for (const turn of memory.turns) for (const cents of dollarAmountsCents(turn.customer)) customerAmounts.add(cents);
   for (const cents of input.verifiedAmountsCents ?? []) memory.otherVerifiedCents.push(cents);
   let bookingProposal: Record<string, unknown> | null = null;
+  const callUsage: SalesAgentCallUsage[] = [];
   let modelCalls = 0;
   let toolCalls = 0;
   const trace = (kind: string, data: Record<string, unknown>) => { try { input.trace?.event(kind, data); } catch { /* never changes the outcome */ } };
 
   const today = upcomingCallDays(input.context.nowMs, 1)[0];
-  const tools = SALES_AGENT_TOOLS.map((tool, index) => index === SALES_AGENT_TOOLS.length - 1
-    ? { ...tool, cache_control: { type: "ephemeral" as const } } : tool) as unknown as Anthropic.Tool[];
+  const tools = SALES_AGENT_TOOLS as unknown as Anthropic.Tool[];
+  // Given up front (lean design): the business facts (the same for everyone), then today's calendar and this customer's file
+  // (read once per conversation). Both blocks are cached; the time of day goes with each new text (it changes every minute).
+  const reference = salesReference();
+  const customerFile = useMemory ? (memory.customerFile ??= await readCustomerFile(input.context.readers)) : await readCustomerFile(input.context.readers);
   const system: Anthropic.TextBlockParam[] = [
-    { type: "text", text: SALES_AGENT_POLICY, cache_control: { type: "ephemeral" } },
-    { type: "text", text: `Today is ${today.day} (${today.date}), New York time.${input.customerName ? ` The customer's name on file: ${input.customerName}.` : ""}` },
+    { type: "text", text: `${SALES_AGENT_POLICY}\n\n${reference.text}`, cache_control: { type: "ephemeral" } },
+    { type: "text", text: `Today is ${today.day} (${today.date}), New York time.${input.customerName ? ` The customer's name on file: ${input.customerName}.` : ""}${useMemory ? "" : ` Now: ${nowLabel(input.context.nowMs)}.`}`
+      + `\n\n# Calendar\n${JSON.stringify(calendarReference(input.context.nowMs))}\n\n${customerFile.text}`, cache_control: { type: "ephemeral" } },
   ];
   let messages: Anthropic.MessageParam[];
   if (useMemory) {
@@ -330,11 +369,12 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
     const last = messages[messages.length - 1];
     if (last && typeof last.content === "string") messages[messages.length - 1] = { role: last.role, content: [{ type: "text", text: last.content, cache_control: { type: "ephemeral" } }] };
     if (!customerText.trim()) throw new Error("The last message must be the customer's.");
-    messages.push({ role: "user", content: [{ type: "text", text: renderRecord(memory, textNo) }, { type: "text", text: customerText }] });
+    messages.push({ role: "user", content: [{ type: "text", text: renderRecord(memory, textNo, nowLabel(input.context.nowMs)) }, { type: "text", text: customerText }] });
   } else {
     messages = conversationMessages(input.history);
   }
-  const context: SalesAgentContext = { ...input.context,
+  const customerTexts = [...input.history.filter(m => m.from === "customer").map(m => m.text), ...memory.turns.map(t => t.customer), customerText];
+  const context: SalesAgentContext = { ...input.context, customerTexts,
     actions: { recorded: (kind, key) => { const found = findRecordedAction(memory, kind, key); return found ? { text: found.text } : null; } } };
   const exchange: Anthropic.MessageParam[] = [];
   let useFormat = true;
@@ -344,12 +384,15 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
   /** Runs the tool loop until Claude writes a reply (no more tool calls). */
   const writeReply = async (): Promise<{ reply: string; intent: SalesIntent | null }> => {
     for (let round = 0; ; round++) {
-      const noMoreTools = round >= MAX_TOOL_ROUNDS || toolCalls >= MAX_TOOL_CALLS;
+      // Past the limit a tool call is answered "limit reached" (the request itself doesn't change, so the cache holds).
+      // Switching tools off changes the request and discards the conversation cache: only if Claude still asks after that.
+      const overLimit = round >= MAX_TOOL_ROUNDS || toolCalls >= MAX_TOOL_CALLS;
+      const toolsOff = round > MAX_TOOL_ROUNDS;
       const callStarted = Date.now();
       const params = () => ({
-        model, max_tokens: MAX_TOKENS, system, tools, messages,
+        model, max_tokens: MAX_TOKENS, system, tools, messages: withNewestCached(messages),
         output_config: { effort: input.effort ?? "medium", ...(useFormat ? { format: { type: "json_schema", schema: REPLY_FORMAT } } : {}) },
-        ...(noMoreTools ? { tool_choice: { type: "none" as const } } : {}),
+        ...(toolsOff ? { tool_choice: { type: "none" as const } } : {}),
       }) as Anthropic.MessageCreateParamsNonStreaming;
       let response: Anthropic.Message;
       try {
@@ -363,13 +406,15 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
         response = await input.client.create(params());
       }
       modelCalls++;
+      callUsage.push({ inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens,
+        cacheReadTokens: response.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0 });
       usage.inputTokens += response.usage.input_tokens;
       usage.outputTokens += response.usage.output_tokens;
       usage.cacheReadTokens += response.usage.cache_read_input_tokens ?? 0;
       usage.cacheWriteTokens += response.usage.cache_creation_input_tokens ?? 0;
       try { input.trace?.usage(model, response.usage); } catch { /* never changes the outcome */ }
       const calls = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === "tool_use");
-      const detail = { round, stopReason: response.stop_reason, toolCalls: calls.map(call => call.name), outputTokens: response.usage.output_tokens };
+      const detail = { round, stopReason: response.stop_reason, toolCalls: calls.map(call => call.name), ...callUsage[callUsage.length - 1] };
       steps.push({ kind: "model_call", ms: Date.now() - callStarted, detail });
       trace("model_call", detail);
       if (!calls.length || response.stop_reason !== "tool_use") {
@@ -384,8 +429,8 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
       const results: Anthropic.ToolResultBlockParam[] = [];
       for (const call of calls) {
         const toolStarted = Date.now();
-        if (toolCalls >= MAX_TOOL_CALLS) {
-          results.push({ type: "tool_result", tool_use_id: call.id, is_error: true, content: "Tool limit reached for this reply. Answer with what you have." });
+        if (overLimit || toolCalls >= MAX_TOOL_CALLS) {
+          results.push({ type: "tool_result", tool_use_id: call.id, is_error: true, content: "Lookup limit reached for this reply. Write the reply now with what you have." });
           continue;
         }
         toolCalls++;
@@ -425,6 +470,8 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
   const check = (answer: { reply: string; intent: SalesIntent | null }) => {
     const allowed = currentAmounts(memory);
     customerAmounts.forEach(cents => allowed.add(cents));
+    // The price list and the customer's own past prices were given up front: verified amounts.
+    for (const cents of [...reference.amountsCents, ...customerFile.amountsCents]) allowed.add(cents);
     const outdated = new Map(Array.from(outdatedOnlyAmounts(memory)).filter(([cents]) => !allowed.has(cents)).map(([cents, quote]) => [cents, `${quote.label}, text ${quote.text}`]));
     const actionRecorded = memory.actions.some(action => action.status === "recorded");
     const hard = checkReply(answer.reply, allowed, input.context.nowMs, { outdated, actionRecorded });
@@ -449,6 +496,6 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
   trace("final_message", { outcome, text: answer.reply, intent: answer.intent, problems: result.hard, softProblems: result.soft, memory: report });
   return {
     outcome, text: answer.reply, intent: answer.intent, verifiedAmountsCents: Array.from(result.allowed).sort((a, b) => a - b), bookingProposal,
-    problems: result.hard, softProblems: result.soft, memory, memoryReport: report, steps, modelCalls, toolCalls, usage, ms: Date.now() - started,
+    problems: result.hard, softProblems: result.soft, memory, memoryReport: report, steps, modelCalls, toolCalls, usage, callUsage, ms: Date.now() - started,
   };
 }

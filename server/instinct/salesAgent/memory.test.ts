@@ -10,7 +10,7 @@ import {
   type SalesAgentMemory,
 } from "./memory";
 import { SALES_AGENT_POLICY } from "./policy";
-import { runSalesAgentTool, type SalesAgentContext } from "./tools";
+import { calendarReference, runSalesAgentTool, salesReference, type SalesAgentContext } from "./tools";
 
 const NOW = Date.parse("2026-12-14T15:00:00Z"); // Monday, 10:00 AM New York
 const context = (): SalesAgentContext => ({ nowMs: NOW, readers: { leadRequest: async () => null, customerCard: async () => null, upcomingVisits: async () => [] } });
@@ -80,7 +80,8 @@ describe("memory: duplicate business actions are refused in code", () => {
 
   it("a changed request (new date) is recorded and replaces the earlier one", async () => {
     const { memory } = await converse([
-      { customer: "book it", answers: [use(["prepare_booking", booking]), answer("ready_to_book", "Your booking request is in.")] },
+      { customer: "yes book it", answers: [use(["prepare_booking", booking]), answer("ready_to_book", "Your booking request is in.")] },
+      // The agreement given at text 1 still counts at text 2 (the customer's earlier texts are in memory).
       { customer: "actually make it Thursday", answers: [use(["prepare_booking", { ...booking, date: "2026-12-17" }]), answer("ready_to_book", "Updated: your request is now for Thursday.")] },
     ]);
     expect(memory.actions.map(a => [a.status, a.replacesText])).toEqual([["recorded", null], ["recorded", 1]]);
@@ -121,17 +122,41 @@ describe("memory: quotes go out of date when the home details change", () => {
 });
 
 describe("memory: lookups, replay and the record", () => {
-  it("a repeated lookup is counted, and long reference results are replayed in short", async () => {
+  // Lean design (owner, 2026-12-14): company facts come up front, so a company question needs no lookup; a repeated price
+  // lookup is still counted; earlier exchanges are replayed unchanged (nothing shortened, so the cache prefix never changes).
+  it("company questions need no lookup; a repeated price lookup is counted; earlier exchanges are replayed unchanged", async () => {
+    const price = { service: "standard", bedrooms: 3, bathrooms: 2 };
     const { replies, requests } = await converse([
-      { customer: "what's included in a deep clean?", answers: [use(["get_company_info", {}]), answer("question", "A deep clean includes baseboards, window sills and light fixtures.")] },
-      { customer: "and do you bring supplies?", answers: [use(["get_company_info", {}]), answer("question", "Yes, we bring all supplies.")] },
+      { customer: "what's included in a deep clean?", answers: [answer("question", "A deep clean includes baseboards, window sills and light fixtures.")] },
+      { customer: "how much for 3 bed 2 bath?", answers: [use(["get_price", price]), answer("exploring_prices", "A standard cleaning is $319.")] },
+      { customer: "same price every time?", answers: [use(["get_price", price]), answer("exploring_prices", "It's $319 the first time, then $271 every two weeks.")] },
     ]);
-    expect(replies[0].memoryReport.repeatedLookups).toEqual([]);
-    expect(replies[1].memoryReport.repeatedLookups).toEqual(["get_company_info (done at text 1)"]);
-    const replayed = JSON.stringify(requests[1][0].messages);
-    expect(replayed).toMatch(/Looked up at text 1/);
-    expect(replayed).not.toMatch(/200% Happy Clean Guarantee/); // the long facts are not resent
-    expect(replies[1].memoryReport).toMatchObject({ recordShown: true, earlierTexts: 1 });
+    expect(replies.map(r => r.modelCalls)).toEqual([1, 2, 2]);
+    expect(JSON.stringify(requests[0][0].system)).toMatch(/200% Happy Clean Guarantee/);
+    expect(replies[2].memoryReport.repeatedLookups).toEqual(["get_price (done at text 2)"]);
+    const third = requests[2][0].messages;
+    expect(JSON.stringify(third)).toMatch(/tool_result.*\$319/); // text 2's result, replayed as it was
+    expect(JSON.stringify(third)).not.toMatch(/Looked up at text/);
+    // Both calls of text 3 send the same earlier conversation (only the newest message moves), so the second reads it from cache.
+    const strip = (m: unknown) => JSON.stringify(m).replace(/,"cache_control":\{"type":"ephemeral"\}/g, "");
+    expect(strip(requests[2][1].messages.slice(0, third.length))).toBe(strip(third));
+    expect(replies[2].memoryReport).toMatchObject({ recordShown: true, earlierTexts: 2 });
+  });
+
+  it("the customer file is read once per conversation and kept in memory", async () => {
+    let reads = 0;
+    const ctx: SalesAgentContext = { nowMs: NOW, readers: { leadRequest: async () => { reads++; return "Deep cleaning, 2 bed 1 bath"; }, customerCard: async () => null, upcomingVisits: async () => [] } };
+    let memory = emptyMemory();
+    const history: SalesAgentMessage[] = [];
+    for (const text of ["hi, how much?", "and with the fridge?"]) {
+      history.push({ from: "customer", text });
+      const { client, requests } = scripted(answer("exploring_prices", "Happy to help."));
+      const reply = await runSalesAgentTurn({ client, context: ctx, history: [...history], memory });
+      expect(JSON.stringify(requests[0].system)).toMatch(/Deep cleaning, 2 bed 1 bath/);
+      memory = reply.memory;
+      history.push({ from: "agent", text: reply.text });
+    }
+    expect(reads).toBe(1);
   });
 
   it("replay alternates customer / AI correctly and ends with our reply; the new text comes with the record", async () => {
@@ -268,16 +293,16 @@ describe("owner business decisions (2026-12-14) in the tools and instructions", 
     expect(SALES_AGENT_POLICY).toMatch(/every two weeks/i);
   });
   it("arrival: two-hour windows plus the exact 8:30 AM start", async () => {
-    const calendar = (await runSalesAgentTool("get_calendar", {}, context())).output as any;
+    const calendar = calendarReference(NOW);
     expect(calendar.arrivalOptions[0]).toBe("8:30 AM exact start");
     expect(calendar.arrivalOptions.slice(1)).toEqual(["10:30 AM–12:30 PM", "12:30–2:30 PM", "2:30–4:30 PM", "4:30–6:30 PM"]);
   });
   it("inside appliances are paid extras for every service; price only the area being cleaned", async () => {
-    const list = (await runSalesAgentTool("get_price_list", {}, context())).output as any;
+    const reference = salesReference().text;
+    const list = JSON.parse(reference.split("# Price list (LeadFlow pricing engine)\n")[1]);
     expect(list.includedNotExtras).toMatch(/Inside appliances.*paid extras for every service/);
     expect(list.howPricesWork.join(" ")).toMatch(/only the area being cleaned/);
-    const info = (await runSalesAgentTool("get_company_info", {}, context())).output as any;
-    expect(info.pricingAndBooking).toMatch(/paid extras/);
+    expect(reference).toMatch(/These rules win over the company facts above:.*paid extras for every service/);
     const deepWithFridge = (await runSalesAgentTool("get_price", { service: "deep", bedrooms: 2, bathrooms: 1, extras: [{ id: "inside-fridge", quantity: 1 }] }, context())).output as any;
     expect(deepWithFridge.extrasTotal).not.toBe("$0");
   });

@@ -24,7 +24,11 @@ export interface CompareTurn {
   /** New agent with memory: what memory did on this text. */
   memory?: { recordShown: boolean; newlyOutdated: string[]; duplicatesPrevented: string[]; repeatedLookups: string[] } | null;
   /** New agent with memory: soft problems (pushing for booking details, re-asking) left after its one rewrite; sent anyway. */ softProblems?: string[];
+  /** New agent: the API's own token counts for this text (input = not from cache; output includes reasoning), each call's counts in
+   * order, and the cost split by kind (owner, 2026-12-14: measured, never reconstructed). Absent in files saved before. */
+  usage?: (CallTokens & { calls: CallTokens[]; costUsd: { input: number; cacheRead: number; cacheWrite: number; output: number } }) | null;
 }
+export type CallTokens = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 /** Memory and action figures for the new agent (null for the current AI, which has no tool calls to count). */
 export interface MemoryFigures {
   /** Texts answered with the earlier record (verified results) in view; null when the agent ran without memory (v1 files). */ textsWithRecord: number | null;
