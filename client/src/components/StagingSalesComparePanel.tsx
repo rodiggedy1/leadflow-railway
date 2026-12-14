@@ -27,7 +27,7 @@ type Grade = { current: Scores; next: Scores; winner: "current" | "new" | "tie";
 type Item = { scenarioId: string; title: string; group: string; status: string; simulatedCustomer: string | null; opening: string[]; current: Side; next: Side;
   grade: Grade | null; gradeProblem: string | null; seconds: number };
 type Run = { id: string; status: string; startedAt: string; finishedAt: string | null; effort: string; capUsd: number; spentUsd: number; claudeCalls: number; warnings: string[];
-  items: Item[]; cleanup: { deleted: number; leftovers: string[] } | null };
+  items: Item[]; cleanup: { deleted: number; leftovers: string[] } | null; scenarioVersion?: number };
 
 const box: React.CSSProperties = { border: "1px solid rgba(127,127,127,.3)", borderRadius: 8, padding: 10, marginTop: 8 };
 const SCORE_LABELS: Array<[ScoreKey, string]> = [["pricingAccuracy", "Price for the service asked"], ["priceSpeed", "Speed to price"],
@@ -95,7 +95,7 @@ function sideLines(name: string, side: Side, opening: string[]): string[] {
 export function salesCompareReport(run: Run): string {
   const c = compareTotals(run.items, "current"), n = compareTotals(run.items, "next");
   const row = (label: string, a: unknown, b: unknown) => `${label}: current ${a} | new ${b}`;
-  return [`SALES COMPARISON ${run.id} (${run.status}, new agent effort ${run.effort}) — $${run.spentUsd.toFixed(2)} of $${run.capUsd}, ${run.claudeCalls} Claude calls`,
+  return [`SALES COMPARISON ${run.id} (${run.status}, new agent effort ${run.effort}, test scenarios v${run.scenarioVersion ?? 1}) — $${run.spentUsd.toFixed(2)} of $${run.capUsd}, ${run.claudeCalls} Claude calls`,
     row("Conversations", c.conversations, n.conversations), row("Blind grader wins", c.wins, n.wins),
     row("Correct price told", c.correctPrice, n.correctPrice), row("$ amounts NOT on the price list", c.amountKinds.invalid, n.amountKinds.invalid),
     row("Prices for another size or scope", c.amountKinds.other_size, n.amountKinds.other_size),

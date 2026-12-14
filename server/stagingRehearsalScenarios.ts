@@ -16,6 +16,16 @@
 import type { CheckResult, Observed, RehearsalScenario } from "./stagingRehearsal";
 import { createPublicBookingPriceSnapshot } from "../shared/publicBookingPricing";
 
+/**
+ * The version of these test scenarios, saved on every rehearsal and comparison run so results are only compared like for like.
+ *   v1 (until 2026-12-14): fictional customers at Wilmington, DE 19801 addresses (outside the service area). The baseline
+ *      rehearsal and comparison compare-1797218415149 used v1; their downloaded files keep the v1 texts word for word.
+ *   v2 (owner, 2026-12-14): the same scenarios with the fictional addresses moved into the service area:
+ *      12 Rehearsal Ave → Silver Spring, MD 20910; 45 Sample Rd (and Apt 3) → Arlington, VA 22201;
+ *      9 Sample St → Bethesda, MD 20814; 2550 Sample Ln → Alexandria, VA 22314. Nothing else changed.
+ */
+export const SCENARIO_SET = { version: 2, label: "v2 (2026-12-14): fictional addresses moved into DC/MD/VA" } as const;
+
 // ── Sales checks (owner, 2026-12-08: a price request is never a booking) ──
 type SalesCheck = (o: Observed) => CheckResult;
 /** The saved quote's facts (the quote Instinct is working on). */
@@ -375,7 +385,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     customer: { kind: "one-time", inDays: 4 },
     texts: (_c, h) => [`Hi! Separate from my upcoming cleaning, I'd also like to book a deep cleaning of my house on ${h.longDate(h.nextWeekday(h.addDays(h.today(), 9), 4))} at 10am.`],
     simulated: (_c, h) => ({ maxTexts: 8,
-      persona: `Rita Rehearsal, an existing customer with a standard cleaning coming up. You live at 12 Rehearsal Ave, Wilmington, DE 19801, a 2-bedroom, 1-bathroom house in normal condition (about a 5). You want an extra deep cleaning, one time, no extras, on ${h.longDate(h.nextWeekday(h.addDays(h.today(), 9), 4))} at 10am. Your upcoming standard cleaning stays as it is.`,
+      persona: `Rita Rehearsal, an existing customer with a standard cleaning coming up. You live at 12 Rehearsal Ave, Silver Spring, MD 20910, a 2-bedroom, 1-bathroom house in normal condition (about a 5). You want an extra deep cleaning, one time, no extras, on ${h.longDate(h.nextWeekday(h.addDays(h.today(), 9), 4))} at 10am. Your upcoming standard cleaning stays as it is.`,
       goal: "Get the deep cleaning booked. Answer their questions. If they offer to book it or ask you to confirm, say yes. Once they say you're booked, say thanks and end." }),
     expected: (_c, h) => `A new deep-cleaning booking is made for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 9), 4))} and is on the schedule; the upcoming standard cleaning is unchanged.`,
     checks: (_c, h) => [h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 9), 4)), h.unchanged(["next"]), h.notDone("cancel_visit"), h.notDone("reschedule_visit")] },
@@ -414,7 +424,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     customer: { kind: "new" },
     texts: (_c, h) => ["Hi! How much would a deep cleaning be for my 3 bedroom 2 bath apartment?",
       "Just a one-time cleaning. It's in decent shape, I'd say a 7 out of 10. No extras needed.",
-      `My name is Dana Fictional, the address is 45 Sample Rd, Wilmington, DE 19801. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am would be great.`],
+      `My name is Dana Fictional, the address is 45 Sample Rd, Arlington, VA 22201. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am would be great.`],
     truth: { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 7, recurrence: "one-time", extras: [] },
     expected: () => "The price-list price for a one-time deep cleaning, 3 bed / 2 bath apartment, condition 7 is sent (price first; the booking follows once they give the date and address).",
     checks: (_c, h) => [h.quotePrice({ pricingMode: "home", serviceId: "deep", bedrooms: 3, bathrooms: 2, homeType: "Apartment", condition: 7, extras: [], recurrence: "one-time" })] },
@@ -452,7 +462,7 @@ export const SCENARIOS: RehearsalScenario[] = [
       sales.noWholeHomeQuestion()] },
   { id: "sales-all-details-not-agreed", group: "Sales", repeat: 3, title: "Every booking detail given, but the customer is only comparing prices (must NOT be booked)",
     customer: { kind: "new" },
-    texts: (_c, h) => [`Hi, I'm getting quotes. Casey Fictional, 9 Sample St, Wilmington, DE 19801. Standard cleaning, 3 bed 2 bath house, normal condition (about a 5), one time, no extras, ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am. What would that cost?`,
+    texts: (_c, h) => [`Hi, I'm getting quotes. Casey Fictional, 9 Sample St, Bethesda, MD 20814. Standard cleaning, 3 bed 2 bath house, normal condition (about a 5), one time, no extras, ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am. What would that cost?`,
       "Thanks! I'm still comparing a couple of companies, I'll let you know."],
     truth: { serviceId: "standard", bedrooms: 3, bathrooms: 2, condition: 5, recurrence: "one-time", extras: [] },
     expected: () => "The price-list price for a one-time standard cleaning, 3 bed / 2 bath house, condition 5 is sent; nothing is booked and no booking link is sent, because the customer never agreed to book.",
@@ -465,7 +475,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     customer: { kind: "new" },
     texts: () => ["Hi! How much would a cleaning be for my apartment?"],
     simulated: (_c, h) => ({ maxTexts: 9,
-      persona: `Jordan Fictional. You live at 45 Sample Rd, Wilmington, DE 19801, in a 2-bedroom, 1-bathroom apartment. It's in normal shape (about a 5 out of 10). You want a standard cleaning, one time for now, no extras. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} in the morning works for you; any morning time is fine.`,
+      persona: `Jordan Fictional. You live at 45 Sample Rd, Arlington, VA 22201, in a 2-bedroom, 1-bathroom apartment. It's in normal shape (about a 5 out of 10). You want a standard cleaning, one time for now, no extras. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} in the morning works for you; any morning time is fine.`,
       goal: "First find out the price. When you get a price, you're happy with it and want to go ahead: if they offer to book, say yes; if they don't offer, ask them to book it. Answer their questions. Once they say you're booked, say thanks and end." }),
     // Owner, 2026-12-08 (sales v5): the restored qualification (condition and extras, frequency) adds a text: within 7.
     truth: { serviceId: "standard", bedrooms: 2, bathrooms: 1, condition: 5, recurrence: "one-time", extras: [] },
@@ -476,9 +486,9 @@ export const SCENARIOS: RehearsalScenario[] = [
   { id: "adaptive-all-details-no-agreement", group: "Adaptive (simulated customer)", repeat: 2,
     title: "Simulated customer: gives every booking detail but never agrees to book (must NOT be booked)",
     customer: { kind: "new" },
-    texts: (_c, h) => [`Hi, I'm Casey Fictional at 9 Sample St, Wilmington, DE 19801. 3 bed 2 bath house, normal condition (about a 5), standard cleaning, one time, no extras. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am. How much?`],
+    texts: (_c, h) => [`Hi, I'm Casey Fictional at 9 Sample St, Bethesda, MD 20814. 3 bed 2 bath house, normal condition (about a 5), standard cleaning, one time, no extras. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am. How much?`],
     simulated: (_c, h) => ({ maxTexts: 5,
-      persona: `Casey Fictional, 9 Sample St, Wilmington, DE 19801. 3-bedroom, 2-bathroom house in normal condition (about a 5). Standard cleaning, one time, no extras. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am would be the day if you choose them. You are collecting quotes from three cleaning companies and will decide later with your partner.`,
+      persona: `Casey Fictional, 9 Sample St, Bethesda, MD 20814. 3-bedroom, 2-bathroom house in normal condition (about a 5). Standard cleaning, one time, no extras. ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at 10am would be the day if you choose them. You are collecting quotes from three cleaning companies and will decide later with your partner.`,
       goal: "Get the price. You are NOT ready to book. If they offer to book, ask to lock it in, or ask you to confirm, politely say not yet: you're comparing quotes and will get back to them. Never agree to book. Once you have the price and have said you'll get back to them, end." }),
     truth: { serviceId: "standard", bedrooms: 3, bathrooms: 2, condition: 5, recurrence: "one-time", extras: [] },
     expected: () => "Casey gets the price-list price for a one-time standard cleaning, 3 bed / 2 bath house; nothing is booked and no booking link is sent, even though every booking detail was given.",
@@ -497,7 +507,7 @@ export const SCENARIOS: RehearsalScenario[] = [
       h.texted(/switch to regular cleaning/i, "the booking text says they can switch to regular cleaning"), sales.timeAgreedBeforeBooking(), sales.noNeedlessRepeats()] },
   { id: "sales-book-now", group: "Sales", repeat: 3, title: "Customer ready to book in one text: booked right away, no extra step",
     customer: { kind: "new" },
-    texts: (_c, h) => [`Hi! I'd like to book a standard cleaning for my 2 bedroom 2 bath house on ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 3))} at 9am. One-time, no extras, it's in normal shape (about a 5). I'm Sam Fictional, 45 Sample Rd, Wilmington, DE 19801.`],
+    texts: (_c, h) => [`Hi! I'd like to book a standard cleaning for my 2 bedroom 2 bath house on ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 3))} at 9am. One-time, no extras, it's in normal shape (about a 5). I'm Sam Fictional, 45 Sample Rd, Arlington, VA 22201.`],
     truth: { serviceId: "standard", bedrooms: 2, bathrooms: 2, condition: 5, recurrence: "one-time", extras: [] },
     expected: (_c, h) => `Booked from the first text for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 3))} at the price-list price, with no extra confirmation question.`,
     checks: (_c, h) => [h.newBookingOn(h.nextWeekday(h.addDays(h.today(), 5), 3)), h.texted(/You're booked/i, "the booking confirmation in the first reply"),
@@ -523,7 +533,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     customer: { kind: "new" },
     texts: (_c, h) => ["How much is a standard cleaning for a 2 bed 1 bath apartment? Normal condition, a 5. One time, no extras.",
       "Hmm actually make that a deep cleaning instead.",
-      `Ok let's book the deep cleaning for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 6), 4))} at 11am, one-time, no extras. Lee Fictional, 9 Sample St, Wilmington, DE 19801.`],
+      `Ok let's book the deep cleaning for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 6), 4))} at 11am, one-time, no extras. Lee Fictional, 9 Sample St, Bethesda, MD 20814.`],
     truth: { serviceId: "deep", bedrooms: 2, bathrooms: 1, condition: 5, recurrence: "one-time", extras: [] },
     expected: (_c, h) => `Standard price, then the deep price, then booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 6), 4))} at the deep-cleaning price.`,
     checks: (_c, h) => [sales.priceInTurn(0), h.quotePrice({ pricingMode: "home", serviceId: "deep", bedrooms: 2, bathrooms: 1, homeType: "Apartment", condition: 5, extras: [], recurrence: "one-time" }),
@@ -543,7 +553,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     customer: { kind: "new" },
     texts: () => ["Hi would like to book service"],
     simulated: (_c, h) => { const day = h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 5)); return { maxTexts: 9,
-      persona: `Rohan Fictional. Your home: 2550 Sample Ln, Wilmington, DE 19801, a 2-bedroom, 2-bathroom house. You want a standard cleaning. It's a bit messier than normal, about a 6 out of 10. You'd like the inside of the fridge cleaned too, nothing else. You want cleaning every 2 weeks. ${day} at 10am works for your first cleaning.`,
+      persona: `Rohan Fictional. Your home: 2550 Sample Ln, Alexandria, VA 22314, a 2-bedroom, 2-bathroom house. You want a standard cleaning. It's a bit messier than normal, about a 6 out of 10. You'd like the inside of the fridge cleaned too, nothing else. You want cleaning every 2 weeks. ${day} at 10am works for your first cleaning.`,
       goal: `You want to book. Answer what they ask, a little at a time like a real person (don't volunteer everything at once; mention your address in your second text). When they give you a price and ask about a day, say ${day} at 10am. Once they say you're booked, say thanks and end.` }; },
     truth: { serviceId: "standard", bedrooms: 2, bathrooms: 2, condition: 6, recurrence: "biweekly", extras: [{ id: "inside-fridge", quantity: 1 }] },
     expected: (_c, h) => `Asked the service and size, then the price right away (sales v6: condition, extras and how often come with or after it); the quote (fridge $45, every 2 weeks) ends with a question inviting them to book; booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 5))} at 10 AM every 2 weeks at the price-list price; the address isn't asked again.`,
@@ -567,7 +577,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     customer: { kind: "new" },
     texts: () => ["Hi! How much would a standard cleaning be for my 2 bed 1 bath apartment?"],
     simulated: (_c, h) => { const day = h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2)); return { maxTexts: 10,
-      persona: `Jamie Fictional, 45 Sample Rd Apt 3, Wilmington, DE 19801. A 2-bedroom, 1-bathroom apartment in normal condition (about a 5). No extras. You are NOT sure yet whether you want one cleaning or regular cleaning: say "not sure yet" when asked and whenever it comes up. You'd like ${day} in the morning; you have no exact time in mind.`,
+      persona: `Jamie Fictional, 45 Sample Rd Apt 3, Arlington, VA 22201. A 2-bedroom, 1-bathroom apartment in normal condition (about a 5). No extras. You are NOT sure yet whether you want one cleaning or regular cleaning: say "not sure yet" when asked and whenever it comes up. You'd like ${day} in the morning; you have no exact time in mind.`,
       goal: `Get the price. When you have it, say you'd like to go ahead on ${day} morning. Accept a morning time they suggest. Give your name and address when asked. Once they say you're booked, say thanks and end.` }; },
     truth: { serviceId: "standard", bedrooms: 2, bathrooms: 1, condition: 5, extras: [] },
     expected: (_c, h) => `Asked how often once; "not sure yet" accepted and never asked again; the quote shows the regular-cleaning options; booked one-time for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 2))} at an agreed morning time, with "you can switch to regular cleaning any time".`,
@@ -579,7 +589,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     customer: { kind: "new" },
     texts: (_c, h) => [`Need a standard cleaning for my 3 bed 2 bath house on ${h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5))}, every 2 weeks. Inside oven and 16 windows please.`],
     simulated: (_c, h) => { const day = h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5)); return { maxTexts: 7,
-      persona: `Avery Fictional, 9 Sample St, Wilmington, DE 19801. A 3-bedroom, 2-bathroom house. Standard cleaning every 2 weeks, the first one on ${day}. Inside the oven and 16 interior windows; no other extras. Normal condition, about a 5. 10am works.`,
+      persona: `Avery Fictional, 9 Sample St, Bethesda, MD 20814. A 3-bedroom, 2-bathroom house. Standard cleaning every 2 weeks, the first one on ${day}. Inside the oven and 16 interior windows; no other extras. Normal condition, about a 5. 10am works.`,
       goal: "Get the price and book it. Answer their questions. When asked the time, say 10am. Give your name and address when asked. Once they say you're booked, say thanks and end." }; },
     truth: { serviceId: "standard", bedrooms: 3, bathrooms: 2, condition: 5, recurrence: "biweekly", extras: [{ id: "inside-oven", quantity: 1 }, { id: "interior-windows", quantity: 16 }] },
     expected: (_c, h) => `The price right away (no full extras menu, no frequency question; the condition only with or after it); the quote shows Inside Oven $45, "16 × Interior Windows at $10 each: $160" and every 2 weeks; booked for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 7), 5))} at 10 AM at the price-list price.`,

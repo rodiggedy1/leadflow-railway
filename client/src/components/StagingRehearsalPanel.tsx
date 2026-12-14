@@ -23,7 +23,7 @@ type Item = { key: string; scenarioId: string; title: string; group: string; rep
 type Run = { id: string; mode: string; status: string; startedAt: string; finishedAt: string | null; startedBy: string; capUsd: number; spentUsd: number; claudeCalls: number;
   warnings: string[]; items: Item[]; cleanup: { deleted: number; leftovers: string[] } | null; simulatedCustomerCalls?: number;
   structured?: { calls: number; withFormat: number; accepted: number; endTurn: number; shaped: number; rejected: number; withoutFormat: number; otherStops: string[] } | null;
-  baseline?: Baseline | null };
+  baseline?: Baseline | null; scenarioVersion?: number };
 /** The baseline in plain words (2026-12-13): every conversation and repeat of the run summed up. */
 export function baselineLines(b: Baseline | null | undefined): string[] {
   if (!b || !b.conversations) return [];
@@ -62,7 +62,7 @@ export function reportText(prefix: string, text: string): string {
 
 export function rehearsalReport(run: Run): string {
   const passed = run.items.filter(i => i.status === "pass").length;
-  const lines = [`AI REHEARSAL ${run.mode === "full" ? "FULL" : "QUICK"} (${run.id}) by ${run.startedBy}, ${run.startedAt} to ${run.finishedAt ?? "still running"}`,
+  const lines = [`AI REHEARSAL ${run.mode === "full" ? "FULL" : "QUICK"} (${run.id}, test scenarios v${run.scenarioVersion ?? 1}) by ${run.startedBy}, ${run.startedAt} to ${run.finishedAt ?? "still running"}`,
     `Result: ${passed} of ${run.items.length} passed. Claude: ${run.claudeCalls} calls${run.simulatedCustomerCalls ? ` (${run.simulatedCustomerCalls} by the simulated customer)` : ""}, $${run.spentUsd.toFixed(2)} of $${run.capUsd} cap.`,
     structuredLine(run.structured),
     ...baselineLines(run.baseline),

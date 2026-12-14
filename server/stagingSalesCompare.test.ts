@@ -1,9 +1,9 @@
 /** STAGING ONLY: offline tests for the sales comparison (no network, no database, no keys). */
 import { afterEach, describe, expect, it } from "vitest";
-import { SCENARIOS } from "./stagingRehearsalScenarios";
+import { SCENARIO_SET, SCENARIOS } from "./stagingRehearsalScenarios";
 import { readSavedComparison, salesCompareDownload, salesCompareStatus, salesScenarios, startSalesCompare, startSalesCompareRegrade, toolResultSummary } from "./stagingSalesCompare";
 import { amountsIn, bookingReadiness, classifyAmounts, describeAmount, expectedPrice, frequencyNear, GRADE_KEYS, GRADE_SCHEMA, OPTIONAL_GRADE_KEYS, gradePrompt, questionsOf, readGrade, sideMetrics, transcriptText, validAmounts, type CompareTurn } from "./stagingSalesCompareEvaluation";
-import { setOtherStagingCheck } from "./stagingRehearsal";
+import { helpers, setOtherStagingCheck } from "./stagingRehearsal";
 
 const turn = (customer: string, reply: string | null, extra: Partial<CompareTurn> = {}): CompareTurn =>
   ({ customer, simulated: false, replies: reply === null ? [] : [reply], latencyMs: 4000, costUsd: 0.01, modelCalls: 1, traceIds: [], ...extra });
@@ -175,6 +175,21 @@ describe("sales comparison: scope and safety", () => {
     expect(saved.items[0].next.turns[0]).toMatchObject({ customer: "hi", replies: ["Hello! A standard clean is $319."], toolCalls: [{ tool: "get_price" }], traceIds: ["t1"] });
     expect(saved.items[0].current.metrics).toBeNull();
     expect(saved).toMatchObject({ id: "compare-1", spentUsd: 2.63, claudeCalls: 441 });
+    expect(saved.scenarioVersion).toBe(1); // files saved before the address move are scenario set v1
+  });
+
+  it("scenario set v2: every fictional address is inside the service area (DC/MD/VA), never Delaware", () => {
+    expect(SCENARIO_SET.version).toBe(2);
+    const ref = { current: { phone: "+14455550100", name: "Test Fictional" } as any }, h = helpers(ref);
+    const words = SCENARIOS.flatMap(s => {
+      let texts: string[] = [], sim = "";
+      try { texts = s.texts(ref.current, h); } catch { texts = []; }
+      try { const x = s.simulated?.(ref.current, h); sim = x ? `${x.persona} ${x.goal}` : ""; } catch { sim = ""; }
+      return [...texts, sim, JSON.stringify(s.customer)];
+    }).join("\n");
+    expect(words).not.toMatch(/Wilmington|\bDE 19\d{3}\b/);
+    expect(words).toMatch(/Arlington, VA 22201/);
+    expect(words).toMatch(/Bethesda, MD 20814/);
   });
 
   it("refuses outside staging (never production or Preview)", async () => {

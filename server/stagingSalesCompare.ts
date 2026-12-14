@@ -17,6 +17,7 @@ import {
   BLOCK, assertStagingRehearsalAllowed, claude, cleanupRehearsalRecords, helpers, makeCustomer, nextSimulatedCustomerText, numbersInUse, ownedPhones,
   rehearsalTeam, runTurn, saveOwnedPhones, setOtherStagingCheck, stagingTestBusy, thumbtackOpening, type RehearsalScenario, type TestCustomer, type TurnResult,
 } from "./stagingRehearsal";
+import { SCENARIO_SET } from "./stagingRehearsalScenarios";
 import { GRADE_SCHEMA, gradePrompt, readGrade, sideMetrics, transcriptText, type CompareTurn, type Grade, type SideMetrics } from "./stagingSalesCompareEvaluation";
 
 export const COMPARE_CAP_USD = 25;
@@ -32,6 +33,8 @@ export interface CompareItem {
 export interface CompareRun {
   id: string; status: "running" | "finished" | "stopped"; startedAt: string; finishedAt: string | null; startedBy: string; effort: SalesAgentEffort;
   capUsd: number; spentUsd: number; claudeCalls: number; warnings: string[]; items: CompareItem[]; cleanup: { deleted: number; leftovers: string[] } | null;
+  /** The test-scenario version the conversations were run with (stagingRehearsalScenarios.ts SCENARIO_SET); files saved before 2026-12-14 are v1. */
+  scenarioVersion: number;
 }
 let current: CompareRun | null = null, last: CompareRun | null = null;
 
@@ -52,7 +55,7 @@ export async function startSalesCompare(db: Db, scenarios: RehearsalScenario[], 
   if (chosen.length * 2 > BLOCK.length) throw new Error("Too many scenarios for one comparison.");
   const empty = (): CompareSide => ({ phone: null, turns: [], metrics: null, problem: null });
   const run: CompareRun = { id: `compare-${Date.now()}`, status: "running", startedAt: new Date().toISOString(), finishedAt: null, startedBy, effort: input.effort,
-    capUsd: COMPARE_CAP_USD, spentUsd: 0, claudeCalls: 0, warnings: [], cleanup: null,
+    capUsd: COMPARE_CAP_USD, spentUsd: 0, claudeCalls: 0, warnings: [], cleanup: null, scenarioVersion: SCENARIO_SET.version,
     items: chosen.map(s => ({ scenarioId: s.id, title: s.title, group: s.group, status: "waiting", simulatedCustomer: null, opening: thumbtackOpening(s.customer),
       current: empty(), next: empty(), grade: null, gradeProblem: null, seconds: 0 })) };
   current = run;
@@ -227,6 +230,7 @@ export function readSavedComparison(json: string): CompareRun {
     id: str(run.id, 80) || "compare-saved", status: "finished", startedAt: str(run.startedAt, 40), finishedAt: str(run.finishedAt, 40) || null, startedBy: str(run.startedBy, 120),
     effort: (["low", "medium", "high"].includes(run.effort) ? run.effort : "medium") as SalesAgentEffort, capUsd: COMPARE_CAP_USD, spentUsd: num(run.spentUsd), claudeCalls: num(run.claudeCalls),
     warnings: Array.isArray(run.warnings) ? run.warnings.map((w: unknown) => str(w, 600)) : [], cleanup: run.cleanup && typeof run.cleanup === "object" ? run.cleanup : null,
+    scenarioVersion: Number.isInteger(run.scenarioVersion) && run.scenarioVersion > 0 ? run.scenarioVersion : 1,
     items: run.items.slice(0, 100).map((i: any): CompareItem => ({ scenarioId: str(i?.scenarioId, 80), title: str(i?.title, 200), group: str(i?.group, 80),
       status: ["done", "error", "not_run"].includes(i?.status) ? i.status : "error", simulatedCustomer: i?.simulatedCustomer ? str(i.simulatedCustomer, 2000) : null,
       opening: Array.isArray(i?.opening) ? i.opening.map((line: unknown) => str(line)) : [], current: sideOf(i?.current), next: sideOf(i?.next),

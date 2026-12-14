@@ -22,6 +22,7 @@ import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "./leadfl
 import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "./bookingLifecycleService";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
 import { aiTracesForPhone, type AiTrace } from "./instinct/aiTrace";
+import { SCENARIO_SET } from "./stagingRehearsalScenarios";
 import { priceMatchesRequest, rehearsalBaseline, standardChecks, turnAi, type CheckCategory, type PricingTruth, type RehearsalBaseline, type TurnAi } from "./stagingRehearsalEvaluation";
 
 // ───────────────────────── types (scenarios use these) ─────────────────────────
@@ -64,7 +65,7 @@ export const BLOCK = Array.from({ length: 99 }, (_, i) => `+1445555${String(100 
 export const TEAM_PHONE = "+14455550199", TEAM_NAME = "AI Rehearsal Team (Fictional)", TEAM_L27_ID = 990000199;
 const OWNED_KEY = "stagingRehearsalPhones"; // phones this tool created records for, kept until they are cleaned up
 const CAP_USD = { quick: 3, full: 15 } as const;
-const ADDRESS = "12 Rehearsal Ave, Wilmington, DE 19801";
+const ADDRESS = "12 Rehearsal Ave, Silver Spring, MD 20910"; // scenario set v2 (was Wilmington, DE in v1)
 const rowsOf = (result: unknown): any[] => Array.isArray(result) && Array.isArray(result[0]) ? result[0] : Array.isArray(result) ? result : [];
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export const digits = (phone: string) => phone.replace(/\D/g, "").slice(-10);
@@ -198,6 +199,8 @@ export interface RunItem { key: string; scenarioId: string; title: string; group
   /** Adaptive scenarios: who the simulated customer is and what they want (shown on the report). */ simulatedCustomer?: string | null }
 export interface RehearsalRun { id: string; mode: "quick" | "full"; status: "running" | "finished" | "stopped"; startedAt: string; finishedAt: string | null; startedBy: string;
   capUsd: number; spentUsd: number; claudeCalls: number; warnings: string[]; items: RunItem[]; cleanup: { deleted: number; leftovers: string[] } | null;
+  /** The test-scenario version used (stagingRehearsalScenarios.ts SCENARIO_SET); runs before 2026-12-14 (and the baseline) are v1. */
+  scenarioVersion?: number;
   /** Claude calls made by the simulated customer (included in claudeCalls and spentUsd, left out of the structured-output figures). */
   simulatedCustomerCalls?: number;
   /** Claude calls during the run: with the enforced answer format, accepted by the API (200), finished normally, answered in exactly the structured shape;
@@ -573,7 +576,7 @@ export async function startRehearsal(db: Db, scenarios: RehearsalScenario[], inp
   for (const key of AUTOPILOT_SWITCH_KEYS) if ((await getSetting(key, autopilotSettingDefault(key))).trim() !== "true") off.push(key);
   const run: RehearsalRun = { id: `run-${Date.now()}`, mode: input.mode, status: "running", startedAt: new Date().toISOString(), finishedAt: null, startedBy, capUsd: CAP_USD[input.mode],
     spentUsd: 0, claudeCalls: 0, warnings: off.length ? [`These AI booking action switches are off on staging, so those changes will stay with staff: ${off.join(", ")}.`] : [], items, cleanup: null, structured: null,
-    simulatedCustomerCalls: 0 };
+    simulatedCustomerCalls: 0, scenarioVersion: SCENARIO_SET.version };
   current = run;
   runTraces = { runId: run.id, traces: new Map() };
   void execute(db, scenarios, run, port).catch(error => { run.warnings.push(`The rehearsal stopped: ${error instanceof Error ? error.message : String(error)}`); run.status = "stopped"; })
