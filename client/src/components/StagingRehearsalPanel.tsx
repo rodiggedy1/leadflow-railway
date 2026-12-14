@@ -94,6 +94,7 @@ export default function StagingRehearsalPanel() {
   const status = trpc.settings.rehearsalStatus.useQuery(undefined, { retry: false, refetchInterval: query => (query.state.data as any)?.running ? 2000 : false });
   const refresh = () => void utils.settings.rehearsalStatus.invalidate();
   const start = trpc.settings.rehearsalStart.useMutation({ onSuccess: refresh, onError: e => toast.error(e.message) });
+  const download = trpc.settings.rehearsalDownload.useMutation();
   const cleanup = trpc.settings.rehearsalCleanup.useMutation({ onSuccess: r => { toast.success(`Removed ${r.deleted} test records${r.leftovers.length ? `; left: ${r.leftovers.join(", ")}` : ""}`); refresh(); }, onError: e => toast.error(e.message) });
   const [chosen, setChosen] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
@@ -110,6 +111,20 @@ export default function StagingRehearsalPanel() {
   const go = (mode: "quick" | "full", ids: string[], withRepeats = false) => start.mutate({ mode, scenarioIds: ids, withRepeats });
   const repeatRuns = scenarios.filter(s => chosen.includes(s.id)).reduce((n, s) => n + Math.max(1, s.repeat), 0);
   const failedIds = run ? Array.from(new Set(run.items.filter(i => i.status === "fail" || i.status === "not_run").map(i => i.scenarioId))) : [];
+  // Owner, 2026-12-14: keep the run and every Inspector trace as a file (staging keeps them only in memory until the next run or restart).
+  const save = async () => {
+    if (!run) return;
+    try {
+      const file = await download.mutateAsync();
+      if (!file) { toast.error("No run to download"); return; }
+      const data = JSON.parse(file.json);
+      data.report = rehearsalReport(run);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+      const a = document.createElement("a"); a.href = url; a.download = file.fileName; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      toast.success(`Saved ${file.fileName} (${data.traceCount} traces)`);
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Could not save the file"); }
+  };
   const copy = async () => { if (!run) return; try { await navigator.clipboard.writeText(rehearsalReport(run)); toast.success("Report copied"); } catch { toast.error("Could not copy"); } };
 
   return <section className="settings-card" aria-label="AI rehearsal"><header><div><span>Staging only</span><h2>AI rehearsal</h2>
@@ -130,6 +145,7 @@ export default function StagingRehearsalPanel() {
         {failedIds.length > 0 && <button type="button" className="settings-quiet" disabled={busy} onClick={() => go("quick", failedIds)}>Rerun failed ({failedIds.length})</button>}
         <button type="button" className="settings-quiet" disabled={busy || cleanup.isPending} onClick={() => cleanup.mutate()}>Clean up test records</button>
         {run && <button type="button" className="settings-quiet" onClick={() => void copy()}>Copy report</button>}
+        {run && <button type="button" className="settings-quiet" disabled={!!data.running || download.isPending} onClick={() => void save()}>{download.isPending ? "Preparing…" : "Download run + traces"}</button>}
         {run && <button type="button" className="settings-quiet" onClick={() => setShowAll(value => !value)}>{showAll ? "Hide conversations" : "Show all conversations"}</button>}
       </div>
       {run && <div style={box}>

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { assertStagingRehearsalAllowed, helpers, rehearsalRunsFor, nextSimulatedCustomerText, readSimulatedCustomerText, rehearsalScenarioList, SIMULATED_CUSTOMER_MODEL,
   simulatedCustomerPrompt, type TestCustomer } from "./stagingRehearsal";
 import { SCENARIOS } from "./stagingRehearsalScenarios";
-import { practiceThumbtackPayload } from "./stagingRehearsal";
+import { practiceThumbtackPayload, rehearsalDownload } from "./stagingRehearsal";
 
 afterEach(() => { delete (globalThis as any).__stagingSimLoaded; });
 
@@ -19,6 +19,16 @@ describe("AI rehearsal: staging only", () => {
   it("runs on staging with the simulator", () => {
     (globalThis as any).__stagingSimLoaded = true;
     expect(() => assertStagingRehearsalAllowed({ RAILWAY_ENVIRONMENT_NAME: "staging" } as any)).not.toThrow();
+  });
+});
+
+describe("AI rehearsal: download run + traces (2026-12-14)", () => {
+  it("is refused outside staging and returns nothing before any run", () => {
+    expect(() => rehearsalDownload()).toThrow(/staging site only/);
+    (globalThis as any).__stagingSimLoaded = true;
+    const previous = process.env.RAILWAY_ENVIRONMENT_NAME;
+    process.env.RAILWAY_ENVIRONMENT_NAME = "staging";
+    try { expect(rehearsalDownload()).toBeNull(); } finally { if (previous === undefined) delete process.env.RAILWAY_ENVIRONMENT_NAME; else process.env.RAILWAY_ENVIRONMENT_NAME = previous; }
   });
 });
 

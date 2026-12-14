@@ -13,6 +13,7 @@
  * and a goal) and answers what Instinct actually wrote, one text at a time, until it ends the conversation or reaches the
  * scenario's limit. Its calls go through the same staging meter and spending cap; they are counted separately in the report.
  */
+import { createHash } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { sql } from "drizzle-orm";
 import { bookingAssignments, bookings, bookingSeries, cleanerProfiles, conversationSessions, leadflowJobs, madisonSmsDrafts, schedulingTeams } from "../drizzle/schema";
@@ -20,7 +21,7 @@ import { createPublicBookingPriceSnapshot } from "../shared/publicBookingPricing
 import { getEasternBusinessDate, LEADFLOW_JOB_ORIGIN_RECURRENCE } from "./leadflowJobsService";
 import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "./bookingLifecycleService";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
-import { aiTracesForPhone } from "./instinct/aiTrace";
+import { aiTracesForPhone, type AiTrace } from "./instinct/aiTrace";
 import { priceMatchesRequest, rehearsalBaseline, standardChecks, turnAi, type CheckCategory, type PricingTruth, type RehearsalBaseline, type TurnAi } from "./stagingRehearsalEvaluation";
 
 // ───────────────────────── types (scenarios use these) ─────────────────────────
@@ -204,6 +205,33 @@ export interface RehearsalRun { id: string; mode: "quick" | "full"; status: "run
   structured: { calls: number; withFormat: number; accepted: number; endTurn: number; shaped: number; rejected: number; withoutFormat: number; otherStops: string[] } | null;
   /** The baseline figures across all conversations and repeats (2026-12-13). */ baseline?: RehearsalBaseline | null }
 let current: RehearsalRun | null = null, last: RehearsalRun | null = null;
+/** Every AI Inspector trace of the current or last run, kept by reference (owner, 2026-12-14: preserve the baseline's traces). The Inspector
+ * itself keeps only the newest 300 in memory; these stay until the next run starts, so "Download run + traces" has all of them. */
+let runTraces: { runId: string; traces: Map<string, AiTrace> } | null = null;
+function keepRunTraces(traces: AiTrace[]) { if (runTraces) for (const trace of traces) runTraces.traces.set(trace.id, trace); }
+/** The current or last run with all its traces, as one JSON text. Long texts that repeat (the instructions sent with every answer) are stored
+ * once under "texts" and referenced as {"$text": "<fingerprint>"}. Phones in traces are already masked by the recorder. */
+export function rehearsalDownload(): { fileName: string; json: string } | null {
+  assertStagingRehearsalAllowed();
+  const run = current ?? last;
+  if (!run) return null;
+  const texts: Record<string, string> = {};
+  const shrink = (value: unknown): unknown => {
+    if (typeof value === "string") {
+      if (value.length < 4000) return value;
+      const key = createHash("sha256").update(value).digest("hex").slice(0, 16);
+      texts[key] = value;
+      return { $text: key };
+    }
+    if (Array.isArray(value)) return value.map(shrink);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shrink(v)]));
+    return value;
+  };
+  const traces = runTraces?.runId === run.id ? Array.from(runTraces.traces.values()).sort((a, b) => a.startedAt - b.startedAt)
+    .map(({ phoneFingerprint: _fingerprint, ...trace }) => shrink(trace)) : [];
+  const json = JSON.stringify({ kind: "leadflow-staging-rehearsal", version: 1, exportedAt: new Date().toISOString(), run, traceCount: traces.length, traces, texts });
+  return { fileName: `rehearsal-${run.id}-${run.mode}.json`, json };
+}
 /** The Quo and team-text check (stagingQuoCheck.ts) uses the same fictional numbers and team: never both at once. */
 let otherCheck: string | null = null;
 export function stagingTestBusy(): string | null { return current ? "An AI rehearsal is running. Wait for it to finish." : otherCheck; }
@@ -458,7 +486,7 @@ async function runTurn(db: Db, port: number, c: TestCustomer, text: string): Pro
     teamTexts: sent.filter(m => m.to.some(to => digits(to) === digits(TEAM_PHONE)) && ownTeamText(m.content)).map(m => m.content),
     changes: found.changes, tasks: found.tasks, seconds: Math.round((Date.now() - started) / 1000),
     aiActions: (claude().log ?? []).filter(e => e.at >= started && e.phone === digits(c.phone).slice(-10) && Array.isArray(e.actions)).map(e => e.actions as Array<string | null>),
-    ai: turnAi(aiTracesForPhone(c.phone, started)) };
+    ai: (() => { const traces = aiTracesForPhone(c.phone, started); keepRunTraces(traces); return turnAi(traces); })() };
 }
 
 // ───────────────────────── the simulated customer (adaptive scenarios) ─────────────────────────
@@ -546,6 +574,7 @@ export async function startRehearsal(db: Db, scenarios: RehearsalScenario[], inp
     spentUsd: 0, claudeCalls: 0, warnings: off.length ? [`These AI booking action switches are off on staging, so those changes will stay with staff: ${off.join(", ")}.`] : [], items, cleanup: null, structured: null,
     simulatedCustomerCalls: 0 };
   current = run;
+  runTraces = { runId: run.id, traces: new Map() };
   void execute(db, scenarios, run, port).catch(error => { run.warnings.push(`The rehearsal stopped: ${error instanceof Error ? error.message : String(error)}`); run.status = "stopped"; })
     .finally(() => { run.finishedAt = new Date().toISOString(); if (run.status === "running") run.status = "finished"; last = run; current = null;
       console.log(`[staging-rehearsal] ${run.id} ${run.mode} ${run.status}: ${run.items.filter(i => i.status === "pass").length}/${run.items.length} passed, $${run.spentUsd.toFixed(2)}, ` +

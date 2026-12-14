@@ -553,6 +553,11 @@ export const settingsRouter = router({
     if (!db) throw new Error("DB unavailable");
     return rehearsal.cleanupRehearsal(db as any);
   }),
+  /** STAGING ONLY (refused elsewhere): the current or last rehearsal run with every Inspector trace, as one JSON text to save (2026-12-14). */
+  rehearsalDownload: adminAgentProcedure.mutation(async () => {
+    const rehearsal = await import("./stagingRehearsal");
+    return rehearsal.rehearsalDownload();
+  }),
   /** STAGING ONLY (refused elsewhere), admins: the AI Inspector (server/instinct/aiTrace.ts, 2026-12-13): what the AI was given,
    * its raw answers, errors, LeadFlow's checks and corrections, the quote, the final text, cost and time, for each customer text. */
   aiInspectorList: adminAgentProcedure.input(z.object({ phone: z.string().trim().max(30).optional(), limit: z.number().int().min(1).max(300).optional() }).optional())
