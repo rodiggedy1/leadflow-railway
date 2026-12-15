@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { runSalesAgentTool, type SalesAgentReaders } from "./tools";
+import { checkReply } from "./agent";
 import { conversationStopReason, sendMoreTexts, type MoreTextsDeps, type MoreTextsTarget } from "./moreTexts";
 import { SALES_AGENT_POLICY } from "./policy";
 import { SALES_AGENT_TOOLS } from "./tools";
@@ -103,7 +104,7 @@ describe("the instructions: judgment, not a script (owner, 2026-12-15: the funda
     expect(SALES_AGENT_POLICY).toMatch(/We hired you for your judgment, so there's no script\./);
     expect(SALES_AGENT_POLICY).toMatch(/\n# What must always be exactly right\n/);
     expect(SALES_AGENT_POLICY).toMatch(/\n# Examples\nThese show the kind of judgment we like, not words to reuse: every customer is different, so say it your own way\./);
-    expect(SALES_AGENT_POLICY.match(/<example>/g)).toHaveLength(3);
+    expect(SALES_AGENT_POLICY.match(/<example>/g)).toHaveLength(4);
     expect(SALES_AGENT_POLICY).toMatch(/If you'd naturally send two or three separate texts, put a line with only --- between them\./);
   });
   it("sells before it quotes unless they ask the price, and may invite them to book without waiting to be told they're ready", () => {
@@ -113,6 +114,25 @@ describe("the instructions: judgment, not a script (owner, 2026-12-15: the funda
     expect(SALES_AGENT_POLICY).toMatch(/Never pressure anyone\./);
     // booking itself still needs their clear agreement
     expect(SALES_AGENT_POLICY).toMatch(/their clear agreement to book a specific option\. Inviting them to book isn't agreement; their yes is\./);
+  });
+  it("pacing and presentation (owner, 2026-12-15): a little at a time, options one per line, digestible texts — judgment, not steps", () => {
+    expect(SALES_AGENT_POLICY).toContain("ask for what we still need naturally, a little at a time: usually the day first, then morning or afternoon, then the arrival times that fit. If they've already told you their preferences or ask for all the times, just give them what they asked for.");
+    expect(SALES_AGENT_POLICY).toContain("Keep each text easy to take in: one or two things at a time, and let the rest come up as the conversation goes rather than packing every selling point and question into one message.");
+    expect(SALES_AGENT_POLICY).toContain("When you offer a few options, like arrival times, put each on its own line so they're easy to scan.");
+    expect(SALES_AGENT_POLICY).toContain("Our morning arrival times are:\n8:30 AM (exact start)\n10:30 AM–12:30 PM\nWhich works better for you?");
+  });
+  it("goes with the customer's chosen time confidently, with no customer-facing disclaimers; the safeguards stay", () => {
+    expect(SALES_AGENT_POLICY).not.toMatch(/can't see our schedule/);
+    expect(SALES_AGENT_POLICY).toContain(`go with it confidently and move forward ("Perfect! Let's get you set up for Wednesday at 8:30 AM. Can I get your name and cleaning address?"), but never say a time is open or available.`);
+    expect(SALES_AGENT_POLICY).toContain("These limits are for you, not the customer: don't tell them what you can't see or do, and don't add disclaimers about our schedule or systems.");
+    // The owner's reply and an option list pass the unchanged hard checks; claiming availability or a booking still doesn't.
+    const today = Date.parse("2026-12-15T15:00:00Z"); // Tuesday
+    expect(checkReply("Perfect! Let's get you set up for Wednesday, December 16th at 8:30 AM. Can I get your name and cleaning address?", new Set(), today)).toEqual([]);
+    expect(checkReply("Perfect. Our morning arrival times are:\n8:30 AM (exact start)\n10:30 AM–12:30 PM\nWhich works better for you?", new Set(), today)).toEqual([]);
+    expect(checkReply("Good news, 8:30 AM is available on Wednesday!", new Set(), today).join(" ")).toMatch(/open or available/);
+    expect(checkReply("You're all set for Wednesday at 8:30 AM!", new Set(), today).join(" ")).toMatch(/booked\/confirmed/);
+    // an option list stays one text (only a line of just --- starts a new text)
+    expect(splitTexts("Our morning arrival times are:\n8:30 AM (exact start)\n10:30 AM–12:30 PM\nWhich works better?")).toHaveLength(1);
   });
   it("no intent labels, record, mandatory stages or style rules", () => {
     expect(SALES_AGENT_POLICY).not.toMatch(/intent|ready_to_book|exploring_prices|conversation record|LeadFlow record/i);
