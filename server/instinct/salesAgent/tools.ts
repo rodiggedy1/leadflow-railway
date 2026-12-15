@@ -104,7 +104,7 @@ const homeProperties = {
 
 /** The tool list sent to Claude (Messages API format). */
 export const SALES_AGENT_TOOLS = [
-  { name: "get_price", description: "Exact price from Maids in Black's pricing engine for one cleaning option. Call it (several times in parallel to compare services or frequencies) whenever you state, compare or change a price. Returns the first-cleaning total, the price of each regular cleaning after the first for every frequency, and each extra's price.",
+  { name: "get_price", description: "Exact price from Maids in Black's pricing engine for one cleaning option. Call it whenever you state, compare or change a price. Returns the first-cleaning total, the price of each regular cleaning after the first for every frequency, and each extra's price.",
     input_schema: { type: "object", additionalProperties: false, required: ["service", "bedrooms", "bathrooms"], properties: homeProperties } },
   { name: "prepare_booking", description: "Use ONLY after the customer clearly said they want to book a specific option. Checks the booking details and books it: LeadFlow makes the booking and its payment link, and sends the customer our booking confirmation with a secure link to add their card, Apple Pay or Google Pay (no charge today). If booking isn't possible right now, it records the booking request for our team instead. Nothing is charged. An identical request already done is refused (not done twice).",
     input_schema: { type: "object", additionalProperties: false, required: ["service", "bedrooms", "bathrooms", "frequency", "customer_agreement"], properties: {

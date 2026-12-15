@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { conversationStopReason, sendMoreTexts, type MoreTextsDeps, type MoreTextsTarget } from "./moreTexts";
 import { SALES_AGENT_POLICY } from "./policy";
+import { SALES_AGENT_TOOLS } from "./tools";
 import { LONG_TEXT_CHARS, MAX_TEXTS, splitTexts, textShapeProblems } from "./texts";
 
 describe("splitting a reply into texts", () => {
@@ -98,9 +99,30 @@ describe("the instructions: a salesperson who texts, not a script (owner, 2026-1
     expect(SALES_AGENT_POLICY).toMatch(/There's no order to follow and no checklist to get through/);
     expect(SALES_AGENT_POLICY).toMatch(/Ask a question when you genuinely need to know something or it moves things forward, not in every text/);
     expect(SALES_AGENT_POLICY).toMatch(/When they ask the price, answer promptly/);
-    expect(SALES_AGENT_POLICY).toMatch(/Don't turn a conversation into a price list/);
+    expect(SALES_AGENT_POLICY).toMatch(/Give one price for what you recommend; compare options or mention extras only when they ask or it genuinely helps them choose/);
     expect(SALES_AGENT_POLICY).toMatch(/never pack everything you know into one message/);
     expect(SALES_AGENT_POLICY).toMatch(/Put a line with only --- between texts\. At most 3, and only when it reads better that way, never to fit in more information/);
+  });
+  it("sells before it quotes, unless they ask the price (owner, 2026-12-15)", () => {
+    const pricing = SALES_AGENT_POLICY.split("\n").find(line => line.startsWith("- When they ask the price"))!;
+    expect(pricing).toMatch(/^- When they ask the price, answer promptly; never hold it back or make them earn it\./);
+    expect(pricing).toMatch(/If they ask before you know the home's condition, price it for normal condition and say so briefly\./);
+    expect(pricing).toMatch(/make them want to hire us, not just tell them what we charge/);
+    expect(pricing).toMatch(/Having enough details to work out a price doesn't mean it's the right time to give it: use your sales judgment/);
+    expect(pricing).toMatch(/recommend the service that fits and why in a few words, and give the price as part of that recommendation/);
+    expect(pricing).toMatch(/One-time or regular is how often they want cleaning, not the kind of cleaning they need\./);
+    expect(pricing).toMatch(/If they're clearly price shopping or in a hurry, price sooner\./);
+    // the old wording that let it quote as soon as it could, and the encouragement to compare prices, are gone
+    expect(SALES_AGENT_POLICY).not.toMatch(/ask only for what you truly need to price it/);
+    expect(SALES_AGENT_POLICY).not.toMatch(/If you don't know the home's condition, the price is for normal condition/);
+    expect(SALES_AGENT_POLICY).not.toMatch(/in parallel/);
+    expect(SALES_AGENT_POLICY).toMatch(/If you compare options, call get_price for each one\./);
+    const getPrice = SALES_AGENT_TOOLS.find(tool => tool.name === "get_price")!;
+    expect(getPrice.description).not.toMatch(/parallel/);
+    expect(getPrice.description).toMatch(/Call it whenever you state, compare or change a price\./);
+    // no mandatory questions or fixed order were added
+    expect(SALES_AGENT_POLICY).toMatch(/There's no order to follow and no checklist to get through/);
+    expect(SALES_AGENT_POLICY).not.toMatch(/\b(always|must) ask\b/i);
   });
   it("the old lines that made it long and robotic are gone", () => {
     expect(SALES_AGENT_POLICY).not.toMatch(/Ask only for the missing booking details, together in one short text/);
