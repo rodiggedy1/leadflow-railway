@@ -54,6 +54,15 @@ Nothing here is released until the owner runs the normal release. Claude cannot 
    answers only those numbers. Everyone else, including other new customers, gets the existing AI. An empty list means
    every new customer, as before. The routing rules are otherwise unchanged: switch ON, new customer, not paused. If the
    list can't be read, the existing AI answers.
+5. **Quo name search remembered for 6 hours** (owner-approved 2026-12-15, `server/webhooks.ts`). Before an incoming text
+   is saved, LeadFlow looks for the sender's name. Our own checks (team, past jobs, cleaner jobs, quote forms, other
+   conversations) run first, unchanged, on every text. Only when they find nothing does it search Quo's whole contact
+   list, 100 at a time. That search used to repeat on every text from an unknown number, delaying the save, Command Chat
+   and the reply.
+   - Now a **finished** Quo search is remembered per phone number for 6 hours: the name found, or "not in Quo". Later
+     texts from that number skip only the Quo search.
+   - A Quo error or failed request is never remembered: the next text searches again, as before.
+   - Kept in server memory only (at most 5,000 numbers); a deploy or restart forgets it.
 
 **Not changed:**
 - the pricing engine;
@@ -64,7 +73,7 @@ Nothing here is released until the owner runs the normal release. Claude cannot 
 - who counts as a new customer;
 - the existing AI;
 - the staff pause and takeover;
-- `server/webhooks.ts`;
+- `server/webhooks.ts`, except the Quo name search in 5;
 - `server/instinct/claudeCustomerSms.ts`;
 - `server/instinct/claudeCustomerSmsApplication.ts`.
 
@@ -78,7 +87,8 @@ Nothing here is released until the owner runs the normal release. Claude cannot 
 | `server/instinct/salesAgent/live.ts` | Test numbers; first text to the text service, the rest after it; timing line; memory keeps only what was sent. |
 | `server/settingsRouter.ts` | `settings.salesAgentSwitch` also returns the test numbers; new admin-only `settings.setSalesAgentTestPhones`. |
 | `client/src/pages/SettingsExactLive.tsx` | "Test numbers only" field in the AI salesperson card. |
-| Tests | `texts.test.ts` (new), `live.test.ts`, `live.localdb.test.ts`, `switchCard.test.ts`; `claudeCustomerSmsLineRetry.test.ts` (its list of files that read a receiving number now includes the salesperson's two files, with checks that they only copy it from the verified reply and send by line ID). |
+| `server/webhooks.ts` | 5: remember a finished Quo contact search for 6 hours (+14 lines). |
+| Tests | `csInboundQuoContactLookup.test.ts` (new, 5 tests for 5); `claudeCustomerSmsWebhook.test.ts` (its copy of the handler now includes the two new declarations, taken from the real file); `texts.test.ts` (new), `live.test.ts`, `live.localdb.test.ts`, `switchCard.test.ts`; `claudeCustomerSmsLineRetry.test.ts` (its list of files that read a receiving number now includes the salesperson's two files, with checks that they only copy it from the verified reply and send by line ID). |
 
 - **No database schema change. No new environment variables.**
 - The only new data is one `app_settings` row (`instinctSalesAgentTestPhones`), written when the owner saves test
@@ -96,6 +106,18 @@ All offline (no internet, no keys) unless stated.
 - Type check: 581 errors, same as `main`; none in the changed files.
 - Build: succeeds.
 
+After adding 5 (Quo name search):
+- The 5 new tests pass. They run the real incoming-text code against a fake Quo and fake database and check that:
+  - an unknown number's 2nd text asks Quo nothing, while our own checks still run in the same order;
+  - a name found in Quo is reused;
+  - a Quo error is not remembered;
+  - the number is searched again after 6 hours;
+  - a name in our own records still wins.
+  With the remembering switched off, tests 1, 2 and 4 fail (checked).
+- Existing webhook tests: 102 of 102 pass.
+- Full offline suite: 101 failing files, all on `main`'s list of 102; no new failures.
+- Type check: 581, identical errors. Build: succeeds.
+
 ## Release steps (owner)
 1. **Confirm the starting point.** Confirm `main` on GitHub is still `1954ddde`. If not, stop and tell Claude.
 2. **Pick a quiet time.** A deploy switchover can delay texts that arrive during it. On 2026-12-14 a text sent during the
@@ -110,15 +132,18 @@ All offline (no internet, no keys) unless stated.
    customer and you get the existing AI. When you're happy, clear the list to open it to every new customer.
 
 ## Rollback
-- **Instant:** turn the switch OFF (from the next text, no deploy).
-- **Back to the previous behaviour without a deploy:** not possible. The new instructions, the several texts and the
-  timing line are code. Use a code rollback for that.
-- **Code:** Railway → Production → Deployments → redeploy the previous successful deployment (`1954ddde`), or release
-  the `pre-production-…` tag that the release script creates.
+- **Instant:** turn the switch OFF (from the next text, no deploy). This does not affect 5 (the Quo name search), which
+  applies to every incoming text.
+- **Back to the previous behaviour without a deploy:** not possible. The new instructions, the several texts, the
+  timing line and the Quo name memory are code. Use a code rollback for that.
+- **Code:** Railway → Production → Deployments → redeploy the previous successful deployment (`1954ddde`). The
+  `pre-production-…` tag the release script creates marks that commit; the script only moves `main` forward, so
+  Railway Redeploy is the way back.
 - **Database:** no schema change. Data written:
   - The `instinctSalesAgentTestPhones` row, if you saved numbers. It is harmless after a rollback. Optional cleanup, by
     the owner only: `DELETE FROM app_settings WHERE \`key\` = 'instinctSalesAgentTestPhones';`
   - Extra texts are saved in the conversation like any other sent text. Keep them: they were really sent.
+  - The Quo name memory (5) is never written to the database; nothing to undo.
 
 ## Known limits
 - If the customer texts again during the second or so while a further text is being handed to Quo, that customer text
