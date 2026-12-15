@@ -1,0 +1,183 @@
+// Launch27 changes by migrated customers (owner-approved 2026-12-15), end to end on a REAL local throwaway TiDB
+// (BOOKING_ACTIONS_TEST_DB on 127.0.0.1). Invented data. Launch27 is a FAKE reader (no network); nothing is sent. Skipped otherwise.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
+import { eq, like } from "drizzle-orm";
+import { appSettings, leadflowJobs, opsChatMessages, schedulingTeams } from "../drizzle/schema";
+import type { Launch27Booking } from "./launch27";
+import { getEasternBusinessDate } from "./leadflowJobsService";
+import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
+
+const network = vi.hoisted(() => ({ calls: [] as unknown[] }));
+vi.mock("./openphone", async importOriginal => ({ ...(await importOriginal<object>()), sendSms: async (...args: unknown[]) => { network.calls.push(args); return { success: false }; } }));
+vi.mock("./_core/agentAuth", async importOriginal => ({ ...(await importOriginal<object>()),
+  getAgentFromRequest: async () => ({ agentId: 7, agentName: "Jane Office (fictional)", agentEmail: "jane@example.invalid", isAdmin: true }) }));
+
+const url = process.env.BOOKING_ACTIONS_TEST_DB;
+const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
+const run = local ? describe : describe.skip;
+let pool: mysql.Pool, db: any;
+const L27_TEAM = { id: 880901, title: "Watch Team", share: 50, bgColor: "#888" };
+const ctx = { req: { headers: {}, originalUrl: "/test" }, res: {} } as any;
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const today = () => getEasternBusinessDate();
+const iso = (date: string, time: string) => new Date(businessLocalDateTimeToUtcMs(date, time, "America/New_York")).toISOString();
+const easternDate = (value: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(value));
+const visitsOf = async (bookingId: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId))).sort((a: any, b: any) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
+const cards = async () => db.select().from(opsChatMessages).where(eq(opsChatMessages.quickAction, "launch27_change"));
+const pictureParts = async () => db.select().from(appSettings).where(like(appSettings.key, "launch27ChangeWatchPicture.%"));
+const migrationApi = async () => (await import("./launch27MigrationRouter")).launch27MigrationRouter.createCaller(ctx);
+const jobsApi = async () => (await import("./leadflowJobsRouter")).leadflowJobsRouter.createCaller(ctx);
+const bookingsApi = async () => (await import("./bookingsRouter")).bookingsRouter.createCaller(ctx);
+
+/** What the fake Launch27 shows now (each test edits it), plus one stranger who was never migrated. */
+let launch27: Launch27Booking[] = [];
+let failNextRead = false;
+const fakeReader = async () => ({
+  kind: "launch27" as const,
+  read: async (date: string) => failNextRead ? { bookings: [], error: "Launch27 timed out (fake)" } as any
+    : { bookings: launch27.filter(booking => easternDate(booking.serviceDate) === date) } as any,
+});
+const deps = { reader: fakeReader, broadcast: () => {} };
+const watch = async (by = "test") => (await import("./launch27ChangeWatch")).runLaunch27ChangeWatchIfEnabled(db, by, deps);
+
+const l27 = (id: number, date: string, time: string, patch: Partial<Launch27Booking> = {}): Launch27Booking => ({ id, phone: "+13025557001", firstName: "Marsha", lastName: "Mover",
+  fullName: "Marsha Mover (fictional)", email: "marsha@example.invalid", serviceDate: iso(date, time), frequency: "Weekly", address: "7 Watch St, Testville, DE 19901", city: "", state: "", zip: "",
+  totalRevenue: 180, baseRevenue: 180, bookingStatus: "assigned", completed: false, teams: [L27_TEAM], serviceNames: ["2 bedrooms"], bedrooms: 2, bathrooms: 1, extras: [],
+  customerNotes: "", staffNotes: "", requestedTeam: null, hasStripeCard: false, stripeCustomerId: null as never, paymentBrand: null as never, paymentLast4: null as never,
+  chargesOnHoldCents: 0, chargesOutstandingCents: 0, ...patch } as Launch27Booking);
+
+run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
+  let bookingId = 0;
+  const ID = { a: 9_910_001, b: 9_910_002, c: 9_910_003 };
+
+  beforeAll(async () => {
+    pool = mysql.createPool({ uri: url! }); db = drizzle(pool); process.env.DATABASE_URL = url;
+    await pool.query("CREATE TABLE IF NOT EXISTS leadflow_launch27_visit_notes (launch27BookingId INT NOT NULL PRIMARY KEY, staffNotes TEXT NULL)");
+    for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "booking_funnel_records", "booking_payment_profiles", "booking_notification_deliveries",
+      "ops_chat_messages", "scheduling_teams", "cleaner_profiles", "app_settings", "leadflow_launch27_visit_notes", "agents", "cleaner_jobs"]) await pool.query(`DELETE FROM \`${table}\``);
+    await pool.query("INSERT INTO agents (id, name, email, passwordHash, isActive, isAdmin) VALUES (7, 'Jane Office (fictional)', 'jane@example.invalid', 'x', 1, 1)");
+    await db.insert(schedulingTeams).values({ name: "Watch Team (fictional)", launch27TeamId: L27_TEAM.id } as any);
+    await pool.query("INSERT INTO app_settings (`key`, value, label, fieldType) VALUES ('nativeRecurrenceHorizon', 'true', 't', 'toggle'), ('nativeRecurrenceHorizonLastRun', '', 't', 'text')");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    // Marsha is migrated through the real migration: weekly visits at +2, +9 and +16 days, 10:00.
+    launch27 = [l27(ID.a, addDays(today(), 2), "10:00"), l27(ID.b, addDays(today(), 9), "10:00"), l27(ID.c, addDays(today(), 16), "10:00")];
+    const M = await import("./launch27MigrationService");
+    const window = M.migrationWindow({ days: 60 }, today());
+    const entries = launch27.map(booking => ({ date: easternDate(booking.serviceDate), booking }));
+    const preview = await M.previewLaunch27Migration(db, entries, window, "launch27");
+    const out = await M.migrateLaunch27Schedules(db, { entries, window, source: "launch27", actor: { agentId: 7, agentName: "Jane Office (fictional)" },
+      scheduleKeys: [preview.schedules[0].key], confirmDuplicates: [] });
+    expect(out.outcomes[0].result).toBe("migrated");
+    bookingId = out.outcomes[0].bookingId!;
+    // A customer who was never migrated: Launch27 changes to their cleanings are never watched.
+    launch27.push(l27(9_910_100, addDays(today(), 3), "09:00", { id: 9_910_100, phone: "+13025557999", address: "99 Stranger Rd, Testville, DE", fullName: "Stan Stranger (fictional)" }));
+  });
+  afterAll(async () => { await pool?.end(); });
+  beforeEach(() => { process.env.DATABASE_URL = url; failNextRead = false; });
+
+  it("is off by default: nothing is read, nothing is stored, Check now refuses", async () => {
+    expect(await watch()).toBeNull();
+    expect(await pictureParts()).toHaveLength(0);
+    await expect((await migrationApi()).runChangeWatchNow()).rejects.toThrow(/switched off/);
+    expect((await (await migrationApi()).changeWatch()).enabled).toBe(false);
+  });
+
+  it("the first check after switching on only takes the picture (no cards)", async () => {
+    await (await migrationApi()).setChangeWatch({ enabled: true });
+    const first = await watch();
+    expect(first).toMatchObject({ firstPicture: true, visitsWatched: 2, customersWatched: 1, cardsCreated: 0, error: null });
+    expect(await pictureParts()).not.toHaveLength(0);
+    expect(await cards()).toHaveLength(0);
+  });
+
+  it("a change made only in LeadFlow raises nothing (Launch27 didn't change)", async () => {
+    const [visitA] = await visitsOf(bookingId);
+    await (await jobsApi()).update({ jobId: visitA.id, jobDate: addDays(today(), 3), jobTime: "10:00", rescheduleMode: "visit", source: "booking_crm" } as any);
+    const out = await watch();
+    expect(out).toMatchObject({ firstPicture: false, changesSeen: 0, cardsCreated: 0 });
+    expect(await cards()).toHaveLength(0);
+  });
+
+  it("a Launch27 change LeadFlow already shows raises nothing", async () => {
+    // The customer cancels the +2 cleaning in Launch27; LeadFlow already moved it off that day.
+    launch27 = launch27.map(booking => booking.id === ID.a ? { ...booking, bookingStatus: "cancelled" } : booking);
+    expect(await watch()).toMatchObject({ changesSeen: 1, alreadyInLeadFlow: 1, cardsCreated: 0 });
+    expect(await cards()).toHaveLength(0);
+  });
+
+  it("the customer moves a cleaning in Launch27 → one card; the same change never makes a second card", async () => {
+    const { loadPicture, savePicture } = await import("./launch27ChangeWatch");
+    const before = await loadPicture(db);
+    launch27 = launch27.map(booking => booking.id === ID.b ? { ...booking, serviceDate: iso(addDays(today(), 8), "08:30") } : booking);
+    expect(await watch()).toMatchObject({ changesSeen: 1, cardsCreated: 1 });
+    const [card] = await cards();
+    expect(card).toMatchObject({ channel: "command", authorRole: "system", cardStatus: "active" });
+    expect(card.body).toContain("Marsha Mover (fictional) moved a cleaning in Launch27");
+    const meta = JSON.parse(card.metadata);
+    const visitB = (await visitsOf(bookingId)).find((row: any) => row.launch27BookingId === ID.b);
+    expect(meta).toMatchObject({ kind: "moved", bookingId, from: { date: addDays(today(), 9), time: "10:00" }, to: { date: addDays(today(), 8), time: "08:30" }, leadflowJobId: visitB.id });
+
+    expect(await watch()).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
+    await savePicture(db, before!); // even if the same change is seen again, it is not raised twice
+    expect(await watch()).toMatchObject({ changesSeen: 1, cardsCreated: 0 });
+    expect(await cards()).toHaveLength(1);
+  });
+
+  it("Move LeadFlow visit (the existing Booking CRM action) moves only that visit and sends nothing", async () => {
+    const [card] = await cards();
+    const meta = JSON.parse(card.metadata);
+    await (await jobsApi()).update({ jobId: meta.leadflowJobId, jobDate: meta.to.date, jobTime: meta.to.time, rescheduleMode: "visit", source: "booking_crm" } as any);
+    await (await migrationApi()).resolveChangeCard({ messageId: card.id, outcome: "moved" });
+    const moved = (await visitsOf(bookingId)).find((row: any) => row.id === meta.leadflowJobId);
+    expect(moved.jobDate).toBe(addDays(today(), 8));
+    const [after] = await cards();
+    expect(after).toMatchObject({ cardStatus: "resolved", activeDedupKey: null });
+    expect(JSON.parse(after.metadata).resolution).toMatchObject({ outcome: "moved", by: "Jane Office (fictional)" });
+    expect(await watch()).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
+    expect(network.calls).toEqual([]);
+  });
+
+  it("the customer removes a cleaning from Launch27 → card; Cancel LeadFlow visit cancels only that visit and sends nothing", async () => {
+    launch27 = launch27.filter(booking => booking.id !== ID.b);
+    expect(await watch()).toMatchObject({ changesSeen: 1, cardsCreated: 1 });
+    const card = (await cards()).find((row: any) => row.cardStatus === "active");
+    const meta = JSON.parse(card.metadata);
+    expect(meta).toMatchObject({ kind: "cancelled", from: { date: addDays(today(), 8), time: "08:30" } });
+    await (await bookingsApi()).cancelByStaff({ bookingId, jobId: meta.leadflowJobId, scope: "visit", reason: "Cancelled in Launch27 by the customer" });
+    await (await migrationApi()).resolveChangeCard({ messageId: card.id, outcome: "cancelled" });
+    const visits = await visitsOf(bookingId);
+    expect(visits.find((row: any) => row.id === meta.leadflowJobId).bookingStatus).toBe("cancelled");
+    expect(visits.filter((row: any) => row.bookingStatus === "assigned" || row.bookingStatus === "unassigned").length).toBeGreaterThan(0);
+    expect(network.calls).toEqual([]);
+  });
+
+  it("changes to a customer who was never migrated are never watched", async () => {
+    launch27 = launch27.map(booking => booking.id === 9_910_100 ? { ...booking, serviceDate: iso(addDays(today(), 5), "09:00") } : booking);
+    expect(await watch()).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
+  });
+
+  it("if Launch27 can't be read, nothing is raised and the previous picture is kept", async () => {
+    const { loadPicture } = await import("./launch27ChangeWatch");
+    const before = await loadPicture(db);
+    failNextRead = true;
+    const out = await watch();
+    expect(out?.error).toMatch(/could not be read/);
+    expect(await loadPicture(db)).toEqual(before);
+    expect((await (await migrationApi()).changeWatch()).lastRun?.error).toMatch(/could not be read/);
+  });
+
+  it("Dismiss removes the card; switching off forgets the picture", async () => {
+    launch27 = launch27.map(booking => booking.id === ID.c ? booking : booking);
+    launch27.push(l27(9_910_004, addDays(today(), 6), "10:00"));
+    expect(await watch()).toMatchObject({ cardsCreated: 1 });
+    const card = (await cards()).find((row: any) => row.cardStatus === "active");
+    expect(JSON.parse(card.metadata)).toMatchObject({ kind: "added", to: { date: addDays(today(), 6) } });
+    await (await migrationApi()).setChangeWatch({ enabled: false });
+    expect(await pictureParts()).toHaveLength(0);
+    expect(await watch()).toBeNull();
+    expect(network.calls).toEqual([]);
+  });
+});

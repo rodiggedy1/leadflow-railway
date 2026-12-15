@@ -4,7 +4,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { adminAgentProcedure, router } from "./_core/trpc";
+import { adminAgentProcedure, bookingsAgentProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import {
   launch27MigrationReader, Launch27MigrationConflict, LAUNCH27_MIGRATION_DEFAULT_DAYS, LAUNCH27_MIGRATION_MAX_DAYS, migrateLaunch27Schedules,
@@ -185,4 +185,30 @@ export const launch27MigrationRouter = router({
   billing: adminAgentProcedure.query(async () => launch27BillingSwitch(await dbRequired())),
   setBilling: adminAgentProcedure.input(z.object({ inLeadflow: z.boolean(), confirmed: z.literal(true) }).strict())
     .mutation(async ({ input, ctx }) => setLaunch27BillingSwitch(await dbRequired(), input.inLeadflow, actorOf(ctx as never))),
+
+  /** Launch27 changes by migrated customers (owner-approved 2026-12-15): the switch (off by default), the last check, and
+   * "Check now" (same as the 30-minute check; refused while off). Read only on Launch27; it only raises Command Chat cards. */
+  changeWatch: adminAgentProcedure.query(async () => {
+    const db = await dbRequired();
+    const { lastLaunch27ChangeWatchRun, launch27ChangeWatchEnabled } = await import("./launch27ChangeWatch");
+    return { enabled: await launch27ChangeWatchEnabled(db), lastRun: await lastLaunch27ChangeWatchRun(db) };
+  }),
+  setChangeWatch: adminAgentProcedure.input(z.object({ enabled: z.boolean() }).strict()).mutation(async ({ input }) => {
+    const { setLaunch27ChangeWatch } = await import("./launch27ChangeWatch");
+    await setLaunch27ChangeWatch(await dbRequired(), input.enabled);
+    return { enabled: input.enabled };
+  }),
+  runChangeWatchNow: adminAgentProcedure.mutation(async ({ ctx }) => {
+    const { runLaunch27ChangeWatchIfEnabled } = await import("./launch27ChangeWatch");
+    const run = await runLaunch27ChangeWatchIfEnabled(await dbRequired(), `Check now by ${actorOf(ctx as never).agentName}`);
+    if (!run) throw new TRPCError({ code: "BAD_REQUEST", message: "Launch27 change alerts are switched off. Turn them on first." });
+    return run;
+  }),
+  /** A Launch27 change card is done: staff moved or cancelled the LeadFlow visit (with the Booking CRM action) or kept it. */
+  resolveChangeCard: bookingsAgentProcedure.input(z.object({ messageId: z.number().int().positive(), outcome: z.enum(["moved", "cancelled", "kept"]) }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const { resolveLaunch27ChangeCard } = await import("./launch27ChangeWatch");
+      try { return await resolveLaunch27ChangeCard(await dbRequired(), input.messageId, input.outcome, ctx.agent?.agentName ?? "staff"); }
+      catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message }); }
+    }),
 });
