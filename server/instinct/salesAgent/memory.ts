@@ -36,6 +36,8 @@ export interface QuoteRecord { text: number; option: QuoteOption; label: string;
 /** A business action taken by the agent. `key` decides what counts as the same action. */
 export interface ActionRecord {
   kind: "booking_request"; key: string; text: number; status: "recorded" | "duplicate_prevented"; summary: string; replacesText: number | null;
+  /** The booking actually made for this request (owner-approved 2026-12-15), with its booking-link token. */
+  booking?: { bookingId: number; publicBookingNumber: string; token: string };
 }
 export interface LookupRecord { text: number; tool: string; input: string; repeatOfText: number | null }
 export interface TurnRecord {
@@ -178,7 +180,9 @@ export function renderRecord(memory: SalesAgentMemory, nextText: number, now?: s
   } else lines.push("- No prices looked up yet.");
   const actions = memory.actions.filter(a => a.kind === "booking_request");
   if (actions.length) {
-    for (const a of actions) lines.push(a.status === "recorded"
+    for (const a of actions) lines.push(a.status === "recorded" && a.booking
+      ? `- BOOKED at text ${a.text}${a.replacesText ? ` (replaces the booking or request of text ${a.replacesText})` : ""}: ${a.summary}. The customer was sent our booking confirmation with the link to add their card. It is done: don't book it again; book again only if a detail changes (the new booking replaces this one while no card is saved).`
+      : a.status === "recorded"
       ? `- Booking request RECORDED for the team at text ${a.text}${a.replacesText ? ` (replaces the request of text ${a.replacesText})` : ""}: ${a.summary}. It is done: don't record it again; record a new one only if a detail changes.`
       : `- At text ${a.text} an identical booking request was refused as a duplicate (already recorded).`);
   } else lines.push("- No booking request recorded. Nothing else has been done for this customer: no notes saved, no team contacted.");

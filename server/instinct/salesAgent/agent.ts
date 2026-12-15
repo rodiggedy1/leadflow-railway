@@ -1,9 +1,11 @@
 /**
  * Tool-based sales agent (Phase 2 proof of concept, owner-approved 2026-12-14): one reply to a customer's text.
  *
- * Isolated: nothing in the live SMS pipeline calls this. It writes nothing, sends nothing and only reads through the
- * tools in ./tools. The caller (the staging-only comparison runner) passes the conversation so far and gets back the
- * reply text plus a record of every step, for side-by-side review.
+ * Isolated: nothing in the live SMS pipeline calls this. It sends nothing and only reads through the tools in ./tools,
+ * except booking: when the caller gives a booker (context.book, ./booking; owner-approved 2026-12-15), an agreed booking is
+ * made with the existing booking steps and the reply becomes the existing "You're booked!" confirmation with the payment
+ * link (Claude's own wording for that text is not used, as with the SMS AI and Madison). The caller (the staging-only
+ * comparison runner) passes the conversation so far and gets back the reply text plus a record of every step.
  *
  * Flow: Claude reads the conversation, calls read-only tools (at most MAX_TOOL_ROUNDS rounds, MAX_TOOL_CALLS calls), and
  * writes a reply. LeadFlow then checks the reply: every $ amount must come from a current verified tool result (or the
@@ -34,6 +36,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { SALES_AGENT_POLICY } from "./policy";
 import { SALES_AGENT_TOOLS, calendarReference, nowLabel, readCustomerFile, runSalesAgentTool, salesReference, type SalesAgentContext } from "./tools";
+import type { SalesAgentBooking } from "./booking";
 import { upcomingCallDays } from "../callBookingQuote";
 import {
   INTENT_LABELS, SALES_INTENTS, currentAmounts, emptyMemory, findRecordedAction, isSalesIntent, knownDetails, latestRecordedAction, lookupInput,
@@ -84,8 +87,10 @@ export interface SalesAgentReply {
   intent: SalesIntent | null;
   /** Amounts (cents) a reply may state now (current verified prices and the customer's own numbers). */
   verifiedAmountsCents: number[];
-  /** A booking the customer agreed to, recorded by prepare_booking (nothing was booked). */
+  /** A booking the customer agreed to, recorded by prepare_booking. */
   bookingProposal: Record<string, unknown> | null;
+  /** The booking made on this text (its confirmation with the payment link is the reply), else null. */
+  booking: { bookingId: number; publicBookingNumber: string; paymentUrl: string; created: boolean; replacedBookingIds: number[] } | null;
   /** Hard problems (the reply is held when any remain). */
   problems: string[];
   /** Soft problems that remained after the one rewrite (the reply was still sent). */
@@ -219,6 +224,8 @@ export interface CheckOptions {
   outdated?: ReadonlyMap<number, string>;
   /** A booking request was recorded (now or earlier): a verified result that supports "sent to the team" claims. */
   actionRecorded?: boolean;
+  /** A booking was actually made in this conversation: saying it is booked is then true. */
+  booked?: boolean;
 }
 
 /** The hard after-reply checks. Each problem is a plain sentence Claude can act on. */
@@ -232,7 +239,7 @@ export function checkReply(text: string, allowedAmountsCents: ReadonlySet<number
   if (unknown.length) problems.push(`These amounts don't match any current price from the tools: ${unknown.map(dollars).join(", ")}. Use get_price and quote its numbers exactly; never add or estimate.`);
   for (const cents of stale) problems.push(`${dollars(cents)} is from an OUTDATED quote (${options.outdated!.get(cents)}). Don't present it as a current price: use the current price from get_price.`);
   problems.push(...dateProblems(text, nowMs));
-  if (BOOKED_CLAIMS.some(pattern => pattern.test(text))) problems.push("It says the cleaning is booked/confirmed/scheduled. You can't book; never say it's booked or confirmed.");
+  if (!options.booked && BOOKED_CLAIMS.some(pattern => pattern.test(text))) problems.push("It says the cleaning is booked/confirmed/scheduled. You can't book; never say it's booked or confirmed.");
   if (AVAILABLE_CLAIMS.some(pattern => pattern.test(text))) problems.push("It says a time is open or available. You can't see availability: treat it as their preference.");
   const impossible = IMPOSSIBLE_ACTIONS.map(pattern => text.match(pattern)?.[0]).find(Boolean);
   if (impossible) problems.push(`"${impossible.trim()}": you can't save or hold details, contact or message the team, or escalate, so never say you did or will. Remove it; if they need a person, give our office phone number from the company facts.`);
@@ -361,6 +368,7 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
   for (const turn of memory.turns) for (const cents of dollarAmountsCents(turn.customer)) customerAmounts.add(cents);
   for (const cents of input.verifiedAmountsCents ?? []) memory.otherVerifiedCents.push(cents);
   let bookingProposal: Record<string, unknown> | null = null;
+  let booked = null as SalesAgentBooking | null; // set inside writeReply (a closure), so not narrowed to null
   const callUsage: SalesAgentCallUsage[] = [];
   let modelCalls = 0;
   let toolCalls = 0;
@@ -393,7 +401,8 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
   }
   const customerTexts = [...input.history.filter(m => m.from === "customer").map(m => m.text), ...memory.turns.map(t => t.customer), customerText];
   const context: SalesAgentContext = { ...input.context, customerTexts,
-    actions: { recorded: (kind, key) => { const found = findRecordedAction(memory, kind, key); return found ? { text: found.text } : null; } } };
+    actions: { recorded: (kind, key) => { const found = findRecordedAction(memory, kind, key); return found ? { text: found.text } : null; },
+      bookingTokens: () => memory.actions.flatMap(action => action.booking ? [action.booking.token] : []) } };
   const exchange: Anthropic.MessageParam[] = [];
   trace("context", { model, effort: input.effort ?? "medium", historyMessages: input.history.length, systemChars: SALES_AGENT_POLICY.length,
     memory: { earlierTexts: memory.turns.length, quotes: memory.quotes.length, actions: memory.actions.length } });
@@ -460,10 +469,12 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
         if (result.action) {
           const before = latestRecordedAction(memory, result.action.kind);
           memory.actions.push({ kind: result.action.kind, key: result.action.key, text: textNo, status: result.action.status, summary: result.action.summary,
-            replacesText: result.action.status === "recorded" && before && before.key !== result.action.key ? before.text : null });
+            replacesText: result.action.status === "recorded" && before && before.key !== result.action.key ? before.text : null,
+            ...(result.action.booking ? { booking: result.action.booking } : {}) });
           if (result.action.status === "duplicate_prevented") report.duplicatesPrevented.push(`booking request (already recorded at text ${result.action.duplicateOfText})`);
         }
         if (result.proposal) bookingProposal = result.proposal;
+        if (result.booking) booked = result.booking;
         results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(result.output) });
         const toolDetail = { tool: call.name, input: call.input, output: result.output };
         steps.push({ kind: "tool_call", ms: Date.now() - toolStarted, detail: toolDetail });
@@ -481,20 +492,28 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
     for (const cents of [...reference.amountsCents, ...customerFile.amountsCents]) allowed.add(cents);
     const outdated = new Map(Array.from(outdatedOnlyAmounts(memory)).filter(([cents]) => !allowed.has(cents)).map(([cents, quote]) => [cents, `${quote.label}, text ${quote.text}`]));
     const actionRecorded = memory.actions.some(action => action.status === "recorded");
-    const hard = checkReply(answer.reply, allowed, input.context.nowMs, { outdated, actionRecorded });
+    const hard = checkReply(answer.reply, allowed, input.context.nowMs, { outdated, actionRecorded, booked: memory.actions.some(action => action.booking) });
     const soft = useMemory ? softProblems(answer.reply, { intent: answer.intent, customerText, known: knownDetails(memory) }) : [];
     return { hard, soft, allowed };
   };
 
   let answer = await writeReply();
+  // Booked on this text (owner-approved 2026-12-15): the reply is the existing approved confirmation with the payment link,
+  // made only after the booking and its link were committed. Claude's own wording is not used, so it is not checked.
+  if (booked) answer = { reply: booked.confirmationText, intent: answer.intent };
   let result = check(answer);
-  steps.push({ kind: "check", ms: 0, detail: { attempt: 1, problems: result.hard, softProblems: result.soft } });
+  if (booked) result = { ...result, hard: [], soft: [] };
+  steps.push({ kind: "check", ms: 0, detail: { attempt: 1, problems: result.hard, softProblems: result.soft, ...(booked ? { bookedConfirmation: true } : {}) } });
   trace("validation", { attempt: 1, problems: result.hard, softProblems: result.soft });
-  if (result.hard.length || result.soft.length) {
+  if (!booked && (result.hard.length || result.soft.length)) {
     // One chance to fix it. The note is ours, never shown to the customer.
     messages.push({ role: "user", content: `[LeadFlow check, not from the customer] Your reply was not sent:\n- ${[...result.hard, ...result.soft].join("\n- ")}\nWrite the reply to the customer again.` });
     answer = await writeReply();
+    // The rewrite may book (prepare_booking): its confirmation is then the reply too.
+    const bookedOnRewrite = booked as SalesAgentBooking | null;
+    if (bookedOnRewrite) answer = { reply: bookedOnRewrite.confirmationText, intent: answer.intent };
     result = check(answer);
+    if (bookedOnRewrite) result = { ...result, hard: [], soft: [] };
     steps.push({ kind: "check", ms: 0, detail: { attempt: 2, problems: result.hard, softProblems: result.soft } });
     trace("validation", { attempt: 2, problems: result.hard, softProblems: result.soft });
   }
@@ -503,6 +522,7 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
   trace("final_message", { outcome, text: answer.reply, intent: answer.intent, problems: result.hard, softProblems: result.soft, memory: report });
   return {
     outcome, text: answer.reply, intent: answer.intent, verifiedAmountsCents: Array.from(result.allowed).sort((a, b) => a - b), bookingProposal,
+    booking: booked ? { bookingId: booked.bookingId, publicBookingNumber: booked.publicBookingNumber, paymentUrl: booked.paymentUrl, created: booked.created, replacedBookingIds: booked.replacedBookingIds } : null,
     problems: result.hard, softProblems: result.soft, memory, memoryReport: report, steps, modelCalls, toolCalls, usage, callUsage, ms: Date.now() - started,
   };
 }

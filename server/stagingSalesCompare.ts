@@ -3,7 +3,9 @@
  *  - the CURRENT AI: through staging's real text pipeline, exactly as the AI rehearsal does (stagingRehearsal.runTurn), and
  *  - the NEW tool-based salesperson (server/instinct/salesAgent), called directly with the conversation so far.
  * Each side gets its own fictional customer (reserved fictional numbers, the rehearsal's own setup and cleanup), so the new
- * agent's tools read real staging records: the Thumbtack request, bookings. The new agent sends nothing and writes nothing.
+ * agent's tools read real staging records: the Thumbtack request, bookings. The new agent sends nothing. Booking execution
+ * (owner-approved 2026-12-15): when its customer agrees, it BOOKS in the staging database with the existing booking steps and
+ * payment link (./instinct/salesAgent/booking), and its reply is the "You're booked!" confirmation; the cleanup removes it all.
  * Adaptive scenarios: the same simulated customer (persona and goal) answers each AI's actual texts.
  * The new agent keeps its conversation memory (verified results, actions, quotes; ./instinct/salesAgent/memory) from text to
  * text, in memory only; an independent judge checks its read of the customer's intent (owner, 2026-12-14).
@@ -16,6 +18,7 @@ import { aiTraceEvent, aiTraceUsage, currentAiTrace, estimateCostUsd, runWithAiT
 import { SALES_AGENT_MODEL, SALES_AGENT_NAME, createSalesAgentClient, runSalesAgentTurn, type SalesAgentEffort, type SalesAgentMessage } from "./instinct/salesAgent/agent";
 import { emptyMemory, type SalesAgentMemory } from "./instinct/salesAgent/memory";
 import { databaseSalesAgentReaders } from "./instinct/salesAgent/readers";
+import { createSalesAgentBooker } from "./instinct/salesAgent/booking";
 import {
   BLOCK, assertStagingRehearsalAllowed, claude, cleanupRehearsalRecords, helpers, makeCustomer, nextSimulatedCustomerText, numbersInUse, ownedPhones,
   rehearsalTeam, runTurn, saveOwnedPhones, setOtherStagingCheck, stagingTestBusy, thumbtackOpening, type RehearsalScenario, type TestCustomer, type TurnResult,
@@ -164,6 +167,8 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
   const [session] = rowsOf(await db.execute(sql`SELECT id FROM conversation_sessions WHERE leadPhone = ${phone} AND leadSource = 'thumbtack' ORDER BY id DESC LIMIT 1`));
   const sessionId = session ? Number(session.id) : null;
   const readers = databaseSalesAgentReaders(db as any, phone, sessionId);
+  // Books in the STAGING database for this side's own fictional number (the same switch and pause check as live).
+  const book = createSalesAgentBooker(db as any, phone);
   const history: SalesAgentMessage[] = thumbtack ? [{ from: "agent", text: thumbtack.firstText }] : [];
   // Memory (owner-approved 2026-12-14): kept in memory for this conversation only, passed from text to text.
   let memory: SalesAgentMemory = emptyMemory();
@@ -175,7 +180,7 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
       const reply = await runWithAiTrace({ agent: SALES_AGENT_NAME, sessionId, phone, inboundText: text }, async () => {
         traceId = currentAiTrace()?.id ?? null;
         return runSalesAgentTurn({ client, history: [...history], memory, customerName: thumbtack?.name ?? null, effort,
-          context: { nowMs: Date.now(), readers },
+          context: { nowMs: Date.now(), readers, book },
           trace: {
             event: (kind, data) => aiTraceEvent(kind as any, kind === "tool_call" ? `tool: ${String(data.tool)}` : kind, data),
             usage: (model, usage) => aiTraceUsage({ model, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0,
@@ -183,7 +188,7 @@ async function newSide(db: Db, scenario: RehearsalScenario, item: CompareItem, p
           } });
       }, result => result.outcome);
       memory = reply.memory;
-      if (reply.bookingProposal) side.bookingProposal = reply.bookingProposal;
+      if (reply.bookingProposal) side.bookingProposal = reply.booking ? { ...reply.bookingProposal, bookingNumber: reply.booking.publicBookingNumber } : reply.bookingProposal;
       const sent = reply.outcome === "reply" ? [reply.text] : [];
       if (sent.length) history.push({ from: "agent", text: reply.text });
       const costOf = (tokens: Partial<CallTokens>) => estimateCostUsd({ model: SALES_AGENT_MODEL, inputTokens: tokens.inputTokens ?? 0, outputTokens: tokens.outputTokens ?? 0,

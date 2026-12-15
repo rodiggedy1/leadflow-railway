@@ -12,8 +12,10 @@
  * Only two tools remain, because they depend on what the customer wants:
  *  - get_price: the authoritative pricing engine (shared/publicBookingPricing.ts via previewCallBookingQuote, the same
  *    engine customer booking links use). Claude never sets a price.
- *  - prepare_booking: checks a booking the customer agreed to and RECORDS it as a proposal. It writes nothing: in this
- *    trial no booking, link, payment or task is created (booking execution comes later, through the existing safeguards).
+ *  - prepare_booking: checks a booking the customer agreed to. BOOKING EXECUTION (owner-approved 2026-12-15): when the
+ *    caller gives it a booker (context.book, ./booking) and every check passes, LeadFlow books it with the existing booking
+ *    steps and payment link, and the customer gets the existing "You're booked!" text in place of the AI's reply. Without a
+ *    booker, or when booking is switched off, paused or fails, it only RECORDS the request as a proposal (as before).
  *    An identical request already recorded in this conversation is refused here, in code (context.actions), whatever
  *    the AI decides (owner, 2026-12-14: duplicate business actions are prevented independently of the AI's judgment).
  *    The customer's agreement must be genuine (owner, 2026-12-14): their own words from this conversation, more than a
@@ -37,6 +39,7 @@ import {
 import { MAIDS_IN_BLACK_KNOWLEDGE_BASE } from "../../knowledgeBase";
 import { previewCallBookingQuote, upcomingCallDays } from "../callBookingQuote";
 import { bookingKey, optionLabel, quoteOption } from "./memory";
+import type { SalesAgentBooker, SalesAgentBooking } from "./booking";
 
 export type SalesAgentToolName = "get_price" | "prepare_booking";
 
@@ -47,9 +50,15 @@ export interface SalesAgentReaders {
   upcomingVisits(): Promise<Array<Record<string, unknown>>>;
 }
 /** Business actions already recorded in this conversation (from the agent's memory), so a duplicate is refused in code. */
-export interface SalesAgentActions { recorded(kind: "booking_request", key: string): { text: number } | null }
+export interface SalesAgentActions {
+  recorded(kind: "booking_request", key: string): { text: number } | null;
+  /** The booking-link tokens of bookings already made in this conversation (an untouched earlier one is replaced). */
+  bookingTokens?(): string[];
+}
 export interface SalesAgentContext {
   nowMs: number; readers: SalesAgentReaders; actions?: SalesAgentActions;
+  /** Books an agreed request with the existing booking steps (./booking). Absent: requests are only recorded. */
+  book?: SalesAgentBooker;
   /** Every text the customer sent in this conversation (the agreement to book must be their own words). */
   customerTexts?: string[];
 }
@@ -60,14 +69,17 @@ export interface SalesAgentToolResult {
   /** A verified price and the input it was for (kept in the agent's memory). */
   quote?: { input: Record<string, unknown>; firstCleaningCents: number };
   /** A business action this call took or refused (kept in the agent's memory). */
-  action?: { kind: "booking_request"; key: string; status: "recorded" | "duplicate_prevented"; summary: string; duplicateOfText: number | null };
+  action?: { kind: "booking_request"; key: string; status: "recorded" | "duplicate_prevented"; summary: string; duplicateOfText: number | null;
+    booking?: { bookingId: number; publicBookingNumber: string; token: string } };
+  /** The booking made by this call (its confirmation text replaces the AI's reply). */
+  booking?: SalesAgentBooking;
 }
 
 const SERVICES = ["standard", "deep", "moveout"] as const;
-const FREQUENCIES = ["one-time", "weekly", "biweekly", "monthly", "every-3-weeks", "every-4-weeks"] as const;
+export const FREQUENCIES = ["one-time", "weekly", "biweekly", "monthly", "every-3-weeks", "every-4-weeks"] as const;
 /** Every 3 / 4 weeks are not public options; when a customer asks, they are priced like staff-made schedules: at the
  * monthly rate (server/bookingsRouter.ts prices triweekly and fourweekly as "monthly"). */
-const ENGINE_FREQUENCY: Record<(typeof FREQUENCIES)[number], "one-time" | "weekly" | "biweekly" | "monthly"> = {
+export const ENGINE_FREQUENCY: Record<(typeof FREQUENCIES)[number], "one-time" | "weekly" | "biweekly" | "monthly"> = {
   "one-time": "one-time", weekly: "weekly", biweekly: "biweekly", monthly: "monthly", "every-3-weeks": "monthly", "every-4-weeks": "monthly" };
 const HOME_TYPES = ["House", "Apartment", "Townhome", "Condo"] as const;
 const EXTRA_IDS = Object.keys(PUBLIC_BOOKING_PRICED_EXTRAS);
@@ -94,7 +106,7 @@ const homeProperties = {
 export const SALES_AGENT_TOOLS = [
   { name: "get_price", description: "Exact price from Maids in Black's pricing engine for one cleaning option. Call it (several times in parallel to compare services or frequencies) whenever you state, compare or change a price. Returns the first-cleaning total, the price of each regular cleaning after the first for every frequency, and each extra's price.",
     input_schema: { type: "object", additionalProperties: false, required: ["service", "bedrooms", "bathrooms"], properties: homeProperties } },
-  { name: "prepare_booking", description: "Use ONLY after the customer clearly said they want to book a specific option. Checks the booking details and records the booking request for our team. It does not book, charge or send anything itself. An identical request already recorded is refused (not recorded twice).",
+  { name: "prepare_booking", description: "Use ONLY after the customer clearly said they want to book a specific option. Checks the booking details and books it: LeadFlow makes the booking and its payment link, and sends the customer our booking confirmation with a secure link to add their card, Apple Pay or Google Pay (no charge today). If booking isn't possible right now, it records the booking request for our team instead. Nothing is charged. An identical request already done is refused (not done twice).",
     input_schema: { type: "object", additionalProperties: false, required: ["service", "bedrooms", "bathrooms", "frequency", "customer_agreement"], properties: {
       ...homeProperties,
       date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Requested date YYYY-MM-DD (from the calendar), if given." },
@@ -110,7 +122,7 @@ type HomeInput = { service?: unknown; bedrooms?: unknown; bathrooms?: unknown; f
 
 /** The engine's own input, with LeadFlow's existing SMS defaults: home pricing, House when the type is unknown (never
  * changes the price), normal condition (5) when unknown, structural maid/hour counts ignored by home pricing. */
-function pricingInput(raw: HomeInput, frequency: "one-time" | "weekly" | "biweekly" | "monthly") {
+export function pricingInput(raw: HomeInput, frequency: "one-time" | "weekly" | "biweekly" | "monthly") {
   const hourly = raw.hourly && typeof raw.hourly === "object" ? raw.hourly as { cleaners?: unknown; hours?: unknown } : null;
   return {
     pricingMode: hourly ? "hourly" : "home",
@@ -265,7 +277,7 @@ export function agreementProblem(agreement: unknown, raw: Record<string, unknown
   return null;
 }
 
-function prepareBooking(raw: HomeInput & Record<string, unknown>, context: Pick<SalesAgentContext, "nowMs" | "actions" | "customerTexts">): SalesAgentToolResult {
+async function prepareBooking(raw: HomeInput & Record<string, unknown>, context: Pick<SalesAgentContext, "nowMs" | "actions" | "customerTexts" | "book">): Promise<SalesAgentToolResult> {
   const { nowMs, actions } = context;
   // Agreement first: without the customer's genuine agreement nothing is recorded, whatever else is filled in.
   const notAgreed = agreementProblem(raw.customer_agreement, raw, context.customerTexts);
@@ -286,11 +298,33 @@ function prepareBooking(raw: HomeInput & Record<string, unknown>, context: Pick<
       amountsCents: priced.amountsCents, action: { kind: "booking_request", key, status: "duplicate_prevented", summary, duplicateOfText: earlier.text },
       ...(priced.quote ? { quote: priced.quote } : {}) };
   }
+  // Booking execution (owner-approved 2026-12-15): every check above passed; book it with the existing booking steps.
+  // The booker returns only after the booking AND its payment link are committed together (else nothing is booked).
+  let notBooked: string | null = null;
+  if (!missing.length && context.book) {
+    let outcome: Awaited<ReturnType<SalesAgentBooker>>;
+    try { outcome = await context.book(raw, context.actions?.bookingTokens?.() ?? []); }
+    catch (error) { outcome = { booked: false, reason: `The booking could not be completed (${error instanceof Error ? error.message.slice(0, 120) : "error"}); nothing was booked.` }; }
+    if (outcome.booked) {
+      const made = outcome.booking;
+      return {
+        output: { ok: true, recorded: true, booked: true, bookingNumber: made.publicBookingNumber, proposal,
+          ...(made.followUp ? { note: made.followUp } : {}),
+          whatHappensNext: "BOOKED: LeadFlow made the booking and its payment link. The customer gets our booking confirmation (date, time, address, service, total) with the secure link to add their card, Apple Pay or Google Pay (no charge today). It is sent in place of your reply." },
+        amountsCents: priced.amountsCents, proposal, booking: made,
+        action: { kind: "booking_request", key, status: "recorded", summary: `${summary}, booking ${made.publicBookingNumber}`, duplicateOfText: null,
+          booking: { bookingId: made.bookingId, publicBookingNumber: made.publicBookingNumber, token: made.token } },
+        ...(priced.quote ? { quote: priced.quote } : {}),
+      };
+    }
+    notBooked = outcome.reason;
+  }
   return {
     output: missing.length
       ? { ok: false, recorded: false, stillNeeded: missing, problem: `To book we still need: ${missing.join(", ")}. Ask for them (together, briefly) and keep the agreed option.` }
       : { ok: true, recorded: true, proposal,
-        whatHappensNext: "TRIAL: the booking request is recorded for our team; nothing was booked or sent yet. Tell the customer their booking request is in and they'll get a text shortly with their confirmation and a secure link to add their card (charged only after the cleaning). Don't say it is already booked or confirmed." },
+        whatHappensNext: "TRIAL: the booking request is recorded for our team; nothing was booked or sent yet. Tell the customer their booking request is in and they'll get a text shortly with their confirmation and a secure link to add their card (charged only after the cleaning). Don't say it is already booked or confirmed.",
+        ...(notBooked ? { notBooked } : {}) },
     amountsCents: priced.amountsCents,
     ...(missing.length ? {} : { proposal, action: { kind: "booking_request" as const, key, status: "recorded" as const, summary, duplicateOfText: null } }),
     ...(priced.quote ? { quote: priced.quote } : {}),
@@ -303,7 +337,7 @@ export async function runSalesAgentTool(name: string, input: unknown, context: S
   try {
     switch (name as SalesAgentToolName) {
       case "get_price": return priceOption(raw);
-      case "prepare_booking": return prepareBooking(raw, context);
+      case "prepare_booking": return await prepareBooking(raw, context);
       default: return { output: { ok: false, problem: `Unknown tool ${name}.` }, amountsCents: [] };
     }
   } catch (error) {

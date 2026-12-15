@@ -225,7 +225,9 @@ function Conversation({ name, side, opening, trace, setTrace }: { name: string; 
       <br />Booking: {bookingText(m.booking)}
       {!!m.amounts?.length && <details><summary>Prices told ({m.amounts.length})</summary>{m.amounts.map((a, j) => <div key={j} style={{ color: a.kind === "invalid" ? "#b91c1c" : a.kind === "other_size" ? "#b45309" : undefined }}>{amountLine(a)}</div>)}</details>}
       {!!m.repeats?.length && <details><summary>Repeats ({m.repeats.length})</summary>{m.repeats.map((r, j) => <div key={j} style={{ marginTop: 2 }}>{repeatLine(r)}</div>)}</details>}</div>}
-    {side.bookingProposal && <div style={{ fontSize: 12 }}>Booking request recorded for the team (nothing booked): {JSON.stringify(side.bookingProposal)}</div>}
+    {side.bookingProposal && <div style={{ fontSize: 12 }}>{side.bookingProposal.bookingNumber
+      ? `Booked in the staging database: ${String(side.bookingProposal.bookingNumber)} (confirmation with payment link sent as the reply): `
+      : "Booking request recorded for the team (nothing booked): "}{JSON.stringify(side.bookingProposal)}</div>}
     {side.problem && <div style={{ color: "#b45309", fontSize: 12 }}>{side.problem}</div>}
   </div>;
 }
