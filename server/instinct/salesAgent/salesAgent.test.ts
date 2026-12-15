@@ -303,7 +303,7 @@ describe("sales agent turn (scripted Claude)", () => {
 });
 
 describe("sales agent isolation", () => {
-  it("nothing outside the sales agent folder imports it (the live AI is untouched)", () => {
+  it("nothing outside the sales agent folder imports it except the approved callers", () => {
     const root = join(__dirname, "..", "..", "..");
     const offenders: string[] = [];
     const walk = (dir: string) => {
@@ -316,8 +316,11 @@ describe("sales agent isolation", () => {
     };
     walk(join(root, "server"));
     walk(join(root, "client", "src"));
-    // The staging-only comparison runner is the one allowed caller.
-    expect(offenders.filter(path => !/stagingSalesCompare/.test(path))).toEqual([]);
+    // Allowed callers: the staging-only comparison runner, and the live text service through ./live only (owner-approved
+    // 2026-12-15: the new salesperson on real texts behind its switch, off by default).
+    expect(offenders.filter(path => !/stagingSalesCompare/.test(path) && !/instinct\/claudeCustomerSmsApplication\.ts$/.test(path))).toEqual([]);
+    const app = readFileSync(join(root, "server", "instinct", "claudeCustomerSmsApplication.ts"), "utf8");
+    expect(app.match(/salesAgent\/[A-Za-z]+/g)).toEqual(["salesAgent/live"]);
   });
 
   it("the tools never import the database or anything that writes or sends", () => {

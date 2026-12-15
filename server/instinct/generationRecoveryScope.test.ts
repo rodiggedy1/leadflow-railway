@@ -89,7 +89,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // (lead_call_attempts row; nothing is sent). Nothing else changed.
     // AI Inspector (owner-approved 2026-12-13, Phase 1): records each step on the staging site only (a no-op elsewhere;
     // the reply, its send and every check are unchanged).
-    "server/instinct/claudeCustomerSmsApplication.ts": "838dd259ec57ed4d02cd11b61b80fa56a3c1024b5dfcd1019bc3246e70f9a18e",
+    // The new salesperson (owner-approved 2026-12-15, Settings switch, off by default): new customers' texts are written by it,
+    // chosen once per text inside generate; delivery, pause and the rest of this file are unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "91c2e94a57da697d4c48bbede026de992c886fa0f511052b609b71f4ac26d835",
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
     // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): the preparer also passes the booking Instinct made
     // to the caller (onBooked), used only after the reply is saved. Nothing else changed.
@@ -164,7 +166,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // (lead_call_attempts row; nothing is sent). Nothing else changed.
     // AI Inspector (owner-approved 2026-12-13, Phase 1): records each step on the staging site only (a no-op elsewhere;
     // the reply, its send and every check are unchanged).
-    "server/instinct/claudeCustomerSmsApplication.ts": "838dd259ec57ed4d02cd11b61b80fa56a3c1024b5dfcd1019bc3246e70f9a18e",
+    // The new salesperson (owner-approved 2026-12-15, Settings switch, off by default): new customers' texts are written by it,
+    // chosen once per text inside generate; delivery, pause and the rest of this file are unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "91c2e94a57da697d4c48bbede026de992c886fa0f511052b609b71f4ac26d835",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.

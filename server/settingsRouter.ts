@@ -367,6 +367,14 @@ const DEFAULT_SETTINGS = [
     description: "After an AI phone call (Madison) where the caller asked to move, cancel or skip a cleaning, or to add instructions or extras, LeadFlow makes the change the same way as for a text (with the AI booking action switches above) and texts the caller the confirmation. Off: the call's request stays a task for staff, as before.",
     fieldType: "toggle",
   },
+  // The new salesperson for new customers by text (owner-approved 2026-12-15): OFF until the owner turns it on.
+  {
+    key: "instinctSalesAgentNewCustomers",
+    value: "false",
+    label: "AI: new salesperson for new customers",
+    description: "On: texts from new customers (no LeadFlow or Launch27 booking, no customer account, not a team member) are answered by the new AI salesperson: prices, questions, booking and the payment link. Everyone else, and anyone the AI is paused for, stays with the existing AI. Off: the existing AI answers everyone, as before.",
+    fieldType: "toggle",
+  },
   // Rolling native recurring visits (owner-approved 2026-11-30): off until the owner turns it on.
   {
     key: "nativeRecurrenceHorizon",

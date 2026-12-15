@@ -65,6 +65,9 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   let handledWork: import("./instinctHandledWork").InstinctHandledWork | null = null;
   // Lead follow-ups (owner-approved 2026-12-13): "I have to check with my husband" → saved for the lead list once Instinct is done.
   let leadFollowUp: { note: import("../leads/leadFollowUpNote").LeadFollowUpNote; binding: import("./claudeCustomerSmsGeneration").ClaudeCustomerSmsGenerationBinding } | null = null;
+  // The new salesperson (owner-approved 2026-12-15): answers new customers when its Settings switch is on (off by default).
+  // Decided once per text inside generate, so only one AI writes, books and sends for it; everything else here is unchanged.
+  const salesAgent = (await import("./salesAgent/live")).createLiveSalesAgent(db);
   const taskStore = createClaudeCustomerTasksStore(db, {
     preparePlan: createSmsBookingQuotePlanPreparer(quoteStore, Date.now, () => { linkPrepared = true; }, booking => { booked.push(booking); }),
   });
@@ -81,7 +84,7 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
     // Owner, 2026-12-02: when nothing usable came back even after the retry (for example the AI service is down), the
     // customer gets the holding text and staff get the task, instead of silence. The checks that keep the reply with the
     // right customer and conversation, and a cancelled run, still stop it.
-    generate: (binding, session, signal) => (etaRequest = null, handledWork = null, leadFollowUp = null, withHoldingReply(binding.inboundText, signal, () => createClaudeCustomerSmsGeneratorWithReply(createSmsBookingQuoteReplyGenerator({
+    generate: (binding, session, signal) => (etaRequest = null, handledWork = null, leadFollowUp = null, withHoldingReply(binding.inboundText, signal, async () => createClaudeCustomerSmsGeneratorWithReply<import("../../shared/claudeCustomerTasks").CustomerReplyPlan>(await salesAgent.choose(binding, signal) ?? createSmsBookingQuoteReplyGenerator({
       signal,
       smsBookingQuote: { readState: quoteStore.read },
       readCustomerRecords: readCustomerRecords,
@@ -137,6 +140,8 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
   let result: Awaited<ReturnType<typeof service>> | undefined;
   try { result = await service(input); return result; }
   finally {
+    // The new salesperson (owner-approved 2026-12-15): ends its turn for this text (forgets an unsent reply); never throws.
+    await salesAgent.finish(result?.outcome);
     // Autonomous booking actions (owner-approved 2026-11-29), in the background once Instinct has finished with this text.
     // Owner, 2026-12-01: it runs whatever happened to the reply (sent, failed, unknown or held back for a newer text). It
     // runs once per booking change; a text without one does nothing. Owner, 2026-12-02: never while staff are handling it.
