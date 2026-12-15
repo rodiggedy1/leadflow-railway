@@ -83,7 +83,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Instinct. Nothing else changed.
     // Lead follow-ups (owner-approved 2026-12-13): after the reply, a lead's follow-up note is saved for the lead board
     // (lead_call_attempts row; nothing is sent). Nothing else changed.
-    "server/instinct/claudeCustomerSmsApplication.ts": "413c34b97e62f55ff866b135b1caf97e39204c5a7bfb0ecdca58c50730907b93",
+    // The new salesperson (owner-approved 2026-12-15, Settings switch, off by default): new customers' texts are written by it,
+    // chosen once per text inside generate; delivery, pause and the rest of this file are unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "c77f852d09c709698c5baf6fba8e369d513546ec1c8f0aaa131f8542ad3ac69e",
     // Owner, 2026-12-02: a quote that can't be saved is rolled back to a savepoint and left out; the reply still goes out.
     // Instinct books new cleanings by text (owner-approved 2026-12-03, Settings switch, on by default): the preparer also passes the booking Instinct made
     // to the caller (onBooked), used only after the reply is saved. Nothing else changed.
@@ -156,7 +158,9 @@ describe("one-extra-generation recovery exact local scope", () => {
     // Instinct. Nothing else changed.
     // Lead follow-ups (owner-approved 2026-12-13): after the reply, a lead's follow-up note is saved for the lead board
     // (lead_call_attempts row; nothing is sent). Nothing else changed.
-    "server/instinct/claudeCustomerSmsApplication.ts": "413c34b97e62f55ff866b135b1caf97e39204c5a7bfb0ecdca58c50730907b93",
+    // The new salesperson (owner-approved 2026-12-15, Settings switch, off by default): new customers' texts are written by it,
+    // chosen once per text inside generate; delivery, pause and the rest of this file are unchanged.
+    "server/instinct/claudeCustomerSmsApplication.ts": "c77f852d09c709698c5baf6fba8e369d513546ec1c8f0aaa131f8542ad3ac69e",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.

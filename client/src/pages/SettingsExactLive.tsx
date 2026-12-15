@@ -94,6 +94,8 @@ const generalGroups = [
   { title: "Reviews & Ratings", keys: ["googleReviewUrl", "autoGoogleReviewOnFiveStar", "googleReviewSmsTemplate"] },
   { title: "Business Info", keys: ["businessName", "businessPhone"] },
   { title: "Call Notifications", keys: ["callAlertEnabled", "callAlertPhone"] },
+  // The new salesperson's on/off switch (owner-approved 2026-12-15; off by default).
+  { title: "AI salesperson", keys: ["instinctSalesAgentNewCustomers"] },
 ];
 const knownServices = ["Window Cleaning", "Carpet Cleaning", "Junk Removal", "Office Cleaning", "Post-Construction Cleaning", "Move-In / Move-Out Cleaning", "Deep Cleaning", "Standard Cleaning"];
 
