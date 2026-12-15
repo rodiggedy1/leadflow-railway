@@ -26,6 +26,8 @@ const iso = (date: string, time: string) => new Date(businessLocalDateTimeToUtcM
 const easternDate = (value: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(value));
 const visitsOf = async (bookingId: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId))).sort((a: any, b: any) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
 const cards = async () => db.select().from(opsChatMessages).where(eq(opsChatMessages.quickAction, "launch27_change"));
+const tasks = async () => (await db.select().from(opsChatMessages).where(eq(opsChatMessages.quickAction, "claude_customer_task"))).map((row: any) => ({ row, task: JSON.parse(row.metadata).task }));
+const taskOf = async (card: any) => (await tasks()).find(entry => entry.row.id === JSON.parse(card.metadata).taskId);
 const pictureParts = async () => db.select().from(appSettings).where(like(appSettings.key, "launch27ChangeWatchPicture.%"));
 const migrationApi = async () => (await import("./launch27MigrationRouter")).launch27MigrationRouter.createCaller(ctx);
 const jobsApi = async () => (await import("./leadflowJobsRouter")).leadflowJobsRouter.createCaller(ctx);
@@ -57,11 +59,13 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     pool = mysql.createPool({ uri: url! }); db = drizzle(pool); process.env.DATABASE_URL = url;
     await pool.query("CREATE TABLE IF NOT EXISTS leadflow_launch27_visit_notes (launch27BookingId INT NOT NULL PRIMARY KEY, staffNotes TEXT NULL)");
     for (const table of ["bookings", "leadflow_jobs", "booking_series", "booking_assignments", "booking_funnel_records", "booking_payment_profiles", "booking_notification_deliveries",
-      "ops_chat_messages", "scheduling_teams", "cleaner_profiles", "app_settings", "leadflow_launch27_visit_notes", "agents", "cleaner_jobs"]) await pool.query(`DELETE FROM \`${table}\``);
+      "ops_chat_messages", "scheduling_teams", "cleaner_profiles", "app_settings", "leadflow_launch27_visit_notes", "agents", "cleaner_jobs", "conversation_sessions"]) await pool.query(`DELETE FROM \`${table}\``);
     await pool.query("INSERT INTO agents (id, name, email, passwordHash, isActive, isAdmin) VALUES (7, 'Jane Office (fictional)', 'jane@example.invalid', 'x', 1, 1)");
     await db.insert(schedulingTeams).values({ name: "Watch Team (fictional)", launch27TeamId: L27_TEAM.id } as any);
     await pool.query("INSERT INTO app_settings (`key`, value, label, fieldType) VALUES ('nativeRecurrenceHorizon', 'true', 't', 'toggle'), ('nativeRecurrenceHorizonLastRun', '', 't', 'text')");
     vi.spyOn(console, "log").mockImplementation(() => {});
+    // Marsha has a LeadFlow text conversation (tasks belong to one).
+    await pool.query("INSERT INTO conversation_sessions (id, leadPhone, leadName, messageHistory) VALUES (99101, '+13025557001', 'Marsha (fictional)', '[]')");
 
     // Marsha is migrated through the real migration: weekly visits at +2, +9 and +16 days, 10:00.
     launch27 = [l27(ID.a, addDays(today(), 2), "10:00"), l27(ID.b, addDays(today(), 9), "10:00"), l27(ID.c, addDays(today(), 16), "10:00")];
@@ -121,11 +125,22 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     const meta = JSON.parse(card.metadata);
     const visitB = (await visitsOf(bookingId)).find((row: any) => row.launch27BookingId === ID.b);
     expect(meta).toMatchObject({ kind: "moved", bookingId, from: { date: addDays(today(), 9), time: "10:00" }, to: { date: addDays(today(), 8), time: "08:30" }, leadflowJobId: visitB.id });
+    // One task with the card, in the Open queue, for Marsha's conversation; nothing was sent.
+    expect(await tasks()).toHaveLength(1);
+    const { row, task } = (await taskOf(card))!;
+    expect(row).toMatchObject({ channel: "command", cardStatus: "active", sessionId: 99101, activeDedupKey: expect.stringMatching(/^l27chg-task:moved:/) });
+    expect(task).toMatchObject({ title: "Changed in Launch27: Marsha Mover (fictional)", status: "unclaimed", owner: null, sessionId: 99101, customerPhone: "+13025557001",
+      sourceMessageId: `launch27-change:${card.id}`, sourceText: card.body, reply: { status: "suppressed", text: "Nothing was sent to the customer: this change was made in Launch27." } });
+    expect(task.items).toEqual([expect.objectContaining({ title: `${card.body} Use the Changed in Launch27 card in Command Chat to update LeadFlow.`, completedBy: null })]);
+    // Instinct never sees it: the reader of open tasks for its replies leaves it out.
+    const { openStaffTasksFromRows } = await import("./instinct/smsCustomerRecords");
+    expect(openStaffTasksFromRows([row])).toEqual([]);
 
     expect(await watch()).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
     await savePicture(db, before!); // even if the same change is seen again, it is not raised twice
     expect(await watch()).toMatchObject({ changesSeen: 1, cardsCreated: 0 });
     expect(await cards()).toHaveLength(1);
+    expect(await tasks()).toHaveLength(1);
   });
 
   it("Move LeadFlow visit (the existing Booking CRM action) moves only that visit and sends nothing", async () => {
@@ -138,6 +153,12 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     const [after] = await cards();
     expect(after).toMatchObject({ cardStatus: "resolved", activeDedupKey: null });
     expect(JSON.parse(after.metadata).resolution).toMatchObject({ outcome: "moved", by: "Jane Office (fictional)" });
+    // The card button closed the task: done by Jane, with what she did.
+    const { task } = (await taskOf(after))!;
+    expect(task).toMatchObject({ status: "done", owner: { id: "7", name: "Jane Office (fictional)" }, completedBy: { id: "7", name: "Jane Office (fictional)" },
+      completionNote: "LeadFlow visit moved by Jane Office (fictional) (Changed in Launch27 card)." });
+    expect(task.items.every((item: any) => item.completedBy?.id === "7")).toBe(true);
+    expect(task.activity.map((entry: any) => entry.action)).toEqual(["created", "claimed", "item_completed", "completed"]);
     expect(await watch()).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
     expect(network.calls).toEqual([]);
   });
@@ -153,6 +174,7 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     const visits = await visitsOf(bookingId);
     expect(visits.find((row: any) => row.id === meta.leadflowJobId).bookingStatus).toBe("cancelled");
     expect(visits.filter((row: any) => row.bookingStatus === "assigned" || row.bookingStatus === "unassigned").length).toBeGreaterThan(0);
+    expect((await taskOf(card))!.task).toMatchObject({ status: "done", completionNote: "LeadFlow visit cancelled by Jane Office (fictional) (Changed in Launch27 card)." });
     expect(network.calls).toEqual([]);
   });
 
@@ -168,6 +190,7 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     const card = (await cards()).find((row: any) => row.cardStatus === "active");
     expect(JSON.parse(card.metadata)).toMatchObject({ kind: "moved", from: { date: addDays(today(), 16), time: "10:00" }, to: { date: addDays(today(), 20), time: "10:00" } });
     await (await migrationApi()).resolveChangeCard({ messageId: card.id, outcome: "kept" });
+    expect((await taskOf(card))!.task).toMatchObject({ status: "done", completionNote: "Kept LeadFlow as is by Jane Office (fictional) (Changed in Launch27 card)." });
     expect(await watch("full")).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
   });
 
@@ -178,7 +201,19 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     const active = (await cards()).filter((row: any) => row.cardStatus === "active");
     expect(active).toHaveLength(1);
     expect(JSON.parse(active[0].metadata)).toMatchObject({ kind: "moved", from: { date: addDays(today(), 20) }, to: { date: addDays(today(), 5), time: "11:00" } });
+    // Someone else claimed the task first; Jane uses the card button, so she takes it over and closes it.
+    const { createClaudeCustomerTaskPersistence } = await import("./instinct/claudeCustomerTasksStore");
+    const persistence = createClaudeCustomerTaskPersistence();
+    const taskId = JSON.parse(active[0].metadata).taskId;
+    await db.transaction(async (tx: any) => {
+      const task = persistence.parseTask(await persistence.taskRow(tx, taskId));
+      await persistence.saveTask(tx, { ...task, status: "claimed", owner: { id: "12", name: "Sam Desk (fictional)" }, claimedAt: Date.now(),
+        activity: [...task.activity, { action: "claimed", actor: { id: "12", name: "Sam Desk (fictional)" }, at: Date.now(), note: null }] });
+    });
     await (await migrationApi()).resolveChangeCard({ messageId: active[0].id, outcome: "kept" });
+    const { task } = (await taskOf(active[0]))!;
+    expect(task).toMatchObject({ status: "done", owner: { id: "7" }, completedBy: { id: "7" } });
+    expect(task.activity).toContainEqual(expect.objectContaining({ action: "claimed", actor: { id: "7", name: "Jane Office (fictional)" }, note: "Took over from Sam Desk (fictional) (12)." }));
   });
 
   it("if Launch27 can't be read, nothing is raised and the previous picture is kept", async () => {
@@ -191,11 +226,15 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     expect((await (await migrationApi()).changeWatch()).lastRun?.error).toMatch(/could not be read/);
   });
 
-  it("Dismiss removes the card; switching off forgets the picture", async () => {
+  it("a customer with no LeadFlow text conversation gets the card only (no task); switching off forgets the picture", async () => {
+    await pool.query("DELETE FROM conversation_sessions");
+    const before = (await tasks()).length;
     launch27.push(l27(9_910_004, addDays(today(), 6), "10:00"));
     expect(await watch()).toMatchObject({ cardsCreated: 1 });
     const card = (await cards()).find((row: any) => row.cardStatus === "active");
     expect(JSON.parse(card.metadata)).toMatchObject({ kind: "added", to: { date: addDays(today(), 6) } });
+    expect(JSON.parse(card.metadata).taskId).toBeUndefined();
+    expect(await tasks()).toHaveLength(before);
     await (await migrationApi()).setChangeWatch({ enabled: false });
     expect(await pictureParts()).toHaveLength(0);
     expect(await watch()).toBeNull();

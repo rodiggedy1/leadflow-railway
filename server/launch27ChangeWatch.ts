@@ -22,7 +22,7 @@
  * It never changes a visit, never writes to Launch27 and never sends anything. The card's buttons use the existing
  * Booking CRM actions (move this visit, cancel this visit), clicked by staff.
  */
-import { and, eq, gte, inArray, like } from "drizzle-orm";
+import { and, eq, gte, inArray, like, sql } from "drizzle-orm";
 import { appSettings, bookings, leadflowJobs, opsChatMessages } from "../drizzle/schema";
 import { operationalBookingLocalTime } from "./bookingRescheduleService";
 import type { getDb } from "./db";
@@ -30,6 +30,8 @@ import type { Launch27Booking } from "./launch27";
 import { launch27AddressKey, launch27PhoneKey, launch27ServiceKey, loadMigratedLaunch27Registry, migratedScheduleOf, type MigratedLaunch27Registry } from "./launch27MigrationRegistry";
 import { launch27MigrationReader, readLaunch27MigrationWindow, type Launch27MigrationEntry, type Launch27MigrationReader } from "./launch27MigrationService";
 import { getConsecutiveBusinessDates, getEasternBusinessDate } from "./leadflowJobsService";
+import { normalizePhone } from "./utils/phone";
+import { LAUNCH27_CHANGE_TASK_SOURCE_PREFIX } from "../shared/claudeCustomerTasks";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 
@@ -205,6 +207,8 @@ export type Launch27ChangeCardMeta = {
   version: 1; kind: Launch27Change["kind"]; bookingId: number; publicBookingNumber: string; customerName: string; launch27Key: string;
   from: VisitAt | null; to: VisitAt | null; leadflowJobId: number | null; detectedAt: number;
   resolution?: { outcome: "moved" | "cancelled" | "kept"; by: string; at: number };
+  /** The staff task made with this card (owner, 2026-12-15), when the customer has a LeadFlow text conversation. */
+  taskId?: number | null;
 };
 
 // ── Settings and the stored picture ───────────────────────────────────────────────────────────────────────────────────
@@ -330,7 +334,8 @@ async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatc
     const picture = buildPicture(entries, { start: dates[0], end: dates[dates.length - 1] }, registry, bound, deps.now());
     // Bookings that were cancelled or ended in LeadFlow aren't watched.
     const bookingIds = Array.from(new Set(Object.values(picture.visits).map(visit => visit.bookingId)));
-    const rows = bookingIds.length ? await db.select({ id: bookings.id, status: bookings.status, customerName: bookings.customerName, publicBookingNumber: bookings.publicBookingNumber })
+    const rows = bookingIds.length ? await db.select({ id: bookings.id, status: bookings.status, customerName: bookings.customerName, publicBookingNumber: bookings.publicBookingNumber,
+      customerPhone: bookings.customerPhone })
       .from(bookings).where(inArray(bookings.id, bookingIds)) : [];
     const live = new Map(rows.filter(row => !ENDED_BOOKING.includes(String(row.status ?? "").trim().toLowerCase())).map(row => [Number(row.id), row]));
     return { picture: { ...picture, visits: Object.fromEntries(Object.entries(picture.visits).filter(([, visit]) => live.has(visit.bookingId))) }, live };
@@ -384,7 +389,7 @@ async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatc
       const visits = visitsOf(change.bookingId);
       if (alreadyInLeadFlow(change, visits)) { summary.alreadyInLeadFlow++; continue; }
       const booking = live!.get(change.bookingId);
-      if (await createChangeCard(db, change, booking ? { customerName: booking.customerName, publicBookingNumber: booking.publicBookingNumber } : null,
+      if (await createChangeCard(db, change, booking ? { customerName: booking.customerName, publicBookingNumber: booking.publicBookingNumber, customerPhone: booking.customerPhone ?? null } : null,
         leadflowVisitFor(change, visits), deps.now())) summary.cardsCreated++;
     }
   }
@@ -393,8 +398,8 @@ async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatc
   return finish();
 }
 
-/** One Command Chat card per Launch27 change (the same change never twice). Returns false when it already exists. */
-async function createChangeCard(db: Db, change: Launch27Change, booking: { customerName: string; publicBookingNumber: string } | null,
+/** One Command Chat card per Launch27 change (the same change never twice), plus a staff task. Returns false when the card already exists. */
+async function createChangeCard(db: Db, change: Launch27Change, booking: { customerName: string; publicBookingNumber: string; customerPhone: string | null } | null,
   leadflowVisit: LeadflowVisit | null, now: number): Promise<boolean> {
   const customerName = booking?.customerName ?? "";
   const at = change.kind === "moved" ? `${change.from.date}${change.from.time ?? ""}>${change.to.date}${change.to.time ?? ""}` : `${change.at.date}${change.at.time ?? ""}`;
@@ -407,20 +412,107 @@ async function createChangeCard(db: Db, change: Launch27Change, booking: { custo
   };
   const [existing] = await db.select({ id: opsChatMessages.id }).from(opsChatMessages).where(eq(opsChatMessages.activeDedupKey, dedupKey)).limit(1);
   if (existing) return false;
+  const text = changeCardText(change, customerName, leadflowVisit);
+  let cardId: number;
   try {
-    await db.insert(opsChatMessages).values({
+    const inserted = await db.insert(opsChatMessages).values({
       channel: "command", authorName: "LeadFlow", authorRole: "system", quickAction: LAUNCH27_CHANGE_CARD_ACTION,
-      body: changeCardText(change, customerName, leadflowVisit), metadata: JSON.stringify(meta), cardStatus: "active", activeDedupKey: dedupKey, lastActivityAt: now,
+      body: text, metadata: JSON.stringify(meta), cardStatus: "active", activeDedupKey: dedupKey, lastActivityAt: now,
     });
-    return true;
+    cardId = Number((inserted as any)?.[0]?.insertId ?? (inserted as any)?.insertId);
   } catch (error) {
     if (/duplicate/i.test(String((error as Error)?.message ?? ""))) return false;
     throw error;
   }
+  // The task (owner, 2026-12-15) so the change isn't missed. A task that can't be made leaves the card as it is.
+  if (Number.isSafeInteger(cardId) && cardId > 0) {
+    try {
+      const taskId = await createChangeTask(db, cardId, `l27chg-task:${change.kind}:${change.bookingId}:${at}`.slice(0, 128), customerName, booking?.customerPhone ?? null, text, now);
+      if (taskId) await db.update(opsChatMessages).set({ metadata: JSON.stringify({ ...meta, taskId }) }).where(eq(opsChatMessages.id, cardId));
+    } catch (error) {
+      console.warn(`[Launch27ChangeWatch] card #${cardId}: the task could not be made: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+    }
+  }
+  return true;
 }
 
-/** Marks a card done after staff used one of its buttons (the change itself is made by the existing Booking CRM action). */
-export async function resolveLaunch27ChangeCard(db: Db, messageId: number, outcome: "moved" | "cancelled" | "kept", by: string, now = Date.now()): Promise<Launch27ChangeCardMeta> {
+export const LAUNCH27_CHANGE_TASK_REPLY = "Nothing was sent to the customer: this change was made in Launch27.";
+export const launch27ChangeTaskTitle = (customerName: string) => `Changed in Launch27: ${customerName.trim() || "a migrated customer"}`;
+export const launch27ChangeTaskItem = (cardText: string) => `${cardText} Use the Changed in Launch27 card in Command Chat to update LeadFlow.`;
+const rowsOf = (result: unknown): Record<string, any>[] => ((result as any)?.[0] ?? []) as Record<string, any>[];
+
+/**
+ * A staff task (the same kind as Instinct's tasks) for a Launch27 change card. Only for a customer with a LeadFlow text
+ * conversation (tasks belong to one); otherwise the card alone. The same change never makes a second task. Nothing is sent.
+ */
+async function createChangeTask(db: Db, cardId: number, dedupKey: string, customerName: string, customerPhone: string | null, cardText: string, now: number): Promise<number | null> {
+  const phone = normalizePhone(customerPhone);
+  if (!phone) return null;
+  const [session] = rowsOf(await db.execute(sql`SELECT id, leadName FROM conversation_sessions WHERE leadPhone = ${phone} ORDER BY createdAt DESC, id DESC LIMIT 1`));
+  const sessionId = Number(session?.id);
+  if (!Number.isSafeInteger(sessionId) || sessionId <= 0) return null;
+  const { createClaudeCustomerTaskPersistence } = await import("./instinct/claudeCustomerTasksStore");
+  const { CS_LINE_NUMBER } = await import("./instinct/etaRequest");
+  const { ENV } = await import("./_core/env");
+  const persistence = createClaudeCustomerTaskPersistence();
+  const name = customerName.trim() || (typeof session.leadName === "string" && session.leadName.trim()) || null;
+  try {
+    const id = await db.transaction(async tx => {
+      if (rowsOf(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${dedupKey} FOR UPDATE`)).length) return null;
+      const taskId = await persistence.createTask(tx as never, {
+        sessionId, customerName: name, customerPhone: phone, sourceMessageId: `${LAUNCH27_CHANGE_TASK_SOURCE_PREFIX}${cardId}`, sourceText: cardText,
+        receivedAt: now, receivingPhoneNumberId: ENV.openPhoneCsNumberId || "launch27-change", receivingPhoneNumber: CS_LINE_NUMBER,
+      }, { replyText: LAUNCH27_CHANGE_TASK_REPLY, task: { title: launch27ChangeTaskTitle(name ?? ""), items: [{ title: launch27ChangeTaskItem(cardText), evidenceQuote: cardText }] } }, dedupKey);
+      if (taskId === null) throw new Error("LAUNCH27_CHANGE_TASK_NOT_CREATED");
+      const task = persistence.parseTask(await persistence.taskRow(tx as never, taskId));
+      await persistence.saveTask(tx as never, { ...task, reply: { text: LAUNCH27_CHANGE_TASK_REPLY, status: "suppressed", providerMessageId: null } } as never);
+      return taskId;
+    });
+    if (id !== null) {
+      console.log(`[Launch27ChangeWatch] task #${id} made with card #${cardId} (session ${sessionId}).`);
+      try { (await import("./sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
+    }
+    return id;
+  } catch (error) {
+    const value = error as { code?: string; cause?: { code?: string } };
+    if ((value?.code ?? value?.cause?.code) === "ER_DUP_ENTRY") return null;
+    throw error;
+  }
+}
+
+/** Closes a card's task after staff used one of the card's buttons: done by that staff member, with what they did. */
+async function completeChangeTask(db: Db, taskId: number, actor: { id: string; name: string }, note: string, now: number): Promise<boolean> {
+  const { createClaudeCustomerTaskPersistence } = await import("./instinct/claudeCustomerTasksStore");
+  const persistence = createClaudeCustomerTaskPersistence();
+  const done = await db.transaction(async tx => {
+    const task = persistence.parseTask(await persistence.taskRow(tx as never, taskId));
+    if (task.status === "done" || !task.sourceMessageId.startsWith(LAUNCH27_CHANGE_TASK_SOURCE_PREFIX)) return false;
+    // The staff member who used the card button closes the task (taking it over, as the task screen's Take over does).
+    if (!task.owner || task.owner.id !== actor.id) {
+      const previous = task.owner;
+      task.owner = actor; task.status = "claimed"; task.claimedAt = now;
+      task.activity.push({ action: "claimed", actor, at: now, note: previous ? `Took over from ${previous.name} (${previous.id}).` : null });
+    }
+    for (const item of task.items) {
+      if (item.completedBy) continue;
+      item.completedBy = actor; item.completedAt = now;
+      task.activity.push({ action: "item_completed", actor, at: now, note: item.id });
+    }
+    task.status = "done"; task.completedAt = now; task.completedBy = actor; task.completionNote = note;
+    task.activity.push({ action: "completed", actor, at: now, note });
+    await persistence.saveTask(tx as never, task);
+    return true;
+  });
+  if (done) { try { (await import("./sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ } }
+  return done;
+}
+
+const RESOLUTION_NOTE = { moved: "LeadFlow visit moved", cancelled: "LeadFlow visit cancelled", kept: "Kept LeadFlow as is" } as const;
+
+/** Marks a card done after staff used one of its buttons (the change itself is made by the existing Booking CRM action),
+ * and closes its task. A task that can't be closed is left for staff (the card is still marked done). */
+export async function resolveLaunch27ChangeCard(db: Db, messageId: number, outcome: "moved" | "cancelled" | "kept", by: string, now = Date.now(),
+  actor: { id: string; name: string } | null = null): Promise<Launch27ChangeCardMeta> {
   const [row] = await db.select({ id: opsChatMessages.id, quickAction: opsChatMessages.quickAction, metadata: opsChatMessages.metadata }).from(opsChatMessages)
     .where(eq(opsChatMessages.id, messageId)).limit(1);
   if (!row || row.quickAction !== LAUNCH27_CHANGE_CARD_ACTION) throw new Error("That Launch27 change card was not found.");
@@ -428,5 +520,9 @@ export async function resolveLaunch27ChangeCard(db: Db, messageId: number, outco
   try { meta = JSON.parse(row.metadata ?? "") as Launch27ChangeCardMeta; } catch { throw new Error("That Launch27 change card can't be read."); }
   const resolved: Launch27ChangeCardMeta = { ...meta, resolution: meta.resolution ?? { outcome, by, at: now } };
   await db.update(opsChatMessages).set({ metadata: JSON.stringify(resolved), cardStatus: "resolved", activeDedupKey: null, lastActivityAt: now }).where(eq(opsChatMessages.id, messageId));
+  if (meta.taskId && actor?.id && actor.name) {
+    try { await completeChangeTask(db, meta.taskId, actor, `${RESOLUTION_NOTE[resolved.resolution!.outcome]} by ${actor.name} (Changed in Launch27 card).`, now); }
+    catch (error) { console.warn(`[Launch27ChangeWatch] card #${messageId}: task #${meta.taskId} could not be closed: ${String((error as Error)?.message ?? error).slice(0, 200)}`); }
+  }
   return resolved;
 }

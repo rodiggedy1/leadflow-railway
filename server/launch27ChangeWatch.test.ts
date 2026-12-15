@@ -134,3 +134,39 @@ describe("buildPicture: migrated customers only", () => {
     expect(watchedBookingOf(booking({}), "2026-12-16", registry, 99)).toBe(7);
   });
 });
+
+describe("the task made with a card (owner, 2026-12-15)", () => {
+  const card = changeCardText({ kind: "moved", bookingId: 1, launch27Key: "100", from: { date: "2026-12-16", time: "08:30" }, to: { date: "2026-12-15", time: "08:30" } },
+    "Marsha Mover (fictional)", lf(5, "2026-12-16", "08:30"));
+  const cancelled = changeCardText({ kind: "cancelled", bookingId: 1, launch27Key: "100", at: { date: "2026-12-16", time: "08:30" } }, "Marsha Mover (fictional)", lf(5, "2026-12-16", "08:30"));
+  const added = changeCardText({ kind: "added", bookingId: 1, launch27Key: "100", at: { date: "2026-12-16", time: "08:30" } }, "Marsha Mover (fictional)", null);
+  const task = (sourceMessageId: string, status = "unclaimed") => ({ metadata: JSON.stringify({ taskId: 1, task: { title: "T", status, sourceMessageId, items: [{ title: "Do it", completedAt: null }] } }) });
+
+  it("title and item say what changed and where to fix it", async () => {
+    const { launch27ChangeTaskTitle, launch27ChangeTaskItem } = await import("./launch27ChangeWatch");
+    expect(launch27ChangeTaskTitle("Marsha Mover (fictional)")).toBe("Changed in Launch27: Marsha Mover (fictional)");
+    expect(launch27ChangeTaskTitle(" ")).toBe("Changed in Launch27: a migrated customer");
+    expect(launch27ChangeTaskItem(card)).toBe("Marsha Mover (fictional) moved a cleaning in Launch27: Wed, Dec 16 at 8:30 AM → Tue, Dec 15 at 8:30 AM. LeadFlow still has Wed, Dec 16 at 8:30 AM. Use the Changed in Launch27 card in Command Chat to update LeadFlow.");
+  });
+
+  it("Instinct never sees it (its other open tasks still are)", async () => {
+    const { openStaffTasksFromRows } = await import("./instinct/smsCustomerRecords");
+    expect(openStaffTasksFromRows([task("launch27-change:41"), task("openphone-msg-1")])).toEqual([{ title: "T", status: "unclaimed", items: [{ title: "Do it", done: false }] }]);
+  });
+
+  it("the task screen never treats it as a customer's booking-change request (no booking buttons)", async () => {
+    const { looksLikeBookingChange } = await import("../shared/bookingChangeClaims");
+    const { launch27ChangeTaskTitle, launch27ChangeTaskItem } = await import("./launch27ChangeWatch");
+    for (const text of [card, cancelled, added]) expect(looksLikeBookingChange(launch27ChangeTaskTitle("Marsha Mover (fictional)"), text, launch27ChangeTaskItem(text))).toBe(false);
+  });
+
+  it("the AI handling audit leaves it out", async () => {
+    const { readAuditRows } = await import("./aiHandlingAudit");
+    const meta = (sourceMessageId: string) => JSON.stringify({ taskId: 1, task: { title: "T", status: "unclaimed", sourceMessageId, sourceText: "Hi", receivedAt: Date.parse("2026-12-15T15:00:00Z"),
+      customerPhone: "+13025557001", items: [{ title: "Do it" }], reply: { text: "x", status: "suppressed" } } });
+    const db = { execute: async () => [[{ id: 2, createdAt: new Date("2026-12-15T15:00:00Z"), taskMeta: meta("launch27-change:41"), actionMeta: null },
+      { id: 1, createdAt: new Date("2026-12-15T15:00:00Z"), taskMeta: meta("openphone-msg-1"), actionMeta: null }]] };
+    const out = await readAuditRows(db as never, "2026-12-15", "2026-12-15");
+    expect(out.rows.map(row => row.taskId)).toEqual([1]);
+  });
+});

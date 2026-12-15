@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { easternDateIso } from "../shared/easternTime";
 import { autopilotSettingFor, bookingActionKey, bookingActionRecordSchema, type BookingActionRecord } from "../shared/claudeBookingActions";
-import { CLAUDE_CUSTOMER_TASK_ACTION } from "../shared/claudeCustomerTasks";
+import { CLAUDE_CUSTOMER_TASK_ACTION, isLaunch27ChangeTask } from "../shared/claudeCustomerTasks";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 export const AUDIT_MAX_DAYS = 92;
@@ -168,6 +168,8 @@ export async function readAuditRows(db: Db, from: string, to: string): Promise<{
   }
   const rows: AuditRow[] = [];
   for (const row of kept) {
+    // "Changed in Launch27" tasks (owner, 2026-12-15) are not AI work.
+    if (isLaunch27ChangeTask((decode(row.taskMeta) as any)?.task)) continue;
     const createdAtMs = row.createdAt instanceof Date ? row.createdAt.getTime() : Date.parse(String(row.createdAt));
     const audit = toAuditRow(Number(row.id), createdAtMs, row.taskMeta, row.actionMeta, labelled);
     if (audit && audit.date >= from && audit.date <= to) rows.push(audit);

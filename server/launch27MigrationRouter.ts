@@ -208,7 +208,8 @@ export const launch27MigrationRouter = router({
   resolveChangeCard: bookingsAgentProcedure.input(z.object({ messageId: z.number().int().positive(), outcome: z.enum(["moved", "cancelled", "kept"]) }).strict())
     .mutation(async ({ input, ctx }) => {
       const { resolveLaunch27ChangeCard } = await import("./launch27ChangeWatch");
-      try { return await resolveLaunch27ChangeCard(await dbRequired(), input.messageId, input.outcome, ctx.agent?.agentName ?? "staff"); }
+      const actor = ctx.agent ? { id: String(ctx.agent.agentId), name: ctx.agent.agentName } : null;
+      try { return await resolveLaunch27ChangeCard(await dbRequired(), input.messageId, input.outcome, ctx.agent?.agentName ?? "staff", Date.now(), actor); }
       catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message }); }
     }),
 });
