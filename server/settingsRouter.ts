@@ -640,6 +640,22 @@ export const settingsRouter = router({
       return { key: input.key, enabled: input.enabled };
     }),
 
+  /** The new salesperson's switch (owner-approved 2026-12-15; off by default). Admin staff only, like the other AI switches. */
+  salesAgentSwitch: adminAgentProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await seedDefaultSettings();
+    const [row] = await db.select().from(appSettings).where(eq(appSettings.key, "instinctSalesAgentNewCustomers")).limit(1);
+    return { enabled: row?.value === "true" };
+  }),
+  setSalesAgentSwitch: adminAgentProcedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await seedDefaultSettings();
+    await db.update(appSettings).set({ value: input.enabled ? "true" : "false" }).where(eq(appSettings.key, "instinctSalesAgentNewCustomers"));
+    return { enabled: input.enabled };
+  }),
+
   /** Rolling native recurring visits (owner-approved 2026-11-30): the switch (off by default), the last run, and "Run now"
    * (same work as the nightly run; refused while switched off). Admin staff only. */
   nativeRecurrence: adminAgentProcedure.query(async () => {
