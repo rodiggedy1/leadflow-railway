@@ -6,9 +6,13 @@
  * change never reached LeadFlow (e.g. a customer moved Dec 16 to Dec 15 in Launch27; LeadFlow kept Dec 16).
  *
  * What this does, only while switched on (app setting "launch27ChangeWatch", off by default):
- * - Reads Launch27 (read only) for today and the next 13 days, every 30 minutes 6 AM–9:30 PM ET and on "Check now".
- * - Looks only at migrated customers' visits, and keeps a note of what Launch27 showed (the "picture": each visit's date,
- *   arrival time and whether it is cancelled) in app_settings.
+ * - Keeps a note of what Launch27 shows for migrated customers' visits over the next 90 days (the "picture": each visit's
+ *   date, arrival time and whether it is cancelled) in app_settings. The first picture covers all 90 days (owner, 2026-12-15:
+ *   a day that only came into view later would otherwise start with no picture, and changes before then would be missed).
+ * - Every 30 minutes 6 AM–9:30 PM ET it reads the next 14 days (read only). If anything there changed, it reads all 90 days
+ *   at once before deciding, so a cleaning moved further out (or in from further out) is seen as one move.
+ * - Every night, and on "Check now", it reads all 90 days, so a change to a cleaning more than two weeks away is seen within
+ *   a day. Each night the day 90 days out comes into view and is added to the picture.
  * - Compares Launch27 with ITS OWN previous picture, so only a change made IN LAUNCH27 counts. A change made only in
  *   LeadFlow never raises anything (Launch27 did not change).
  * - A Launch27 change raises one Command Chat card ("launch27_change") only when LeadFlow does not already show it.
@@ -33,7 +37,10 @@ export const LAUNCH27_CHANGE_WATCH_SETTING = "launch27ChangeWatch";
 export const LAUNCH27_CHANGE_WATCH_LAST_RUN_SETTING = "launch27ChangeWatchLastRun";
 /** The picture is stored in parts ("launch27ChangeWatchPicture.0", ".1", …): one app_settings value holds at most 64 KB. */
 export const LAUNCH27_CHANGE_WATCH_PICTURE_SETTING = "launch27ChangeWatchPicture";
-export const LAUNCH27_CHANGE_WATCH_DAYS = 14;
+/** The near days read every 30 minutes, and the whole period kept in the picture (as far ahead as LeadFlow keeps visits). */
+export const LAUNCH27_CHANGE_WATCH_NEAR_DAYS = 14;
+export const LAUNCH27_CHANGE_WATCH_FULL_DAYS = 90;
+export type Launch27ChangeWatchScope = "near" | "full";
 export const LAUNCH27_CHANGE_CARD_ACTION = "launch27_change";
 const PICTURE_PART_CHARS = 50_000;
 const TIME_ZONE = "America/New_York";
@@ -253,7 +260,7 @@ export async function setLaunch27ChangeWatch(db: Db, enabled: boolean): Promise<
 }
 
 export type Launch27ChangeWatchRun = {
-  at: number; by: string; start: string; end: string; firstPicture: boolean; visitsWatched: number; customersWatched: number;
+  at: number; by: string; scope: Launch27ChangeWatchScope; start: string; end: string; firstPicture: boolean; visitsWatched: number; customersWatched: number;
   changesSeen: number; alreadyInLeadFlow: number; cardsCreated: number; error: string | null;
 };
 
@@ -278,60 +285,92 @@ const defaults: Launch27ChangeWatchDeps = {
 
 let running: Promise<Launch27ChangeWatchRun | null> | null = null;
 
-/** Runs only while switched on; one check at a time (a second call waits for the one in progress and returns its result). */
-export async function runLaunch27ChangeWatchIfEnabled(db: Db, by: string, deps: Partial<Launch27ChangeWatchDeps> = {}): Promise<Launch27ChangeWatchRun | null> {
+/**
+ * Runs only while switched on; one check at a time (a second call waits for the one in progress and returns its result).
+ * "near" = the 30-minute check (next 14 days, all 90 when something changed); "full" = all 90 days (nightly, Check now).
+ */
+export async function runLaunch27ChangeWatchIfEnabled(db: Db, by: string, deps: Partial<Launch27ChangeWatchDeps> = {}, scope: Launch27ChangeWatchScope = "near"): Promise<Launch27ChangeWatchRun | null> {
   if (running) return running;
   running = (async () => {
     if (!await launch27ChangeWatchEnabled(db)) return null;
-    return checkLaunch27Changes(db, by, { ...defaults, ...deps });
+    return checkLaunch27Changes(db, by, { ...defaults, ...deps }, scope);
   })();
   try { return await running; } finally { running = null; }
 }
 
-async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatchDeps): Promise<Launch27ChangeWatchRun> {
+async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatchDeps, requested: Launch27ChangeWatchScope): Promise<Launch27ChangeWatchRun> {
   const today = deps.today();
-  const dates = getConsecutiveBusinessDates(today, LAUNCH27_CHANGE_WATCH_DAYS);
-  const window = { start: dates[0], end: dates[dates.length - 1] };
-  const summary: Launch27ChangeWatchRun = { at: deps.now(), by, start: window.start, end: window.end, firstPicture: false, visitsWatched: 0, customersWatched: 0,
-    changesSeen: 0, alreadyInLeadFlow: 0, cardsCreated: 0, error: null };
+  const allDates = getConsecutiveBusinessDates(today, LAUNCH27_CHANGE_WATCH_FULL_DAYS);
+  const nearDates = allDates.slice(0, LAUNCH27_CHANGE_WATCH_NEAR_DAYS);
+  const previous = await loadPicture(db);
+  // The first picture always covers all 90 days.
+  let scope: Launch27ChangeWatchScope = previous ? requested : "full";
+  const summary: Launch27ChangeWatchRun = { at: deps.now(), by, scope, start: allDates[0], end: allDates[allDates.length - 1], firstPicture: false, visitsWatched: 0,
+    customersWatched: 0, changesSeen: 0, alreadyInLeadFlow: 0, cardsCreated: 0, error: null };
   const finish = async () => {
+    summary.scope = scope;
     await saveSetting(db, LAUNCH27_CHANGE_WATCH_LAST_RUN_SETTING, JSON.stringify(summary), "Launch27 changes: last check");
-    console.log(`[Launch27ChangeWatch] ${by}: ${summary.error ?? `${summary.visitsWatched} visits watched, ${summary.changesSeen} Launch27 changes, ${summary.cardsCreated} cards${summary.firstPicture ? " (first picture)" : ""}`}`);
+    console.log(`[Launch27ChangeWatch] ${by} (${scope}): ${summary.error ?? `${summary.visitsWatched} visits watched, ${summary.changesSeen} Launch27 changes, ${summary.cardsCreated} cards${summary.firstPicture ? " (first picture)" : ""}`}`);
     return summary;
   };
 
   const reader = await deps.reader(db);
   if (!reader) { summary.error = "Launch27 isn't connected here, so nothing was checked."; return finish(); }
-  let entries: Launch27MigrationEntry[];
-  try { entries = await readLaunch27MigrationWindow(reader, dates); }
-  catch (error) { summary.error = `Launch27 could not be read, so nothing was checked: ${(error as Error).message}`.slice(0, 400); return finish(); }
-
   const registry = await loadMigratedLaunch27Registry(db);
-  const ids = Array.from(new Set(entries.map(entry => entry.booking?.id).filter(isRealId)));
-  const bound = new Map<number, number | null>();
-  for (let index = 0; index < ids.length; index += 500) {
-    const rows = await db.select({ launch27BookingId: leadflowJobs.launch27BookingId, bookingId: leadflowJobs.bookingId }).from(leadflowJobs)
-      .where(inArray(leadflowJobs.launch27BookingId, ids.slice(index, index + 500)));
-    for (const row of rows) if (row.launch27BookingId !== null) bound.set(row.launch27BookingId, row.bookingId);
-  }
-  let current = buildPicture(entries, window, registry, bound, deps.now());
-  // Bookings that were cancelled or ended in LeadFlow aren't watched.
-  const bookingIds = Array.from(new Set(Object.values(current.visits).map(visit => visit.bookingId)));
-  const bookingRows = bookingIds.length ? await db.select({ id: bookings.id, status: bookings.status, customerName: bookings.customerName, publicBookingNumber: bookings.publicBookingNumber })
-    .from(bookings).where(inArray(bookings.id, bookingIds)) : [];
-  const live = new Map(bookingRows.filter(row => !ENDED_BOOKING.includes(String(row.status ?? "").trim().toLowerCase())).map(row => [Number(row.id), row]));
-  current = { ...current, visits: Object.fromEntries(Object.entries(current.visits).filter(([, visit]) => live.has(visit.bookingId))) };
-  summary.visitsWatched = Object.keys(current.visits).length;
-  summary.customersWatched = new Set(Object.values(current.visits).map(visit => visit.bookingId)).size;
+  /** Reads the given days and builds their picture (migrated customers only, bookings still live in LeadFlow). */
+  const take = async (dates: string[]) => {
+    const entries = await readLaunch27MigrationWindow(reader, dates);
+    const ids = Array.from(new Set(entries.map(entry => entry.booking?.id).filter(isRealId)));
+    const bound = new Map<number, number | null>();
+    for (let index = 0; index < ids.length; index += 500) {
+      const rows = await db.select({ launch27BookingId: leadflowJobs.launch27BookingId, bookingId: leadflowJobs.bookingId }).from(leadflowJobs)
+        .where(inArray(leadflowJobs.launch27BookingId, ids.slice(index, index + 500)));
+      for (const row of rows) if (row.launch27BookingId !== null) bound.set(row.launch27BookingId, row.bookingId);
+    }
+    const picture = buildPicture(entries, { start: dates[0], end: dates[dates.length - 1] }, registry, bound, deps.now());
+    // Bookings that were cancelled or ended in LeadFlow aren't watched.
+    const bookingIds = Array.from(new Set(Object.values(picture.visits).map(visit => visit.bookingId)));
+    const rows = bookingIds.length ? await db.select({ id: bookings.id, status: bookings.status, customerName: bookings.customerName, publicBookingNumber: bookings.publicBookingNumber })
+      .from(bookings).where(inArray(bookings.id, bookingIds)) : [];
+    const live = new Map(rows.filter(row => !ENDED_BOOKING.includes(String(row.status ?? "").trim().toLowerCase())).map(row => [Number(row.id), row]));
+    return { picture: { ...picture, visits: Object.fromEntries(Object.entries(picture.visits).filter(([, visit]) => live.has(visit.bookingId))) }, live };
+  };
 
-  const previous = await loadPicture(db);
+  let current: Launch27Picture, live: Awaited<ReturnType<typeof take>>["live"];
+  let changes: Launch27Change[] = [];
+  try {
+    if (scope === "near") {
+      // The next 14 days fresh from Launch27; later days as last seen.
+      const near = await take(nearDates);
+      const nearEnd = nearDates[nearDates.length - 1];
+      const later = Object.fromEntries(Object.entries(previous!.visits).filter(([, visit]) => visit.date > nearEnd));
+      current = { ...near.picture, start: today, end: previous!.end > nearEnd ? previous!.end : nearEnd, visits: { ...later, ...near.picture.visits } };
+      live = near.live;
+      changes = launch27Changes(previous!, current, today);
+      // Something changed: read all 90 days before deciding, so a cleaning moved to or from a later day is one move.
+      if (changes.length) scope = "full";
+    }
+    if (scope === "full") {
+      const full = await take(allDates);
+      current = full.picture;
+      live = full.live;
+      changes = previous ? launch27Changes(previous, current, today) : [];
+    }
+  } catch (error) {
+    summary.error = `Launch27 could not be read, so nothing was checked: ${(error as Error).message}`.slice(0, 400);
+    return finish();
+  }
+  summary.start = current!.start;
+  summary.end = current!.end;
+  summary.visitsWatched = Object.keys(current!.visits).length;
+  summary.customersWatched = new Set(Object.values(current!.visits).map(visit => visit.bookingId)).size;
+
   if (!previous) {
     summary.firstPicture = true;
-    await savePicture(db, current);
+    await savePicture(db, current!);
     return finish();
   }
 
-  const changes = launch27Changes(previous, current, today);
   summary.changesSeen = changes.length;
   if (changes.length) {
     const changedBookings = Array.from(new Set(changes.map(change => change.bookingId)));
@@ -344,12 +383,12 @@ async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatc
     for (const change of changes) {
       const visits = visitsOf(change.bookingId);
       if (alreadyInLeadFlow(change, visits)) { summary.alreadyInLeadFlow++; continue; }
-      const booking = live.get(change.bookingId) ?? bookingRows.find(row => Number(row.id) === change.bookingId);
+      const booking = live!.get(change.bookingId);
       if (await createChangeCard(db, change, booking ? { customerName: booking.customerName, publicBookingNumber: booking.publicBookingNumber } : null,
         leadflowVisitFor(change, visits), deps.now())) summary.cardsCreated++;
     }
   }
-  await savePicture(db, current);
+  await savePicture(db, current!);
   if (summary.cardsCreated) deps.broadcast();
   return finish();
 }

@@ -161,14 +161,14 @@ function Launch27ChangeWatchSection() {
   const last = state.data?.lastRun ?? null;
   return <section className="settings-card" aria-label="Launch27 changes by migrated customers">
     <header><div><span>Alerts</span><h2>Launch27 changes by migrated customers</h2>
-      <p>Every 30 minutes (6 AM–9:30 PM) LeadFlow reads Launch27 for the next 14 days. When a migrated customer moves, cancels or adds a cleaning in Launch27 and LeadFlow doesn't show it, a card appears in Command Chat. Changes made in LeadFlow never raise a card. Nothing is changed automatically, nothing is sent, and nothing is written to Launch27.</p></div></header>
+      <p>LeadFlow keeps a picture of migrated customers' cleanings in Launch27 for the next 90 days. It checks the next 14 days every 30 minutes (6 AM–9:30 PM) and all 90 days every night and on Check now. When a migrated customer moves, cancels or adds a cleaning in Launch27 and LeadFlow doesn't show it, a card appears in Command Chat. Changes made in LeadFlow never raise a card. Nothing is changed automatically, nothing is sent, and nothing is written to Launch27.</p></div></header>
     <div className="settings-live-fields">
       {state.isLoading ? <Loader2 className="settings-live-loader animate-spin" /> : state.isError ? <div className="settings-live-empty">Only admin staff can view or change this setting.</div> : <>
-        <article className="settings-live-field"><div><b>Watch Launch27 for changes</b><p>Off until you turn it on. The first check only takes a picture of Launch27 (no cards). Turning it off forgets the picture.</p></div>
+        <article className="settings-live-field"><div><b>Watch Launch27 for changes</b><p>Off until you turn it on. The first check only takes a picture of the next 90 days in Launch27 (no cards); it takes about a minute. Turning it off forgets the picture.</p></div>
           <button type="button" className={`settings-toggle ${enabled ? "is-on" : ""}`} disabled={save.isPending} aria-pressed={enabled}
             onClick={() => save.mutate({ enabled: !enabled })}>{enabled ? <ToggleRight size={29} /> : <ToggleLeft size={29} />}<span>{enabled ? "Enabled" : "Disabled"}</span></button></article>
         <article className="settings-live-field"><div><b>Last check</b>
-          {last ? <p>{new Date(last.at).toLocaleString()} ({last.by}): {last.error ? last.error
+          {last ? <p>{new Date(last.at).toLocaleString()} ({last.by}{last.scope === "near" ? ", next 14 days" : last.scope === "full" ? ", all 90 days" : ""}): {last.error ? last.error
             : last.firstPicture ? `first picture taken: ${last.visitsWatched} visits of ${last.customersWatched} migrated customers (${dayLabel(last.start)} – ${dayLabel(last.end)}).`
             : `${last.visitsWatched} visits of ${last.customersWatched} migrated customers checked; ${last.changesSeen} Launch27 change${last.changesSeen === 1 ? "" : "s"}, ${last.alreadyInLeadFlow} already in LeadFlow, ${last.cardsCreated} card${last.cardsCreated === 1 ? "" : "s"} raised.`}</p>
             : <p>Not checked yet.</p>}</div>

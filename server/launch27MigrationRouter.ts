@@ -200,7 +200,7 @@ export const launch27MigrationRouter = router({
   }),
   runChangeWatchNow: adminAgentProcedure.mutation(async ({ ctx }) => {
     const { runLaunch27ChangeWatchIfEnabled } = await import("./launch27ChangeWatch");
-    const run = await runLaunch27ChangeWatchIfEnabled(await dbRequired(), `Check now by ${actorOf(ctx as never).agentName}`);
+    const run = await runLaunch27ChangeWatchIfEnabled(await dbRequired(), `Check now by ${actorOf(ctx as never).agentName}`, {}, "full");
     if (!run) throw new TRPCError({ code: "BAD_REQUEST", message: "Launch27 change alerts are switched off. Turn them on first." });
     return run;
   }),

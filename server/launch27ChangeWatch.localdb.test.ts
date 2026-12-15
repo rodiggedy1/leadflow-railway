@@ -40,7 +40,8 @@ const fakeReader = async () => ({
     : { bookings: launch27.filter(booking => easternDate(booking.serviceDate) === date) } as any,
 });
 const deps = { reader: fakeReader, broadcast: () => {} };
-const watch = async (by = "test") => (await import("./launch27ChangeWatch")).runLaunch27ChangeWatchIfEnabled(db, by, deps);
+/** "near" = the 30-minute check; "full" = the nightly check and Check now. */
+const watch = async (scope: "near" | "full" = "near") => (await import("./launch27ChangeWatch")).runLaunch27ChangeWatchIfEnabled(db, "test", deps, scope);
 
 const l27 = (id: number, date: string, time: string, patch: Partial<Launch27Booking> = {}): Launch27Booking => ({ id, phone: "+13025557001", firstName: "Marsha", lastName: "Mover",
   fullName: "Marsha Mover (fictional)", email: "marsha@example.invalid", serviceDate: iso(date, time), frequency: "Weekly", address: "7 Watch St, Testville, DE 19901", city: "", state: "", zip: "",
@@ -85,10 +86,10 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     expect((await (await migrationApi()).changeWatch()).enabled).toBe(false);
   });
 
-  it("the first check after switching on only takes the picture (no cards)", async () => {
+  it("the first check after switching on only takes the picture of all 90 days (no cards)", async () => {
     await (await migrationApi()).setChangeWatch({ enabled: true });
-    const first = await watch();
-    expect(first).toMatchObject({ firstPicture: true, visitsWatched: 2, customersWatched: 1, cardsCreated: 0, error: null });
+    const first = await watch("near");
+    expect(first).toMatchObject({ scope: "full", start: today(), end: addDays(today(), 89), firstPicture: true, visitsWatched: 3, customersWatched: 1, cardsCreated: 0, error: null });
     expect(await pictureParts()).not.toHaveLength(0);
     expect(await cards()).toHaveLength(0);
   });
@@ -97,14 +98,15 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     const [visitA] = await visitsOf(bookingId);
     await (await jobsApi()).update({ jobId: visitA.id, jobDate: addDays(today(), 3), jobTime: "10:00", rescheduleMode: "visit", source: "booking_crm" } as any);
     const out = await watch();
-    expect(out).toMatchObject({ firstPicture: false, changesSeen: 0, cardsCreated: 0 });
+    expect(out).toMatchObject({ scope: "near", firstPicture: false, changesSeen: 0, cardsCreated: 0 });
     expect(await cards()).toHaveLength(0);
   });
 
   it("a Launch27 change LeadFlow already shows raises nothing", async () => {
     // The customer cancels the +2 cleaning in Launch27; LeadFlow already moved it off that day.
     launch27 = launch27.map(booking => booking.id === ID.a ? { ...booking, bookingStatus: "cancelled" } : booking);
-    expect(await watch()).toMatchObject({ changesSeen: 1, alreadyInLeadFlow: 1, cardsCreated: 0 });
+    // Something changed in the next 14 days, so the check read all 90 days before deciding.
+    expect(await watch()).toMatchObject({ scope: "full", changesSeen: 1, alreadyInLeadFlow: 1, cardsCreated: 0 });
     expect(await cards()).toHaveLength(0);
   });
 
@@ -159,6 +161,26 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     expect(await watch()).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
   });
 
+  it("a change more than two weeks out is caught by the nightly check (the 30-minute check doesn't read that far)", async () => {
+    launch27 = launch27.map(booking => booking.id === ID.c ? { ...booking, serviceDate: iso(addDays(today(), 20), "10:00") } : booking);
+    expect(await watch("near")).toMatchObject({ scope: "near", changesSeen: 0, cardsCreated: 0 });
+    expect(await watch("full")).toMatchObject({ scope: "full", changesSeen: 1, cardsCreated: 1 });
+    const card = (await cards()).find((row: any) => row.cardStatus === "active");
+    expect(JSON.parse(card.metadata)).toMatchObject({ kind: "moved", from: { date: addDays(today(), 16), time: "10:00" }, to: { date: addDays(today(), 20), time: "10:00" } });
+    await (await migrationApi()).resolveChangeCard({ messageId: card.id, outcome: "kept" });
+    expect(await watch("full")).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
+  });
+
+  it("a cleaning moved from beyond 14 days into the next 14 days (with a new Launch27 ID) is one move, not a cancel plus an add", async () => {
+    launch27 = launch27.filter(booking => booking.id !== ID.c);
+    launch27.push(l27(9_910_005, addDays(today(), 5), "11:00"));
+    expect(await watch("near")).toMatchObject({ scope: "full", changesSeen: 1, cardsCreated: 1 });
+    const active = (await cards()).filter((row: any) => row.cardStatus === "active");
+    expect(active).toHaveLength(1);
+    expect(JSON.parse(active[0].metadata)).toMatchObject({ kind: "moved", from: { date: addDays(today(), 20) }, to: { date: addDays(today(), 5), time: "11:00" } });
+    await (await migrationApi()).resolveChangeCard({ messageId: active[0].id, outcome: "kept" });
+  });
+
   it("if Launch27 can't be read, nothing is raised and the previous picture is kept", async () => {
     const { loadPicture } = await import("./launch27ChangeWatch");
     const before = await loadPicture(db);
@@ -170,7 +192,6 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
   });
 
   it("Dismiss removes the card; switching off forgets the picture", async () => {
-    launch27 = launch27.map(booking => booking.id === ID.c ? booking : booking);
     launch27.push(l27(9_910_004, addDays(today(), 6), "10:00"));
     expect(await watch()).toMatchObject({ cardsCreated: 1 });
     const card = (await cards()).find((row: any) => row.cardStatus === "active");
