@@ -24,6 +24,8 @@ export type LeadBoardEntry = {
   texts?: LeadAutoText[];
   /** The $20/$30 offer text went out: the office takes it off after booking. */
   offerSent?: boolean;
+  /** When staff last texted the lead (LeadFlow or the Quo app; never an AI text), or null. Stops a tab blink. */
+  lastStaffTextAtMs?: number | null;
 };
 
 export type LeadFollowUpInfo = { dueAtMs: number; setAtMs: number; reason: string | null; byName: string | null };
@@ -87,7 +89,25 @@ export type UnlistedLeadEntry = LeadBoardEntry & {
   serviceType: string | null; bedrooms: string | null; bathrooms: string | null; price: string | null; address: string | null;
   /** City from the lead's note (Thumbtack text leads), when there is one. */
   city?: string | null;
+  /** Who claimed the lead (saved on its conversation), or null. */
+  claimedBy?: string | null;
 };
+
+/**
+ * Claim fix (owner-approved 2026-12-15): how Claim / Unclaim reach a found lead's claim. A found card combined with a
+ * Thumbtack card claims through Thumbtack (negotiationId) and unclaims through the Thumbtack card's chat message; a found
+ * lead with neither uses its conversation. All nulls: an ordinary chat-card lead (unchanged).
+ */
+export function leadClaimRoute(lead: { unlisted?: boolean; sessionId: number | null; negotiationId?: string | null; claimMessageId?: number | null }):
+  { claimFoundSessionId: number | null; unclaimMessageId: number | null; unclaimFoundSessionId: number | null } {
+  if (!lead.unlisted || lead.sessionId === null) return { claimFoundSessionId: null, unclaimMessageId: null, unclaimFoundSessionId: null };
+  const messageId = lead.claimMessageId && lead.claimMessageId > 0 ? lead.claimMessageId : null;
+  return {
+    claimFoundSessionId: lead.negotiationId ? null : lead.sessionId,
+    unclaimMessageId: messageId,
+    unclaimFoundSessionId: messageId ? null : lead.sessionId,
+  };
+}
 
 /** Card id for a lead the list found without a chat card (kept far away from chat message ids and Thumbtack ids). */
 export function unlistedLeadId(sessionId: number): number {
@@ -203,8 +223,8 @@ export function combineThumbtackCards<T extends PersonCard>(listed: T[], found: 
 
 /**
  * Card colours (owner-approved 2026-12-13): red = the lead replied or called us, orange = a follow-up, callback or call is due
- * (a follow-up or callback pulses when it arrives), green = a new lead nobody has called yet, blue = a follow-up or callback
- * coming up. Null: no colour (the lead is closed, or only its call plan is waiting).
+ * (a follow-up or callback pulses when it arrives), orange = a new lead nobody has called yet (owner, 2026-12-15; was green),
+ * blue = a follow-up or callback coming up. Null: no colour (the lead is closed, or only its call plan is waiting).
  */
 export type LeadCardTone = "hot" | "due" | "new" | "coming";
 export function leadCardTone(entry: LeadBoardEntry | null | undefined): { tone: LeadCardTone; badge: string; pulse: boolean } | null {
@@ -239,6 +259,88 @@ export function defaultFollowUpInput(now: number): string {
   date.setHours(10, 0, 0, 0);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * Tab alerts (owner-approved 2026-12-15). "All leads" blinks while a new lead has not been called or texted by staff;
+ * "Follow-ups" blinks while a lead that moved into "Needs you now" has not been called or texted by staff since it did.
+ * Booked, lost and closed leads stop blinking too. AI texts do not count. Each browser remembers what it has already seen
+ * (so leads that came in while LeadFlow was closed still blink); the very first look in a browser starts with no blinks.
+ */
+export type LeadTabAlertMemory = {
+  /** Lead key -> last time this browser saw it on the list. */
+  seenLeads: Record<string, number>;
+  /** "Needs you now" episode (lead + reason + since) -> last time seen. */
+  seenEpisodes: Record<string, number>;
+  /** New-lead alerts: lead key -> time the lead came in. */
+  newLeads: Record<string, number>;
+  /** Follow-up alerts: episode -> time the lead started needing you. */
+  followUps: Record<string, number>;
+};
+export const NEW_LEAD_ALERT_MAX_AGE_MS = 3 * 86_400_000;
+const ALERT_GONE_MS = 10 * 60_000;
+const SEEN_KEEP_MS = 30 * 86_400_000;
+
+/** Called (an outgoing call) or texted by staff at or after `sinceMs`, or no longer open (booked, lost, closed). */
+export function leadHandledSince(entry: LeadBoardEntry | null | undefined, sinceMs: number): boolean {
+  if (!entry) return false;
+  if (entry.group === "done") return true;
+  if (entry.calls.some(call => call.direction === "outgoing" && call.startedAtMs >= sinceMs)) return true;
+  return entry.lastStaffTextAtMs != null && entry.lastStaffTextAtMs >= sinceMs;
+}
+
+function needsYouEpisode(key: string, entry: LeadBoardEntry): string {
+  return `${key}|${entry.actNowReason ?? ""}|${entry.waitingSinceMs ?? 0}`;
+}
+
+export function updateLeadTabAlerts(
+  memory: LeadTabAlertMemory | null,
+  input: { leads: Array<{ key: string; receivedAtMs: number; entry: LeadBoardEntry | null }>; needingYou: Array<{ key: string; entry: LeadBoardEntry }> },
+  nowMs: number,
+): { memory: LeadTabAlertMemory; newLeadAlerts: string[]; followUpAlerts: string[] } {
+  const first = memory === null;
+  const seenLeads = { ...(memory?.seenLeads ?? {}) }, seenEpisodes = { ...(memory?.seenEpisodes ?? {}) };
+  const newLeads = { ...(memory?.newLeads ?? {}) }, followUps = { ...(memory?.followUps ?? {}) };
+  const leadsByKey = new Map(input.leads.map(lead => [lead.key, lead]));
+  const episodes = new Map(input.needingYou.map(item => [needsYouEpisode(item.key, item.entry), item]));
+
+  for (const lead of input.leads) {
+    if (!first && seenLeads[lead.key] === undefined && lead.receivedAtMs >= nowMs - NEW_LEAD_ALERT_MAX_AGE_MS && !(lead.key in newLeads)) newLeads[lead.key] = lead.receivedAtMs;
+    seenLeads[lead.key] = nowMs;
+  }
+  for (const [id, item] of Array.from(episodes)) {
+    if (!first && seenEpisodes[id] === undefined && !(id in followUps)) followUps[id] = item.entry.waitingSinceMs ?? nowMs;
+    seenEpisodes[id] = nowMs;
+  }
+
+  const newLeadAlerts: string[] = [];
+  for (const [key, since] of Object.entries(newLeads)) {
+    const lead = leadsByKey.get(key);
+    if (lead ? leadHandledSince(lead.entry, since) : nowMs - (seenLeads[key] ?? 0) > ALERT_GONE_MS) { delete newLeads[key]; continue; }
+    if (lead) newLeadAlerts.push(key);
+  }
+  const followUpAlerts: string[] = [];
+  for (const [id, since] of Object.entries(followUps)) {
+    const item = episodes.get(id);
+    if (item ? leadHandledSince(item.entry, since) : nowMs - (seenEpisodes[id] ?? 0) > ALERT_GONE_MS) { delete followUps[id]; continue; }
+    if (item) followUpAlerts.push(item.key);
+  }
+  for (const map of [seenLeads, seenEpisodes]) for (const [key, at] of Object.entries(map)) if (nowMs - at > SEEN_KEEP_MS) delete map[key];
+  return { memory: { seenLeads, seenEpisodes, newLeads, followUps }, newLeadAlerts, followUpAlerts };
+}
+
+const ALERT_STORAGE_KEY = "leadflow.leadTabAlerts.v1";
+/** This browser's alert memory, or null when there is none (or storage is blocked). */
+export function readLeadTabAlertMemory(storage: Pick<Storage, "getItem"> | null | undefined): LeadTabAlertMemory | null {
+  try {
+    const parsed = JSON.parse(storage?.getItem(ALERT_STORAGE_KEY) ?? "null");
+    const isMap = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
+    if (!isMap(parsed) || !["seenLeads", "seenEpisodes", "newLeads", "followUps"].every(key => isMap(parsed[key]))) return null;
+    return parsed as LeadTabAlertMemory;
+  } catch { return null; }
+}
+export function writeLeadTabAlertMemory(storage: Pick<Storage, "setItem"> | null | undefined, memory: LeadTabAlertMemory): void {
+  try { storage?.setItem(ALERT_STORAGE_KEY, JSON.stringify(memory)); } catch { /* storage full or blocked: alerts still work until reload */ }
 }
 
 /** Lead ids that just moved into "Needs you now" (for the Follow-ups tab flash). Empty on the first look (page load). */

@@ -2021,7 +2021,9 @@ export const opsChatRouter = router({
    * Updates the opsChatMessages.metadata field and stamps the conversationSession.
    */
   claimLead: opsChatProcedure
-    .input(z.object({ messageId: z.number(), sessionId: z.number().optional(), nativeNegotiationId: z.string().trim().min(1).max(128).optional() }))
+    .input(z.object({ messageId: z.number(), sessionId: z.number().optional(), nativeNegotiationId: z.string().trim().min(1).max(128).optional(),
+      /** A found lead (no chat card): the claim is saved on its conversation (owner-approved 2026-12-15). */
+      foundSessionId: z.number().int().positive().optional() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
@@ -2029,6 +2031,14 @@ export const opsChatRouter = router({
       if (input.nativeNegotiationId) {
         const { claimNativeThumbtackLead } = await import("./thumbtackNativeClaim");
         const result = await claimNativeThumbtackLead(db, input.nativeNegotiationId, ctx.opsCaller);
+        if (result.success) broadcastOpsUpdate("lead_update");
+        return result;
+      }
+
+      if (input.foundSessionId) {
+        const { claimLeadSession } = await import("./leads/leadSessionClaim");
+        const result = await claimLeadSession(db, input.foundSessionId, ctx.opsCaller);
+        if ("notFound" in result) throw new TRPCError({ code: "NOT_FOUND", message: "Lead not found" });
         if (result.success) broadcastOpsUpdate("lead_update");
         return result;
       }
@@ -2100,10 +2110,19 @@ export const opsChatRouter = router({
    * unclaimLead — remove the current agent's claim from a Command Chat lead.
    */
   unclaimLead: opsChatProcedure
-    .input(z.object({ messageId: z.number(), sessionId: z.number().optional() }))
+    .input(z.object({ messageId: z.number(), sessionId: z.number().optional(),
+      /** A found lead (no chat card): the claim is removed from its conversation (owner-approved 2026-12-15). */
+      foundSessionId: z.number().int().positive().optional() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      if (input.foundSessionId) {
+        const { unclaimLeadSession } = await import("./leads/leadSessionClaim");
+        const result = await unclaimLeadSession(db, input.foundSessionId, ctx.opsCaller);
+        if (!result.success) throw new TRPCError({ code: "FORBIDDEN", message: `Lead is claimed by ${result.claimedBy}` });
+        broadcastOpsUpdate("lead_update");
+        return { success: true };
+      }
       const [existing] = await db
         .select({ metadata: opsChatMessages.metadata })
         .from(opsChatMessages)
