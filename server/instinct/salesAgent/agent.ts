@@ -35,6 +35,7 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { SALES_AGENT_POLICY } from "./policy";
+import { textShapeProblems } from "./texts";
 import { SALES_AGENT_TOOLS, calendarReference, nowLabel, readCustomerFile, runSalesAgentTool, salesReference, type SalesAgentContext } from "./tools";
 import type { SalesAgentBooking } from "./booking";
 import { upcomingCallDays } from "../callBookingQuote";
@@ -494,6 +495,8 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
     const actionRecorded = memory.actions.some(action => action.status === "recorded");
     const hard = checkReply(answer.reply, allowed, input.context.nowMs, { outdated, actionRecorded, booked: memory.actions.some(action => action.booking) });
     const soft = useMemory ? softProblems(answer.reply, { intent: answer.intent, customerText, known: knownDetails(memory) }) : [];
+    // Short, natural texts (owner, 2026-12-15): a text too long for a text message, or more than 3 texts, is asked once to be shorter.
+    soft.push(...textShapeProblems(answer.reply));
     return { hard, soft, allowed };
   };
 

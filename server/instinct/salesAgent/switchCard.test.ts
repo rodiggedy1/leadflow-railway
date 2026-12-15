@@ -5,12 +5,13 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 (globalThis as any).React = React;
 
-const h = vi.hoisted(() => ({ state: { data: undefined as undefined | { enabled: boolean }, isLoading: false, isError: false }, saved: [] as unknown[] }));
+const h = vi.hoisted(() => ({ state: { data: undefined as undefined | { enabled: boolean; testPhones?: string }, isLoading: false, isError: false }, saved: [] as unknown[] }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
   useUtils: () => ({ settings: { salesAgentSwitch: { invalidate: async () => {} } } }),
   settings: {
     salesAgentSwitch: { useQuery: () => h.state },
     setSalesAgentSwitch: { useMutation: () => ({ mutate: (input: unknown) => h.saved.push(input), isPending: false, error: null }) },
+    setSalesAgentTestPhones: { useMutation: () => ({ mutate: (input: unknown) => h.saved.push(input), isPending: false, error: null }) },
   },
 } }));
 
@@ -39,5 +40,15 @@ describe("Settings > General: the AI salesperson card", () => {
     const html = await render();
     expect(html).toContain("Only admin staff can view or change this setting.");
     expect(html).not.toContain("aria-pressed");
+  });
+  it("test numbers: empty means every new customer; listed numbers are shown (owner-approved 2026-12-15)", async () => {
+    h.state = { data: { enabled: true, testPhones: "" }, isLoading: false, isError: false };
+    let html = await render();
+    expect(html).toContain("Test numbers only");
+    expect(html).toContain("Empty: every new customer gets the AI salesperson while it&#x27;s on.");
+    h.state = { data: { enabled: true, testPhones: "(302) 555-0101" }, isLoading: false, isError: false };
+    html = await render();
+    expect(html).toContain("Only these numbers get the AI salesperson: (302) 555-0101. Everyone else stays with the existing AI.");
+    expect(html).toContain('value="(302) 555-0101"');
   });
 });

@@ -9,7 +9,7 @@ import type { ClaudeCustomerSmsGenerationBinding } from "../claudeCustomerSmsGen
 import type { SalesAgentReply, SalesAgentTurnInput } from "./agent";
 import type { SalesAgentBooking } from "./booking";
 import {
-  SALES_AGENT_SWITCH_SETTING, acquireSalesAgentLock, createLiveSalesAgent, resetSalesAgentLocksForTests, salesAgentMemoryKey, salesAgentSwitchOn,
+  SALES_AGENT_SWITCH_SETTING, SALES_AGENT_TEST_PHONES_SETTING, acquireSalesAgentLock, parseSalesAgentTestPhones, salesAgentTestPhones, createLiveSalesAgent, resetSalesAgentLocksForTests, salesAgentMemoryKey, salesAgentSwitchOn,
   salesHistory, untouchedOwnBooking, withUnseenTexts, type LiveSalesAgentDeps, type StoredSalesAgentMemory,
 } from "./live";
 import { emptyMemory, type SalesAgentMemory } from "./memory";
@@ -74,13 +74,26 @@ function fakeTurn(answer: { outcome?: "reply" | "held"; text?: string; bookRaw?:
       steps, modelCalls: 1, toolCalls: 0, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, callUsage: [], ms: 1 };
   });
 }
+/** Stand-in for sending and saving the 2nd and 3rd texts. */
+function fakeMoreTexts(options: { firstId?: string | null; stopBefore?: number; reason?: string } = {}) {
+  const sent: string[] = [], recorded: Array<{ text: string; id: string }> = [], checks: string[][] = [];
+  const deps = {
+    firstTextId: vi.fn(async () => options.firstId === undefined ? "AC-out-1" : options.firstId),
+    mayContinue: vi.fn(async (_target: unknown, own: string[]) => { checks.push([...own]); return options.stopBefore === checks.length ? options.reason ?? "CUSTOMER_TEXTED_AGAIN" : null; }),
+    send: vi.fn(async (input: { content: string }) => { sent.push(input.content); return { success: true, messageId: `AC-out-${sent.length + 1}` }; }),
+    record: vi.fn(async (_target: unknown, text: string, id: string) => { recorded.push({ text, id }); }),
+    sleep: vi.fn(async () => {}),
+  };
+  return { deps, sent, recorded, checks };
+}
 function live(deps: Partial<LiveSalesAgentDeps> & { store?: ReturnType<typeof memoryStore> } = {}) {
   const store = deps.store ?? memoryStore();
   const booker = vi.fn((_phone: string, allowed: (phone: string) => Promise<boolean>) => async (raw: Record<string, unknown>) =>
     await allowed("+13025550101") ? { booked: true as const, booking: booking(Number(raw.n ?? 900)) } : { booked: false as const, reason: "Booking by the AI is switched off or paused" });
   const options: LiveSalesAgentDeps = { switchOn: async () => true, customerKind: async () => ({ isNew: true }), client: () => ({ create: vi.fn() }),
     readers: () => ({ leadRequest: async () => null, customerCard: async () => null, upcomingVisits: async () => [] }),
-    bookingAllowed: async () => true, booker, readMemory: store.readMemory, saveMemory: store.saveMemory, runTurn: fakeTurn({}), lockWaitMs: 200, ...deps };
+    bookingAllowed: async () => true, booker, readMemory: store.readMemory, saveMemory: store.saveMemory, runTurn: fakeTurn({}), lockWaitMs: 200,
+    testPhones: async () => [], moreTexts: fakeMoreTexts().deps, ...deps };
   return { agent: createLiveSalesAgent({} as never, options), store, booker, options };
 }
 
@@ -99,9 +112,11 @@ describe("the switch: OFF unless staff turn it on", () => {
   it("the Settings default row is OFF and the switch is read and saved by admin staff only (like the other AI switches)", () => {
     const router = read("server/settingsRouter.ts");
     expect(router).toMatch(/key: "instinctSalesAgentNewCustomers",\n\s+value: "false",\n\s+label: "AI: new salesperson for new customers",[\s\S]{0,700}?fieldType: "toggle",/);
-    expect(router).toMatch(/salesAgentSwitch: adminAgentProcedure\.query\([\s\S]{0,300}?eq\(appSettings\.key, "instinctSalesAgentNewCustomers"\)[\s\S]{0,80}?return \{ enabled: row\?\.value === "true" \};/);
+    expect(router).toMatch(/salesAgentSwitch: adminAgentProcedure\.query\([\s\S]{0,300}?inArray\(appSettings\.key, \["instinctSalesAgentNewCustomers", "instinctSalesAgentTestPhones"\]\)[\s\S]{0,300}?return \{ enabled: rows\.find\(row => row\.key === "instinctSalesAgentNewCustomers"\)\?\.value === "true", testPhones \};/);
     expect(router).toMatch(/setSalesAgentSwitch: adminAgentProcedure\.input\(z\.object\(\{ enabled: z\.boolean\(\) \}\)\)\.mutation\([\s\S]{0,300}?set\(\{ value: input\.enabled \? "true" : "false" \}\)\.where\(eq\(appSettings\.key, "instinctSalesAgentNewCustomers"\)\)/);
-    expect(router.match(/instinctSalesAgentNewCustomers/g)).toHaveLength(3);
+    expect(router.match(/instinctSalesAgentNewCustomers/g)).toHaveLength(4);
+    // Test numbers (owner-approved 2026-12-15): admin staff only; saved as the cleaned-up list.
+    expect(router).toMatch(/setSalesAgentTestPhones: adminAgentProcedure\.input\(z\.object\(\{ testPhones: z\.string\(\)\.max\(400\) \}\)\)\.mutation\([\s\S]{0,300}?parseTestPhones\(input\.testPhones\)[\s\S]{0,400}?key: "instinctSalesAgentTestPhones"[\s\S]{0,300}?onDuplicateKeyUpdate\(\{ set: \{ value \} \}\)/);
   });
 
   it("Settings > General shows its own AI salesperson card first in the automation column (not the owner-login General card)", () => {
@@ -356,5 +371,182 @@ describe("wiring in the existing text service", () => {
     expect(source).toContain('export const SALES_AGENT_MEMORY_CHANNEL = "instinct_sms";');
     expect(read("server/instinct/smsBookingQuoteStore.ts")).toContain('export const SMS_BOOKING_QUOTE_CHANNEL = "instinct_sms";');
     expect(salesAgentMemoryKey({ sessionId: 1, customerPhone: "+13025550101", receivingPhoneNumberId: "PN" })).toMatch(/^sales-agent:v1:[a-f0-9]{64}$/);
+  });
+});
+
+describe("test phones only (owner-approved 2026-12-15)", () => {
+  it("reads instinctSalesAgentTestPhones (empty by default) as 10-digit numbers; a failed read is null", async () => {
+    expect(SALES_AGENT_TEST_PHONES_SETTING).toBe("instinctSalesAgentTestPhones");
+    const reader = vi.fn(async (_key: string, fallback: string) => fallback);
+    expect(await salesAgentTestPhones(reader)).toEqual([]);
+    expect(reader).toHaveBeenCalledWith("instinctSalesAgentTestPhones", "");
+    expect(await salesAgentTestPhones(async () => "(302) 555-0101, +1 202 555 0102; 12\n3025550101")).toEqual(["3025550101", "2025550102"]);
+    expect(await salesAgentTestPhones(async () => { throw new Error("db down"); })).toBeNull();
+    expect(parseSalesAgentTestPhones(undefined)).toEqual([]);
+    // Settings saves the list with the lead texts' reader: the same result.
+    const { parseTestPhones } = await import("../../leads/leadFollowUpTexts");
+    for (const value of ["(302) 555-0101, +1 202 555 0102; 12\n3025550101", "", "abc", "1 (302) 555-0101"]) expect(parseSalesAgentTestPhones(value)).toEqual(parseTestPhones(value));
+  });
+  it("a listed number gets the salesperson; any other number, or an unreadable list, stays with the existing AI", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const listed = live({ testPhones: async () => ["3025550101"] });
+    expect(await listed.agent.choose(binding())).not.toBeNull();
+    await listed.agent.finish("accepted");
+    const other = live({ testPhones: async () => ["2025550199"] });
+    expect(await other.agent.choose(binding())).toBeNull();
+    expect(other.store.readMemory).not.toHaveBeenCalled();
+    const unreadable = live({ testPhones: async () => null });
+    expect(await unreadable.agent.choose(binding())).toBeNull();
+    const empty = live({ testPhones: async () => [] });
+    expect(await empty.agent.choose(binding())).not.toBeNull();
+    await empty.agent.finish("accepted");
+  });
+  it("the routing rules otherwise stay: switch off, or a returning customer, is the existing AI even for a listed number", async () => {
+    expect(await live({ testPhones: async () => ["3025550101"], switchOn: async () => false }).agent.choose(binding())).toBeNull();
+    expect(await live({ testPhones: async () => ["3025550101"], customerKind: async () => ({ isNew: false, reason: "booking" }) }).agent.choose(binding())).toBeNull();
+  });
+  it("Settings: the AI salesperson card has the test numbers field, saved by admin staff", () => {
+    const page = read("client/src/pages/SettingsExactLive.tsx");
+    expect(page).toContain("trpc.settings.setSalesAgentTestPhones.useMutation(");
+    expect(page).toContain("<b>Test numbers only</b>");
+    expect(page).toContain("savePhones.mutate({ testPhones: phones })");
+  });
+});
+
+describe("several short texts (owner-approved 2026-12-15)", () => {
+  const twoTexts = "Hi Rosa! A 2 bed 1 bath standard cleaning is $239.\n---\nWant me to check a day for you?";
+  it("the text service sends the first text; once it was accepted the others follow, each checked first and saved with Quo's ID", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const more = fakeMoreTexts();
+    const { agent, store } = live({ runTurn: fakeTurn({ text: twoTexts }), moreTexts: more.deps });
+    const b = binding();
+    const generate = await agent.choose(b);
+    expect(await generate!(replyInput(b, conversation(["user", b.inboundText])))).toEqual({ replyText: "Hi Rosa! A 2 bed 1 bath standard cleaning is $239.", task: null });
+    expect(more.sent).toEqual([]);
+    await agent.finish("accepted"); await agent.settled();
+    expect(more.deps.firstTextId).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 41, customerPhone: "+13025550101", receivingPhoneNumberId: "PN-test",
+      receivingPhoneNumber: "+12025550999", answeringMessageId: "AC-in-2" }));
+    expect(more.checks).toEqual([["AC-out-1"]]);
+    expect(more.sent).toEqual(["Want me to check a day for you?"]);
+    expect(more.deps.send).toHaveBeenCalledWith({ to: "+13025550101", content: "Want me to check a day for you?", fromNumberId: "PN-test" });
+    expect(more.recorded).toEqual([{ text: "Want me to check a day for you?", id: "AC-out-2" }]);
+    expect(store.get().memory.turns[0].reply).toBe(twoTexts); // all of it went out: memory unchanged
+  });
+  it.each(["paused", "suppressed", "failed", "uncertain", undefined])("first text not accepted (%s): no further texts", async outcome => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const more = fakeMoreTexts();
+    const { agent } = live({ runTurn: fakeTurn({ text: twoTexts }), moreTexts: more.deps });
+    const b = binding();
+    await (await agent.choose(b))!(replyInput(b, conversation(["user", b.inboundText])));
+    await agent.finish(outcome); await agent.settled();
+    expect(more.deps.firstTextId).not.toHaveBeenCalled();
+    expect(more.sent).toEqual([]);
+  });
+  it("a newer customer text (or a pause, a staff text…) before a further text: the rest is not sent and its memory keeps only what went out", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const more = fakeMoreTexts({ stopBefore: 2 });
+    const { agent, store } = live({ runTurn: fakeTurn({ text: "One.\n---\nTwo.\n---\nThree." }), moreTexts: more.deps });
+    const b = binding();
+    await (await agent.choose(b))!(replyInput(b, conversation(["user", b.inboundText])));
+    await agent.finish("accepted"); await agent.settled();
+    expect(more.checks).toEqual([["AC-out-1"], ["AC-out-1", "AC-out-2"]]);
+    expect(more.sent).toEqual(["Two."]);
+    expect(store.get().memory.turns[0].reply).toBe("One.\n---\nTwo.");
+  });
+  it("the text service doesn't wait for the further texts (Command Chat refreshes right after the first); the conversation stays held until they're done", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const more = fakeMoreTexts();
+    let go!: () => void;
+    more.deps.sleep = vi.fn(() => new Promise<void>(resolve => { go = resolve; }));
+    const { agent } = live({ runTurn: fakeTurn({ text: twoTexts }), moreTexts: more.deps });
+    const b = binding();
+    await (await agent.choose(b))!(replyInput(b, conversation(["user", b.inboundText])));
+    await agent.finish("accepted");
+    expect(more.sent).toEqual([]);
+    let nextStarted = false;
+    const next = acquireSalesAgentLock(salesAgentMemoryKey({ sessionId: 41, customerPhone: "+13025550101", receivingPhoneNumberId: "PN-test" }), undefined, 5_000)
+      .then(release => { nextStarted = true; release(); });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(nextStarted).toBe(false);
+    await vi.waitFor(() => expect(more.deps.sleep).toHaveBeenCalled());
+    go();
+    await agent.settled(); await next;
+    expect(more.sent).toEqual(["Want me to check a day for you?"]);
+    expect(nextStarted).toBe(true);
+  });
+  it("first text uncertain: its memory keeps only the first text", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const more = fakeMoreTexts();
+    const { agent, store } = live({ runTurn: fakeTurn({ text: twoTexts }), moreTexts: more.deps });
+    const b = binding();
+    await (await agent.choose(b))!(replyInput(b, conversation(["user", b.inboundText])));
+    await agent.finish("uncertain");
+    expect(more.sent).toEqual([]);
+    expect(store.get().memory.turns[0].reply).toBe("Hi Rosa! A 2 bed 1 bath standard cleaning is $239.");
+  });
+  it("the first text not recorded as sent: no further texts", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const more = fakeMoreTexts({ firstId: null });
+    const { agent, store } = live({ runTurn: fakeTurn({ text: twoTexts }), moreTexts: more.deps });
+    const b = binding();
+    await (await agent.choose(b))!(replyInput(b, conversation(["user", b.inboundText])));
+    await agent.finish("accepted"); await agent.settled();
+    expect(more.sent).toEqual([]);
+    expect(store.get().memory.turns[0].reply).toBe("Hi Rosa! A 2 bed 1 bath standard cleaning is $239.");
+  });
+  it("a booking confirmation is always one text", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const more = fakeMoreTexts();
+    const runTurn = vi.fn(async (input: SalesAgentTurnInput) => {
+      const reply = await fakeTurn({ bookRaw: { n: 77 } })(input);
+      return { ...reply, text: "You're booked! MIB-77\n---\nPay here" };
+    });
+    const { agent } = live({ runTurn, moreTexts: more.deps });
+    const b = binding();
+    const plan = await (await agent.choose(b))!(replyInput(b, conversation(["user", b.inboundText])));
+    expect(plan.replyText).toBe("You're booked! MIB-77\n---\nPay here");
+    await agent.finish("accepted"); await agent.settled();
+    expect(more.deps.firstTextId).not.toHaveBeenCalled();
+  });
+  it("the next text: its own earlier texts (each one) are recognised, a staff text after them is a note", () => {
+    const memory = emptyMemory();
+    memory.turns.push({ text: 1, customer: "hi", reply: "One.\n---\nTwo.", intent: null, exchange: [] });
+    const history = [{ from: "customer" as const, text: "hi" }, { from: "agent" as const, text: "One." }, { from: "agent" as const, text: "Two." },
+      { from: "agent" as const, text: "Office here, call us anytime" }, { from: "customer" as const, text: "ok thanks" }];
+    const updated = withUnseenTexts(memory, history, 1);
+    expect(updated.turns).toHaveLength(1);
+    expect(updated.turns[0].reply).toBe("One.\n---\nTwo.\n\n[LeadFlow note: our team texted the customer:] Office here, call us anytime");
+    const plain = emptyMemory();
+    plain.turns.push({ text: 1, customer: "hi", reply: "One.", intent: null, exchange: [] });
+    expect(withUnseenTexts(plain, history.slice(0, 2).concat({ from: "customer", text: "ok" }), 1).turns[0].reply).toBe("One.");
+  });
+});
+
+describe("timing line (owner-approved 2026-12-15)", () => {
+  it("one [SalesAgent][Timing] line per text: each stage in ms, Quo message IDs, no message content", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => { lines.push(String(line)); });
+    let now = 10_000;
+    const more = fakeMoreTexts();
+    const runTurn = vi.fn(async (input: SalesAgentTurnInput) => {
+      const reply = await fakeTurn({ text: "Secret price $239.\n---\nAnother thought." })(input);
+      now += 4_000;
+      return { ...reply, ms: 4_000, steps: [{ kind: "model_call" as const, ms: 2_500, detail: {} }, { kind: "tool_call" as const, ms: 300, detail: { tool: "get_price" } },
+        { kind: "model_call" as const, ms: 1_200, detail: {} }, { kind: "check" as const, ms: 0, detail: { attempt: 1 } }] };
+    });
+    const { agent } = live({ runTurn, moreTexts: more.deps, nowMs: () => now });
+    const b = binding({ createdAt: 8_000, receivedAt: 9_000 });
+    await (await agent.choose(b))!(replyInput(b, conversation(["user", b.inboundText])));
+    now += 1_000;
+    await agent.finish("accepted"); await agent.settled();
+    const line = lines.find(entry => entry.startsWith("[SalesAgent][Timing] "))!;
+    expect(line).toBeTruthy();
+    expect(line).not.toMatch(/Secret|Another thought|How much/);
+    const data = JSON.parse(line.slice("[SalesAgent][Timing] ".length));
+    expect(data).toMatchObject({ session: 41, text: 1, outcome: "accepted", quoToLeadFlowMs: 1_000, leadFlowToSalespersonMs: 1_000, aiMs: 4_000,
+      aiCalls: [2_500, 1_200], tools: [{ tool: "get_price", ms: 300 }], rewrite: false, replyToFirstTextAcceptedMs: 1_000, firstTextAcceptedAfterMs: 6_000,
+      texts: 2, written: 2, firstTextId: "AC-out-1", stopped: null });
+    expect(data.moreTexts).toEqual([{ messageId: "AC-out-2", sendMs: 0 }]);
   });
 });
