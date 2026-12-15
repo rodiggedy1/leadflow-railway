@@ -96,9 +96,21 @@ describe("the switch: OFF unless staff turn it on", () => {
     expect(await salesAgentSwitchOn(async () => { throw new Error("db down"); })).toBe(false);
   });
 
-  it("the Settings default row is OFF and the switch is shown in Settings > General", () => {
-    expect(read("server/settingsRouter.ts")).toMatch(/key: "instinctSalesAgentNewCustomers",\n\s+value: "false",\n\s+label: "AI: new salesperson for new customers",[\s\S]{0,700}?fieldType: "toggle",/);
-    expect(read("client/src/pages/SettingsExactLive.tsx")).toContain('{ title: "AI salesperson", keys: ["instinctSalesAgentNewCustomers"] }');
+  it("the Settings default row is OFF and the switch is read and saved by admin staff only (like the other AI switches)", () => {
+    const router = read("server/settingsRouter.ts");
+    expect(router).toMatch(/key: "instinctSalesAgentNewCustomers",\n\s+value: "false",\n\s+label: "AI: new salesperson for new customers",[\s\S]{0,700}?fieldType: "toggle",/);
+    expect(router).toMatch(/salesAgentSwitch: adminAgentProcedure\.query\([\s\S]{0,300}?eq\(appSettings\.key, "instinctSalesAgentNewCustomers"\)[\s\S]{0,80}?return \{ enabled: row\?\.value === "true" \};/);
+    expect(router).toMatch(/setSalesAgentSwitch: adminAgentProcedure\.input\(z\.object\(\{ enabled: z\.boolean\(\) \}\)\)\.mutation\([\s\S]{0,300}?set\(\{ value: input\.enabled \? "true" : "false" \}\)\.where\(eq\(appSettings\.key, "instinctSalesAgentNewCustomers"\)\)/);
+    expect(router.match(/instinctSalesAgentNewCustomers/g)).toHaveLength(3);
+  });
+
+  it("Settings > General shows its own AI salesperson card first in the automation column (not the owner-login General card)", () => {
+    const page = read("client/src/pages/SettingsExactLive.tsx");
+    expect(page).toContain('<section className="settings-column"><SalesAgentSwitchLive /><AutopilotSwitchesLive />');
+    expect(page).toContain("trpc.settings.salesAgentSwitch.useQuery(undefined, { retry: false })");
+    expect(page).toContain("onClick={() => save.mutate({ enabled: !enabled })}");
+    expect(page).toContain("<b>AI: new salesperson for new customers</b>");
+    expect(page).not.toContain('keys: ["instinctSalesAgentNewCustomers"]');
   });
 });
 

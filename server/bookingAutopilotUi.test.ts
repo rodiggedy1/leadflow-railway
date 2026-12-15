@@ -33,7 +33,8 @@ describe("switches: one master and one per action, all ON from the start (owner,
     // Admin staff (agent login), like the other admin-only settings; shown as its own card on the General tab.
     expect(settings).toContain("autopilotSwitches: adminAgentProcedure.query(");
     expect(settings).toContain("setAutopilotSwitch: adminAgentProcedure\n    .input(z.object({ key: z.enum(AUTOPILOT_SWITCH_KEYS), enabled: z.boolean() }))");
-    expect(page).toContain("<section className=\"settings-column\"><AutopilotSwitchesLive />");
+    // The new salesperson's own switch card (owner-approved 2026-12-15) sits just above this one.
+    expect(page).toContain("<section className=\"settings-column\"><SalesAgentSwitchLive /><AutopilotSwitchesLive />");
     expect(page).toContain("trpc.settings.setAutopilotSwitch.useMutation(");
     // Release: no staging-only test path at all (the AI starts only after its reply to a customer is accepted).
     const run = readFileSync("server/instinct/bookingAutopilot.ts", "utf8");

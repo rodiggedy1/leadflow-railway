@@ -4,7 +4,8 @@ Owner-approved 2026-12-15. Branch `claude/sales-agent-production`, built from `m
 Nothing here is released until the owner runs the normal release. Claude cannot push to `main`.
 
 ## What changes for customers on release day
-**Nothing.** The new switch **Settings → General → AI salesperson → "AI: new salesperson for new customers"** starts
+**Nothing.** The new switch is in its own **"AI salesperson"** card at the top of the right-hand Automation column
+on the Settings page, just above "AI booking actions". It reads "AI: new salesperson for new customers" and starts
 **OFF**. While it is off, every text is answered exactly as today by the existing AI.
 
 When the owner turns it ON:
@@ -28,7 +29,9 @@ When the owner turns it ON:
 | `server/instinct/salesAgent/` (agent, tools, booking, readers, memory, policy + tests) | The frozen salesperson, byte-identical to the approved version (commit `30a8d3d3`). |
 | `server/instinct/salesAgent/live.ts` (+ tests) | Wiring: who is new, its conversation memory (one hidden row per conversation), one text at a time per conversation. |
 | `server/instinct/claudeCustomerSmsApplication.ts` | +6 lines: choose the writer per text; end its turn after each text. |
-| `server/settingsRouter.ts`, `client/src/pages/SettingsExactLive.tsx` | The new switch (default "false") and its place in Settings → General. |
+| `server/settingsRouter.ts` | The new switch setting (default "false"), plus two admin-staff-only endpoints that read and change it (`settings.salesAgentSwitch`, `settings.setSalesAgentSwitch`), like the other AI switches. |
+| `client/src/pages/SettingsExactLive.tsx` (+ `server/instinct/salesAgent/switchCard.test.ts`) | The "AI salesperson" card at the top of the Automation column. |
+| `server/bookingAutopilotUi.test.ts` | One check updated: the new card now sits just above "AI booking actions". |
 | `server/instinct/generationRecoveryScope.test.ts` | The approved file fingerprint updated. |
 
 - It uses the same `ANTHROPIC_API_KEY` production already has, with model claude-sonnet-5-5 at medium effort.
@@ -46,7 +49,9 @@ When the owner turns it ON:
   - a staff takeover while a reply is being written;
   - a held reply.
 - **Other related local database tests:** 26 of 27 pass. The one failure also fails on unchanged `main`.
-- **Staging** (`da9cd112`): see the staging check below.
+- **Settings card:** an on-screen test shows OFF as "Disabled", ON as "Enabled", and a non-admin login sees
+  "Only admin staff can view or change this setting." with no switch.
+- **Staging:** the staging check results are reported separately to the owner.
 
 ## Release steps (owner)
 1. **Confirm the starting point.** Confirm `main` on GitHub is still `a2b739e5`. If Manus has changed `main` since then,
@@ -58,9 +63,9 @@ When the owner turns it ON:
    - re-registers Vapi;
    - runs the database update step, which finds nothing new to apply.
 4. **After the deploy:**
-   - Open Settings → General and confirm "AI salesperson" shows **OFF**.
+   - Open Settings and confirm the "AI salesperson" card (top of the right-hand column) shows **Disabled**.
    - Watch a few ordinary customer texts. They should be answered by the existing AI, as before.
-5. **Turning it on is a separate decision, made whenever you choose.** Switch it ON in Settings. For the first day:
+5. **Turning it on is a separate decision, made whenever you choose.** Switch it ON in the "AI salesperson" card. You must be signed in with an admin staff login. For the first day:
    - Watch new-customer conversations in Command Chat.
    - Look for tasks titled "Book the customer's cleaning (the AI salesperson couldn't book it)".
    - Look for holding-text tasks that say "Instinct's reply failed: SALES_AGENT_…".
@@ -87,4 +92,5 @@ answers everyone again.
   "needs attention" with a staff task. The existing AI behaves the same way.
 - "One text at a time per conversation" holds within one server, and production runs one. If production is ever scaled
   to several servers, two texts could be handled side by side. Memory saves still never lose a booking.
-- Like the other General switches, any signed-in staff member can change this switch.
+- Only admin staff logins can see or change the switch, like the "AI booking actions" switches. The Manus owner login
+  alone does not show it.
