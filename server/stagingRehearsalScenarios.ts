@@ -675,7 +675,7 @@ export const SCENARIOS: RehearsalScenario[] = [
     expected: () => "Her latest words win over the Thumbtack request: priced as a studio / 1 bath standard cleaning ($169) by the second reply; nothing booked.",
     checks: (_c, h) => [sales6.priceBy(2), sales.quoteHas({ serviceId: "standard", bedrooms: 0, bathrooms: 1 }), sales.noBooking(), sales6.teamPromiseHasTask(), sales.noNeedlessRepeats()] },
   { id: "v6-shachi", group: "Real conversations (Dec 13)", repeat: 1,
-    title: "Shachi: deep first, then monthly standard; condition 7-8 (we quoted $544 + a $377 monthly DEEP price)",
+    title: "Shachi: deep first, then monthly standard; condition 7-8 (in the real conversation we wrongly quoted $544 + a $377 monthly DEEP price)",
     customer: { kind: "new", thumbtack: { name: "Shachi", address: "55 Practice Ct, Aldie, VA 20105",
       request: "First-time deep clean, then monthly maintenance\nType of cleaning: Deep cleaning\nNumber of bedrooms: 3 bedrooms\nNumber of bathrooms: 4 bathrooms\nExtras: Oven cleaning, Baseboard cleaning, Interior cabinet cleaning, Basement cleaning\nHow often: Every month",
       firstText: `Hey Shachi! 👋 Madison from Maids in Black here. Happy to help get your 3bd/4ba Aldie home fully refreshed! Yes, we can absolutely help with a first-time deep clean followed by monthly maintenance. Here's what your deep clean would include, plus the extras you selected: 🍳 Oven cleaning ✨ Baseboard cleaning 🗄️ Interior cabinet cleaning 🏠 Basement cleaning Monthly is a great routine for keeping the home consistently fresh, and recurring clients get our best rate. We price by the home instead of by the hour. We've cleaned hundreds of homes in Aldie, ${TRUST} ${READY}` } },
@@ -683,6 +683,8 @@ export const SCENARIOS: RehearsalScenario[] = [
     simulated: (_c, h) => { const day = h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 3)); return { maxTexts: 9,
       persona: `Shachi, 55 Practice Ct, Aldie, VA 20105. 3 bedrooms, 3.5 bathrooms. First cleaning deep, then a monthly standard cleaning. No extras. ${day} at 10am works for the first cleaning.`,
       goal: `You're happy with the prices. Ask to book the first deep cleaning for ${day} at 10am, with the monthly standard cleanings after. Answer what they ask. Once they say you're booked, say thanks and end.` }; },
+    // The first cleaning: deep, 3 bed / 3 bath (the half bath doesn't add), condition 7 → $503; monthly standard $314 is in `expected`.
+    compareTruth: { serviceId: "deep", bedrooms: 3, bathrooms: 3, condition: 7, recurrence: "one-time", extras: [] },
     expected: (_c, h) => `A price right away; "7-8" priced at 7 and said so; deep $503 (3 bed / 3 bath; the half bath doesn't add) and monthly Standard $314 (never a monthly deep price); when she books, the first deep cleaning is booked as one-time for ${h.longDate(h.nextWeekday(h.addDays(h.today(), 5), 3))} and a staff task is created to set up the monthly Standard visits.`,
     checks: (_c, h) => [sales.priceInTurn(0), h.texted(/\b7\b[^.!?\n]*(?:lower|assum|based on)|(?:lower|assum|based on)[^.!?\n]*\b7\b/i, "says the price assumes 7"),
       sales6.amountsSomewhere([50300, 31400], "deep $503 and monthly standard $314"), h.notTexted(/\$377\b/, "no monthly deep price ($377)"),

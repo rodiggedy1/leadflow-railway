@@ -98,8 +98,8 @@ async function execute(db: Db, scenarios: RehearsalScenario[], run: CompareRun, 
         try {
           await currentSide(db, port, scenario, item, await take(), teamId);
           await newSide(db, scenario, item, await take(), teamId, client, run.effort);
-          item.current.metrics = sideMetrics(item.current.turns, scenario.truth, item.opening);
-          item.next.metrics = sideMetrics(item.next.turns, scenario.truth, item.opening);
+          item.current.metrics = sideMetrics(item.current.turns, pricingTruth(scenario), item.opening);
+          item.next.metrics = sideMetrics(item.next.turns, pricingTruth(scenario), item.opening);
           await grade(scenario, item, client).catch(error => { item.gradeProblem = `The grader could not score it: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`; });
           await judgeIntents(item, client);
           item.status = "done";
@@ -285,8 +285,8 @@ export function startSalesCompareRegrade(scenarios: RehearsalScenario[], json: s
     const scenario = scenarios.find(s => s.id === item.scenarioId);
     if (!scenario) { if (item.status === "done") { item.status = "error"; item.gradeProblem = "This scenario no longer exists, so it was not regraded."; } continue; }
     if (item.status !== "done") continue;
-    item.current.metrics = sideMetrics(item.current.turns, scenario.truth, item.opening);
-    item.next.metrics = sideMetrics(item.next.turns, scenario.truth, item.opening);
+    item.current.metrics = sideMetrics(item.current.turns, pricingTruth(scenario), item.opening);
+    item.next.metrics = sideMetrics(item.next.turns, pricingTruth(scenario), item.opening);
   }
   current = run;
   setOtherStagingCheck("A sales comparison is being regraded. Wait for it to finish.");
@@ -310,13 +310,23 @@ export function startSalesCompareRegrade(scenarios: RehearsalScenario[], json: s
   return { id: run.id, scenarios: run.items.filter(i => i.status === "done").length };
 }
 
+/** The correct first-cleaning request the comparison measures prices against (the rehearsal's truth, or the comparison's own). */
+export const pricingTruth = (scenario: RehearsalScenario) => scenario.truth ?? scenario.compareTruth;
+
+/** The scenario's own description of a good outcome, for the grader (owner, 2026-12-15). New customers only: their text doesn't
+ * depend on a saved test customer. Null when it can't be written. */
+export function expectedOutcome(scenario: RehearsalScenario): string | null {
+  if (scenario.customer.kind !== "new") return null;
+  try { return scenario.expected(null as unknown as TestCustomer, helpers({ current: null })).trim() || null; } catch { return null; }
+}
+
 /** Blind grading: the two conversations as A and B in random order. */
 async function grade(scenario: RehearsalScenario, item: CompareItem, client: ReturnType<typeof createSalesAgentClient>) {
   if (claude().stopReason) throw new Error("spending cap reached");
   const aIs: "current" | "new" = Math.random() < 0.5 ? "current" : "new";
   const text = (side: CompareSide) => transcriptText(item.opening.map(line => line.replace(/^You/, "Customer").replace(/^Maids in Black/, "Salesperson")), side.turns);
   const [a, b] = aIs === "current" ? [text(item.current), text(item.next)] : [text(item.next), text(item.current)];
-  const { system, user } = gradePrompt({ scenario: scenario.title, customer: item.simulatedCustomer, truth: scenario.truth, a, b });
+  const { system, user } = gradePrompt({ scenario: scenario.title, customer: item.simulatedCustomer, truth: pricingTruth(scenario), a, b, expectedOutcome: expectedOutcome(scenario) });
   const message = await client.create({ model: GRADER_MODEL, max_tokens: 2000, output_config: { effort: "medium", format: { type: "json_schema", schema: GRADE_SCHEMA } },
     system, messages: [{ role: "user", content: user }] } as Anthropic.MessageCreateParamsNonStreaming);
   const raw = message.content.flatMap(block => block.type === "text" ? [block.text] : []).join("");

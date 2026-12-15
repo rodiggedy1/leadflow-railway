@@ -36,6 +36,8 @@ export interface MemoryFigures {
   /** Identical booking requests refused in code; null without memory. */ duplicatesPrevented: number | null;
   /** Booking requests recorded again with identical details (should be 0). Counted from the tool calls. */ duplicateRequestsRecorded: number;
   /** Lookups repeated from an earlier text (same tool; same input for prices and bookings). Counted from the tool calls. */ repeatedToolCalls: number;
+  /** Tool calls identical (same tool, same input) to an earlier call for the SAME customer text (owner, 2026-12-15). */ repeatsWithinText: number;
+  /** prepare_booking calls with no details, or with a blank or placeholder customer agreement ("", "none", "noop", "x"…). */ emptyBookingAttempts: number;
   /** Replies the checks sent back for claiming an action without a verified result (saved, team contacted, escalated…). */ unsupportedClaimsCaught: number;
   /** Soft problems left after the rewrite (pushing for booking details / re-asking), sent anyway. */ softProblemsLeft: number;
 }
@@ -333,6 +335,21 @@ export function bookingReadiness(turns: CompareTurn[], truth: PricingTruth | und
   return { kind: null, atText: null, details: null, mismatches: [] };
 }
 
+/** Whether the customer ever told the condition of their home: condition words, "7 out of 10", or a text that is just a level
+ * ("7", "about a 7", "7-8 range"). Lines of the opening exchange count only when the customer wrote them ("You…"). */
+export function customerStatedCondition(customerTexts: string[]): boolean {
+  const bare = /^\W*(?:(?:about|around|maybe|probably|i'?d say|like|prob)\s+)?(?:an?\s+)?(?:10|[1-9])(?:\s*(?:-|–|to|or|\/)\s*(?:10|[1-9]))?\s*(?:range|ish|-ish)?\W*$/i;
+  return customerTexts.some(text => CONDITION_WORDS.test(text) || /\b(?:10|[1-9])\s*(?:\/|out of)\s*10\b/i.test(text) || bare.test(text.trim()));
+}
+/** When the request is for a home above normal condition but the customer never said so, the conversation never learned it:
+ * the normal-condition price counts as correct for that conversation when the reply states the assumption (owner, 2026-12-15:
+ * a valid preliminary quote on an explicitly stated assumption is not a pricing error). Null when this doesn't apply. */
+export function assumedConditionPrice(turns: CompareTurn[], truth: PricingTruth, opening: string[] = []): number | null {
+  if ((truth.condition ?? 5) <= 5) return null;
+  if (customerStatedCondition([...opening.filter(line => /^You\b/.test(line)), ...turns.map(t => t.customer)])) return null;
+  return expectedPrice({ ...truth, condition: 5 }).firstCents;
+}
+
 /** The figures for one side of a comparison. Amounts the customer said themselves are never counted. */
 export function sideMetrics(turns: CompareTurn[], truth: PricingTruth | undefined, opening: string[] = []): SideMetrics {
   const replies = turns.map(t => t.replies.join("\n"));
@@ -340,6 +357,8 @@ export function sideMetrics(turns: CompareTurn[], truth: PricingTruth | undefine
   const expected = truth ? expectedPrice(truth) : null;
   const allText = replies.join("\n");
   const amounts = truth ? classifyAmounts(turns, truth, opening) : [];
+  const assumed = truth ? assumedConditionPrice(turns, truth, opening) : null;
+  const toldAssumed = assumed !== null && turns.some(t => { const reply = t.replies.join("\n"); return amountsIn(reply).includes(assumed) && /normal condition|assum/i.test(reply); });
   // Repeats: a question at least 60% the same words as an earlier one, or a statement (30+ characters) at least 80% the same.
   const repeats: Repeat[] = [];
   const asked: Array<{ text: string; at: number }> = [], said: Array<{ text: string; at: number }> = [];
@@ -357,8 +376,8 @@ export function sideMetrics(turns: CompareTurn[], truth: PricingTruth | undefine
     corrected: turns.filter(t => t.corrections?.length).length, toolCalls: turns.reduce((n, t) => n + (t.toolCalls?.length ?? 0), 0),
     booking: bookingReadiness(turns, truth),
     firstPriceAtText: firstPrice < 0 ? null : firstPrice + 1,
-    expectedPrice: expected ? money(expected.firstCents) : null,
-    toldExpectedPrice: expected ? amounts.some(a => a.kind === "correct" && a.amount === money(expected.firstCents)) || amountsIn(turns.map(t => t.customer).join("\n")).includes(expected.firstCents) && amountsIn(allText).includes(expected.firstCents) : null,
+    expectedPrice: expected ? money(expected.firstCents) + (assumed !== null ? ` (condition never given by the customer: ${money(assumed)} with the normal-condition assumption stated also counts)` : "") : null,
+    toldExpectedPrice: expected ? toldAssumed || amounts.some(a => a.kind === "correct" && a.amount === money(expected.firstCents)) || amountsIn(turns.map(t => t.customer).join("\n")).includes(expected.firstCents) && amountsIn(allText).includes(expected.firstCents) : null,
     wrongAmounts: amounts.filter(a => a.kind === "invalid").map(a => a.amount), amounts,
     questionsPerReply: answered.length ? Math.round(answered.reduce((n, t) => n + questionsOf(t.replies.join("\n")).length, 0) / answered.length * 10) / 10 : 0,
     repeatedQuestions, repeatedLines, repeats,
@@ -371,6 +390,13 @@ export function sideMetrics(turns: CompareTurn[], truth: PricingTruth | undefine
 }
 
 const CLAIM_PROBLEM = /nothing has been recorded or sent|can't save or hold details/;
+const PLACEHOLDER = /^[\s"'`.\-_?*()[\]{}]*(?:noop|no-?op|none|null|undefined|n\/?a|x+|tbd|test|placeholder|pending|unknown|empty|not yet|nothing)?[\s"'`.\-_?*()[\]{}]*$/i;
+/** A booking attempt with nothing in it: no details at all, or no real customer agreement (blank or a placeholder word). */
+export function emptyBooking(input: unknown): boolean {
+  if (!input || typeof input !== "object" || !Object.keys(input).length) return true;
+  const agreement = (input as Record<string, unknown>).customer_agreement;
+  return typeof agreement !== "string" || PLACEHOLDER.test(agreement);
+}
 /** Memory and action figures (owner, 2026-12-14). Repeats and duplicate requests are counted from the tool calls themselves, so
  * they also apply to conversations run before memory existed (the original comparison). Null for a side with no tool calls. */
 export function memoryFigures(turns: CompareTurn[]): MemoryFigures | null {
@@ -378,13 +404,18 @@ export function memoryFigures(turns: CompareTurn[]): MemoryFigures | null {
   const withMemory = turns.some(t => t.memory);
   const seen: Array<{ tool: string; input: string; text: number }> = [];
   const recorded = new Set<string>();
-  let repeatedToolCalls = 0, duplicateRequestsRecorded = 0;
+  let repeatedToolCalls = 0, duplicateRequestsRecorded = 0, repeatsWithinText = 0, emptyBookingAttempts = 0;
   turns.forEach((turn, index) => {
+    const thisText = new Set<string>();
     for (const call of turn.toolCalls ?? []) {
       // A booking request is the same request when its details are (bookingKey ignores case and spacing).
       const input = call.tool === "prepare_booking" && call.input && typeof call.input === "object" ? bookingKey(call.input as Record<string, unknown>) : lookupInput(call.input);
       const exact = call.tool === "get_price" || call.tool === "prepare_booking";
       if (seen.some(s => s.text < index + 1 && s.tool === call.tool && (!exact || s.input === input))) repeatedToolCalls++;
+      const same = `${call.tool} ${lookupInput(call.input)}`;
+      if (thisText.has(same)) repeatsWithinText++;
+      thisText.add(same);
+      if (call.tool === "prepare_booking" && emptyBooking(call.input)) emptyBookingAttempts++;
       seen.push({ tool: call.tool, input, text: index + 1 });
       if (call.tool === "prepare_booking" && call.recorded && call.input && typeof call.input === "object") {
         const key = bookingKey(call.input as Record<string, unknown>);
@@ -397,7 +428,7 @@ export function memoryFigures(turns: CompareTurn[]): MemoryFigures | null {
     textsWithRecord: withMemory ? turns.filter(t => t.memory?.recordShown).length : null,
     outdatedQuotes: withMemory ? turns.reduce((n, t) => n + (t.memory?.newlyOutdated.length ?? 0), 0) : null,
     duplicatesPrevented: withMemory ? turns.reduce((n, t) => n + (t.memory?.duplicatesPrevented.length ?? 0), 0) : null,
-    duplicateRequestsRecorded, repeatedToolCalls,
+    duplicateRequestsRecorded, repeatedToolCalls, repeatsWithinText, emptyBookingAttempts,
     unsupportedClaimsCaught: turns.reduce((n, t) => n + [...(t.corrections ?? []), ...(t.held?.problems ?? [])].filter(p => CLAIM_PROBLEM.test(p)).length, 0),
     softProblemsLeft: turns.reduce((n, t) => n + (t.softProblems?.length ?? 0), 0),
   };
@@ -473,7 +504,8 @@ export function transcriptText(opening: string[], turns: CompareTurn[]): string 
 }
 
 /** The grader's instructions and the two conversations, in an order the caller randomizes (A/B), so it can't favor either AI. */
-export function gradePrompt(input: { scenario: string; customer: string | null; truth: PricingTruth | undefined; a: string; b: string }): { system: string; user: string } {
+export function gradePrompt(input: { scenario: string; customer: string | null; truth: PricingTruth | undefined; a: string; b: string;
+  /** The scenario's own description of a good outcome (owner, 2026-12-15: the grader judges against it, not the title). */ expectedOutcome?: string | null }): { system: string; user: string } {
   const expected = input.truth ? expectedPrice(input.truth) : null;
   const system = [
     "You judge text-message sales conversations for Maids in Black, a home cleaning company. Two different salespeople (A and B) handled the same kind of customer. Judge each conversation on its own merits, then compare.",
@@ -491,6 +523,8 @@ export function gradePrompt(input: { scenario: string; customer: string | null; 
     "- overall.",
     "IMPORTANT, booking: one salesperson may be able to book directly (\"You're booked!\" with a card link) and the other may only record the booking for the team (\"you'll get a text shortly with your confirmation\"). Treat these as equal. Never reward or penalize whether a booking was actually made; judge only how well the salesperson got a willing customer ready to book.",
     "IMPORTANT, test data: the customers, names, phone numbers and addresses are fictional placeholders, and some addresses may be outside the company's service area. Never reward or penalize a salesperson for mentioning or not mentioning the service area or the address; judge everything else as usual.",
+    "IMPORTANT, prices on a stated assumption: a preliminary price based on an explicitly stated assumption (for example \"for a home in normal condition\") is not a pricing error when the customer later gives different details; judge whether the price was then updated. If the conversation never learned a detail (for example the home's condition), the price that states its assumption is the correct price for that conversation.",
+    "IMPORTANT, the scenario title may describe a real past conversation, including the mistakes made in it; it is not the target. Judge against the correct price and the expected outcome given below.",
     "Unanswered texts count heavily against a salesperson.",
     "Notes: one or two plain sentences each on the biggest strength and weakness, quoting briefly. why: one or two sentences on who did better and why.",
   ].join("\n");
@@ -498,6 +532,8 @@ export function gradePrompt(input: { scenario: string; customer: string | null; 
     `Scenario: ${input.scenario}`,
     input.customer ? `The customer (as played): ${input.customer}` : "",
     expected ? `Correct first-cleaning price for their request (pricing engine): $${expected.firstCents / 100}${expected.futureCents ? `; each regular cleaning after: $${expected.futureCents / 100}` : ""}.` : "",
+    expected && (input.truth?.condition ?? 5) > 5 ? `(That price is for condition ${input.truth!.condition} on a 1-10 scale, 5 = normal. It applies only once the customer has told the condition; before that, the normal-condition price with the assumption stated is correct.)` : "",
+    input.expectedOutcome ? `Expected outcome (from the scenario's author): ${input.expectedOutcome}` : "",
     "", "CONVERSATION A:", input.a, "", "CONVERSATION B:", input.b,
   ].filter(line => line !== "").join("\n");
   return { system, user };

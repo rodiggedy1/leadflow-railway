@@ -4,9 +4,9 @@
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
-import { REPLY_FORMAT, checkReply, readAnswer, runSalesAgentTurn, softProblems, type SalesAgentClient, type SalesAgentMessage } from "./agent";
+import { checkReply, readAnswer, runSalesAgentTurn, softProblems, type SalesAgentClient, type SalesAgentMessage } from "./agent";
 import {
-  bookingKey, currentAmounts, emptyMemory, knownDetails, markOutdatedQuotes, outdatedOnlyAmounts, quoteOption, recordDetails, renderRecord, replayTurns,
+  bookingKey, currentAmounts, emptyMemory, knownDetails, markOutdatedQuotes, optionLabel, outdatedOnlyAmounts, quoteOption, recordDetails, renderRecord, replayTurns,
   type SalesAgentMemory,
 } from "./memory";
 import { SALES_AGENT_POLICY } from "./policy";
@@ -20,7 +20,7 @@ const message = (content: Block[], stop: Anthropic.StopReason): Anthropic.Messag
   id: "msg_test", type: "message", role: "assistant", model: "test", content, stop_reason: stop, stop_sequence: null,
   usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as Anthropic.Usage,
 } as Anthropic.Message);
-const answer = (intent: string, reply: string) => message([{ type: "text", text: JSON.stringify({ intent, reply }), citations: null } as Block], "end_turn");
+const answer = (intent: string, reply: string) => message([{ type: "text", text: `Intent: ${intent}\n${reply}`, citations: null } as Block], "end_turn");
 let ids = 0;
 const use = (...calls: Array<[string, unknown]>) => message(calls.map(([name, input]) => ({ type: "tool_use", id: `tool_${ids++}`, name, input } as Block)), "tool_use");
 function scripted(...answers: Array<Anthropic.Message | Error>) {
@@ -107,6 +107,41 @@ describe("memory: quotes go out of date when the home details change", () => {
     const outdated = new Map(Array.from(outdatedOnlyAmounts(memory)).map(([c, q]) => [c, q.label]));
     expect(checkReply("It's $319.", currentAmounts(memory), NOW, { outdated })[0]).toMatch(/OUTDATED/);
     expect(renderRecord(memory, 4)).toMatch(/OUTDATED/);
+  });
+
+  it("missing information never overwrites established facts: a lookup without a condition keeps the condition-7 quote current (owner, 2026-12-15)", () => {
+    const memory = emptyMemory();
+    const q = (text: number, input: Record<string, unknown>, cents: number) =>
+      memory.quotes.push({ text, option: quoteOption(input), label: optionLabel(quoteOption(input)), firstCleaningCents: cents, amountsCents: [cents], outdated: null });
+    q(1, { service: "deep", bedrooms: 3, bathrooms: 2, condition: 7 }, 45900);
+    q(2, { service: "deep", bedrooms: 3, bathrooms: 2 }, 38300); // condition omitted: says nothing about the home
+    expect(markOutdatedQuotes(memory)).toEqual([]);
+    expect(memory.quotes.map(x => x.outdated)).toEqual([null, null]);
+    // the calculator's assumption is never written as a fact about the home
+    expect(memory.quotes[1].label).toMatch(/condition not given \(priced as normal\)/);
+    expect(renderRecord(memory, 3)).not.toMatch(/normal condition/);
+    // a newly STATED condition does outdate a quote priced without one
+    q(3, { service: "deep", bedrooms: 3, bathrooms: 2, condition: 8 }, 48000);
+    expect(markOutdatedQuotes(memory).map(x => x.text)).toEqual([1, 2]);
+    // and stating normal (5) keeps a quote that was priced as normal
+    const other = emptyMemory();
+    other.quotes.push({ text: 1, option: quoteOption({ service: "deep", bedrooms: 1, bathrooms: 1 }), label: "", firstCleaningCents: 22700, amountsCents: [22700], outdated: null });
+    other.quotes.push({ text: 2, option: quoteOption({ service: "deep", bedrooms: 1, bathrooms: 1, condition: 5 }), label: "", firstCleaningCents: 22700, amountsCents: [22700], outdated: null });
+    expect(markOutdatedQuotes(other)).toEqual([]);
+  });
+
+  it("Shachi-like: 3/4 at condition 7 and 8, then 3/3 with no condition — size change outdates, the record says the condition was not given", () => {
+    const memory = emptyMemory();
+    for (const [text, input, cents] of [[1, { service: "deep", bedrooms: 3, bathrooms: 4, condition: 7 }, 54400], [1, { service: "deep", bedrooms: 3, bathrooms: 4, condition: 8 }, 57000],
+      [2, { service: "deep", bedrooms: 3, bathrooms: 3 }, 41900]] as const) {
+      memory.quotes.push({ text, option: quoteOption(input), label: optionLabel(quoteOption(input)), firstCleaningCents: cents, amountsCents: [cents], outdated: null });
+      recordDetails(memory, text, input);
+    }
+    expect(markOutdatedQuotes(memory)).toHaveLength(2);
+    expect(memory.quotes[0].outdated).toBe("priced for 3 bed / 4 bath, condition 7; at text 2 the home details became 3 bed / 3 bath, condition not given (priced as normal)");
+    expect(memory.quotes[0].outdated).not.toMatch(/normal condition/);
+    // the condition the customer gave stays in the record (the omission is not recorded as a new value)
+    expect(knownDetails(memory).get("condition")!.map(d => d.value)).toEqual(["7", "8"]);
   });
 
   it("in a conversation: the old price is caught and the agent is told to use the current one", async () => {
@@ -257,24 +292,38 @@ describe("intent: an interpretation, used only to avoid pushing; clarification i
   });
 });
 
-describe("answer format: two small fields", () => {
-  it("the schema has only intent and reply", () => {
-    expect(Object.keys(REPLY_FORMAT.properties)).toEqual(["intent", "reply"]);
+describe("answer: plain text with an internal intent line (no enforced answer format, owner 2026-12-15)", () => {
+  it("reads the intent line and removes it from the reply", () => {
+    expect(readAnswer("Intent: question\nYes, we bring all supplies.")).toEqual({ intent: "question", reply: "Yes, we bring all supplies." });
+    expect(readAnswer("intent: ready_to_book\n\nGreat! What's your address?")).toEqual({ intent: "ready_to_book", reply: "Great! What's your address?" });
+    expect(readAnswer("**Intent:** Exploring prices\nIt's $319.")).toEqual({ intent: "exploring_prices", reply: "It's $319." });
+    expect(readAnswer("Intent - comparing options\nDeep is $383.")).toEqual({ intent: "comparing_options", reply: "Deep is $383." });
   });
-  it("reads the JSON answer, and plain text as the reply with no intent", () => {
-    expect(readAnswer('{"intent":"question","reply":"Yes!"}')).toEqual({ intent: "question", reply: "Yes!" });
-    expect(readAnswer('{"intent":"nonsense","reply":"Yes!"}')).toEqual({ intent: null, reply: "Yes!" });
+  it("the label never reaches the customer, wherever it is written", () => {
+    for (const raw of ["It's $319.\nIntent: considering", "Intent: considering. It's $319.", "It's $319. (intent: considering)", "Intent: unsure\nIt's $319.",
+      "[Intent: considering]\nIt's $319.", "Hi!\n\nIntent: considering\n\nIt's $319."]) {
+      const { reply } = readAnswer(raw);
+      expect(reply).not.toMatch(/intent/i);
+      expect(reply).toMatch(/It's \$319\./);
+    }
+    expect(readAnswer("Intent: unsure\nIt's $319.").intent).toBeNull();
+  });
+  it("no label: the intent is unknown and the text is the reply; ordinary words are untouched", () => {
     expect(readAnswer("Just text")).toEqual({ intent: null, reply: "Just text" });
+    expect(readAnswer("Our intention is a spotless home.")).toEqual({ intent: null, reply: "Our intention is a spotless home." });
+    expect(readAnswer('{"intent":"question","reply":"Yes!"}')).toEqual({ intent: "question", reply: "Yes!" });
   });
-  it("the request asks for the format; if the API refuses it, the reply goes on without it", async () => {
-    const refusal = Object.assign(new Error("400 output_config.format: not supported here"), { status: 400 });
-    const { client, requests } = scripted(refusal, message([{ type: "text", text: "We bring all supplies.", citations: null } as Block], "end_turn"));
-    const reply = await runSalesAgentTurn({ client, context: context(), history: [{ from: "customer", text: "supplies?" }], memory: emptyMemory() });
-    expect((requests[0] as any).output_config.format.type).toBe("json_schema");
-    expect((requests[1] as any).output_config.format).toBeUndefined();
-    expect(reply).toMatchObject({ outcome: "reply", text: "We bring all supplies.", intent: null });
+  it("the request carries no answer format; the intent still reaches the soft checks and memory", async () => {
+    const { replies, requests } = await converse([
+      { customer: "how much for 2 bed 1 bath?", answers: [use(["get_price", { service: "standard", bedrooms: 2, bathrooms: 1 }]), answer("exploring_prices", "It's $239.")] },
+    ]);
+    for (const request of requests[0]) expect((request as any).output_config).toEqual({ effort: "medium" });
+    expect(replies[0]).toMatchObject({ outcome: "reply", text: "It's $239.", intent: "exploring_prices" });
+    expect(replies[0].memory.turns[0]).toMatchObject({ reply: "It's $239.", intent: "exploring_prices" });
+    expect(SALES_AGENT_POLICY).toMatch(/Start your answer with one line, "Intent: "/);
+    expect(SALES_AGENT_POLICY).not.toMatch(/required format/);
   });
-  it("other errors are not hidden", async () => {
+  it("errors from the API are not hidden", async () => {
     const { client } = scripted(Object.assign(new Error("overloaded"), { status: 529 }));
     await expect(runSalesAgentTurn({ client, context: context(), history: [{ from: "customer", text: "hi" }], memory: emptyMemory() })).rejects.toThrow(/overloaded/);
   });

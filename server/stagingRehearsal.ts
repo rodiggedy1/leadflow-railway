@@ -56,6 +56,9 @@ export interface RehearsalScenario {
   simulated?: (c: TestCustomer, h: Helpers) => SimulatedCustomer;
   /** The customer's true request, when the scenario settles it: the quote must be for exactly this, at the price-list price. */
   truth?: PricingTruth;
+  /** Sales comparison only (owner, 2026-12-15): the correct first-cleaning request where `truth` would add a rehearsal check
+   * that doesn't fit (Shachi: deep first, then monthly standard). Ignored by the rehearsal. */
+  compareTruth?: PricingTruth;
 }
 interface Snapshot { bookings: any[]; jobs: any[]; series: any[] }
 

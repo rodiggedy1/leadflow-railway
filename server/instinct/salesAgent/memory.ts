@@ -91,26 +91,34 @@ export function quoteOption(input: Record<string, unknown>): QuoteOption {
 }
 export function optionLabel(o: QuoteOption): string {
   const size = o.hourly ? `${o.hourly.cleaners} cleaner(s) × ${o.hourly.hours} h` : `${o.bedrooms === 0 ? "studio" : `${o.bedrooms} bed`} / ${o.bathrooms} bath`;
-  const condition = o.condition === null ? "normal condition (assumed)" : `condition ${o.condition}`;
+  const condition = o.condition === null ? CONDITION_NOT_GIVEN : `condition ${o.condition}`;
   const extras = o.extras.length ? `, + ${o.extras.map(e => e.quantity > 1 ? `${e.id} ×${e.quantity}` : e.id).join(", ")}` : "";
   return `${o.service}, ${size}, ${condition}${extras}, ${o.frequency}`;
 }
-/** What makes two prices about the same home: the area's size and its condition (service, extras, frequency are options). */
-const homeKey = (o: QuoteOption) => o.hourly ? null : `${o.bedrooms}/${o.bathrooms}/${o.condition ?? 5}`;
-const homeText = (o: QuoteOption) => `${o.bedrooms === 0 ? "studio" : `${o.bedrooms} bed`} / ${o.bathrooms} bath, ${o.condition === null ? "normal condition" : `condition ${o.condition}`}`;
+/** A lookup without a condition is priced as normal by the calculator: an assumption, never a fact about the home
+ * (owner, 2026-12-15), so the record never calls it "normal condition". */
+const CONDITION_NOT_GIVEN = "condition not given (priced as normal)";
+/** The home's size (service, extras, frequency are options; the condition is compared separately, see stillCurrent). */
+const sizeKey = (o: QuoteOption) => o.hourly ? null : `${o.bedrooms}/${o.bathrooms}`;
+const homeText = (o: QuoteOption) => `${o.bedrooms === 0 ? "studio" : `${o.bedrooms} bed`} / ${o.bathrooms} bath, ${o.condition === null ? CONDITION_NOT_GIVEN : `condition ${o.condition}`}`;
+/** An earlier quote is still about the home of a later lookup when the size is the same and the later lookup either
+ * states the same condition or states none. Missing information never outdates earlier facts (owner, 2026-12-15): a
+ * lookup that omits the condition says nothing about it. A newly stated condition does outdate a quote priced without one. */
+const stillCurrent = (earlier: QuoteOption, later: QuoteOption) =>
+  sizeKey(earlier) === sizeKey(later) && (later.condition === null || later.condition === (earlier.condition ?? 5));
 
-/** Marks earlier quotes outdated when the latest priced text is about a different home (size or condition changed).
- * Returns the quotes newly marked. Quotes of the latest priced text are all current (a comparison may price several). */
+/** Marks earlier quotes outdated when the latest priced text is about a different home (size changed, or a different
+ * condition was stated). Returns the quotes newly marked. Quotes of the latest priced text are all current (a comparison
+ * may price several). */
 export function markOutdatedQuotes(memory: SalesAgentMemory): QuoteRecord[] {
-  const priced = memory.quotes.filter(q => homeKey(q.option) !== null);
+  const priced = memory.quotes.filter(q => sizeKey(q.option) !== null);
   if (!priced.length) return [];
   const latestText = Math.max(...priced.map(q => q.text));
   const latest = priced.filter(q => q.text === latestText);
-  const current = new Set(latest.map(q => homeKey(q.option)));
   const now = Array.from(new Set(latest.map(q => homeText(q.option)))).join(" or ");
   const marked: QuoteRecord[] = [];
   for (const quote of priced) {
-    if (quote.outdated || quote.text === latestText || current.has(homeKey(quote.option))) continue;
+    if (quote.outdated || quote.text === latestText || latest.some(l => stillCurrent(quote.option, l.option))) continue;
     quote.outdated = `priced for ${homeText(quote.option)}; at text ${latestText} the home details became ${now}`;
     marked.push(quote);
   }

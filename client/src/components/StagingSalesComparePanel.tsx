@@ -16,7 +16,7 @@ type Turn = { customer: string; simulated: boolean; replies: string[]; held?: { 
   usage?: (Tokens & { calls: Tokens[]; costUsd: { input: number; cacheRead: number; cacheWrite: number; output: number } }) | null };
 type Tokens = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 type MemoryFigures = { textsWithRecord: number | null; outdatedQuotes: number | null; duplicatesPrevented: number | null; duplicateRequestsRecorded: number;
-  repeatedToolCalls: number; unsupportedClaimsCaught: number; softProblemsLeft: number };
+  repeatedToolCalls: number; repeatsWithinText?: number; emptyBookingAttempts?: number; unsupportedClaimsCaught: number; softProblemsLeft: number };
 type IntentCheck = { total: number; matched: number; misses: Array<{ text: number; agent: string | null; acceptable: string[] }> };
 type Booking = { kind: "booked" | "ready" | null; atText: number | null; details: string | null; mismatches: string[] };
 type AmountKind = "correct" | "preliminary" | "alternative" | "other_size" | "invalid";
@@ -76,6 +76,7 @@ export function memoryTotals(items: Item[], side: "current" | "next") {
     textsWithRecord: withMemory.length ? `${sumMemory(x => x.textsWithRecord)}/${texts}` : null,
     outdatedQuotes: sumMemory(x => x.outdatedQuotes), duplicatesPrevented: sumMemory(x => x.duplicatesPrevented),
     duplicateRequestsRecorded: sum(x => x.duplicateRequestsRecorded), repeatedToolCalls: sum(x => x.repeatedToolCalls),
+    repeatsWithinText: sum(x => x.repeatsWithinText ?? 0), emptyBookingAttempts: sum(x => x.emptyBookingAttempts ?? 0),
     unsupportedClaimsCaught: sum(x => x.unsupportedClaimsCaught), softProblemsLeft: withMemory.length ? sum(x => x.softProblemsLeft) : null,
     intentAccuracy: total ? `${matched}/${total} (${Math.round(matched / total * 100)}%)` : null,
   };
@@ -114,6 +115,8 @@ const memoryRows = (items: Item[]): Array<[string, unknown, unknown]> => {
     ["Duplicate booking requests prevented in code", show(c, c.duplicatesPrevented), show(n, n.duplicatesPrevented)],
     ["Duplicate booking requests recorded (should be 0)", show(c, c.duplicateRequestsRecorded), show(n, n.duplicateRequestsRecorded)],
     ["Repeated tool calls (same lookup as an earlier text)", show(c, c.repeatedToolCalls), show(n, n.repeatedToolCalls)],
+    ["Identical tool calls within the same reply (should be 0)", show(c, c.repeatsWithinText), show(n, n.repeatsWithinText)],
+    ["Empty booking attempts (no details or no real agreement)", show(c, c.emptyBookingAttempts), show(n, n.emptyBookingAttempts)],
     ["Unsupported action claims caught by checks", show(c, c.unsupportedClaimsCaught), show(n, n.unsupportedClaimsCaught)],
     ["Pushing / re-asking left after rewrite (sent)", show(c, c.softProblemsLeft), show(n, n.softProblemsLeft)],
     ["Customer intent accuracy (vs independent judge)", "n/a", n.intentAccuracy ?? (n.applies ? "– (run before memory)" : "n/a")],
@@ -163,7 +166,7 @@ function sideLines(name: string, side: Side, opening: string[]): string[] {
       `checks caught ${m.corrected ?? 0}; tool calls ${m.toolCalls ?? 0}; ${m.averageSeconds}s avg, slowest ${m.slowestSeconds}s; $${m.costUsd.toFixed(3)}`,
       ...(m.amounts ?? []).map(a => `  Amount ${amountLine(a)}`), ...(m.repeats ?? []).map(r => `  Repeat: ${repeatLine(r)}`),
       `  Booking: ${bookingText(m.booking)}`,
-      ...(m.memory ? [`  Memory: repeated tool calls ${m.memory.repeatedToolCalls}; duplicate requests recorded ${m.memory.duplicateRequestsRecorded}; `
+      ...(m.memory ? [`  Memory: repeated tool calls ${m.memory.repeatedToolCalls}; identical calls within a reply ${m.memory.repeatsWithinText ?? "–"}; empty booking attempts ${m.memory.emptyBookingAttempts ?? "–"}; duplicate requests recorded ${m.memory.duplicateRequestsRecorded}; `
         + `unsupported claims caught ${m.memory.unsupportedClaimsCaught}${m.memory.textsWithRecord === null ? " (run before memory)" : `; outdated quotes ${m.memory.outdatedQuotes}; `
         + `duplicates prevented ${m.memory.duplicatesPrevented}; pushing/re-asking left ${m.memory.softProblemsLeft}`}`] : [])] : []),
     ...(side.problem ? [`  Problem: ${side.problem}`] : [])];

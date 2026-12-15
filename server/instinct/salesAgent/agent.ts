@@ -14,9 +14,13 @@
  * MEMORY (owner-approved design, 2026-12-14; ./memory): when the caller passes `memory`, earlier texts are replayed WITH
  * their tool calls and results, and a short LeadFlow record (verified prices with outdated ones marked, actions taken,
  * lookups made, the AI's own interpretations) comes with the new text. Duplicate booking requests are refused in code.
- * The reply comes with the AI's read of the customer's intent (a small two-field answer format); the intent is an
- * interpretation, used only for one soft check (don't push for booking details while the customer is undecided) and
- * for the report.
+ * The reply comes with the AI's read of the customer's intent: one "Intent: …" line that LeadFlow removes before the reply
+ * is used (it never reaches the customer); the intent is an interpretation, used only for one soft check (don't push for
+ * booking details while the customer is undecided) and for the report.
+ *
+ * NO ENFORCED ANSWER FORMAT (owner-approved 2026-12-15): the API-enforced JSON answer format was removed. Combined with
+ * the tools it made Claude repeat identical lookups and send empty booking calls instead of writing its reply (the
+ * 2026-12-15 comparison: identical repeats, "noop" agreements, empty inputs); the first version, without it, never did.
  *
  * LEAN DESIGN (owner-approved 2026-12-14, after the cost investigation; same model, effort, memory and checks):
  *  - the business facts (knowledge base, price list), the calendar and the customer's file (original request + history,
@@ -37,7 +41,7 @@ import {
   type DetailField, type SalesAgentMemory, type SalesIntent,
 } from "./memory";
 
-export const SALES_AGENT_NAME = "sales-agent-v3-lean";
+export const SALES_AGENT_NAME = "sales-agent-v4-plain-answer";
 export const SALES_AGENT_MODEL = "claude-sonnet-5-5";
 export const MAX_TOOL_ROUNDS = 4;
 export const MAX_TOOL_CALLS = 10;
@@ -114,15 +118,6 @@ export interface SalesAgentTurnInput {
   model?: string;
   trace?: SalesAgentTrace;
 }
-
-/** The reply's answer format: two fields only (owner: keep schemas small). */
-export const REPLY_FORMAT = {
-  type: "object", additionalProperties: false, required: ["intent", "reply"],
-  properties: {
-    intent: { type: "string", enum: [...SALES_INTENTS], description: "Your read of the customer right now: an interpretation, not a fact." },
-    reply: { type: "string", description: "The text message to send to the customer." },
-  },
-} as const;
 
 /** The live client: fixed Anthropic address, the SDK's automatic retries off (same settings as the current AI). */
 export function createSalesAgentClient(apiKey: string): SalesAgentClient {
@@ -300,13 +295,36 @@ export function softProblems(reply: string, input: { intent: SalesIntent | null;
   return problems;
 }
 
-/** Reads the two-field answer; a plain-text answer (format not applied) is the reply itself, with no intent. */
+/** A line that starts with the internal intent label ("Intent: considering"), whatever the label says. */
+const INTENT_LINE = /^[ \t>*_`"'[(-]*intent[ \t*_`]*[:=–—-][ \t]*(.*)$/i;
+/** A known label at the start of that line, so any reply text after it on the same line is kept. */
+const KNOWN_LABEL = /^[*_`"'[( \t]*(question|exploring[ _-]prices|comparing[ _-]options|considering|ready[ _-]to[ _-]book)\b[*_`"'\])]*[ \t]*[.;,:)\]–—-]?[ \t]*/i;
+/** The label anywhere else in the text ("Intent: considering." at the start of a sentence). */
+const INTENT_INLINE = /\bintent\s*[:=]\s*(?:question|exploring[ _-]prices|comparing[ _-]options|considering|ready[ _-]to[ _-]book)\b[)\].,;:]?[ \t]*/gi;
+const asIntent = (label: string): SalesIntent | null => {
+  const value = label.trim().toLowerCase().replace(/[*_`"'.\])]+$/g, "").replace(/^[*_`"'[(]+/, "").trim().replace(/[\s-]+/g, "_");
+  return isSalesIntent(value) ? value : null;
+};
+
+/** Reads the answer: the internal "Intent: …" line gives the AI's read and is removed, with any other trace of the label,
+ * so it never reaches the customer. No label (or an unknown one): the intent is unknown and the text is the reply. An answer
+ * written as {"intent","reply"} JSON is still read. */
 export function readAnswer(raw: string): { reply: string; intent: SalesIntent | null } {
   try {
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.reply === "string") return { reply: parsed.reply.trim(), intent: isSalesIntent(parsed.intent) ? parsed.intent : null };
+    if (parsed && typeof parsed.reply === "string") return { reply: readAnswer(parsed.reply).reply, intent: isSalesIntent(parsed.intent) ? parsed.intent : null };
   } catch { /* not JSON */ }
-  return { reply: raw.trim(), intent: null };
+  let intent: SalesIntent | null = null;
+  const withoutLines = raw.split("\n").map(line => {
+    const labelLine = INTENT_LINE.exec(line);
+    if (!labelLine) return line;
+    const known = KNOWN_LABEL.exec(labelLine[1]);
+    if (!known) return ""; // an unknown label: drop the whole line
+    intent ??= asIntent(known[1]);
+    return labelLine[1].slice(known[0].length); // keep any reply text written after the label
+  }).join("\n");
+  const reply = withoutLines.replace(INTENT_INLINE, match => { intent ??= asIntent(match.replace(/^[^:=]*[:=]/, "")); return ""; });
+  return { reply: reply.replace(/\n{3,}/g, "\n\n").trim(), intent };
 }
 
 /** The messages of one call, with a cache marker on the newest block (not stored: one moving marker, never accumulating).
@@ -377,7 +395,6 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
   const context: SalesAgentContext = { ...input.context, customerTexts,
     actions: { recorded: (kind, key) => { const found = findRecordedAction(memory, kind, key); return found ? { text: found.text } : null; } } };
   const exchange: Anthropic.MessageParam[] = [];
-  let useFormat = true;
   trace("context", { model, effort: input.effort ?? "medium", historyMessages: input.history.length, systemChars: SALES_AGENT_POLICY.length,
     memory: { earlierTexts: memory.turns.length, quotes: memory.quotes.length, actions: memory.actions.length } });
 
@@ -389,22 +406,12 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
       const overLimit = round >= MAX_TOOL_ROUNDS || toolCalls >= MAX_TOOL_CALLS;
       const toolsOff = round > MAX_TOOL_ROUNDS;
       const callStarted = Date.now();
-      const params = () => ({
+      // No enforced answer format (2026-12-15): the reply is plain text with one internal "Intent:" line (readAnswer).
+      const response = await input.client.create({
         model, max_tokens: MAX_TOKENS, system, tools, messages: withNewestCached(messages),
-        output_config: { effort: input.effort ?? "medium", ...(useFormat ? { format: { type: "json_schema", schema: REPLY_FORMAT } } : {}) },
+        output_config: { effort: input.effort ?? "medium" },
         ...(toolsOff ? { tool_choice: { type: "none" as const } } : {}),
-      }) as Anthropic.MessageCreateParamsNonStreaming;
-      let response: Anthropic.Message;
-      try {
-        response = await input.client.create(params());
-      } catch (error) {
-        // If the API refuses the answer format, carry on without it (the reply is then plain text and the intent is unknown).
-        const message = error instanceof Error ? error.message : String(error);
-        if (!useFormat || (error as { status?: number })?.status !== 400 || !/format|json_schema|output_config/i.test(message)) throw error;
-        useFormat = false;
-        trace("format_fallback", { reason: message.slice(0, 300) });
-        response = await input.client.create(params());
-      }
+      } as Anthropic.MessageCreateParamsNonStreaming);
       modelCalls++;
       callUsage.push({ inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens,
         cacheReadTokens: response.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0 });

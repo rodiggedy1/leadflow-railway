@@ -206,6 +206,62 @@ describe("sales comparison: memory, duplicate actions and intent (owner, 2026-12
   });
 });
 
+describe("sales comparison: stated assumptions, expected pricing and reflex calls (owner, 2026-12-15)", () => {
+  const quick = { serviceId: "deep", bedrooms: 3, bathrooms: 2, condition: 7, extras: [] }; // $459; $383 at normal condition
+  const call = (tool: string, input: unknown, recorded = false) => ({ tool, input, result: "{}", recorded });
+
+  it("condition never given: the normal-condition price counts as correct only when the assumption is stated", () => {
+    expect(expectedPrice(quick).firstCents).toBe(45900);
+    const stated = sideMetrics([turn("How much for a deep clean of a 3 bed 2 bath?", "A deep cleaning is $383 for a home in normal condition.")], quick);
+    expect(stated.toldExpectedPrice).toBe(true);
+    expect(stated.expectedPrice).toMatch(/^\$459 \(condition never given by the customer: \$383/);
+    // no assumption stated: not counted
+    expect(sideMetrics([turn("How much for a deep clean of a 3 bed 2 bath?", "A deep cleaning is $383.")], quick).toldExpectedPrice).toBe(false);
+    // the customer told the condition: only the condition-7 price is correct
+    for (const said of ["7", "about a 7", "7-8 range", "it's pretty dirty", "7 out of 10"]) {
+      const m = sideMetrics([turn("How much for a deep clean of a 3 bed 2 bath?", "How does it compare to normal?"), turn(said, "It's $383 for normal condition.")], quick);
+      expect([said, m.toldExpectedPrice, m.expectedPrice]).toEqual([said, false, "$459"]);
+    }
+    expect(sideMetrics([turn("3 bed 2 bath deep?", "It's $459 at condition 7.")], quick).toldExpectedPrice).toBe(true);
+    // a request at normal condition is unchanged
+    expect(sideMetrics([turn("3 bed 2 bath?", "It's $319.")], truth).expectedPrice).toBe("$319");
+  });
+
+  it("Shachi: the comparison measures deep $503 (3/3 at condition 7), the title says $377 was the mistake, the grader gets the expected outcome", async () => {
+    const { expectedOutcome, pricingTruth } = await import("./stagingSalesCompare");
+    const shachi = SCENARIOS.find(s => s.id === "v6-shachi")!;
+    expect(shachi.truth).toBeUndefined(); // the rehearsal's own checks are unchanged
+    expect(expectedPrice(pricingTruth(shachi)!).firstCents).toBe(50300);
+    expect(shachi.title).toMatch(/wrongly quoted .*\$377/);
+    expect(expectedOutcome(shachi)).toMatch(/deep \$503.*monthly Standard \$314.*never a monthly deep price/);
+    const { system, user } = gradePrompt({ scenario: shachi.title, customer: null, truth: pricingTruth(shachi), a: "A", b: "B", expectedOutcome: expectedOutcome(shachi) });
+    expect(user).toMatch(/Correct first-cleaning price for their request \(pricing engine\): \$503\./);
+    expect(user).toMatch(/condition 7 .* only once the customer has told the condition/);
+    expect(user).toMatch(/Expected outcome \(from the scenario's author\): .*\$314/);
+    expect(system).toMatch(/preliminary price based on an explicitly stated assumption .* is not a pricing error/);
+    expect(system).toMatch(/title may describe a real past conversation, including the mistakes made in it; it is not the target/);
+    // other scenarios keep their own truth; existing customers get no expected text (it depends on a saved customer)
+    const quickPrice = SCENARIOS.find(s => s.id === "sales5-quick-price")!;
+    expect(pricingTruth(quickPrice)).toBe(quickPrice.truth);
+    const existing = SCENARIOS.find(s => s.customer.kind !== "new")!;
+    expect(expectedOutcome(existing)).toBeNull();
+  });
+
+  it("counts identical calls within one reply and empty booking attempts", () => {
+    const price = { service: "deep", bedrooms: 3, bathrooms: 2 };
+    const real = { service: "deep", bedrooms: 3, bathrooms: 2, frequency: "one-time", customer_agreement: "yes please book it" };
+    const turns = [
+      turn("price?", "$383", { toolCalls: [call("get_price", price), call("get_price", { ...price }), call("get_price", price), call("prepare_booking", {}), call("prepare_booking", { customer_agreement: "noop" })] }),
+      turn("book it", "Your request is in.", { toolCalls: [call("get_price", price), call("prepare_booking", { ...real, customer_agreement: "" }), call("prepare_booking", { ...real, customer_agreement: "none" }),
+        call("prepare_booking", { ...real, customer_agreement: "x" }), call("prepare_booking", real, true)] }),
+    ];
+    const figures = memoryFigures(turns)!;
+    expect(figures.repeatsWithinText).toBe(2); // the 2nd and 3rd identical get_price of text 1 (text 2's is a repeat from an earlier text)
+    expect(figures.emptyBookingAttempts).toBe(5);
+    expect(figures.repeatedToolCalls).toBeGreaterThan(0);
+  });
+});
+
 describe("sales comparison: scope and safety", () => {
   afterEach(() => setOtherStagingCheck(null));
 
