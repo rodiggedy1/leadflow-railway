@@ -1,12 +1,12 @@
 /**
- * Sales agent memory + intent (owner-approved 2026-12-14): offline tests. No internet, no keys, no database.
- * Claude is replaced by scripted answers.
+ * Sales agent memory (owner-approved 2026-12-14; simplified 2026-12-15: no record, no intent label, no style checks):
+ * offline tests. No internet, no keys, no database. Claude is replaced by scripted answers.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
-import { checkReply, readAnswer, runSalesAgentTurn, softProblems, type SalesAgentClient, type SalesAgentMessage } from "./agent";
+import { checkReply, readAnswer, runSalesAgentTurn, type SalesAgentClient, type SalesAgentMessage } from "./agent";
 import {
-  bookingKey, currentAmounts, emptyMemory, knownDetails, markOutdatedQuotes, optionLabel, outdatedOnlyAmounts, quoteOption, recordDetails, renderRecord, replayTurns,
+  bookingKey, currentAmounts, emptyMemory, knownDetails, markOutdatedQuotes, optionLabel, outdatedOnlyAmounts, quoteOption, recordDetails, replayTurns,
   type SalesAgentMemory,
 } from "./memory";
 import { SALES_AGENT_POLICY } from "./policy";
@@ -21,6 +21,8 @@ const message = (content: Block[], stop: Anthropic.StopReason): Anthropic.Messag
   usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as Anthropic.Usage,
 } as Anthropic.Message);
 const answer = (intent: string, reply: string) => message([{ type: "text", text: `Intent: ${intent}\n${reply}`, citations: null } as Block], "end_turn");
+/** A reply exactly as the simplified salesperson writes it: just the text (no intent line). */
+const plain = (reply: string) => message([{ type: "text", text: reply, citations: null } as Block], "end_turn");
 let ids = 0;
 const use = (...calls: Array<[string, unknown]>) => message(calls.map(([name, input]) => ({ type: "tool_use", id: `tool_${ids++}`, name, input } as Block)), "tool_use");
 function scripted(...answers: Array<Anthropic.Message | Error>) {
@@ -70,10 +72,12 @@ describe("memory: duplicate business actions are refused in code", () => {
     expect(memory.actions.map(a => a.status)).toEqual(["recorded", "duplicate_prevented"]);
     expect(replies[1].memoryReport.duplicatesPrevented).toHaveLength(1);
     expect(replies[1].bookingProposal).toBeNull(); // nothing new recorded
-    // The second text saw its own earlier tool call and result, and the record says it is done.
+    // No memory loss without the record (2026-12-15): the second text sees its own earlier tool call and its result
+    // (recorded), replayed exactly as it was, and the code refuses the duplicate whatever the AI does.
     const second = JSON.stringify(requests[1][0].messages);
     expect(second).toMatch(/prepare_booking/);
-    expect(second).toMatch(/Booking request RECORDED for the team at text 1/);
+    expect(second).toMatch(/\\"recorded\\":true/);
+    expect(second).not.toMatch(/LeadFlow conversation record/);
     // The tool told Claude it was a duplicate.
     expect(JSON.stringify(requests[1][1].messages.at(-1))).toMatch(/already recorded at text 1/);
   });
@@ -85,7 +89,6 @@ describe("memory: duplicate business actions are refused in code", () => {
       { customer: "actually make it Thursday", answers: [use(["prepare_booking", { ...booking, date: "2026-12-17" }]), answer("ready_to_book", "Updated: your request is now for Thursday.")] },
     ]);
     expect(memory.actions.map(a => [a.status, a.replacesText])).toEqual([["recorded", null], ["recorded", 1]]);
-    expect(renderRecord(memory, 3)).toMatch(/replaces the request of text 1/);
   });
 
   it("booking keys ignore spacing and case of the same details", () => {
@@ -106,7 +109,6 @@ describe("memory: quotes go out of date when the home details change", () => {
     expect(Array.from(currentAmounts(memory))).toEqual([23900]);
     const outdated = new Map(Array.from(outdatedOnlyAmounts(memory)).map(([c, q]) => [c, q.label]));
     expect(checkReply("It's $319.", currentAmounts(memory), NOW, { outdated })[0]).toMatch(/OUTDATED/);
-    expect(renderRecord(memory, 4)).toMatch(/OUTDATED/);
   });
 
   it("missing information never overwrites established facts: a lookup without a condition keeps the condition-7 quote current (owner, 2026-12-15)", () => {
@@ -119,7 +121,6 @@ describe("memory: quotes go out of date when the home details change", () => {
     expect(memory.quotes.map(x => x.outdated)).toEqual([null, null]);
     // the calculator's assumption is never written as a fact about the home
     expect(memory.quotes[1].label).toMatch(/condition not given \(priced as normal\)/);
-    expect(renderRecord(memory, 3)).not.toMatch(/normal condition/);
     // a newly STATED condition does outdate a quote priced without one
     q(3, { service: "deep", bedrooms: 3, bathrooms: 2, condition: 8 }, 48000);
     expect(markOutdatedQuotes(memory).map(x => x.text)).toEqual([1, 2]);
@@ -194,22 +195,19 @@ describe("memory: lookups, replay and the record", () => {
     expect(reads).toBe(1);
   });
 
-  it("replay alternates customer / AI correctly and ends with our reply; the new text comes with the record", async () => {
+  it("replay alternates customer / AI correctly and ends with our reply; the new text comes only with the time it arrived (no record)", async () => {
     const { requests } = await converse([
-      { customer: "how much for 3 bed 2 bath?", answers: [use(["get_price", { service: "standard", bedrooms: 3, bathrooms: 2 }]), answer("exploring_prices", "It's $319.")] },
-      { customer: "and deep?", answers: [answer("comparing_options", "Deep is $383? let me check"), answer("comparing_options", "I can check deep for you.")] },
+      { customer: "how much for 3 bed 2 bath?", answers: [use(["get_price", { service: "standard", bedrooms: 3, bathrooms: 2 }]), plain("It's $319.")] },
+      { customer: "and deep?", answers: [plain("Deep is $383? let me check"), plain("I can check deep for you.")] },
     ]);
     const roles = requests[1][0].messages.map(m => m.role);
     expect(roles).toEqual(["user", "assistant", "user", "assistant", "user"]);
     const last = requests[1][0].messages.at(-1)!.content as Anthropic.TextBlockParam[];
-    expect(last[0].text).toMatch(/VERIFIED \(LeadFlow tools\)/);
-    expect(last[0].text).toMatch(/YOUR EARLIER INTERPRETATIONS \(not verified facts/);
-    expect(last[0].text).toMatch(/Your read of their intent: text 1: exploring prices/);
-    expect(last[1].text).toBe("and deep?");
-  });
-
-  it("the record says plainly when nothing has been done", () => {
-    expect(renderRecord(emptyMemory(), 1)).toMatch(/No booking request recorded\. Nothing else has been done for this customer: no notes saved, no team contacted/);
+    expect(last.map(block => block.text)).toEqual(["[Received Monday, December 14, 10:00 AM (New York)]", "and deep?"]);
+    const sent = JSON.stringify(requests[1][0]);
+    expect(sent).not.toMatch(/LeadFlow conversation record|VERIFIED \(LeadFlow tools\)|INTERPRETATIONS|read of their intent|Intent:/);
+    // The earlier price is still there for the AI: the get_price call and its result, replayed exactly.
+    expect(JSON.stringify(requests[1][0].messages)).toMatch(/tool_result.*\$319/);
   });
 
   it("details: the AI's interpretations, with changes kept in order (not a one-time default)", () => {
@@ -220,7 +218,6 @@ describe("memory: lookups, replay and the record", () => {
     const known = knownDetails(memory);
     expect(known.get("bedrooms")!.map(d => d.value)).toEqual(["3", "2"]);
     expect(known.has("frequency")).toBe(false);
-    expect(renderRecord(memory, 4)).toMatch(/bedrooms 3 \(text 1\) → 2 \(text 3\)/);
   });
 
   it("a held reply is remembered as not sent", () => {
@@ -261,34 +258,34 @@ describe("never claim an action without a verified result", () => {
   });
 });
 
-describe("intent: an interpretation, used only to avoid pushing; clarification is allowed", () => {
-  const none = new Map();
-  it("pushing for booking details while the customer is only exploring is flagged", () => {
-    expect(softProblems("It's $319. What's your address and which day works?", { intent: "exploring_prices", customerText: "how much for 3 bed 2 bath", known: none }).join(" "))
-      .toMatch(/not ready to book.*address/);
-  });
-  it("answering a question the customer asked is not pushing (dates, coverage)", () => {
-    expect(softProblems("Yes, we cover Bethesda. What's your address so I can double check the zip?", { intent: "question", customerText: "do you serve Bethesda?", known: none })).toEqual([]);
-    expect(softProblems("We clean Monday to Saturday. Which day were you thinking?", { intent: "exploring_prices", customerText: "do you have anything next week?", known: none })).toEqual([]);
-  });
-  it("a customer ready to book can be asked for everything", () => {
-    expect(softProblems("Great! What's your address and full name?", { intent: "ready_to_book", customerText: "let's do it", known: none })).toEqual([]);
-  });
-  it("re-asking a known detail is flagged; a confirmation, a changed detail or the customer bringing it up is not", () => {
-    const one = new Map([["bedrooms", [{ value: "3", text: 1 }]]]) as any;
-    const two = new Map([["bedrooms", [{ value: "3", text: 1 }, { value: "2", text: 2 }]]]) as any;
-    expect(softProblems("How many bedrooms is it?", { intent: "considering", customerText: "ok sounds good", known: one }).join(" ")).toMatch(/already have it/);
-    expect(softProblems("Just to confirm, how many bedrooms is it?", { intent: "considering", customerText: "ok sounds good", known: one })).toEqual([]);
-    expect(softProblems("How many bedrooms is it?", { intent: "considering", customerText: "ok sounds good", known: two })).toEqual([]);
-    expect(softProblems("How many bedrooms are we cleaning?", { intent: "considering", customerText: "it's just the basement", known: one })).toEqual([]);
-  });
-  it("a soft problem gets one rewrite; if it remains, the reply is still sent and the problem recorded", async () => {
+describe("no style checks (owner, 2026-12-15): the salesperson's judgment is not second-guessed", () => {
+  it("inviting a customer to book while they're still exploring is sent as written, with no rewrite", async () => {
     const { replies } = await converse([
       { customer: "how much is a cleaning for 2 bed 1 bath?", answers: [use(["get_price", { service: "standard", bedrooms: 2, bathrooms: 1 }]),
-        answer("exploring_prices", "It's $239. What's your address?"), answer("exploring_prices", "It's $239. And your address?")] },
+        plain("It's $239. What day works for you? I'll just need your address and name to set it up.")] },
     ]);
-    expect(replies[0]).toMatchObject({ outcome: "reply", intent: "exploring_prices", problems: [] });
-    expect(replies[0].softProblems.join(" ")).toMatch(/address/);
+    expect(replies[0]).toMatchObject({ outcome: "reply", text: "It's $239. What day works for you? I'll just need your address and name to set it up.", problems: [], softProblems: [] });
+    expect(replies[0].modelCalls).toBe(2); // the price lookup and the reply: no rewrite call
+  });
+  it("asking again for a detail, or a long reply, is sent as written", async () => {
+    const long = `It's $239 for your 2 bedroom home. ${"We bring everything we need and your card isn't charged until the cleaning is done. ".repeat(4)}How many bedrooms was it again?`;
+    const { replies } = await converse([
+      { customer: "2 bed 1 bath, how much?", answers: [use(["get_price", { service: "standard", bedrooms: 2, bathrooms: 1 }]), plain("It's $239.")] },
+      { customer: "ok sounds good", answers: [plain(long)] },
+    ]);
+    expect(long.length).toBeGreaterThan(320);
+    expect(replies[1]).toMatchObject({ outcome: "reply", text: long, problems: [], softProblems: [] });
+    expect(replies[1].modelCalls).toBe(1);
+  });
+  it("the hard checks still send a reply back once: an invented price is never sent", async () => {
+    const { replies, requests } = await converse([
+      { customer: "how much for 2 bed 1 bath?", answers: [use(["get_price", { service: "standard", bedrooms: 2, bathrooms: 1 }]),
+        plain("It's $199."), plain("It's $239 for a standard cleaning.")] },
+    ]);
+    expect(replies[0]).toMatchObject({ outcome: "reply", text: "It's $239 for a standard cleaning.", problems: [] });
+    expect(JSON.stringify(requests[0].at(-1)!.messages.at(-1))).toMatch(/don't match any current price from the tools: \$199/);
+    const held = await converse([{ customer: "how much?", answers: [plain("It's $199."), plain("Still $199.")] }]);
+    expect(held.replies[0]).toMatchObject({ outcome: "held" });
   });
 });
 
@@ -313,14 +310,14 @@ describe("answer: plain text with an internal intent line (no enforced answer fo
     expect(readAnswer("Our intention is a spotless home.")).toEqual({ intent: null, reply: "Our intention is a spotless home." });
     expect(readAnswer('{"intent":"question","reply":"Yes!"}')).toEqual({ intent: "question", reply: "Yes!" });
   });
-  it("the request carries no answer format; the intent still reaches the soft checks and memory", async () => {
+  it("the request carries no answer format and asks for no intent label (owner, 2026-12-15)", async () => {
     const { replies, requests } = await converse([
-      { customer: "how much for 2 bed 1 bath?", answers: [use(["get_price", { service: "standard", bedrooms: 2, bathrooms: 1 }]), answer("exploring_prices", "It's $239.")] },
+      { customer: "how much for 2 bed 1 bath?", answers: [use(["get_price", { service: "standard", bedrooms: 2, bathrooms: 1 }]), plain("It's $239.")] },
     ]);
     for (const request of requests[0]) expect((request as any).output_config).toEqual({ effort: "medium" });
-    expect(replies[0]).toMatchObject({ outcome: "reply", text: "It's $239.", intent: "exploring_prices" });
-    expect(replies[0].memory.turns[0]).toMatchObject({ reply: "It's $239.", intent: "exploring_prices" });
-    expect(SALES_AGENT_POLICY).toMatch(/Start your answer with one line, "Intent: "/);
+    expect(replies[0]).toMatchObject({ outcome: "reply", text: "It's $239.", intent: null });
+    expect(replies[0].memory.turns[0]).toMatchObject({ reply: "It's $239.", intent: null });
+    expect(SALES_AGENT_POLICY).not.toMatch(/intent/i);
     expect(SALES_AGENT_POLICY).not.toMatch(/required format/);
   });
   it("errors from the API are not hidden", async () => {
@@ -339,7 +336,7 @@ describe("owner business decisions (2026-12-14) in the tools and instructions", 
     // Not offered proactively: a default price shows only weekly / every two weeks / monthly.
     const plain = (await runSalesAgentTool("get_price", { service: "standard", bedrooms: 3, bathrooms: 2 }, context())).output as any;
     expect(plain.regularCleaning.map((r: any) => r.frequency)).toEqual(["weekly", "biweekly", "monthly"]);
-    expect(SALES_AGENT_POLICY).toMatch(/every two weeks/i);
+    expect(salesReference().text).toMatch(/one-time, weekly, every two weeks or monthly.*Every 3 or 4 weeks only if they ask \(priced like monthly\)/);
   });
   it("arrival: two-hour windows plus the exact 8:30 AM start", async () => {
     const calendar = calendarReference(NOW);
@@ -348,10 +345,9 @@ describe("owner business decisions (2026-12-14) in the tools and instructions", 
   });
   it("inside appliances are paid extras for every service; price only the area being cleaned", async () => {
     const reference = salesReference().text;
-    const list = JSON.parse(reference.split("# Price list (LeadFlow pricing engine)\n")[1]);
-    expect(list.includedNotExtras).toMatch(/Inside appliances.*paid extras for every service/);
-    expect(list.howPricesWork.join(" ")).toMatch(/only the area being cleaned/);
-    expect(reference).toMatch(/These rules win over the company facts above:.*paid extras for every service/);
+    expect(reference).toMatch(/Paid extras, for every service including deep and move-out: Inside Cabinets \$50, Inside Fridge \$45, Inside Oven \$45/);
+    expect(reference).not.toMatch(/inside cabinets and drawers|inside appliances included/i); // the old knowledge-base contradiction is gone
+    expect(SALES_AGENT_POLICY).toMatch(/Price only the rooms being cleaned; a half bath doesn't count as a bathroom/);
     const deepWithFridge = (await runSalesAgentTool("get_price", { service: "deep", bedrooms: 2, bathrooms: 1, extras: [{ id: "inside-fridge", quantity: 1 }] }, context())).output as any;
     expect(deepWithFridge.extrasTotal).not.toBe("$0");
   });

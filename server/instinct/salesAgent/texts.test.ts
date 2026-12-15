@@ -3,10 +3,16 @@
  * each further text, and the instructions written as judgment. Offline: no internet, no keys, no database.
  */
 import { describe, expect, it, vi } from "vitest";
+import { runSalesAgentTool, type SalesAgentReaders } from "./tools";
 import { conversationStopReason, sendMoreTexts, type MoreTextsDeps, type MoreTextsTarget } from "./moreTexts";
 import { SALES_AGENT_POLICY } from "./policy";
 import { SALES_AGENT_TOOLS } from "./tools";
-import { LONG_TEXT_CHARS, MAX_TEXTS, splitTexts, textShapeProblems } from "./texts";
+import * as texts from "./texts";
+import { MAX_TEXTS, splitTexts } from "./texts";
+import { salesReference } from "./tools";
+
+const NOW = Date.parse("2026-12-14T15:00:00Z");
+const readers: SalesAgentReaders = { leadRequest: async () => null, customerCard: async () => null, upcomingVisits: async () => [] };
 
 describe("splitting a reply into texts", () => {
   it("no break: one text, exactly as written", () => {
@@ -21,11 +27,8 @@ describe("splitting a reply into texts", () => {
   it(`at most ${MAX_TEXTS} texts: anything after goes into the last one`, () => {
     expect(splitTexts("a\n---\nb\n---\nc\n---\nd")).toEqual(["a", "b", "c\n\nd"]);
   });
-  it("shape check: more than 3 texts, or one text too long for a text message, asks for a shorter reply", () => {
-    expect(textShapeProblems("Short.\n---\nAlso short.")).toEqual([]);
-    expect(textShapeProblems("a\n---\nb\n---\nc\n---\nd")[0]).toMatch(/4 separate texts; use at most 3/);
-    expect(textShapeProblems("x".repeat(LONG_TEXT_CHARS + 1))[0]).toMatch(/too long for a text message \(321 characters\)/);
-    expect(textShapeProblems("x".repeat(LONG_TEXT_CHARS))).toEqual([]);
+  it("no shape check any more (owner, 2026-12-15): how long to write is the salesperson's judgment", () => {
+    expect(Object.keys(texts).sort()).toEqual(["MAX_TEXTS", "splitTexts"]);
   });
 });
 
@@ -94,58 +97,74 @@ describe("sending the further texts", () => {
   });
 });
 
-describe("the instructions: a salesperson who texts, not a script (owner, 2026-12-15)", () => {
-  it("judgment, not a sequence; short natural texts; prices promptly without a price list", () => {
-    expect(SALES_AGENT_POLICY).toMatch(/There's no order to follow and no checklist to get through/);
-    expect(SALES_AGENT_POLICY).toMatch(/Ask a question when you genuinely need to know something or it moves things forward, not in every text/);
-    expect(SALES_AGENT_POLICY).toMatch(/When they ask the price, answer promptly/);
-    expect(SALES_AGENT_POLICY).toMatch(/Give one price for what you recommend; compare options or mention extras only when they ask or it genuinely helps them choose/);
-    expect(SALES_AGENT_POLICY).toMatch(/never pack everything you know into one message/);
-    expect(SALES_AGENT_POLICY).toMatch(/Put a line with only --- between texts\. At most 3, and only when it reads better that way, never to fit in more information/);
+describe("the instructions: judgment, not a script (owner, 2026-12-15: the fundamental simplification)", () => {
+  it("a role, how we like to sell, what must be exactly right, and examples of judgment", () => {
+    expect(SALES_AGENT_POLICY).toMatch(/^You're the salesperson for Maids in Black/);
+    expect(SALES_AGENT_POLICY).toMatch(/We hired you for your judgment, so there's no script\./);
+    expect(SALES_AGENT_POLICY).toMatch(/\n# What must always be exactly right\n/);
+    expect(SALES_AGENT_POLICY).toMatch(/\n# Examples\nThese show the kind of judgment we like, not words to reuse: every customer is different, so say it your own way\./);
+    expect(SALES_AGENT_POLICY.match(/<example>/g)).toHaveLength(3);
+    expect(SALES_AGENT_POLICY).toMatch(/If you'd naturally send two or three separate texts, put a line with only --- between them\./);
   });
-  it("sells before it quotes, unless they ask the price (owner, 2026-12-15)", () => {
-    const pricing = SALES_AGENT_POLICY.split("\n").find(line => line.startsWith("- When they ask the price"))!;
-    expect(pricing).toMatch(/^- When they ask the price, answer promptly; never hold it back or make them earn it\./);
-    expect(pricing).toMatch(/If they ask before you know the home's condition, price it for normal condition and say so briefly\./);
-    expect(pricing).toMatch(/make them want to hire us, not just tell them what we charge/);
-    expect(pricing).toMatch(/Having enough details to work out a price doesn't mean it's the right time to give it: use your sales judgment/);
-    expect(pricing).toMatch(/recommend the service that fits and why in a few words, and give the price as part of that recommendation/);
-    expect(pricing).toMatch(/One-time or regular is how often they want cleaning, not the kind of cleaning they need\./);
-    expect(pricing).toMatch(/If they're clearly price shopping or in a hurry, price sooner\./);
-    // the old wording that let it quote as soon as it could, and the encouragement to compare prices, are gone
-    expect(SALES_AGENT_POLICY).not.toMatch(/ask only for what you truly need to price it/);
-    expect(SALES_AGENT_POLICY).not.toMatch(/If you don't know the home's condition, the price is for normal condition/);
-    expect(SALES_AGENT_POLICY).not.toMatch(/in parallel/);
-    expect(SALES_AGENT_POLICY).toMatch(/If you compare options, call get_price for each one\./);
-    const getPrice = SALES_AGENT_TOOLS.find(tool => tool.name === "get_price")!;
-    expect(getPrice.description).not.toMatch(/parallel/);
-    expect(getPrice.description).toMatch(/Call it whenever you state, compare or change a price\./);
-    // no mandatory questions or fixed order were added
-    expect(SALES_AGENT_POLICY).toMatch(/There's no order to follow and no checklist to get through/);
+  it("sells before it quotes unless they ask the price, and may invite them to book without waiting to be told they're ready", () => {
+    expect(SALES_AGENT_POLICY).toMatch(/If someone asks the price, tell them right away; a direct question deserves a direct answer\./);
+    expect(SALES_AGENT_POLICY).toMatch(/no rush to quote just because you could/);
+    expect(SALES_AGENT_POLICY).toMatch(/Ask for the business\. When it feels right, invite them to book; they don't have to say they're ready first\./);
+    expect(SALES_AGENT_POLICY).toMatch(/Never pressure anyone\./);
+    // booking itself still needs their clear agreement
+    expect(SALES_AGENT_POLICY).toMatch(/their clear agreement to book a specific option\. Inviting them to book isn't agreement; their yes is\./);
+  });
+  it("no intent labels, record, mandatory stages or style rules", () => {
+    expect(SALES_AGENT_POLICY).not.toMatch(/intent|ready_to_book|exploring_prices|conversation record|LeadFlow record/i);
     expect(SALES_AGENT_POLICY).not.toMatch(/\b(always|must) ask\b/i);
+    expect(SALES_AGENT_POLICY).not.toMatch(/no emojis|At most 3|Usually a sentence or two|corporate filler/);
   });
-  it("the old lines that made it long and robotic are gone", () => {
-    expect(SALES_AGENT_POLICY).not.toMatch(/Ask only for the missing booking details, together in one short text/);
-    expect(SALES_AGENT_POLICY).not.toMatch(/Give a price as soon as you know the service and the size/);
-    expect(SALES_AGENT_POLICY).not.toMatch(/Show the value of regular cleaning once/);
-    expect(SALES_AGENT_POLICY).not.toMatch(/bullet symbols unless listing/);
-    expect(SALES_AGENT_POLICY).not.toMatch(/Usually 1–4 short sentences/);
+  it("the examples quote exactly what the pricing engine charges for those homes", async () => {
+    const price = async (input: Record<string, unknown>) => ((await runSalesAgentTool("get_price", input, { nowMs: NOW, readers })).output as any).firstCleaning;
+    expect(await price({ service: "standard", bedrooms: 2, bathrooms: 2 })).toBe("$269");
+    expect(await price({ service: "standard", bedrooms: 0, bathrooms: 1 })).toBe("$169");
+    expect(await price({ service: "deep", bedrooms: 4, bathrooms: 3 })).toBe("$503");
+    expect(await price({ service: "standard", bedrooms: 4, bathrooms: 3 })).toBe("$419");
+    for (const line of ["standard, 2 bed / 2 bath with get_price: $269", "That would be $269 for your home.", "standard, studio / 1 bath with get_price: $169",
+      "our standard cleaning is $169", "$503 for a deep clean", "you look up standard with get_price: $419", "and that's $419"]) expect(SALES_AGENT_POLICY).toContain(line);
   });
-  it("the accuracy, booking and business rules are unchanged", () => {
+  it("the hard rules stay", () => {
     for (const rule of [
-      "Every fact you state about prices, the customer's history, dates or the company must come from",
-      "an actual quote comes only from get_price",
-      "Quote the tool's numbers exactly; never add, discount or round.",
-      "Your one action is prepare_booking",
-      "Never promise a price match or a discount.",
-      "To book we need the date, a time (one of our arrival options from the calendar, or a preferred time), the full address including city, and their name.",
-      "call prepare_booking with their exact words of agreement",
-      "A request from a lead site (like Thumbtack) is a request for a quote, not a booking.",
-      "A half bathroom doesn't count as a bathroom",
-      "Don't offer every three or four weeks",
-      "Hourly service is only for customers who ask for it.",
-      "give them our office phone number from the company facts and stop selling",
-      "Messages marked [LeadFlow check] come from our system",
+      "the only exact prices are the ones get_price returns. Look one up before you state a price, quote it exactly, and look again if anything changes",
+      "Price only the rooms being cleaned; a half bath doesn't count as a bathroom. Never promise a discount or a price match.",
+      "never say a time is open or available",
+      "To book we need the date, an arrival time from the calendar, the full address with city, their name, and their clear agreement to book a specific option.",
+      "Then call prepare_booking and tell them what its result says happens next. Don't say they're booked unless it returned booked: true.",
+      "A quote request from a lead site like Thumbtack is not agreement to book.",
+      "prepare_booking is the only thing you can do. You can't hold a spot, send links, save notes or contact the team, so don't say you did or will.",
+      "say only what the company knowledge below, the calendar, this customer's file or a tool result tells you. If you don't know, say so and give our office number, (202) 888-5362.",
+      "Messages marked [LeadFlow ...] come from our system, not the customer.",
     ]) expect(SALES_AGENT_POLICY).toContain(rule);
+    const agreement = (SALES_AGENT_TOOLS.find(tool => tool.name === "prepare_booking")!.input_schema.properties as any).customer_agreement.description;
+    expect(agreement).toMatch(/The customer's own words agreeing to book, copied exactly from their texts/);
+  });
+});
+
+describe("the company knowledge (owner-approved 2026-12-15): established facts only, read from the pricing engine", () => {
+  const knowledge = salesReference().text;
+  it("one consistent sheet: inside appliances and cabinets are paid extras for every service", () => {
+    expect(knowledge).toMatch(/Paid extras, for every service including deep and move-out: Inside Cabinets \$50, Inside Fridge \$45, Inside Oven \$45/);
+    expect(knowledge).not.toMatch(/inside (cabinets|appliances|the fridge|the oven)[^.\n]*included/i);
+    expect(knowledge).toMatch(/Deep cleaning is a total reset: everything in a standard cleaning plus hard-to-reach spots and hidden grime, baseboards, window sills and light fixtures/);
+  });
+  it("services we don't book by text go to the office; hourly and every 3 or 4 weeks only on request", () => {
+    expect(knowledge).toMatch(/office, Airbnb, event and post-renovation cleaning, but those aren't booked by text: give the office number/);
+    expect(knowledge).toMatch(/Hourly cleaning only if they ask for it: \$70 per cleaner per hour/);
+    expect(knowledge).toMatch(/Every 3 or 4 weeks only if they ask \(priced like monthly\)/);
+  });
+  it("every company fact is one the existing knowledge base states (no new claims)", async () => {
+    const { MAIDS_IN_BLACK_KNOWLEDGE_BASE: kb } = await import("../../knowledgeBase");
+    for (const fact of ["over 10,000 happy clients", "5-star rated", "5028 Wisconsin Ave #109", "support@maidsinblacksupport.com", "Langley",
+      "200% Happy Clean Guarantee", "within 1–2 business days", "full refund", "bonded and insured", "background checked", "5+ years", "1,000+ homes",
+      "lowest turnover rates", "two cleaners", "About 1 hour per bedroom", "same cleaners", "professional-grade", "eco-friendly", "If you prefer specific products",
+      "No deposit", "charged only **after**", "Does not accept cash or checks", "Tips are appreciated but never required", "leave a key or provide access instructions",
+      "at least 24 hours in advance", "Late cancellations may", "Same-day service is available based on availability", "landlord/property manager standards",
+      "Baseboards, window sills, and light fixtures", "Office Cleaning", "AirBnB Cleaning", "Post-Renovation Cleaning", "Event Cleaning"]) expect(kb).toContain(fact);
+    expect(knowledge).not.toMatch(/pet-safe|Right for|price match|discount code/i);
   });
 });

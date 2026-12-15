@@ -62,14 +62,16 @@ describe("sales agent tools: prices come only from the existing pricing engine",
     expect(SALES_AGENT_TOOLS.map(tool => tool.name)).toEqual(["get_price", "prepare_booking"]);
   });
 
-  it("business facts up front: company facts, every bedroom price, all 9 extras and the rules; amounts are verified", () => {
+  it("company knowledge up front (2026-12-15): verified facts, all 9 extras and how pricing works; its amounts are verified", () => {
     const reference = salesReference();
+    expect(reference.text).toMatch(/^# Company knowledge/);
     expect(reference.text).toMatch(/200% Happy Clean Guarantee/);
-    const list = JSON.parse(reference.text.split("# Price list (LeadFlow pricing engine)\n")[1]);
-    expect(list.basePrices).toHaveLength(8);
-    expect(list.paidExtras).toHaveLength(9);
-    expect(list.howPricesWork.join(" ")).toMatch(/weekly 20%, every two weeks 15%, monthly 10%/);
-    expect(reference.amountsCents.length).toBeGreaterThan(10);
+    expect(reference.text).toMatch(/20% weekly, 15% every two weeks, 10% monthly/);
+    for (const extra of ["Inside Cabinets $50", "Inside Fridge $45", "Inside Oven $45", "Interior Windows $10 per window", "Basement $60",
+      "One Hour of Organizing $70 per hour", "Laundry $25 per load", "Wipe Walls $20 per room", "Sweep Garage $30"]) expect(reference.text).toContain(extra);
+    expect(reference.amountsCents.sort((a, b) => a - b)).toEqual([1000, 2000, 2500, 3000, 4500, 4500, 5000, 6000, 7000, 7000]);
+    // No exact prices to add up by hand: every quote comes from get_price.
+    expect(reference.text).not.toMatch(/Price list|basePrices|per bathroom/);
   });
 
   it("calendar: today's date and weekday from New York time; dates only, never availability; the time goes with each text", () => {
@@ -220,7 +222,7 @@ describe("sales agent turn (scripted Claude)", () => {
     expect(reply.verifiedAmountsCents).toEqual(expect.arrayContaining([31900, 27100]));
     // Cached: instructions + business facts, then today's calendar + customer file; the tools carry no marker; the newest
     // message carries the moving marker; the tool result goes back to Claude.
-    expect(requests[0].system).toMatchObject([{ text: expect.stringMatching(/Company facts[\s\S]*Price list/), cache_control: { type: "ephemeral" } },
+    expect(requests[0].system).toMatchObject([{ text: expect.stringMatching(/^You're the salesperson[\s\S]*# Company knowledge/), cache_control: { type: "ephemeral" } },
       { text: expect.stringMatching(/Monday, December 14[\s\S]*# Calendar[\s\S]*customer's file/), cache_control: { type: "ephemeral" } }]);
     expect((requests[0].tools as any[]).some(tool => tool.cache_control)).toBe(false);
     expect(JSON.stringify(requests[1].messages.at(-1))).toMatch(/tool_result.*\$319/);

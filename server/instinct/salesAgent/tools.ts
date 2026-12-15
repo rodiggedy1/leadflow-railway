@@ -4,8 +4,8 @@
  *
  * LEAN DESIGN (owner-approved 2026-12-14, after the cost investigation): facts that don't depend on the AI's choices are
  * given to it up front instead of as lookups, so it never spends a Claude call fetching (or re-fetching) them:
- *  - salesReference(): the business knowledge base (MAIDS_IN_BLACK_KNOWLEDGE_BASE) and the price list (the pricing
- *    engine's own constants); the same for every conversation, so it is cached across all of them;
+ *  - salesReference(): the salesperson's company knowledge (./knowledge: verified company facts, with prices read from the
+ *    pricing engine's own constants); the same for every conversation, so it is cached across all of them;
  *  - calendarReference(): the next 14 days in New York time (upcomingCallDays) and our arrival options. Dates only;
  *  - readCustomerFile(): the Thumbtack request saved when the lead came in and the customer's history with us
  *    (readThumbtackRequest, readCustomerCard, upcomingVisits), read ONCE when the conversation starts.
@@ -29,17 +29,13 @@
  * (SalesAgentContext), so the agent can only ever read the records of the person it is texting.
  */
 import {
-  PUBLIC_BOOKING_BATHROOM_UNIT_PRICE,
-  PUBLIC_BOOKING_BEDROOM_BASE_PRICES,
-  PUBLIC_BOOKING_CONDITION_ADJUSTMENT_PER_LEVEL,
-  PUBLIC_BOOKING_HOURLY_RATE,
   PUBLIC_BOOKING_PRICED_EXTRAS,
   createPublicBookingPriceSnapshot,
 } from "../../../shared/publicBookingPricing";
-import { MAIDS_IN_BLACK_KNOWLEDGE_BASE } from "../../knowledgeBase";
 import { previewCallBookingQuote, upcomingCallDays } from "../callBookingQuote";
 import { bookingKey, optionLabel, quoteOption } from "./memory";
 import type { SalesAgentBooker, SalesAgentBooking } from "./booking";
+import { salesKnowledge } from "./knowledge";
 
 export type SalesAgentToolName = "get_price" | "prepare_booking";
 
@@ -174,32 +170,6 @@ function priceOption(raw: HomeInput): SalesAgentToolResult {
   };
 }
 
-function priceList(): SalesAgentToolResult {
-  const amounts: number[] = [PUBLIC_BOOKING_BATHROOM_UNIT_PRICE * 100, PUBLIC_BOOKING_HOURLY_RATE * 100];
-  const bases = Object.entries(PUBLIC_BOOKING_BEDROOM_BASE_PRICES).map(([bedrooms, dollars]) => { amounts.push(dollars * 100);
-    return { home: bedrooms === "0" ? "studio" : `${bedrooms} bedroom`, standardBaseBeforeBathrooms: `$${dollars}` }; });
-  const extras = Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS).map(([id, extra]) => { amounts.push(extra.unitPrice * 100);
-    return { id, extra: extra.label, price: `$${extra.unitPrice}${extra.quantityUnit ? ` per ${extra.quantityUnit}` : ""}` }; });
-  return {
-    output: {
-      howPricesWork: [
-        `Standard cleaning = the home's base price + $${PUBLIC_BOOKING_BATHROOM_UNIT_PRICE} per bathroom (half baths don't count).`,
-        "Deep cleaning and move-in/move-out cleaning cost 20% more than standard.",
-        `Condition: normal (5) or better has no surcharge; each level above 5 adds ${Math.round(PUBLIC_BOOKING_CONDITION_ADJUSTMENT_PER_LEVEL * 100)}% to the first cleaning.`,
-        "Regular cleaning: the first cleaning is full price; every cleaning after it is discounted: weekly 20%, every two weeks 15%, monthly 10%.",
-        "Every 3 weeks or every 4 weeks: not offered, but possible if the customer asks; priced at the monthly rate (get_price with that frequency).",
-        "Price only the area being cleaned (its bedrooms and bathrooms), not the whole property.",
-        `Hourly service (only on request): $${PUBLIC_BOOKING_HOURLY_RATE} per cleaner per hour.`,
-        "Always use get_price for an exact total; do not add these up yourself.",
-      ],
-      basePrices: bases,
-      paidExtras: extras,
-      includedNotExtras: "Deep and move-out cleanings include baseboards, window sills and light fixtures. Inside appliances (fridge, oven), inside cabinets, interior windows and the other extras listed here are paid extras for every service, at these prices.",
-    },
-    amountsCents: amounts,
-  };
-}
-
 /** The time now in New York ("Monday, December 14, 10:00 AM (New York)"). */
 export function nowLabel(nowMs: number): string {
   const time = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(nowMs));
@@ -214,16 +184,10 @@ export function calendarReference(nowMs: number) {
     note: "These are dates and our arrival options, not availability. Treat a requested day and time as the customer's preference." };
 }
 
-const PRICING_AND_BOOKING = "These rules win over the company facts above: prices, paid extras and what each service includes come from the price list and get_price (the pricing engine). Inside appliances and cabinets are paid extras for every service. Arrival: two-hour windows or an exact 8:30 AM start (the calendar). Offer one-time, weekly, every two weeks and monthly cleaning.";
-
-/** The business facts given up front (the same for every conversation): the knowledge base and the price list. The price
- * list's amounts are verified amounts a reply may state. */
+/** The business facts given up front (the same for every conversation): the salesperson's company knowledge (./knowledge,
+ * owner-approved 2026-12-15). Its amounts are verified amounts a reply may state. */
 export function salesReference(): { text: string; amountsCents: number[] } {
-  const list = priceList();
-  return {
-    text: `# Company facts (LeadFlow knowledge base)\n${MAIDS_IN_BLACK_KNOWLEDGE_BASE.trim()}\n\n${PRICING_AND_BOOKING}\n\n# Price list (LeadFlow pricing engine)\n${JSON.stringify(list.output)}`,
-    amountsCents: list.amountsCents,
-  };
+  return salesKnowledge();
 }
 
 /** This customer's original request and history, read once when the conversation starts. Prices on their own past bookings

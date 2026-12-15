@@ -14,18 +14,20 @@
  * is HELD (in a live system: for staff), never sent as is.
  *
  * MEMORY (owner-approved design, 2026-12-14; ./memory): when the caller passes `memory`, earlier texts are replayed WITH
- * their tool calls and results, and a short LeadFlow record (verified prices with outdated ones marked, actions taken,
- * lookups made, the AI's own interpretations) comes with the new text. Duplicate booking requests are refused in code.
- * The reply comes with the AI's read of the customer's intent: one "Intent: …" line that LeadFlow removes before the reply
- * is used (it never reaches the customer); the intent is an interpretation, used only for one soft check (don't push for
- * booking details while the customer is undecided) and for the report.
+ * their exact tool calls and results (every verified price, every booking result), and the customer's file stays in the
+ * instructions. Duplicate booking requests are refused in code; outdated prices are caught by the after-reply check.
+ *
+ * SIMPLIFIED (owner-approved 2026-12-15, "the fundamental simplification"): the new text arrives as the customer wrote it,
+ * with only the time it was received; no LeadFlow record, no "Intent:" label asked for, and no soft style checks (asking
+ * for booking details, repeated questions, text length). Only the hard checks above can send a reply back for one rewrite.
+ * readAnswer still removes an "Intent:" line if one is ever written, so it can never reach a customer.
  *
  * NO ENFORCED ANSWER FORMAT (owner-approved 2026-12-15): the API-enforced JSON answer format was removed. Combined with
  * the tools it made Claude repeat identical lookups and send empty booking calls instead of writing its reply (the
  * 2026-12-15 comparison: identical repeats, "noop" agreements, empty inputs); the first version, without it, never did.
  *
  * LEAN DESIGN (owner-approved 2026-12-14, after the cost investigation; same model, effort, memory and checks):
- *  - the business facts (knowledge base, price list), the calendar and the customer's file (original request + history,
+ *  - the business facts (company knowledge, ./knowledge), the calendar and the customer's file (original request + history,
  *    read once per conversation) are given up front, in the cached instructions, instead of as lookups; only get_price
  *    and prepare_booking remain as tools;
  *  - the cache follows the conversation: besides the instructions and the earlier texts, the newest message of every call
@@ -35,17 +37,16 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { SALES_AGENT_POLICY } from "./policy";
-import { textShapeProblems } from "./texts";
 import { SALES_AGENT_TOOLS, calendarReference, nowLabel, readCustomerFile, runSalesAgentTool, salesReference, type SalesAgentContext } from "./tools";
 import type { SalesAgentBooking } from "./booking";
 import { upcomingCallDays } from "../callBookingQuote";
 import {
-  INTENT_LABELS, SALES_INTENTS, currentAmounts, emptyMemory, findRecordedAction, isSalesIntent, knownDetails, latestRecordedAction, lookupInput,
-  markOutdatedQuotes, optionLabel, outdatedOnlyAmounts, quoteOption, recordDetails, renderRecord, replayTurns,
-  type DetailField, type SalesAgentMemory, type SalesIntent,
+  currentAmounts, emptyMemory, findRecordedAction, isSalesIntent, latestRecordedAction, lookupInput,
+  markOutdatedQuotes, optionLabel, outdatedOnlyAmounts, quoteOption, recordDetails, replayTurns,
+  type SalesAgentMemory, type SalesIntent,
 } from "./memory";
 
-export const SALES_AGENT_NAME = "sales-agent-v4-plain-answer";
+export const SALES_AGENT_NAME = "sales-agent-v5-natural";
 export const SALES_AGENT_MODEL = "claude-sonnet-5-5";
 export const MAX_TOOL_ROUNDS = 4;
 export const MAX_TOOL_CALLS = 10;
@@ -84,7 +85,7 @@ export interface SalesAgentMemoryReport {
 export interface SalesAgentReply {
   outcome: "reply" | "held";
   text: string;
-  /** The AI's read of the customer's intent (an interpretation, not a fact). Null if it gave none. */
+  /** No longer asked for (2026-12-15): null unless the AI wrote an "Intent:" line anyway (removed from the text). */
   intent: SalesIntent | null;
   /** Amounts (cents) a reply may state now (current verified prices and the customer's own numbers). */
   verifiedAmountsCents: number[];
@@ -94,7 +95,7 @@ export interface SalesAgentReply {
   booking: { bookingId: number; publicBookingNumber: string; paymentUrl: string; created: boolean; replacedBookingIds: number[] } | null;
   /** Hard problems (the reply is held when any remain). */
   problems: string[];
-  /** Soft problems that remained after the one rewrite (the reply was still sent). */
+  /** Soft problems (none since 2026-12-15: the style checks were removed). Kept so callers and reports are unchanged. */
   softProblems: string[];
   /** The updated memory: pass it back in with the next text. */
   memory: SalesAgentMemory;
@@ -251,58 +252,6 @@ export function checkReply(text: string, allowedAmountsCents: ReadonlySet<number
   return problems;
 }
 
-// ── Soft checks (a rewrite is asked once; if they remain, the reply is still sent) ──
-const ASKS_FOR: Record<DetailField, RegExp> = {
-  service: /\b(?:standard|regular)\s+or\s+(?:a\s+)?deep\b|\bdeep\s+or\s+(?:a\s+)?(?:standard|regular)\b|\bwhat (?:type|kind) of (?:cleaning|clean|service)\b/i,
-  bedrooms: /\bhow many (?:bed|bedroom)s?\b/i,
-  bathrooms: /\bhow many (?:bath|bathroom)s?\b/i,
-  condition: /\b1\s*(?:to|-|–)\s*10\b|\bout of 10\b|\bwhat condition\b|\bhow (?:clean|dirty|messy)\b/i,
-  frequency: /\bhow often\b|\bone[- ]time or\b|\b(?:recurring|regular) or (?:a )?one\b/i,
-  date: /\b(?:which|what)\s+(?:day|date)\b|\bwhat day works\b|\bwhen would you like\b/i,
-  time: /\b(?:which|what)\s+(?:arrival\s+)?(?:window|time)\b|\bwhat time works\b|\bmorning or (?:the )?afternoon\b/i,
-  address: /\b(?:your|the)\s+(?:full\s+|service\s+|home\s+)?address\b/i,
-  name: /\b(?:your|the)\s+(?:full\s+|first and last\s+|last\s+)?name\b|\bwhat name\b|\bname (?:for|on|under) the booking\b/i,
-};
-/** The customer's latest text touches this detail: asking about it is clarification, not a repeat or a push. */
-const CUSTOMER_MENTIONS: Record<DetailField, RegExp> = {
-  service: /\b(?:deep|standard|regular|basic|move)\w*/i,
-  bedrooms: /\d|\b(?:bed|bedroom|room|studio|basement|floor|level|apartment|house|whole|only|just)\w*/i,
-  bathrooms: /\d|\b(?:bath|bathroom|half|toilet|powder)\w*/i,
-  condition: /\b(?:dirty|messy|clean|condition|shape|pets?|dust|buildup|grime|\d+\s*(?:\/|out of)\s*10|[1-9]|10)\b/i,
-  frequency: /\b(?:week|month|often|regular|recurring|one[- ]time|once|every)\w*/i,
-  date: /\b(?:mon|tue|wed|thu|fri|sat|sun)\w*|\b(?:today|tomorrow|week|weekend|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|\b(?:available|availability|when|date|day|schedule|open)\b|\d{1,2}\/\d{1,2}/i,
-  time: /\b(?:morning|afternoon|evening|am|pm|noon|early|late|time|window|arrive|arrival)\b|\d{1,2}(?::\d{2})?\s*(?:am|pm)/i,
-  address: /\b(?:address|street|st|ave|road|rd|lane|ln|drive|dr|city|zip|area|serve|cover|located|live|county|dc|md|va)\b|\d{5}/i,
-  name: /\bname\b|\bi'?m [A-Z]|\bthis is [A-Z]/,
-};
-const CLARIFYING = /\b(?:just\s+)?to (?:confirm|clarify|make sure|double[- ]check)\b|\bdid you mean\b|\bdo you mean\b|\bjust checking\b|\bor (?:did|was|is|do) (?:you|it|that)\b|\bis (?:it|that) (?:still|right|correct)\b|\b(?:correct|right)\?|\bstill\b/i;
-const BOOKING_DETAILS: DetailField[] = ["name", "address", "date", "time"];
-/** Sentences that ask for something (a question, or "I'll need your…", "send me…"). */
-const askingSentences = (reply: string) => reply.split(/(?<=[.!?])\s+|\n+/)
-  .filter(sentence => /\?\s*\S{0,3}$/.test(sentence.trim()) || /\b(?:i'?ll (?:also |still )?need|we'?ll need|need (?:your|the)|send me|share|text me|let me know|please (?:send|share|text|confirm))\b/i.test(sentence));
-
-/** Soft checks: pushing for booking details while the customer isn't ready (per the AI's own read), and re-asking for
- * a detail already known that hasn't changed. Legitimate clarification is allowed: the customer just mentioned it, the
- * detail changed or conflicts, or the question is framed as a confirmation. */
-export function softProblems(reply: string, input: { intent: SalesIntent | null; customerText: string; known: Map<DetailField, Array<{ value: string; text: number }>> }): string[] {
-  const problems: string[] = [];
-  const asking = askingSentences(reply);
-  const asked = (field: DetailField) => asking.find(sentence => ASKS_FOR[field].test(sentence) && !CLARIFYING.test(sentence));
-  const flagged = new Set<DetailField>();
-  if (input.intent && input.intent !== "ready_to_book") {
-    const pushed = BOOKING_DETAILS.filter(field => asked(field) && !CUSTOMER_MENTIONS[field].test(input.customerText));
-    if (pushed.length) {
-      pushed.forEach(field => flagged.add(field));
-      problems.push(`You read the customer as ${INTENT_LABELS[input.intent]}, not ready to book, but the reply asks for their ${pushed.join(", ")}. Answer what they asked and help them decide; at most, one light invitation to book whenever they're ready.`);
-    }
-  }
-  for (const [field, values] of Array.from(input.known)) {
-    if (flagged.has(field) || values.length !== 1 || !asked(field) || CUSTOMER_MENTIONS[field].test(input.customerText)) continue;
-    problems.push(`It asks for the ${field} again, but you already have it (${values[0].value}, text ${values[0].text}) and it hasn't changed. Don't ask again; if something is genuinely unclear, say what you understood ("just to confirm, ...").`);
-  }
-  return problems;
-}
-
 /** A line that starts with the internal intent label ("Intent: considering"), whatever the label says. */
 const INTENT_LINE = /^[ \t>*_`"'[(-]*intent[ \t*_`]*[:=–—-][ \t]*(.*)$/i;
 /** A known label at the start of that line, so any reply text after it on the same line is kept. */
@@ -396,7 +345,8 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
     const last = messages[messages.length - 1];
     if (last && typeof last.content === "string") messages[messages.length - 1] = { role: last.role, content: [{ type: "text", text: last.content, cache_control: { type: "ephemeral" } }] };
     if (!customerText.trim()) throw new Error("The last message must be the customer's.");
-    messages.push({ role: "user", content: [{ type: "text", text: renderRecord(memory, textNo, nowLabel(input.context.nowMs)) }, { type: "text", text: customerText }] });
+    // The customer's text as they wrote it, with only the time it arrived (owner-approved 2026-12-15: no record around it).
+    messages.push({ role: "user", content: [{ type: "text", text: `[Received ${nowLabel(input.context.nowMs)}]` }, { type: "text", text: customerText }] });
   } else {
     messages = conversationMessages(input.history);
   }
@@ -416,7 +366,7 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
       const overLimit = round >= MAX_TOOL_ROUNDS || toolCalls >= MAX_TOOL_CALLS;
       const toolsOff = round > MAX_TOOL_ROUNDS;
       const callStarted = Date.now();
-      // No enforced answer format (2026-12-15): the reply is plain text with one internal "Intent:" line (readAnswer).
+      // No enforced answer format (2026-12-15): the reply is plain text (readAnswer).
       const response = await input.client.create({
         model, max_tokens: MAX_TOKENS, system, tools, messages: withNewestCached(messages),
         output_config: { effort: input.effort ?? "medium" },
@@ -489,14 +439,13 @@ export async function runSalesAgentTurn(input: SalesAgentTurnInput): Promise<Sal
   const check = (answer: { reply: string; intent: SalesIntent | null }) => {
     const allowed = currentAmounts(memory);
     customerAmounts.forEach(cents => allowed.add(cents));
-    // The price list and the customer's own past prices were given up front: verified amounts.
+    // The company knowledge and the customer's own past prices were given up front: verified amounts.
     for (const cents of [...reference.amountsCents, ...customerFile.amountsCents]) allowed.add(cents);
     const outdated = new Map(Array.from(outdatedOnlyAmounts(memory)).filter(([cents]) => !allowed.has(cents)).map(([cents, quote]) => [cents, `${quote.label}, text ${quote.text}`]));
     const actionRecorded = memory.actions.some(action => action.status === "recorded");
     const hard = checkReply(answer.reply, allowed, input.context.nowMs, { outdated, actionRecorded, booked: memory.actions.some(action => action.booking) });
-    const soft = useMemory ? softProblems(answer.reply, { intent: answer.intent, customerText, known: knownDetails(memory) }) : [];
-    // Short, natural texts (owner, 2026-12-15): a text too long for a text message, or more than 3 texts, is asked once to be shorter.
-    soft.push(...textShapeProblems(answer.reply));
+    // No soft style checks (owner-approved 2026-12-15): the salesperson's judgment is not second-guessed.
+    const soft: string[] = [];
     return { hard, soft, allowed };
   };
 
