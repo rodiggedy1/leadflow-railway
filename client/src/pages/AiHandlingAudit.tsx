@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { easternDateIso } from "@shared/easternTime";
+import AiImprovementReviewSection from "@/components/AiImprovementReviewSection";
 
 const box: React.CSSProperties = { background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, padding: 16 };
 const muted: React.CSSProperties = { color: "#6b7280", fontSize: 13 };
@@ -118,6 +119,7 @@ export default function AiHandlingAudit() {
             </article>))}
         </section>
       </>)}
+      <AiImprovementReviewSection />
     </main>
   );
 }
