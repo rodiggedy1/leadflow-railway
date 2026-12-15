@@ -17,10 +17,11 @@ const h = vi.hoisted(() => ({
   answers: [] as Array<Anthropic.Message | ((params: unknown) => Promise<Anthropic.Message>)>,
   claudeCalls: 0,
   officeAlerts: [] as number[],
+  onSend: null as null | ((input: { to: string; content: string }) => Promise<void>),
 }));
 vi.mock("../../db", async importOriginal => ({ ...(await importOriginal<typeof import("../../db")>()), getDb: async () => h.db }));
 vi.mock("../../openphone", async importOriginal => ({ ...(await importOriginal<typeof import("../../openphone")>()),
-  sendSms: async (input: { to: string; content: string; fromNumberId: string }) => { h.sent.push(input); return { success: true, messageId: `AC-out-${h.sent.length}` }; } }));
+  sendSms: async (input: { to: string; content: string; fromNumberId: string }) => { h.sent.push(input); await h.onSend?.(input); return { success: true, messageId: `AC-out-${h.sent.length}` }; } }));
 vi.mock("../../_core/notification", () => ({ notifyOwner: async () => true }));
 vi.mock("../claudeSmsAlternative", async importOriginal => ({ ...(await importOriginal<typeof import("../claudeSmsAlternative")>()),
   createReceivingLineReader: () => async () => "+12025550999" }));
@@ -69,6 +70,9 @@ async function text(sessionId: number, phone: string, content: string) {
   const input: CustomerSmsInput = { sessionId, providerMessageId: id, fromPhone: phone, receivingPhoneNumberId: LINE, inboundText: content,
     createdAt: new Date(at).toISOString(), receivedAt: at, isCleaner: false, direction: "incoming" };
   const result = await dispatchClaudeCustomerSms(input);
+  // Its 2nd and 3rd texts go out in the background while the conversation is held: wait until it is free.
+  const { acquireSalesAgentLock, salesAgentMemoryKey } = await import("./live");
+  (await acquireSalesAgentLock(salesAgentMemoryKey({ sessionId, customerPhone: phone, receivingPhoneNumberId: LINE })))();
   const sent = h.sent.slice(before);
   return { outcome: result.outcome, sent: sent.map(s => s.content) };
 }
@@ -93,7 +97,7 @@ run("the new salesperson through the real text entry point (local TiDB)", { time
   beforeEach(async () => {
     vi.stubEnv("CLAUDE_CUSTOMER_SMS_ENABLED", "true"); vi.stubEnv("CLAUDE_CUSTOMER_SMS_START_AT", "2026-01-01T00:00:00Z");
     vi.stubEnv("CLAUDE_CUSTOMER_SMS_SCOPE", "all_customers"); vi.stubEnv("ANTHROPIC_API_KEY", "test-not-a-real-key");
-    h.sent.length = 0; h.existing.length = 0; h.answers.length = 0; h.claudeCalls = 0; h.officeAlerts.length = 0;
+    h.sent.length = 0; h.existing.length = 0; h.answers.length = 0; h.claudeCalls = 0; h.officeAlerts.length = 0; h.onSend = null;
     await pool.query("DELETE FROM app_settings");
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -199,5 +203,68 @@ run("the new salesperson through the real text entry point (local TiDB)", { time
     h.answers.push(say("Sorry for the wait! How many bedrooms and bathrooms?"));
     await text(sid, phone, "Hello?");
     expect((await memoryOf(sid)).turns[0].reply).toBe(`[LeadFlow note: our team texted the customer:] ${HOLDING_REPLY_TEXT}`);
+  });
+
+  // ── Natural texting (owner-approved 2026-12-15) ─────────────────────────────────────────────────────────────────────
+  const historyOf = async (sessionId: number) => JSON.parse(rows(await pool.query("SELECT messageHistory FROM conversation_sessions WHERE id = ?", [sessionId]))[0].messageHistory);
+
+  it("several texts: the first through the text service, the next about 2 s later; both saved as Instinct's texts with Quo's IDs", async () => {
+    await switchOn();
+    const lines: string[] = [];
+    vi.mocked(console.log).mockImplementation((line: unknown) => { lines.push(String(line)); });
+    const phone = nextPhone(), sid = await conversation(phone, "Hi Rosa, thanks for reaching out!");
+    h.answers.push(say("Intent: question\nHi Rosa! Yes, we clean in Testville.\n---\nWhat kind of cleaning were you thinking?"));
+    const started = Date.now();
+    expect(await text(sid, phone, "Do you clean in Testville?")).toEqual({ outcome: "accepted",
+      sent: ["Hi Rosa! Yes, we clean in Testville.", "What kind of cleaning were you thinking?"] });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_900);
+    const ours = (await historyOf(sid)).filter((turn: any) => turn.senderName === "Instinct");
+    expect(ours).toEqual([
+      expect.objectContaining({ role: "assistant", content: "Hi Rosa! Yes, we clean in Testville.", opMsgId: "AC-out-1", to: [phone] }),
+      expect.objectContaining({ role: "assistant", content: "What kind of cleaning were you thinking?", opMsgId: "AC-out-2", to: [phone],
+        fromNumberId: LINE, receivingPhoneNumberId: LINE, from: "+12025550999" }),
+    ]);
+    const [session] = rows(await pool.query("SELECT lastMessageText, lastMessageRole FROM conversation_sessions WHERE id = ?", [sid]));
+    expect(session).toEqual({ lastMessageText: "What kind of cleaning were you thinking?", lastMessageRole: "assistant" });
+    const timing = JSON.parse(lines.find(line => line.startsWith("[SalesAgent][Timing] "))!.slice(21));
+    expect(timing).toMatchObject({ session: sid, outcome: "accepted", texts: 2, written: 2, firstTextId: "AC-out-1", moreTexts: [{ messageId: "AC-out-2" }], stopped: null });
+    // The next text: both earlier texts are recognised as its own (no "our team texted" note).
+    h.answers.push(say("Great choice. A deep cleaning for a 2 bed 1 bath is our most thorough option."));
+    await text(sid, phone, "Deep cleaning, 2 bed 1 bath");
+    const memory = await memoryOf(sid);
+    expect(memory.turns.map((turn: any) => turn.reply)).toEqual(["Hi Rosa! Yes, we clean in Testville.\n---\nWhat kind of cleaning were you thinking?",
+      "Great choice. A deep cleaning for a 2 bed 1 bath is our most thorough option."]);
+  });
+
+  it("the customer texts again before the next text: it is not sent, and that text is answered seeing what was sent", async () => {
+    await switchOn();
+    const phone = nextPhone(), sid = await conversation(phone, "Hi!");
+    h.answers.push(say("Hi! Happy to help.\n---\nHow many bedrooms and bathrooms?"));
+    h.onSend = async () => { h.onSend = null; await append(sid, { role: "user", content: "it's 2 bed 1 bath", ts: Date.now() + 5, opMsgId: `AC-in-late-${++seq}` }); };
+    expect(await text(sid, phone, "Hi, how much is a cleaning?")).toEqual({ outcome: "accepted", sent: ["Hi! Happy to help."] });
+    expect((await historyOf(sid)).filter((turn: any) => turn.senderName === "Instinct").map((turn: any) => turn.content)).toEqual(["Hi! Happy to help."]);
+    expect((await memoryOf(sid)).turns[0].reply).toBe("Hi! Happy to help.");
+  });
+
+  it("AI paused right after the first text: the next text is not sent", async () => {
+    await switchOn();
+    const phone = nextPhone(), sid = await conversation(phone, "Hi!");
+    h.answers.push(say("Hi! Happy to help.\n---\nHow many bedrooms and bathrooms?"));
+    const { pauseInstinct } = await import("../conversationPause");
+    h.onSend = async () => { h.onSend = null; await pauseInstinct(h.db, { phone, source: "leadflow", byName: "Maria" }); };
+    expect(await text(sid, phone, "How much is a cleaning?")).toEqual({ outcome: "accepted", sent: ["Hi! Happy to help."] });
+  });
+
+  it("test numbers: only a listed number gets the salesperson; other new customers stay with the existing AI", async () => {
+    await switchOn();
+    const listed = nextPhone(), other = nextPhone();
+    await pool.query("INSERT INTO app_settings (`key`, `value`, label) VALUES ('instinctSalesAgentTestPhones', ?, 'test')", [`(${listed.slice(2, 5)}) ${listed.slice(5, 8)}-${listed.slice(8)}`]);
+    const otherSid = await conversation(other, "Hi!");
+    expect(await text(otherSid, other, "How much is a cleaning?")).toEqual({ outcome: "accepted", sent: ["Existing AI reply"] });
+    expect(h.claudeCalls).toBe(0);
+    const listedSid = await conversation(listed, "Hi!");
+    h.answers.push(say("Happy to help! How many bedrooms and bathrooms?"));
+    expect(await text(listedSid, listed, "How much is a cleaning?")).toEqual({ outcome: "accepted", sent: ["Happy to help! How many bedrooms and bathrooms?"] });
+    expect(h.claudeCalls).toBe(1);
   });
 });

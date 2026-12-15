@@ -32,7 +32,8 @@ describe("Bark leads without a real phone number (temporary)", () => {
   });
   it("the lead list filters them before every count (All leads, groups, Leads tab badge, hot cards)", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toMatch(/const leadQueueLeads = useMemo\(\(\) => combineThumbtackCards\(allLeads, unlistedLeadCards, [\s\S]*?\}\)\)\.filter\(\(lead\) => !isHiddenBarkLead\(lead\)\), \[allLeads, unlistedLeadCards\]\);/);
+    // Since 2026-12-15 the list also shows a Claim the moment it is pressed (optimistic name), after the Bark filter.
+    expect(page).toMatch(/const leadQueueLeads = useMemo\(\(\) => combineThumbtackCards\(allLeads, unlistedLeadCards, [\s\S]*?\}\)\)\.filter\(\(lead\) => !isHiddenBarkLead\(lead\)\)\.map\(/);
     expect(page).toMatch(/const followUpNowCount = useMemo\(\(\) => leadBoard \? followUpStream\(leadQueueLeads, leadBoard\)\.now\.length/);
     expect(page).toMatch(/const moments = leadQueueLeads\.flatMap/);
     expect(page).toMatch(/<LeadQueue title="All leads"[^\n]*leads=\{leadQueueLeads\}/);

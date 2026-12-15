@@ -66,7 +66,7 @@ import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
-import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, leadCardTone, newestFirst, newlyNeedingYou, unlistedLeadId, withoutLostLeads, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
+import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, leadCardTone, newestFirst, readLeadTabAlertMemory, unlistedLeadId, updateLeadTabAlerts, withoutLostLeads, writeLeadTabAlertMemory, type LeadBoardEntry, type LeadLostUndo, type LeadTabAlertMemory, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -116,8 +116,10 @@ type QuoteReplyTarget = {
 
 type CommandLead = {
   id: number;
-  /** Leads Phase A: found by the lead list, not from a chat card (no chat message to claim). */
+  /** Leads Phase A: found by the lead list, not from a chat card. Claim is saved on its conversation (owner-approved 2026-12-15). */
   unlisted?: boolean;
+  /** Found Thumbtack card combined with a Thumbtack feed card: the feed card's chat message, which holds its claim. */
+  claimMessageId?: number | null;
   sessionId: number | null;
   receivedAt?: number;
   name: string;
@@ -763,7 +765,7 @@ function unlistedLeadToCommandLead(entry: UnlistedLeadEntry): CommandLead {
   // A Thumbtack card's dollar amount is the Thumbtack lead price; our quote is never shown in its place (owner, 2026-12-13).
   const priceLabel = entry.price && sourceLabel !== "Thumbtack" ? (entry.price.startsWith("$") ? entry.price : `$${entry.price}`) : null;
   const location = entry.address ?? entry.city ?? null;
-  return { id: unlistedLeadId(entry.sessionId), unlisted: true, sessionId: entry.sessionId, receivedAt: entry.receivedAtMs, name: entry.name, sourceLabel, detail, phone: entry.phone, address: entry.address, claimedBy: null, isBooked: false, bookedByAgentName: null, priceLabel, ts: entry.receivedAtMs, queue: "incoming", serviceType: entry.serviceType, location, requestedDates: null, bedrooms: entry.bedrooms, bathrooms: entry.bathrooms, homeSize: null, rooms: null, propertyType: null, frequency: null, extras: [], summary: null, description: null, negotiationId: null, requestId: null, customerId: null, category: null, categoryId: null, pets: null, travelPreferences: [], nativeDetails: [], proposedTimes: [], status: null, leadPrice: null, leadPriceBreakdown: null, estimate: null, createdAt: null, requestReviewLink: null, refundRequestLink: null, attachments: [], messageId: null };
+  return { id: unlistedLeadId(entry.sessionId), unlisted: true, sessionId: entry.sessionId, receivedAt: entry.receivedAtMs, name: entry.name, sourceLabel, detail, phone: entry.phone, address: entry.address, claimedBy: entry.claimedBy ?? null, isBooked: false, bookedByAgentName: null, priceLabel, ts: entry.receivedAtMs, queue: "incoming", serviceType: entry.serviceType, location, requestedDates: null, bedrooms: entry.bedrooms, bathrooms: entry.bathrooms, homeSize: null, rooms: null, propertyType: null, frequency: null, extras: [], summary: null, description: null, negotiationId: null, requestId: null, customerId: null, category: null, categoryId: null, pets: null, travelPreferences: [], nativeDetails: [], proposedTimes: [], status: null, leadPrice: null, leadPriceBreakdown: null, estimate: null, createdAt: null, requestReviewLink: null, refundRequestLink: null, attachments: [], messageId: null };
 }
 
 function nativeLeadToCommandLead(native: NativeThumbtackLead): CommandLead {
@@ -853,23 +855,30 @@ function LeadQueue({ title, description, leads, smsInbox, board = null, onFollow
   const callNotesTrigger = useRef<HTMLButtonElement | null>(null);
   const [leadView, setLeadView] = useState<"all" | "followups">("all");
   const [lostUndo, setLostUndo] = useState<LeadLostUndo | null>(null);
-  // Lead follow-ups (owner-approved 2026-12-13): the Follow-ups tab flashes for a few seconds when a lead moves into
-  // "Needs you now" (not on page load, and the list never switches tabs by itself).
-  const needingYouIds = useRef<Set<number> | null>(null);
-  const [followUpsFlash, setFollowUpsFlash] = useState(0);
-  const nowIdsKey = followUps ? followUps.now.map((lead) => lead.id).join(",") : null;
+  // Tab alerts (owner-approved 2026-12-15): "All leads" blinks while a new lead has not been called or texted by staff,
+  // "Follow-ups" while a lead that moved into "Needs you now" has not been (see updateLeadTabAlerts). The list never
+  // switches tabs by itself. A browser's first look starts with no blinks (for its first minute, while the lists load).
+  const alertMemory = useRef<{ memory: LeadTabAlertMemory | null; warmUntil: number } | null>(null);
+  const [newLeadAlertCount, setNewLeadAlertCount] = useState(0);
+  const [followUpAlertCount, setFollowUpAlertCount] = useState(0);
   useEffect(() => {
-    if (!followUps) return;
-    const fresh = newlyNeedingYou(needingYouIds.current, followUps.now);
-    needingYouIds.current = new Set(followUps.now.map((lead) => lead.id));
-    if (fresh.length) setFollowUpsFlash((count) => count + 1);
+    if (!board || !followUps) return;
+    const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+    if (!alertMemory.current) {
+      const stored = readLeadTabAlertMemory(storage);
+      alertMemory.current = { memory: stored, warmUntil: stored ? 0 : Date.now() + 60_000 };
+    }
+    const nowMs = Date.now();
+    const result = updateLeadTabAlerts(nowMs < alertMemory.current.warmUntil ? null : alertMemory.current.memory, {
+      leads: orderedLeads.map((lead) => ({ key: String(lead.id), receivedAtMs: lead.receivedAt ?? lead.ts, entry: board.get(String(lead.id)) ?? null })),
+      needingYou: followUps.now.flatMap((lead) => { const entry = board.get(String(lead.id)); return entry ? [{ key: String(lead.id), entry }] : []; }),
+    }, nowMs);
+    alertMemory.current.memory = result.memory;
+    writeLeadTabAlertMemory(storage, result.memory);
+    setNewLeadAlertCount(result.newLeadAlerts.length);
+    setFollowUpAlertCount(result.followUpAlerts.length);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nowIdsKey]);
-  useEffect(() => {
-    if (!followUpsFlash) return;
-    const id = window.setTimeout(() => setFollowUpsFlash(0), 6_000);
-    return () => window.clearTimeout(id);
-  }, [followUpsFlash]);
+  }, [board, leads]);
   useEffect(() => {
     setSelectedLead((current) => current ? leads.find((lead) => lead.id === current.id) ?? current : current);
   }, [leads]);
@@ -883,14 +892,14 @@ function LeadQueue({ title, description, leads, smsInbox, board = null, onFollow
     {lead.location && <p className="ccc-live-lead-primary-detail"><MapPin />{lead.location}</p>}
     <p className="ccc-live-lead-primary-detail"><Sparkles />{lead.serviceType || lead.detail}</p>
     <div className="ccc-live-lead-chip-row">{[lead.requestedDates, lead.bedrooms && lead.bathrooms ? `${lead.bedrooms} Bed · ${lead.bathrooms} Bath` : lead.rooms, lead.frequency].filter(Boolean).map((value) => <span key={value}>{value}</span>)}</div>
-    <footer><button type="button" className={lead.claimedBy ? "is-claimed ccc-live-lead-claim-pill" : "ccc-live-lead-claim-pill"} title={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"} aria-label={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"} disabled={claimPending || Boolean(lead.unlisted)} onClick={(event) => { event.stopPropagation(); lead.claimedBy ? onUnclaim(lead) : onClaim(lead); }}>{lead.claimedBy ? <><Check />{firstName(lead.claimedBy)}</> : <><Users />Claim</>}</button><button type="button" className={lead.isBooked ? "is-booked" : ""} disabled={bookingPending || !lead.sessionId} onClick={(event) => { event.stopPropagation(); lead.isBooked ? onUnbook(lead) : onMarkBooked(lead); }}>{lead.isBooked ? <><Check />Booked</> : "Book"}</button><LeadCallNotesButton name={lead.name} hasCalls={callNotesAvailableById.get(String(lead.id)) ?? null} onOpen={button => { callNotesTrigger.current = button; setCallNotesLead(lead); }} /><button type="button" className="ccc-live-lead-view-button ccc-live-lead-view-icon" aria-label={`View details for ${lead.name}`} title="View lead details" onClick={(event) => { event.stopPropagation(); setSelectedLead(lead); }}><Eye /></button></footer>
+    <footer><button type="button" className={lead.claimedBy ? "is-claimed ccc-live-lead-claim-pill" : "ccc-live-lead-claim-pill"} title={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"} aria-label={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"} disabled={claimPending} onClick={(event) => { event.stopPropagation(); lead.claimedBy ? onUnclaim(lead) : onClaim(lead); }}>{lead.claimedBy ? <><Check />{firstName(lead.claimedBy)}</> : <><Users />Claim</>}</button><button type="button" className={lead.isBooked ? "is-booked" : ""} disabled={bookingPending || !lead.sessionId} onClick={(event) => { event.stopPropagation(); lead.isBooked ? onUnbook(lead) : onMarkBooked(lead); }}>{lead.isBooked ? <><Check />Booked</> : "Book"}</button><LeadCallNotesButton name={lead.name} hasCalls={callNotesAvailableById.get(String(lead.id)) ?? null} onOpen={button => { callNotesTrigger.current = button; setCallNotesLead(lead); }} /><button type="button" className="ccc-live-lead-view-button ccc-live-lead-view-icon" aria-label={`View details for ${lead.name}`} title="View lead details" onClick={(event) => { event.stopPropagation(); setSelectedLead(lead); }}><Eye /></button></footer>
   </section>; };
   return (
     <article className={`ccc-context-card ccc-live-lead-queue ${orderedLeads.length ? "has-leads" : ""}`}>
       <header><span><Users />{title}</span><b>{leads.length}</b></header>
       <p className="ccc-live-lead-queue-description">{description}</p>
       {lostUndo && <LeadLostUndoBar key={lostUndo.sessionId} undo={lostUndo} onClose={() => setLostUndo(null)} onSaved={() => onFollowUpSaved?.()} onNotice={(message) => onNotice?.(message)} />}
-      {followUps && <div className="ccc-lead-view-tabs" role="group" aria-label="Lead views"><button type="button" aria-pressed={leadView === "all"} onClick={() => setLeadView("all")}>All leads <b>{orderedLeads.length}</b></button><button type="button" className={followUpsFlash ? "is-flashing" : undefined} aria-pressed={leadView === "followups"} aria-label={`Follow-ups: ${followUps.now.length} need you now, ${followUps.upcoming.length} coming up`} onClick={() => setLeadView("followups")}>Follow-ups <b className={followUps.now.length ? "is-due" : undefined}>{followUps.now.length}</b>{followUps.upcoming.length > 0 && <small>+{followUps.upcoming.length} coming up</small>}</button></div>}
+      {followUps && <div className="ccc-lead-view-switch"><div className="ccc-lead-view-tabs" role="group" aria-label="Lead views"><button type="button" className={newLeadAlertCount ? "is-flashing" : undefined} aria-pressed={leadView === "all"} aria-label={`All leads: ${orderedLeads.length}${newLeadAlertCount ? `, ${newLeadAlertCount} new not called or texted yet` : ""}`} onClick={() => setLeadView("all")}>All leads <b>{orderedLeads.length}</b></button><button type="button" className={followUpAlertCount ? "is-flashing" : undefined} aria-pressed={leadView === "followups"} aria-label={`Follow-ups: ${followUps.now.length} need you now, ${followUps.upcoming.length} coming up`} onClick={() => setLeadView("followups")}>Follow-ups <b className={followUps.now.length ? "is-due" : undefined}>{followUps.now.length}</b></button></div>{followUps.upcoming.length > 0 && <p className="ccc-lead-view-note">+{followUps.upcoming.length} follow-up{followUps.upcoming.length === 1 ? "" : "s"} coming up later</p>}</div>}
       {followUps && leadView === "followups" ? <div className="ccc-live-lead-list">
         <section className="ccc-lead-group is-act_now" aria-label="Needs you now"><h4 className="ccc-lead-group-header">Needs you now <b>{followUps.now.length}</b></h4>{followUps.now.length ? followUps.now.map(renderLeadCard) : <p className="ccc-lead-group-empty">No replies, missed calls, follow-ups or calls due right now.</p>}</section>
         {followUps.upcoming.length > 0 && <section className="ccc-lead-group is-follow_up" aria-label="Coming up"><h4 className="ccc-lead-group-header">Coming up <b>{followUps.upcoming.length}</b></h4>{followUps.upcoming.map(renderLeadCard)}</section>}
@@ -1363,11 +1372,14 @@ export default function CommandChatExactLive() {
   const unlistedLeadCards = useMemo(() => (leadBoardData?.unlisted ?? []).map((entry) => unlistedLeadToCommandLead(entry as UnlistedLeadEntry)), [leadBoardData]);
   // TEMPORARY (owner request 2026-12-13): Bark leads without a real phone number are hidden and not counted (see isHiddenBarkLead).
   // Found Thumbtack cards take the Thumbtack feed's lead price, city and details; an unlinked feed card for the same lead is not shown twice.
+  // Claim fix (owner-approved 2026-12-15): a combined card keeps the Thumbtack card's claim (and claims through Thumbtack),
+  // and a found lead shows the claim saved on its conversation. Pressing Claim shows the name straight away.
   const leadQueueLeads = useMemo(() => combineThumbtackCards(allLeads, unlistedLeadCards, (found, feed) => ({
     ...feed, id: found.id, unlisted: true, sessionId: found.sessionId, name: found.name, phone: found.phone ?? feed.phone,
-    receivedAt: found.receivedAt, ts: found.ts, queue: found.queue, claimedBy: null, isBooked: found.isBooked || feed.isBooked,
-    location: feed.location ?? found.location, address: feed.address ?? found.address, messageId: null,
-  })).filter((lead) => !isHiddenBarkLead(lead)), [allLeads, unlistedLeadCards]);
+    receivedAt: found.receivedAt, ts: found.ts, queue: found.queue, claimedBy: feed.claimedBy ?? found.claimedBy, isBooked: found.isBooked || feed.isBooked,
+    location: feed.location ?? found.location, address: feed.address ?? found.address, messageId: null, claimMessageId: feed.id > 0 ? feed.id : null,
+  })).filter((lead) => !isHiddenBarkLead(lead)).map((lead) => lead.unlisted && Object.prototype.hasOwnProperty.call(optimisticClaimedBy, lead.id)
+    ? { ...lead, claimedBy: optimisticClaimedBy[lead.id] ?? null } : lead), [allLeads, optimisticClaimedBy, unlistedLeadCards]);
   const leadBoard = useMemo(() => {
     if (!leadBoardData) return null;
     const map = new Map<string, LeadBoardEntry>();
@@ -1606,6 +1618,7 @@ export default function CommandChatExactLive() {
         void Promise.all([
           utils.opsChat.listChannelMessages.invalidate({ channel }),
           utils.thumbtackLead.listNative.invalidate(),
+          utils.leadBoard.board.invalidate(),
         ]).finally(() => setOptimisticClaimedBy((current) => {
           const { [variables.messageId]: _removed, ...next } = current;
           return next;
@@ -1617,6 +1630,7 @@ export default function CommandChatExactLive() {
       void Promise.all([
         utils.opsChat.listChannelMessages.invalidate({ channel }),
         utils.thumbtackLead.listNative.invalidate(),
+        utils.leadBoard.board.invalidate(),
       ]).finally(() => setOptimisticClaimedBy((current) => {
         const { [variables.messageId]: _removed, ...next } = current;
         return next;
@@ -1635,17 +1649,22 @@ export default function CommandChatExactLive() {
   const claimLeadFromQueue = useCallback((lead: CommandLead) => {
     if (lead.claimedBy || claimCommandLead.isPending || unclaimCommandLead.isPending) return;
     setOptimisticClaimedBy((current) => ({ ...current, [lead.id]: callerName }));
+    const foundSessionId = leadClaimRoute(lead).claimFoundSessionId;
     claimCommandLead.mutate({ messageId: lead.id, ...(lead.sessionId ? { sessionId: lead.sessionId } : {}),
-      ...(lead.negotiationId ? { nativeNegotiationId: lead.negotiationId } : {}) });
+      ...(lead.negotiationId ? { nativeNegotiationId: lead.negotiationId } : {}),
+      ...(foundSessionId ? { foundSessionId } : {}) });
   }, [callerName, claimCommandLead, claimCommandLead.isPending, unclaimCommandLead.isPending]);
   const unclaimLeadFromQueue = useCallback(async (lead: CommandLead) => {
     if (!lead.claimedBy || unclaimCommandLead.isPending) return;
     setOptimisticClaimedBy((current) => ({ ...current, [lead.id]: null }));
     try {
-      await unclaimCommandLead.mutateAsync({ messageId: lead.id, ...(lead.sessionId ? { sessionId: lead.sessionId } : {}) });
+      const route = leadClaimRoute(lead);
+      await unclaimCommandLead.mutateAsync({ messageId: route.unclaimMessageId ?? lead.id, ...(lead.sessionId ? { sessionId: lead.sessionId } : {}),
+        ...(route.unclaimFoundSessionId ? { foundSessionId: route.unclaimFoundSessionId } : {}) });
       await Promise.all([
         utils.opsChat.listChannelMessages.invalidate({ channel }),
         utils.thumbtackLead.listNative.invalidate(),
+        utils.leadBoard.board.invalidate(),
       ]);
       showNotice(`${lead.name} is unclaimed.`);
     } catch (error) {

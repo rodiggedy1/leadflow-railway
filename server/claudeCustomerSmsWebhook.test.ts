@@ -12,6 +12,11 @@ function actualFunction(name: string): string {
   if (!node) throw new Error(`Missing actual function ${name}`);
   return node.getText(ast);
 }
+function actualVariable(name: string): string {
+  const node = ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(ast) === name));
+  if (!node) throw new Error(`Missing actual variable ${name}`);
+  return node.getText(ast);
+}
 function webhookCallback(): string {
   let callback: ts.Node | undefined;
   function visit(node: ts.Node) {
@@ -28,6 +33,7 @@ function webhookCallback(): string {
 const executable = ts.transpileModule([
   actualFunction("isClaudeCustomerSmsPilotEvent"),
   actualFunction("dispatchPersistedClaudeCustomerSms"), "const csMessageDedup = new Map();",
+  actualVariable("QUO_CONTACT_LOOKUP_MS"), actualVariable("quoContactLookups"),
   actualFunction("handleCsInboundMessage"),
   "globalThis.runCs = handleCsInboundMessage;",
   `globalThis.runWebhook = ${webhookCallback()};`,

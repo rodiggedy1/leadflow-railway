@@ -169,8 +169,13 @@ describe("Launch27 migration: safety (source checks)", () => {
   const registry = read("./launch27MigrationRegistry.ts");
   it("every migration endpoint is admin-only", () => {
     // 4 booking-migration endpoints + 5 card/billing endpoints (owner-approved 2026-12-02) + 7 "Move to LeadFlow" endpoints
-    // (owner-approved 2026-12-09), all admin-only.
-    expect(router.match(/: (adminAgentProcedure|bookingsAgentProcedure|agentProcedure|publicProcedure|protectedProcedure)\b/g)).toEqual(Array(16).fill(": adminAgentProcedure"));
+    // (owner-approved 2026-12-09) + 3 Launch27-change settings endpoints (owner-approved 2026-12-15), all admin-only.
+    // The one exception: closing a "Changed in Launch27" Command Chat card, which every office staff member can do (it only
+    // marks the card done; the visit itself is moved or cancelled by the existing Booking CRM actions).
+    const levels = router.match(/: (adminAgentProcedure|bookingsAgentProcedure|agentProcedure|publicProcedure|protectedProcedure)\b/g);
+    expect(levels).toEqual([...Array(19).fill(": adminAgentProcedure"), ": bookingsAgentProcedure"]);
+    expect(router).toMatch(/resolveChangeCard: bookingsAgentProcedure\.input/);
+    expect(router.match(/bookingsAgentProcedure\./g)).toHaveLength(1);
   });
   it("sends nothing and touches no payment code: no messaging, Stripe, charge, hold or invoice calls", () => {
     for (const text of [service, router, registry]) {

@@ -85,7 +85,7 @@ const entry = (patch: Partial<LeadBoardEntry>): LeadBoardEntry => ({ group: "fol
   callInProgress: false, nextCall: null, callbackAtMs: null, waitingSinceMs: null, label: "", calls: [], ...patch });
 
 describe("card colours and the Follow-ups tab", () => {
-  it("red replied/called us, orange (pulsing) follow-up or callback due, orange call due, green new, blue coming up, none otherwise", () => {
+  it("red replied/called us, orange (pulsing) follow-up or callback due, orange call due, orange new (was green, 2026-12-15), blue coming up, none otherwise", () => {
     expect(leadCardTone(entry({ group: "act_now", actNowReason: "replied" }))).toEqual({ tone: "hot", badge: "Replied", pulse: false });
     expect(leadCardTone(entry({ group: "act_now", actNowReason: "missed_call" }))).toEqual({ tone: "hot", badge: "Called us", pulse: false });
     expect(leadCardTone(entry({ group: "act_now", actNowReason: "follow_up_due" }))).toEqual({ tone: "due", badge: "Follow-up due", pulse: true });

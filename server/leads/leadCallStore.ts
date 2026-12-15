@@ -50,38 +50,56 @@ export interface QuoCallLike {
   duration?: unknown; from?: unknown; to?: unknown; userId?: unknown;
 }
 
+/** A webhook phone field as a number string: "+1…", ["+1…"] or { phoneNumber: "+1…" }. */
+function phonesOf(value: unknown): string[] {
+  const list = Array.isArray(value) ? value : [value];
+  return list.map(item => typeof item === "string" ? item : typeof (item as any)?.phoneNumber === "string" ? (item as any).phoneNumber : null)
+    .filter((item): item is string => item !== null);
+}
+
+/**
+ * Who called whom (owner rule 2026-12-15): a call is ours ("outgoing") unless Quo clearly says the customer called us.
+ * directionKnown is false when Quo did not say; the lead's number is then looked for on the "to" side first, then "from".
+ */
 export function quoCallAttempt(call: QuoCallLike, eventType: string): null | {
-  callKey: string; leadPhone: string; direction: "outgoing" | "incoming"; startedAtMs: number; answeredAtMs: number | null;
-  endedAtMs: number | null; durationSec: number | null; outcome: CallOutcome; openPhoneUserId: string | null;
+  callKey: string; leadPhone: string; leadPhones: string[]; direction: "outgoing" | "incoming"; directionKnown: boolean; startedAtMs: number;
+  answeredAtMs: number | null; endedAtMs: number | null; durationSec: number | null; outcome: CallOutcome; openPhoneUserId: string | null;
 } {
   const id = text(call.id, 80);
   if (!id) return null;
-  const direction: "outgoing" | "incoming" = call.direction === "outgoing" || eventType === "call.initiated" ? "outgoing" : "incoming";
-  const rawOther = direction === "outgoing" ? (Array.isArray(call.to) ? call.to[0] : call.to) : call.from;
-  const other = typeof rawOther === "string" ? rawOther : typeof (rawOther as any)?.phoneNumber === "string" ? (rawOther as any).phoneNumber : null;
-  const leadPhone = leadPhoneKey(other);
-  if (!leadPhone || INTERNAL_NUMBERS.has(leadPhone)) return null;
+  const saysOutgoing = call.direction === "outgoing" || eventType === "call.initiated";
+  const saysIncoming = !saysOutgoing && call.direction === "incoming";
+  const direction: "outgoing" | "incoming" = saysIncoming ? "incoming" : "outgoing";
+  const candidates = saysIncoming ? phonesOf(call.from) : saysOutgoing ? phonesOf(call.to) : [...phonesOf(call.to), ...phonesOf(call.from)];
+  const leadPhones = Array.from(new Set(candidates.map(leadPhoneKey).filter((phone): phone is string => phone !== null && !INTERNAL_NUMBERS.has(phone))));
+  if (!leadPhones.length) return null;
   const completed = eventType === "call.completed";
   const answeredAtMs = msOf(call.answeredAt);
   const durationSec = num(call.duration);
   const startedAtMs = msOf(call.createdAt) ?? Date.now();
   const endedAtMs = completed ? (msOf(call.completedAt) ?? Date.now()) : null;
   const outcome = classifyQuoCall({ status: call.status, answeredAtMs, durationSec, completed });
-  return { callKey: `quo:${id}`, leadPhone, direction, startedAtMs, answeredAtMs, endedAtMs, durationSec: completed ? durationSec : null, outcome, openPhoneUserId: text(call.userId, 80) };
+  return { callKey: `quo:${id}`, leadPhone: leadPhones[0], leadPhones, direction, directionKnown: saysOutgoing || saysIncoming, startedAtMs, answeredAtMs, endedAtMs, durationSec: completed ? durationSec : null, outcome, openPhoneUserId: text(call.userId, 80) };
 }
 
 /**
  * Store (or update) one Quo call with a lead. Returns false when the call is not with a known lead/customer phone.
  * Safe to call for every ringing/answered/completed event of the same call: the row is keyed by the Quo call id,
- * and a finished outcome is never replaced by "pending".
+ * and a finished outcome is never replaced by "pending". A later event in which Quo clearly says "outgoing" turns the call
+ * into our call, so a call wrongly first seen as "they called us" is corrected (owner rule 2026-12-15). An event without
+ * a direction never changes a stored direction.
  */
 export async function recordQuoCallEvent(db: Executor, call: QuoCallLike, eventType: string, now = Date.now()): Promise<boolean> {
   const attempt = quoCallAttempt(call, eventType);
   if (!attempt) return false;
-  const [session] = rowsOf(await db.execute(sql`SELECT id FROM conversation_sessions
-    WHERE leadPhone IN (${sql.join(phoneVariants([attempt.leadPhone]).map(v => sql`${v}`), sql`, `)})
-    ORDER BY updatedAt DESC LIMIT 1`));
-  if (!session) return false;
+  const sessions = rowsOf(await db.execute(sql`SELECT id, leadPhone FROM conversation_sessions
+    WHERE leadPhone IN (${sql.join(phoneVariants(attempt.leadPhones).map(v => sql`${v}`), sql`, `)})
+    ORDER BY updatedAt DESC LIMIT 50`));
+  // The first candidate number that belongs to a lead wins ("to" before "from" when Quo did not give a direction).
+  const leadPhone = attempt.leadPhones.find(phone => sessions.some(row => leadPhoneKey(row.leadPhone) === phone));
+  const session = leadPhone ? sessions.find(row => leadPhoneKey(row.leadPhone) === leadPhone) : undefined;
+  if (!session || !leadPhone) return false;
+  if (!attempt.directionKnown) console.log(`[LeadCalls] Quo ${eventType} gave no call direction (${attempt.callKey}); a call not seen before counts as ours`);
   let agentId: number | null = null, agentName: string | null = null;
   if (attempt.openPhoneUserId) {
     const [agent] = rowsOf(await db.execute(sql`SELECT id, name FROM agents WHERE openPhoneUserId = ${attempt.openPhoneUserId} LIMIT 1`));
@@ -89,9 +107,10 @@ export async function recordQuoCallEvent(db: Executor, call: QuoCallLike, eventT
   }
   await db.execute(sql`INSERT INTO lead_call_attempts
       (callKey, source, sessionId, leadPhone, direction, agentId, agentName, startedAtMs, answeredAtMs, endedAtMs, durationSec, outcome, createdAtMs, updatedAtMs)
-    VALUES (${attempt.callKey}, 'quo', ${num(session.id)}, ${attempt.leadPhone}, ${attempt.direction}, ${agentId}, ${agentName},
+    VALUES (${attempt.callKey}, 'quo', ${num(session.id)}, ${leadPhone}, ${attempt.direction}, ${agentId}, ${agentName},
       ${attempt.startedAtMs}, ${attempt.answeredAtMs}, ${attempt.endedAtMs}, ${attempt.durationSec}, ${attempt.outcome}, ${now}, ${now})
     ON DUPLICATE KEY UPDATE
+      direction = IF(${attempt.directionKnown && attempt.direction === "outgoing" ? 1 : 0} = 1, 'outgoing', direction),
       agentId = COALESCE(VALUES(agentId), agentId),
       agentName = COALESCE(VALUES(agentName), agentName),
       answeredAtMs = COALESCE(VALUES(answeredAtMs), answeredAtMs),
@@ -213,10 +232,12 @@ export interface LeadSessionFacts {
   createdAtMs: number | null; serviceType: string | null; bedrooms: string | null; bathrooms: string | null; quotedPrice: string | null; address: string | null;
   /** Found leads only: the city from the "City: …" note Thumbtack text leads carry (null when there is none). */
   city?: string | null;
+  /** Who claimed the lead (conversation_sessions.assignedAgentName), or null. */
+  claimedBy?: string | null;
 }
 
 const SESSION_COLUMNS = sql`id, leadPhone, leadName, leadSource, stage, isBooked, smsOptOut, lostReason, lastMessageRole, lastCustomerReplyAt, createdAt,
-  serviceType, bedrooms, bathrooms, quotedPrice, address`;
+  serviceType, bedrooms, bathrooms, quotedPrice, address, assignedAgentName`;
 
 function sessionFacts(row: any): LeadSessionFacts {
   return {
@@ -224,6 +245,7 @@ function sessionFacts(row: any): LeadSessionFacts {
     isBooked: Number(row.isBooked) === 1, optedOut: Number(row.smsOptOut) === 1, lostReason: text(row.lostReason, 50),
     customerSpokeLast: row.lastMessageRole === "user", lastCustomerMessageAtMs: num(row.lastCustomerReplyAt), createdAtMs: msOf(row.createdAt),
     serviceType: text(row.serviceType, 100), bedrooms: text(row.bedrooms, 50), bathrooms: text(row.bathrooms, 50), quotedPrice: text(row.quotedPrice, 20), address: text(row.address, 300),
+    claimedBy: text(row.assignedAgentName),
   };
 }
 
@@ -292,6 +314,24 @@ export async function findUnlistedLeads(db: Executor, input: { sinceMs: number; 
   return candidates
     .filter(c => { const first = firstSeen.get(leadPhoneKey(c.leadPhone)!); return first === undefined || c.createdAtMs === null || first >= c.createdAtMs - DAY; })
     .slice(0, input.limit ?? 100);
+}
+
+/**
+ * Tab alerts (owner-approved 2026-12-15): when staff last texted each lead, by phone key. Read only. It uses the record
+ * LeadFlow already keeps for every staff text (instinct_conversation_pauses, written by LeadFlow sends and Quo-app staff
+ * texts). AI texts and the "Pause AI" button are not staff texts and are left out.
+ */
+export async function listLastStaffTextTimes(db: Executor, phones: string[]): Promise<Map<string, number>> {
+  const keys = Array.from(new Set(phones.map(leadPhoneKey).filter((p): p is string => p !== null)));
+  const byPhone = new Map<string, number>();
+  if (!keys.length) return byPhone;
+  const rows = rowsOf(await db.execute(sql`SELECT phone, pausedAtMs FROM instinct_conversation_pauses
+    WHERE phone IN (${sql.join(phoneVariants(keys).map(p => sql`${p}`), sql`, `)}) AND source IN ('leadflow', 'quo')`));
+  for (const row of rows) {
+    const key = leadPhoneKey(row.phone), at = num(row.pausedAtMs);
+    if (key && at !== null) byPhone.set(key, Math.max(byPhone.get(key) ?? at, at));
+  }
+  return byPhone;
 }
 
 /** For the call webhooks: never throws, never delays the webhook. */

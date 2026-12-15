@@ -2,6 +2,11 @@ import { z } from "zod";
 
 export const CLAUDE_CUSTOMER_TASK_ACTION = "claude_customer_task" as const;
 export const CLAUDE_CUSTOMER_REPLY_CAPABILITY = "claude_customer_reply_v1" as const;
+/** Tasks made with a "Changed in Launch27" card (owner, 2026-12-15) start their sourceMessageId with this. They are staff
+ * work about a change made in Launch27, not a customer request: Instinct never sees them and the AI audit leaves them out. */
+export const LAUNCH27_CHANGE_TASK_SOURCE_PREFIX = "launch27-change:" as const;
+export const isLaunch27ChangeTask = (task: { sourceMessageId?: unknown; [key: string]: unknown } | null | undefined) =>
+  typeof task?.sourceMessageId === "string" && task.sourceMessageId.startsWith(LAUNCH27_CHANGE_TASK_SOURCE_PREFIX);
 export const taskActorSchema = z.object({ id: z.string().min(1), name: z.string().min(1) }).strict();
 export type TaskActor = z.infer<typeof taskActorSchema>;
 export const proposedCustomerTaskSchema = z.object({

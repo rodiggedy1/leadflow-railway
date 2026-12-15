@@ -2248,6 +2248,10 @@ Be specific and actionable. Reference actual moments from the transcript. No flu
  */
 // In-memory dedup for CS inbound: prevents double-appends from OpenPhone at-least-once delivery.
 const csMessageDedup = new Map<string, number>();
+// Quo contact-list answer per phone number: the name found, or null when the whole list was searched and the number
+// isn't in it. Only Quo's answer is remembered; the database checks run on every text. Forgotten after 6 hours or on restart.
+const QUO_CONTACT_LOOKUP_MS = 6 * 60 * 60_000;
+const quoContactLookups = new Map<string, { name: string | null; at: number }>();
 
 async function handleCsInboundMessage(msg: any) {
   const db = await getDb();
@@ -2373,7 +2377,10 @@ async function handleCsInboundMessage(msg: any) {
   }
 
   // 6. OpenPhone contacts API — fallback when all DB checks return null
-  if (!resolvedName) {
+  const quoLookup = quoContactLookups.get(fromPhone);
+  const quoLookupKnown = quoLookup !== undefined && Date.now() - quoLookup.at < QUO_CONTACT_LOOKUP_MS;
+  if (!resolvedName && quoLookupKnown) resolvedName = quoLookup.name;
+  if (!resolvedName && !quoLookupKnown) {
     try {
       const opApiKey = process.env.OPENPHONE_API_KEY;
       if (opApiKey) {
@@ -2397,7 +2404,12 @@ async function handleCsInboundMessage(msg: any) {
             found = true;
           }
           pageToken = opData?.nextPageToken;
-          if (found || !pageToken) break;
+          if (found || !pageToken) {
+            // The search finished (found, or reached the end of the list): remember Quo's answer for this number.
+            if (quoContactLookups.size >= 5000) quoContactLookups.clear();
+            quoContactLookups.set(fromPhone, { name: resolvedName, at: Date.now() });
+            break;
+          }
         } while (true);
       }
     } catch (err) {

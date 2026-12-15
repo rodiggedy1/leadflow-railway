@@ -51,7 +51,17 @@ When the owner turns it ON:
 - **Other related local database tests:** 26 of 27 pass. The one failure also fails on unchanged `main`.
 - **Settings card:** an on-screen test shows OFF as "Disabled", ON as "Enabled", and a non-admin login sees
   "Only admin staff can view or change this setting." with no switch.
-- **Staging:** the staging check results are reported separately to the owner.
+- **Staging integration check** (staging `f7fba8c5`, owner's rehearsal 2026-12-15, switch ON, 4 scenarios through staging's
+  real text entry point):
+  - **Who answered:** the two new customers were answered by the new salesperson; the two existing customers (move a
+    cleaning, ask the time) were answered by the existing AI. Both existing-customer scenarios passed.
+  - **One reply per text:** every customer text got exactly one reply. No errors, no holding texts, no replaced replies.
+  - **Booking:** the new customer was booked once with the payment link. When they then asked to add the fridge, the
+    booking was replaced by the existing text-booking step (old one cancelled quietly, new one at $314 with a new link).
+    Only one booking stays active.
+  - The rehearsal's price and quote checks were written for the existing AI's saved quotes, which the salesperson does
+    not use, so they report "no quote" even where the price was right. This matches the earlier approved comparison and
+    is not a wiring problem.
 
 ## Release steps (owner)
 1. **Confirm the starting point.** Confirm `main` on GitHub is still `a2b739e5`. If Manus has changed `main` since then,

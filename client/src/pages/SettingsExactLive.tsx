@@ -205,12 +205,16 @@ function NativeRecurrenceLive() {
   </section>;
 }
 
-/** The new salesperson for new customers' texts (owner-approved 2026-12-15): one on/off switch, off by default, admin staff only. */
+/** The new salesperson for new customers' texts (owner-approved 2026-12-15): one on/off switch, off by default, admin staff only.
+ * Test numbers (owner-approved 2026-12-15): while any are listed, it answers only those numbers. */
 export function SalesAgentSwitchLive() {
   const utils = trpc.useUtils();
   const state = trpc.settings.salesAgentSwitch.useQuery(undefined, { retry: false });
   const save = trpc.settings.setSalesAgentSwitch.useMutation({ onSettled: () => void utils.settings.salesAgentSwitch.invalidate() });
+  const savePhones = trpc.settings.setSalesAgentTestPhones.useMutation({ onSettled: () => void utils.settings.salesAgentSwitch.invalidate() });
+  const [testPhones, setTestPhones] = useState<string | null>(null);
   const enabled = state.data?.enabled ?? false;
+  const phones = testPhones ?? state.data?.testPhones ?? "";
   return <section className="settings-card" aria-label="AI salesperson"><header><div><span>Automation</span><h2>AI salesperson</h2>
     <p>On: texts from new customers (no LeadFlow or Launch27 booking, no customer account, not a team member) are answered by the new AI salesperson: prices, questions, booking and the payment link. Everyone else, and anyone the AI is paused for, stays with the existing AI. Off: the existing AI answers everyone, as before.</p></div></header>
     <div className="settings-live-fields">{state.isLoading ? <Loader2 className="settings-live-loader animate-spin" />
@@ -218,7 +222,11 @@ export function SalesAgentSwitchLive() {
       : <article className="settings-live-field"><div><b>AI: new salesperson for new customers</b><p>Off until you turn it on. Takes effect from the next text.</p></div>
         <button type="button" className={`settings-toggle ${enabled ? "is-on" : ""}`} disabled={save.isPending} aria-pressed={enabled}
           onClick={() => save.mutate({ enabled: !enabled })}>{enabled ? <ToggleRight size={29} /> : <ToggleLeft size={29} />}<span>{enabled ? "Enabled" : "Disabled"}</span></button></article>}
-      {save.error && <small role="alert">{save.error.message}</small>}</div>
+      {!state.isLoading && !state.isError && <article className="settings-live-field"><div><b>Test numbers only</b>
+        <p>{state.data?.testPhones ? `Only these numbers get the AI salesperson: ${state.data.testPhones}. Everyone else stays with the existing AI.` : "Empty: every new customer gets the AI salesperson while it's on. List numbers to try it on your own phone first."}</p>
+        <input aria-label="AI salesperson test phone numbers" placeholder="(215) 555-0101, (215) 555-0102" value={phones} onChange={event => setTestPhones(event.target.value)} /></div>
+        <button type="button" className="settings-quiet" disabled={savePhones.isPending || testPhones === null} onClick={() => { savePhones.mutate({ testPhones: phones }); setTestPhones(null); }}>Save numbers</button></article>}
+      {(save.error || savePhones.error) && <small role="alert">{(save.error ?? savePhones.error)?.message}</small>}</div>
   </section>;
 }
 

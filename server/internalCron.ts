@@ -376,6 +376,24 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] NativeRecurrence: scheduled (11:40 PM ET nightly; runs only when switched on in Settings)");
 
+  // ── Launch27 changes by migrated customers (owner-approved 2026-12-15): the next 14 days every 30 minutes, 6 AM–9:30 PM ET,
+  // and all 90 days nightly at 2:10 AM ET. Does nothing unless switched on (Settings → Migration, "launch27ChangeWatch", off
+  // by default). Reads Launch27 only; raises Command Chat cards for changes made in Launch27 that LeadFlow doesn't show.
+  // Never changes a visit, never sends anything.
+  const launch27ChangeWatch = (label: string, scope: "near" | "full") => async () => {
+    try {
+      const db = await getDb();
+      if (!db) return;
+      const { runLaunch27ChangeWatchIfEnabled } = await import("./launch27ChangeWatch");
+      await runLaunch27ChangeWatchIfEnabled(db, label, {}, scope);
+    } catch (err) {
+      console.error("[InternalCron] Launch27ChangeWatch failed:", err instanceof Error ? err.message : String(err));
+    }
+  };
+  cron.schedule("0 */30 6-21 * * *", launch27ChangeWatch("30-minute check", "near"), { timezone: "America/New_York" });
+  cron.schedule("0 10 2 * * *", launch27ChangeWatch("nightly check", "full"), { timezone: "America/New_York" });
+  console.log("[InternalCron] Launch27ChangeWatch: scheduled (next 14 days every 30 min 6 AM–9:30 PM ET, all 90 days nightly 2:10 AM ET; runs only when switched on in Settings)");
+
   // ── Automatic lead follow-up texts (Leads Phase B1, owner-approved 2026-12-13): every 5 minutes. Does nothing unless the
   // owner set Settings → General → "Automatic lead follow-up texts" to Preview or On (Off by default). The rules only send
   // Mon–Sat 8 AM–7 PM ET, and only to leads that arrived after it was switched on.

@@ -56,6 +56,7 @@ import { CustomerMentionChip, QuickReplyModal, CustomerData, renderMessageWithMe
 import { getCustomerAvatarUrl, getTeamAvatarUrl } from "@/lib/customerAvatar";
 import { IssueEngineOverlay, CreateIssueModal, ActiveIssuesPill } from "@/components/IssueEngineOverlay";
 import { TeamEtaModal } from "@/components/TeamEtaModal";
+import Launch27ChangeCard from "@/components/Launch27ChangeCard";
 
 // ── Payment Link Modal ───────────────────────────────────────────────────────
 function _normalizePhone(raw: string) {
@@ -5500,6 +5501,10 @@ const MessageList = memo(function MessageList({
                       </div>
                     </div>
                   );
+                }
+                // ── Launch27 change by a migrated customer (owner-approved 2026-12-15) ─
+                if (msg.quickAction === "launch27_change") {
+                  return <Launch27ChangeCard key={msg.id} msg={msg} onDismiss={() => dismissSystemCard(msg.id)} />;
                 }
                 // ── Sync mismatch card (red, dismissible) ─────────────────────────
                 if (msg.quickAction === "sync_mismatch") {

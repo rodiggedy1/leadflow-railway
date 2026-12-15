@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import "./lead-follow-up.css";
 import { LEAD_PLAN_CALLS, LOST_REASON_OPTIONS, LOST_UNDO_MS, RESULT_LABEL, autoTextSummary, callSummary, defaultFollowUpInput, followUpWhen, latestAutoText, waitingLabel, type LeadBoardEntry, type LeadLostUndo, type LostReasonValue } from "./leadFollowUpModel";
-export { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LEAD_PLAN_CALLS, combineThumbtackCards, followUpStream, isHiddenBarkLead, leadCardTone, newestFirst, newlyNeedingYou, unlistedLeadId, withoutLostLeads, callSummary, waitingLabel, type LeadBoardEntry, type LeadLostUndo, type UnlistedLeadEntry } from "./leadFollowUpModel";
+export { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LEAD_PLAN_CALLS, combineThumbtackCards, followUpStream, leadClaimRoute, isHiddenBarkLead, leadCardTone, newestFirst, newlyNeedingYou, readLeadTabAlertMemory, unlistedLeadId, updateLeadTabAlerts, withoutLostLeads, writeLeadTabAlertMemory, callSummary, waitingLabel, type LeadBoardEntry, type LeadLostUndo, type LeadTabAlertMemory, type UnlistedLeadEntry } from "./leadFollowUpModel";
 
 /** Closed leads that can still get a follow-up (not booked, lost or opted out). */
 const FOLLOW_UP_AFTER_DONE = new Set(["talked", "max_attempts", "expired"]);

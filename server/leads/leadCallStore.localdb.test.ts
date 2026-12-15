@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { drizzle } from "drizzle-orm/mysql2";
-import { findUnlistedLeads, listLeadCalls, readLeadSessions, recordQuoCallEvent, saveLeadCallResult } from "./leadCallStore";
+import { findUnlistedLeads, listLastStaffTextTimes, listLeadCalls, readLeadSessions, recordQuoCallEvent, saveLeadCallResult } from "./leadCallStore";
+import { claimLeadSession, unclaimLeadSession } from "./leadSessionClaim";
 import { leadBoardState } from "./leadFollowUpRules";
 
 const url = process.env.LEAD_CALLS_TEST_DB;
@@ -32,6 +33,8 @@ run("lead calls on a real local TiDB", () => {
     const ddl = readFileSync("server/versioned-migrations/0086_create_lead_call_attempts.sql", "utf8");
     await pool.query(ddl);
     await pool.query(ddl); // replay is harmless (IF NOT EXISTS)
+    await pool.query(readFileSync("server/versioned-migrations/0085_create_instinct_conversation_pauses.sql", "utf8"));
+    await pool.query("DELETE FROM instinct_conversation_pauses WHERE phone LIKE '+1215555%'");
     await pool.query("DELETE FROM conversation_sessions WHERE leadPhone LIKE '+1215555%'");
     await pool.query("DELETE FROM twilio_lead_bridges WHERE leadPhone LIKE '+1215555%'");
     await pool.query("DELETE FROM agents WHERE email LIKE '%@example.test'");
@@ -46,6 +49,7 @@ run("lead calls on a real local TiDB", () => {
     await pool.query("DELETE FROM conversation_sessions WHERE leadPhone LIKE '+1215555%'");
     await pool.query("DELETE FROM twilio_lead_bridges WHERE leadPhone LIKE '+1215555%'");
     await pool.query("DELETE FROM agents WHERE email LIKE '%@example.test'");
+    await pool.query("DELETE FROM instinct_conversation_pauses WHERE phone LIKE '+1215555%'");
     await pool.end();
   });
 
@@ -100,5 +104,65 @@ run("lead calls on a real local TiDB", () => {
     const unlisted = await findUnlistedLeads(db, { sinceMs: NOW - 7 * DAY, excludeSessionIds: [ids.dana], excludePhones: [] });
     expect(unlisted.find(u => u.id === tt)).toMatchObject({ leadName: "Tia Test", city: "Cherry Hill" });
     expect(unlisted.find(u => u.id === ids.eli)).toMatchObject({ city: null });
+  });
+
+  // ─── Owner fixes 2026-12-15 ───────────────────────────────────────────────────
+  const directionOf = async (callKey: string) => ((await pool.query("SELECT direction, leadPhone, sessionId FROM lead_call_attempts WHERE callKey = ?", [callKey])) as any)[0][0];
+
+  it("call direction: a call first seen as 'they called us' becomes our call when a later event says outgoing", async () => {
+    const base = { id: "AC-fix-1", createdAt: new Date(NOW - 10 * MIN).toISOString(), userId: "US-maria" };
+    expect(await recordQuoCallEvent(db, { ...base, direction: "incoming", from: "+12155550101" }, "call.ringing", NOW)).toBe(true);
+    expect(await directionOf("quo:AC-fix-1")).toMatchObject({ direction: "incoming" });
+    expect(await recordQuoCallEvent(db, { ...base, direction: "outgoing", to: ["+12155550101"], status: "completed", duration: 0 }, "call.completed", NOW)).toBe(true);
+    expect(await directionOf("quo:AC-fix-1")).toMatchObject({ direction: "outgoing", leadPhone: "2155550101", sessionId: ids.dana });
+  });
+
+  it("call direction: when Quo does not say, the call is ours (lead number on either side)", async () => {
+    expect(await recordQuoCallEvent(db, { id: "AC-fix-2", to: "+12155550101", from: "+12155550000", createdAt: new Date(NOW - 9 * MIN).toISOString() }, "call.ringing", NOW)).toBe(true);
+    expect(await directionOf("quo:AC-fix-2")).toMatchObject({ direction: "outgoing", leadPhone: "2155550101" });
+    expect(await recordQuoCallEvent(db, { id: "AC-fix-3", from: "+12155550101", to: "+12155550000", createdAt: new Date(NOW - 8 * MIN).toISOString() }, "call.ringing", NOW)).toBe(true);
+    expect(await directionOf("quo:AC-fix-3")).toMatchObject({ direction: "outgoing", leadPhone: "2155550101" });
+  });
+
+  it("call direction: a real incoming call stays 'they called us' when a later event gives no direction", async () => {
+    const base = { id: "AC-fix-4", createdAt: new Date(NOW - 7 * MIN).toISOString() };
+    expect(await recordQuoCallEvent(db, { ...base, direction: "incoming", from: "+12155550102" }, "call.ringing", NOW)).toBe(true);
+    expect(await recordQuoCallEvent(db, { ...base, from: "+12155550102", status: "no-answer" }, "call.completed", NOW)).toBe(true);
+    expect(await directionOf("quo:AC-fix-4")).toMatchObject({ direction: "incoming", sessionId: ids.eli });
+  });
+
+  it("staff text times: LeadFlow and Quo-app staff texts count; the Pause AI button does not", async () => {
+    await pool.query(`INSERT INTO instinct_conversation_pauses (phone, pausedAtMs, pausedUntilMs, source, byName, updatedAtMs) VALUES
+      ('+12155550101', ?, ?, 'leadflow', 'Maria Test', ?), ('+12155550102', ?, ?, 'quo', NULL, ?), ('+12155550103', ?, ?, 'button', 'Maria Test', ?)`,
+      [NOW - 5 * MIN, NOW + DAY, NOW, NOW - 4 * MIN, NOW + DAY, NOW, NOW - 3 * MIN, NOW + DAY, NOW]);
+    const times = await listLastStaffTextTimes(db, ["(215) 555-0101", "+12155550102", "2155550103", "+12155559999", "nonsense"]);
+    expect(Array.from(times.entries()).sort()).toEqual([["2155550101", NOW - 5 * MIN], ["2155550102", NOW - 4 * MIN]]);
+  });
+
+  it("Claim on a found lead: saves the name on its conversation once; someone else sees who has it; only the claimer unclaims", async () => {
+    const found = await session("Fay Found", "+12155550106", { leadSource: "inbound-sms" });
+    const maria = { id: "owner", name: "Maria Test", isOwner: true };
+    const sam = { id: "77", name: "Sam Test", isOwner: false };
+    expect(await claimLeadSession(db, found, maria, NOW)).toEqual({ success: true, claimedBy: "Maria Test", claimedAt: NOW });
+    const [[row]] = await pool.query("SELECT assignedAgentName, assignedAgentId FROM conversation_sessions WHERE id = ?", [found]) as any;
+    const [[agent]] = await pool.query("SELECT id FROM agents WHERE name = 'Maria Test'") as any;
+    expect(row).toEqual({ assignedAgentName: "Maria Test", assignedAgentId: agent.id });
+    expect(await claimLeadSession(db, found, sam, NOW)).toEqual({ success: false, alreadyClaimedBy: "Maria Test" });
+    const unlisted = await findUnlistedLeads(db, { sinceMs: NOW - 7 * DAY, excludeSessionIds: [ids.dana], excludePhones: [] });
+    expect(unlisted.find(u => u.id === found)).toMatchObject({ claimedBy: "Maria Test" });
+    expect(await unclaimLeadSession(db, found, sam)).toEqual({ success: false, claimedBy: "Maria Test" });
+    expect(await unclaimLeadSession(db, found, maria)).toEqual({ success: true });
+    const [[after]] = await pool.query("SELECT assignedAgentName, assignedAgentId FROM conversation_sessions WHERE id = ?", [found]) as any;
+    expect(after).toEqual({ assignedAgentName: null, assignedAgentId: null });
+    expect(await claimLeadSession(db, found, sam, NOW)).toMatchObject({ success: true, claimedBy: "Sam Test" });
+    expect(await claimLeadSession(db, 999_999_999, sam, NOW)).toEqual({ success: false, notFound: true });
+  });
+
+  it("Claim on a found lead: two people pressing Claim at the same moment, exactly one wins", async () => {
+    const found = await session("Gus Found", "+12155550107", { leadSource: "inbound-sms" });
+    const results = await Promise.all(["Ann Test", "Bob Test", "Cy Test"].map((name, i) => claimLeadSession(db, found, { id: String(90 + i), name, isOwner: false }, NOW)));
+    expect(results.filter(r => r.success)).toHaveLength(1);
+    const winner = (results.find(r => r.success) as { claimedBy: string }).claimedBy;
+    expect(results.filter(r => !r.success)).toEqual(Array(2).fill({ success: false, alreadyClaimedBy: winner }));
   });
 });

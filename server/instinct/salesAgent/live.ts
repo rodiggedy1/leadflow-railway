@@ -13,6 +13,14 @@
  * the Quo send, failure tasks, the holding text, the staff pause and takeover (a staff text or "Pause AI" while it writes
  * stops the reply, and a paused customer is never booked).
  *
+ * Test phones only (owner-approved 2026-12-15): while any numbers are listed in Settings, the salesperson answers only
+ * those numbers (same rules as above); everyone else stays with the existing AI. An empty list: every new customer.
+ *
+ * Several texts (owner-approved 2026-12-15): its reply may be up to 3 short texts (./texts). The first goes through the
+ * text service as before; the others follow about 2 s apart once it was accepted (./moreTexts), each only while the
+ * conversation is unchanged. A booking confirmation is always one text. One timing line per text ([SalesAgent][Timing])
+ * shows where the time went, from the customer's text to the last text accepted by Quo.
+ *
  * Its memory (verified prices, bookings, earlier texts) is kept by LeadFlow in one hidden ops_chat_messages row per
  * conversation, the same way the existing quote state is kept (no database change). Texts it did not answer itself (staff
  * texts during a pause, the holding text, texts before the switch was turned on) are added to its memory before it answers.
@@ -27,6 +35,8 @@ import { createSalesAgentClient, runSalesAgentTurn, type SalesAgentClient, type 
 import { createSalesAgentBooker, type SalesAgentBooker, type SalesAgentBooking } from "./booking";
 import { bookingKey, emptyMemory, type SalesAgentMemory } from "./memory";
 import { databaseSalesAgentReaders } from "./readers";
+import { databaseMoreTextsDeps, sendMoreTexts, type MoreTextsDeps, type MoreTextsTarget } from "./moreTexts";
+import { splitTexts } from "./texts";
 import type { SalesAgentReaders } from "./tools";
 
 type Db = NonNullable<Awaited<ReturnType<typeof import("../../db").getDb>>>;
@@ -36,6 +46,19 @@ export const SALES_AGENT_SWITCH_SETTING = "instinctSalesAgentNewCustomers";
 export const SALES_AGENT_MEMORY_ACTION = "sales_agent_memory";
 export const SALES_AGENT_MEMORY_CHANNEL = "instinct_sms";
 const MEMORY_BODY = "Private sales agent memory";
+/** Test phones (owner-approved 2026-12-15): while any are listed, the salesperson answers only these numbers. */
+export const SALES_AGENT_TEST_PHONES_SETTING = "instinctSalesAgentTestPhones";
+/** "(215) 555-0101, +1 215 555 0102" → 10-digit keys (the same reading as the lead follow-up test numbers). */
+export function parseSalesAgentTestPhones(value: unknown): string[] {
+  if (typeof value !== "string") return [];
+  return Array.from(new Set(value.split(/[,;\n]/).map(part => part.replace(/\D/g, "").slice(-10)).filter(digits => digits.length === 10))).slice(0, 20);
+}
+/** The listed test numbers ([] = everyone), or null when the setting can't be read (then the existing AI answers). */
+export async function salesAgentTestPhones(read?: (key: string, fallback: string) => Promise<string>): Promise<string[] | null> {
+  try { return parseSalesAgentTestPhones(await (read ?? (await import("../../settingsRouter")).getSetting)(SALES_AGENT_TEST_PHONES_SETTING, "")); }
+  catch { return null; }
+}
+
 /** How long a text waits for the same conversation's previous text to finish (the reply itself has 120 s in all). */
 export const SALES_AGENT_LOCK_WAIT_MS = 60_000;
 
@@ -173,7 +196,8 @@ export function withUnseenTexts(stored: SalesAgentMemory, history: SalesAgentMes
   const start = memory.turns.length === 0 && historyLength === 0 ? (firstCustomer < 0 ? history.length : firstCustomer) : Math.min(historyLength, history.length);
   const unseen = history.slice(start, -1);
   const last = memory.turns[memory.turns.length - 1];
-  if (last?.reply && unseen[0]?.from === "agent" && same(unseen[0].text, last.reply)) unseen.shift();   // its own reply, as sent
+  // Its own reply, as sent (one text, or each of its texts in order).
+  if (last?.reply) for (const part of splitTexts(last.reply)) { if (unseen[0]?.from === "agent" && same(unseen[0].text, part)) unseen.shift(); else break; }
   for (const message of unseen) {
     if (message.from === "customer") {
       memory.turns.push({ text: memory.turns.length + 1, customer: message.text, reply: null, intent: null, exchange: [] });
@@ -221,21 +245,69 @@ export interface LiveSalesAgentDeps {
   runTurn?: typeof runSalesAgentTurn;
   nowMs?: () => number;
   lockWaitMs?: number;
+  /** Test numbers ([] = everyone; null = unreadable). Default: the Settings list. */
+  testPhones?: () => Promise<string[] | null>;
+  /** Sending and saving the 2nd and 3rd texts. Default: LeadFlow's database and sendSms. */
+  moreTexts?: MoreTextsDeps;
 }
 type ReplyGenerator = (input: ClaudeCustomerReplyInput) => Promise<CustomerReplyPlan>;
+/** Times (ms since epoch) and durations (ms) for the timing line. */
+interface Timing {
+  customerTextAt: number; receivedAt: number; chooseAt: number; lockMs: number; memoryMs: number | null; customerCheckMs: number | null;
+  aiMs: number | null; modelMs: number[]; tools: Array<{ tool: string; ms: number }>; rewrite: boolean; memorySaveMs: number | null;
+  replyReadyAt: number | null; firstAcceptedAt: number | null;
+}
 
 /** Created once per incoming text by the text service. `choose` decides who answers; `finish` runs after the send. */
 export function createLiveSalesAgent(db: Db, deps: LiveSalesAgentDeps = {}) {
   const readMemory = deps.readMemory ?? (identity => readSalesAgentMemory(db, identity));
   const saveMemory = deps.saveMemory ?? ((identity, expected, length, memory) => saveSalesAgentMemory(db, identity, expected, length, memory));
-  let turn: { identity: SalesAgentIdentity; release: () => void; revision: number; textNo: number; replyRecorded: boolean; historyLength: number } | null = null;
+  const clock = deps.nowMs ?? Date.now;
+  const switchOn = deps.switchOn ?? (() => salesAgentSwitchOn());
+  let turn: { identity: SalesAgentIdentity; release: () => void; revision: number; textNo: number; replyRecorded: boolean; historyLength: number;
+    target: MoreTextsTarget; moreTexts: string[]; timing: Timing } | null = null;
 
-  /** Releases the conversation (always) and, when the reply was not sent, marks it unsent in the memory. Never throws. */
+  /** Releases the conversation (always) and, when the reply was not sent, marks it unsent in the memory. Never throws.
+   * Its 2nd and 3rd texts go out in the background (the text service, and Command Chat's refresh, don't wait for them);
+   * the conversation stays held until they are done, so the customer's next text is answered after them. */
+  let background: Promise<void> = Promise.resolve();
   async function finish(outcome: string | undefined): Promise<void> {
     const current = turn;
     turn = null;
     if (!current) return;
+    current.timing.firstAcceptedAt = clock();
+    if (outcome === "accepted" && current.moreTexts.length) {
+      background = (async () => {
+        let more: Awaited<ReturnType<typeof sendRest>> | null = null;
+        try { more = await sendRest(current); }
+        catch (error) { console.error("[SalesAgent] further texts not sent:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
+        try {
+          // Fewer texts went out than it wrote: its memory keeps only what the customer actually got.
+          if (!more || more.sent.length < current.moreTexts.length) {
+            const stored = await readMemory(current.identity);
+            const recorded = stored.memory.turns.find(t => t.text === current.textNo);
+            if (recorded?.reply) {
+              recorded.reply = splitTexts(recorded.reply).slice(0, 1 + (more?.sent.length ?? 0)).join("\n---\n");
+              await saveMemory(current.identity, stored.revision, stored.historyLength, stored.memory);
+            }
+          }
+        } catch (error) { console.error("[SalesAgent] memory not updated after unsent texts:", error instanceof Error ? error.message.slice(0, 200) : "unknown"); }
+        try { logTiming(current, outcome, more); } catch { /* the timing line never changes anything */ }
+        current.release();
+      })();
+      return;
+    }
+    try { logTiming(current, outcome, null); } catch { /* the timing line never changes anything */ }
     try {
+      // Uncertain first text: the others were never sent, so its memory keeps only the first.
+      if (current.replyRecorded && outcome === "uncertain" && current.moreTexts.length) {
+        const stored = await readMemory(current.identity);
+        const recorded = stored.memory.turns.find(t => t.text === current.textNo);
+        if (recorded?.reply) {
+          recorded.reply = splitTexts(recorded.reply)[0] ?? null;
+          await saveMemory(current.identity, stored.revision, stored.historyLength, stored.memory);
+        }
+      }
       if (current.replyRecorded && outcome !== "accepted" && outcome !== "uncertain") {
         const stored = await readMemory(current.identity);
         const recorded = stored.memory.turns.find(t => t.text === current.textNo);
@@ -248,27 +320,70 @@ export function createLiveSalesAgent(db: Db, deps: LiveSalesAgentDeps = {}) {
     finally { current.release(); }
   }
 
+  /** The 2nd and 3rd texts, once the first was accepted (./moreTexts). */
+  async function sendRest(current: NonNullable<typeof turn>) {
+    const moreDeps = deps.moreTexts ?? databaseMoreTextsDeps(db, switchOn);
+    const firstId = await moreDeps.firstTextId(current.target);
+    if (!firstId) return { sent: [], stopped: "FIRST_TEXT_NOT_RECORDED", firstId };
+    const result = await sendMoreTexts(current.moreTexts, current.target, firstId, moreDeps);
+    if (result.stopped) console.log(`[SalesAgent] session ${current.target.sessionId}: ${current.moreTexts.length - result.sent.length} further text(s) not sent (${result.stopped})`);
+    return { ...result, firstId };
+  }
+
+  /** One line per text: where the time went, from the customer's text (Quo) to the last text Quo accepted. Ids only, no content. */
+  function logTiming(current: NonNullable<typeof turn>, outcome: string | undefined, more: { sent: Array<{ messageId: string; sendMs: number }>; stopped: string | null; firstId: string | null } | null) {
+    const t = current.timing;
+    const since = (from: number | null, to: number | null) => from != null && to != null ? Math.max(0, Math.round(to - from)) : null;
+    const end = clock();
+    console.log(`[SalesAgent][Timing] ${JSON.stringify({
+      session: current.target.sessionId, text: current.textNo, outcome: outcome ?? "error",
+      quoToLeadFlowMs: since(t.customerTextAt, t.receivedAt),
+      leadFlowToSalespersonMs: since(t.receivedAt, t.chooseAt),
+      waitForPreviousTextMs: t.lockMs, memoryReadMs: t.memoryMs, customerCheckMs: t.customerCheckMs,
+      aiMs: t.aiMs, aiCalls: t.modelMs, tools: t.tools, rewrite: t.rewrite, memorySaveMs: t.memorySaveMs,
+      replyToFirstTextAcceptedMs: since(t.replyReadyAt, t.firstAcceptedAt),
+      firstTextAcceptedAfterMs: since(t.receivedAt, t.firstAcceptedAt),
+      texts: 1 + (more?.sent.length ?? 0), written: 1 + current.moreTexts.length,
+      firstTextId: more?.firstId ?? null, moreTexts: more?.sent ?? [], stopped: more?.stopped ?? null,
+      totalMs: since(t.receivedAt, end),
+    })}`);
+  }
+
   /** Decides once for this text. Returns the salesperson's reply generator, or null for the existing AI. */
   async function choose(binding: ClaudeCustomerSmsGenerationBinding, signal?: AbortSignal): Promise<ReplyGenerator | null> {
     if (turn) return null;
-    try { if (!await (deps.switchOn ?? (() => salesAgentSwitchOn()))()) return null; } catch { return null; }
+    const chooseAt = clock();
+    try { if (!await switchOn()) return null; } catch { return null; }
+    // Test phones only: while numbers are listed, everyone else stays with the existing AI (also when the list can't be read).
+    const testPhones = await (deps.testPhones ?? (() => salesAgentTestPhones()))().catch(() => null);
+    if (testPhones === null) { console.warn("[SalesAgent] test numbers unreadable; the existing AI answers"); return null; }
+    if (testPhones.length && !testPhones.includes(extractUSDigits(binding.fromPhone) ?? "")) return null;
     const client = (deps.client ?? (() => process.env.ANTHROPIC_API_KEY?.trim() ? createSalesAgentClient(process.env.ANTHROPIC_API_KEY.trim()) : null))();
     if (!client) { console.warn("[SalesAgent] switch is on but no Claude key is set; the existing AI answers"); return null; }
     const identity: SalesAgentIdentity = { sessionId: binding.sessionId, customerPhone: binding.fromPhone, receivingPhoneNumberId: binding.receivingPhoneNumberId };
+    const lockStart = clock();
     const release = await acquireSalesAgentLock(salesAgentMemoryKey(identity), signal, deps.lockWaitMs);
+    const timing: Timing = { customerTextAt: binding.createdAt, receivedAt: binding.receivedAt, chooseAt, lockMs: clock() - lockStart, memoryMs: null,
+      customerCheckMs: null, aiMs: null, modelMs: [], tools: [], rewrite: false, memorySaveMs: null, replyReadyAt: null, firstAcceptedAt: null };
     let stored: StoredSalesAgentMemory;
     try {
+      const memoryStart = clock();
       try { stored = await readMemory(identity); }
       catch (error) {
         // A memory row it can't read: the existing AI answers (never a salesperson without its booking record).
         console.error(`[SalesAgent] memory unreadable for session ${binding.sessionId}; the existing AI answers:`, error instanceof Error ? error.message.slice(0, 120) : "unknown");
         release(); return null;
       }
+      timing.memoryMs = clock() - memoryStart;
       const own = stored.memory.actions.flatMap(action => action.booking ? [action.booking.bookingId] : []);
+      const kindStart = clock();
       const kind = await (deps.customerKind ?? ((phone, ids) => readCustomerKind(db, phone, ids)))(binding.fromPhone, own);
+      timing.customerCheckMs = clock() - kindStart;
       if (!kind.isNew) { release(); return null; }
     } catch { release(); return null; }
-    turn = { identity, release, revision: stored.revision, textNo: 0, replyRecorded: false, historyLength: stored.historyLength };
+    const target: MoreTextsTarget = { sessionId: binding.sessionId, customerPhone: binding.fromPhone, receivingPhoneNumberId: binding.receivingPhoneNumberId,
+      receivingPhoneNumber: binding.receivingPhoneNumber, answeringMessageId: binding.providerMessageId };
+    turn = { identity, release, revision: stored.revision, textNo: 0, replyRecorded: false, historyLength: stored.historyLength, target, moreTexts: [], timing };
     console.log(`[SalesAgent] the new salesperson answers session ${binding.sessionId} (new customer)`);
     return input => answer(input, binding, client, stored, signal);
   }
@@ -276,6 +391,7 @@ export function createLiveSalesAgent(db: Db, deps: LiveSalesAgentDeps = {}) {
   async function answer(input: ClaudeCustomerReplyInput, binding: ClaudeCustomerSmsGenerationBinding, client: SalesAgentClient,
     stored: StoredSalesAgentMemory, signal?: AbortSignal): Promise<CustomerReplyPlan> {
     const current = turn!;
+    current.moreTexts = [];
     const history = salesHistory(input.context.originalConversation);
     const memory = withUnseenTexts(stored.memory, history, stored.historyLength);
     const textNo = memory.turns.length + 1;
@@ -296,8 +412,10 @@ export function createLiveSalesAgent(db: Db, deps: LiveSalesAgentDeps = {}) {
       return outcome;
     };
     const save = async (next: SalesAgentMemory, replyRecorded: boolean) => {
+      const saveStart = clock();
       current.revision = await saveMemory(current.identity, current.revision, history.length, next);
       current.replyRecorded = replyRecorded;
+      current.timing.memorySaveMs = clock() - saveStart;
     };
     let reply: SalesAgentReply;
     try {
@@ -315,6 +433,10 @@ export function createLiveSalesAgent(db: Db, deps: LiveSalesAgentDeps = {}) {
       const detail = error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 50) : "error";
       throw new Error(made.length ? `SALES_AGENT_FAILED_AFTER_BOOKING ${made.map(booking => booking.publicBookingNumber).join(", ")}` : `SALES_AGENT_ERROR ${detail}`);
     }
+    current.timing.aiMs = reply.ms;
+    current.timing.modelMs = reply.steps.filter(step => step.kind === "model_call").map(step => step.ms);
+    current.timing.tools = reply.steps.filter(step => step.kind === "tool_call").map(step => ({ tool: String(step.detail.tool ?? "tool"), ms: step.ms }));
+    current.timing.rewrite = reply.steps.some(step => step.kind === "check" && step.detail.attempt === 2);
     const sendable = reply.outcome === "reply" && !signal?.aborted;
     const next = structuredClone(reply.memory);
     if (!sendable) { const last = next.turns.find(t => t.text === textNo); if (last) last.reply = null; }
@@ -334,11 +456,17 @@ export function createLiveSalesAgent(db: Db, deps: LiveSalesAgentDeps = {}) {
         title: `Book this request and text the customer the booking confirmation with the card link: ${action.summary}.${reasons.length ? ` Not booked automatically: ${reasons[reasons.length - 1].slice(0, 200)}` : ""}`,
         evidenceQuote: binding.inboundText })),
     } : null;
-    console.log(`[SalesAgent] session ${binding.sessionId}: reply ready${reply.booking ? `, booked ${reply.booking.publicBookingNumber}` : ""}${task ? ", staff task for a request it couldn't book" : ""}`);
-    return { replyText: reply.text, task };
+    // Its texts: a booking confirmation is always one text; otherwise up to 3 (the first goes through the text service).
+    const texts = reply.booking ? [reply.text] : splitTexts(reply.text);
+    current.moreTexts = texts.slice(1);
+    current.timing.replyReadyAt = clock();
+    console.log(`[SalesAgent] session ${binding.sessionId}: reply ready${texts.length > 1 ? ` (${texts.length} texts)` : ""}${reply.booking ? `, booked ${reply.booking.publicBookingNumber}` : ""}${task ? ", staff task for a request it couldn't book" : ""}`);
+    return { replyText: texts[0] ?? reply.text, task };
   }
 
-  return { choose, finish };
+  /** For tests: resolves once the 2nd and 3rd texts of the last reply are done. */
+  const settled = () => background;
+  return { choose, finish, settled };
 }
 
 /** For tests: clears the locks. */

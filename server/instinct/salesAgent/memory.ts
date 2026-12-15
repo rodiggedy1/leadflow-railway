@@ -14,17 +14,14 @@
  *  - lookups: which lookups were done when (to measure and avoid repeats);
  *  - customerFile: the customer's original request and history, read once when the conversation starts (lean design,
  *    2026-12-14), so it is the same text on every later text (and cached) instead of a lookup repeated per text.
- * The record shown to Claude separates VERIFIED results, what the CUSTOMER supplied, and the AI's own INTERPRETATIONS
- * (the details it priced with, its read of the customer's intent), which are never treated as facts.
+ * Simplified 2026-12-15 (owner-approved): no separate record is shown to Claude any more; the replayed texts with their
+ * exact tool results are the memory, and the checks in code (outdated prices, duplicate bookings) use what is kept here.
+ * `intent` is still read from stored conversations but is no longer asked for.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 
 export const SALES_INTENTS = ["question", "exploring_prices", "comparing_options", "considering", "ready_to_book"] as const;
 export type SalesIntent = (typeof SALES_INTENTS)[number];
-export const INTENT_LABELS: Record<SalesIntent, string> = {
-  question: "asking a question", exploring_prices: "exploring prices", comparing_options: "comparing options",
-  considering: "considering a purchase", ready_to_book: "ready to book",
-};
 export const isSalesIntent = (value: unknown): value is SalesIntent => typeof value === "string" && (SALES_INTENTS as readonly string[]).includes(value);
 
 export interface QuoteOption {
@@ -77,7 +74,6 @@ export function knownDetails(memory: SalesAgentMemory): Map<DetailField, DetailR
   return known;
 }
 
-const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
 /** The option a get_price / prepare_booking input describes (the AI's interpretation of what the customer wants). */
@@ -168,32 +164,4 @@ export function replayTurns(memory: SalesAgentMemory): Anthropic.MessageParam[] 
     messages.push({ role: "assistant", content: turn.reply ?? "[LeadFlow note: no reply was sent to this text.]" });
   }
   return messages;
-}
-
-/** The record shown to Claude with each new customer text. Plain text, short, kept by LeadFlow. */
-export function renderRecord(memory: SalesAgentMemory, nextText: number, now?: string): string {
-  const lines: string[] = [`[LeadFlow conversation record before customer text ${nextText}${now ? `, now ${now}` : ""}. Kept by our system, not written by the customer.]`];
-  lines.push("VERIFIED (LeadFlow tools):");
-  if (memory.quotes.length) {
-    lines.push("- Prices told or looked up:");
-    for (const q of memory.quotes) lines.push(`  • text ${q.text}: ${q.label}: first cleaning ${money(q.firstCleaningCents)}${q.outdated ? ` — OUTDATED (${q.outdated}); don't present it as current` : " (current)"}`);
-  } else lines.push("- No prices looked up yet.");
-  const actions = memory.actions.filter(a => a.kind === "booking_request");
-  if (actions.length) {
-    for (const a of actions) lines.push(a.status === "recorded" && a.booking
-      ? `- BOOKED at text ${a.text}${a.replacesText ? ` (replaces the booking or request of text ${a.replacesText})` : ""}: ${a.summary}. The customer was sent our booking confirmation with the link to add their card. It is done: don't book it again; book again only if a detail changes (the new booking replaces this one while no card is saved).`
-      : a.status === "recorded"
-      ? `- Booking request RECORDED for the team at text ${a.text}${a.replacesText ? ` (replaces the request of text ${a.replacesText})` : ""}: ${a.summary}. It is done: don't record it again; record a new one only if a detail changes.`
-      : `- At text ${a.text} an identical booking request was refused as a duplicate (already recorded).`);
-  } else lines.push("- No booking request recorded. Nothing else has been done for this customer: no notes saved, no team contacted.");
-  const done = new Map<string, number>();
-  for (const l of memory.lookups) if (!["get_price", "prepare_booking"].includes(l.tool) && !done.has(l.tool)) done.set(l.tool, l.text);
-  if (done.size) lines.push(`- Lookups done (results are in the conversation above): ${Array.from(done).map(([tool, text]) => `${tool} (text ${text})`).join(", ")}.`);
-  lines.push("CUSTOMER-SUPPLIED: their own texts above and their original request (in the customer file). Newer texts win over older ones.");
-  lines.push("YOUR EARLIER INTERPRETATIONS (not verified facts; correct them if the customer says otherwise):");
-  const known = knownDetails(memory);
-  if (known.size) lines.push(`- Details you used: ${Array.from(known).map(([field, values]) => `${field} ${values.map(v => `${v.value} (text ${v.text})`).join(" → ")}`).join("; ")}.`);
-  const reads = memory.turns.filter(t => t.intent).map(t => `text ${t.text}: ${INTENT_LABELS[t.intent!]}`);
-  if (reads.length) lines.push(`- Your read of their intent: ${reads.join("; ")}. Read it fresh from their latest text.`);
-  return lines.join("\n");
 }

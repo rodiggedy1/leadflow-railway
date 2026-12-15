@@ -12,7 +12,7 @@ import {
   type CallResult, type LeadBoardState,
 } from "./leads/leadFollowUpRules";
 import {
-  findUnlistedLeads, leadPhoneKey, listLeadCalls, readLeadSessions, saveLeadCallResult,
+  findUnlistedLeads, leadPhoneKey, listLastStaffTextTimes, listLeadCalls, readLeadSessions, saveLeadCallResult,
   type LeadSessionFacts, type StoredAttempt,
 } from "./leads/leadCallStore";
 import {
@@ -142,20 +142,27 @@ export const leadBoardRouter = router({
     const calls = await listLeadCalls(db, { phones: allPhones, sessionIds: allSessionIds, sinceMs: callsSince }, now);
     // Best-effort: the lead list still works if the follow-up text log cannot be read.
     const textRows = await listFollowUpTextsForPhones(db, allPhones, sinceMs).catch(() => [] as FollowUpTextRow[]);
+    // Tab alerts (owner-approved 2026-12-15): when staff last texted each lead. Best-effort: without it, only a call stops a blink.
+    const staffTexts = await listLastStaffTextTimes(db, allPhones).catch(error => {
+      console.error("[LeadBoard] Could not read staff text times:", error instanceof Error ? error.message : String(error));
+      return new Map<string, number>();
+    });
+    const staffTextFor = (phoneKey: string | null) => ({ lastStaffTextAtMs: phoneKey ? staffTexts.get(phoneKey) ?? null : null });
 
     const states = leads.map(lead => {
       const phoneKey = leadPhoneKey(lead.phone);
       const session = lead.sessionId !== null ? sessions.byId.get(lead.sessionId) ?? null : phoneKey ? sessions.byPhone.get(phoneKey) ?? null : null;
       const sessionId = session?.id ?? lead.sessionId;
-      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, sessionId, phoneKey), followUp: followUpFor(followUps, sessionId, phoneKey) }, now), ...textsFor(textRows, phoneKey) };
+      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, sessionId, phoneKey), followUp: followUpFor(followUps, sessionId, phoneKey) }, now), ...textsFor(textRows, phoneKey), ...staffTextFor(phoneKey) };
     });
     const unlistedEntries = unlisted.map(session => {
       const receivedAtMs = session.createdAtMs ?? now;
       return {
         sessionId: session.id, name: session.leadName ?? "New lead", phone: session.leadPhone, source: session.leadSource, receivedAtMs,
-        serviceType: session.serviceType, bedrooms: session.bedrooms, bathrooms: session.bathrooms, price: session.quotedPrice, address: session.address, city: session.city ?? null,
+        serviceType: session.serviceType, bedrooms: session.bedrooms, bathrooms: session.bathrooms, price: session.quotedPrice, address: session.address, city: session.city ?? null, claimedBy: session.claimedBy ?? null,
         ...boardEntry({ receivedAtMs, isBooked: false, session, calls: callsFor(calls, session.id, leadPhoneKey(session.leadPhone)), followUp: followUpFor(followUps, session.id, leadPhoneKey(session.leadPhone)) }, now),
         ...textsFor(textRows, leadPhoneKey(session.leadPhone)),
+        ...staffTextFor(leadPhoneKey(session.leadPhone)),
       };
     }).filter(entry => entry.group !== "done"); // closed leads that were never on the list stay off it
     return { serverNow: now, officeOpen: isOfficeOpen(now), states, unlisted: unlistedEntries.sort((a, b) => actNowRank(a) - actNowRank(b) || b.receivedAtMs - a.receivedAtMs) };

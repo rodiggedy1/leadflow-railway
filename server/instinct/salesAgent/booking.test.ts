@@ -7,7 +7,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, vi } from "vitest";
 import { runSalesAgentTurn, type SalesAgentClient, type SalesAgentMessage } from "./agent";
 import { createSalesAgentBooker, salesBookedText, salesBookingInput, type SalesAgentBooker, type SalesAgentBooking } from "./booking";
-import { emptyMemory, renderRecord, type SalesAgentMemory } from "./memory";
+import { emptyMemory, replayTurns, type SalesAgentMemory } from "./memory";
 import { runSalesAgentTool, type SalesAgentContext, type SalesAgentReaders } from "./tools";
 
 // Monday 2026-12-14, 10:00 AM in New York.
@@ -167,7 +167,10 @@ describe("the reply: the approved confirmation once booked", () => {
     expect(reply.problems).toEqual([]);
     expect(memory.turns[0].reply).toBe(reply.text); // what the customer actually received
     expect(memory.actions[0]).toMatchObject({ status: "recorded", booking: { token: "mib-avery-test-1" } });
-    expect(renderRecord(memory, 2)).toMatch(/BOOKED at text 1: .*booking MIB-TEST-1\. The customer was sent our booking confirmation/);
+    // Remembered without a separate record (2026-12-15): the next text replays the booking result and the confirmation sent.
+    const replayed = JSON.stringify(replayTurns(memory));
+    expect(replayed).toMatch(/\\"booked\\":true,\\"bookingNumber\\":\\"MIB-TEST-1\\"/);
+    expect(replayed).toContain(JSON.stringify(reply.text).slice(1, -1));
   });
 
   it("a changed detail books again with the earlier booking's token (the existing step replaces it); saying 'booked' is then true", async () => {
@@ -199,8 +202,8 @@ describe("the instructions and tool description say what the tool now does (noth
     const { SALES_AGENT_POLICY } = await import("./policy");
     const { SALES_AGENT_TOOLS } = await import("./tools");
     expect(SALES_AGENT_POLICY).not.toMatch(/You cannot book/);
-    expect(SALES_AGENT_POLICY).toMatch(/Never say they're booked, confirmed, scheduled or reserved unless prepare_booking returned booked: true/);
-    expect(SALES_AGENT_POLICY).toMatch(/Otherwise you cannot reserve, charge, send links, check availability/);
+    expect(SALES_AGENT_POLICY).toMatch(/Don't say they're booked unless it returned booked: true/);
+    expect(SALES_AGENT_POLICY).toMatch(/prepare_booking is the only thing you can do\. You can't hold a spot, send links, save notes or contact the team/);
     const tool = SALES_AGENT_TOOLS.find(t => t.name === "prepare_booking")!;
     expect(tool.description).toMatch(/books it: LeadFlow makes the booking and its payment link/);
     expect(tool.description).not.toMatch(/does not book/);

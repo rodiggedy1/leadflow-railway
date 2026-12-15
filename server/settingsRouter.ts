@@ -645,8 +645,21 @@ export const settingsRouter = router({
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
     await seedDefaultSettings();
-    const [row] = await db.select().from(appSettings).where(eq(appSettings.key, "instinctSalesAgentNewCustomers")).limit(1);
-    return { enabled: row?.value === "true" };
+    const rows = await db.select().from(appSettings).where(inArray(appSettings.key, ["instinctSalesAgentNewCustomers", "instinctSalesAgentTestPhones"]));
+    // Test phones only (owner-approved 2026-12-15): while any are listed, the salesperson answers only these numbers.
+    const testPhones = rows.find(row => row.key === "instinctSalesAgentTestPhones")?.value ?? "";
+    return { enabled: rows.find(row => row.key === "instinctSalesAgentNewCustomers")?.value === "true", testPhones };
+  }),
+  setSalesAgentTestPhones: adminAgentProcedure.input(z.object({ testPhones: z.string().max(400) })).mutation(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    // Same reading as the AI salesperson's own (a test checks they match) and the lead texts'.
+    const { parseTestPhones } = await import("./leads/leadFollowUpTexts");
+    const value = parseTestPhones(input.testPhones).map(digits => `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`).join(", ");
+    await db.insert(appSettings).values({ key: "instinctSalesAgentTestPhones", value, label: "AI salesperson: test numbers",
+      description: "While any numbers are listed, the AI salesperson answers only these numbers (Settings → AI salesperson).", fieldType: "text" })
+      .onDuplicateKeyUpdate({ set: { value } });
+    return { testPhones: value };
   }),
   setSalesAgentSwitch: adminAgentProcedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
     const db = await getDb();

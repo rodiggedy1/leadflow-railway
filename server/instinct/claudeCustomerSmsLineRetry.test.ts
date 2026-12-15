@@ -162,11 +162,23 @@ describe("the unverified-line marker is never used to send", () => {
       expect(text.match(/task\??\.receivingPhoneNumber\b/g) ?? [], file).toEqual([]);
     }
   });
+  // Read as text only (no import); kept as a folder name so the salesperson's isolation check still sees only real callers.
+  const SALES_AGENT_DIR = "server/instinct/salesAgent";
   it("no server code reads a stored task's receiving number; sends use receiving-line IDs only", () => {
     const readers = sources("server").filter(file => /\.receivingPhoneNumber\b/.test(readFileSync(file, "utf8")));
     // Only the verified reply binding (claim) and the reply pipeline's own lookup read a receiving number.
     expect(readers.sort()).toEqual(["server/instinct/claudeBookingActions.ts", "server/instinct/claudeCustomerSmsGeneration.ts", "server/instinct/claudeCustomerTasksStore.ts",
-      "server/instinct/claudeSmsAlternative.ts", "server/instinct/customerSmsAttribution.ts", "server/instinct/etaRequest.ts"]);
+      "server/instinct/claudeSmsAlternative.ts", "server/instinct/customerSmsAttribution.ts", "server/instinct/etaRequest.ts",
+      `${SALES_AGENT_DIR}/live.ts`, `${SALES_AGENT_DIR}/moreTexts.ts`]);
+    // Owner, 2026-12-15 (salesperson's further texts): the number is copied from the verified reply binding only and saved
+    // as the "from" of the history entry; the texts themselves are sent with the receiving-line ID.
+    const live = readFileSync(`${SALES_AGENT_DIR}/live.ts`, "utf8");
+    expect(live.match(/\.receivingPhoneNumber\b/g)).toHaveLength(1);
+    expect(live).toContain("receivingPhoneNumber: binding.receivingPhoneNumber,");
+    const moreTexts = readFileSync(`${SALES_AGENT_DIR}/moreTexts.ts`, "utf8");
+    expect(moreTexts.match(/\.receivingPhoneNumber\b/g)).toHaveLength(1);
+    expect(moreTexts).toContain("from: target.receivingPhoneNumber, to: [target.customerPhone] }");
+    expect(moreTexts).toContain("deps.send({ to: target.customerPhone, content: text, fromNumberId: target.receivingPhoneNumberId })");
     // Owner, 2026-12-01 (#8): the only read in the booking-change module copies the task's details onto the separate task
     // for the customer's other requests (no send uses it).
     const actions = readFileSync("server/instinct/claudeBookingActions.ts", "utf8");

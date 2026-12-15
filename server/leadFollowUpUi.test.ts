@@ -82,7 +82,8 @@ describe("page wiring", () => {
     expect(page).toContain("leads={leadQueueLeads} smsInbox={smsInbox} board={leadBoard}");
     expect(page).toContain("{board?.get(String(lead.id)) && <LeadFollowUpStrip");
     expect(page).toContain("onCall={callLeadFromQueue}"); // the Call button still starts the office bridge as before
-    expect(page).toContain("disabled={claimPending || Boolean(lead.unlisted)}");
+    // Claim fix (owner-approved 2026-12-15): Claim is no longer switched off for found leads.
+    expect(page).toContain('aria-label={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"} disabled={claimPending} onClick');
   });
   it("the strip only records results (and uses the existing Mark lost for Not interested); it sends nothing", () => {
     expect(strip).toContain("trpc.leadBoard.saveResult.useMutation()");
@@ -126,8 +127,9 @@ describe("Lead list: newest first, Follow-ups tab, found-lead label, Thumbtack p
     expect(page).toContain("const followUps = board ? followUpStream(orderedLeads, board) : null;");
     expect(page).toContain(': orderedLeads.length ? <div className="ccc-live-lead-list">{orderedLeads.map(renderLeadCard)}</div>');
     expect(page).toMatch(/onClick=\{\(\) => setLeadView\("all"\)\}>All leads <b>\{orderedLeads\.length\}<\/b>/);
-    // Lead follow-ups (owner-approved 2026-12-13): the count of leads that need you now is a red bubble, plus "+N coming up".
-    expect(page).toMatch(/onClick=\{\(\) => setLeadView\("followups"\)\}>Follow-ups <b className=\{followUps\.now\.length \? "is-due" : undefined\}>\{followUps\.now\.length\}<\/b>\{followUps\.upcoming\.length > 0 && <small>\+\{followUps\.upcoming\.length\} coming up<\/small>\}/);
+    // Lead follow-ups (owner-approved 2026-12-13): the count of leads that need you now is a red bubble. Since 2026-12-15
+    // "+N follow-ups coming up later" is a note under the tabs instead of inside the Follow-ups button.
+    expect(page).toMatch(/onClick=\{\(\) => setLeadView\("followups"\)\}>Follow-ups <b className=\{followUps\.now\.length \? "is-due" : undefined\}>\{followUps\.now\.length\}<\/b><\/button><\/div>\{followUps\.upcoming\.length > 0 && <p className="ccc-lead-view-note">\+\{followUps\.upcoming\.length\} follow-up/);
     expect(page).not.toContain("groupLeadsForBoard");
   });
   it("found leads carry a small grey label", () => {
