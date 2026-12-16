@@ -45,6 +45,13 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-hero-main { display: flex;
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date { width: 52px; flex: none; padding: 6px 4px 5px; display: grid; place-items: center; border: 1px solid #3d4c70; border-radius: 10px; background: #232f4b; color: var(--v10-text); text-align: center; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date small { display: block; color: #8f9dff; font-size: 10px; font-weight: 700; letter-spacing: 1px; line-height: 13px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date strong { display: block; font-size: 22px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+/* Calendar-page date tile (red month band, binder rings) */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal { position: relative; width: 54px; padding: 0; display: flex; flex-direction: column; align-items: stretch; border: 0; border-radius: 9px; background: #f5f7fc; box-shadow: 0 2px 0 #c9d0e0, 0 6px 14px rgba(0,0,0,.35); overflow: visible; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal small { margin: 0; padding: 6px 0 3px; border-radius: 9px 9px 0 0; background: #e5484d; color: #fff; font-size: 10px; font-weight: 800; letter-spacing: 1.2px; line-height: 12px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal strong { padding-top: 3px; color: #151b2b; font-size: 24px; font-weight: 750; line-height: 1; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal em { display: block; padding: 1px 0 5px; color: #6b7690; font-size: 9px; font-style: normal; font-weight: 700; letter-spacing: .8px; line-height: 11px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal::before, aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal::after { content: ""; position: absolute; top: -4px; width: 5px; height: 9px; border-radius: 3px; background: #d9deea; box-shadow: inset 0 -2px 0 #9aa4ba; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal::before { left: 14px; } aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal::after { right: 14px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-caption { display: block; margin-bottom: 2px; color: var(--v10-muted); font-size: 11px; font-weight: 600; letter-spacing: .3px; line-height: 14px; text-transform: uppercase; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-big { color: var(--v10-text); font-size: 23px; font-weight: 650; line-height: 1.2; letter-spacing: -.8px; font-variant-numeric: tabular-nums; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-hero-time { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }

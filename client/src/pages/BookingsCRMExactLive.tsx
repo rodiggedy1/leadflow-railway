@@ -1388,10 +1388,11 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
           </div>
           <section className="bcr-v10-hero" aria-label="Visit summary">
             <div className="bcr-v10-hero-main">
-              <div className="bcr-v10-date" aria-hidden="true">
+              <div className={heroDate ? "bcr-v10-date is-cal" : "bcr-v10-date"} aria-hidden="true">
                 {heroDate ? <>
                   <small>{new Date(`${heroDate}T12:00:00`).toLocaleDateString("en-US", { month: "short" }).toUpperCase()}</small>
                   <strong>{heroDate.slice(8, 10)}</strong>
+                  <em>{new Date(`${heroDate}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" }).toUpperCase()}</em>
                 </> : <CalendarDays size={20} />}
               </div>
               <div className="bcr-v10-grow">

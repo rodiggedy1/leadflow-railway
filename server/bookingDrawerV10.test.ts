@@ -187,6 +187,12 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(markup("booking", { address: null })).toContain("Address not entered yet");
     expect(markup("leadflow")).toContain("Edit details");   // Launch27 jobs keep the old behaviour (opens Overview)
   });
+  it("the visit date looks like a calendar page: month band, day number and weekday (owner, 2026-12-16)", () => {
+    const html = markup("booking");
+    const tile = html.slice(html.indexOf('class="bcr-v10-date is-cal"'));
+    expect(tile.slice(0, tile.indexOf("</div>"))).toMatch(/<small>DEC<\/small><strong>15<\/strong><em>TUE<\/em>/);
+    expect(css).toContain(".bcr-v10-date.is-cal small { margin: 0; padding: 6px 0 3px; border-radius: 9px 9px 0 0; background: #e5484d;");
+  });
   it("UI only: the header My Home button keeps its handler and its disabled rule, unchanged", () => {
     expect(page.match(/onClick=\{model\.copyCustomerMagicLink\}/g)?.length).toBe(1);
     const flat = page.replace(/\s+/g, " ");
