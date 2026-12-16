@@ -99,7 +99,7 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
   it("every LeadFlow booking button is still reachable: footer, Actions menu and Reschedule popup", () => {
     const html = markup("booking");
     for (const label of ["Reschedule", "Save booking updates", "Actions", "Book again", "Skip this visit", "Unassign this visit",
-      "Cancel booking", "Save schedule", "Edit price", "Copy Customer My Home Link", "Close booking detail panel"]) expect(html).toContain(label);
+      "Cancel booking", "Save schedule", "Edit price", "Copy Customer Portal Link", "Close booking detail panel"]) expect(html).toContain(label);
     expect(html).not.toContain("Move to LeadFlow");
     expect(markup("booking", { status: "cancelled" })).toContain("Reinstate booking");
   });
@@ -161,11 +161,14 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     const html = markup("booking", { customerPhone: "(555) 010-0199", customerEmail: "synthetic@example.test" });
     const header = html.slice(0, html.indexOf('aria-label="Overview"'));
     const contact = header.slice(header.indexOf('class="bcr-v10-contact"'));
-    for (const text of ["(555) 010-0199", "synthetic@example.test", "Copy Customer My Home Link"]) expect(contact).toContain(text);
-    expect(html.match(/Copy Customer My Home Link/g)?.length).toBe(1);
+    for (const text of ["(555) 010-0199", "synthetic@example.test", "Copy Customer Portal Link"]) expect(contact).toContain(text);
+    expect(html.match(/Copy Customer Portal Link/g)?.length).toBe(1);
     expect(html).not.toContain(">CUSTOMER<");
     expect(markup("booking", { customerPhone: "(555) 010-0199" })).toContain("Email not entered yet");
-    expect(markup("leadflow", { customerPhone: "(555) 010-0199" })).toContain("Copy Customer My Home Link");
+    expect(markup("leadflow", { customerPhone: "(555) 010-0199" })).toContain("Copy Customer Portal Link");
+    // The portal link is a button of its own, not one of the info pills (owner, 2026-12-16).
+    expect(contact).toMatch(/<button type="button" class="bcr-v10-portal"[^>]*>.*Copy Customer Portal Link<\/button>/s);
+    expect(contact).not.toContain("bcr-v10-chip-action");
   });
   it("header redesign + Edit details (owner, 2026-12-16): no crumb; Edit details opens the name/address/email popup for a LeadFlow booking", () => {
     const html = markup("booking", { customerPhone: "(555) 010-0199", customerEmail: "synthetic@example.test" });

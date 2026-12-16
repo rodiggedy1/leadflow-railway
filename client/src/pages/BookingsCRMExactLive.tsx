@@ -1363,14 +1363,14 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
               <X size={18} />
             </button>
           </div>
-          {/* Customer contact and address in the header (owner, 2026-12-10 / 2026-12-16); the same My Home link button as before. */}
+          {/* Customer contact and address in the header (owner, 2026-12-10 / 2026-12-16); the same My Home link button as before, now labelled Copy Customer Portal Link (owner, 2026-12-16). */}
           <div className="bcr-v10-contact">
             {active.customerPhone && <span className="bcr-v10-chip"><Phone size={12} />{active.customerPhone}</span>}
             <span className={`bcr-v10-chip${active.customerEmail ? "" : " is-empty"}`}><Mail size={12} />{active.customerEmail ?? "Email not entered yet"}</span>
             <span className={`bcr-v10-chip${active.address ? "" : " is-empty"}`}><MapPin size={12} />{active.address ?? "Address not entered yet"}</span>
             <button
               type="button"
-              className="bcr-v10-chip bcr-v10-chip-action"
+              className="bcr-v10-portal"
               disabled={
                 model.customerMagicLink.isPending ||
                 !active.customerName ||
@@ -1379,11 +1379,11 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
               onClick={model.copyCustomerMagicLink}
               title={
                 active.customerName && active.customerPhone
-                  ? "Copy this customer's reusable one-year My Home link"
+                  ? "Copy this customer's reusable one-year portal (My Home) link"
                   : "Customer name and phone number are required"
               }
             >
-              <Link2 size={12} />{model.customerMagicLink.isPending ? "Copying…" : "Copy Customer My Home Link"}
+              <Link2 size={12} />{model.customerMagicLink.isPending ? "Copying…" : "Copy Customer Portal Link"}
             </button>
           </div>
           <section className="bcr-v10-hero" aria-label="Visit summary">
