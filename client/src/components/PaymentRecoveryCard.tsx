@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { CheckCircle2, CreditCard, Loader2, RotateCcw, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -31,12 +32,29 @@ export function parsePaymentRecoveryMeta(metadata: string | null | undefined): M
   } catch { return null; }
 }
 
+/** The card only moves forward (declined → new card → closed; another decline counts up), so the newer of two copies wins. */
+export function newerPaymentRecoveryMeta(a: Meta | null, b: Meta | null): Meta | null {
+  if (!a || !b) return a ?? b;
+  const rank = (meta: Meta) => [meta.resolution ? 1 : 0, meta.declines ?? 0, meta.newCard?.seenAt ?? 0];
+  const [x, y] = [rank(a), rank(b)];
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i] ? a : b;
+  return b;
+}
+
 export default function PaymentRecoveryCard({ msg, onDismiss }: { msg: CardMessage; onDismiss: () => void }) {
   const utils = trpc.useUtils();
   const stored = parsePaymentRecoveryMeta(msg.metadata);
   // The card keeps itself up to date while shown (new card saved, settled elsewhere, cancelled, $0).
   const check = trpc.paymentRecovery.check.useQuery({ messageId: msg.id }, { retry: false, refetchInterval: 60_000, refetchOnWindowFocus: true, enabled: !!stored && !stored.resolution });
-  const meta = check.data?.meta ?? stored;
+  // The server also updates the card the moment a new card is saved; then the list brings the newer copy.
+  const meta = newerPaymentRecoveryMeta(stored, check.data?.meta ?? null);
+  const refetchCheck = check.refetch;
+  const seenMetadata = useRef(msg.metadata);
+  useEffect(() => {
+    if (seenMetadata.current === msg.metadata) return;
+    seenMetadata.current = msg.metadata;
+    if (stored && !stored.resolution) void refetchCheck();
+  }, [msg.metadata]); // eslint-disable-line react-hooks/exhaustive-deps
   const refresh = () => { void check.refetch(); void utils.opsChat.listChannelMessages.invalidate({ channel: "command" }); void utils.opsChat.getCommandChatData.invalidate(); };
   const visitRetry = trpc.bookingPaymentAdmin.visits.preauthorize.useMutation({ retry: false, onSettled: refresh });
   const pageRetry = trpc.stripe.createPreauth.useMutation({ retry: false, onSettled: refresh });

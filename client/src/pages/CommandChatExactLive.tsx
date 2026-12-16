@@ -1782,6 +1782,7 @@ export default function CommandChatExactLive() {
       setSelectedEmailThreadId(task.email.threadId);
       return;
     }
+    if (task.sessionId === null) { showNotice("This task has no text conversation."); return; }
     const conversation = taskConversation(task, smsInbox);
     if (!conversation) { showNotice("This task's linked conversation is unavailable."); return; }
     setSelectedLeadCardPhone(null);

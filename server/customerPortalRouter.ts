@@ -351,6 +351,8 @@ export const customerPortalRouter = router({
     const paymentMethod = await stripe.paymentMethods.retrieve(input.paymentMethodId);
     if (paymentMethod.type !== "card" || !paymentMethod.card || paymentMethod.customer !== customer.stripeCustomerId) throw new Error("Stripe card does not belong to your portal.");
     await db.update(stripeCustomers).set({ stripePaymentMethodId: paymentMethod.id, cardBrand: paymentMethod.card.brand, cardLast4: paymentMethod.card.last4, cardExpMonth: paymentMethod.card.exp_month, cardExpYear: paymentMethod.card.exp_year, cardSavedAt: Date.now() }).where(eq(stripeCustomers.id, customer.id));
+    // A Payment declined card for this customer turns "Ready to retry" now (Command Chat only; never throws).
+    try { await (await import("./paymentRecovery")).notePaymentRecoveryCardSaved(db, { customerPhone: account.customerPhone }); } catch { /* the card is saved */ }
     return { brand: paymentMethod.card.brand, last4: paymentMethod.card.last4 };
   }),
   requestScheduleChange: publicProcedure.input(scheduleRequestSchema).mutation(async ({ ctx, input }) => {

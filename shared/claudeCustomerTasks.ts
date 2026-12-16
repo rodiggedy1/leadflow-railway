@@ -65,6 +65,8 @@ export const customerStaffCallTaskSchema = customerCallTaskSchema.extend({
     transcriptSource: z.enum(["quo", "saved"]).optional(), evidenceScope: z.literal("call_transcript").optional(),
   }).strict(),
 }).strict();
-export const customerTaskSchema = z.union([customerSmsTaskSchema, customerEmailTaskSchema, customerCallTaskSchema, customerStaffCallTaskSchema]);
+/** A staff task about a customer with no LeadFlow text conversation (the Payment declined task). Nothing is ever sent from it. */
+export const customerNoConversationTaskSchema = customerSmsTaskSchema.extend({ sessionId: z.null() }).strict();
+export const customerTaskSchema = z.union([customerSmsTaskSchema, customerEmailTaskSchema, customerCallTaskSchema, customerStaffCallTaskSchema, customerNoConversationTaskSchema]);
 export type CustomerTask = z.infer<typeof customerTaskSchema>;
 export type ProposedCustomerTask = z.infer<typeof proposedCustomerTaskSchema>;
