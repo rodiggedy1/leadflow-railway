@@ -183,6 +183,75 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     expect(await watch()).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
   });
 
+  // New bookings in Launch27 by customers not in LeadFlow (owner, 2026-12-16).
+  const newCards = async () => (await cards()).filter((row: any) => JSON.parse(row.metadata).kind === "new_booking");
+  const nina = (id: number, date: string) => l27(id, date, "10:30", { phone: "+13025558001", firstName: "Nina", lastName: "New", fullName: "Nina New (fictional)",
+    address: "1 New Ln, Testville, DE 19901", frequency: "One time" });
+
+  it("a NEW customer books in Launch27 → a 'New booking in Launch27' card marked New customer; never a second card; nothing sent", async () => {
+    const migratedBefore = (await cards()).length - (await newCards()).length;
+    launch27.push(nina(9_920_001, addDays(today(), 1)));
+    expect(await watch()).toMatchObject({ changesSeen: 0, newBookingsSeen: 1, newBookingCards: 1, cardsCreated: 1 });
+    const [card] = await newCards();
+    expect(card).toMatchObject({ channel: "command", authorRole: "system", cardStatus: "active", quickAction: "launch27_change" });
+    expect(card.body).toMatch(/^New customer: Nina New \(fictional\) booked a cleaning in Launch27 for .+ at 10:30 AM · 2 bedrooms · One time · 1 New Ln, Testville, DE 19901 · \$180\.00\. Launch27 booking #9920001\.$/);
+    expect(JSON.parse(card.metadata)).toMatchObject({ kind: "new_booking", bookingId: 0, customerName: "Nina New (fictional)", newCustomer: true, launch27Key: "9920001",
+      launch27BookingIds: [9_920_001], to: { date: addDays(today(), 1), time: "10:30" }, leadflowJobId: null });
+    expect(JSON.parse(card.metadata).taskId).toBeUndefined(); // no LeadFlow text conversation → the card only
+    expect(await watch()).toMatchObject({ newBookingCards: 0, cardsCreated: 0 });
+    expect(await watch("full")).toMatchObject({ newBookingCards: 0, cardsCreated: 0 });
+    expect(await newCards()).toHaveLength(1);
+    expect((await cards()).length - 1).toBe(migratedBefore); // migrated customers' alerts are unchanged
+    await (await migrationApi()).resolveChangeCard({ messageId: card.id, outcome: "seen" });
+    expect(JSON.parse((await newCards())[0].metadata).resolution).toMatchObject({ outcome: "seen", by: "Jane Office (fictional)" });
+    expect(network.calls).toEqual([]);
+  });
+
+  it("a customer already in Launch27 books another cleaning → card (not 'New customer') with a task; Got it closes the task", async () => {
+    await pool.query("INSERT INTO conversation_sessions (id, leadPhone, leadName, messageHistory) VALUES (99102, '+13025557999', 'Stan (fictional)', '[]')");
+    launch27.push(l27(9_920_002, addDays(today(), 4), "13:00", { phone: "+13025557999", address: "99 Stranger Rd, Testville, DE", fullName: "Stan Stranger (fictional)", frequency: "One time" }));
+    expect(await watch()).toMatchObject({ newBookingCards: 1, cardsCreated: 1 });
+    const card = (await newCards()).find((row: any) => row.cardStatus === "active");
+    expect(card.body.startsWith("Stan Stranger (fictional) booked a cleaning in Launch27 for")).toBe(true);
+    expect(JSON.parse(card.metadata)).toMatchObject({ newCustomer: false, launch27BookingIds: [9_920_002] });
+    const { row, task } = (await taskOf(card))!;
+    expect(row).toMatchObject({ sessionId: 99102, cardStatus: "active" });
+    expect(task).toMatchObject({ title: "New booking in Launch27: Stan Stranger (fictional)", status: "unclaimed", sourceMessageId: `launch27-change:${card.id}`,
+      reply: { status: "suppressed" } });
+    expect(task.items).toEqual([expect.objectContaining({ title: `${card.body} See the New booking in Launch27 card in Command Chat.` })]);
+    const { openStaffTasksFromRows } = await import("./instinct/smsCustomerRecords");
+    expect(openStaffTasksFromRows([row])).toEqual([]); // Instinct never sees it
+    await (await migrationApi()).resolveChangeCard({ messageId: card.id, outcome: "seen" });
+    expect((await taskOf(card))!.task).toMatchObject({ status: "done", completionNote: "Seen by Jane Office (fictional) (New booking in Launch27 card)." });
+    expect(network.calls).toEqual([]);
+  });
+
+  it("Launch27's own recurring visits and reschedules raise no new-booking card", async () => {
+    // A forecast visit (no ID yet) becomes a real Launch27 booking on the same day → nothing.
+    launch27.push(l27(undefined as never, addDays(today(), 6), "13:00", { phone: "+13025557999", address: "99 Stranger Rd, Testville, DE", fullName: "Stan Stranger (fictional)" }));
+    expect(await watch()).toMatchObject({ newBookingCards: 0, cardsCreated: 0 });
+    launch27 = launch27.map(booking => booking.id === undefined ? { ...booking, id: 9_920_003 } : booking);
+    expect(await watch()).toMatchObject({ newBookingCards: 0, cardsCreated: 0 });
+    // Stan reschedules in Launch27 and the visit gets a new ID → a move, not a new booking.
+    launch27 = launch27.map(booking => booking.id === 9_920_003 ? { ...booking, id: 9_920_004, serviceDate: iso(addDays(today(), 7), "13:00") } : booking);
+    expect(await watch()).toMatchObject({ newBookingCards: 0, cardsCreated: 0 });
+  });
+
+  it("bookings already in Launch27 when new-booking watching starts raise no cards (first look only remembers them)", async () => {
+    await pool.query("DELETE FROM app_settings WHERE `key` LIKE 'launch27ChangeWatchOthers.%'");
+    launch27.push(nina(9_920_005, addDays(today(), 3)));
+    expect(await watch()).toMatchObject({ othersFirstPicture: true, newBookingCards: 0, cardsCreated: 0 });
+    expect(await watch()).toMatchObject({ newBookingCards: 0, cardsCreated: 0 });
+    expect((await newCards()).filter((row: any) => row.cardStatus === "active")).toHaveLength(0);
+    // Nina already booked through Launch27 before (card above), so a later booking isn't marked "New customer".
+    launch27.push(nina(9_920_006, addDays(today(), 10)));
+    expect(await watch()).toMatchObject({ newBookingCards: 1 });
+    const card = (await newCards()).find((row: any) => row.cardStatus === "active");
+    expect(JSON.parse(card.metadata)).toMatchObject({ newCustomer: false, launch27BookingIds: [9_920_006] });
+    await (await migrationApi()).resolveChangeCard({ messageId: card.id, outcome: "seen" });
+    expect(network.calls).toEqual([]);
+  });
+
   it("a change more than two weeks out is caught by the nightly check (the 30-minute check doesn't read that far)", async () => {
     launch27 = launch27.map(booking => booking.id === ID.c ? { ...booking, serviceDate: iso(addDays(today(), 20), "10:00") } : booking);
     expect(await watch("near")).toMatchObject({ scope: "near", changesSeen: 0, cardsCreated: 0 });

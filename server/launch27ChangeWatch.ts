@@ -17,6 +17,9 @@
  *   LeadFlow never raises anything (Launch27 did not change).
  * - A Launch27 change raises one Command Chat card ("launch27_change") only when LeadFlow does not already show it.
  * - The first run after switching on only takes the picture (no cards). Switching off forgets the picture.
+ * - New bookings by customers NOT in LeadFlow (owner, 2026-12-16): the same reads also keep a picture of everyone else's
+ *   Launch27 visits; a new Launch27 booking on a watched day raises one "New booking in Launch27" card per customer (kind
+ *   "new_booking", marked New customer when LeadFlow never saw the phone number). See newLaunch27Bookings.
  * - Any Launch27 date that can't be read fails the whole check: the previous picture is kept and nothing is raised.
  *
  * It never changes a visit, never writes to Launch27 and never sends anything. The card's buttons use the existing
@@ -161,6 +164,71 @@ export function launch27Changes(previous: Launch27Picture, current: Launch27Pict
   return changes;
 }
 
+// ── New Launch27 bookings by customers not in LeadFlow (owner, 2026-12-16) ───────────────────────────────────────────────
+/**
+ * A second, smaller picture of the same days: every Launch27 visit of a customer who is NOT migrated to LeadFlow, as
+ * "date|phone|state" (phone = last 10 digits). A real booking ID that wasn't there before, on a day already watched, is a
+ * new booking made in Launch27. Not a new booking: Launch27's forecast of a recurring visit becoming a real booking, a day
+ * that only came into view now, and a visit of a customer who in the same check lost one (a reschedule in Launch27 may give
+ * the visit a new ID).
+ */
+export const LAUNCH27_CHANGE_WATCH_OTHERS_SETTING = "launch27ChangeWatchOthers";
+export type OtherVisit = { date: string; phone: string; state: PictureVisit["state"] };
+export type OthersPicture = { v: 1; start: string; end: string; visits: Record<string, string> };
+const otherOf = (value: string): OtherVisit => { const [date, phone, state] = value.split("|"); return { date, phone, state: state as OtherVisit["state"] }; };
+
+export function buildOthersPicture(entries: Launch27MigrationEntry[], window: { start: string; end: string }, isMigrated: (booking: Launch27Booking, date: string) => boolean): OthersPicture {
+  const visits: Record<string, string> = {};
+  for (const { date, booking } of entries) {
+    if (!booking || date < window.start || date > window.end || isMigrated(booking, date)) continue;
+    const phone = launch27PhoneKey(booking.phone);
+    if (!phone) continue;
+    const key = isRealId(booking.id) ? String(booking.id) : `f:${phone}:${date}`;
+    if (!visits[key]) visits[key] = `${date}|${phone}|${stateOf(booking)}`;
+  }
+  return { v: 1, start: window.start, end: window.end, visits };
+}
+
+/** The Launch27 booking IDs that are new bookings since the previous picture, grouped by customer (phone), earliest first. */
+export function newLaunch27Bookings(previous: OthersPicture, current: OthersPicture, today: string): Array<{ phone: string; ids: number[] }> {
+  const forecastBefore = new Set(Object.keys(previous.visits).filter(key => key.startsWith("f:")).map(key => key.slice(2)));
+  const realNow = new Set(Object.entries(current.visits).filter(([key]) => !key.startsWith("f:")).map(([, value]) => { const v = otherOf(value); return `${v.phone}:${v.date}`; }));
+  // Visits a customer lost in this check (cancelled, rescheduled or gone): a new ID for them is that visit moved.
+  const lost = new Map<string, number>();
+  for (const [key, value] of Object.entries(previous.visits)) {
+    const before = otherOf(value);
+    if (before.state !== "active" || before.date < today || before.date > current.end) continue;
+    const now = current.visits[key] ? otherOf(current.visits[key]) : null;
+    if (now?.state === "active" || now?.state === "done") continue;
+    if (!now && key.startsWith("f:") && realNow.has(key.slice(2))) continue;
+    lost.set(before.phone, (lost.get(before.phone) ?? 0) + 1);
+  }
+  const fresh = new Map<string, Array<{ id: number; date: string }>>();
+  for (const [key, value] of Object.entries(current.visits)) {
+    if (key.startsWith("f:") || previous.visits[key]) continue;
+    const now = otherOf(value);
+    if (now.state !== "active" || now.date < today || now.date < previous.start || now.date > previous.end) continue;
+    if (forecastBefore.has(`${now.phone}:${now.date}`)) continue;
+    fresh.set(now.phone, [...(fresh.get(now.phone) ?? []), { id: Number(key), date: now.date }]);
+  }
+  const out: Array<{ phone: string; ids: number[] }> = [];
+  for (const [phone, items] of Array.from(fresh.entries())) {
+    const sorted = items.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id).slice(lost.get(phone) ?? 0);
+    if (sorted.length) out.push({ phone, ids: sorted.map(item => item.id) });
+  }
+  return out;
+}
+
+const money = (value: number) => Number.isFinite(value) && value > 0 ? `$${value.toFixed(2)}` : "";
+export const launch27CustomerName = (booking: Launch27Booking) => booking.fullName?.trim() || `${booking.firstName ?? ""} ${booking.lastName ?? ""}`.trim();
+
+export function newBookingCardText(booking: Launch27Booking, at: VisitAt, more: number, newCustomer: boolean): string {
+  const name = launch27CustomerName(booking) || "A customer";
+  const details = [booking.serviceNames.join(", "), booking.frequency, booking.address, money(booking.totalRevenue)].map(part => String(part ?? "").trim()).filter(Boolean).join(" · ");
+  return `${newCustomer ? "New customer: " : ""}${name} booked a cleaning in Launch27 for ${when(at)}${details ? ` · ${details}` : ""}.`
+    + `${more > 0 ? ` Plus ${more} more new visit${more === 1 ? "" : "s"}.` : ""} Launch27 booking #${booking.id}.`;
+}
+
 // ── Does LeadFlow already show it? ────────────────────────────────────────────────────────────────────────────────────
 export type LeadflowVisit = { id: number; date: string; time: string | null; launch27BookingId: number | null };
 
@@ -204,9 +272,12 @@ export function changeCardText(change: Launch27Change, customerName: string, lea
 }
 
 export type Launch27ChangeCardMeta = {
-  version: 1; kind: Launch27Change["kind"]; bookingId: number; publicBookingNumber: string; customerName: string; launch27Key: string;
+  /** "new_booking" (owner, 2026-12-16): a new Launch27 booking by a customer not in LeadFlow; bookingId is then 0. */
+  version: 1; kind: Launch27Change["kind"] | "new_booking"; bookingId: number; publicBookingNumber: string; customerName: string; launch27Key: string;
   from: VisitAt | null; to: VisitAt | null; leadflowJobId: number | null; detectedAt: number;
-  resolution?: { outcome: "moved" | "cancelled" | "kept"; by: string; at: number };
+  /** New bookings only: every new Launch27 booking ID in the card, and whether LeadFlow had never seen this phone number. */
+  launch27BookingIds?: number[]; newCustomer?: boolean;
+  resolution?: { outcome: Launch27ChangeOutcome; by: string; at: number };
   /** The staff task made with this card (owner, 2026-12-15), when the customer has a LeadFlow text conversation. */
   taskId?: number | null;
 };
@@ -226,35 +297,51 @@ export async function launch27ChangeWatchEnabled(db: Db): Promise<boolean> {
   return (await setting(db, LAUNCH27_CHANGE_WATCH_SETTING)) === "true";
 }
 
-export async function loadPicture(db: Db): Promise<Launch27Picture | null> {
-  const rows = await db.select({ key: appSettings.key, value: appSettings.value }).from(appSettings).where(like(appSettings.key, `${LAUNCH27_CHANGE_WATCH_PICTURE_SETTING}.%`));
+/** A JSON value stored in parts ("<prefix>.0", ".1", …). */
+async function loadParts<T>(db: Db, prefix: string): Promise<T | null> {
+  const rows = await db.select({ key: appSettings.key, value: appSettings.value }).from(appSettings).where(like(appSettings.key, `${prefix}.%`));
   if (!rows.length) return null;
-  const parts = rows.map(row => ({ index: Number(row.key.slice(LAUNCH27_CHANGE_WATCH_PICTURE_SETTING.length + 1)), value: row.value }))
+  const parts = rows.map(row => ({ index: Number(row.key.slice(prefix.length + 1)), value: row.value }))
     .filter(part => Number.isInteger(part.index) && part.index >= 0).sort((a, b) => a.index - b.index);
   if (!parts.length || parts.some((part, index) => part.index !== index)) return null;
-  try {
-    const picture = JSON.parse(parts.map(part => part.value).join("")) as Launch27Picture;
-    return picture?.v === 1 && picture.visits && typeof picture.start === "string" ? picture : null;
-  } catch { return null; }
+  try { return JSON.parse(parts.map(part => part.value).join("")) as T; } catch { return null; }
 }
 
-export async function savePicture(db: Db, picture: Launch27Picture): Promise<void> {
-  const json = JSON.stringify(picture);
+async function saveParts(db: Db, prefix: string, value: unknown, label: string): Promise<void> {
+  const json = JSON.stringify(value);
   const parts: string[] = [];
   for (let index = 0; index < json.length; index += PICTURE_PART_CHARS) parts.push(json.slice(index, index + PICTURE_PART_CHARS));
   if (!parts.length) parts.push("");
   await db.transaction(async tx => {
-    await tx.delete(appSettings).where(like(appSettings.key, `${LAUNCH27_CHANGE_WATCH_PICTURE_SETTING}.%`));
+    await tx.delete(appSettings).where(like(appSettings.key, `${prefix}.%`));
     for (let index = 0; index < parts.length; index++) {
-      const value = parts[index];
-      await tx.insert(appSettings).values({ key: `${LAUNCH27_CHANGE_WATCH_PICTURE_SETTING}.${index}`, value, label: `Launch27 changes: saved picture (part ${index + 1})`,
+      await tx.insert(appSettings).values({ key: `${prefix}.${index}`, value: parts[index], label: `${label} (part ${index + 1})`,
         description: "Written by LeadFlow: what Launch27 showed at the last check.", fieldType: "text" });
     }
   });
 }
 
+export async function loadPicture(db: Db): Promise<Launch27Picture | null> {
+  const picture = await loadParts<Launch27Picture>(db, LAUNCH27_CHANGE_WATCH_PICTURE_SETTING);
+  return picture?.v === 1 && picture.visits && typeof picture.start === "string" ? picture : null;
+}
+
+export async function savePicture(db: Db, picture: Launch27Picture): Promise<void> {
+  await saveParts(db, LAUNCH27_CHANGE_WATCH_PICTURE_SETTING, picture, "Launch27 changes: saved picture");
+}
+
+export async function loadOthersPicture(db: Db): Promise<OthersPicture | null> {
+  const picture = await loadParts<OthersPicture>(db, LAUNCH27_CHANGE_WATCH_OTHERS_SETTING);
+  return picture?.v === 1 && picture.visits && typeof picture.start === "string" ? picture : null;
+}
+
+export async function saveOthersPicture(db: Db, picture: OthersPicture): Promise<void> {
+  await saveParts(db, LAUNCH27_CHANGE_WATCH_OTHERS_SETTING, picture, "Launch27 new bookings: saved picture");
+}
+
 export async function forgetPicture(db: Db): Promise<void> {
   await db.delete(appSettings).where(like(appSettings.key, `${LAUNCH27_CHANGE_WATCH_PICTURE_SETTING}.%`));
+  await db.delete(appSettings).where(like(appSettings.key, `${LAUNCH27_CHANGE_WATCH_OTHERS_SETTING}.%`));
 }
 
 /** Switch (off by default). Switching off forgets the picture, so switching on again starts from a fresh one. */
@@ -266,6 +353,9 @@ export async function setLaunch27ChangeWatch(db: Db, enabled: boolean): Promise<
 export type Launch27ChangeWatchRun = {
   at: number; by: string; scope: Launch27ChangeWatchScope; start: string; end: string; firstPicture: boolean; visitsWatched: number; customersWatched: number;
   changesSeen: number; alreadyInLeadFlow: number; cardsCreated: number; error: string | null;
+  /** New bookings by customers not in LeadFlow (owner, 2026-12-16): visits watched, new bookings found (customers), cards
+   * raised, and whether this check only took their first picture. Absent in checks saved before this. */
+  othersWatched?: number; newBookingsSeen?: number; newBookingCards?: number; othersFirstPicture?: boolean;
 };
 
 export async function lastLaunch27ChangeWatchRun(db: Db): Promise<Launch27ChangeWatchRun | null> {
@@ -338,10 +428,15 @@ async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatc
       customerPhone: bookings.customerPhone })
       .from(bookings).where(inArray(bookings.id, bookingIds)) : [];
     const live = new Map(rows.filter(row => !ENDED_BOOKING.includes(String(row.status ?? "").trim().toLowerCase())).map(row => [Number(row.id), row]));
-    return { picture: { ...picture, visits: Object.fromEntries(Object.entries(picture.visits).filter(([, visit]) => live.has(visit.bookingId))) }, live };
+    // Every other Launch27 visit belongs to a customer who is not in LeadFlow (owner, 2026-12-16: new bookings by them).
+    const others = buildOthersPicture(entries, { start: dates[0], end: dates[dates.length - 1] },
+      (booking, date) => watchedBookingOf(booking, date, registry, isRealId(booking.id) ? bound.get(booking.id) ?? null : null) !== null);
+    return { picture: { ...picture, visits: Object.fromEntries(Object.entries(picture.visits).filter(([, visit]) => live.has(visit.bookingId))) }, live, entries, others };
   };
+  const previousOthers = await loadOthersPicture(db);
 
   let current: Launch27Picture, live: Awaited<ReturnType<typeof take>>["live"];
+  let entries: Launch27MigrationEntry[] = [], othersCurrent: OthersPicture;
   let changes: Launch27Change[] = [];
   try {
     if (scope === "near") {
@@ -351,6 +446,11 @@ async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatc
       const later = Object.fromEntries(Object.entries(previous!.visits).filter(([, visit]) => visit.date > nearEnd));
       current = { ...near.picture, start: today, end: previous!.end > nearEnd ? previous!.end : nearEnd, visits: { ...later, ...near.picture.visits } };
       live = near.live;
+      entries = near.entries;
+      // Customers not in LeadFlow: the same way (next 14 days fresh, later days as last seen).
+      const othersLater = previousOthers ? Object.fromEntries(Object.entries(previousOthers.visits).filter(([, value]) => otherOf(value).date > nearEnd)) : {};
+      const othersEnd = previousOthers && previousOthers.end > nearEnd ? previousOthers.end : nearEnd;
+      othersCurrent = { ...near.others, start: today, end: othersEnd, visits: { ...othersLater, ...near.others.visits } };
       changes = launch27Changes(previous!, current, today);
       // Something changed: read all 90 days before deciding, so a cleaning moved to or from a later day is one move.
       if (changes.length) scope = "full";
@@ -359,6 +459,8 @@ async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatc
       const full = await take(allDates);
       current = full.picture;
       live = full.live;
+      entries = full.entries;
+      othersCurrent = full.others;
       changes = previous ? launch27Changes(previous, current, today) : [];
     }
   } catch (error) {
@@ -369,10 +471,16 @@ async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatc
   summary.end = current!.end;
   summary.visitsWatched = Object.keys(current!.visits).length;
   summary.customersWatched = new Set(Object.values(current!.visits).map(visit => visit.bookingId)).size;
+  summary.othersWatched = Object.keys(othersCurrent!.visits).length;
+  summary.newBookingsSeen = 0;
+  summary.newBookingCards = 0;
+  // The first picture of customers not in LeadFlow only records what Launch27 shows (no cards for bookings made before).
+  if (!previousOthers) summary.othersFirstPicture = true;
 
   if (!previous) {
     summary.firstPicture = true;
     await savePicture(db, current!);
+    await saveOthersPicture(db, othersCurrent!);
     return finish();
   }
 
@@ -397,9 +505,71 @@ async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatc
         leadflowVisitFor(change, visits), deps.now())) summary.cardsCreated++;
     }
   }
+  // New Launch27 bookings by customers not in LeadFlow (owner, 2026-12-16): one card per customer.
+  if (previousOthers) {
+    const fresh = newLaunch27Bookings(previousOthers, othersCurrent!, today);
+    summary.newBookingsSeen = fresh.length;
+    const byId = new Map<number, { date: string; booking: Launch27Booking }>();
+    for (const entry of entries) if (isRealId(entry.booking?.id) && !byId.has(entry.booking.id)) byId.set(entry.booking.id, entry);
+    for (const group of fresh) {
+      const first = byId.get(group.ids[0]);
+      if (!first) continue;
+      const knownBefore = Object.values(previousOthers.visits).some(value => otherOf(value).phone === group.phone);
+      const newCustomer = !knownBefore && !await phoneKnownToLeadFlow(db, first.booking.phone, group.ids);
+      if (await createNewBookingCard(db, first.booking, { date: first.date, time: timeOf(first.booking) }, group.ids, newCustomer, deps.now())) {
+        summary.cardsCreated++;
+        summary.newBookingCards++;
+      }
+    }
+  }
   await savePicture(db, current!);
+  await saveOthersPicture(db, othersCurrent!);
   if (summary.cardsCreated) deps.broadcast();
   return finish();
+}
+
+/** Has LeadFlow seen this phone number before: a LeadFlow booking, or a Launch27 visit other than these new ones? Read only. */
+async function phoneKnownToLeadFlow(db: Db, rawPhone: string, newIds: number[]): Promise<boolean> {
+  const key = launch27PhoneKey(rawPhone);
+  if (!key) return false;
+  const forms = Array.from(new Set([rawPhone, normalizePhone(rawPhone), `+1${key}`, key].filter((form): form is string => Boolean(form))));
+  const [booking] = await db.select({ id: bookings.id }).from(bookings).where(inArray(bookings.customerPhone, forms)).limit(1);
+  if (booking) return true;
+  const visits = await db.select({ launch27BookingId: leadflowJobs.launch27BookingId }).from(leadflowJobs).where(inArray(leadflowJobs.customerPhone, forms)).limit(50);
+  return visits.some(visit => visit.launch27BookingId === null || !newIds.includes(visit.launch27BookingId));
+}
+
+/** One Command Chat card (plus a staff task) per new Launch27 booking; the same booking never twice. Nothing is sent. */
+async function createNewBookingCard(db: Db, booking: Launch27Booking, at: VisitAt, ids: number[], newCustomer: boolean, now: number): Promise<boolean> {
+  const dedupKey = `l27new:${ids[0]}`;
+  const [existing] = await db.select({ id: opsChatMessages.id }).from(opsChatMessages).where(eq(opsChatMessages.activeDedupKey, dedupKey)).limit(1);
+  if (existing) return false;
+  const customerName = launch27CustomerName(booking);
+  const meta: Launch27ChangeCardMeta = {
+    version: 1, kind: "new_booking", bookingId: 0, publicBookingNumber: "", customerName, launch27Key: String(ids[0]),
+    from: null, to: at, leadflowJobId: null, detectedAt: now, launch27BookingIds: ids, newCustomer,
+  };
+  const text = newBookingCardText(booking, at, ids.length - 1, newCustomer);
+  let cardId: number;
+  try {
+    const inserted = await db.insert(opsChatMessages).values({
+      channel: "command", authorName: "LeadFlow", authorRole: "system", quickAction: LAUNCH27_CHANGE_CARD_ACTION,
+      body: text, metadata: JSON.stringify(meta), cardStatus: "active", activeDedupKey: dedupKey, lastActivityAt: now,
+    });
+    cardId = Number((inserted as any)?.[0]?.insertId ?? (inserted as any)?.insertId);
+  } catch (error) {
+    if (/duplicate/i.test(String((error as Error)?.message ?? ""))) return false;
+    throw error;
+  }
+  if (Number.isSafeInteger(cardId) && cardId > 0) {
+    try {
+      const taskId = await createChangeTask(db, cardId, `l27new-task:${ids[0]}`, customerName, booking.phone || null, text, now, "new_booking");
+      if (taskId) await db.update(opsChatMessages).set({ metadata: JSON.stringify({ ...meta, taskId }) }).where(eq(opsChatMessages.id, cardId));
+    } catch (error) {
+      console.warn(`[Launch27ChangeWatch] new booking card #${cardId}: the task could not be made: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+    }
+  }
+  return true;
 }
 
 /** One Command Chat card per Launch27 change (the same change never twice), plus a staff task. Returns false when the card already exists. */
@@ -451,13 +621,16 @@ export async function launch27ChangeCardBookings(db: Db, bookingIds: number[]): 
 export const LAUNCH27_CHANGE_TASK_REPLY = "Nothing was sent to the customer: this change was made in Launch27.";
 export const launch27ChangeTaskTitle = (customerName: string) => `Changed in Launch27: ${customerName.trim() || "a migrated customer"}`;
 export const launch27ChangeTaskItem = (cardText: string) => `${cardText} Use the Changed in Launch27 card in Command Chat to update LeadFlow.`;
+export const launch27NewBookingTaskTitle = (customerName: string) => `New booking in Launch27: ${customerName.trim() || "a customer"}`;
+export const launch27NewBookingTaskItem = (cardText: string) => `${cardText} See the New booking in Launch27 card in Command Chat.`;
 const rowsOf = (result: unknown): Record<string, any>[] => ((result as any)?.[0] ?? []) as Record<string, any>[];
 
 /**
  * A staff task (the same kind as Instinct's tasks) for a Launch27 change card. Only for a customer with a LeadFlow text
  * conversation (tasks belong to one); otherwise the card alone. The same change never makes a second task. Nothing is sent.
  */
-async function createChangeTask(db: Db, cardId: number, dedupKey: string, customerName: string, customerPhone: string | null, cardText: string, now: number): Promise<number | null> {
+async function createChangeTask(db: Db, cardId: number, dedupKey: string, customerName: string, customerPhone: string | null, cardText: string, now: number,
+  kind: "change" | "new_booking" = "change"): Promise<number | null> {
   const phone = normalizePhone(customerPhone);
   if (!phone) return null;
   const [session] = rowsOf(await db.execute(sql`SELECT id, leadName FROM conversation_sessions WHERE leadPhone = ${phone} ORDER BY createdAt DESC, id DESC LIMIT 1`));
@@ -474,7 +647,9 @@ async function createChangeTask(db: Db, cardId: number, dedupKey: string, custom
       const taskId = await persistence.createTask(tx as never, {
         sessionId, customerName: name, customerPhone: phone, sourceMessageId: `${LAUNCH27_CHANGE_TASK_SOURCE_PREFIX}${cardId}`, sourceText: cardText,
         receivedAt: now, receivingPhoneNumberId: ENV.openPhoneCsNumberId || "launch27-change", receivingPhoneNumber: CS_LINE_NUMBER,
-      }, { replyText: LAUNCH27_CHANGE_TASK_REPLY, task: { title: launch27ChangeTaskTitle(name ?? ""), items: [{ title: launch27ChangeTaskItem(cardText), evidenceQuote: cardText }] } }, dedupKey);
+      }, { replyText: LAUNCH27_CHANGE_TASK_REPLY, task: kind === "new_booking"
+        ? { title: launch27NewBookingTaskTitle(name ?? ""), items: [{ title: launch27NewBookingTaskItem(cardText), evidenceQuote: cardText }] }
+        : { title: launch27ChangeTaskTitle(name ?? ""), items: [{ title: launch27ChangeTaskItem(cardText), evidenceQuote: cardText }] } }, dedupKey);
       if (taskId === null) throw new Error("LAUNCH27_CHANGE_TASK_NOT_CREATED");
       const task = persistence.parseTask(await persistence.taskRow(tx as never, taskId));
       await persistence.saveTask(tx as never, { ...task, reply: { text: LAUNCH27_CHANGE_TASK_REPLY, status: "suppressed", providerMessageId: null } } as never);
@@ -519,11 +694,13 @@ async function completeChangeTask(db: Db, taskId: number, actor: { id: string; n
   return done;
 }
 
-const RESOLUTION_NOTE = { moved: "LeadFlow visit moved", cancelled: "LeadFlow visit cancelled", kept: "Kept LeadFlow as is" } as const;
+/** "seen" (owner, 2026-12-16): staff saw a new Launch27 booking card ("Got it"). */
+export type Launch27ChangeOutcome = "moved" | "cancelled" | "kept" | "seen";
+const RESOLUTION_NOTE: Record<Launch27ChangeOutcome, string> = { moved: "LeadFlow visit moved", cancelled: "LeadFlow visit cancelled", kept: "Kept LeadFlow as is", seen: "Seen" };
 
 /** Marks a card done after staff used one of its buttons (the change itself is made by the existing Booking CRM action),
  * and closes its task. A task that can't be closed is left for staff (the card is still marked done). */
-export async function resolveLaunch27ChangeCard(db: Db, messageId: number, outcome: "moved" | "cancelled" | "kept", by: string, now = Date.now(),
+export async function resolveLaunch27ChangeCard(db: Db, messageId: number, outcome: Launch27ChangeOutcome, by: string, now = Date.now(),
   actor: { id: string; name: string } | null = null): Promise<Launch27ChangeCardMeta> {
   const [row] = await db.select({ id: opsChatMessages.id, quickAction: opsChatMessages.quickAction, metadata: opsChatMessages.metadata }).from(opsChatMessages)
     .where(eq(opsChatMessages.id, messageId)).limit(1);
@@ -533,7 +710,7 @@ export async function resolveLaunch27ChangeCard(db: Db, messageId: number, outco
   const resolved: Launch27ChangeCardMeta = { ...meta, resolution: meta.resolution ?? { outcome, by, at: now } };
   await db.update(opsChatMessages).set({ metadata: JSON.stringify(resolved), cardStatus: "resolved", activeDedupKey: null, lastActivityAt: now }).where(eq(opsChatMessages.id, messageId));
   if (meta.taskId && actor?.id && actor.name) {
-    try { await completeChangeTask(db, meta.taskId, actor, `${RESOLUTION_NOTE[resolved.resolution!.outcome]} by ${actor.name} (Changed in Launch27 card).`, now); }
+    try { await completeChangeTask(db, meta.taskId, actor, `${RESOLUTION_NOTE[resolved.resolution!.outcome]} by ${actor.name} (${meta.kind === "new_booking" ? "New booking in Launch27" : "Changed in Launch27"} card).`, now); }
     catch (error) { console.warn(`[Launch27ChangeWatch] card #${messageId}: task #${meta.taskId} could not be closed: ${String((error as Error)?.message ?? error).slice(0, 200)}`); }
   }
   return resolved;

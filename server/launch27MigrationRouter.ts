@@ -211,8 +211,9 @@ export const launch27MigrationRouter = router({
       const { launch27ChangeCardBookings } = await import("./launch27ChangeWatch");
       return launch27ChangeCardBookings(await dbRequired(), input.bookingIds);
     }),
-  /** A Launch27 change card is done: staff moved or cancelled the LeadFlow visit (with the Booking CRM action) or kept it. */
-  resolveChangeCard: bookingsAgentProcedure.input(z.object({ messageId: z.number().int().positive(), outcome: z.enum(["moved", "cancelled", "kept"]) }).strict())
+  /** A Launch27 change card is done: staff moved or cancelled the LeadFlow visit (with the Booking CRM action) or kept it;
+   * "seen" = Got it on a New booking in Launch27 card (owner, 2026-12-16). */
+  resolveChangeCard: bookingsAgentProcedure.input(z.object({ messageId: z.number().int().positive(), outcome: z.enum(["moved", "cancelled", "kept", "seen"]) }).strict())
     .mutation(async ({ input, ctx }) => {
       const { resolveLaunch27ChangeCard } = await import("./launch27ChangeWatch");
       const actor = ctx.agent ? { id: String(ctx.agent.agentId), name: ctx.agent.agentName } : null;
