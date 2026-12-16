@@ -284,5 +284,7 @@ export async function confirmPaymentLink(db: Db, stripe: LinkStripe, input: { to
     await tx.update(cardAuthTokens).set({ used: 1, completedAt: now }).where(eq(cardAuthTokens.id, link.row.id));
   });
   try { (await import("./sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }
+  // A Payment declined card for this booking turns "Ready to retry" now (Command Chat only; never throws).
+  try { await (await import("./paymentRecovery")).notePaymentRecoveryCardSaved(db, { bookingId: before.booking.id, customerPhone: before.booking.customerPhone }, now); } catch { /* the card is saved */ }
   return { cardBrand: card.brand, cardLast4: card.last4 };
 }

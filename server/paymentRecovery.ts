@@ -188,18 +188,20 @@ export const paymentRecoveryTaskTitle = (customerName: string) => `Payment decli
 export const paymentRecoveryTaskItem = (cardText: string) => `${cardText} Use the Payment declined card in Command Chat to send a card link and retry.`;
 const rowsOf = (result: unknown): Record<string, any>[] => ((result as any)?.[0] ?? []) as Record<string, any>[];
 
-/** Only for a customer with a LeadFlow text conversation (tasks belong to one); otherwise the card alone. Nothing is sent. */
+/** Always made (owner, 2026-12-16: a task must not depend on a conversation). Linked to the customer's LeadFlow text
+ * conversation when there is one, so it also shows under that conversation's Related tasks. Nothing is sent. */
 async function createRecoveryTask(db: Db, cardId: number, dedupKey: string, customerName: string, customerPhone: string | null, text: string, now: number): Promise<number | null> {
-  const phone = normalizePhone(customerPhone);
-  if (!phone) return null;
-  const [session] = rowsOf(await db.execute(sql`SELECT id, leadName FROM conversation_sessions WHERE leadPhone = ${phone} ORDER BY createdAt DESC, id DESC LIMIT 1`));
-  const sessionId = Number(session?.id);
-  if (!Number.isSafeInteger(sessionId) || sessionId <= 0) return null;
+  const phone = normalizePhone(customerPhone) || (customerPhone ?? "").trim() || "no phone on file";
+  const [session] = normalizePhone(customerPhone)
+    ? rowsOf(await db.execute(sql`SELECT id, leadName FROM conversation_sessions WHERE leadPhone = ${phone} ORDER BY createdAt DESC, id DESC LIMIT 1`))
+    : [];
+  const foundSession = Number(session?.id);
+  const sessionId = Number.isSafeInteger(foundSession) && foundSession > 0 ? foundSession : null;
   const { createClaudeCustomerTaskPersistence } = await import("./instinct/claudeCustomerTasksStore");
   const { CS_LINE_NUMBER } = await import("./instinct/etaRequest");
   const { ENV } = await import("./_core/env");
   const persistence = createClaudeCustomerTaskPersistence();
-  const name = customerName.trim() || (typeof session.leadName === "string" && session.leadName.trim()) || null;
+  const name = customerName.trim() || (typeof session?.leadName === "string" && session.leadName.trim()) || null;
   try {
     const id = await db.transaction(async tx => {
       if (rowsOf(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${dedupKey} FOR UPDATE`)).length) return null;
@@ -323,6 +325,29 @@ export async function checkPaymentRecoveryCard(db: Db, messageId: number, now = 
     }
   }
   return { meta, status: meta.resolution ? "resolved" : row.cardStatus === "active" ? "active" : "resolved", currentAmountCents, visitStatus };
+}
+
+/**
+ * Called right after a customer's card is saved (booking card link, /pay card link, customer portal). Re-checks the open
+ * Payment declined cards for that booking or phone at once, so the card turns "Ready to retry" and moves to the newest
+ * spot without waiting for someone to look at it. Only Command Chat cards change; never throws (the card is already saved).
+ */
+export async function notePaymentRecoveryCardSaved(db: Db, saved: { bookingId?: number | null; customerPhone?: string | null }, now = Date.now()): Promise<void> {
+  try {
+    const phone = normalizePhone(saved.customerPhone ?? null);
+    if (!phone && !saved.bookingId) return;
+    const open = await db.select({ id: opsChatMessages.id, metadata: opsChatMessages.metadata }).from(opsChatMessages)
+      .where(and(eq(opsChatMessages.quickAction, PAYMENT_RECOVERY_CARD_ACTION), eq(opsChatMessages.cardStatus, "active")));
+    for (const row of open) {
+      const meta = parseMeta(row.metadata);
+      if (!meta || meta.resolution) continue;
+      const sameBooking = !!saved.bookingId && meta.target.kind === "visit" && meta.target.bookingId === saved.bookingId;
+      const samePhone = !!phone && normalizePhone(meta.customerPhone) === phone;
+      if (sameBooking || samePhone) await checkPaymentRecoveryCard(db, row.id, now);
+    }
+  } catch (error) {
+    console.warn(`[PaymentRecovery] new-card check skipped: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+  }
 }
 
 export const _testing = { cardOfBooking, currentCardFor, settledAfterDecline };

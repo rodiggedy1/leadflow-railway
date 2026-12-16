@@ -140,7 +140,7 @@ export function createClaudeCustomerTaskPersistence() {
       lastActivityAt = ${Date.now()} WHERE id = ${task.id} AND quickAction = ${action}`));
     if (changed.affectedRows !== 1) fail("CONFLICT", "Customer task could not be saved.");
   }
-  async function createTask(tx: Tx, identity: Pick<CustomerTask, "sessionId" | "customerName" | "customerPhone" | "sourceMessageId" | "sourceText" | "receivedAt" | "receivingPhoneNumberId" | "receivingPhoneNumber"> & { email?: Extract<CustomerTask, { sessionId: null }>['email']; call?: Extract<CustomerTask, { call: unknown }>['call'] }, plan: CustomerReplyPlan, activeDedupKey: string): Promise<number | null> {
+  async function createTask(tx: Tx, identity: Pick<CustomerTask, "sessionId" | "customerName" | "customerPhone" | "sourceMessageId" | "sourceText" | "receivedAt" | "receivingPhoneNumberId" | "receivingPhoneNumber"> & { email?: Extract<CustomerTask, { email: unknown }>['email']; call?: Extract<CustomerTask, { call: unknown }>['call'] }, plan: CustomerReplyPlan, activeDedupKey: string): Promise<number | null> {
     if (!plan.task) return null;
     const id = Number(header(await tx.insert(opsChatMessages).values({
       channel: "command", authorName: "Instinct", authorRole: "system", body: plan.task.title,

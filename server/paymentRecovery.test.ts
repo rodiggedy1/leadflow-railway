@@ -69,3 +69,36 @@ describe("Hooks and the card reuse the existing actions", () => {
     expect(card).not.toMatch(/capturePayment|visits\.charge|\.send\.useMutation/);
   });
 });
+
+describe("Payment declined card: staging feedback fixes (2026-12-16)", () => {
+  it("the task no longer needs a text conversation (linked to one when there is one)", () => {
+    const store = src("server/paymentRecovery.ts");
+    const create = store.slice(store.indexOf("async function createRecoveryTask"), store.indexOf("async function completeRecoveryTask"));
+    expect(create).not.toContain("if (!Number.isSafeInteger(sessionId) || sessionId <= 0) return null;");
+    expect(create).toContain("const sessionId = Number.isSafeInteger(foundSession) && foundSession > 0 ? foundSession : null;");
+    expect(src("shared/claudeCustomerTasks.ts")).toContain("customerNoConversationTaskSchema = customerSmsTaskSchema.extend({ sessionId: z.null() }).strict()");
+  });
+
+  it("every way a customer saves a new card updates the card at once (never blocking the save)", () => {
+    expect(src("server/bookingPaymentLink.ts")).toContain(
+      `try { await (await import("./paymentRecovery")).notePaymentRecoveryCardSaved(db, { bookingId: before.booking.id, customerPhone: before.booking.customerPhone }, now); } catch { /* the card is saved */ }`);
+    expect(src("server/stripeRouter.ts")).toContain(
+      `if (customerRow) try { await (await import("./paymentRecovery")).notePaymentRecoveryCardSaved(db, { customerPhone: tokenRow.customerPhone }, now); } catch { /* the card is saved */ }`);
+    expect(src("server/customerPortalRouter.ts")).toContain(
+      `try { await (await import("./paymentRecovery")).notePaymentRecoveryCardSaved(db, { customerPhone: account.customerPhone }); } catch { /* the card is saved */ }`);
+  });
+
+  it("the card shows the newer of its saved copy and its last check", async () => {
+    const { newerPaymentRecoveryMeta } = await import("../client/src/components/PaymentRecoveryCard");
+    const base: any = { target: { kind: "visit", bookingId: 1, jobId: 2 }, customerName: "A", customerPhone: "+13025550000", amountCents: 100, declinedCard: { paymentMethodId: "pm_a", brand: null, last4: null },
+      failure: "declined", failedAt: 1, declines: 1, newCard: null, publicBookingNumber: null, visitDate: null, notes: null };
+    const ready = { ...base, newCard: { paymentMethodId: "pm_b", brand: "visa", last4: "1111", seenAt: 5 } };
+    const declinedAgain = { ...base, declines: 2 };
+    const closed = { ...ready, resolution: { outcome: "authorized", by: "x", at: 9 } };
+    expect(newerPaymentRecoveryMeta(ready, base)).toBe(ready);
+    expect(newerPaymentRecoveryMeta(base, ready)).toBe(ready);
+    expect(newerPaymentRecoveryMeta(ready, declinedAgain)).toBe(declinedAgain);
+    expect(newerPaymentRecoveryMeta(closed, ready)).toBe(closed);
+    expect(newerPaymentRecoveryMeta(null, base)).toBe(base);
+  });
+});

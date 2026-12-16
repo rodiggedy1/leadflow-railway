@@ -39,7 +39,7 @@ const authoritySchema = z.object({
 }).strict();
 type Authority = z.infer<typeof authoritySchema>;
 
-function emailTaskSource(binding: CustomerEmailBinding): Extract<CustomerTask, { sessionId: null }>["email"] {
+function emailTaskSource(binding: CustomerEmailBinding): Extract<CustomerTask, { email: unknown }>["email"] {
   const source = binding.snapshot.messages.find(message => message.id === binding.inboundMessageId);
   return { mailboxEmail: binding.mailboxEmail, threadId: binding.threadId, fromEmail: binding.fromEmail,
     replyToEmail: binding.replyToEmail, recipientEmail: binding.recipientEmail, subject: binding.subject, rfcMessageId: binding.rfcMessageId,

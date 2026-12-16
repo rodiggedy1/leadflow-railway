@@ -304,6 +304,8 @@ export const stripeRouter = router({
         .update(cardAuthTokens)
         .set({ used: 1, completedAt: now })
         .where(eq(cardAuthTokens.token, input.token));
+      // A Payment declined card for this customer turns "Ready to retry" now (Command Chat only; never throws).
+      if (customerRow) try { await (await import("./paymentRecovery")).notePaymentRecoveryCardSaved(db, { customerPhone: tokenRow.customerPhone }, now); } catch { /* the card is saved */ }
 
       return {
         success: true,

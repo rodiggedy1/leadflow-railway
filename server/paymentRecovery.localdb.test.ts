@@ -4,12 +4,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { eq } from "drizzle-orm";
-import { bookingPaymentProfiles, leadflowJobs, opsChatMessages, paymentAuthorizations, stripeCustomers } from "../drizzle/schema";
+import { bookingPaymentProfiles, cardAuthTokens, leadflowJobs, opsChatMessages, paymentAuthorizations, stripeCustomers } from "../drizzle/schema";
 import { getEasternBusinessDate } from "./leadflowJobsService";
 
 vi.hoisted(() => { process.env.STRIPE_SECRET_KEY = "sk_test_fake_not_real"; });
 const fake = vi.hoisted(() => {
-  const state = { calls: [] as Array<{ op: string; args: unknown[] }>, intents: new Map<string, any>(), byKey: new Map<string, any>(), decline: false, seq: 0 };
+  const state = { calls: [] as Array<{ op: string; args: unknown[] }>, intents: new Map<string, any>(), byKey: new Map<string, any>(), decline: false, seq: 0,
+    methods: new Map<string, any>(), setupIntents: [] as any[] };
   const declined = () => Object.assign(new Error("Your card was declined."), { statusCode: 402, type: "StripeCardError", code: "card_declined" });
   const missing = () => Object.assign(new Error("No such object"), { statusCode: 404 });
   const stripe = {
@@ -28,6 +29,12 @@ const fake = vi.hoisted(() => {
       cancel: async () => { throw new Error("not used"); },
       search: async () => ({ data: [] }),
     },
+    // Only what the real card-save code reads back (the customer already entered the card on Stripe's page).
+    paymentMethods: {
+      retrieve: async (id: string) => { const method = state.methods.get(id); if (!method) throw missing(); return method; },
+      attach: async (id: string) => ({ id }),
+    },
+    setupIntents: { list: async () => ({ data: state.setupIntents }) },
   };
   return { state, stripe };
 });
@@ -193,8 +200,16 @@ run("Payment declined card: real local TiDB", { timeout: 300_000 }, () => {
     await preauth(waived); await preauth(cancelled);
     const waivedCard = await cardFor(waived.visit.id);
     const cancelledCard = await cardFor(cancelled.visit.id);
-    // No text conversation → the card alone, no task.
-    expect(metaOf(waivedCard).taskId ?? null).toBeNull();
+    // No text conversation → the task is still made (owner, 2026-12-16), just not linked to a conversation.
+    const lonely = await taskById(metaOf(waivedCard).taskId);
+    expect(lonely).toMatchObject({ sessionId: null, customerPhone: waived.phone, title: `Payment declined: ${waived.name}`, status: "unclaimed", reply: { status: "suppressed" } });
+    const { customerTaskSchema } = await import("../shared/claudeCustomerTasks");
+    expect(customerTaskSchema.safeParse(lonely).success).toBe(true);
+    // It shows in the staff task list like any other task.
+    const { createClaudeCustomerTaskPersistence } = await import("./instinct/claudeCustomerTasksStore");
+    const [lonelyRow] = await db.select().from(opsChatMessages).where(eq(opsChatMessages.id, lonely.id));
+    expect(lonelyRow).toMatchObject({ channel: "command", quickAction: "claude_customer_task", cardStatus: "active", sessionId: null });
+    expect(createClaudeCustomerTaskPersistence().parseTask(lonelyRow).id).toBe(lonely.id);
     await db.update(leadflowJobs).set({ jobTotalCents: 0 }).where(eq(leadflowJobs.id, waived.visit.id));
     await db.update(leadflowJobs).set({ bookingStatus: "cancelled" }).where(eq(leadflowJobs.id, cancelled.visit.id));
     expect((await (await recoveryApi()).check({ messageId: waivedCard.id })).meta.resolution).toMatchObject({ outcome: "waived", by: "LeadFlow" });
@@ -225,8 +240,16 @@ run("Payment declined card: real local TiDB", { timeout: 300_000 }, () => {
     fake.state.decline = false;
     await (await stripeApi()).createPreauth({ customerPhone: phone, amountCents: 5_000, jobLabel: "Other job" });
     expect((await (await recoveryApi()).check({ messageId: card.id })).status).toBe("active");
-    // New card saved (as the card link / My Home do).
-    await db.update(stripeCustomers).set({ stripePaymentMethodId: "pm_pp_new", cardBrand: "amex", cardLast4: "0005" }).where(eq(stripeCustomers.phone, phone));
+    // The customer saves a new card through the real card link (/pay): the card turns Ready to retry right away,
+    // with nobody looking at Command Chat (no check call), and moves to the newest spot.
+    const beforeSave = new Date(card.createdAt).getTime();
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await db.insert(cardAuthTokens).values({ token: `tok_pp_${phone.slice(-4)}`, customerPhone: phone, customerName: "Pat Payments (fictional)", used: 0, expiresAt: Date.now() + 3_600_000 } as any);
+    fake.state.methods.set("pm_pp_new", { id: "pm_pp_new", type: "card", customer: "cus_pp", card: { brand: "amex", last4: "0005", exp_month: 4, exp_year: 2031 } });
+    await (await stripeApi()).confirmCardSaved({ token: `tok_pp_${phone.slice(-4)}`, paymentMethodId: "pm_pp_new" });
+    card = (await cards()).find((row: any) => row.id === card.id);
+    expect(metaOf(card).newCard).toMatchObject({ brand: "amex", last4: "0005" });
+    expect(new Date(card.createdAt).getTime()).toBeGreaterThan(beforeSave);
     expect((await (await recoveryApi()).check({ messageId: card.id })).meta.newCard).toMatchObject({ brand: "amex", last4: "0005" });
     // Retry exactly as the card sends it.
     const meta = metaOf(card);
@@ -235,6 +258,44 @@ run("Payment declined card: real local TiDB", { timeout: 300_000 }, () => {
     card = (await cards()).find((row: any) => row.id === card.id);
     expect(card.cardStatus).toBe("resolved");
     expect((await taskById(metaOf(card).taskId)).status).toBe("done");
+    expect(network.calls).toHaveLength(0);
+  });
+
+  it("appointment: the customer saves a new card through the booking card link → Ready to retry at once (no one has to look)", async () => {
+    const c = await bookingWithCard(false);
+    fake.state.decline = true;
+    await preauth(c);
+    let card = await cardFor(c.visit.id);
+    expect(metaOf(card).newCard).toBeNull();
+    const beforeSave = new Date(card.createdAt).getTime();
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const link = await import("./bookingPaymentLink");
+    const { token } = await link.createPaymentLink(db, c.b);
+    const [profile] = await db.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, c.b));
+    const pm = `pm_link${c.n}`;
+    fake.state.methods.set(pm, { id: pm, type: "card", customer: `cus_link${c.n}`, card: { brand: "mastercard", last4: "4444", exp_month: 12, exp_year: 2031, wallet: null } });
+    fake.state.setupIntents = [{ status: "succeeded", payment_method: pm, customer: `cus_link${c.n}`,
+      metadata: { bookingPaymentLink: token, linkBookingId: String(c.b), linkProfileId: String(profile.id) } }];
+    await link.confirmPaymentLink(db, fake.stripe as never, { token, paymentMethodId: pm });
+    card = (await cards()).find((row: any) => row.id === card.id);
+    expect(metaOf(card).newCard).toMatchObject({ paymentMethodId: pm, brand: "mastercard", last4: "4444" });
+    expect(new Date(card.createdAt).getTime()).toBeGreaterThan(beforeSave);
+    expect(card.cardStatus).toBe("active");
+    // Retry uses that card and closes the card.
+    fake.state.decline = false;
+    const ok = await preauth(c);
+    expect(ok.status).toBe("authorized");
+    const [hold] = await db.select().from(paymentAuthorizations).where(eq(paymentAuthorizations.id, ok.id));
+    expect(hold.stripePaymentMethodId).toBe(pm);
+    expect((await cards()).find((row: any) => row.id === card.id).cardStatus).toBe("resolved");
+    // A card saved for a different customer changes nothing on another open card.
+    const other = await bookingWithCard(false);
+    fake.state.decline = true;
+    await preauth(other);
+    const otherCard = await cardFor(other.visit.id);
+    const { notePaymentRecoveryCardSaved } = await import("./paymentRecovery");
+    await notePaymentRecoveryCardSaved(db, { bookingId: c.b, customerPhone: c.phone });
+    expect(metaOf((await cards()).find((row: any) => row.id === otherCard.id)).newCard).toBeNull();
     expect(network.calls).toHaveLength(0);
   });
 
