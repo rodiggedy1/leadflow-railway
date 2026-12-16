@@ -569,7 +569,7 @@ describe("separate legacy commercial draft and native amount display", () => {
     expect(teamLink.props.assignmentVersionRef).toBe(h.model.teamPortalLinkVersion);
     const payroll = elements(tree).find(node => node.type === h.components.BookingPayrollPanel)!;
     expect(payroll.props.active).toBe(h.model.active); expect(payroll.props.model).toBe(h.model);
-    expect(button(tree, "Copy Customer My Home Link").props.onClick).toBe(h.model.copyCustomerMagicLink);
+    expect(button(tree, "Copy portal link").props.onClick).toBe(h.model.copyCustomerMagicLink);
     expect(button(tree, "Cancel booking").props.onClick).toBe(h.model.cancelActiveRecord);
     expect(button(tree, "Save schedule").props.onClick).toBe(h.model.updateActiveRecordSchedule);
     expect(h.model.copyCustomerMagicLink).not.toHaveBeenCalled(); expect(h.model.cancelActiveRecord).not.toHaveBeenCalled();
