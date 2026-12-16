@@ -67,6 +67,7 @@ import AiConcierge from "@/components/AiConcierge";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
+import PaymentRecoveryCard from "@/components/PaymentRecoveryCard";
 import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, leadCardTone, newestFirst, readLeadTabAlertMemory, unlistedLeadId, updateLeadTabAlerts, withoutLostLeads, writeLeadTabAlertMemory, type LeadBoardEntry, type LeadLostUndo, type LeadTabAlertMemory, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
@@ -2331,6 +2332,8 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     callerPhone: voiceCaller?.callerPhone || callHandoff.callerPhone,
   } : null;
   if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return <div id={`ccc-command-message-${message.id}`}><ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} /></div>;
+  // Payment declined card (owner-approved 2026-12-16): the full card with Retry and the card link, same as the classic Command Chat.
+  if (message.quickAction === "payment_recovery") return <div id={`ccc-command-message-${message.id}`}><LivePaymentRecoveryCard message={message} /></div>;
   if (confirmationReply) return <ConfirmationReplyCard alert={confirmationReply} timestamp={message.ts} />;
   if (resolvedCallHandoff) return <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence} timestamp={message.ts} />;
   // Command Chat polish (owner-approved 2026-12-12): alarms and longer notices read as a card; short notices keep the pill.
@@ -2366,6 +2369,12 @@ function ThreadSummaryButton({ count, lastReplyAt, authors, photoMap, onOpen }: 
 }
 
 // Command Chat polish (owner-approved 2026-12-12): channel notices as a two-line card (display only; the message is unchanged).
+function LivePaymentRecoveryCard({ message }: { message: ChannelMessage }) {
+  const utils = trpc.useUtils();
+  const dismiss = trpc.opsChat.dismissSystemCard.useMutation({ onSuccess: () => { void utils.opsChat.listChannelMessages.invalidate({ channel: "command" }); } });
+  return <PaymentRecoveryCard msg={message} onDismiss={() => dismiss.mutate({ messageId: message.id })} />;
+}
+
 function SystemAlertCard({ alert, timestamp }: { alert: NonNullable<ReturnType<typeof systemAlertView>>; timestamp: number }) {
   return <div className={`ccc-live-system-card is-${alert.tone}`} role="note">
     <header>{alert.tone === "urgent" ? <AlertTriangle /> : <Activity />}<strong>{alert.title}</strong><time>{formatTime(timestamp)}</time></header>
