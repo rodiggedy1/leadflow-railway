@@ -453,4 +453,38 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     const items = (await taskOf(id)).items;
     expect(items.find(item => item.id === "booking-change-unused")!.title).toMatch(/^Instinct's booking change couldn't be used \(.+\)\. Make the change by hand\.$/);
   });
+
+  // Owner, 2026-12-16: "can't make it" with no new date → that cleaning comes off the schedule (any upcoming cleaning), the
+  // customer is told, and staff get a separate task to rebook. Within 24 hours the possible fee is noted; it still goes ahead.
+  const REBOOK = "Ask the customer for a new date and rebook";
+  it("CAN'T MAKE IT, one-time cleaning tomorrow: cancelled and confirmed; a separate staff task to rebook; fee noted when within 24 hours; nothing charged", async () => {
+    const c = await customer({ recurrence: "one-time", nextInDays: 1, time: "00:30" });
+    const quote = "I'm sorry I will have to reschedule for another day. The apartment is not fully empty.";
+    const { id } = await request(c, quote, { type: "cancel_visit", ...base(c.nextDate, quote) }, [REBOOK]);
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    expect((await db.select().from(bookings).where(eq(bookings.id, c.b)))[0].status).toBe("cancelled");
+    const run = (await view(id)).record.autopilot!;
+    if (businessLocalDateTimeToUtcMs(c.nextDate, "00:30", "America/New_York") - Date.now() < 86_400_000)
+      expect(run.done.join(" ")).toContain("Fee check: Within 24 hours of the visit: any late-cancellation fee is a staff decision. Nothing is charged.");
+    const [row] = ((await pool.query("SELECT id FROM ops_chat_messages WHERE activeDedupKey = ?", [`claude-task-secondary:${id}`])) as any)[0];
+    const rebook = await taskOf(Number(row.id));
+    expect(rebook).toMatchObject({ status: "unclaimed", customerPhone: c.phone });
+    expect(rebook.items.map(item => [item.title, item.completedBy])).toEqual([[REBOOK, null]]);
+    expect(f.texts).toHaveLength(1); // the one confirmation to the customer
+    expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
+  });
+
+  it("CAN'T MAKE IT, a recurring cleaning: only that cleaning is skipped, the regular schedule continues; a separate staff task to rebook", async () => {
+    const c = await customer({ nextInDays: 4 }), quote = "Can't make it this time, something came up. I'll let you know a new day";
+    const { id } = await request(c, quote, { type: "cancel_visit", ...base(c.nextDate, quote) }, [REBOOK]);
+    expect((await view(id)).record.request.type).toBe("skip_visit");
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    expect((await jobOf(c.next)).bookingStatus).toBe("cancelled");
+    expect((await db.select().from(bookings).where(eq(bookings.id, c.b)))[0].status).not.toBe("cancelled");
+    const [row] = ((await pool.query("SELECT id FROM ops_chat_messages WHERE activeDedupKey = ?", [`claude-task-secondary:${id}`])) as any)[0];
+    expect((await taskOf(Number(row.id))).items.map(item => item.title)).toEqual([REBOOK]);
+    expect(f.texts).toHaveLength(1);
+  });
 });

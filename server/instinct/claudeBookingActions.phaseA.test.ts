@@ -36,14 +36,14 @@ describe("SMS instructions: one added paragraph, the rest byte-identical", () =>
       "never change the whole schedule for a one-appointment request", "A new date close to another scheduled cleaning is fine: propose it", "bookingContext.scheduledVisits"]) expect(recurring).toContain(phrase);
     for (const removed of ["ask which in replyText and omit bookingAction", "fewer than 4 (weekly)", '"shortGapConfirmed":true']) expect(recurring).not.toContain(removed);
     const added = SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.slice(cut, SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.indexOf(RECURRING));
-    expect(added.length).toBeLessThan(1700); // + the kinds of notes the customer may give, + extras (owner, 2026-12-01)
+    expect(added.length).toBeLessThan(2000); // + the kinds of notes the customer may give, + extras (owner, 2026-12-01); + no new date = take it off (owner, 2026-12-16)
     expect(added).toContain('"extras":[{"name":"inside fridge","action":"add","quantity":1}] (action "remove" to take one off)'); // no "a"|"b" notation (owner, 2026-12-02)
     for (const phrase of ['{"type":"skip_visit"}', "never for stopping or cancelling all cleanings", '"type":"update_instructions"', '"type":"reassign_team"',
       'scope "future" (that visit and every later one) only when the customer clearly says so', "LeadFlow makes these automatically too, except a team change, which staff confirm.",
       "for ANY note the customer wants on their booking"]) expect(added).toContain(phrase);
     expect(added).not.toContain("The same staff-approval rule applies.");
     // Team notice (owner-approved 2026-11-29): exactly one sentence added, at the end of the paragraph.
-    expect(added.endsWith(' LeadFlow makes these automatically too, except a team change, which staff confirm. With update_instructions also add "teamTranslations":{"es":"…","pt":"…"}: faithful Spanish and Portuguese translations of instructions for the cleaning team, meaning unchanged, nothing added. If the customer asks to move a visit but gives no new date, ask for it in replyText and omit bookingAction; with a date but no time, propose it with newTime null (the visit keeps its current time).')).toBe(true);
+    expect(added.endsWith(' LeadFlow makes these automatically too, except a team change, which staff confirm. With update_instructions also add "teamTranslations":{"es":"…","pt":"…"}: faithful Spanish and Portuguese translations of instructions for the cleaning team, meaning unchanged, nothing added. If the customer can\'t make an upcoming cleaning or wants to move it but gives no new date, propose cancel_visit for it (a recurring one is skipped), then a second task item without bookingAction: "Ask the customer for a new date and rebook"; in replyText say it\'s coming off the schedule and to text a new date when ready, and if it is within 24 hours, that a late-cancellation fee may apply. With a new date but no time, propose it with newTime null (the visit keeps its current time).')).toBe(true);
     // Autonomous booking actions (owner-approved 2026-11-29): one more sentence, asking for a missing new date; with a date but no
     // time the visit keeps its current time (owner, 2026-12-01).
   });
