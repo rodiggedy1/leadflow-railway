@@ -83,6 +83,7 @@ import { getUnifiedBookingDetails } from "./unifiedBookingMetrics";
 import { appointmentOf, bookingAppointments, bookingChangeRecords, bookingIdsWithAppointments, changesByJob, nativeJobsOnDate } from "./bookingAppointmentsService";
 import { getEasternBusinessDate } from "./leadflowJobsService";
 import { updateAppointmentExtras, updateAppointmentExtrasInputSchema } from "./bookingAppointmentExtrasService";
+import { BookingCustomerDetailsError, updateBookingCustomerDetails, updateBookingCustomerDetailsInputSchema } from "./bookingCustomerDetailsService";
 import {
   APPOINTMENT_INSTRUCTIONS_MAX, BookingNotesError, GENERAL_INSTRUCTIONS_MAX, OFFICE_NOTE_MAX, addAppointmentInstructions, addOfficeNote, bookingNotes,
   changeAppointmentInstructions, changeLaunch27Note, changeOfficeNote, deleteCustomerNote, keepingAppointmentInstructions, saveGeneralInstructions,
@@ -1475,6 +1476,28 @@ export const bookingsRouter = router({
       });
       await publishNativeBookingRefresh(input.bookingId);
       return updatedBooking;
+    }),
+  /** "Edit details" (owner, 2026-12-16): customer name, address and email on the booking and its upcoming open appointments.
+   * Past and completed appointments keep theirs. Recorded in the activity history; nothing is sent to anyone. */
+  updateCustomerDetails: bookingsAgentProcedure
+    .input(updateBookingCustomerDetailsInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
+      try {
+        const saved = await db.transaction(async tx => {
+          const before = await snapshotBooking(tx, input.bookingId);
+          const result = await updateBookingCustomerDetails(tx, input, getEasternBusinessDate());
+          if (result.changed) await recordBookingChangeSafely(tx, { bookingId: input.bookingId, source: "booking_crm", actor: staffActor(ctx),
+            scope: "booking", jobId: null, before, after: await snapshotBooking(tx, input.bookingId) });
+          return result;
+        });
+        if (saved.changed) await publishNativeBookingRefresh(input.bookingId);
+        return saved;
+      } catch (error) {
+        if (error instanceof BookingCustomerDetailsError) throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+        throw error;
+      }
     }),
   /** Extras on one appointment, or this and future appointments (owner, 2026-12-07). Recorded in the activity history. */
   updateAppointmentExtras: bookingsAgentProcedure

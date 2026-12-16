@@ -83,14 +83,15 @@ async function readSnapshot(q: Q, bookingId: number): Promise<BookingSnapshot | 
   return {
     booking: { requestedLocalDate: row.requestedLocalDate, requestedLocalTime: row.requestedLocalTime, recurrence: row.recurrence, serviceName: row.serviceName,
       firstCleaningTotalCents: row.firstCleaningTotalCents, futureVisitTotalCents: row.futureVisitTotalCents ?? null, extras: extrasText(row.extras),
-      companyNotes: row.companyNotes ?? null, status: row.status },
+      companyNotes: row.companyNotes ?? null, status: row.status, customerName: row.customerName ?? null, customerEmail: row.customerEmail ?? null, address: row.address ?? null },
     visits: new Map(jobs.map(job => [job.id, { date: job.jobDate, time: operationalBookingLocalTime(job.serviceDateTime, timeZone), status: job.bookingStatus,
       amount: job.jobTotalCents ?? null, team: job.teamName ?? null, notes: job.customerNotes ?? null, frequency: job.frequency ?? null }])),
   };
 }
 
 const LABELS: Record<string, string> = { requestedLocalDate: "Booking date", requestedLocalTime: "Booking time", recurrence: "Frequency", serviceName: "Service",
-  firstCleaningTotalCents: "First visit price", futureVisitTotalCents: "Later visit price", extras: "Extras", companyNotes: "General instructions", status: "Booking status" };
+  firstCleaningTotalCents: "First visit price", futureVisitTotalCents: "Later visit price", extras: "Extras", companyNotes: "General instructions", status: "Booking status",
+  customerName: "Customer name", customerEmail: "Email", address: "Address" };
 
 /** Record what changed between the two snapshots. Nothing is written when nothing changed. Returns the record. */
 export async function recordBookingChange(q: Q, input: { bookingId: number; source: BookingChangeRecord["source"]; actor: ChangeActor;
