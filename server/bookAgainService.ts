@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { bookingAssignments, bookingFunnelRecords, bookingPaymentProfiles, bookings, leadflowJobs } from "../drizzle/schema";
@@ -7,9 +8,10 @@ import { bookingArrivalPreferenceSchema, type BookingArrivalPreference } from ".
 import { BOOKING_TIME_ZONE } from "../shared/easternTime";
 import { buildPreparedCanonicalBooking, NativeBookingInputError } from "./bookingsService";
 import { persistCanonicalBooking } from "./canonicalBookingPersistence";
-import { syncNativeBookingPaymentState } from "./bookingLifecycleService";
+import { placeNativeBookingOnSchedule, syncNativeBookingPaymentState } from "./bookingLifecycleService";
 import { getCustomerPortalSavedCard } from "./customerPortalPaymentService";
 import { addOfficeNote } from "./bookingNotesService";
+import { updateNativeBookingManualAmount } from "./nativeBookingManualAmountService";
 
 /** Book again (owner-approved 2026-12-01): from an existing LeadFlow booking, staff confirm the main details in one popup,
  * choose the date, and the new booking is created with the same booking code as New booking (same prices and checks), with
@@ -82,11 +84,17 @@ export async function bookAgainDraft(db: Db, bookingId: number, today: string) {
   const [assignment] = await db.select({ teamId: bookingAssignments.teamId, teamName: bookingAssignments.teamName }).from(bookingAssignments)
     .where(and(eq(bookingAssignments.bookingId, booking.id), eq(bookingAssignments.status, "assigned"))).limit(1);
   const card = await savedCardFor(db, booking);
+  // Reclean (owner, 2026-12-16): the team of the customer's last cleaning (most recent visit up to today, not cancelled).
+  const [last] = (await db.select({ jobDate: leadflowJobs.jobDate, bookingStatus: leadflowJobs.bookingStatus, teamId: leadflowJobs.teamId, teamName: leadflowJobs.teamName })
+    .from(leadflowJobs).where(eq(leadflowJobs.bookingId, booking.id)))
+    .filter(visit => visit.jobDate <= today && visit.teamId !== null && !INACTIVE.has(visit.bookingStatus.trim().toLowerCase()))
+    .sort((a, b) => b.jobDate.localeCompare(a.jobDate));
   return {
     source: { bookingId: booking.id, publicBookingNumber: booking.publicBookingNumber, customerName: booking.customerName, customerPhone: booking.customerPhone,
       customerEmail: booking.customerEmail, status: booking.status, recurrence: booking.recurrence, frequencyAvailable: frequencyKnown },
     details, priceCents: await keptPriceCents(db, booking, today),
     team: assignment ? { id: assignment.teamId, name: assignment.teamName } : null,
+    lastTeam: last ? { id: last.teamId!, name: last.teamName } : null,
     card: card ? { brand: card.brand, last4: card.last4, expMonth: card.expMonth, expYear: card.expYear, from: card.from } : null,
   };
 }
@@ -96,7 +104,7 @@ function draftFor(booking: typeof bookings.$inferSelect, input: BookAgainInput):
   return {
     serviceId: input.details.serviceId, pricingMode: input.details.pricingMode, bedrooms: input.details.bedrooms, bathrooms: input.details.bathrooms,
     homeType: input.details.homeType, maidCount: input.details.maidCount, hourCount: input.details.hourCount, condition: input.details.condition,
-    frequency: input.details.frequency, extras: input.details.extras,
+    frequency: input.reclean ? "one-time" : input.details.frequency, extras: input.details.extras,
     ...(input.priceCents !== null ? { customPriceCents: input.priceCents } : {}),
     customerName: booking.customerName, customerPhone: booking.customerPhone, customerEmail: booking.customerEmail ?? "",
     address: input.details.address.trim(), requestedLocalDate: input.requestedLocalDate,
@@ -107,7 +115,10 @@ function draftFor(booking: typeof bookings.$inferSelect, input: BookAgainInput):
 }
 export type BookAgainInput = { sourceBookingId: number; idempotencyKey: string; requestedLocalDate: string; details: BookAgainDetails;
   /** The first cleaning's price (kept from the original, or edited); null = the standard price. */
-  priceCents: number | null; expectedTotalCents: number };
+  priceCents: number | null; expectedTotalCents: number;
+  /** Reclean (owner, 2026-12-16): a one-time cleaning, booked as usual, then given this price ($0 or edited) with the
+   * existing Edit price (the same as staff editing the appointment's price by hand). */
+  reclean?: { priceCents: number } };
 
 /** The first cleaning's price this request would produce (the popup shows the same number). */
 export function bookAgainTotalCents(booking: typeof bookings.$inferSelect, input: BookAgainInput) {
@@ -155,8 +166,17 @@ export async function bookAgain(db: Db, input: BookAgainInput, agent: Agent) {
     // Both bookings say where the other came from (staff notes: Notes and Activity).
     const [created] = await tx.select({ publicBookingNumber: bookings.publicBookingNumber }).from(bookings).where(eq(bookings.id, bookingId)).limit(1);
     const actor = { id: agent.agentId === null ? "leadflow-ai" : String(agent.agentId), name: agent.agentName };
-    await addOfficeNote(tx as never, { bookingId, text: `Booked again from ${source.publicBookingNumber}.`, actor });
-    await addOfficeNote(tx as never, { bookingId: source.id, text: `Booked again as ${created.publicBookingNumber} for ${input.requestedLocalDate}.`, actor });
+    const what = input.reclean ? "Reclean" : "Booked again";
+    await addOfficeNote(tx as never, { bookingId, text: `${what} from ${source.publicBookingNumber}.`, actor });
+    await addOfficeNote(tx as never, { bookingId: source.id, text: `${what} as ${created.publicBookingNumber} for ${input.requestedLocalDate}.`, actor });
+    if (input.reclean && input.reclean.priceCents !== total) {
+      // As staff would by hand: the appointment on the schedule first (the usual step, which runs again after booking and
+      // then finds it there), then Edit price on it.
+      await placeNativeBookingOnSchedule(tx as never, bookingId);
+      const [made] = await tx.select({ requestedLocalDate: bookings.requestedLocalDate }).from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+      await updateNativeBookingManualAmount(tx as never, { bookingId, expectedDate: made.requestedLocalDate, expectedAmountCents: total, expectedRevision: 0,
+        amountCents: input.reclean.priceCents, scope: "visit", requestId: randomUUID() }, actor);
+    }
     return { bookingId, created: true, card: card ? { brand: card.brand, last4: card.last4 } : null };
   });
   const [row] = await db.select({ publicBookingNumber: bookings.publicBookingNumber }).from(bookings).where(eq(bookings.id, result.bookingId)).limit(1);

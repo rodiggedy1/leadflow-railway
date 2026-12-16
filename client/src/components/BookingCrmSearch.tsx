@@ -42,7 +42,7 @@ const phoneMatches = (phone: string | null, query: string) => {
   return /^[\d\s()+.\-]+$/.test(query.trim()) && digits.length >= 4 && (phone ?? "").replace(/\D/g, "").includes(digits.length === 11 ? digits.slice(1) : digits);
 };
 
-export function BookingCrmSearch({ model, onBookAgain }: { model: Model; onBookAgain?: (bookingId: number) => void }) {
+export function BookingCrmSearch({ model, onBookAgain, onReclean }: { model: Model; onBookAgain?: (bookingId: number) => void; onReclean?: (bookingId: number) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
@@ -127,6 +127,7 @@ export function BookingCrmSearch({ model, onBookAgain }: { model: Model; onBookA
             {result.address && <span className="bcs-line3"><MapPin size={10} /><Highlight text={result.address} query={debounced} /></span>}
             <span className="bcs-links">
             {result.kind === "booking" && onBookAgain && <button type="button" className="bcs-all bcs-again" onClick={event => { event.stopPropagation(); setOpen(false); onBookAgain(Number(result.key.slice("booking:".length))); }}>Book again</button>}
+            {result.kind === "booking" && onReclean && <button type="button" className="bcs-all bcs-again" onClick={event => { event.stopPropagation(); setOpen(false); onReclean(Number(result.key.slice("booking:".length))); }}>Reclean</button>}
             {result.visitCount > 0 && <button type="button" className="bcs-all" aria-expanded={showVisits}
               onClick={event => { event.stopPropagation(); setExpanded(showVisits ? null : `${result.kind}:${result.key}`); }}>
               All visits ({result.visitCount})<ChevronDown size={11} /></button>}

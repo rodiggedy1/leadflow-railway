@@ -1197,7 +1197,7 @@ function OneTimeDialog({ model, onClose }: { model: any; onClose: () => void }) 
 
 type DrawerTab = "overview" | "appointments" | "payments" | "notes" | "field" | "activity";
 
-function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void }) {
+function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onReclean }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void; onReclean?: (bookingId: number) => void }) {
   const { active } = model;
   const [commercialDraft, setCommercialDraft] = useState<{
     bookingKey: string;
@@ -1681,6 +1681,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
             <div className="bcr-v10-section-head bcr-v10-panel-head">
               <small>APPOINTMENTS</small>
               <button type="button" className="bcr-v10-link" onClick={() => onBookAgain(active.id)}>+ Book again</button>
+              {onReclean && <button type="button" className="bcr-v10-link" onClick={() => onReclean(active.id)}>+ Reclean</button>}
             </div>
           )}
           {active.source === "booking" && model.appointmentsQuery && <BookingAppointmentsSection model={model} onReinstate={onReinstate ? jobId => onReinstate(active.id, jobId) : undefined} />}
@@ -2205,6 +2206,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain }: { mo
           <small className="bcr-v10-menu-label">Booking</small>
           {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup; with the other booking buttons. */}
           {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
+          {/* Reclean (owner, 2026-12-16): Book again as a one-time cleaning, last cleaning's team, $0 (editable). */}
+          {active.source === "booking" && onReclean && <button type="button" className="bcr-book-again" onClick={() => onReclean(active.id)}>Reclean</button>}
           {onReinstate && active.source === "booking" && ["cancelled", "canceled"].includes(String(active.status).toLowerCase()) ? (
             <button type="button" className="bcr-save-changes bcr-reinstate" onClick={() => onReinstate(active.id, null)}>Reinstate booking</button>
           ) : (
@@ -2266,6 +2269,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
   const [showCancelled, setShowCancelled] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [bookAgainFor, setBookAgainFor] = useState<number | null>(null);
+  const [recleanFor, setRecleanFor] = useState<number | null>(null);
   const [reinstateFor, setReinstateFor] = useState<{ bookingId: number; jobId: number | null } | null>(null);
   const {
     view,
@@ -2580,7 +2584,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
         </section>
         <section className="bcr-list-toolbar">
           {/* Search every booking on every date (owner, 2026-12-01); the box still filters this day's list as before. */}
-          <BookingCrmSearch model={model} onBookAgain={setBookAgainFor} />
+          <BookingCrmSearch model={model} onBookAgain={setBookAgainFor} onReclean={setRecleanFor} />
           <div className="bcr-status-tabs">
             {view === "bookings" ? (
               (
@@ -2700,7 +2704,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
         </section>
         </>}
       </main>
-      <BookingDetailDrawer model={model} onBookAgain={setBookAgainFor} onCancel={() => setCancelOpen(true)} onReinstate={(bookingId, jobId) => setReinstateFor({ bookingId, jobId })} />
+      <BookingDetailDrawer model={model} onBookAgain={setBookAgainFor} onReclean={setRecleanFor} onCancel={() => setCancelOpen(true)} onReinstate={(bookingId, jobId) => setReinstateFor({ bookingId, jobId })} />
       {cancelOpen && model.active && <CancelBookingDialog model={model} onClose={() => setCancelOpen(false)} />}
       {reinstateFor && (
         <ReinstateDialog
@@ -2713,7 +2717,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
       )}
       <PhotoLightbox model={model} />
       {newBookingOpen && <InternalBooking onClose={() => setNewBookingOpen(false)} />}
-      {bookAgainFor !== null && <BookAgainDialog bookingId={bookAgainFor} onClose={() => setBookAgainFor(null)}
+      {(bookAgainFor !== null || recleanFor !== null) && <BookAgainDialog bookingId={(recleanFor ?? bookAgainFor)!} reclean={recleanFor !== null} onClose={() => { setBookAgainFor(null); setRecleanFor(null); }}
         onOpenBooking={(bookingId, date) => { model.setView("bookings"); model.setStatus("All"); model.setQuery(""); model.setDate(date); model.setActiveKey(`booking:${bookingId}`); }} />}
       {newQuoteOpen && (
         <div className="bcr-quote-modal-backdrop" role="dialog" aria-modal="true" aria-label="Create customer quote" onClick={() => setNewQuoteOpen(false)}>

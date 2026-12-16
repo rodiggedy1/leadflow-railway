@@ -3,13 +3,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { eq } from "drizzle-orm";
-import { bookingAssignments, bookingFunnelRecords, bookingPaymentProfiles, bookings, opsChatMessages, schedulingTeams } from "../drizzle/schema";
+import { bookingAssignments, bookingFunnelRecords, bookingPaymentProfiles, bookings, leadflowJobs, opsChatMessages, schedulingTeams } from "../drizzle/schema";
 import { createCanonicalBookingInput, createCanonicalPricingInput, type CanonicalBookingDraft } from "../shared/canonicalBooking";
 import { calculatePublicBookingPrice, PUBLIC_BOOKING_PRICING_VERSION } from "../shared/publicBookingPricing";
 import { createBookingArrivalPreference } from "../shared/bookingArrival";
 import { buildPreparedCanonicalBooking } from "./bookingsService";
 import { persistCanonicalBooking } from "./canonicalBookingPersistence";
 import { bookAgain, bookAgainDraft, type BookAgainInput } from "./bookAgainService";
+import { placeNativeBookingOnSchedule, syncNativeBookingOperationalProjection } from "./bookingLifecycleService";
+import { effectiveNativeVisitAmount } from "../shared/nativeBookingManualAmounts";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -134,5 +136,49 @@ run("Book again on a local database", () => {
     const before = (await db.select().from(bookings)).length;
     await expect(bookAgain(db, request(o.bookingId, draft, { expectedTotalCents: 1 }), ana)).rejects.toMatchObject({ code: "CONFLICT" });
     expect((await db.select().from(bookings)).length).toBe(before);
+  });
+
+  // Reclean (owner, 2026-12-16): Book again as a one-time cleaning, the last cleaning's team, $0 (editable).
+  const visit = (bookingId: number, jobDate: string, bookingStatus: string, teamId: number, teamName: string) => db.insert(leadflowJobs).values({
+    origin: "native_booking", bookingId, jobDate, serviceDateTime: `${jobDate}T14:00:00.000Z`, customerName: "Fictional Again", customerPhone: "+13025560000",
+    jobAddress: "1 Repeat Rd", serviceName: "Deep cleaning", bedrooms: 3, bathrooms: 2, extras: "[]", frequency: "biweekly", bookingStatus, teamName, teamId, jobTotalCents: 20000 } as any);
+  it("RECLEAN: the team of the last cleaning (not a cancelled one, not a future one); the booking's team when there is no past cleaning", async () => {
+    const o = await original();
+    expect((await bookAgainDraft(db, o.bookingId, day(0))).lastTeam).toBeNull();
+    const last = Number(((await db.insert(schedulingTeams).values({ name: "Fictional Team Last" } as any))[0] as any).insertId);
+    await visit(o.bookingId, day(-20), "completed", team, "Fictional Team Again");
+    await visit(o.bookingId, day(-6), "completed", last, "Fictional Team Last");
+    await visit(o.bookingId, day(-3), "cancelled", team, "Fictional Team Again");
+    await visit(o.bookingId, day(8), "assigned", team, "Fictional Team Again");
+    const draft = await bookAgainDraft(db, o.bookingId, day(0));
+    expect(draft.lastTeam).toEqual({ id: last, name: "Fictional Team Last" });
+    expect(draft.team).toEqual({ id: team, name: "Fictional Team Again" }); // Book again itself is unchanged
+  });
+
+  it("RECLEAN at $0 from a regular (every 2 weeks) booking: one-time, booked as usual then priced $0 with Edit price; on the schedule at $0; notes say Reclean", async () => {
+    const o = await original();
+    const draft = await bookAgainDraft(db, o.bookingId, day(0));
+    const asked = request(o.bookingId, draft, {}, { frequency: "one-time" });
+    const result = await bookAgain(db, { ...asked, reclean: { priceCents: 0 } }, ana);
+    const [copy] = await db.select().from(bookings).where(eq(bookings.id, result.bookingId));
+    const [source] = await db.select().from(bookings).where(eq(bookings.id, o.bookingId));
+    expect(copy).toMatchObject({ recurrence: "one-time", futureVisitTotalCents: null, address: source.address, serviceId: "deep", bedrooms: 3, bathrooms: 2,
+      paymentStatus: "card_on_file", requestedLocalDate: day(12) });
+    expect(effectiveNativeVisitAmount(copy, copy.requestedLocalDate, { firstVisit: true })).toBe(0);
+    expect(await office(result.bookingId)).toEqual([`Reclean from ${source.publicBookingNumber}.`]);
+    expect(await office(o.bookingId)).toEqual([`Reclean as ${copy.publicBookingNumber} for ${day(12)}.`]);
+    // On the schedule (the step that runs right after booking): the appointment is $0.
+    await db.transaction((tx: any) => placeNativeBookingOnSchedule(tx, result.bookingId));
+    const jobs = await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, result.bookingId));
+    expect(jobs.map((job: any) => [job.jobDate, job.jobTotalCents])).toEqual([[day(12), 0]]);
+    // The popup then assigns the last cleaning's team (the existing step): the appointment stays $0.
+    const [booked] = await db.select().from(bookings).where(eq(bookings.id, result.bookingId));
+    await db.transaction((tx: any) => syncNativeBookingOperationalProjection(tx, booked, { teamId: team, teamName: "Fictional Team Again" }));
+    expect((await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, result.bookingId))).map((job: any) => [job.jobTotalCents, job.teamId])).toEqual([[0, team]]);
+    // The price can be edited: a $50 reclean.
+    const paid = await bookAgain(db, { ...request(o.bookingId, draft, {}, { frequency: "one-time" }), reclean: { priceCents: 5000 } }, ana);
+    const [paidRow] = await db.select().from(bookings).where(eq(bookings.id, paid.bookingId));
+    expect(paidRow.recurrence).toBe("one-time");
+    expect(effectiveNativeVisitAmount(paidRow, paidRow.requestedLocalDate, { firstVisit: true })).toBe(5000);
   });
 });

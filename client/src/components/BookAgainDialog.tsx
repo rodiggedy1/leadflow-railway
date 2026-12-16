@@ -39,7 +39,8 @@ function Stepper({ label, value, min, max, onChange }: { label: string; value: n
     <button type="button" aria-label={`More ${label.toLowerCase()}`} disabled={value >= max} onClick={() => onChange(value + 1)}><Plus size={13} /></button></div></div>;
 }
 
-export function BookAgainDialog({ bookingId, onClose, onOpenBooking }: { bookingId: number; onClose: () => void; onOpenBooking: (bookingId: number, date: string) => void }) {
+/** Reclean (owner, 2026-12-16): the same popup, as a one-time cleaning with the last cleaning's team and $0 (editable). */
+export function BookAgainDialog({ bookingId, onClose, onOpenBooking, reclean = false }: { bookingId: number; onClose: () => void; onOpenBooking: (bookingId: number, date: string) => void; reclean?: boolean }) {
   const draft = trpc.bookings.bookAgainDraft.useQuery({ bookingId }, { staleTime: 0, refetchOnWindowFocus: false, retry: false });
   const book = trpc.bookings.bookAgain.useMutation({ retry: false });
   const assign = trpc.bookings.assignTeam.useMutation({ retry: false });
@@ -58,9 +59,9 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking }: { booking
   const today = easternToday();
   useEffect(() => {
     if (!draft.data || details) return;
-    setDetails(draft.data.details as Details);
-    setPrice((draft.data.priceCents / 100).toFixed(2));
-  }, [draft.data, details]);
+    setDetails(reclean ? { ...(draft.data.details as Details), frequency: "one-time" } : draft.data.details as Details);
+    setPrice(reclean ? "0.00" : (draft.data.priceCents / 100).toFixed(2));
+  }, [draft.data, details, reclean]);
 
   const quickDates = useMemo(() => {
     if (!draft.data) return [];
@@ -69,14 +70,15 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking }: { booking
   }, [draft.data, today]);
   const standard = useMemo(() => details ? calculatePublicBookingPrice(createCanonicalPricingInput({ ...details, arrivalPreference: details.arrivalPreference ?? undefined } as never)) : null, [details]);
   const priceCents = Math.round(Number(price) * 100);
-  const priceValid = Number.isInteger(priceCents) && priceCents >= 100 && priceCents <= 100_000_000;
-  const custom = priceValid && standard && priceCents !== standard.firstCleaningTotalCents ? priceCents : null;
+  const priceValid = Number.isInteger(priceCents) && priceCents >= (reclean ? 0 : 100) && priceCents <= 100_000_000;
+  // Reclean: booked at the standard price, then its own price is set with Edit price (the server does both).
+  const custom = !reclean && priceValid && standard && priceCents !== standard.firstCleaningTotalCents ? priceCents : null;
   const totalCents = details && priceValid ? calculatePublicBookingPrice(createCanonicalPricingInput({ ...details, arrivalPreference: details.arrivalPreference ?? undefined, ...(custom !== null ? { customPriceCents: custom } : {}) } as never)).firstCleaningTotalCents : null;
   const set = <K extends keyof Details>(field: K, value: Details[K]) => setDetails(current => current ? { ...current, [field]: value } : current);
   const setExtra = (id: string, quantity: number) => setDetails(current => current ? { ...current, extras: { ...current.extras, [id]: Math.max(0, Math.min(50, quantity)) } } : current);
   const chosenExtras = details ? Object.entries(details.extras).filter(([, quantity]) => quantity > 0) : [];
   const otherExtras = Object.entries(PUBLIC_BOOKING_PRICED_EXTRAS).filter(([id]) => !(details?.extras[id] ?? 0));
-  const team = draft.data?.team ?? null, card = draft.data?.card ?? null;
+  const team = (reclean ? draft.data?.lastTeam ?? draft.data?.team : draft.data?.team) ?? null, card = draft.data?.card ?? null;
   const canBook = Boolean(details && date && date >= today && priceValid && totalCents !== null && details.address.trim()) && !book.isPending;
 
   const submit = async () => {
@@ -84,14 +86,14 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking }: { booking
     setError(null);
     try {
       const result = await book.mutateAsync({ sourceBookingId: bookingId, idempotencyKey: key.current, requestedLocalDate: date, details: { ...details, extras: Object.fromEntries(chosenExtras) },
-        priceCents: custom, expectedTotalCents: totalCents });
+        priceCents: custom, expectedTotalCents: totalCents, ...(reclean ? { reclean: { priceCents } } : {}) });
       let teamError: string | null = null;
       if (result.created && useTeam && team?.id) {
         try { await assign.mutateAsync({ bookingId: result.bookingId, teamId: team.id }); }
         catch (failure) { teamError = (failure as Error).message || "The team could not be assigned."; }
       }
       void utils.bookings.invalidate();
-      setDone({ bookingId: result.bookingId, number: result.publicBookingNumber, date, totalCents, card: Boolean(result.card ?? card), team: useTeam && team && !teamError ? team.name : null, teamError });
+      setDone({ bookingId: result.bookingId, number: result.publicBookingNumber, date, totalCents: reclean ? priceCents : totalCents, card: Boolean(result.card ?? card), team: useTeam && team && !teamError ? team.name : null, teamError });
     } catch (failure) { setError((failure as Error).message || "The booking could not be created. Nothing was booked."); }
   };
   const preauthorize = async () => {
@@ -109,17 +111,17 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking }: { booking
     catch (failure) { setHeld((failure as Error).message || "The card could not be pre-authorized."); }
   };
 
-  return <Modal label="Book again" onClose={onClose}>
+  return <Modal label={reclean ? "Reclean" : "Book again"} onClose={onClose}>
     {draft.isLoading && <p className="bka-muted"><Loader2 className="bka-spin" size={14} />Loading the booking…</p>}
     {draft.isError && <p className="bka-error" role="alert">{draft.error.message || "The booking could not be loaded."}</p>}
     {done ? <div className="bka-done" role="status">
       <span className="bka-done-icon"><Check size={18} /></span>
       <h3>Booked · {done.number}</h3>
       <p>{dayLabel(done.date)} · {money(done.totalCents)}{done.team ? ` · ${done.team}` : ""}</p>
-      <p className="bka-muted">{done.card ? `${card?.brand ?? "Card"} •••• ${card?.last4} is on file. ` : "No card on file: send a card link from the booking. "}The customer gets the usual booking confirmation.</p>
+      <p className="bka-muted">{done.card ? `${card?.brand ?? "Card"} •••• ${card?.last4} is on file. ` : "No card on file: send a card link from the booking. "}{reclean ? "No confirmation text was sent: let the customer know." : "The customer gets the usual booking confirmation."}</p>
       {done.teamError && <p className="bka-error" role="alert">Team not assigned: {done.teamError} Assign it from the booking.</p>}
       <div className="bka-actions">
-        {done.card && (held === "yes" ? <span className="bka-ok"><Check size={14} />Pre-authorized {money(done.totalCents)}</span>
+        {done.card && done.totalCents >= 50 && (held === "yes" ? <span className="bka-ok"><Check size={14} />Pre-authorized {money(done.totalCents)}</span>
           : <button type="button" className="bka-secondary" disabled={held === "busy"} onClick={() => void preauthorize()}>{held === "busy" ? <><Loader2 className="bka-spin" size={13} />Pre-authorizing…</> : <><CreditCard size={13} />Pre-authorize {money(done.totalCents)} now</>}</button>)}
         <button type="button" className="bka-primary" onClick={() => { onOpenBooking(done.bookingId, done.date); onClose(); }}>Open booking</button>
       </div>
@@ -139,9 +141,9 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking }: { booking
           <Stepper label="Bathrooms" value={details.bathrooms} min={1} max={7} onChange={value => set("bathrooms", value)} /></div>
           : <div className="bka-row"><Stepper label="Cleaners" value={details.maidCount} min={1} max={4} onChange={value => set("maidCount", value)} />
           <Stepper label="Hours" value={details.hourCount} min={1} max={8} onChange={value => set("hourCount", value)} /></div>}
-        <label className="bka-field">Frequency<select value={details.frequency} onChange={event => set("frequency", event.target.value as Details["frequency"])}>
-          {FREQUENCIES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-        {!draft.data.source.frequencyAvailable && <p className="bka-note">The original was "{draft.data.source.recurrence}", which new bookings don't offer. Choose the frequency.</p>}
+        {!reclean && <label className="bka-field">Frequency<select value={details.frequency} onChange={event => set("frequency", event.target.value as Details["frequency"])}>
+          {FREQUENCIES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>}
+        {!reclean && !draft.data.source.frequencyAvailable && <p className="bka-note">The original was "{draft.data.source.recurrence}", which new bookings don't offer. Choose the frequency.</p>}
       </section>
       <section className="bka-section"><h4>Extras</h4>
         <div className="bka-extras">{chosenExtras.map(([id, quantity]) => <div key={id} className="bka-extra"><span>{PUBLIC_BOOKING_PRICED_EXTRAS[id]?.label ?? id}</span>
@@ -158,7 +160,7 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking }: { booking
       </section>
       <section className="bka-section bka-pay"><h4>Price and payment</h4>
         <label className="bka-field">First cleaning ($)<input inputMode="decimal" value={price} onChange={event => setPrice(event.target.value)} aria-label="Price" aria-invalid={!priceValid} /></label>
-        {standard && <p className="bka-muted">{draft.data.priceCents === priceCents ? "Kept from the original. " : ""}Standard price for these details: {money(standard.firstCleaningTotalCents)}{priceCents !== standard.firstCleaningTotalCents && <> · <button type="button" className="bka-link" onClick={() => setPrice((standard.firstCleaningTotalCents / 100).toFixed(2))}>Use standard</button></>}
+        {standard && <p className="bka-muted">{reclean ? "Reclean: $0 unless you change it. " : draft.data.priceCents === priceCents ? "Kept from the original. " : ""}Standard price for these details: {money(standard.firstCleaningTotalCents)}{priceCents !== standard.firstCleaningTotalCents && <> · <button type="button" className="bka-link" onClick={() => setPrice((standard.firstCleaningTotalCents / 100).toFixed(2))}>Use standard</button></>}
           {details.frequency !== "one-time" && standard.futureVisitTotalCents !== null ? ` · Later visits ${money(standard.futureVisitTotalCents)}` : ""}</p>}
         <p className="bka-card"><CreditCard size={14} />{card ? <>{card.brand ?? "Card"} •••• {card.last4} will be attached{card.from === "customer" ? " (the customer's saved card)" : ""}</> : <>No saved card: it will be booked without a card</>}</p>
         {team && <label className="bka-check"><input type="checkbox" checked={useTeam} onChange={event => setUseTeam(event.target.checked)} /><Users size={13} />Same team: {team.name}</label>}
@@ -166,7 +168,7 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking }: { booking
       {error && <p className="bka-error" role="alert">{error}</p>}
       <div className="bka-actions">
         <button type="button" className="bka-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="bka-primary" disabled={!canBook} onClick={() => void submit()}>{book.isPending ? <><Loader2 className="bka-spin" size={13} />Booking…</> : `Book again${totalCents !== null ? ` · ${money(totalCents)}` : ""}`}</button>
+        <button type="button" className="bka-primary" disabled={!canBook} onClick={() => void submit()}>{book.isPending ? <><Loader2 className="bka-spin" size={13} />Booking…</> : `${reclean ? "Book reclean" : "Book again"}${totalCents !== null ? ` · ${money(reclean ? priceCents : totalCents)}` : ""}`}</button>
       </div>
       {!date && <p className="bka-muted bka-hint">Pick a date to book.</p>}
     </div>}
