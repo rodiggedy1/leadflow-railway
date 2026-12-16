@@ -24,13 +24,23 @@ async function run<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 const ids = { bookingId: z.number().int().positive(), paymentId: z.number().int().positive() };
+/** After a pre-authorization's answer is recorded: a decline opens (or updates) the Command Chat "Payment declined" card; a
+ * success closes it (owner, 2026-12-16). Never changes the answer staff see. */
+async function followUp<T extends { id: number }>(result: T, ctx: { agent?: { agentId?: number | string; agentName: string } | null }): Promise<T> {
+  try {
+    const { notePreauthOutcome } = await import("./paymentRecovery");
+    const actor = ctx.agent?.agentId !== undefined && ctx.agent?.agentName ? { id: String(ctx.agent.agentId), name: ctx.agent.agentName } : null;
+    await notePreauthOutcome(await dbRequired(), result.id, actor);
+  } catch { /* the pre-authorization's answer stands */ }
+  return result;
+}
 
 export const visitPaymentRouter = router({
   forBooking: agentProcedure.input(z.object({ bookingId: z.number().int().positive() })).query(({ input }) => run(async () => visitPaymentState(await dbRequired(), input.bookingId))),
   preauthorize: agentProcedure
     .input(z.object({ bookingId: z.number().int().positive(), jobId: z.number().int().positive(), expectedAmountCents: z.number().int().positive().safe(), confirmed: z.literal(true) }))
-    .mutation(({ input, ctx }) => run(async () => preauthorizeVisit(await dbRequired(), stripe(), input, actorOf(ctx as never)))),
-  checkAgain: agentProcedure.input(z.object(ids)).mutation(({ input }) => run(async () => recheckVisitPayment(await dbRequired(), stripe(), input))),
+    .mutation(({ input, ctx }) => run(async () => followUp(await preauthorizeVisit(await dbRequired(), stripe(), input, actorOf(ctx as never)), ctx as never))),
+  checkAgain: agentProcedure.input(z.object(ids)).mutation(({ input, ctx }) => run(async () => followUp(await recheckVisitPayment(await dbRequired(), stripe(), input), ctx as never))),
   charge: agentProcedure
     .input(z.object({ ...ids, expectedAmountCents: z.number().int().positive().safe(), confirmed: z.literal(true) }))
     .mutation(({ input, ctx }) => run(async () => chargeVisit(await dbRequired(), stripe(), input, actorOf(ctx as never)))),

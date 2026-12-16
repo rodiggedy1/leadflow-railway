@@ -80,6 +80,7 @@ import { bookingFunnelRouter } from "./bookingFunnelRouter";
 import { bookingPaymentRouter } from "./bookingPaymentRouter";
 import { bookingPaymentAdminRouter } from "./bookingPaymentAdminRouter";
 import { bookingPaymentLinkRouter } from "./bookingPaymentLinkRouter";
+import { paymentRecoveryRouter } from "./paymentRecoveryRouter";
 import { customerPortalRouter } from "./customerPortalRouter";
 import { applicantPortalRouter } from "./applicantPortalRouter";
 import { leadflowJobsRouter } from "./leadflowJobsRouter";
@@ -147,6 +148,7 @@ export const appRouter = router({
   bookingPayments: bookingPaymentRouter,
   bookingPaymentAdmin: bookingPaymentAdminRouter,
   bookingPaymentLink: bookingPaymentLinkRouter,
+  paymentRecovery: paymentRecoveryRouter,
   customerPortal: customerPortalRouter,
   applicantPortal: applicantPortalRouter,
   customerPortalReview: customerPortalReviewRouter,
