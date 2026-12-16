@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { CLAUDE_CUSTOMER_TASK_ACTION, isLaunch27ChangeTask } from "../../shared/claudeCustomerTasks";
+import { CLAUDE_CUSTOMER_TASK_ACTION, isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import type { getDb } from "../db";
 import type { ClaudeCustomerSmsGenerationBinding } from "./claudeCustomerSmsGeneration";
 import type { VoiceBookingContextBooking, VoiceCustomerBookingContext } from "./voiceCustomerBookingContext";
@@ -52,6 +52,8 @@ export function openStaffTasksFromRows(rows: Array<Record<string, unknown>>): No
     if (!parsed.success || parsed.data.task.status === "done") continue;
     // A "Changed in Launch27" task is staff work about a Launch27 change, not the customer's request (owner, 2026-12-15).
     if (isLaunch27ChangeTask(parsed.data.task)) continue;
+    // Nor is a "Payment declined" task (owner, 2026-12-16).
+    if (isPaymentRecoveryTask(parsed.data.task)) continue;
     const task = parsed.data.task;
     open.push({ title: task.title, status: task.status as "unclaimed" | "claimed",
       ...(task.receivedAt !== undefined ? { createdOn: easternDate(task.receivedAt) } : {}),

@@ -7,6 +7,11 @@ export const CLAUDE_CUSTOMER_REPLY_CAPABILITY = "claude_customer_reply_v1" as co
 export const LAUNCH27_CHANGE_TASK_SOURCE_PREFIX = "launch27-change:" as const;
 export const isLaunch27ChangeTask = (task: { sourceMessageId?: unknown; [key: string]: unknown } | null | undefined) =>
   typeof task?.sourceMessageId === "string" && task.sourceMessageId.startsWith(LAUNCH27_CHANGE_TASK_SOURCE_PREFIX);
+/** Tasks made with a "Payment declined" card (owner, 2026-12-16): staff work about a declined pre-authorization, not a
+ * customer request. Like the Launch27 change tasks, Instinct never sees them and the AI audit leaves them out. */
+export const PAYMENT_RECOVERY_TASK_SOURCE_PREFIX = "payment-recovery:" as const;
+export const isPaymentRecoveryTask = (task: { sourceMessageId?: unknown; [key: string]: unknown } | null | undefined) =>
+  typeof task?.sourceMessageId === "string" && task.sourceMessageId.startsWith(PAYMENT_RECOVERY_TASK_SOURCE_PREFIX);
 export const taskActorSchema = z.object({ id: z.string().min(1), name: z.string().min(1) }).strict();
 export type TaskActor = z.infer<typeof taskActorSchema>;
 export const proposedCustomerTaskSchema = z.object({

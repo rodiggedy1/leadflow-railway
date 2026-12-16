@@ -18,7 +18,7 @@
 import { createHash } from "crypto";
 import { sql } from "drizzle-orm";
 import { redactText } from "./aiHandlingAudit";
-import { isLaunch27ChangeTask } from "../shared/claudeCustomerTasks";
+import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../shared/claudeCustomerTasks";
 import { LEADFLOW_AI_ACTOR } from "../shared/claudeBookingActions";
 
 interface Executor { execute(query: any): Promise<any> }
@@ -148,13 +148,14 @@ export function redactDeep(value: unknown, literals: Array<string | null | undef
 // ─── Task kinds and the inclusion rule ────────────────────────────────────────────────────────────────────────────
 
 export type ReviewKind = "sms" | "sms_extra_change" | "email" | "madison_call" | "leftover_split" | "eta_wait" | "handled_work"
-  | "staff_call" | "launch27_change" | "other";
+  | "staff_call" | "launch27_change" | "payment_recovery" | "other";
 const ETA_TITLE = "Customer is waiting for an ETA";
 const HANDLED_TITLE = /^(Appointment confirmed by (phone|text)|Cleaner arrived: customer texted|Answered a cleaner's question)( — needs staff)?$/;
 
 /** What created the task, from its saved key (never cleared for these tasks), or from its content when the key is missing. */
 export function kindOf(key: string | null, task: any): ReviewKind {
   if (isLaunch27ChangeTask(task)) return "launch27_change";
+  if (isPaymentRecoveryTask(task)) return "payment_recovery";
   const k = key ?? "";
   if (k.startsWith("sc-task:") || task?.call?.provider === "openphone") return "staff_call";
   if (k.startsWith("cs-task:")) return /:change-\d+$/.test(k) ? "sms_extra_change" : "sms";
@@ -184,6 +185,7 @@ export function handledByAi(task: any, actions: ActionRow[]): boolean {
 /** Why a task is left out of the review, or null when it is included. */
 export function exclusionReason(kind: ReviewKind, task: any, actions: ActionRow[]): string | null {
   if (kind === "launch27_change") return "Launch27 change alert";
+  if (kind === "payment_recovery") return "Declined payment alert";
   if (kind === "staff_call") return "Task from a staff phone call";
   if (handledByAi(task, actions)) return "Finished by LeadFlow AI without staff";
   return null;
@@ -746,7 +748,7 @@ export function buildReview(source: ReviewSource) {
     const sameMessage = sourceId ? all.filter(other => other !== entry && str(other.task?.sourceMessageId) === sourceId).map(other => ({ taskId: other.row.id, kind: other.kind, excluded: other.excluded })) : [];
     const parentMatch = kind === "leftover_split" ? (Array.isArray(task?.activity) ? task.activity : []).map((item: any) => /from task #(\d+)/.exec(str(item?.note))).find(Boolean) : null;
     const possibleDuplicates = all.filter(other => other !== entry && other.customerKey === entry.customerKey && Math.abs(other.receivedAtMs - receivedAtMs) <= POSSIBLE_DUPLICATE_MS
-      && (!sourceId || str(other.task?.sourceMessageId) !== sourceId) && other.kind !== "launch27_change" && other.kind !== "staff_call")
+      && (!sourceId || str(other.task?.sourceMessageId) !== sourceId) && other.kind !== "launch27_change" && other.kind !== "payment_recovery" && other.kind !== "staff_call")
       .map(other => ({ taskId: other.row.id, kind: other.kind, hoursApart: Math.round((other.receivedAtMs - receivedAtMs) / HOUR * 10) / 10, title: red(other.task?.title), excluded: other.excluded }));
 
     // Generation context: what was recorded at the time (never today's settings).

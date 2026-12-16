@@ -57,6 +57,7 @@ import { getCustomerAvatarUrl, getTeamAvatarUrl } from "@/lib/customerAvatar";
 import { IssueEngineOverlay, CreateIssueModal, ActiveIssuesPill } from "@/components/IssueEngineOverlay";
 import { TeamEtaModal } from "@/components/TeamEtaModal";
 import Launch27ChangeCard from "@/components/Launch27ChangeCard";
+import PaymentRecoveryCard from "@/components/PaymentRecoveryCard";
 
 // ── Payment Link Modal ───────────────────────────────────────────────────────
 function _normalizePhone(raw: string) {
@@ -5505,6 +5506,10 @@ const MessageList = memo(function MessageList({
                 // ── Launch27 change by a migrated customer (owner-approved 2026-12-15) ─
                 if (msg.quickAction === "launch27_change") {
                   return <Launch27ChangeCard key={msg.id} msg={msg} onDismiss={() => dismissSystemCard(msg.id)} />;
+                }
+                // ── Payment declined card (owner, 2026-12-16) ─────────────────────
+                if (msg.quickAction === "payment_recovery") {
+                  return <PaymentRecoveryCard key={msg.id} msg={msg} onDismiss={() => dismissSystemCard(msg.id)} />;
                 }
                 // ── Sync mismatch card (red, dismissible) ─────────────────────────
                 if (msg.quickAction === "sync_mismatch") {

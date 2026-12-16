@@ -44,6 +44,18 @@ function getStripe(): Stripe {
 // ── Token TTL: 7 days ────────────────────────────────────────────────────────
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** Place hold's answer → the Command Chat "Payment declined" card (owner, 2026-12-16): a decline opens or updates it, a
+ * success closes it. Never throws. */
+async function notePaymentsPageOutcome(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, paymentId: number | undefined,
+  ctx: { agent?: { agentId?: number | string; agentName: string } | null }): Promise<void> {
+  if (!paymentId) return;
+  try {
+    const { notePreauthOutcome } = await import("./paymentRecovery");
+    const actor = ctx.agent?.agentId !== undefined && ctx.agent?.agentName ? { id: String(ctx.agent.agentId), name: ctx.agent.agentName } : null;
+    await notePreauthOutcome(db, Number(paymentId), actor);
+  } catch { /* the hold's answer stands */ }
+}
+
 export const stripeRouter = router({
   // ────────────────────────────────────────────────────────────────────────────
   // 1. generateCardAuthToken (admin) — creates a /pay/:token link for a customer
@@ -388,7 +400,7 @@ export const stripeRouter = router({
         });
       } catch (err: unknown) {
         const stripeErr = err as Stripe.StripeRawError;
-        await db.insert(paymentAuthorizations).values({
+        const [failed] = await db.insert(paymentAuthorizations).values({
           cleanerJobId: input.cleanerJobId ?? null,
           jobLabel: input.jobLabel ?? null,
           customerPhone: input.customerPhone,
@@ -403,7 +415,9 @@ export const stripeRouter = router({
           createdBy: agentName,
           authorizedAt: null,
           notes: input.notes ?? null,
-        });
+        }).$returningId();
+        // Declined: the Command Chat "Payment declined" card (owner, 2026-12-16). Never changes the answer below.
+        await notePaymentsPageOutcome(db, failed?.id, ctx);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: `Stripe preauth failed: ${stripeErr?.message ?? "Unknown error"}`,
@@ -429,6 +443,7 @@ export const stripeRouter = router({
         authorizedAt: status === "authorized" ? now : null,
         notes: input.notes ?? null,
       }).$returningId();
+      await notePaymentsPageOutcome(db, result?.id, ctx);
 
       return {
         id: result.id,
