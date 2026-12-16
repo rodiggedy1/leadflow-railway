@@ -1363,7 +1363,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
               <X size={18} />
             </button>
           </div>
-          {/* Customer contact and address in the header (owner, 2026-12-10 / 2026-12-16); the same My Home link button as before, now labelled Copy Customer Portal Link (owner, 2026-12-16). */}
+          {/* Customer contact and address in the header (owner, 2026-12-10 / 2026-12-16); the same My Home link button as before, now a quiet "Copy portal link" action (owner, 2026-12-16). */}
           <div className="bcr-v10-contact">
             {active.customerPhone && <span className="bcr-v10-chip"><Phone size={12} />{active.customerPhone}</span>}
             <span className={`bcr-v10-chip${active.customerEmail ? "" : " is-empty"}`}><Mail size={12} />{active.customerEmail ?? "Email not entered yet"}</span>
@@ -1383,7 +1383,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
                   : "Customer name and phone number are required"
               }
             >
-              <Link2 size={12} />{model.customerMagicLink.isPending ? "Copying…" : "Copy Customer Portal Link"}
+              <Link2 size={12} />{model.customerMagicLink.isPending ? "Copying…" : "Copy portal link"}
             </button>
           </div>
           <section className="bcr-v10-hero" aria-label="Visit summary">

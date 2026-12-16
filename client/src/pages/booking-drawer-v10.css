@@ -22,12 +22,13 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-contact { margin: 12px 0 0
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-chip { min-height: 26px; max-width: 100%; padding: 3px 10px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--v10-line); border-radius: 999px; background: #131a26; color: #d4dbea; font: inherit; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-chip svg { flex: none; color: var(--v10-muted); }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-chip.is-empty { border-style: dashed; color: var(--v10-muted); }
-/* Customer portal link: a real button, set apart from the info pills (owner, 2026-12-16) */
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal { min-height: 28px; margin-left: auto; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #5368ed; border-radius: 8px; background: #5368ed; color: #fff; font: inherit; font-size: 12px; font-weight: 650; line-height: 18px; cursor: pointer; box-shadow: 0 1px 0 rgba(255,255,255,.12) inset, 0 4px 10px rgba(83,104,237,.25); }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal svg { flex: none; color: #fff; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal:hover:not(:disabled) { border-color: #6a7df2; background: #6a7df2; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal:disabled { border-color: var(--v10-line); background: transparent; color: var(--v10-muted); box-shadow: none; cursor: default; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal:disabled svg { color: var(--v10-muted); }
+/* Customer portal link: a quiet text action after the info pills, not a pill or a big button (owner, 2026-12-16) */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal { position: relative; margin-left: 6px; padding: 3px 6px; display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 6px; background: transparent; color: var(--v10-accent); font: inherit; font-size: 12px; font-weight: 550; line-height: 18px; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal::before { content: ""; position: absolute; left: -7px; top: 50%; width: 1px; height: 14px; margin-top: -7px; background: var(--v10-line-2); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal svg { flex: none; color: currentColor; opacity: .85; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal:hover:not(:disabled) { background: rgba(164,178,255,.1); color: #c9d2ff; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal:focus-visible { outline: 2px solid var(--v10-accent); outline-offset: 1px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal:disabled { color: var(--v10-muted); cursor: default; opacity: .7; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-identity { display: flex; align-items: center; gap: 12px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-avatar { width: 42px; height: 42px; flex: none; display: grid; place-items: center; border-radius: 12px; background: linear-gradient(140deg, #34467a, #222e4d); box-shadow: inset 0 0 0 1px rgba(164,178,255,.22); color: #c7d1ff; font-size: 15px; font-weight: 650; letter-spacing: .3px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-identity h2 { margin: 0; color: var(--v10-text); font-size: 22px !important; font-weight: 650 !important; line-height: 1.2 !important; letter-spacing: -.5px !important; overflow-wrap: anywhere; }
@@ -187,7 +188,8 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons button:dis
 @media (max-width: 650px) {
   aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-top { padding-left: 12px; padding-right: 12px; }
   aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-contact { margin-left: 0; }
-  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal { margin-left: 0; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal { margin-left: -6px; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal::before { display: none; }
   aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-edit { padding: 0 9px; }
   aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-hero-main { flex-wrap: wrap; }
   aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-hero-price { flex-basis: 100%; margin-top: 2px; padding: 10px 0 0; flex-direction: row; align-items: baseline; justify-content: space-between; border-left: 0; border-top: 1px solid #2a3651; text-align: left; }
