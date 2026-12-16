@@ -99,7 +99,7 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
   });
   it("every LeadFlow booking button is still reachable: footer, Actions menu and Reschedule popup", () => {
     const html = markup("booking");
-    for (const label of ["Reschedule", "Save booking updates", "Actions", "Book again", "Skip this visit", "Unassign this visit",
+    for (const label of ["Reschedule", "Save changes", "Actions", "Book again", "Skip this visit", "Unassign this visit",
       "Cancel booking", 'aria-label="Reschedule"', "Edit price", "Copy portal link", "Close booking detail panel"]) expect(html).toContain(label);
     expect(html).not.toContain("Move to LeadFlow");
     expect(markup("booking", { status: "cancelled" })).toContain("Reinstate booking");
@@ -108,6 +108,7 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     const html = markup("leadflow");
     for (const label of ["Move to LeadFlow", "Reschedule", 'aria-label="Reschedule"', "Cancel booking", "Customer notes", "Staff notes", "Side door", "Two cleaners"]) expect(html).toContain(label);
     expect(html).not.toContain("Save booking updates");
+    expect(html).toContain("Save changes");   // one Save for its new date/time (owner, 2026-12-16)
   });
   it("the menu and the Reschedule popup start closed", () => {
     const html = markup("booking");
@@ -116,15 +117,16 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
   });
   it("every existing action keeps its original handler, unchanged", () => {
     for (const handler of [
-      "onClick={() => model.setActiveKey(null)}",
+      // Closing asks first when something is not saved (owner, 2026-12-16).
+      "onClick={requestClose}",
       "onClick={() => setEditPriceFor(active.key)}",
       "model.assignActiveBookingTeam(Number(event.target.value))",
       "onClick={model.copyCustomerMagicLink}",
-      // Reschedule window with a calendar (owner, 2026-12-16): same model fields and save, then it closes by itself.
+      // Reschedule window with a calendar (owner, 2026-12-16): it picks (same model fields); the one "Save changes" saves.
       "model.setRescheduleDate(value)",
       "model.setRescheduleTime(value)",
-      "onSave={saveReschedule}",
-      "model.updateActiveRecordSchedule({",
+      "onDone={() => closeReschedule(true)}",
+      "model.saveDrawerChanges({",
       "onClose={() => setOneTimeFor(null)}",
       "onClose={() => setMoveFor(null)}",
       // No green "saved" banner (owner, 2026-12-16): the popup closes and the drawer reloads.
@@ -138,7 +140,8 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
       "onClick={() => { setConfirmFor(null); model.unassignActiveAppointment(); }}",
       "onClick={() => onReinstate(active.id, null)}",
       "onClick={onCancel ?? model.cancelActiveRecord}",
-      "model.updateActiveBookingDetails({",
+      // The footer's extras/price go to the model's one save (it saves them with updateActiveBookingDetails).
+      "extras: activeCommercialDraft.extras.map(extra => ({",
       "model.updateLeadflowJob.mutate(",
       "model.setPhotoLightbox({",
     ]) expect(page).toContain(handler);
@@ -265,7 +268,7 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(page).toContain(">Unassign visit</button>");
     expect(page).toContain("<button type=\"button\" onClick={() => setConfirmFor(null)}>{skip ? \"Keep visit\" : \"Keep team\"}</button>");
     expect(page).toContain("<button type=\"button\" aria-label=\"Close\" onClick={() => setConfirmFor(null)}><X size={16} /></button>");
-    expect(page).toContain("setMenuFor(null); setRescheduleFor(null); setConfirmFor(null);");   // Escape closes it too
+    expect(page).toContain("setMenuFor(null); if (rescheduleOpen) closeReschedule(false); setConfirmFor(null);");   // Escape closes it too
     expect(markup("booking")).not.toContain("bcr-v10-confirm\"");   // starts closed
   });
   it("live price while extras change: the price the save will give, at the top and on the Service card (owner, 2026-12-10); arrival window for the opened visit", () => {
