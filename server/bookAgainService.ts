@@ -142,7 +142,7 @@ export async function bookAgain(db: Db, input: BookAgainInput, agent: Agent) {
   const card = await savedCardFor(db, source);
   const result = await db.transaction(async tx => {
     const persisted = await persistCanonicalBooking(tx as unknown as Db, built.prepared, {
-      paymentMethod: card ? "card" : "invoice", funnelSource: "internal", bookingSource: "popup", funnelStage: "booked", initialBookingStatus: "needs_attention",
+      paymentMethod: card ? "card" : "invoice", funnelSource: "internal", bookingSource: input.reclean ? "reclean" : "popup", funnelStage: "booked", initialBookingStatus: "needs_attention",
       bookedByAgentId: agent.agentId ?? undefined, bookedByAgentName: agent.agentName, companyNotes: source.companyNotes,
     });
     const bookingId = persisted.bookingId;

@@ -415,6 +415,8 @@ function mapAdminBooking(
     migratedFromLaunch27At: row.source === LAUNCH27_MIGRATION_SOURCE ? getLaunch27MigrationMarker(row.priceSnapshot)?.migratedAt ?? null : null,
     // Migrated hourly bookings show "Hourly · X cleaners · Y hours" instead of home details (native bookings: always null).
     migratedHomeLabel: row.source === LAUNCH27_MIGRATION_SOURCE ? migratedHomeLabel(row.priceSnapshot) : null,
+    // Booked with Reclean in the Booking CRM (owner, 2026-12-16): shown as "Reclean" in the list and the booking.
+    reclean: row.source === "reclean",
   };
 }
 

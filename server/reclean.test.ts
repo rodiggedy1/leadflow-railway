@@ -22,4 +22,11 @@ describe("Reclean", () => {
     expect(dialog).toContain("reclean ? draft.data?.lastTeam ?? draft.data?.team : draft.data?.team");
     expect(page).toContain("onClick={() => onReclean(active.id)}>Reclean</button>");
   });
+  it("a reclean is marked when booked and reads Reclean in the list and as a badge in the booking", () => {
+    expect(readFileSync("server/bookAgainService.ts", "utf8")).toContain('bookingSource: input.reclean ? "reclean" : "popup"');
+    expect(router).toContain('reclean: row.source === "reclean",');
+    expect(page).toContain('<em>{row.reclean ? "Reclean" : sourceLabel(row)}');
+    expect(page).toContain('{active.reclean && <span className="bcr-v10-reclean">Reclean</span>}');
+    expect(page).toContain(': active.reclean ? "Reclean" : "LeadFlow booking"');
+  });
 });

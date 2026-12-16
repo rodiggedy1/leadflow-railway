@@ -278,7 +278,8 @@ function BookingListRow({
           {home}
           {row.recurrence ? ` · ${labelRecurrence(row.recurrence)}` : ""}
         </small>
-        <em>{sourceLabel(row)}{row.appointment ? ` · ${appointmentRowLabel(row.appointment)}` : ""}</em>
+        {/* A reclean reads "Reclean" (owner, 2026-12-16), with the appointment's state only when it is not the usual first visit. */}
+        <em>{row.reclean ? "Reclean" : sourceLabel(row)}{row.appointment && !(row.reclean && row.appointment.bookingVisit && (row.appointment.state === "scheduled" || row.appointment.state === "past")) ? ` · ${appointmentRowLabel(row.appointment)}` : ""}</em>
       </span>
       <span className="bcr-team-cell">
         <i
@@ -1316,7 +1317,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
     activity: "M3 12a9 9 0 1 0 3-7 M3 3v6h6 M12 7v5l3 2",
   };
   const sourceText = active.source === "leadflow" ? "Launch27 import" : active.source === "portal" ? "Service request"
-    : active.source === "funnel" ? "Online booking" : "LeadFlow booking";
+    : active.source === "funnel" ? "Online booking" : active.reclean ? "Reclean" : "LeadFlow booking";
   // Cleaning instructions on Overview: the real note text (customer's booking notes, and a booking's general note), read-only.
   const instructionsText = [...(Array.isArray(active.specialRequestNotes) ? active.specialRequestNotes : []),
     active.source === "booking" ? active.companyNotes ?? "" : ""].filter(Boolean).join("\n");
@@ -1341,7 +1342,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
           <div className="bcr-v10-identity">
             <span className="bcr-v10-avatar" aria-hidden="true">{initialsFor(active.customerName || "")}</span>
             <div className="bcr-v10-grow">
-              <h2 id="bcr-detail-title">{active.customerName}</h2>
+              <h2 id="bcr-detail-title">{active.customerName}{active.reclean && <span className="bcr-v10-reclean">Reclean</span>}</h2>
               <small>{[active.publicNumber, sourceText].filter(Boolean).join(" · ")}</small>
               {/* Customer contact in the header (owner, 2026-12-10); the same My Home link button as before, moved here. */}
               <div className="bcr-v10-contact">

@@ -17,7 +17,7 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type CanonicalPersistenceOptions = {
   funnelRecordId?: number;
   funnelSource?: "book-page" | "customer-booking-link" | "internal";
-  bookingSource?: PreparedNativeBooking["source"] | "customer-booking-link";
+  bookingSource?: PreparedNativeBooking["source"] | "customer-booking-link" | "reclean";
   funnelStage?: "lead" | "payment_incomplete" | "booked";
   paymentMethod?: "card" | "cashapp" | "invoice";
   bookedByAgentId?: number;
