@@ -95,6 +95,7 @@ run("Book again on a local database", () => {
     const [funnel] = await db.select().from(bookingFunnelRecords).where(eq(bookingFunnelRecords.bookingId, result.bookingId));
     expect(funnel).toMatchObject({ stage: "booked", stripePaymentMethodId: `pm_test${o.n}`, paymentLast4: "4242" });
     expect(await office(result.bookingId)).toEqual([`Booked again from ${source.publicBookingNumber}.`]);
+    expect(copy.source).toBe("popup");
     expect(await office(o.bookingId)).toEqual([`Booked again as ${copy.publicBookingNumber} for ${day(12)}.`]);
     // The same request again (a double click): the same booking, nothing new.
     const again = await bookAgain(db, input, ana);
@@ -166,6 +167,9 @@ run("Book again on a local database", () => {
       paymentStatus: "card_on_file", requestedLocalDate: day(12) });
     expect(effectiveNativeVisitAmount(copy, copy.requestedLocalDate, { firstVisit: true })).toBe(0);
     expect(await office(result.bookingId)).toEqual([`Reclean from ${source.publicBookingNumber}.`]);
+    // Marked as a reclean (shown as "Reclean" in the list and the booking); Book again stays a normal booking.
+    expect(copy.source).toBe("reclean");
+    expect(source.source).not.toBe("reclean");
     expect(await office(o.bookingId)).toEqual([`Reclean as ${copy.publicBookingNumber} for ${day(12)}.`]);
     // On the schedule (the step that runs right after booking): the appointment is $0.
     await db.transaction((tx: any) => placeNativeBookingOnSchedule(tx, result.bookingId));

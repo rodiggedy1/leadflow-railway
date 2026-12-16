@@ -98,6 +98,8 @@ type WorkspaceRow = {
   /** A booking migrated from a Launch27 hourly or flat-rate service: "Hourly · X cleaners · Y hours" or
    * "4 bed · bathrooms not recorded", shown instead of home details. */
   migratedHomeLabel?: string | null;
+  /** Booked with Reclean (owner, 2026-12-16). */
+  reclean?: boolean;
   /** Native booking rows in the day list: the actual appointment (Day Board visit) this row stands for. */
   appointment?: { jobId: number; state: string; bookingVisit: boolean; date: string; time: string | null; amountCents?: number | null } | null;
   /** An opened native booking: the appointment whose own team the drawer's team card shows (owner, 2026-12-12) — the
@@ -803,6 +805,7 @@ export default function NativeBookingsWorkspace({
         companyNotes: booking.companyNotes,
         billedThroughLaunch27: booking.billedThroughLaunch27,
         migratedHomeLabel: booking.migratedHomeLabel,
+        reclean: booking.reclean,
       });
     // A booking with appointment records is listed on its appointments' actual dates (below), not on the booking's
     // original date. Until that day's appointments load, native rows wait (no stale or duplicate row); if they cannot
@@ -1115,6 +1118,7 @@ export default function NativeBookingsWorkspace({
         companyNotes: booking.companyNotes,
         billedThroughLaunch27: booking.billedThroughLaunch27,
         migratedHomeLabel: booking.migratedHomeLabel,
+        reclean: booking.reclean,
       };
     }
     if (selectedFunnelId !== null && funnelDetailQuery.data) {

@@ -22,6 +22,8 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-crumb small { display: blo
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-identity { display: flex; align-items: center; gap: 10px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-avatar { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 9px; background: #283653; color: #b5c3ff; font-size: 15px; font-weight: 650; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-identity h2 { margin: 0; color: var(--v10-text); font-size: 22px !important; font-weight: 650 !important; line-height: 1.2 !important; letter-spacing: -.5px !important; overflow-wrap: anywhere; }
+/* Reclean badge beside the customer's name (owner, 2026-12-16). */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reclean { display: inline-block; margin-left: 10px; padding: 3px 10px; border-radius: 999px; background: #f59e0b; color: #1a1205; font-size: 12px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; vertical-align: middle; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-identity small { display: block; margin-top: 1px; color: var(--v10-muted); font-size: 11px; font-weight: 400; letter-spacing: normal; line-height: 15px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-close { width: 32px; height: 32px; flex: none; display: grid; place-items: center; padding: 0; border: 1px solid var(--v10-line); border-radius: 8px; background: var(--v10-surface-2); color: var(--v10-muted); cursor: pointer; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-close:hover { background: #293750; color: #fff; }
