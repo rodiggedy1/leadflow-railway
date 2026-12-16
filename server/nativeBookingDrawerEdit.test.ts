@@ -121,15 +121,17 @@ describe("native booking drawer commercial edits", () => {
     expect(detailsSave).toContain("beforeSubmit?: () => Promise<boolean>");
     expect(detailsSave).toContain("detailsChanged: boolean");
     expect(detailsSave).toContain("updateBookingDetails.mutateAsync");
-    expect(detailsSave).toContain("requestScheduleSave(");
+    // One save for date and time (owner, 2026-12-16): only the Reschedule window moves a visit.
+    expect(detailsSave).not.toContain("requestScheduleSave(");
+    expect(detailsSave).not.toContain("updateLeadflowJob");
     expect(detailsSave).toContain("if (!await options.beforeSubmit())");
-    expect(detailsSave).toContain("if (!options || options.detailsChanged || changed)");
+    expect(detailsSave).toContain("if (!options || options.detailsChanged)");
     expect(detailsSave).toContain("refreshBookingAndFunnelQueries()");
     expect(detailsSave).not.toContain("updateManualAmount");
     for (const marker of [
       "<BookingPaymentActions", "<PortalRequestPaymentActions", "<BookingTeamMagicLink",
       "<BookingPayrollPanel active={active} model={model}", "onClick={model.copyCustomerMagicLink}",
-      "onClick={model.updateActiveRecordSchedule}", "onClick={onCancel ?? model.cancelActiveRecord}",
+      "onSave={saveReschedule}", "model.updateActiveRecordSchedule({", "onClick={onCancel ?? model.cancelActiveRecord}",
       "totalCents={active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents}",
       "holdTotalCents={active.firstCleaningTotalCents}",
     ]) expect(page).toContain(marker);

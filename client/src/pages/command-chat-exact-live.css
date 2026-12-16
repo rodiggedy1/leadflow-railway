@@ -608,6 +608,7 @@
 .ccc-live .ccc-live-payrec-actions button.is-primary:hover{background:#38a372}
 .ccc-live .ccc-live-payrec-actions button:disabled{opacity:.5;cursor:not-allowed}
 .ccc-live .ccc-live-payrec-actions svg{width:13px;height:13px}
+.ccc-live .ccc-live-l27chg-number{color:#8e877a !important;font-size:11px !important}
 .ccc-live .ccc-live-payrec-link{margin:6px 0 0 23px;color:#c9c2b3;font-size:12px}
 .ccc-live .ccc-live-payrec-link .bpl-actions{margin-top:2px}
 .ccc-live .ccc-live-payrec-link .bcr-visit-payment{margin:0;padding:0}

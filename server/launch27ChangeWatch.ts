@@ -385,10 +385,14 @@ async function checkLaunch27Changes(db: Db, by: string, deps: Launch27ChangeWatc
     const visitsOf = (bookingId: number): LeadflowVisit[] => visitRows
       .filter(row => row.bookingId === bookingId && ACTIVE_VISIT.includes(String(row.bookingStatus ?? "").trim().toLowerCase()))
       .map(row => ({ id: row.id, date: row.jobDate, time: operationalBookingLocalTime(row.serviceDateTime ?? null, TIME_ZONE), launch27BookingId: row.launch27BookingId }));
+    // Who the customer is comes from LeadFlow's own booking, also when the whole schedule is gone from Launch27 (owner,
+    // 2026-12-16: such cards said "A migrated customer" and had no task, because only bookings still in Launch27 were looked up).
+    const named = new Map((await db.select({ id: bookings.id, customerName: bookings.customerName, publicBookingNumber: bookings.publicBookingNumber,
+      customerPhone: bookings.customerPhone }).from(bookings).where(inArray(bookings.id, changedBookings))).map(row => [Number(row.id), row]));
     for (const change of changes) {
       const visits = visitsOf(change.bookingId);
       if (alreadyInLeadFlow(change, visits)) { summary.alreadyInLeadFlow++; continue; }
-      const booking = live!.get(change.bookingId);
+      const booking = live!.get(change.bookingId) ?? named.get(change.bookingId);
       if (await createChangeCard(db, change, booking ? { customerName: booking.customerName, publicBookingNumber: booking.publicBookingNumber, customerPhone: booking.customerPhone ?? null } : null,
         leadflowVisitFor(change, visits), deps.now())) summary.cardsCreated++;
     }
@@ -434,6 +438,14 @@ async function createChangeCard(db: Db, change: Launch27Change, booking: { custo
     }
   }
   return true;
+}
+
+/** Name and booking number for Launch27 change cards (read only; owner, 2026-12-16). */
+export async function launch27ChangeCardBookings(db: Db, bookingIds: number[]): Promise<Array<{ bookingId: number; customerName: string; publicBookingNumber: string }>> {
+  const ids = Array.from(new Set(bookingIds.filter(id => Number.isSafeInteger(id) && id > 0))).slice(0, 100);
+  if (!ids.length) return [];
+  const rows = await db.select({ id: bookings.id, customerName: bookings.customerName, publicBookingNumber: bookings.publicBookingNumber }).from(bookings).where(inArray(bookings.id, ids));
+  return rows.map(row => ({ bookingId: Number(row.id), customerName: String(row.customerName ?? ""), publicBookingNumber: String(row.publicBookingNumber ?? "") }));
 }
 
 export const LAUNCH27_CHANGE_TASK_REPLY = "Nothing was sent to the customer: this change was made in Launch27.";

@@ -343,11 +343,14 @@ describe("booking reschedule — actual client source, offline", () => {
     expect(h.mutations["bookings.updateDetails"].mutate).not.toHaveBeenCalled();
   });
 
-  it("schedule success tracks the captured target date and announces its time", () => {
-    const h = workspace("leadflow", "weekly"); h.draft(); h.model.updateActiveRecordSchedule(); h.render();
+  it("schedule success tracks the captured target date; no green banner, the Reschedule window is told instead (owner, 2026-12-16)", () => {
+    const h = workspace("leadflow", "weekly"); h.draft();
+    const onSaved = vi.fn(), onFailed = vi.fn();
+    h.model.updateActiveRecordSchedule({ onSaved, onFailed }); h.render();
     h.choice.onChoose("visit"); h.render();
     h.mutations["leadflowJobs.update"].mutate.mock.calls[0][1].onSuccess(); h.render();
-    expect(h.model.date).toBe(NEW_DATE); expect(h.model.importSummary).toContain(`${NEW_DATE} at ${NEW_TIME}`);
+    expect(h.model.date).toBe(NEW_DATE); expect(h.model.importSummary).toBeNull();
+    expect(onSaved).toHaveBeenCalledOnce(); expect(onFailed).not.toHaveBeenCalled();
     expect(h.refetch).toHaveBeenCalled();
   });
 });

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { eq, like } from "drizzle-orm";
-import { appSettings, leadflowJobs, opsChatMessages, schedulingTeams } from "../drizzle/schema";
+import { appSettings, bookings, leadflowJobs, opsChatMessages, schedulingTeams } from "../drizzle/schema";
 import type { Launch27Booking } from "./launch27";
 import { getEasternBusinessDate } from "./leadflowJobsService";
 import { businessLocalDateTimeToUtcMs } from "./utils/businessTime";
@@ -224,6 +224,38 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     expect(out?.error).toMatch(/could not be read/);
     expect(await loadPicture(db)).toEqual(before);
     expect((await (await migrationApi()).changeWatch()).lastRun?.error).toMatch(/could not be read/);
+  });
+
+  it("the customer's whole schedule disappears from Launch27 → the cards still name the customer and booking, and get a task (owner, 2026-12-16)", async () => {
+    // Before this fix such cards said "A migrated customer" and had no task: only bookings still in Launch27 were looked up.
+    const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId));
+    const name = String(booking.customerName);
+    expect(name.length).toBeGreaterThan(0);
+    // Launch27 shows a cleaning on a day LeadFlow also has one (so nothing is raised), then the whole schedule disappears.
+    const open = (await visitsOf(bookingId)).filter((row: any) => (row.bookingStatus === "assigned" || row.bookingStatus === "unassigned") && row.jobDate > addDays(today(), 1));
+    expect(open.length).toBeGreaterThan(0);
+    launch27.push(l27(9_910_005, open[0].jobDate, "10:00"));
+    expect(await watch("full")).toMatchObject({ cardsCreated: 0 });
+    const earlier = new Set((await cards()).map((row: any) => row.id));
+    const tasksBefore = (await tasks()).length;
+    launch27 = launch27.filter(booking => booking.phone !== "+13025557001");
+    const run = await watch("full");
+    expect(run!.cardsCreated).toBeGreaterThan(0);
+    const fresh = (await cards()).filter((row: any) => !earlier.has(row.id));
+    expect(fresh.length).toBe(run!.cardsCreated);
+    for (const card of fresh) {
+      const meta = JSON.parse(card.metadata);
+      expect(card.body).not.toContain("A migrated customer");
+      expect(card.body.startsWith(name)).toBe(true);
+      expect(meta).toMatchObject({ kind: "cancelled", bookingId, customerName: name, publicBookingNumber: booking.publicBookingNumber });
+      expect(meta.taskId).toBeGreaterThan(0);
+    }
+    expect((await tasks()).length).toBe(tasksBefore + fresh.length);
+    // The card's name lookup (used for cards saved before this fix) reads the same booking. Read only.
+    expect(await (await migrationApi()).changeCardBookings({ bookingIds: [bookingId] }))
+      .toEqual([{ bookingId, customerName: name, publicBookingNumber: booking.publicBookingNumber }]);
+    for (const card of fresh) await (await migrationApi()).resolveChangeCard({ messageId: card.id, outcome: "kept" });
+    expect(network.calls).toEqual([]);
   });
 
   it("a customer with no LeadFlow text conversation gets the card only (no task); switching off forgets the picture", async () => {

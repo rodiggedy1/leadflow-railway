@@ -41,7 +41,7 @@ const cancelSchedule = findNode(variable(workspaceAst, "rescheduleChoice"), (nod
   ts.isJsxAttribute(node) && node.name.getText(workspaceAst) === "onCancel").initializer;
 if (!cancelSchedule || !ts.isJsxExpression(cancelSchedule) || !cancelSchedule.expression) throw new Error("Missing actual modal cancellation handler");
 const workspaceCode = compile([
-  ...["requestScheduleSave", "confirmScheduleSave", "scheduleSaved", "updateActiveBookingDetails"].map(name => `const ${name} = ${arrow(workspaceAst, name)};`),
+  ...["scheduleFailed", "flashSaved", "requestScheduleSave", "confirmScheduleSave", "scheduleSaved", "updateActiveBookingDetails"].map(name => `const ${name} = ${arrow(workspaceAst, name)};`),
   "exports.save = updateActiveBookingDetails; exports.confirm = confirmScheduleSave;",
   `exports.cancel = ${cancelSchedule.expression.getText(workspaceAst)};`,
 ].join("\n"));
@@ -84,6 +84,8 @@ function workspaceHarness(selection = { ...active }, openAppointmentJobId: numbe
   const context: Record<string, any> = {
     exports: module.exports, Error, React, active: selection, activeSaveSelection: { current: selection },
     rescheduleDate: selection.requestedLocalDate, rescheduleTime: selection.requestedLocalTime,
+    get scheduleNow() { return { date: context.active.requestedLocalDate, time: context.active.requestedLocalTime }; },
+    setSavedFlashKey: vi.fn(), savedFlashTimer: { current: null }, setTimeout: vi.fn(() => 1), clearTimeout: vi.fn(),
     scheduleSavePending: false, pendingReschedule: null, bookingSaveInFlight: { current: false },
     updateBookingDetails: details, updateLeadflowJob: job, updateAppointmentExtras: { isPending: false, mutateAsync: vi.fn() },
     movableAppointmentJobId: () => openAppointmentJobId,
@@ -160,7 +162,7 @@ function integrationHarness(selection = { ...active }, options: { amount?: (comm
   // Drawer and commercial editor resolve different hook slots even though both
   // functions are extracted into the same VM, just as separate React instances.
   let currentHooks = runtimes.drawer.hooks;
-  const components = Object.fromEntries(["BookingTeamMagicLink", "BookingPayrollPanel", "BookingPaymentActions", "PortalRequestPaymentActions", "BookingPaymentLinkActions"].map(name => [name, (props: any) => React.createElement(name, props)]));
+  const components = Object.fromEntries(["BookingTeamMagicLink", "BookingPayrollPanel", "BookingPaymentActions", "PortalRequestPaymentActions", "BookingPaymentLinkActions", "RescheduleCalendar"].map(name => [name, (props: any) => React.createElement(name, props)]));
   const icon = () => React.createElement("svg");
   const drawerModule = { exports: {} as { Drawer: (props: any) => Element; Commercial: (props: any) => Element } };
   runInNewContext(drawerCode, { exports: drawerModule.exports, React, Error,
@@ -224,7 +226,9 @@ describe("one footer save executes actual workspace source", () => {
     expect(h.details.mutateAsync).toHaveBeenCalledOnce();
     expect(h.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, ...input });
     expect(h.events).toEqual(["details", "refresh"]);
-    expect(h.summary).toHaveBeenLastCalledWith("Synthetic customer's booking updates were saved.");
+    // No green banner (owner, 2026-12-16): the button shows "Saved" for a moment instead.
+    expect(h.summary).toHaveBeenLastCalledWith(null);
+    expect(h.context.setSavedFlashKey).toHaveBeenLastCalledWith("booking:71");
   });
 
   it("runs amount-only beforeSubmit but ZERO legacy details mutations", async () => {
@@ -266,45 +270,34 @@ describe("one footer save executes actual workspace source", () => {
     expect(h.context.bookingSaveInFlight.current).toBe(false);
   });
 
-  it("recurring schedule scope defers ALL writes; cancelling the actual modal writes nothing", async () => {
-    const h = workspaceHarness(); const amount = vi.fn(async () => true);
-    h.setTarget("2026-11-23", "14:30"); h.save(input, { detailsChanged: true, beforeSubmit: amount });
-    expect(h.context.pendingReschedule).toMatchObject({ key: active.key, date: "2026-11-23", time: "14:30" });
-    expect(amount).not.toHaveBeenCalled(); expect(h.details.mutateAsync).not.toHaveBeenCalled();
-    h.cancel(); h.confirm("subsequent"); await flush();
-    expect(h.context.pendingReschedule).toBeNull(); expect(amount).not.toHaveBeenCalled();
-    expect(h.details.mutateAsync).not.toHaveBeenCalled(); expect(h.refresh).not.toHaveBeenCalled();
-  });
-
-  it.each(["visit", "subsequent"])("approved recurring %s saves amount first and uses captured target date/time/mode", async mode => {
+  // One save for date and time (owner, 2026-12-16): only the Reschedule window moves a visit. Whatever date or time is
+  // left in that window, "Save booking updates" saves the other changes and never moves anything or asks this/future.
+  it("Save booking updates never moves the booking, whatever date/time is left in the Reschedule window", async () => {
     const h = workspaceHarness(); const amount = vi.fn(async () => { h.events.push("amount"); return true; });
-    h.setTarget("2026-11-23", "14:30"); h.save(input, { detailsChanged: false, beforeSubmit: amount });
-    expect(h.events).toEqual([]);
-    h.setTarget("2026-12-01", "18:00"); h.confirm(mode); await flush();
+    h.setTarget("2026-11-23", "14:30"); h.save(input, { detailsChanged: true, beforeSubmit: amount }); await flush();
+    expect(h.context.pendingReschedule).toBeNull();
     expect(h.details.mutateAsync).toHaveBeenCalledOnce();
-    expect(h.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, ...input, requestedLocalDate: "2026-11-23", requestedLocalTime: "14:30", rescheduleMode: mode });
+    expect(h.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, ...input });
+    expect(h.job.mutateAsync).not.toHaveBeenCalled();
     expect(h.events).toEqual(["amount", "details", "refresh"]);
-    expect(h.context.setDate).toHaveBeenCalledWith("2026-11-23");
-    expect(h.summary).toHaveBeenLastCalledWith("Synthetic customer's schedule was saved: 2026-11-23 at 14:30.");
+    expect(h.context.setDate).not.toHaveBeenCalled();
   });
 });
 
 describe("Phase 2: rescheduling the open appointment of a recurring booking (owner, 2026-12-07)", () => {
-  it.each(["visit", "subsequent"])("approved %s moves that appointment (as on the Day Board), amount first; the booking's date is not sent", async mode => {
+  it("with an open appointment, Save booking updates never moves it (the Reschedule window does)", async () => {
     const h = workspaceHarness({ ...active }, 501); const amount = vi.fn(async () => { h.events.push("amount"); return true; });
-    h.setTarget("2026-11-23", "14:30"); h.save(input, { detailsChanged: false, beforeSubmit: amount });
-    expect(h.events).toEqual([]);
-    h.setTarget("2026-12-01", "18:00"); h.confirm(mode); await flush();
-    expect(h.details.mutateAsync).not.toHaveBeenCalled();
-    expect(h.job.mutateAsync).toHaveBeenCalledOnce();
-    expect(h.job.mutateAsync).toHaveBeenCalledWith({ jobId: 501, jobDate: "2026-11-23", jobTime: "14:30", rescheduleMode: mode, source: "booking_crm" });
-    expect(h.events).toEqual(["amount", "appointment", "refresh"]);
+    h.setTarget("2026-11-23", "14:30"); h.save(input, { detailsChanged: false, beforeSubmit: amount }); await flush();
+    expect(h.context.pendingReschedule).toBeNull();
+    expect(h.job.mutateAsync).not.toHaveBeenCalled(); expect(h.details.mutateAsync).not.toHaveBeenCalled();
+    expect(h.events).toEqual(["amount", "refresh"]);
   });
-  it("details changed too: the details are saved without any date, then the appointment is moved", async () => {
+  it("details changed too: the details are saved without any date and the appointment stays where it is", async () => {
     const h = workspaceHarness({ ...active }, 501);
-    h.setTarget("2026-11-23", "14:30"); h.save(input, { detailsChanged: true }); h.confirm("visit"); await flush();
+    h.setTarget("2026-11-23", "14:30"); h.save(input, { detailsChanged: true }); await flush();
     expect(h.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, ...input });
-    expect(h.events).toEqual(["details", "appointment", "refresh"]);
+    expect(h.job.mutateAsync).not.toHaveBeenCalled();
+    expect(h.events).toEqual(["details", "refresh"]);
   });
 });
 
@@ -356,13 +349,12 @@ describe("actual drawer + commercial editor + amount controller integration", ()
     expect(h.workspace.context.bookingSaveInFlight.current).toBe(false);
   });
 
-  it("actual recurring drawer writes neither draft until schedule approval, then amount before captured schedule", async () => {
+  it("actual recurring drawer: a date/time left in the Reschedule window is not saved by the footer (owner, 2026-12-16)", async () => {
     const h = integrationHarness(); h.editAmount("180.01"); h.addExtra();
-    h.workspace.setTarget("2026-11-23", "14:30"); h.click();
-    expect(h.amountMutation.mutateAsync).not.toHaveBeenCalled(); expect(h.workspace.details.mutateAsync).not.toHaveBeenCalled();
-    h.workspace.setTarget("2026-12-01", "18:00"); h.workspace.confirm("subsequent"); await flush();
+    h.workspace.setTarget("2026-11-23", "14:30"); h.click(); await flush();
+    expect(h.workspace.context.pendingReschedule).toBeNull();
     expect(h.amountMutation.mutateAsync.mock.calls[0][0]).toMatchObject({ expectedDate: "2026-11-20", amountCents: 18001, scope: "visit" });
-    expect(h.workspace.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, extras: [{ id: "inside-cabinets", quantity: 1 }], firstCleaningTotalCents: 27000, requestedLocalDate: "2026-11-23", requestedLocalTime: "14:30", rescheduleMode: "subsequent" });
+    expect(h.workspace.details.mutateAsync).toHaveBeenCalledWith({ bookingId: 71, extras: [{ id: "inside-cabinets", quantity: 1 }], firstCleaningTotalCents: 27000 });
     expect(h.workspace.events).toEqual(["amount", "details", "refresh"]); expect(h.onEarlyRefresh).not.toHaveBeenCalled();
   });
 

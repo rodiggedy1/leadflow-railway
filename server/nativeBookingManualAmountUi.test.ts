@@ -141,7 +141,7 @@ function drawerHarness(selection: any, commercialDraft: any = null) {
   };
   const icon = () => React.createElement("svg");
   const commercialType = (props: any) => React.createElement("commercial-editor", props);
-  const components = Object.fromEntries(["BookingTeamMagicLink", "BookingPayrollPanel", "BookingPaymentActions", "PortalRequestPaymentActions", "BookingPaymentLinkActions"].map(name => [name, (props: any) => React.createElement(name, props)]));
+  const components = Object.fromEntries(["BookingTeamMagicLink", "BookingPayrollPanel", "BookingPaymentActions", "PortalRequestPaymentActions", "BookingPaymentLinkActions", "RescheduleCalendar"].map(name => [name, (props: any) => React.createElement(name, props)]));
   const module = { exports: {} as { Drawer: (props: any) => Element } };
   runInNewContext(compile(`${componentSource("BookingDetailDrawer")}\nexports.Drawer = BookingDetailDrawer;`), {
     module, exports: module.exports, React, ...runtime.hooks,
@@ -545,7 +545,15 @@ describe("separate legacy commercial draft and native amount display", () => {
     expect(h.model.updateActiveBookingDetails).not.toHaveBeenCalled(); expect(stale.save).not.toHaveBeenCalled();
   });
 
-  it.each(["scheduleSavePending", "bookingSavePending", "detailFetching", "invalidDraft", "missingDate", "missingTime"])("keeps the footer disabled for %s", reason => {
+  // One save for date and time (owner, 2026-12-16): the footer no longer saves the Reschedule window's date/time, so an
+  // empty date or time there no longer disables it.
+  it.each(["missingDate", "missingTime"])("the footer does not depend on the Reschedule window (%s)", reason => {
+    const h = drawerHarness(drawerActive);
+    if (reason === "missingDate") h.model.rescheduleDate = ""; else h.model.rescheduleTime = "";
+    const footerButton = elements(h.render()).find(node => node.props.className === "bcr-save-changes")!;
+    expect(footerButton.props.disabled).toBe(false);
+  });
+  it.each(["scheduleSavePending", "bookingSavePending", "detailFetching", "invalidDraft"])("keeps the footer disabled for %s", reason => {
     const h = drawerHarness(drawerActive);
     if (reason === "detailFetching") h.model.detailQuery.isFetching = true;
     else if (reason === "invalidDraft") h.setDraft({ bookingKey: active.key, firstCleaningTotalCents: 22000, extras: [], companyNotes: "Original note", isSaveable: false });
@@ -571,7 +579,10 @@ describe("separate legacy commercial draft and native amount display", () => {
     expect(payroll.props.active).toBe(h.model.active); expect(payroll.props.model).toBe(h.model);
     expect(button(tree, "Copy portal link").props.onClick).toBe(h.model.copyCustomerMagicLink);
     expect(button(tree, "Cancel booking").props.onClick).toBe(h.model.cancelActiveRecord);
-    expect(button(tree, "Save schedule").props.onClick).toBe(h.model.updateActiveRecordSchedule);
+    // Reschedule window (owner, 2026-12-16): the calendar's Save runs the same model save, with its own result callbacks.
+    const calendar = elements(tree).find(node => node.type === h.components.RescheduleCalendar)!;
+    calendar.props.onSave();
+    expect(h.model.updateActiveRecordSchedule).toHaveBeenCalledWith({ onSaved: expect.any(Function), onFailed: expect.any(Function) });
     expect(h.model.copyCustomerMagicLink).not.toHaveBeenCalled(); expect(h.model.cancelActiveRecord).not.toHaveBeenCalled();
   });
 
