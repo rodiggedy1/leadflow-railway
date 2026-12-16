@@ -76,6 +76,27 @@ export async function readCleanerTodayForInstinct(db: Db, phone: string, deps: H
   return { cleanerName: found.cleaner.name, jobs: found.jobs.map(modelJob) };
 }
 
+/**
+ * Texts (owner-approved 2026-12-16): the same cleanerToday, plus what LeadFlow will do because of this text (running late,
+ * days off or available, start time; read by cleanerNotices). leadflowWillDo is shown to Instinct; the notice itself is kept
+ * beside the record for the after-reply step. A failed read leaves cleanerToday exactly as before.
+ */
+export async function readCleanerTodayWithNotice(db: Db, phone: string, inboundText: string, deps: HandledWorkDeps & {
+  readNotice?: (input: { inboundText: string; cleanerName: string; jobs: import("./cleanerNotices").CleanerNoticeJob[] }) => Promise<import("./cleanerNotices").CleanerNotice | null>;
+} = {}): Promise<Record<string, unknown> | null> {
+  const found = await cleanerJobsToday(db, phone, deps);
+  if (!found) return null;
+  const cleanerToday: Record<string, unknown> = { cleanerName: found.cleaner.name, jobs: found.jobs.map(modelJob) };
+  const notices = await import("./cleanerNotices");
+  const jobs = found.jobs.map(job => ({ jobKey: job.portalJobKey, time: job.time || null, customerName: job.customerName, status: job.jobStatus,
+    customerPhone: job.customerPhone || null, address: job.address || null }));
+  const notice = await (deps.readNotice ?? (input => notices.readCleanerNotice(input)))({ inboundText, cleanerName: found.cleaner.name, jobs }).catch(() => null);
+  if (!notice) return cleanerToday;
+  cleanerToday.leadflowWillDo = notices.noticeForInstinct(notice, jobs);
+  notices.attachCleanerNotice(cleanerToday, { notice, cleanerId: found.cleaner.id, cleanerName: found.cleaner.name, jobs });
+  return cleanerToday;
+}
+
 export interface PendingConfirmation { id: number; date: string; day: string; time: string | null; alreadyConfirmed: boolean }
 
 /** The newest confirmation text we sent this number in the last 48 hours, for a cleaning today or later that is still on. */
@@ -145,6 +166,8 @@ export interface InstinctHandledWork {
   staffTask: boolean;
   /** Said on an AI phone call with Madison (owner, 2026-12-06), not texted. */
   byPhone?: boolean;
+  /** Running late / days off / start time read from a cleaner's text (owner-approved 2026-12-16). */
+  cleanerNotice?: import("./cleanerNotices").AttachedCleanerNotice | null;
 }
 
 /**
@@ -172,6 +195,24 @@ export async function runInstinctHandledWork(db: Db, work: InstinctHandledWork, 
     title ||= "Cleaner arrived: customer texted";
     items.push(await markArrivedFromText(db, binding.fromPhone, work.arrivedJobKey, deps));
   }
+  let availabilityItems: Array<{ title: string; done: boolean }> = [];
+  if (work.cleanerNotice) {
+    const notices = await import("./cleanerNotices");
+    const { notice, cleanerId, cleanerName, jobs } = work.cleanerNotice;
+    if (notice.runningLate) {
+      title ||= "Cleaner running late: customer texted";
+      const job = jobs.find(entry => entry.jobKey === notice.runningLate!.jobKey);
+      items.push(job ? await notices.textRunningLate(db, cleanerName, job, notice.runningLate.minutes, deps)
+        : { done: false, title: `${cleanerName} said they're running late, but that job isn't on their jobs today. Text the customer that the team is running late.` });
+    }
+    if (notice.availability.length) {
+      availabilityItems = (await notices.recordAvailability(db, cleanerId, cleanerName, notice.availability, notice.evidenceQuote, deps)).items;
+    }
+  }
+  // Days off / available / start time: their own record, listed by the Command Chat team-availability icon. When all of it
+  // was recorded it is closed by LeadFlow AI right away (nothing for staff to do); cleanings to move keep it open as a task.
+  if (availabilityItems.length) await recordAvailabilityTask(db, binding, availabilityItems, now);
+  if (work.cleanerText && !items.length && availabilityItems.length) return availabilityItems.every(item => item.done) ? "card" : "task";
   if (work.cleanerText && !items.length) {
     title = "Answered a cleaner's question";
     items.push({ done: true, title: "Answered from the cleaner's jobs today, as the cleaner app shows them." });
@@ -184,6 +225,15 @@ export async function runInstinctHandledWork(db: Db, work: InstinctHandledWork, 
     `instinct-handled:v1:msg:${binding.providerMessageId}`.slice(0, 128), now);
   log(`session ${binding.sessionId}: ${allDone ? "handled" : "needs staff"}${id === null ? " (card already exists)" : ` — task #${id}`}`);
   return id === null ? "none" : allDone ? "card" : "task";
+}
+
+async function recordAvailabilityTask(db: Db, binding: ClaudeCustomerSmsGenerationBinding, items: Array<{ title: string; done: boolean }>, now: () => number): Promise<void> {
+  const { createInstinctTask, sourceFromBinding } = await import("./etaRequest");
+  const { TEAM_AVAILABILITY_TASK_TITLE } = await import("./cleanerNotices");
+  const allDone = items.every(item => item.done);
+  const id = await createInstinctTask(db, sourceFromBinding(binding), { title: allDone ? TEAM_AVAILABILITY_TASK_TITLE : `${TEAM_AVAILABILITY_TASK_TITLE} — needs staff`, items },
+    `instinct-availability:v1:msg:${binding.providerMessageId}`.slice(0, 128), now, { closeWhenAllDone: true });
+  log(`session ${binding.sessionId}: team availability ${allDone ? "recorded" : "recorded, cleanings to move"}${id === null ? " (already recorded)" : ` — task #${id}`}`);
 }
 
 /** Background start after the reply is sent: never awaited by the reply, never throws. */

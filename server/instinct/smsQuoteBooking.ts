@@ -34,7 +34,9 @@ const ACTOR = { id: "leadflow-ai", name: INSTINCT_BOOKING_AGENT_NAME };
 const CLOSED = new Set(["cancelled", "expired"]);
 const NO_CARD = new Set(["not_started", "setup_pending", "failed"]);
 
-export type SmsQuoteBooking = { bookingId: number; publicBookingNumber: string; paymentUrl: string; created: boolean; replacedBookingIds: number[] };
+export type SmsQuoteBooking = { bookingId: number; publicBookingNumber: string; paymentUrl: string; created: boolean; replacedBookingIds: number[];
+  /** The cleaning's date (YYYY-MM-DD, New York): today/tomorrow bookings get a staff check task (owner, 2026-12-16). */
+  requestedLocalDate?: string };
 const fail = (code: string): never => { throw new Error(code); };
 
 async function funnelFor(tx: Tx, token: string) {
@@ -122,5 +124,6 @@ export async function bookSmsQuote(tx: Tx, input: { token: string; quote: Create
   }
   // 4. Its payment link (an open one is reused).
   const link = await createPaymentLink(tx as unknown as Db, booking.id, input.nowMs);
-  return { bookingId: booking.id, publicBookingNumber: booking.publicBookingNumber, paymentUrl: link.url, created: persisted.created, replacedBookingIds: toReplace };
+  return { bookingId: booking.id, publicBookingNumber: booking.publicBookingNumber, paymentUrl: link.url, created: persisted.created, replacedBookingIds: toReplace,
+    requestedLocalDate: booking.requestedLocalDate };
 }

@@ -1025,6 +1025,17 @@ export function startInternalCron(): void {
       } catch (err) {
         console.error("[InstinctETA] follow-up check failed:", err instanceof Error ? err.message.slice(0, 200) : String(err));
       }
+      // Text bookings (owner-approved 2026-12-16): no card 3 hours after Instinct booked a later cleaning → one staff task.
+      // Separate, so a failure here never stops the other checks.
+      try {
+        const db = await getDb();
+        if (db) {
+          const cards = await (await import("./instinct/textBookingCardCheck")).runTextBookingCardChecks(db);
+          if (cards.tasks > 0) console.log(`[TextBookingCheck] ${cards.tasks} staff task(s) for bookings with no card`);
+        }
+      } catch (err) {
+        console.error("[TextBookingCheck] check failed:", err instanceof Error ? err.message.slice(0, 200) : String(err));
+      }
       // No staff reply in 15 minutes (owner, 2026-12-05): the AI turns back on and Instinct answers the customer's latest text.
       try {
         const db = await getDb();

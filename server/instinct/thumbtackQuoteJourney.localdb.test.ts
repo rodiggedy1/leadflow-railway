@@ -157,9 +157,9 @@ run("Thumbtack lead to booking by text (real local TiDB)", { timeout: 300_000 },
           bookingIntent: { kind: "accepted_offer", customerTurnIndex: now.turnIndex, offerTurnIndex: offer.turnIndex },
           evidence: { extras: cite(now.turnIndex, "No extras"), extrasConfirmed: cite(now.turnIndex, "No extras") } } };
     }, 2);
-    // Unchanged existing behavior: a booking link always gets the usual staff follow-up card (payment link completion).
-    expect(second.task).toEqual({ title: "Follow up on cleaning booking link",
-      items: [{ title: "Review the customer's booking-link completion", evidenceQuote: "Yes please! No extras, thanks!" }] });
+    // Owner-approved 2026-12-16 (option A): a text booking 10 days out gets no staff task at booking time (the 2-minute check
+    // adds one only if no card was added 3 hours later); a cleaning today or tomorrow gets "check team & payment".
+    expect(second.task).toBeNull();
     expect(second.booked).not.toBeNull();
     expect(second.reply).toMatch(/^You're booked! 🎉 Your cleaning is reserved for .+ at 9:00 AM\./);
     const [booking] = await db.select().from(bookings).where(eq(bookings.id, second.booked!.bookingId));

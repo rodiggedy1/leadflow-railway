@@ -17,6 +17,7 @@ import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQu
 import { historyWindowStart } from "./claudeHistoryWindow";
 import { quoteNotSentNote, readInstinctAnswer, withDroppedNote, withoutQuotePromise } from "./lenientReply";
 import { fromStructuredAnswer, SMS_ANSWER_SCHEMA } from "./structuredAnswer";
+import { cleanerNoticeOf } from "./cleanerNotices";
 import { SMS_LEAD_FOLLOW_UP_INSTRUCTIONS, validateLeadFollowUpNote, type LeadFollowUpNote } from "../leads/leadFollowUpNote";
 import { conversationSoFar, smsLeadflowFeedback, type SmsLeadflowFeedback } from "./smsSalesContext";
 import { PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS } from "./smsProductionQuoteInstructions";
@@ -127,7 +128,7 @@ askTeamForEta is true ONLY when askTeam is allowed or already_asked and the CURR
 
 /** Cleaner texts (gap #1, owner-approved 2026-12-05). Given to the AI ONLY when the text is from one of our cleaners
  * (bookingContext.cleanerToday). */
-export const SMS_CLEANER_TEXT_INSTRUCTIONS = `CLEANER TEXT (bookingContext.cleanerToday: this text is from one of our cleaners, cleanerName, not a customer; jobs are their cleanings TODAY exactly as their cleaner app shows them: time, customer, address, service, status, instructions (the booking's instructions for the team, including entry or gate codes, keys and parking) and staffNotes). Reply to the cleaner as the office, briefly. Answer their questions about today's jobs (address, time, entry or gate code, keys, parking, what to clean) from these jobs, giving the details exactly as shown. If what they need isn't there, say you'll check and add a task. When they say they've arrived or are waiting at a job (for example "I'm here", "we're outside", "no one is answering") and it's clear which job, set cleanerArrivedJob to that job's jobKey and tell them you're letting the customer know they're there (LeadFlow texts the customer the usual "your team has arrived" text right after your reply). cleanerArrivedJob is "" otherwise.`;
+export const SMS_CLEANER_TEXT_INSTRUCTIONS = `CLEANER TEXT (bookingContext.cleanerToday: this text is from one of our cleaners, cleanerName, not a customer; jobs are their cleanings TODAY exactly as their cleaner app shows them: time, customer, address, service, status, instructions (the booking's instructions for the team, including entry or gate codes, keys and parking) and staffNotes). Reply to the cleaner as the office, briefly. Answer their questions about today's jobs (address, time, entry or gate code, keys, parking, what to clean) from these jobs, giving the details exactly as shown. If what they need isn't there, say you'll check and add a task. When they say they've arrived or are waiting at a job (for example "I'm here", "we're outside", "no one is answering") and it's clear which job, set cleanerArrivedJob to that job's jobKey and tell them you're letting the customer know they're there (LeadFlow texts the customer the usual "your team has arrived" text right after your reply). cleanerArrivedJob is "" otherwise. When cleanerToday.leadflowWillDo is shown, LeadFlow read this text and does those things right after your reply (for example texting the customer that the team is running late, or marking days off on the schedule): tell the cleaner briefly that it's taken care of, and don't add a task for it (LeadFlow adds one itself if something can't be done).`;
 
 /** YES confirmations (gap #2, owner-approved 2026-12-05). Given to the AI ONLY when we texted this number our confirmation
  * request in the last 48 hours (bookingContext.appointmentConfirmation). */
@@ -387,7 +388,9 @@ function reportHandledWork(flags: { confirm: boolean; arrivedJob: string | null 
     if (flags.confirm && !confirmation) console.warn(`[InstinctHandled] confirmation ignored for session ${binding.sessionId}: no pending confirmation was shown`);
     const confirmAppointment = flags.confirm && confirmation;
     if (!cleanerToday && !confirmAppointment) return;
-    onHandledWork?.({ cleanerText: Boolean(cleanerToday), confirmAppointment, arrivedJobKey, staffTask }, binding);
+    // Running late / days off / start time (owner-approved 2026-12-16): what LeadFlow read from the cleaner's text.
+    const cleanerNotice = cleanerNoticeOf(cleanerToday);
+    onHandledWork?.({ cleanerText: Boolean(cleanerToday), confirmAppointment, arrivedJobKey, staffTask, ...(cleanerNotice ? { cleanerNotice } : {}) }, binding);
   } catch { /* the reply plan is already final and is returned unchanged */ }
 }
 

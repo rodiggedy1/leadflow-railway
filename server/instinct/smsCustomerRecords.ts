@@ -144,7 +144,7 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
   /** Today's live arrival status: read for customer texts only (the text path passes readTodayArrivalForInstinct). */
   readArrival: (db: Db, phone: string) => Promise<Record<string, unknown> | null> = async () => null,
   /** Cleaner texts and YES confirmations (owner, 2026-12-05): read for texts only (the text path passes both readers). */
-  handled: { readCleanerToday?: (db: Db, phone: string) => Promise<Record<string, unknown> | null>;
+  handled: { readCleanerToday?: (db: Db, phone: string, binding?: ClaudeCustomerSmsGenerationBinding) => Promise<Record<string, unknown> | null>;
     readConfirmation?: (db: Db, phone: string) => Promise<Record<string, unknown> | null> } = {},
   /** The Thumbtack request (owner, 2026-12-08): read for texts only (the text path passes readThumbtackRequest). */
   readLeadRequest: (db: Db, sessionId: number) => Promise<string | null> = async () => null) {
@@ -157,7 +157,7 @@ export function createSmsCustomerRecordsReader(db: Db, readBookings: (db: Db, ph
       readReturning(db, binding.fromPhone),
       readCard(db, binding.fromPhone),
       readArrival(db, binding.fromPhone),
-      (handled.readCleanerToday ?? (async () => null))(db, binding.fromPhone),
+      (handled.readCleanerToday ?? (async () => null))(db, binding.fromPhone, binding),
       (handled.readConfirmation ?? (async () => null))(db, binding.fromPhone),
       readLeadRequest(db, binding.sessionId),
     ]);
