@@ -63,13 +63,22 @@ describe("which bookings get a link", () => {
 
 
 describe("text message", () => {
-  it("is exactly the existing card-link text, with this link and the customer's first name", async () => {
+  it("is the owner-approved Booking CRM text (2026-12-16), with this link and the customer's first name", async () => {
     const url = "https://quote.maidinblack.com/add-payment/bp1_x";
-    const text = paymentLinkMessage("Synthetic Customer", url);
-    expect(text.startsWith("Hi Synthetic! 👋")).toBe(true);
+    expect(paymentLinkMessage("Synthetic Customer", url)).toBe([
+      "Hi Synthetic! 👋",
+      `Your bank declined the card we have on file for your upcoming cleaning. It happens, and is often just a bank security check. We need a working card on file to keep your booking on the schedule, so please add one here: ${url}`,
+      "",
+      "🔒 100% secure – no one on our team sees your card info",
+      "✅ Pre-auth only – you're NOT charged until after service.",
+      "💳 Your card is not saved on our servers and is processed by Stripe.",
+      "",
+      "Thanks so much, we can't wait to see you! 🧹✨",
+    ].join("\n"));
+    expect(paymentLinkMessage("  ", url).startsWith("Hi there! 👋")).toBe(true);
+    // The booking hand-off text is a separate text and stays as it was.
     const { buildExistingCardLinkSms } = await import("./internalBookingHandoffRouter");
-    expect(text).toBe(buildExistingCardLinkSms("Synthetic", url));
-    expect(paymentLinkMessage("  ", url)).toBe(buildExistingCardLinkSms("there", url));
+    expect(buildExistingCardLinkSms("Synthetic", url)).toContain("Everything's all set for your service, we just need a card on file");
   });
 });
 
