@@ -11,6 +11,7 @@ import { CancelBookingDialog, CancelledPanel, Modal, ReinstateDialog } from "@/c
 import { BookingActivityPanel } from "@/components/BookingActivity";
 import { PortalJobStatus, RemovePortalPhoto } from "@/components/PortalJobCorrections";
 import { EditPriceDialog } from "@/components/EditPriceDialog";
+import { EditCustomerDetailsDialog } from "@/components/EditCustomerDetailsDialog";
 import { BookingCrmSearch } from "@/components/BookingCrmSearch";
 import { BookAgainDialog } from "@/components/BookAgainDialog";
 import { Launch27MoveDialog } from "@/components/Launch27MoveDialog";
@@ -32,11 +33,14 @@ import {
   House,
   ImageIcon,
   Loader2,
+  Link2,
   Lock,
+  Mail,
   MapPin,
   MessageCircle,
   MoreHorizontal,
   Pencil,
+  Phone,
   Plus,
   Search,
   Trash2,
@@ -1216,6 +1220,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
   const [drawerTab, setDrawerTab] = useState<{ key: string | null; tab: DrawerTab }>({ key: null, tab: "overview" });
   const activityShown = Boolean(active) && active.source === "booking" && drawerTab?.key === active.key && drawerTab?.tab === "activity";
   const [editPriceFor, setEditPriceFor] = useState<string | null>(null);   // "Edit price" popup (owner, 2026-12-01)
+  const [editDetailsFor, setEditDetailsFor] = useState<string | null>(null);   // "Edit details" popup: name, address, email (owner, 2026-12-16)
   const [priceOpenFor, setPriceOpenFor] = useState<string | null>(null);   // Overview "Edit price": unfolds the price editor (owner, 2026-12-10)
   const [oneTimeFor, setOneTimeFor] = useState<string | null>(null);   // "Switch to one-time" popup (owner, 2026-12-07)
   const [moveFor, setMoveFor] = useState<string | null>(null);   // "Move to LeadFlow" popup for a Launch27 job (owner, 2026-12-09)
@@ -1338,35 +1343,17 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
         aria-labelledby="bcr-detail-title"
       >
         <header className="bcr-workspace-detail-header bcr-v10-top">
-          <div className="bcr-v10-crumb"><small>Bookings / Details</small></div>
+          {/* Header redesign (owner, 2026-12-16): who (name, number, contact) on top, the selected visit below. Same actions. */}
           <div className="bcr-v10-identity">
             <span className="bcr-v10-avatar" aria-hidden="true">{initialsFor(active.customerName || "")}</span>
             <div className="bcr-v10-grow">
               <h2 id="bcr-detail-title">{active.customerName}{active.reclean && <span className="bcr-v10-reclean">Reclean</span>}</h2>
-              <small>{[active.publicNumber, sourceText].filter(Boolean).join(" · ")}</small>
-              {/* Customer contact in the header (owner, 2026-12-10); the same My Home link button as before, moved here. */}
-              <div className="bcr-v10-contact">
-                {active.customerPhone && <span>{active.customerPhone}</span>}
-                <span>{active.customerEmail ?? "Email not entered yet"}</span>
-                <button
-                  type="button"
-                  className="bcr-v10-link"
-                  disabled={
-                    model.customerMagicLink.isPending ||
-                    !active.customerName ||
-                    !active.customerPhone
-                  }
-                  onClick={model.copyCustomerMagicLink}
-                  title={
-                    active.customerName && active.customerPhone
-                      ? "Copy this customer's reusable one-year My Home link"
-                      : "Customer name and phone number are required"
-                  }
-                >
-                  {model.customerMagicLink.isPending ? "Copying…" : "Copy Customer My Home Link"}
-                </button>
-              </div>
+              <small className="bcr-v10-meta">{[active.publicNumber, sourceText].filter(Boolean).join(" · ")}</small>
             </div>
+            {/* Edit details (owner, 2026-12-16): name, address and email of a LeadFlow booking; other records open Overview as before. */}
+            <button type="button" className="bcr-v10-edit" onClick={() => active.source === "booking" ? setEditDetailsFor(active.key) : showTab("overview")}>
+              <Pencil size={13} />Edit details
+            </button>
             <button
               type="button"
               className="bcr-v10-close"
@@ -1374,6 +1361,29 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
               onClick={() => model.setActiveKey(null)}
             >
               <X size={18} />
+            </button>
+          </div>
+          {/* Customer contact and address in the header (owner, 2026-12-10 / 2026-12-16); the same My Home link button as before. */}
+          <div className="bcr-v10-contact">
+            {active.customerPhone && <span className="bcr-v10-chip"><Phone size={12} />{active.customerPhone}</span>}
+            <span className={`bcr-v10-chip${active.customerEmail ? "" : " is-empty"}`}><Mail size={12} />{active.customerEmail ?? "Email not entered yet"}</span>
+            <span className={`bcr-v10-chip${active.address ? "" : " is-empty"}`}><MapPin size={12} />{active.address ?? "Address not entered yet"}</span>
+            <button
+              type="button"
+              className="bcr-v10-chip bcr-v10-chip-action"
+              disabled={
+                model.customerMagicLink.isPending ||
+                !active.customerName ||
+                !active.customerPhone
+              }
+              onClick={model.copyCustomerMagicLink}
+              title={
+                active.customerName && active.customerPhone
+                  ? "Copy this customer's reusable one-year My Home link"
+                  : "Customer name and phone number are required"
+              }
+            >
+              <Link2 size={12} />{model.customerMagicLink.isPending ? "Copying…" : "Copy Customer My Home Link"}
             </button>
           </div>
           <section className="bcr-v10-hero" aria-label="Visit summary">
@@ -1392,21 +1402,17 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
                 </div>
                 <div className="bcr-v10-hero-line">
                   <small>{heroLine || "Booking details in progress"}</small>
-                  <button type="button" className="bcr-v10-link" onClick={() => showTab("overview")}>Edit details</button>
+                  {active.source === "booking" && model.appointmentsQuery && (
+                    <button type="button" className="bcr-v10-link" onClick={() => showTab("appointments")}>
+                      {upcomingCount} upcoming visit{upcomingCount === 1 ? "" : "s"} ↗
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="bcr-v10-hero-price">
                 <div className="bcr-v10-big">{heroTotal}</div>
                 <small>{heroTotalLabel}{notSavedNote}</small>
               </div>
-            </div>
-            <div className="bcr-v10-hero-bottom">
-              <small className="bcr-v10-grow"><MapPin size={13} /> {active.address ?? "Not entered yet"}</small>
-              {active.source === "booking" && model.appointmentsQuery && (
-                <button type="button" className="bcr-v10-link" onClick={() => showTab("appointments")}>
-                  {upcomingCount} upcoming visit{upcomingCount === 1 ? "" : "s"} ↗
-                </button>
-              )}
             </div>
           </section>
         </header>
@@ -2107,6 +2113,10 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
         {moveFor === active.key && active.source === "leadflow" && (
           <Launch27MoveDialog jobId={active.id} customerName={active.customerName || "this customer"} onClose={() => setMoveFor(null)}
             onDone={message => { setMoveFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); model.setActiveKey(null); }} />
+        )}
+        {editDetailsFor === active.key && active.source === "booking" && (
+          <EditCustomerDetailsDialog active={active} onClose={() => setEditDetailsFor(null)}
+            onSaved={message => { setEditDetailsFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); }} />
         )}
         {editPriceFor === active.key && active.source === "booking" && (
           <EditPriceDialog active={active} appointment={openedAppointment(active, model)} onClose={() => setEditPriceFor(null)}

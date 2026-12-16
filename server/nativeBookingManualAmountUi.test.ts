@@ -146,7 +146,7 @@ function drawerHarness(selection: any, commercialDraft: any = null) {
   runInNewContext(compile(`${componentSource("BookingDetailDrawer")}\nexports.Drawer = BookingDetailDrawer;`), {
     module, exports: module.exports, React, ...runtime.hooks,
     NativeBookingCommercialEditor: commercialType, ...components,
-    ...Object.fromEntries(["CalendarDays", "MapPin", "CreditCard", "ImageIcon", "Loader2", "Copy", "MessageCircle", "X"].map(name => [name, icon])),
+    ...Object.fromEntries(["CalendarDays", "MapPin", "CreditCard", "ImageIcon", "Loader2", "Copy", "MessageCircle", "X", "Pencil", "Phone", "Mail", "Link2"].map(name => [name, icon])),
     openedAppointment: () => null, labelStatus: (value: string) => value, labelRecurrence: (value: string) => value,
     displayDate: (value: string) => value, displayTime: (value: string) => value,
     labelPaymentMethod: (value: string) => value, avatarColorFor: () => "#353535", initialsFor: () => "ST",

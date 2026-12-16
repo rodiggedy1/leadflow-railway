@@ -24,6 +24,7 @@ const childModules: Record<string, unknown> = {
   "@/components/BookingCancelReinstate": { CancelBookingDialog: noop, CancelledPanel: noop, ReinstateDialog: noop, Modal: noop },
   "@/components/BookingActivity": { BookingActivityPanel: noop },
   "@/components/EditPriceDialog": { EditPriceDialog: noop },
+  "@/components/EditCustomerDetailsDialog": { EditCustomerDetailsDialog: noop },
   "@/components/BookingCrmSearch": { BookingCrmSearch: noop },
   "@/components/BookAgainDialog": { BookAgainDialog: noop },
   "@/components/Launch27MoveDialog": { Launch27MoveDialog: noop },
@@ -165,6 +166,26 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(html).not.toContain(">CUSTOMER<");
     expect(markup("booking", { customerPhone: "(555) 010-0199" })).toContain("Email not entered yet");
     expect(markup("leadflow", { customerPhone: "(555) 010-0199" })).toContain("Copy Customer My Home Link");
+  });
+  it("header redesign + Edit details (owner, 2026-12-16): no crumb; Edit details opens the name/address/email popup for a LeadFlow booking", () => {
+    const html = markup("booking", { customerPhone: "(555) 010-0199", customerEmail: "synthetic@example.test" });
+    expect(html).not.toContain("Bookings / Details");
+    const header = html.slice(0, html.indexOf('aria-label="Visit summary"'));
+    expect(header).toContain('class="bcr-v10-edit"');
+    expect(header.indexOf("Edit details")).toBeLessThan(header.indexOf("Close booking detail panel"));
+    expect(html.match(/Edit details/g)?.length).toBe(1);
+    expect(page).toContain('onClick={() => active.source === "booking" ? setEditDetailsFor(active.key) : showTab("overview")}');
+    expect(page).toContain('{editDetailsFor === active.key && active.source === "booking" && (');
+    expect(page).toContain("onSaved={message => { setEditDetailsFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); }}");
+    // The visit card keeps time, status, service line, price, address and the upcoming-visits link.
+    // The address sits with phone and email in the top row (owner, 2026-12-16); the visit card keeps time, service, price and upcoming visits.
+    expect(header.slice(header.indexOf('class="bcr-v10-contact"'))).toContain("701 Test Avenue");
+    expect(html.match(/701 Test Avenue/g)?.length).toBeGreaterThanOrEqual(1);
+    const hero = html.slice(html.indexOf('aria-label="Visit summary"'), html.indexOf('role="tablist"'));
+    for (const text of ["Standard cleaning", "$191.00", "upcoming visit"]) expect(hero).toContain(text);
+    expect(hero).not.toContain("701 Test Avenue");
+    expect(markup("booking", { address: null })).toContain("Address not entered yet");
+    expect(markup("leadflow")).toContain("Edit details");   // Launch27 jobs keep the old behaviour (opens Overview)
   });
   it("UI only: the header My Home button keeps its handler and its disabled rule, unchanged", () => {
     expect(page.match(/onClick=\{model\.copyCustomerMagicLink\}/g)?.length).toBe(1);
