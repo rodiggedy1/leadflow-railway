@@ -61,7 +61,8 @@ export function CancelBookingDialog({ model, onClose }: { model: any; onClose: (
   }, [data?.appointment?.jobId, data?.appointment?.date, data?.recurring]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!active) return null;
   const done = (message: string) => {
-    model.setImportSummary?.(message);
+    void message; // Done: the dialog closes; no green banner (owner, 2026-12-16).
+    model.setImportSummary?.(null);
     model.refreshBookingAndFunnelQueries?.();
     void utils.bookings.cancelledList.invalidate();
     onClose();

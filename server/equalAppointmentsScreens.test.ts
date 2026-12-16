@@ -12,14 +12,16 @@ describe("Booking CRM: every appointment changed on its own", () => {
   it("rescheduling an upcoming appointment of a recurring booking moves that appointment (as on the Day Board), not the booking", () => {
     expect(workspace).toMatch(/isRecurringBookingFrequency\(booking\.recurrence \?\? "one-time"\) && activeAppointment\?\.state === "scheduled" \? activeAppointmentJobId : null/);
     expect(workspace).toMatch(/updateLeadflowJob\.mutate\(\s*\{ jobId: appointmentJobId, jobDate: targetDate, jobTime: targetTime, rescheduleMode, source: "booking_crm" \}/);
-    expect(workspace).toContain(`await updateLeadflowJob.mutateAsync({ jobId: appointmentJobId, jobDate: targetDate, jobTime: targetTime, rescheduleMode, source: "booking_crm" })`);
+    // One save for date and time (owner, 2026-12-16): "Save booking updates" no longer moves an appointment.
+    expect(workspace).not.toContain("await updateLeadflowJob.mutateAsync(");
     // A frequency change still goes through the booking.
     expect(workspace).toContain(`input.recurrence === undefined ? movableAppointmentJobId(booking) : null`);
   });
   it("no first-appointment fallback: without an open upcoming appointment, a recurring booking with appointments is never moved by its own date", () => {
     expect(workspace).toContain(`if (activeAppointment) return "Completed or inactive visits cannot be rescheduled.";`);
     expect(workspace).toContain(`return appointmentsQuery.data?.appointments?.length === 0 ? null : "Choose the appointment to move: open it from its day, then change its date or time.";`);
-    expect(workspace.match(/if \(refusal\) \{ setImportSummary\(refusal\); return; \}/g)).toHaveLength(2);
+    // The refusal shows inside the Reschedule window (owner, 2026-12-16), or as a message when saved elsewhere.
+    expect(workspace.match(/if \(refusal\) \{ scheduleFailed\(result, refusal\); return; \}/g)).toHaveLength(1);
     // The existing "this visit / this and subsequent" choice is still asked for every recurring change.
     expect(workspace).toContain("if (changed && isRecurringBookingFrequency(active.recurrence)) {");
   });

@@ -77,7 +77,8 @@ describe("Booking CRM drawer: the picked team shows at once (owner, 2026-12-11)"
     const options = (context.assignBookingTeam.mutate as any).mock.calls[0][1];
     options.onSuccess({ bookingId: 71, teamId: 5, teamName: "Team Bravo (synthetic)", assignmentStatus: "assigned" });
     expect(context.refreshBookingAndFunnelQueries).toHaveBeenCalledTimes(1);
-    expect(context.setImportSummary).toHaveBeenCalledWith("Synthetic customer assigned to Team Bravo (synthetic).");
+    // No green banner (owner, 2026-12-16): the new team shows on the booking itself.
+    expect(context.setImportSummary).toHaveBeenCalledWith(null);
     expect(state.pickedTeam.savedAt).toEqual(expect.any(Number));
     // Not reloaded yet: still shows the picked team.
     context.detailQuery.dataUpdatedAt = state.pickedTeam.savedAt - 1;

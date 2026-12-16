@@ -611,6 +611,16 @@ export default function NativeBookingsWorkspace({
   const [newBookingOpen, setNewBookingOpen] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [rescheduleTime, setRescheduleTime] = useState("");
+  // Owner, 2026-12-16: no green banner after a save. "Save booking updates" shows "Saved" on the button for a moment instead
+  // (the key of the record just saved); problems still show as a message.
+  const [savedFlashKey, setSavedFlashKey] = useState<string | null>(null);
+  const savedFlashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flashSaved = (key: string) => {
+    setImportSummary(null);
+    setSavedFlashKey(key);
+    if (savedFlashTimer.current) clearTimeout(savedFlashTimer.current);
+    savedFlashTimer.current = setTimeout(() => setSavedFlashKey(null), 1800);
+  };
   const [pendingReschedule, setPendingReschedule] = useState<{
     key: string;
     previousDate: string | null;
@@ -1243,18 +1253,20 @@ export default function NativeBookingsWorkspace({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [photoLightbox]);
 
+  // The date and time the open visit has now (owner, 2026-12-16): the appointment staff opened, else the record's own.
+  // A schedule save is a change only when it differs from this (before, a booking's first date and time were used, so
+  // moving a visit to that time did nothing and a time-only change could move the visit to the booking's first date).
+  const scheduleNow = {
+    date: (active?.source === "booking" && activeAppointment?.date ? activeAppointment.date : active?.requestedLocalDate) ?? "",
+    time: (active?.source === "booking" && activeAppointment?.date ? activeAppointment.time ?? active.requestedLocalTime : active?.requestedLocalTime) ?? "",
+  };
+  // The Reschedule window starts on the date and time the open visit has now (owner, 2026-12-16: it showed the booking's
+  // first date and time while the top of the drawer showed the visit's).
   useEffect(() => {
-    setRescheduleDate(
-      active?.source === "leadflow" || active?.source === "booking" || active?.source === "funnel" || active?.source === "portal"
-        ? (active.requestedLocalDate ?? "")
-        : ""
-    );
-    setRescheduleTime(
-      active?.source === "leadflow" || active?.source === "booking" || active?.source === "funnel" || active?.source === "portal"
-        ? (active.requestedLocalTime ?? "")
-        : ""
-    );
-  }, [active?.key, active?.requestedLocalDate, active?.requestedLocalTime, active?.source]);
+    const schedulable = active?.source === "leadflow" || active?.source === "booking" || active?.source === "funnel" || active?.source === "portal";
+    setRescheduleDate(schedulable ? scheduleNow.date : "");
+    setRescheduleTime(schedulable ? scheduleNow.time : "");
+  }, [active?.key, active?.source, scheduleNow.date, scheduleNow.time]);
 
   const dates = useMemo(
     () => [-1, 0, 1, 2].map(offset => shiftDate(date, offset)),
@@ -1300,7 +1312,7 @@ export default function NativeBookingsWorkspace({
       {
         onSuccess: ({ teamName }) => {
           setPickedTeam(current => current?.bookingId === bookingId && current.teamId === teamId ? { ...current, teamName, savedAt: Date.now() } : current);
-          setImportSummary(`${active.customerName} assigned to ${teamName}.`);
+          setImportSummary(null); // assigned: the team shows on the booking; no green banner (owner, 2026-12-16)
           refreshBookingAndFunnelQueries();
         },
         onError: error => {
@@ -1316,17 +1328,21 @@ export default function NativeBookingsWorkspace({
   useEffect(() => {
     setPendingReschedule(null);
   }, [active?.key, active?.requestedLocalDate, active?.requestedLocalTime]);
+  /** The Reschedule window's own result (owner, 2026-12-16): "Saved" then it closes, or the problem inside the window. */
+  type ScheduleSaveResult = { onSaved?: () => void; onFailed?: (message: string) => void };
+  const scheduleFailed = (result: ScheduleSaveResult | undefined, message: string) => result?.onFailed ? result.onFailed(message) : setImportSummary(message);
   const requestScheduleSave = (
     requestedLocalDate: string,
     requestedLocalTime: string,
     submit: (mode: BookingRescheduleMode) => void,
+    result?: ScheduleSaveResult,
   ) => {
     if (!active || scheduleSavePending || pendingReschedule) return;
     if (!bookingRescheduleDateSchema.safeParse(requestedLocalDate).success || !bookingRescheduleTimeSchema.safeParse(requestedLocalTime).success) {
-      setImportSummary("Choose a valid booking date and time before saving.");
+      scheduleFailed(result, "Choose a valid booking date and time before saving.");
       return;
     }
-    const changed = requestedLocalDate !== active.requestedLocalDate || requestedLocalTime !== active.requestedLocalTime;
+    const changed = requestedLocalDate !== scheduleNow.date || requestedLocalTime !== scheduleNow.time;
     if (changed && isRecurringBookingFrequency(active.recurrence)) {
       setPendingReschedule({ key: active.key, previousDate: active.requestedLocalDate, previousTime: active.requestedLocalTime, date: requestedLocalDate, time: requestedLocalTime, submit });
       return;
@@ -1343,10 +1359,13 @@ export default function NativeBookingsWorkspace({
     setPendingReschedule(null);
     pendingReschedule.submit(mode);
   };
-  const scheduleSaved = (name: string, targetDate: string, targetTime: string) => {
-    setImportSummary(`${name}'s schedule was saved: ${targetDate} at ${targetTime}.`);
+  const scheduleSaved = (_name: string, targetDate: string, targetTime: string, result?: ScheduleSaveResult) => {
+    // No banner (owner, 2026-12-16): the Reschedule window shows "Saved" and closes.
+    void targetTime;
+    setImportSummary(null);
     setDate(targetDate);
     refreshBookingAndFunnelQueries();
+    result?.onSaved?.();
   };
   const updateActiveBookingDetails = (input: {
     extras: Array<{ id: string; quantity: number }>;
@@ -1357,17 +1376,14 @@ export default function NativeBookingsWorkspace({
     appointmentExtras?: { jobId: number; previous: Array<{ id: string; quantity: number }>; extras: Array<{ id: string; quantity: number }>; scope: "visit" | "future" } }) => {
     if (!active || active.source !== "booking" || scheduleSavePending || pendingReschedule || bookingSaveInFlight.current) return;
     const booking = active;
-    const targetDate = rescheduleDate;
-    const targetTime = rescheduleTime;
-    const changed = targetDate !== booking.requestedLocalDate || targetTime !== booking.requestedLocalTime;
-    const refusal = changed && movableAppointmentJobId(booking) === null ? bookingMoveRefusal(booking) : null;
-    if (refusal) { setImportSummary(refusal); return; }
+    // Date and time are saved only by the Reschedule window (owner, 2026-12-16: one save for them). "Save booking updates"
+    // never moves a visit, whatever is left in the Reschedule window.
     const extrasKeyOf = (extras: Array<{ id: string; quantity: number }>) =>
       JSON.stringify(extras.map(({ id, quantity }) => ({ id, quantity })).sort((a, b) => a.id.localeCompare(b.id)));
     const throughAppointment = options?.appointmentExtras !== undefined && options.appointmentExtras.jobId === movableAppointmentJobId(booking);
     const extrasRefusal = !throughAppointment && extrasKeyOf(input.extras) !== extrasKeyOf(booking.extras ?? []) ? bookingExtrasRefusal(booking) : null;
     if (extrasRefusal) { setImportSummary(extrasRefusal); return; }
-    const submit = async (rescheduleMode?: BookingRescheduleMode) => {
+    const submit = async () => {
       if (bookingSaveInFlight.current || activeSaveSelection.current?.key !== booking.key ||
           activeSaveSelection.current.requestedLocalDate !== booking.requestedLocalDate ||
           activeSaveSelection.current.requestedLocalTime !== booking.requestedLocalTime) return;
@@ -1393,20 +1409,17 @@ export default function NativeBookingsWorkspace({
           return;
         }
         const appointmentExtras = options?.appointmentExtras;
-        const appointmentJobId = changed || appointmentExtras ? movableAppointmentJobId(booking) : null;
+        const appointmentJobId = appointmentExtras ? movableAppointmentJobId(booking) : null;
         if (appointmentJobId !== null) {
           if (!options || options.detailsChanged) {
             if (appointmentExtras?.jobId === appointmentJobId) await updateAppointmentExtras.mutateAsync({ bookingId: booking.id, ...appointmentExtras });
             else await updateBookingDetails.mutateAsync({ bookingId: booking.id, ...input });
           }
-          if (changed) await updateLeadflowJob.mutateAsync({ jobId: appointmentJobId, jobDate: targetDate, jobTime: targetTime, rescheduleMode, source: "booking_crm" });
-        } else if (!options || options.detailsChanged || changed) {
-          await updateBookingDetails.mutateAsync({ bookingId: booking.id, ...input,
-            ...(changed ? { requestedLocalDate: targetDate, requestedLocalTime: targetTime, rescheduleMode } : {}),
-          });
+        } else if (!options || options.detailsChanged) {
+          await updateBookingDetails.mutateAsync({ bookingId: booking.id, ...input });
         }
-        if (changed) scheduleSaved(booking.customerName, targetDate, targetTime);
-        else { setImportSummary(`${booking.customerName}'s booking updates were saved.`); refreshBookingAndFunnelQueries(); }
+        flashSaved(booking.key);
+        refreshBookingAndFunnelQueries();
       } catch (error) {
         const message = error instanceof Error ? error.message : "Please try again.";
         setImportSummary(`${amountSaved ? "Amount saved, but other booking updates" : "Booking updates"} could not be saved: ${message}`);
@@ -1416,76 +1429,79 @@ export default function NativeBookingsWorkspace({
         setBookingSavePending(false);
       }
     };
-    if (changed) requestScheduleSave(targetDate, targetTime, mode => { void submit(mode); });
-    else void submit();
+    void submit();
   };
   const updateActiveBookingSchedule = (input: {
     requestedLocalDate?: string;
     requestedLocalTime?: string;
     recurrence?: "one-time" | "weekly" | "biweekly" | "triweekly" | "fourweekly" | "monthly";
     keepJobId?: number;
-  }) => {
+  }, result?: ScheduleSaveResult) => {
     if (!active || active.source !== "booking" || scheduleSavePending || pendingReschedule) return;
     const booking = active;
+    // A date or time change is compared with the open visit's own date and time (owner, 2026-12-16); a frequency change
+    // keeps comparing with the booking's.
+    const base = input.recurrence === undefined ? scheduleNow : { date: booking.requestedLocalDate ?? "", time: booking.requestedLocalTime ?? "" };
     const targetDate = input.requestedLocalDate ?? booking.requestedLocalDate;
     const targetTime = input.requestedLocalTime ?? booking.requestedLocalTime;
-    const changed = targetDate !== booking.requestedLocalDate || targetTime !== booking.requestedLocalTime;
+    const changed = targetDate !== base.date || targetTime !== base.time;
     const appointmentJobId = changed && targetDate && targetTime && input.recurrence === undefined ? movableAppointmentJobId(booking) : null;
     const refusal = changed && input.recurrence === undefined && appointmentJobId === null ? bookingMoveRefusal(booking) : null;
-    if (refusal) { setImportSummary(refusal); return; }
+    if (refusal) { scheduleFailed(result, refusal); return; }
     const submit = (rescheduleMode?: BookingRescheduleMode) => appointmentJobId !== null && targetDate && targetTime ? updateLeadflowJob.mutate(
       { jobId: appointmentJobId, jobDate: targetDate, jobTime: targetTime, rescheduleMode, source: "booking_crm" },
       {
-        onSuccess: () => scheduleSaved(booking.customerName, targetDate, targetTime),
-        onError: error => setImportSummary(`Booking schedule could not be saved: ${error.message}`),
+        onSuccess: () => scheduleSaved(booking.customerName, targetDate, targetTime, result),
+        onError: error => scheduleFailed(result, `Booking schedule could not be saved: ${error.message}`),
       },
     ) : updateBookingDetails.mutate(
       { bookingId: booking.id, ...input, ...(changed ? { rescheduleMode } : {}) },
       {
         onSuccess: () => {
-          if (changed && targetDate && targetTime) scheduleSaved(booking.customerName, targetDate, targetTime);
-          else { setImportSummary(`${booking.customerName}'s schedule was saved.`); refreshBookingAndFunnelQueries(); }
+          if (changed && targetDate && targetTime) scheduleSaved(booking.customerName, targetDate, targetTime, result);
+          else { setImportSummary(null); refreshBookingAndFunnelQueries(); result?.onSaved?.(); }
         },
-        onError: error => setImportSummary(`Booking schedule could not be saved: ${error.message}`),
+        onError: error => scheduleFailed(result, `Booking schedule could not be saved: ${error.message}`),
       },
     );
-    if (changed) requestScheduleSave(targetDate ?? "", targetTime ?? "", submit);
+    if (changed) requestScheduleSave(targetDate ?? "", targetTime ?? "", submit, result);
     else submit();
   };
-  const updateFunnelRecordSchedule = (input: { requestedLocalDate: string; requestedLocalTime: string }) => {
+  const updateFunnelRecordSchedule = (input: { requestedLocalDate: string; requestedLocalTime: string }, result?: ScheduleSaveResult) => {
     if (!active || active.source !== "funnel" || scheduleSavePending || pendingReschedule) return;
     const record = active;
     requestScheduleSave(input.requestedLocalDate, input.requestedLocalTime, rescheduleMode => updateFunnelSchedule.mutate(
       { id: record.id, ...input, rescheduleMode },
-      { onSuccess: () => scheduleSaved(record.customerName, input.requestedLocalDate, input.requestedLocalTime), onError: error => setImportSummary(`Booking lead schedule could not be saved: ${error.message}`) },
-    ));
+      { onSuccess: () => scheduleSaved(record.customerName, input.requestedLocalDate, input.requestedLocalTime, result), onError: error => scheduleFailed(result, `Booking lead schedule could not be saved: ${error.message}`) },
+    ), result);
   };
-  const updatePortalRecordSchedule = (input: { requestedLocalDate: string; requestedLocalTime: string }) => {
+  const updatePortalRecordSchedule = (input: { requestedLocalDate: string; requestedLocalTime: string }, result?: ScheduleSaveResult) => {
     if (!active || active.source !== "portal" || scheduleSavePending || pendingReschedule) return;
     const record = active;
     requestScheduleSave(input.requestedLocalDate, input.requestedLocalTime, rescheduleMode => updatePortalSchedule.mutate(
       { id: record.id, ...input, rescheduleMode },
-      { onSuccess: () => scheduleSaved(record.customerName, input.requestedLocalDate, input.requestedLocalTime), onError: error => setImportSummary(`Service request schedule could not be saved: ${error.message}`) },
-    ));
+      { onSuccess: () => scheduleSaved(record.customerName, input.requestedLocalDate, input.requestedLocalTime, result), onError: error => scheduleFailed(result, `Service request schedule could not be saved: ${error.message}`) },
+    ), result);
   };
-  const updateActiveRecordSchedule = () => {
+  const updateActiveRecordSchedule = (result?: ScheduleSaveResult) => {
     if (!active || scheduleSavePending || pendingReschedule) return;
     const input = { requestedLocalDate: rescheduleDate, requestedLocalTime: rescheduleTime };
-    if (active.source === "booking") return updateActiveBookingSchedule(input);
-    if (active.source === "funnel") return updateFunnelRecordSchedule(input);
-    if (active.source === "portal") return updatePortalRecordSchedule(input);
+    if (active.source === "booking") return updateActiveBookingSchedule(input, result);
+    if (active.source === "funnel") return updateFunnelRecordSchedule(input, result);
+    if (active.source === "portal") return updatePortalRecordSchedule(input, result);
     const record = active;
     requestScheduleSave(rescheduleDate, rescheduleTime, rescheduleMode => updateLeadflowJob.mutate(
       { jobId: record.id, jobDate: rescheduleDate, jobTime: rescheduleTime, rescheduleMode },
-      { onSuccess: () => scheduleSaved(record.customerName, rescheduleDate, rescheduleTime), onError: error => setImportSummary(`Booking schedule could not be saved: ${error.message}`) },
-    ));
+      { onSuccess: () => scheduleSaved(record.customerName, rescheduleDate, rescheduleTime, result), onError: error => scheduleFailed(result, `Booking schedule could not be saved: ${error.message}`) },
+    ), result);
   };
   const rescheduleChoice = <BookingRescheduleChoice open={pendingReschedule !== null} date={pendingReschedule?.date ?? ""} time={pendingReschedule?.time ?? ""} pending={scheduleSavePending} onCancel={() => setPendingReschedule(null)} onChoose={confirmScheduleSave} />;
   const skipActiveAppointment = () => {
     if (!active || active.source !== "booking" || activeAppointmentJobId === null || skipAppointment.isPending) return;
     skipAppointment.mutate({ bookingId: active.id, jobId: activeAppointmentJobId }, {
       onSuccess: result => {
-        setImportSummary(`${active.customerName}'s visit on ${result.skippedDate} was skipped.${result.nextVisitDate ? ` Next visit: ${result.nextVisitDate}.` : ""}`);
+        void result;
+        setImportSummary(null); // skipped: no green banner (owner, 2026-12-16)
         refreshBookingAndFunnelQueries();
         void appointmentsQuery.refetch();
         void dayAppointmentsQuery.refetch();
@@ -1498,7 +1514,8 @@ export default function NativeBookingsWorkspace({
     if (!active || active.source !== "booking" || activeAppointmentJobId === null || unassignAppointment.isPending) return;
     unassignAppointment.mutate({ bookingId: active.id, jobId: activeAppointmentJobId }, {
       onSuccess: result => {
-        setImportSummary(result.changed ? `${active.customerName}'s visit on ${result.date} is now Unassigned.` : `${active.customerName}'s visit on ${result.date} was already Unassigned.`);
+        void result;
+        setImportSummary(null); // unassigned: no green banner (owner, 2026-12-16)
         refreshBookingAndFunnelQueries();
         void appointmentsQuery.refetch();
         void dayAppointmentsQuery.refetch();
@@ -1509,7 +1526,7 @@ export default function NativeBookingsWorkspace({
   const cancelActiveRecord = () => {
     if (!active || cancellationPending) return;
     const onSuccess = () => {
-      setImportSummary(`${active.customerName}'s booking was cancelled.`);
+      setImportSummary(null); // cancelled: the drawer closes; no green banner (owner, 2026-12-16)
       setActiveKey(null);
       refreshBookingAndFunnelQueries();
     };
@@ -1575,6 +1592,8 @@ export default function NativeBookingsWorkspace({
           refreshLeadflowJobDetails,
           rescheduleDate,
           rescheduleTime,
+          scheduleNow,
+          savedFlashKey,
           scheduleSavePending,
           bookingSavePending,
           revenueCents,
@@ -2342,7 +2361,7 @@ export default function NativeBookingsWorkspace({
                         rescheduleDate === active.requestedLocalDate ||
                         scheduleSavePending
                       }
-                      onClick={updateActiveRecordSchedule}
+                      onClick={() => updateActiveRecordSchedule()}
                     >
                       Save date
                     </button>

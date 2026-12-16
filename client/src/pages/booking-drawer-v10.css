@@ -142,8 +142,8 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-pay-total small { color: v
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-edit-price { height: 30px; padding: 0 11px; border: 1px solid #39475e; border-radius: 7px; background: #202b3d; color: var(--v10-accent); font-size: 12px; cursor: pointer; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-edit-price:hover { background: #293750; color: #fff; }
 
-/* Save message as a toast (stays until closed or replaced, as before) */
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-toast { position: absolute; z-index: 6; right: 24px; bottom: 76px; max-width: min(420px, calc(100% - 48px)); margin: 0; padding: 11px 12px 11px 16px; display: flex; align-items: flex-start; gap: 10px; border: 1px solid #386c5b; border-radius: 10px; background: #193b32; color: #a9ead4; font-size: 13px; line-height: 18px; box-shadow: 0 12px 32px rgba(0,0,0,.45); animation: bcr-v10-toast .22s ease; }
+/* Message toast (stays until closed or replaced). Neutral, not green: "saved" messages no longer show (owner, 2026-12-16). */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-toast { position: absolute; z-index: 6; right: 24px; bottom: 76px; max-width: min(420px, calc(100% - 48px)); margin: 0; padding: 11px 12px 11px 16px; display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--v10-line-2); border-radius: 10px; background: var(--v10-surface-2); color: var(--v10-text); font-size: 13px; line-height: 18px; box-shadow: 0 12px 32px rgba(0,0,0,.45); animation: bcr-v10-toast .22s ease; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-toast button { flex: none; padding: 2px; border: 0; background: transparent; color: inherit; cursor: pointer; opacity: .8; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-toast button:hover { opacity: 1; }
 @keyframes bcr-v10-toast { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -160,6 +160,52 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule label { height:
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule input { width: 128px; border: 0; outline: 0; background: transparent; color: var(--v10-text); font: inherit; font-size: 13px; color-scheme: dark; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-schedule-fields > button { height: 38px; margin-left: auto; padding: 0 14px; border: 1px solid #7181ff; border-radius: 8px; background: var(--v10-primary); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-schedule-fields > button:disabled { border-color: #303b4c; background: var(--v10-surface-2); color: var(--v10-muted); cursor: not-allowed; }
+
+/* Reschedule window with a month calendar (owner, 2026-12-16): big day buttons, usual start times + custom time, one Save.
+   Green for the new pick (no more blue), amber for the visit's date and time now. */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule-cal { width: min(600px, calc(100% - 44px)); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-grid { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 18px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-month { margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-month strong { color: var(--v10-text); font-size: 14px; font-weight: 650; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-arrow { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--v10-line-2); border-radius: 8px; background: var(--v10-surface-2); color: var(--v10-text); cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-arrow:hover { background: #233046; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-weekdays, aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-weekdays span { padding: 4px 0; color: var(--v10-muted); font-size: 11px; font-weight: 600; text-align: center; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-day { height: 40px; padding: 0; border: 0; border-radius: 9px; background: var(--v10-surface-2); color: var(--v10-text); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-day:hover { background: #24324a; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-day.bcr-rs-empty { background: transparent; cursor: default; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-day.bcr-rs-today { box-shadow: inset 0 0 0 1px #8b97b3; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-day.bcr-rs-current, aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-time.bcr-rs-current { background: #2a2f22; color: var(--v10-amber); box-shadow: inset 0 0 0 1px #6b5a35; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-day.bcr-rs-picked, aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-time.bcr-rs-picked { background: #1f8a64; color: #fff; font-weight: 700; box-shadow: inset 0 0 0 1px #34b083; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-legend { margin-top: 8px; display: flex; gap: 12px; color: var(--v10-muted); font-size: 11.5px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-legend i { width: 9px; height: 9px; margin-right: 5px; display: inline-block; border-radius: 3px; vertical-align: -1px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-legend .bcr-rs-key-current { background: #2a2f22; box-shadow: inset 0 0 0 1px #6b5a35; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-legend .bcr-rs-key-picked { background: #1f8a64; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-legend .bcr-rs-key-today { box-shadow: inset 0 0 0 1px #8b97b3; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-times { display: flex; flex-direction: column; gap: 6px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-label { margin: 6px 0 4px; color: var(--v10-muted); font-size: 12px; font-weight: 600; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-time { height: 36px; border: 0; border-radius: 8px; background: var(--v10-surface-2); color: var(--v10-text); font-size: 13px; font-variant-numeric: tabular-nums; box-shadow: inset 0 0 0 1px var(--v10-line-2); cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-time:hover { background: #24324a; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-rs-custom { height: auto; margin-top: 4px; padding: 6px 10px; display: flex; flex-direction: column; align-items: stretch; gap: 2px; border: 1px solid var(--v10-line-2); border-radius: 8px; background: var(--v10-bg); color: var(--v10-muted); font-size: 11px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-rs-custom.bcr-rs-custom-on { border-color: #34b083; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-rs-custom input { width: 100%; height: 22px; font-size: 13px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-error { margin: 12px 0 0; padding: 9px 12px; border: 1px solid #7a3b44; border-radius: 9px; background: #3a1d23; color: #f6c4cb; font-size: 13px; line-height: 18px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-summary { margin-top: 14px; padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--v10-line); border-radius: 10px; background: var(--v10-bg); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-from { color: var(--v10-muted); font-size: 13px; text-decoration: line-through; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-to { color: var(--v10-text); font-size: 14px; font-weight: 650; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-hint { margin-top: 2px; color: var(--v10-muted); font-size: 12px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-save { flex: none; height: 40px; padding: 0 18px; border: 1px solid #34b083; border-radius: 9px; background: #1f8a64; color: #fff; font-size: 14px; font-weight: 650; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-save:hover:not(:disabled) { background: #23996f; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-save:disabled { border-color: #303b4c; background: var(--v10-surface-2); color: var(--v10-muted); cursor: not-allowed; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-save.bcr-rs-saved { border-color: #34b083; background: #1f6b52; color: #fff; cursor: default; }
+@media (max-width: 650px) {
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule-cal { right: 12px; left: 12px; width: auto; max-height: calc(100% - 90px); overflow-y: auto; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-grid { grid-template-columns: 1fr; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-times { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-label { grid-column: 1 / -1; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-rs-custom { grid-column: span 3; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-summary { flex-direction: column; align-items: stretch; }
+}
 
 /* Fixed footer: Actions menu (Reschedule is inside it), Move to LeadFlow, Save */
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer { position: relative; height: auto; min-height: 60px; flex: none; padding: 12px 22px; gap: 10px; justify-content: flex-start; border-top: 1px solid var(--v10-line); background: #111620; }

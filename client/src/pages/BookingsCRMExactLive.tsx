@@ -59,6 +59,7 @@ import "./bookings-crm-exact-live.css";
 import "./bookings-appointments.css";
 import "./bookings-notes.css";
 import "./booking-drawer-v10.css";
+import { RescheduleCalendar } from "@/components/RescheduleCalendar";
 
 const NAV = [
   { label: "Home", icon: House },
@@ -453,9 +454,8 @@ function BookingPayrollPanel({ active, model }: { active: any; model: any }) {
         setFinalPayout("");
         setReason("");
         setShowEditor(false);
-        model.setImportSummary(
-          "Final team payout recorded and Cleaner Portal updated."
-        );
+        // Recorded: the new payout shows; no green banner (owner, 2026-12-16).
+        model.setImportSummary(null);
       },
       onError: error =>
         model.setImportSummary(
@@ -1234,6 +1234,29 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
   const menuOpen = Boolean(active) && menuFor === active.key;
   const rescheduleOpen = Boolean(active) && rescheduleFor === active.key;
   const confirmKind = active && confirmFor && confirmFor.key === active.key ? confirmFor.kind : null;
+  // Reschedule window result (owner, 2026-12-16): "✓ Saved" then the window closes by itself; a problem shows inside it.
+  const [rescheduleResult, setRescheduleResult] = useState<{ saved: boolean; error: string | null }>({ saved: false, error: null });
+  const rescheduleCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!rescheduleOpen) return;
+    // Each time it opens: start from the visit's date and time now, with no old result.
+    setRescheduleResult({ saved: false, error: null });
+    if (model.scheduleNow) { model.setRescheduleDate(model.scheduleNow.date); model.setRescheduleTime(model.scheduleNow.time); }
+  }, [rescheduleOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (rescheduleCloseTimer.current) clearTimeout(rescheduleCloseTimer.current); }, []);
+  const saveReschedule = () => {
+    if (!active) return;
+    const key = active.key;
+    setRescheduleResult({ saved: false, error: null });
+    model.updateActiveRecordSchedule({
+      onSaved: () => {
+        setRescheduleResult({ saved: true, error: null });
+        if (rescheduleCloseTimer.current) clearTimeout(rescheduleCloseTimer.current);
+        rescheduleCloseTimer.current = setTimeout(() => setRescheduleFor(current => current === key ? null : current), 1100);
+      },
+      onFailed: (message: string) => setRescheduleResult({ saved: false, error: message }),
+    });
+  };
   useEffect(() => {
     if (!menuOpen && !rescheduleOpen && !confirmKind) return;
     const outside = (event: MouseEvent) => { if (menuOpen && menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuFor(null); };
@@ -2023,63 +2046,27 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
           </div>
           </>}
         </div>
-        <div className="bcr-v10-reschedule" role="dialog" aria-label="Reschedule" hidden={!rescheduleOpen}>
+        <div className="bcr-v10-reschedule bcr-v10-reschedule-cal" role="dialog" aria-label="Reschedule" hidden={!rescheduleOpen}>
           <header>
             <div>
-              <strong>Reschedule</strong>
+              <strong>{active.source === "booking" ? "Reschedule this visit" : "Reschedule"}</strong>
               <small>{active.source === "booking" ? "Booking date & time. Notes and instructions are in the Notes tab." : "Requested date & time"}</small>
             </div>
             <button type="button" aria-label="Close reschedule" onClick={() => setRescheduleFor(null)}><X size={16} /></button>
           </header>
             {(["leadflow", "booking", "funnel", "portal"] as const).includes(active.source) && (
-              <div className="bcr-customer-actions bcr-request-actions">
-                <div className="bcr-schedule-fields">
-                  <label>
-                    <CalendarDays size={14} />
-                    Date
-                    <input
-                      aria-label="Booking date"
-                      type="date"
-                      value={model.rescheduleDate}
-                      onChange={event =>
-                        model.setRescheduleDate(event.target.value)
-                      }
-                    />
-                  </label>
-                  <label>
-                    Time
-                    <input
-                      aria-label="Booking time"
-                      type="time"
-                      value={model.rescheduleTime}
-                      onChange={event =>
-                        model.setRescheduleTime(event.target.value)
-                      }
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={
-                      !model.rescheduleDate ||
-                      !model.rescheduleTime ||
-                      (model.rescheduleDate === active.requestedLocalDate &&
-                        model.rescheduleTime === active.requestedLocalTime) ||
-                      model.scheduleSavePending
-                    }
-                    onClick={model.updateActiveRecordSchedule}
-                  >
-                    {active.source === "leadflow"
-                      ? model.updateLeadflowJob.isPending
-                        ? "Saving…"
-                        : "Save schedule"
-                      : active.source === "funnel"
-                        ? model.updateFunnelSchedule.isPending ? "Saving…" : "Save schedule"
-                        : active.source === "portal"
-                          ? model.updatePortalSchedule.isPending ? "Saving…" : "Save schedule"
-                          : model.updateBookingDetails.isPending ? "Saving…" : "Save schedule"}
-                  </button>
-                </div>
-              </div>
+              <RescheduleCalendar
+                date={model.rescheduleDate}
+                time={model.rescheduleTime}
+                currentDate={model.scheduleNow?.date ?? active.requestedLocalDate ?? ""}
+                currentTime={model.scheduleNow?.time ?? active.requestedLocalTime ?? ""}
+                onDate={(value: string) => { setRescheduleResult({ saved: false, error: null }); model.setRescheduleDate(value); }}
+                onTime={(value: string) => { setRescheduleResult({ saved: false, error: null }); model.setRescheduleTime(value); }}
+                onSave={saveReschedule}
+                saving={Boolean(model.scheduleSavePending)}
+                saved={rescheduleResult.saved}
+                error={rescheduleResult.error}
+              />
             )}
         </div>
         {confirmKind && active.source === "booking" && (() => {
@@ -2113,15 +2100,15 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
         {oneTimeFor === active.key && active.source === "booking" && <OneTimeDialog model={model} onClose={() => setOneTimeFor(null)} />}
         {moveFor === active.key && active.source === "leadflow" && (
           <Launch27MoveDialog jobId={active.id} customerName={active.customerName || "this customer"} onClose={() => setMoveFor(null)}
-            onDone={message => { setMoveFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); model.setActiveKey(null); }} />
+            onDone={() => { setMoveFor(null); model.setImportSummary?.(null); model.refreshBookingAndFunnelQueries?.(); model.setActiveKey(null); }} />
         )}
         {editDetailsFor === active.key && active.source === "booking" && (
           <EditCustomerDetailsDialog active={active} onClose={() => setEditDetailsFor(null)}
-            onSaved={message => { setEditDetailsFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); }} />
+            onSaved={() => { setEditDetailsFor(null); model.setImportSummary?.(null); model.refreshBookingAndFunnelQueries?.(); }} />
         )}
         {editPriceFor === active.key && active.source === "booking" && (
           <EditPriceDialog active={active} appointment={openedAppointment(active, model)} onClose={() => setEditPriceFor(null)}
-            onSaved={message => { setEditPriceFor(null); model.setImportSummary?.(`Price saved. ${message}`); model.refreshBookingAndFunnelQueries?.(); }} />
+            onSaved={() => { setEditPriceFor(null); model.setImportSummary?.(null); model.refreshBookingAndFunnelQueries?.(); }} />
         )}
         <footer className="bcr-workspace-detail-footer">
           {/* Move to LeadFlow (owner, 2026-12-09): every Launch27 job can become (part of) a LeadFlow booking. */}
@@ -2137,9 +2124,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
                 model.scheduleSavePending ||
                 model.bookingSavePending ||
                 model.detailQuery.isFetching ||
-                Boolean(amountSaveState?.dirty && !amountSaveState.canSave) ||
-                !model.rescheduleDate ||
-                !model.rescheduleTime
+                Boolean(amountSaveState?.dirty && !amountSaveState.canSave)
               }
               onClick={() => {
                 const amountControl = amountSaveControlRef.current;
@@ -2171,7 +2156,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
             >
               {model.updateBookingDetails.isPending || model.bookingSavePending
                 ? "Saving…"
-                : "Save booking updates"}
+                : model.savedFlashKey === active.key ? "✓ Saved" : "Save booking updates"}
             </button>
           )}
           {/* Shown at the left of the footer (CSS order); after Save in the source so Save stays the first footer button. */}
@@ -2724,7 +2709,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
           jobId={reinstateFor.jobId}
           teams={model.bookingTeams ?? []}
           onClose={() => setReinstateFor(null)}
-          onDone={message => { setReinstateFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); }}
+          onDone={() => { setReinstateFor(null); model.setImportSummary?.(null); model.refreshBookingAndFunnelQueries?.(); }}
         />
       )}
       <PhotoLightbox model={model} />
