@@ -25,6 +25,7 @@ const childModules: Record<string, unknown> = {
   "@/components/BookingActivity": { BookingActivityPanel: noop },
   "@/components/EditPriceDialog": { EditPriceDialog: noop },
   "@/components/EditCustomerDetailsDialog": { EditCustomerDetailsDialog: noop },
+  "@/components/RescheduleCalendar": { RescheduleCalendar: noop },
   "@/components/BookingCrmSearch": { BookingCrmSearch: noop },
   "@/components/BookAgainDialog": { BookAgainDialog: noop },
   "@/components/Launch27MoveDialog": { Launch27MoveDialog: noop },
@@ -99,19 +100,19 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
   it("every LeadFlow booking button is still reachable: footer, Actions menu and Reschedule popup", () => {
     const html = markup("booking");
     for (const label of ["Reschedule", "Save booking updates", "Actions", "Book again", "Skip this visit", "Unassign this visit",
-      "Cancel booking", "Save schedule", "Edit price", "Copy portal link", "Close booking detail panel"]) expect(html).toContain(label);
+      "Cancel booking", 'aria-label="Reschedule"', "Edit price", "Copy portal link", "Close booking detail panel"]) expect(html).toContain(label);
     expect(html).not.toContain("Move to LeadFlow");
     expect(markup("booking", { status: "cancelled" })).toContain("Reinstate booking");
   });
   it("a Launch27 job keeps Move to LeadFlow (visible in the footer), Reschedule, Cancel and both notes boxes", () => {
     const html = markup("leadflow");
-    for (const label of ["Move to LeadFlow", "Reschedule", "Save schedule", "Cancel booking", "Customer notes", "Staff notes", "Side door", "Two cleaners"]) expect(html).toContain(label);
+    for (const label of ["Move to LeadFlow", "Reschedule", 'aria-label="Reschedule"', "Cancel booking", "Customer notes", "Staff notes", "Side door", "Two cleaners"]) expect(html).toContain(label);
     expect(html).not.toContain("Save booking updates");
   });
   it("the menu and the Reschedule popup start closed", () => {
     const html = markup("booking");
     expect(html).toMatch(/class="bcr-v10-menu" role="menu" hidden=""/);
-    expect(html).toMatch(/class="bcr-v10-reschedule" role="dialog" aria-label="Reschedule" hidden=""/);
+    expect(html).toMatch(/class="bcr-v10-reschedule bcr-v10-reschedule-cal" role="dialog" aria-label="Reschedule" hidden=""/);
   });
   it("every existing action keeps its original handler, unchanged", () => {
     for (const handler of [
@@ -119,14 +120,17 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
       "onClick={() => setEditPriceFor(active.key)}",
       "model.assignActiveBookingTeam(Number(event.target.value))",
       "onClick={model.copyCustomerMagicLink}",
-      "model.setRescheduleDate(event.target.value)",
-      "model.setRescheduleTime(event.target.value)",
-      "onClick={model.updateActiveRecordSchedule}",
+      // Reschedule window with a calendar (owner, 2026-12-16): same model fields and save, then it closes by itself.
+      "model.setRescheduleDate(value)",
+      "model.setRescheduleTime(value)",
+      "onSave={saveReschedule}",
+      "model.updateActiveRecordSchedule({",
       "onClose={() => setOneTimeFor(null)}",
       "onClose={() => setMoveFor(null)}",
-      "onDone={message => { setMoveFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); model.setActiveKey(null); }}",
+      // No green "saved" banner (owner, 2026-12-16): the popup closes and the drawer reloads.
+      "onDone={() => { setMoveFor(null); model.setImportSummary?.(null); model.refreshBookingAndFunnelQueries?.(); model.setActiveKey(null); }}",
       "onClose={() => setEditPriceFor(null)}",
-      "onSaved={message => { setEditPriceFor(null); model.setImportSummary?.(`Price saved. ${message}`); model.refreshBookingAndFunnelQueries?.(); }}",
+      "onSaved={() => { setEditPriceFor(null); model.setImportSummary?.(null); model.refreshBookingAndFunnelQueries?.(); }}",
       "onClick={() => onBookAgain(active.id)}",
       "onClick={() => setMoveFor(active.key)}",
       // Skip / Unassign now run from their confirm popup (owner, 2026-12-10); same model actions.
@@ -179,7 +183,7 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
     expect(html.match(/Edit details/g)?.length).toBe(1);
     expect(page).toContain('onClick={() => active.source === "booking" ? setEditDetailsFor(active.key) : showTab("overview")}');
     expect(page).toContain('{editDetailsFor === active.key && active.source === "booking" && (');
-    expect(page).toContain("onSaved={message => { setEditDetailsFor(null); model.setImportSummary?.(message); model.refreshBookingAndFunnelQueries?.(); }}");
+    expect(page).toContain("onSaved={() => { setEditDetailsFor(null); model.setImportSummary?.(null); model.refreshBookingAndFunnelQueries?.(); }}");
     // The visit card keeps time, status, service line, price, address and the upcoming-visits link.
     // The address sits with phone and email in the top row (owner, 2026-12-16); the visit card keeps time, service, price and upcoming visits.
     expect(header.slice(header.indexOf('class="bcr-v10-contact"'))).toContain("701 Test Avenue");

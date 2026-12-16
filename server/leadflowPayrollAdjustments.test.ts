@@ -94,7 +94,8 @@ describe("LeadFlow booking payroll adjustments", () => {
       "targetFinalPayCents",
       "<BookingPayrollPanel active={active} model={model} />",
       "Uses the team assigned to this booking.",
-      "Final team payout recorded and Cleaner Portal updated.",
+      // Recorded: the form closes and the new payout shows; no green banner (owner, 2026-12-16).
+      "// Recorded: the new payout shows; no green banner (owner, 2026-12-16).\n        model.setImportSummary(null);",
     ]) expect(bookings).toContain(marker);
     for (const marker of [".bcr-payroll-section", ".bcr-payroll-form", ".bcr-payroll-history"]) expect(bookingStyles).toContain(marker);
 
