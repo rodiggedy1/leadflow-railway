@@ -88,6 +88,17 @@ describe("Payment declined card: staging feedback fixes (2026-12-16)", () => {
       `try { await (await import("./paymentRecovery")).notePaymentRecoveryCardSaved(db, { customerPhone: account.customerPhone }); } catch { /* the card is saved */ }`);
   });
 
+  it("the main Command Chat page (/admin/command-chat) shows the full card, not just its text line", () => {
+    const page = src("client/src/pages/CommandChatExactLive.tsx");
+    expect(page).toContain('import PaymentRecoveryCard from "@/components/PaymentRecoveryCard";');
+    const live = page.slice(page.indexOf("function LiveMessage("), page.indexOf("function LivePaymentRecoveryCard("));
+    const card = live.indexOf('if (message.quickAction === "payment_recovery") return');
+    expect(card).toBeGreaterThan(0);
+    // Before the plain system-notice line that showed only the text.
+    expect(card).toBeLessThan(live.indexOf("if (system) return"));
+    expect(page).toContain("<PaymentRecoveryCard msg={message} onDismiss={() => dismiss.mutate({ messageId: message.id })} />");
+  });
+
   it("the card shows the newer of its saved copy and its last check", async () => {
     const { newerPaymentRecoveryMeta } = await import("../client/src/components/PaymentRecoveryCard");
     const base: any = { target: { kind: "visit", bookingId: 1, jobId: 2 }, customerName: "A", customerPhone: "+13025550000", amountCents: 100, declinedCard: { paymentMethodId: "pm_a", brand: null, last4: null },
