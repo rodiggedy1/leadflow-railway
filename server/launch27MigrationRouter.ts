@@ -204,6 +204,13 @@ export const launch27MigrationRouter = router({
     if (!run) throw new TRPCError({ code: "BAD_REQUEST", message: "Launch27 change alerts are switched off. Turn them on first." });
     return run;
   }),
+  /** Who a Launch27 change card is about (owner, 2026-12-16): name and booking number from LeadFlow's booking, for cards
+   * saved without them. Read only. */
+  changeCardBookings: bookingsAgentProcedure.input(z.object({ bookingIds: z.array(z.number().int().positive()).min(1).max(100) }).strict())
+    .query(async ({ input }) => {
+      const { launch27ChangeCardBookings } = await import("./launch27ChangeWatch");
+      return launch27ChangeCardBookings(await dbRequired(), input.bookingIds);
+    }),
   /** A Launch27 change card is done: staff moved or cancelled the LeadFlow visit (with the Booking CRM action) or kept it. */
   resolveChangeCard: bookingsAgentProcedure.input(z.object({ messageId: z.number().int().positive(), outcome: z.enum(["moved", "cancelled", "kept"]) }).strict())
     .mutation(async ({ input, ctx }) => {

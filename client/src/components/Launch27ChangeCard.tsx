@@ -31,19 +31,34 @@ export function parseLaunch27ChangeMeta(metadata: string | null | undefined): Ca
   } catch { return null; }
 }
 
-export default function Launch27ChangeCard({ msg, onDismiss }: { msg: CardMessage; onDismiss: () => void }) {
+/** Who the card is about: the name saved on the card, else LeadFlow's booking (owner, 2026-12-16: some cards were saved
+ * without a name). The card text then uses the name instead of "A migrated customer". */
+function useCardCustomer(meta: CardMeta | null, body: string | null | undefined) {
+  const lookup = trpc.launch27Migration.changeCardBookings.useQuery({ bookingIds: [meta?.bookingId ?? 0] }, {
+    enabled: Boolean(meta && meta.bookingId > 0 && (!meta.customerName?.trim() || !meta.publicBookingNumber?.trim())), staleTime: 5 * 60_000, retry: false,
+  });
+  const found = lookup.data?.find(row => row.bookingId === meta?.bookingId) ?? null;
+  const customerName = meta?.customerName?.trim() || found?.customerName?.trim() || "";
+  const bookingNumber = meta?.publicBookingNumber?.trim() || found?.publicBookingNumber?.trim() || "";
+  const text = customerName ? String(body ?? "").replace("A migrated customer", customerName) : String(body ?? "");
+  return { customerName, bookingNumber, text };
+}
+
+function useLaunch27ChangeCard(msg: CardMessage) {
   const utils = trpc.useUtils();
   const meta = parseLaunch27ChangeMeta(msg.metadata);
+  const who = useCardCustomer(meta, msg.body);
   const refresh = () => { void utils.opsChat.listChannelMessages.invalidate({ channel: "command" }); void utils.opsChat.getCommandChatData.invalidate(); };
   const resolve = trpc.launch27Migration.resolveChangeCard.useMutation({ onSettled: refresh });
   const move = trpc.leadflowJobs.update.useMutation({ retry: false });
   const cancel = trpc.bookings.cancelByStaff.useMutation({ retry: false });
   const busy = resolve.isPending || move.isPending || cancel.isPending;
   const done = meta?.resolution ?? null;
+  const name = who.customerName || "this customer";
 
   const moveVisit = async () => {
     if (!meta?.leadflowJobId || !meta.to) return;
-    if (!window.confirm(`Move ${meta.customerName || "this customer"}'s LeadFlow visit to ${launch27ChangeWhen(meta.to)}?\n\nOnly this visit moves. Nothing is sent to the customer or the team.`)) return;
+    if (!window.confirm(`Move ${name}'s LeadFlow visit to ${launch27ChangeWhen(meta.to)}?\n\nOnly this visit moves. Nothing is sent to the customer or the team.`)) return;
     try {
       await move.mutateAsync({ jobId: meta.leadflowJobId, jobDate: meta.to.date, ...(meta.to.time ? { jobTime: meta.to.time } : {}), rescheduleMode: "visit", source: "booking_crm" });
       await resolve.mutateAsync({ messageId: msg.id, outcome: "moved" });
@@ -52,7 +67,7 @@ export default function Launch27ChangeCard({ msg, onDismiss }: { msg: CardMessag
   };
   const cancelVisit = async () => {
     if (!meta?.leadflowJobId || !meta.from) return;
-    if (!window.confirm(`Cancel ${meta.customerName || "this customer"}'s LeadFlow visit on ${launch27ChangeWhen(meta.from)}?\n\nOnly this visit is cancelled. Nothing is sent to the customer or the team.`)) return;
+    if (!window.confirm(`Cancel ${name}'s LeadFlow visit on ${launch27ChangeWhen(meta.from)}?\n\nOnly this visit is cancelled. Nothing is sent to the customer or the team.`)) return;
     try {
       await cancel.mutateAsync({ bookingId: meta.bookingId, jobId: meta.leadflowJobId, scope: "visit", reason: "Cancelled in Launch27 by the customer" });
       await resolve.mutateAsync({ messageId: msg.id, outcome: "cancelled" });
@@ -62,6 +77,11 @@ export default function Launch27ChangeCard({ msg, onDismiss }: { msg: CardMessag
   const keep = async () => {
     try { await resolve.mutateAsync({ messageId: msg.id, outcome: "kept" }); } catch (error) { toast.error((error as Error).message); }
   };
+  return { meta, who, busy, done, move, cancel, moveVisit, cancelVisit, keep };
+}
+
+export default function Launch27ChangeCard({ msg, onDismiss }: { msg: CardMessage; onDismiss: () => void }) {
+  const { meta, who, busy, done, move, cancel, moveVisit, cancelVisit, keep } = useLaunch27ChangeCard(msg);
 
   return <div className="flex justify-start" data-launch27-change-card={msg.id}>
     <div className={`max-w-[85%] rounded-xl overflow-hidden border shadow-sm ${done ? "border-slate-300" : "border-amber-400"}`}>
@@ -71,8 +91,8 @@ export default function Launch27ChangeCard({ msg, onDismiss }: { msg: CardMessag
         <button className="ml-auto text-white/80 hover:text-white transition-colors" title="Dismiss" aria-label="Dismiss" onClick={onDismiss}><X className="h-3 w-3" /></button>
       </div>
       <div className={`px-3 py-2.5 ${done ? "bg-slate-50" : "bg-amber-50"}`}>
-        <p className="text-sm text-slate-900">{msg.body}</p>
-        {meta?.publicBookingNumber && <p className="text-xs text-slate-500 mt-0.5">Booking {meta.publicBookingNumber}</p>}
+        <p className="text-sm text-slate-900">{who.text}</p>
+        {who.bookingNumber && <p className="text-xs text-slate-500 mt-0.5">Booking {who.bookingNumber}</p>}
         {done ? <p className="text-xs text-slate-600 mt-2">{OUTCOME[done.outcome]} by {done.by} · {new Date(done.at).toLocaleString()}</p>
           : meta && <div className="flex flex-wrap gap-1.5 mt-2">
             {meta.kind === "moved" && meta.leadflowJobId && meta.to && <button type="button" disabled={busy} onClick={() => void moveVisit()}
@@ -84,5 +104,26 @@ export default function Launch27ChangeCard({ msg, onDismiss }: { msg: CardMessag
           </div>}
       </div>
     </div>
+  </div>;
+}
+
+/**
+ * The same card on the main Command Chat page (/admin/command-chat), in that page's alert-card style (owner, 2026-12-16:
+ * these showed as a plain line with no customer and no buttons). Same data and the same buttons as the card above.
+ */
+export function CompactLaunch27ChangeCard({ msg, time, onDismiss }: { msg: CardMessage; time: string; onDismiss: () => void }) {
+  const { meta, who, busy, done, move, cancel, moveVisit, cancelVisit, keep } = useLaunch27ChangeCard(msg);
+  return <div className={`ccc-live-system-card ccc-live-payrec ccc-live-l27chg ${done ? "is-closed" : ""}`} role="note" data-launch27-change-card={msg.id}>
+    <header>{done ? <CheckCircle2 /> : <AlertTriangle />}<strong>Changed in Launch27{who.customerName ? ` · ${who.customerName}` : ""}</strong><time>{time}</time>
+      <button type="button" className="ccc-live-payrec-x" title="Dismiss" aria-label="Dismiss" onClick={onDismiss}><X /></button></header>
+    <p>{who.text}</p>
+    {who.bookingNumber && <p className="ccc-live-l27chg-number">Booking {who.bookingNumber}</p>}
+    {done ? <p>{OUTCOME[done.outcome]} · {done.by}</p>
+      : meta && <div className="ccc-live-payrec-actions">
+        {meta.kind === "moved" && meta.leadflowJobId && meta.to && <button type="button" className="is-primary" disabled={busy} onClick={() => void moveVisit()}>{move.isPending ? <Loader2 className="animate-spin" /> : null}Move LeadFlow visit to {launch27ChangeWhen(meta.to)}</button>}
+        {meta.kind === "cancelled" && meta.leadflowJobId && meta.from && <button type="button" className="is-primary" disabled={busy} onClick={() => void cancelVisit()}>{cancel.isPending ? <Loader2 className="animate-spin" /> : null}Cancel LeadFlow visit</button>}
+        <button type="button" disabled={busy} onClick={() => void keep()}>Keep LeadFlow as is</button>
+        <a href="/admin/bookings" target="_blank" rel="noreferrer">Booking CRM</a>
+      </div>}
   </div>;
 }
