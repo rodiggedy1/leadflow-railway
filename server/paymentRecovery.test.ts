@@ -90,13 +90,27 @@ describe("Payment declined card: staging feedback fixes (2026-12-16)", () => {
 
   it("the main Command Chat page (/admin/command-chat) shows the full card, not just its text line", () => {
     const page = src("client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toContain('import PaymentRecoveryCard from "@/components/PaymentRecoveryCard";');
+    expect(page).toContain('import { CompactPaymentRecoveryCard } from "@/components/PaymentRecoveryCard";');
     const live = page.slice(page.indexOf("function LiveMessage("), page.indexOf("function LivePaymentRecoveryCard("));
     const card = live.indexOf('if (message.quickAction === "payment_recovery") return');
     expect(card).toBeGreaterThan(0);
     // Before the plain system-notice line that showed only the text.
     expect(card).toBeLessThan(live.indexOf("if (system) return"));
-    expect(page).toContain("<PaymentRecoveryCard msg={message} onDismiss={() => dismiss.mutate({ messageId: message.id })} />");
+    expect(page).toContain("<CompactPaymentRecoveryCard msg={message} time={formatTime(message.ts)} onDismiss={() => dismiss.mutate({ messageId: message.id })} />");
+  });
+
+  it("on that page the card uses the page's own alert-card style; same actions, the card link opens only on request", () => {
+    const card = src("client/src/components/PaymentRecoveryCard.tsx");
+    const compact = card.slice(card.indexOf("export function CompactPaymentRecoveryCard("));
+    expect(compact).toContain("const card = usePaymentRecoveryCard(msg);");
+    expect(compact).toContain('className={`ccc-live-system-card ccc-live-payrec ${done ? "is-closed" : ready ? "is-ready" : "is-urgent"}`}');
+    expect(compact).toContain("onClick={() => void retry()}");
+    expect(compact).toContain("{!done && linkOpen && target.kind === \"visit\" && <div className=\"ccc-live-payrec-link\"><BookingPaymentLinkActions bookingId={target.bookingId} /></div>}");
+    // No light Tailwind boxes on the dark page.
+    expect(compact).not.toMatch(/bg-(red|emerald|slate)-50|bg-white/);
+    // The classic card still uses the same shared logic.
+    expect(card.slice(card.indexOf("export default function PaymentRecoveryCard("), card.indexOf("export function CompactPaymentRecoveryCard("))).toContain("const card = usePaymentRecoveryCard(msg);");
+    expect(src("client/src/pages/command-chat-exact-live.css")).toContain(".ccc-live .ccc-live-system-card.is-ready{");
   });
 
   it("the card shows the newer of its saved copy and its last check", async () => {

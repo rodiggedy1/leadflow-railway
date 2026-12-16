@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, CreditCard, Loader2, RotateCcw, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -41,7 +41,8 @@ export function newerPaymentRecoveryMeta(a: Meta | null, b: Meta | null): Meta |
   return b;
 }
 
-export default function PaymentRecoveryCard({ msg, onDismiss }: { msg: CardMessage; onDismiss: () => void }) {
+/** Everything the card does (shared by the classic card and the compact card on the main Command Chat page). */
+function usePaymentRecoveryCard(msg: CardMessage) {
   const utils = trpc.useUtils();
   const stored = parsePaymentRecoveryMeta(msg.metadata);
   // The card keeps itself up to date while shown (new card saved, settled elsewhere, cancelled, $0).
@@ -83,9 +84,16 @@ export default function PaymentRecoveryCard({ msg, onDismiss }: { msg: CardMessa
     try { await navigator.clipboard.writeText(link.url); toast.success("Card link copied. Nothing was sent: paste it into your message to the customer."); }
     catch { window.prompt("Copy this card link (nothing was sent):", link.url); }
   };
-
-  const tone = done ? { border: "border-slate-300", head: "bg-slate-500", body: "bg-slate-50" } : ready ? { border: "border-emerald-500", head: "bg-emerald-600", body: "bg-emerald-50" } : { border: "border-red-400", head: "bg-red-600", body: "bg-red-50" };
   const what = meta.target.kind === "visit" ? `Cleaning ${meta.visitDate ? dayLabel(meta.visitDate) : ""}${check.data?.visitStatus ? ` · ${check.data.visitStatus}` : ""}` : meta.target.jobLabel ?? "Payments page hold";
+  return { meta, done, ready, amountCents, busy, retry, copyCardLink, cardLinkPending: cardLink.isPending, what };
+}
+
+export default function PaymentRecoveryCard({ msg, onDismiss }: { msg: CardMessage; onDismiss: () => void }) {
+  const card = usePaymentRecoveryCard(msg);
+  if (!card) return null;
+  const { meta, done, ready, amountCents, busy, retry, copyCardLink, what } = card;
+  const cardLink = { isPending: card.cardLinkPending };
+  const tone = done ? { border: "border-slate-300", head: "bg-slate-500", body: "bg-slate-50" } : ready ? { border: "border-emerald-500", head: "bg-emerald-600", body: "bg-emerald-50" } : { border: "border-red-400", head: "bg-red-600", body: "bg-red-50" };
 
   return <div className="flex justify-start" data-payment-recovery-card={msg.id}>
     <div className={`max-w-[85%] rounded-xl overflow-hidden border shadow-sm ${tone.border}`}>
@@ -112,5 +120,34 @@ export default function PaymentRecoveryCard({ msg, onDismiss }: { msg: CardMessa
           </div>}
       </div>
     </div>
+  </div>;
+}
+
+/**
+ * The same card on the main Command Chat page (/admin/command-chat), drawn in that page's own alert-card style
+ * (owner, 2026-12-16: the light card was too big and didn't match). Same data and the same actions; the booking's
+ * card link (Copy / Send by text with review) opens under the card only when "Card link" is pressed.
+ */
+export function CompactPaymentRecoveryCard({ msg, time, onDismiss }: { msg: CardMessage; time: string; onDismiss: () => void }) {
+  const card = usePaymentRecoveryCard(msg);
+  const [linkOpen, setLinkOpen] = useState(false);
+  if (!card) return null;
+  const { meta, done, ready, amountCents, busy, retry, copyCardLink, what } = card;
+  const target = meta.target;
+  return <div className={`ccc-live-system-card ccc-live-payrec ${done ? "is-closed" : ready ? "is-ready" : "is-urgent"}`} role="note" data-payment-recovery-card={msg.id}>
+    <header>{done ? <CheckCircle2 /> : <CreditCard />}<strong>{done ? "Payment declined · closed" : ready ? "New card added · ready to retry" : "Payment declined"} · {money(amountCents)}</strong><time>{time}</time>
+      <button type="button" className="ccc-live-payrec-x" title="Dismiss" aria-label="Dismiss" onClick={onDismiss}><X /></button></header>
+    <p>{meta.customerName || meta.customerPhone} · {what}{meta.publicBookingNumber ? ` · ${meta.publicBookingNumber}` : ""}</p>
+    <p className="is-declined">{cardLabel(meta.declinedCard)} declined: {meta.failure}{meta.declines > 1 ? ` (${meta.declines} times)` : ""}</p>
+    {meta.newCard && <p className="is-new">New card {cardLabel(meta.newCard)} · added {new Date(meta.newCard.seenAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
+    {done ? <p>{OUTCOME[done.outcome]} · {done.by}</p>
+      : <div className="ccc-live-payrec-actions">
+        <button type="button" className={ready ? "is-primary" : ""} disabled={busy || amountCents < 50} onClick={() => void retry()}>{busy ? <Loader2 className="animate-spin" /> : <RotateCcw />}Retry {money(amountCents)}</button>
+        {target.kind === "payments_page"
+          ? <button type="button" disabled={card.cardLinkPending} onClick={() => void copyCardLink()}>Copy card link</button>
+          : <button type="button" aria-expanded={linkOpen} onClick={() => setLinkOpen(open => !open)}>Card link</button>}
+        <a href={target.kind === "visit" ? "/admin/bookings" : "/admin/payments"} target="_blank" rel="noreferrer">{target.kind === "visit" ? "Booking CRM" : "Payments"}</a>
+      </div>}
+    {!done && linkOpen && target.kind === "visit" && <div className="ccc-live-payrec-link"><BookingPaymentLinkActions bookingId={target.bookingId} /></div>}
   </div>;
 }

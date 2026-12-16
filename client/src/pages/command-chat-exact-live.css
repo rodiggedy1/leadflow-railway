@@ -590,6 +590,28 @@
 .ccc-live .ccc-live-system-card header time{margin-left:auto;color:#8e877a;font-size:11px}
 .ccc-live .ccc-live-system-card p{margin:4px 0 0 23px;color:#c9c2b3;font-size:12px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
 .ccc-live .ccc-live-system-card blockquote{display:-webkit-box;margin:6px 0 0 23px;padding:0 0 0 9px;overflow:hidden;border-left:2px solid #555048;color:#a59f92;font-size:12px;font-style:italic;line-height:1.4;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+/* Payment declined card (owner, 2026-12-16): the alert card above, with a green "ready" and a muted "closed" look and small buttons. */
+.ccc-live .ccc-live-system-card.is-ready{border-color:#2c4636;border-left-color:#3fb27f;background:#1a221d}
+.ccc-live .ccc-live-system-card.is-ready header svg{color:#56d39a}
+.ccc-live .ccc-live-system-card.is-ready header strong{color:#d4f5e3}
+.ccc-live .ccc-live-system-card.is-closed{border-left-color:#5c5c63;background:#1f1f22}
+.ccc-live .ccc-live-system-card.is-closed header svg{color:#8e8e96}
+.ccc-live .ccc-live-payrec header .ccc-live-payrec-x{display:inline-grid;place-items:center;width:20px;height:20px;margin-left:2px;padding:0;border:0;border-radius:5px;background:transparent;color:#8e877a;cursor:pointer}
+.ccc-live .ccc-live-payrec header .ccc-live-payrec-x:hover{background:#2e2b25;color:#f3efe6}
+.ccc-live .ccc-live-payrec header .ccc-live-payrec-x svg{width:13px;height:13px;color:inherit}
+.ccc-live .ccc-live-payrec p.is-declined{color:#f0a19b}
+.ccc-live .ccc-live-payrec p.is-new{color:#7fdcae}
+.ccc-live .ccc-live-payrec-actions{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0 23px}
+.ccc-live .ccc-live-payrec-actions button,.ccc-live .ccc-live-payrec-actions a{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border:1px solid #3d3a34;border-radius:7px;background:#2a2824;color:#e6e0d3;font-family:inherit;font-size:12px;font-weight:600;line-height:1;text-decoration:none;cursor:pointer;box-sizing:border-box}
+.ccc-live .ccc-live-payrec-actions button:hover,.ccc-live .ccc-live-payrec-actions a:hover{border-color:#57524a;background:#33302b}
+.ccc-live .ccc-live-payrec-actions button.is-primary{border-color:#2f8f63;background:#2f8f63;color:#fff}
+.ccc-live .ccc-live-payrec-actions button.is-primary:hover{background:#38a372}
+.ccc-live .ccc-live-payrec-actions button:disabled{opacity:.5;cursor:not-allowed}
+.ccc-live .ccc-live-payrec-actions svg{width:13px;height:13px}
+.ccc-live .ccc-live-payrec-link{margin:6px 0 0 23px;color:#c9c2b3;font-size:12px}
+.ccc-live .ccc-live-payrec-link .bpl-actions{margin-top:2px}
+.ccc-live .ccc-live-payrec-link .bcr-visit-payment{margin:0;padding:0}
+.ccc-live .ccc-live-payrec-link .bcr-defaults-note{margin:6px 0 0;color:#8e877a;font-size:11px}
 
 /* Command Chat background (owner-approved 2026-12-12): faint cleaning doodles (sparkles, houses, spray bottles, keys, buckets,
    brooms, calendars, gloves, check marks, bubbles) behind the messages, like WhatsApp. One small built-in drawing, nothing to
