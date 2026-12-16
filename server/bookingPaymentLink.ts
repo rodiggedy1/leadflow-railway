@@ -123,17 +123,17 @@ export async function paymentLinkState(db: Db, bookingId: number, now = new Date
 
 // ── Staff: create (or reuse) and send ─────────────────────────────────────────
 export function paymentLinkMessage(customerName: string, url: string): string {
-  // The existing, approved card-link text (Command chat / booking hand-off), unchanged.
+  // Booking CRM "Send by text" default (owner-approved wording, 2026-12-16). Staff can still edit it before sending.
   const firstName = customerName.trim().split(/\s+/)[0] || "there";
   return [
     `Hi ${firstName}! 👋`,
-    `Everything's all set for your service, we just need a card on file before the day of service via our secure Stripe link (Keeps things super simple and it's so our crew doesn't have to travel around the DC area with loads of cash): ${url}`,
+    `Your bank declined the card we have on file for your upcoming cleaning. It happens, and is often just a bank security check. We need a working card on file to keep your booking on the schedule, so please add one here: ${url}`,
     "",
     "🔒 100% secure – no one on our team sees your card info",
     "✅ Pre-auth only – you're NOT charged until after service.",
     "💳 Your card is not saved on our servers and is processed by Stripe.",
     "",
-    "Reply if you have any questions! Look forward to seeing you soon and it has been lovely chatting with you.  🧹✨",
+    "Thanks so much, we can't wait to see you! 🧹✨",
   ].join("\n");
 }
 
