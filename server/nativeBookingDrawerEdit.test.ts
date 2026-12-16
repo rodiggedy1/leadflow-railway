@@ -58,7 +58,7 @@ describe("native booking drawer commercial edits", () => {
       "onDraftChange",
       "displayedFirstCleaningTotalCents",
       "displayedExtras",
-      "Save booking updates",
+      "Save changes",
     ])
       expect(page + amountEditor).toContain(marker);
     expect(amountEditor).toContain("This job only");
@@ -66,7 +66,7 @@ describe("native booking drawer commercial edits", () => {
     expect(amountEditor).toContain("trpc.bookings.updateManualAmount.useMutation");
     expect(amountEditor).not.toContain("Save amount");
     expect(amountEditor).not.toContain("bcr-native-amount-save");
-    expect(amountEditor).toContain("Use Save booking updates below");
+    expect(amountEditor).toContain("Use Save changes below");
     expect(amountEditor).toContain("No payment is charged or refunded");
     expect(amountEditor).toContain("NativeBookingAmountSaveControl");
     expect(amountEditor).toContain("saveControlRef.current = control");
@@ -98,8 +98,12 @@ describe("native booking drawer commercial edits", () => {
     expect(footer).toContain("amountControl.dirty && !amountControl.canSave");
     expect(footer).toContain("model.bookingSavePending");
     expect(footer).toContain("model.detailQuery.isFetching");
-    expect(footer).toContain("const detailsChanged =");
-    expect(footer).toContain("model.updateActiveBookingDetails");
+    // One "Save changes" (owner, 2026-12-16): the change check sits above the footer; the footer hands the extras/price
+    // to the model's one save, which saves them with updateActiveBookingDetails before any new date/time.
+    expect(page).toContain("const detailsChanged = activeCommercialDraft ?");
+    expect(footer).toContain("detailsChanged,");
+    expect(footer).toContain("model.saveDrawerChanges({");
+    expect(workspace).toContain("before: details ? () => updateActiveBookingDetails(...details)");
     expect(footer).toContain("beforeSubmit: amountControl.dirty");
     expect(footer).toContain("amountControl.save({ deferRefresh: true })");
     expect(footer).toContain('className="bcr-cancel-booking"');
@@ -131,7 +135,7 @@ describe("native booking drawer commercial edits", () => {
     for (const marker of [
       "<BookingPaymentActions", "<PortalRequestPaymentActions", "<BookingTeamMagicLink",
       "<BookingPayrollPanel active={active} model={model}", "onClick={model.copyCustomerMagicLink}",
-      "onSave={saveReschedule}", "model.updateActiveRecordSchedule({", "onClick={onCancel ?? model.cancelActiveRecord}",
+      "onDone={() => closeReschedule(true)}", "model.saveDrawerChanges({", "onClick={onCancel ?? model.cancelActiveRecord}",
       "totalCents={active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents}",
       "holdTotalCents={active.firstCleaningTotalCents}",
     ]) expect(page).toContain(marker);

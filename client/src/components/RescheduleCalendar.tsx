@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 
 /**
  * Reschedule window body (owner, 2026-12-16): a month calendar with large day buttons, the usual start times plus a
- * custom time, a "from → to" line and one Save button. It only shows and picks; the drawer saves.
+ * custom time, a "from → to" line and a Done button. It only picks: the drawer's one "Save changes" saves (owner,
+ * 2026-12-16: one save button, at the bottom of the drawer).
  */
 export const RESCHEDULE_TIMES = ["08:30", "10:30", "12:30", "14:30", "16:30"] as const;
 
@@ -44,10 +45,7 @@ export function RescheduleCalendar({
   currentTime,
   onDate,
   onTime,
-  onSave,
-  saving,
-  saved,
-  error,
+  onDone,
   today = todayInNewYork(),
 }: {
   date: string;
@@ -57,10 +55,8 @@ export function RescheduleCalendar({
   currentTime: string;
   onDate: (value: string) => void;
   onTime: (value: string) => void;
-  onSave: () => void;
-  saving: boolean;
-  saved: boolean;
-  error: string | null;
+  /** Keeps the pick and closes the window. */
+  onDone: () => void;
   today?: string;
 }) {
   const start = isDate(date) ? date : isDate(currentDate) ? currentDate : today;
@@ -121,7 +117,6 @@ export function RescheduleCalendar({
           </label>
         </div>
       </div>
-      {error && <p className="bcr-rs-error" role="alert">{error}</p>}
       <div className="bcr-rs-summary">
         <div>
           {changed ? <>
@@ -129,12 +124,10 @@ export function RescheduleCalendar({
             <div className="bcr-rs-to">→ {rescheduleWhenLabel(date, time)}</div>
           </> : <>
             <div className="bcr-rs-to">{rescheduleWhenLabel(date || currentDate, time || currentTime)}</div>
-            <div className="bcr-rs-hint">{saved ? "Saved" : "Pick a new day or time"}</div>
+            <div className="bcr-rs-hint">Pick a new day or time</div>
           </>}
         </div>
-        <button type="button" className={`bcr-rs-save${saved ? " bcr-rs-saved" : ""}`} disabled={saved || saving || !changed} onClick={onSave}>
-          {saved ? "✓ Saved" : saving ? "Saving…" : "Save new date & time"}
-        </button>
+        <button type="button" className="bcr-rs-save" onClick={onDone}>Done</button>
       </div>
     </div>
   );

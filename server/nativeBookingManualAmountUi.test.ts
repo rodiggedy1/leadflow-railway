@@ -138,6 +138,10 @@ function drawerHarness(selection: any, commercialDraft: any = null) {
     scheduleSavePending: false, bookingSavePending: false, cancellationPending: false, updateActiveBookingDetails: vi.fn(),
     copyCustomerMagicLink: vi.fn(), cancelActiveRecord: vi.fn(), updateActiveRecordSchedule: vi.fn(),
     refreshBookingAndFunnelQueries: vi.fn(), teamPortalLinkVersion: { current: 0 },
+    // One "Save changes" (owner, 2026-12-16): the drawer hands extras/price to saveDrawerChanges, which (in the app) saves
+    // them with updateActiveBookingDetails; here it calls that mock directly so the extras/price arguments can be checked.
+    scheduleDirty: false, resetReschedule: vi.fn(), setActiveKey: vi.fn(), setRescheduleDate: vi.fn(), setRescheduleTime: vi.fn(),
+    saveDrawerChanges: vi.fn((changes: any) => { if (changes.details) (model.updateActiveBookingDetails as any)(...changes.details); }),
   };
   const icon = () => React.createElement("svg");
   const commercialType = (props: any) => React.createElement("commercial-editor", props);
@@ -146,7 +150,9 @@ function drawerHarness(selection: any, commercialDraft: any = null) {
   runInNewContext(compile(`${componentSource("BookingDetailDrawer")}\nexports.Drawer = BookingDetailDrawer;`), {
     module, exports: module.exports, React, ...runtime.hooks,
     NativeBookingCommercialEditor: commercialType, ...components,
-    ...Object.fromEntries(["CalendarDays", "MapPin", "CreditCard", "ImageIcon", "Loader2", "Copy", "MessageCircle", "X", "Pencil", "Phone", "Mail", "Link2"].map(name => [name, icon])),
+    ...Object.fromEntries(["CalendarDays", "MapPin", "CreditCard", "ImageIcon", "Loader2", "Copy", "MessageCircle", "X", "Pencil", "Phone", "Mail", "Link2", "Check"].map(name => [name, icon])),
+    rescheduleWhenLabel: (date: string, time: string) => `${date} ${time}`,
+    setTimeout, clearTimeout,
     openedAppointment: () => null, labelStatus: (value: string) => value, labelRecurrence: (value: string) => value,
     displayDate: (value: string) => value, displayTime: (value: string) => value,
     labelPaymentMethod: (value: string) => value, avatarColorFor: () => "#353535", initialsFor: () => "ST",
@@ -178,7 +184,7 @@ describe("native booking manual amount editor", () => {
     expect(h.mutation.mutateAsync).not.toHaveBeenCalled(); expect(h.uuid).not.toHaveBeenCalled();
     expect(h.useMutation).toHaveBeenCalledWith({ retry: false });
     expect(elements(tree).filter(node => node.type === "button")).toHaveLength(0);
-    expect(text(tree)).toContain("Use Save booking updates below");
+    expect(text(tree)).toContain("Use Save changes below");
     expect(text(tree)).not.toContain("Save amount");
     expect(h.controller()).toMatchObject({ dirty: false, canSave: true });
     expect(h.onSaveStateChange).toHaveBeenLastCalledWith({ identity: h.controller().identity, dirty: false, canSave: true });
@@ -477,7 +483,7 @@ describe("separate legacy commercial draft and native amount display", () => {
     const h = drawerHarness(drawerActive, rawDraft);
     const tree = h.render(); const serviceTitle = elements(tree).find(node => node.props.className === "bcr-v10-service-price")!;
     expect(text(serviceTitle)).toContain("$175"); expect(text(serviceTitle)).not.toContain("$260");
-    button(tree, "Save booking updates").props.onClick();
+    button(tree, "Save changes").props.onClick();
     expect(h.model.updateActiveBookingDetails).toHaveBeenCalledWith({ extras: [], firstCleaningTotalCents: 26000 }, { detailsChanged: true, beforeSubmit: undefined });
   });
 
@@ -487,11 +493,11 @@ describe("separate legacy commercial draft and native amount display", () => {
     const control = { identity: amountIdentity(drawerActive), dirty: true, canSave: true, save: vi.fn(async () => true) };
     h.setAmountControl(control);
     const tree = h.render();
-    expect(elements(tree).filter(node => node.type === "button" && text(node) === "Save booking updates")).toHaveLength(1);
+    expect(elements(tree).filter(node => node.type === "button" && text(node) === "Save changes")).toHaveLength(1);
     expect(button(tree, "Save amount")).toBeUndefined();
     expect(h.model.updateActiveBookingDetails).not.toHaveBeenCalled(); expect(control.save).not.toHaveBeenCalled();
-    expect(button(tree, "Save booking updates").props.disabled).toBe(false);
-    button(tree, "Save booking updates").props.onClick();
+    expect(button(tree, "Save changes").props.disabled).toBe(false);
+    button(tree, "Save changes").props.onClick();
     expect(h.model.updateActiveBookingDetails).toHaveBeenCalledTimes(1);
     expect(h.model.updateActiveBookingDetails).toHaveBeenCalledWith({ extras: [], firstCleaningTotalCents: draft.firstCleaningTotalCents }, { detailsChanged, beforeSubmit: expect.any(Function) });
     expect(control.save).not.toHaveBeenCalled();
@@ -504,7 +510,7 @@ describe("separate legacy commercial draft and native amount display", () => {
     const h = drawerHarness(drawerActive);
     const first = { identity: amountIdentity(drawerActive), dirty: true, canSave: true, save: vi.fn(async () => false) };
     const next = { identity: "next:72", dirty: true, canSave: true, save: vi.fn(async () => true) };
-    h.setAmountControl(first); button(h.render(), "Save booking updates").props.onClick();
+    h.setAmountControl(first); button(h.render(), "Save changes").props.onClick();
     const beforeSubmit = h.model.updateActiveBookingDetails.mock.calls[0][1].beforeSubmit;
     h.setAmountControl(next);
     expect(await beforeSubmit()).toBe(false);
@@ -515,7 +521,7 @@ describe("separate legacy commercial draft and native amount display", () => {
     const extras = [{ id: "synthetic-extra", label: "Synthetic extra", quantity: 2 }];
     const h = drawerHarness(drawerActive, { bookingKey: active.key, firstCleaningTotalCents: 26000, extras, companyNotes: "Draft note", isSaveable: true });
     const control = { identity: amountIdentity(drawerActive), dirty: false, canSave: true, save: vi.fn() };
-    h.setAmountControl(control); button(h.render(), "Save booking updates").props.onClick();
+    h.setAmountControl(control); button(h.render(), "Save changes").props.onClick();
     expect(h.model.updateActiveBookingDetails).toHaveBeenCalledWith({ extras: [{ id: "synthetic-extra", quantity: 2 }], firstCleaningTotalCents: 26000 }, { detailsChanged: true, beforeSubmit: undefined });
     expect(control.save).not.toHaveBeenCalled();
   });
@@ -523,35 +529,60 @@ describe("separate legacy commercial draft and native amount display", () => {
   it("does not treat extras order or trimmed existing notes as a commercial change", () => {
     const extras = [{ id: "a", label: "Extra A", quantity: 1 }, { id: "b", label: "Extra B", quantity: 2 }];
     const h = drawerHarness({ ...drawerActive, extras, companyNotes: " Original note " }, { bookingKey: active.key, firstCleaningTotalCents: 22000, extras: [...extras].reverse(), companyNotes: "Original note", isSaveable: true });
-    button(h.render(), "Save booking updates").props.onClick();
-    expect(h.model.updateActiveBookingDetails.mock.calls[0][1]).toEqual({ detailsChanged: false, beforeSubmit: undefined });
+    // Nothing really changed, so Save changes stays greyed out and saves nothing (owner, 2026-12-16).
+    expect(button(h.render(), "Save changes").props.disabled).toBe(true);
+    button(h.render(), "Save changes").props.onClick();
+    expect(h.model.saveDrawerChanges).toHaveBeenCalledWith({ details: undefined, onSaved: expect.any(Function) });
+    expect(h.model.updateActiveBookingDetails).not.toHaveBeenCalled();
   });
 
   it("blocks the footer for an invalid dirty amount and does not submit without a controller", () => {
     const h = drawerHarness(drawerActive);
     const invalid = { identity: amountIdentity(drawerActive), dirty: true, canSave: false, save: vi.fn() };
     h.setAmountControl(invalid);
-    expect(button(h.render(), "Save booking updates").props.disabled).toBe(true);
-    button(h.render(), "Save booking updates").props.onClick();
+    expect(button(h.render(), "Save changes").props.disabled).toBe(true);
+    button(h.render(), "Save changes").props.onClick();
     expect(h.model.updateActiveBookingDetails).not.toHaveBeenCalled(); expect(invalid.save).not.toHaveBeenCalled();
-    h.setAmountControl(null); button(h.render(), "Save booking updates").props.onClick();
+    h.setAmountControl(null); button(h.render(), "Save changes").props.onClick();
     expect(h.model.updateActiveBookingDetails).not.toHaveBeenCalled();
   });
 
   it("rejects a controller whose authoritative booking identity no longer matches the drawer", () => {
     const h = drawerHarness(drawerActive);
     const stale = { identity: amountIdentity({ ...active, manualAmountRevision: 2 }), dirty: true, canSave: true, save: vi.fn() };
-    h.setAmountControl(stale); button(h.render(), "Save booking updates").props.onClick();
+    h.setAmountControl(stale); button(h.render(), "Save changes").props.onClick();
     expect(h.model.updateActiveBookingDetails).not.toHaveBeenCalled(); expect(stale.save).not.toHaveBeenCalled();
   });
 
-  // One save for date and time (owner, 2026-12-16): the footer no longer saves the Reschedule window's date/time, so an
-  // empty date or time there no longer disables it.
-  it.each(["missingDate", "missingTime"])("the footer does not depend on the Reschedule window (%s)", reason => {
+  // One "Save changes" (owner, 2026-12-16): greyed out until something changes; a new date/time from the Reschedule
+  // window turns it on and it saves that with the extras/price; once saved the drawer closes with a short note.
+  it("Save changes is greyed out until something changes", () => {
     const h = drawerHarness(drawerActive);
-    if (reason === "missingDate") h.model.rescheduleDate = ""; else h.model.rescheduleTime = "";
-    const footerButton = elements(h.render()).find(node => node.props.className === "bcr-save-changes")!;
-    expect(footerButton.props.disabled).toBe(false);
+    expect(elements(h.render()).filter(node => node.props.className === "bcr-save-changes")).toHaveLength(1);
+    expect(button(h.render(), "Save changes").props.disabled).toBe(true);
+    h.model.scheduleDirty = true;
+    expect(button(h.render(), "Save changes").props.disabled).toBe(false);
+  });
+  it("a new date/time alone: Save changes saves it, then closes the drawer and shows a Saved note", () => {
+    const h = drawerHarness(drawerActive);
+    h.model.scheduleDirty = true; h.model.rescheduleDate = "2026-12-18"; h.model.rescheduleTime = "08:30";
+    button(h.render(), "Save changes").props.onClick();
+    expect(h.model.saveDrawerChanges).toHaveBeenCalledWith({ details: undefined, onSaved: expect.any(Function) });
+    expect(h.model.updateActiveBookingDetails).not.toHaveBeenCalled();
+    expect(h.model.setActiveKey).not.toHaveBeenCalled();
+    h.model.saveDrawerChanges.mock.calls[0][0].onSaved();
+    expect(h.model.setActiveKey).toHaveBeenCalledWith(null);
+    h.model.active = null;
+    const note = elements(h.render()).find(node => node.props.className === "bcr-saved-note")!;
+    expect(text(note)).toContain("Saved");
+    expect(text(note)).toContain("moved to 2026-12-18 08:30");
+  });
+  it("a new date/time and an extras/price change are saved by the same one click", () => {
+    const h = drawerHarness(drawerActive, { bookingKey: active.key, firstCleaningTotalCents: 26000, extras: [], isSaveable: true });
+    h.model.scheduleDirty = true;
+    button(h.render(), "Save changes").props.onClick();
+    expect(h.model.saveDrawerChanges).toHaveBeenCalledTimes(1);
+    expect(h.model.saveDrawerChanges.mock.calls[0][0].details[0]).toEqual({ extras: [], firstCleaningTotalCents: 26000 });
   });
   it.each(["scheduleSavePending", "bookingSavePending", "detailFetching", "invalidDraft"])("keeps the footer disabled for %s", reason => {
     const h = drawerHarness(drawerActive);
@@ -560,6 +591,7 @@ describe("separate legacy commercial draft and native amount display", () => {
     else if (reason === "missingDate") h.model.rescheduleDate = "";
     else if (reason === "missingTime") h.model.rescheduleTime = "";
     else h.model[reason as "scheduleSavePending" | "bookingSavePending"] = true;
+    h.model.scheduleDirty = reason !== "invalidDraft";   // something to save, so only the reason greys it out
     const footerButton = elements(h.render()).find(node => node.props.className === "bcr-save-changes")!;
     expect(footerButton.props.disabled).toBe(true);
     if (reason === "bookingSavePending") expect(text(footerButton)).toBe("Saving…");
@@ -579,17 +611,20 @@ describe("separate legacy commercial draft and native amount display", () => {
     expect(payroll.props.active).toBe(h.model.active); expect(payroll.props.model).toBe(h.model);
     expect(button(tree, "Copy portal link").props.onClick).toBe(h.model.copyCustomerMagicLink);
     expect(button(tree, "Cancel booking").props.onClick).toBe(h.model.cancelActiveRecord);
-    // Reschedule window (owner, 2026-12-16): the calendar's Save runs the same model save, with its own result callbacks.
+    // Reschedule window (owner, 2026-12-16): Done only keeps the pick; nothing is saved until "Save changes".
     const calendar = elements(tree).find(node => node.type === h.components.RescheduleCalendar)!;
-    calendar.props.onSave();
-    expect(h.model.updateActiveRecordSchedule).toHaveBeenCalledWith({ onSaved: expect.any(Function), onFailed: expect.any(Function) });
+    calendar.props.onDone();
+    expect(h.model.updateActiveRecordSchedule).not.toHaveBeenCalled(); expect(h.model.saveDrawerChanges).not.toHaveBeenCalled();
     expect(h.model.copyCustomerMagicLink).not.toHaveBeenCalled(); expect(h.model.cancelActiveRecord).not.toHaveBeenCalled();
   });
 
   it.each(["leadflow", "funnel", "portal"])("keeps native commercial/amount controls absent from %s drawer", source => {
     const h = drawerHarness({ ...active, source, status: "confirmed", serviceName: "Synthetic cleaning", specialRequestNotes: [], customerName: "Synthetic customer", publicNumber: "SYN-71", assignedTeamName: null, bedrooms: 1, bathrooms: 1 });
     expect(elements(h.render()).some(node => node.type === h.commercialType)).toBe(false);
-    expect(button(h.render(), "Save booking updates")).toBeUndefined();
+    // These records have no extras/price editor; their one Save changes saves a new date/time only.
+    expect(button(h.render(), "Save changes").props.disabled).toBe(true);
+    h.model.scheduleDirty = true; button(h.render(), "Save changes").props.onClick();
+    expect(h.model.saveDrawerChanges).toHaveBeenCalledWith({ details: undefined, onSaved: expect.any(Function) });
   });
 
   it("does not introduce old details, schedule, payment, provider or messaging mutations into the amount component", () => {
