@@ -281,6 +281,13 @@ async function slackChatAction<T>(action: () => Promise<T>): Promise<T> {
 }
 
 export const opsChatRouter = router({
+  /** Command Chat's team-availability icon (owner, 2026-12-16): days off / available / start times read from cleaners'
+   * texts in the last 14 days, newest first. Read-only. */
+  teamAvailabilityNotes: opsChatProcedure.query(async () => {
+    const db = await (await import("./db")).getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable." });
+    return (await import("./instinct/cleanerNotices")).listTeamAvailabilityNotes(db);
+  }),
   // ── Command Chat, Slack-style basics (owner-approved 2026-12-12) ─────────────────────────────────────────
   /** Who the page is signed in as, for showing Edit/Delete and the private-message list. */
   chatIdentity: opsChatProcedure.query(async ({ ctx }) => {

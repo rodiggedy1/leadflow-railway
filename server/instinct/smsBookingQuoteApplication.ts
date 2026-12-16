@@ -6,6 +6,7 @@ import type { createSmsBookingQuoteStore } from "./smsBookingQuoteStore";
 import type { SmsQuoteBooking } from "./smsQuoteBooking";
 import type { CustomerSmsClaim } from "./claudeCustomerTasksStore";
 import { appendBookingQuoteFollowup } from "./callBookingQuoteTask";
+import { textBookingCheckTask } from "./textBookingCardCheck";
 import { quoteNotSentNote, withDroppedNote, withoutQuotePromise } from "./lenientReply";
 
 const preparationSchema = z.object({
@@ -52,9 +53,12 @@ export function createSmsBookingQuotePlanPreparer(store: Store, nowMs: () => num
     }
     if (prepared.linkCreated) onLinkPrepared?.();
     if (prepared.booking) onBooked?.(prepared.booking);
-    const task = prepared.linkIncluded
-      ? appendBookingQuoteFollowup(plan.task, claim.binding.inboundText)
-      : plan.task;
+    // Text bookings (owner, 2026-12-16, option A): the booking is already made when the link goes out, so staff get a task only
+    // for a cleaning today or tomorrow (check a team is free and the card gets added). Later cleanings get one only if no card
+    // was added 3 hours after booking (textBookingCardCheck). A link without a booking keeps the follow-up as before.
+    const task = !prepared.linkIncluded ? plan.task
+      : prepared.booking ? textBookingCheckTask(plan.task, claim.binding.inboundText, prepared.booking, nowMs())
+      : appendBookingQuoteFollowup(plan.task, claim.binding.inboundText);
     return customerReplyPlanSchema.parse({ replyText: prepared.planReplyText, task });
   };
 }

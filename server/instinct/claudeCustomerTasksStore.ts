@@ -11,7 +11,7 @@ import {
 import type { getDb } from "../db";
 import { normalizePhone } from "../utils/phone";
 import { customerSmsFailureDetailsSchema, type CustomerSmsFailureDetails } from "./claudeCustomerSmsFailure";
-import { customerSmsContextHash, customerSmsEnvelopes, customerSmsIds, customerSmsTurnAfter } from "./customerSmsFreshness";
+import { customerSmsContextHash, customerSmsEnvelopes, customerSmsHistory, customerSmsIds, customerSmsTurnAfter } from "./customerSmsFreshness";
 import { attachProposedBookingAction } from "./claudeBookingActions";
 import type { UnverifiedLineIdentity } from "./claudeCustomerSms";
 
@@ -228,6 +228,26 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
     }
     return rows(await tx.execute(sql`SELECT id FROM sms_opt_outs WHERE phone = ${binding.fromPhone}`)).length === 0;
   }
+  /** The provider id of a text this same customer sent after this one, on this same line, or null. Locks the
+   * conversation row like fresh(). Staff, Instinct and system texts never count: only the customer's own newer text. */
+  async function newerCustomerText(tx: Tx, binding: CustomerSmsBinding): Promise<string | null> {
+    const [session] = rows(await tx.execute(sql`SELECT * FROM conversation_sessions WHERE id = ${binding.sessionId} FOR UPDATE`));
+    if (!session || normalizePhone(session.leadPhone) !== binding.fromPhone) return null;
+    const history = customerSmsHistory(session.messageHistory);
+    if (!history) return null;
+    const anchor = history.find(turn => isInbound(turn) && ids(turn).includes(binding.providerMessageId));
+    if (!anchor) return null;
+    for (const turn of history) {
+      if (turn === anchor || !isInbound(turn) || !customerSmsTurnAfter(history, turn, anchor)) continue;
+      const turnIds = ids(turn);
+      if (!turnIds.length || turnIds.includes(binding.providerMessageId)) continue;
+      const parts = customerSmsEnvelopes(turn);
+      if (parts.some(part => ["phoneNumberId", "receivingPhoneNumberId"].some(field => part[field] != null && part[field] !== binding.receivingPhoneNumberId))) continue;
+      if (parts.some(part => ["from", "fromPhone", "customerPhone"].some(field => part[field] != null && normalizePhone(part[field]) !== binding.fromPhone))) continue;
+      return turnIds[0];
+    }
+    return null;
+  }
   /** Why a failure review must still be skipped: the conversation no longer belongs to this customer, or the customer
    * opted out (conversation flag, opt-out list or a STOP text). Locks the conversation row like fresh(). */
   async function reviewBlock(tx: Tx, binding: CustomerSmsBinding): Promise<string | null> {
@@ -398,12 +418,25 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
       const draft = await receipt(tx, claim);
       if (draft.outboundOpenPhoneId || draft.sentAt || ["SENT", "DELIVERED"].includes(draft.status)) return { skipped: "REPLY_SENT" };
       if (draft.dismissedAt || draft.dismissedBy) return { skipped: "ATTEMPT_DISMISSED_BY_STAFF" };
-      // A newer customer text or a later reply no longer hides a failed attempt: staff must know. Only an opt-out
-      // (or a conversation that no longer belongs to this customer) skips it.
+      // A later reply no longer hides a failed attempt: staff must know. Only an opt-out (or a conversation that no
+      // longer belongs to this customer) skips it, plus the F2 case below (a stale drop superseded by a newer text).
       const blocked = uncertain ? null : await reviewBlock(tx, claim.binding);
       if (blocked) return { skipped: blocked };
       const state = decode(draft.capabilityResult) ?? {};
       if (state.failureReviewRecorded === true && (!uncertain || state.failureReviewCode === "SUBMISSION_UNCERTAIN")) return { skipped: "REVIEW_ALREADY_RECORDED" };
+      // Owner-approved 2026-12-16 (AI Improvement Review, fix F2): a reply dropped only because the same person's newer
+      // text arrived is not a failure. That newer text is answered on its own, and gets its own review task if its reply
+      // fails. Every other stop (staff reply, changed line, changed history with no newer text, config) still reaches staff.
+      if (!uncertain && draft.status === "DISMISSED" && draft.errorCode === "STALE_CUSTOMER_MESSAGE") {
+        const newer = await newerCustomerText(tx, claim.binding);
+        if (newer) {
+          const skippedState = { ...state, failureReviewSkipped: "SUPERSEDED_BY_NEWER_TEXT", supersededByMessageId: newer };
+          const saved = header(await tx.execute(sql`UPDATE madison_sms_drafts SET capabilityResult = ${JSON.stringify(skippedState)},
+            updatedAt = NOW(3) WHERE id = ${claim.draftId} AND capability = ${capability}`));
+          if (saved.affectedRows !== 1) throw new Error("CUSTOMER_REPLY_FAILURE_REVIEW_SAVE_FAILED");
+          return { skipped: "SUPERSEDED_BY_NEWER_TEXT" };
+        }
+      }
       let task = await replyTask(tx, draft, claim);
       let id = task?.id ?? null;
       if (!task) {

@@ -1194,8 +1194,13 @@ describe("SMS booking quote original intake gates, atomic rollback and submissio
     expect(h.state().drafts[0].status).toBe("DISMISSED"); expect(h.state().funnels).toEqual([]); expect(h.quoteRows()).toEqual([]); expect(h.send).not.toHaveBeenCalled();
     if (change === "config-changed") expectUnsubmittedFailureReview(h, input, "CONFIG_CHANGED");
     else if (["global-optout", "session-optout", "phone-changed"].includes(change)) expect(h.state().cards).toEqual([]);
-    else {
-      // A newer text, a reply, a changed line or changed history no longer hides the stopped attempt.
+    else if (change === "new-inbound") {
+      // Owner-approved 2026-12-16 (fix F2): the same person's newer text supersedes the stopped attempt; that newer text
+      // is answered on its own, so no review task is made for this one, and the skip is recorded.
+      expect(h.state().cards).toEqual([]);
+      expect(h.state().drafts[0].capabilityResult).toMatchObject({ failureReviewSkipped: "SUPERSEDED_BY_NEWER_TEXT", supersededByMessageId: expect.any(String) });
+    } else {
+      // A reply, a changed line or changed history no longer hides the stopped attempt.
       const tasks = h.tasks().filter(value => value.sourceMessageId === input.providerMessageId);
       expect(tasks).toHaveLength(1); expect(h.state().cards).toHaveLength(1);
       expect(tasks[0]).toMatchObject({ title: "Review customer message after reply failure", status: "unclaimed",

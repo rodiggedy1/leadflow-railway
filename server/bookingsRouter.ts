@@ -997,6 +997,8 @@ export const bookingsRouter = router({
       }).strict(),
       priceCents: z.number().int().min(1).max(1_000_000).nullable(),
       expectedTotalCents: z.number().int().min(0).max(10_000_000),
+      // Reclean (owner, 2026-12-16): its price ($0 or edited), set with Edit price once the booking is made.
+      reclean: z.object({ priceCents: z.number().int().min(0).max(1_000_000) }).strict().optional(),
     }).strict())
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -1014,7 +1016,8 @@ export const bookingsRouter = router({
         broadcastOpsUpdate("booking_funnel_update");
         try { await publishNativeBookingRefresh(result.bookingId); } catch (error) { console.warn("[bookings] book again refresh failed", error); }
         placeOnScheduleWhenBooked(result.bookingId); // owner, 2026-12-01: booked = on the schedule
-        void sendBookingCompletionNotifications(result.bookingId).catch(error => console.error("[BookAgain] Booking completion notifications failed:", error));
+        // Reclean (owner, 2026-12-16): no automatic booking confirmation (it would show the regular price); staff tell the customer.
+        if (!input.reclean) void sendBookingCompletionNotifications(result.bookingId).catch(error => console.error("[BookAgain] Booking completion notifications failed:", error));
       }
       return result;
     }),

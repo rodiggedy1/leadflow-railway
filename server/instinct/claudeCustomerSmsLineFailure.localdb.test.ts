@@ -233,13 +233,51 @@ run("unverified receiving line on a real local TiDB", { timeout: 60_000 }, () =>
     expect(p.send).not.toHaveBeenCalled(); expect(p.onFailure).not.toHaveBeenCalled();
   });
 
-  it("an attempt stopped as stale (newer text arrived before sending) gets a review task; the generated reply is not sent", async () => {
+  // Owner-approved 2026-12-16 (fix F2): an attempt stopped as stale only because the same person's newer text arrived
+  // makes no review task; the newer text is answered on its own (and gets its own review task if that reply fails).
+  const capabilityOf = async (id: string) => { const raw = rows(await pool.query("SELECT capabilityResult FROM madison_sms_drafts WHERE inboundOpenPhoneId = ?", [id]))[0]?.capabilityResult;
+    return typeof raw === "string" ? JSON.parse(raw) : raw; };
+
+  it("two quick texts: the first attempt is dropped as stale with no review task; exactly one reply goes out, to the newer text", async () => {
     const phone = newPhone(), a = "AC-stale-a", b = "AC-stale-b";
     const sid = await conversation(phone, [text(a, "Can you come earlier on Friday?")]);
     const p = pipeline(lineOk, async binding => { await appendTurn(sid, text(b, "Like 8am?", at + 15_000));
       return { replyText: "Let me check with the team.", task: { title: "Check Friday time", items: [{ title: "Ask team", evidenceQuote: binding.inboundText }] } }; });
     expect(await p.service(event(sid, phone, a, "Can you come earlier on Friday?"))).toEqual({ outcome: "suppressed" });
-    const [t] = await reviewOf(sid, a);
+    expect(await reviewOf(sid, a)).toHaveLength(0);
+    expect(await attempts(a)).toEqual([expect.objectContaining({ status: "DISMISSED", errorCode: "STALE_CUSTOMER_MESSAGE" })]);
+    expect(await capabilityOf(a)).toMatchObject({ failureReviewSkipped: "SUPERSEDED_BY_NEWER_TEXT", supersededByMessageId: b });
+    expect(reviewLines().map(line => [line.reason, line.exclusion])).toEqual([["REVIEW_TASK_SKIPPED", "SUPERSEDED_BY_NEWER_TEXT"]]);
+    expect(p.send).not.toHaveBeenCalled(); expect(p.onFailure).not.toHaveBeenCalled();
+    const second = pipeline(lineOk);
+    expect(await second.service({ ...event(sid, phone, b, "Like 8am?"), receivedAt: at + 15_000 })).toEqual({ outcome: "accepted" });
+    expect(second.send).toHaveBeenCalledTimes(1);
+    const all = await tasks(sid);
+    expect(all.map(row => row.task.sourceMessageId)).toEqual([b]);
+    expect(all.some(row => row.task.title === "Review customer message after reply failure")).toBe(false);
+  });
+
+  it("two quick texts where the newer text's reply also fails: the newer text gets the review task", async () => {
+    const phone = newPhone(), a = "AC-stale2-a", b = "AC-stale2-b";
+    const sid = await conversation(phone, [text(a, "Can you skip next week?")]);
+    const first = pipeline(lineOk, async () => { await appendTurn(sid, text(b, "Actually the week after", at + 12_000)); return { replyText: "Sure.", task: null }; });
+    expect(await first.service(event(sid, phone, a, "Can you skip next week?"))).toEqual({ outcome: "suppressed" });
+    expect(await reviewOf(sid, a)).toHaveLength(0);
+    const second = pipeline(lineOk, fails());
+    expect(await second.service({ ...event(sid, phone, b, "Actually the week after"), receivedAt: at + 12_000 })).toEqual({ outcome: "failed" });
+    const [t, ...more] = await reviewOf(sid, b); expect(more).toHaveLength(0);
+    expect(t.task).toMatchObject({ title: "Review customer message after reply failure", sourceText: "Actually the week after", reply: { status: "suppressed" } });
+    expect(first.send).not.toHaveBeenCalled(); expect(second.send).not.toHaveBeenCalled();
+    expect(second.onFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("an attempt dropped as stale because staff replied (no newer customer text) still gets a review task", async () => {
+    const phone = newPhone(), id = "AC-stale-staff", body = "Can you bring a ladder?";
+    const sid = await conversation(phone, [text(id, body)]);
+    const p = pipeline(lineOk, async () => { await appendTurn(sid, { role: "assistant", content: "Yes we will.", ts: at + 4000, senderName: "Maria" }); return { replyText: "Sure.", task: null }; });
+    expect(await p.service(event(sid, phone, id, body))).toEqual({ outcome: "suppressed" });
+    expect(await attempts(id)).toEqual([expect.objectContaining({ status: "DISMISSED", errorCode: "STALE_CUSTOMER_MESSAGE" })]);
+    const [t] = await reviewOf(sid, id);
     expect(t.task).toMatchObject({ title: "Review customer message after reply failure", reply: { status: "suppressed" } });
     expect(p.send).not.toHaveBeenCalled();
   });

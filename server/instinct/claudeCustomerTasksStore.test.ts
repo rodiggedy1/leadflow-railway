@@ -605,3 +605,100 @@ it("escalates a human-won send attempt only if its exact inbound remains actuall
   expect(await h.store.reportFailure(c, "CUSTOMER_REPLY_PREPARATION_STOPPED")).toMatchObject({ notify: true });
   expect(h.task().reply.status).toBe("suppressed"); expect(h.state().drafts[0].generatedDraft).toBeUndefined();
 });
+
+// AI Improvement Review fix F2 (owner-approved 2026-12-16): a reply dropped only because the same person's newer text
+// arrived makes no review task; that newer text is answered on its own. Every other stop still reaches staff.
+describe("stale reply superseded by the same person's newer text", () => {
+  const append = (h: ReturnType<typeof port>, turn: Record<string, unknown>) => {
+    h.state().sessions[0].messageHistory = JSON.stringify([...JSON.parse(h.state().sessions[0].messageHistory), turn]);
+  };
+  async function stale(turn: Record<string, unknown> | null) {
+    const h = port(), c = (await h.store.claim(h.binding))!;
+    if (turn) append(h, turn); else h.state().sessions[0].messageHistory = h.state().sessions[0].messageHistory.replace("Friday", "Saturday");
+    expect(await h.store.prepare(c, plan)).toBe(false);
+    expect(h.state().drafts[0]).toMatchObject({ status: "DISMISSED", errorCode: "STALE_CUSTOMER_MESSAGE" });
+    return { h, c };
+  }
+  it("skips the review task, records why, and stays skipped on a repeat call", async () => {
+    const { h, c } = await stale({ role: "user", content: "Also Saturday works", ts: 120, opMsgId: "new-1" });
+    const history = h.state().sessions[0].messageHistory;
+    expect(await h.store.reportFailure(c, "CUSTOMER_REPLY_PREPARATION_STOPPED")).toEqual({ skipped: "SUPERSEDED_BY_NEWER_TEXT" });
+    expect(h.state().cards).toHaveLength(0);
+    expect(h.state().drafts[0].capabilityResult).toMatchObject({ failureReviewSkipped: "SUPERSEDED_BY_NEWER_TEXT", supersededByMessageId: "new-1" });
+    expect(h.state().drafts[0].capabilityResult.failureReviewRecorded).toBeUndefined();
+    expect(h.state().drafts[0]).toMatchObject({ status: "DISMISSED", errorCode: "STALE_CUSTOMER_MESSAGE" });
+    expect(h.state().sessions[0].messageHistory).toBe(history);
+    expect(await h.store.reportFailure(c, "CUSTOMER_REPLY_PREPARATION_STOPPED")).toEqual({ skipped: "SUPERSEDED_BY_NEWER_TEXT" });
+    expect(h.state().cards).toHaveLength(0);
+  });
+  it("also finds a newer text identified by provider metadata and ordered by saved position", async () => {
+    const { h, c } = await stale({ role: "customer", content: "Hello?", metadata: { openPhoneMessageId: "new-2", direction: "incoming" } });
+    expect(await h.store.reportFailure(c, "CUSTOMER_REPLY_PREPARATION_STOPPED")).toEqual({ skipped: "SUPERSEDED_BY_NEWER_TEXT" });
+    expect(h.state().drafts[0].capabilityResult.supersededByMessageId).toBe("new-2");
+  });
+  it.each([
+    ["a staff or Instinct reply", { role: "assistant", content: "Staff answered", ts: 120, opMsgId: "out-1" }],
+    ["an office note", { role: "office", content: "Office note", ts: 120 }],
+    ["a newer text on another line", { role: "user", content: "Hi", ts: 120, opMsgId: "new-1", phoneNumberId: "PN-other" }],
+    ["a newer text from another phone", { role: "user", content: "Hi", ts: 120, opMsgId: "new-1", from: "+12025559876" }],
+    ["a newer turn without a message id", { role: "user", content: "Hi", ts: 120 }],
+    ["an older customer text", { role: "user", content: "Earlier", ts: 50, opMsgId: "old-1" }],
+    ["changed history with no newer text", null],
+  ])("still creates the review task for %s", async (_label, turn) => {
+    const { h, c } = await stale(turn as Record<string, unknown> | null);
+    expect(await h.store.reportFailure(c, "CUSTOMER_REPLY_PREPARATION_STOPPED")).toMatchObject({ taskId: expect.any(Number), notify: true });
+    expect(h.state().cards).toHaveLength(1);
+    expect(h.task()).toMatchObject({ title: "Review customer message after reply failure", reply: { status: "suppressed" } });
+  });
+  it("other stops with a newer text still reach staff (config change, generation failure)", async () => {
+    for (const code of ["CONFIG_CHANGED", "GENERATION_OR_PERSISTENCE_FAILED"]) {
+      const h = port(), c = (await h.store.claim(h.binding))!;
+      append(h, { role: "user", content: "Later", ts: 120, opMsgId: "new-1" });
+      await h.store.suppress(c, code);
+      expect(await h.store.reportFailure(c, code)).toMatchObject({ taskId: expect.any(Number), notify: true });
+      expect(h.state().cards).toHaveLength(1);
+    }
+  });
+  it("an uncertain send is never skipped", async () => {
+    const h = port(), c = await h.prepared();
+    append(h, { role: "user", content: "Later", ts: 120, opMsgId: "new-1" });
+    await h.store.markUncertain(c);
+    expect(await h.store.reportFailure(c, "SUBMISSION_UNCERTAIN", true)).toMatchObject({ notify: true });
+    expect(h.task().reply.status).toBe("uncertain");
+  });
+  it("an opt-out still wins over the new rule", async () => {
+    const { h, c } = await stale({ role: "user", content: "Later", ts: 120, opMsgId: "new-1" });
+    h.state().sessions[0].smsOptOut = 1;
+    expect(await h.store.reportFailure(c, "CUSTOMER_REPLY_PREPARATION_STOPPED")).toEqual({ skipped: "OPTED_OUT" });
+  });
+  it("stale just before sending: the actionable task stays, no extra review item is added", async () => {
+    const h = port(), c = await h.prepared();
+    append(h, { role: "user", content: "Later", ts: 120, opMsgId: "new-1" });
+    expect(await h.store.verifyBeforeSubmission(c)).toBe(false);
+    await h.store.suppressBeforeSubmission(c, "STALE_CUSTOMER_MESSAGE");
+    expect(await h.store.reportFailure(c, "CUSTOMER_REPLY_PREPARATION_STOPPED")).toEqual({ skipped: "SUPERSEDED_BY_NEWER_TEXT" });
+    expect(h.state().cards).toHaveLength(1);
+    expect(h.task().title).toBe(plan.task.title);
+    expect(h.task().items.some((item: any) => item.id === "reply-failure-review")).toBe(false);
+  });
+  it("two quick texts: one reply to the newer text, no review task", async () => {
+    const h = port();
+    const sent: string[] = [];
+    const send = vi.fn(async (message: { content: string }) => { sent.push(message.content); return { success: true, messageId: `out-${sent.length}` }; });
+    const generate = vi.fn(async (binding: any) => {
+      if (binding.providerMessageId === "inbound-1") append(h, { role: "user", content: "And use gate 1234", ts: 120, opMsgId: "inbound-2" });
+      return { replyText: `Reply to ${binding.providerMessageId}`, task: null };
+    });
+    const service = createClaudeCustomerSmsService({ config: () => ({ startAt: h.binding.createdAt - 1, allowedPhone: h.binding.fromPhone, testCustomerOverride: false }),
+      readSession: async () => ({ contact: { sessionId: "7", rawPhone: h.binding.fromPhone, phone: h.binding.fromPhone, displayName: "Jane", contactGap: null },
+        messageHistory: h.state().sessions[0].messageHistory, lastInboundPhoneNumberId: "PN-cs", leadSource: "cs-inbound", smsOptOut: 0, csQueue: "Clients" }),
+      readReceivingLine: async () => h.binding.receivingPhoneNumber, generate, store: h.store, send } as any);
+    const event = (id: string, text: string, at: number) => ({ sessionId: 7, providerMessageId: id, fromPhone: h.binding.fromPhone,
+      receivingPhoneNumberId: "PN-cs", inboundText: text, createdAt: new Date(at).toISOString(), receivedAt: at + 10, isCleaner: false, direction: "incoming" });
+    expect(await service(event("inbound-1", h.binding.inboundText, h.binding.createdAt) as any)).toEqual({ outcome: "suppressed" });
+    expect(await service(event("inbound-2", "And use gate 1234", 120) as any)).toEqual({ outcome: "accepted" });
+    expect(send).toHaveBeenCalledTimes(1); expect(sent).toEqual(["Reply to inbound-2"]);
+    expect(h.state().cards).toHaveLength(0);
+    expect(h.state().drafts.find((row: any) => row.inboundOpenPhoneId === "inbound-1").capabilityResult.failureReviewSkipped).toBe("SUPERSEDED_BY_NEWER_TEXT");
+  });
+});

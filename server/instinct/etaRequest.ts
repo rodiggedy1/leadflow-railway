@@ -79,7 +79,10 @@ export async function createEtaWaitTask(db: Db, source: EtaTaskSource, reason: s
  * that way shows as the green "Handled by Instinct" card. The reply shown is Instinct's reply to that text, as sent.
  */
 export async function createInstinctTask(db: Db, source: EtaTaskSource, content: { title: string; items: Array<{ title: string; done?: boolean }> },
-  dedupKey: string, now: () => number = Date.now): Promise<number | null> {
+  dedupKey: string, now: () => number = Date.now,
+  /** closeWhenAllDone (owner, 2026-12-16, team availability from a cleaner's text): when every item was done and checked,
+   * LeadFlow AI closes the task right away (it is kept under Done; nothing waits for staff). */
+  options: { closeWhenAllDone?: boolean } = {}): Promise<number | null> {
   const { createClaudeCustomerTaskPersistence } = await import("./claudeCustomerTasksStore");
   const { LEADFLOW_AI_ACTOR } = await import("../../shared/claudeBookingActions");
   const persistence = createClaudeCustomerTaskPersistence();
@@ -102,6 +105,12 @@ export async function createInstinctTask(db: Db, source: EtaTaskSource, content:
         saved.completedBy = LEADFLOW_AI_ACTOR; saved.completedAt = at;
         task.activity.push({ action: "item_completed", actor: LEADFLOW_AI_ACTOR, at, note: saved.id });
       });
+      if (options.closeWhenAllDone && content.items.every(item => item.done)) {
+        const actor = { ...LEADFLOW_AI_ACTOR };
+        task.owner = actor; task.status = "done"; task.claimedAt = at; task.completedAt = at; task.completedBy = actor;
+        task.completionNote = "Recorded by LeadFlow AI; nothing left for staff.";
+        task.activity.push({ action: "claimed", actor, at, note: null }, { action: "completed", actor, at, note: task.completionNote });
+      }
       await persistence.saveTask(tx as never, { ...task, reply: sent
         ? { text: replyText, status: "sent", providerMessageId: receipt.outboundOpenPhoneId ?? null }
         : { text: replyText, status: "suppressed", providerMessageId: null } } as never);
