@@ -13,7 +13,8 @@ describe("shared workspace navigation production shell", () => {
     expect(app).toContain('hideNavigation ? null : <ReviewWorkspaceNav activePath={navActivePath ?? "/review/leads-crm"} />');
     expect(app).toContain('<ReviewWorkspaceFrame navActivePath="/review/day-board-crm"><DayBoardExactLive /></ReviewWorkspaceFrame>');
     expect(app).toContain('<ReviewWorkspaceFrame navActivePath="/review/schedule-crm"><LeadflowScheduleCRMExactLive /></ReviewWorkspaceFrame>');
-    expect(app).toContain('<ReviewWorkspaceFrame navActivePath="/review/sms"><SmsExactLive /></ReviewWorkspaceFrame>');
+    // /admin/sms now renders the Baseboard Inbox (own shell); see server/baseboardInbox.test.ts.
+    expect(app).toContain('function AdminSmsExactLiveRoute() {\n  return <Inbox />;');
     expect(app).toContain('<ReviewWorkspaceFrame navActivePath="/review/emails"><EmailsExactLive /></ReviewWorkspaceFrame>');
   });
 

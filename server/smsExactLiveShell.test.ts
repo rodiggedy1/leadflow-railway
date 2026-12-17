@@ -114,9 +114,10 @@ describe("SMS exact-live shell", () => {
     expect(responseModal).toContain('cic-response-assistant-dark');
     expect(objectionsPanel).toContain('cic-objections-assistant-dark');
     expect(worldClassPanel).toContain('cic-worldclass-assistant-dark');
-    expect(app).toContain('const SmsExactLive = lazy(() => import("./pages/SmsExactLive"));');
+    // /admin/sms now renders the Baseboard Inbox; SmsExactLive stays in the repo for rollback.
+    expect(app).toContain('const Inbox = lazy(() => import("./pages/Inbox"));');
     expect(app).toContain('function AdminSmsExactLiveRoute()');
-    expect(app).toContain('<ReviewWorkspaceFrame navActivePath="/review/sms"><SmsExactLive /></ReviewWorkspaceFrame>');
+    expect(app).toContain('function AdminSmsExactLiveRoute() {\n  return <Inbox />;');
     expect(app).toContain('<Route path={"/admin/sms"} component={AdminSmsExactLiveRoute} />');
     expect(app).toContain('location === "/admin/day-board" || location === "/admin/sms"');
     expect(app).toContain('import ReviewWorkspaceNav from "./components/ReviewWorkspaceNav";');

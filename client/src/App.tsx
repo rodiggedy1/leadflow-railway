@@ -83,7 +83,8 @@ const QuotesWorkspace = lazy(() => import("./pages/QuotesWorkspace"));
 const CsInbox2 = lazy(() => import("./components/CsInbox2"));
 const TeamExactLive = lazy(() => import("./pages/TeamExactLive"));
 const DayBoardExactLive = lazy(() => import("./pages/DayBoardExactLive"));
-const SmsExactLive = lazy(() => import("./pages/SmsExactLive"));
+// Baseboard Inbox replaces the SMS board on /admin/sms. The previous page (./pages/SmsExactLive) stays in the repo for rollback.
+const Inbox = lazy(() => import("./pages/Inbox"));
 const EmailsExactLive = lazy(() => import("./pages/EmailsExactLive"));
 const LeadflowScheduleCRMExactLive = lazy(() => import("./pages/LeadflowScheduleCRMExactLive"));
 const LeadsCRMExactLive = lazy(() => import("./pages/LeadsCRMExactLive"));
@@ -157,7 +158,7 @@ function AdminScheduleCRMExactRoute() {
 }
 
 function AdminSmsExactLiveRoute() {
-  return <ReviewWorkspaceFrame navActivePath="/review/sms"><SmsExactLive /></ReviewWorkspaceFrame>;
+  return <Inbox />;
 }
 
 function AdminEmailsExactLiveRoute() {
