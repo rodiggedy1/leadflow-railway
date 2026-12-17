@@ -37,6 +37,8 @@ export type OperationalBookingRescheduleResult = {
 };
 
 const INACTIVE_STATUSES = new Set(["completed", "cancelled", "canceled", "rescheduled", "missing_from_launch27"]);
+/** Visits that no longer take place: they never block another visit from moving onto their day. */
+const CANCELLED_LIKE = new Set(["cancelled", "canceled", "rescheduled", "missing_from_launch27"]);
 function easternToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
@@ -127,10 +129,12 @@ export async function rescheduleOperationalBooking(
   if (recurring) {
     const seenDates = new Set<string>();
     for (const row of scope.filter(row => row.jobDate >= selected.jobDate)) {
-      if (seenDates.has(row.jobDate) || (unlinked && getRecurringInterval(row.frequency) !== getRecurringInterval(selected.frequency))) {
+      // A cancelled/skipped visit may share its date with the visit later moved onto that day (owner, 2026-12-17):
+      // only active visits count as duplicates.
+      if ((active(row) && seenDates.has(row.jobDate)) || (unlinked && getRecurringInterval(row.frequency) !== getRecurringInterval(selected.frequency))) {
         badRequest("Multiple or inconsistent visits match this exact identity. The recurring series cannot be safely linked.");
       }
-      seenDates.add(row.jobDate);
+      if (active(row)) seenDates.add(row.jobDate);
     }
   }
   const moving = mode === "subsequent" && recurring
@@ -162,7 +166,10 @@ export async function rescheduleOperationalBooking(
   } else if (recurring && mode === "visit") {
     continuationDate = nextRecurringBusinessDate(selected.jobDate, selected.frequency);
     if (!continuationDate) badRequest("The original recurring continuation could not be determined.");
-    const continuations = scope.filter(row => row.id !== selected.id && row.jobDate === continuationDate);
+    // An active visit on that date wins over a cancelled/skipped one left there (owner, 2026-12-17).
+    const onContinuationDate = scope.filter(row => row.id !== selected.id && row.jobDate === continuationDate);
+    const activeOnContinuationDate = onContinuationDate.filter(active);
+    const continuations = activeOnContinuationDate.length ? activeOnContinuationDate : onContinuationDate;
     if (continuations.length > 1) badRequest("The original next recurring visit is ambiguous.");
     if (continuations.length === 1 && !active(continuations[0])) badRequest("The original next recurring visit is inactive; its continuation cannot be safely established.");
     if (continuations.length === 0) {
@@ -189,7 +196,14 @@ export async function rescheduleOperationalBooking(
   const movingIds = new Set(moves.map(move => move.row.id));
   const targetDates = Array.from(new Set([...moves.map(move => move.jobDate), ...(continuationDate ? [continuationDate] : [])]));
   const collisionRows = await tx.select().from(leadflowJobs).where(inArray(leadflowJobs.jobDate, targetDates)).for("update");
-  const conflicts = (row: LeadflowJob) => sameScope(selected, row) || (hasExactIdentity(selected) && isSameLeadflowJobIdentity(selected, row));
+  // A cancelled, skipped or rescheduled visit never blocks its day (owner, 2026-12-17): another visit can be moved there
+  // and the cancelled one stays as history. Active and completed visits still block. (A cancelled row that holds the
+  // same booking-series slot still blocks, because the database allows one row per series and date.)
+  const movingSeries = new Set(moves.map(move => move.row.bookingSeriesId).filter((id): id is number => id !== null));
+  const blocksDay = (row: LeadflowJob) => !CANCELLED_LIKE.has(row.bookingStatus.trim().toLowerCase())
+    || (row.bookingSeriesId !== null && movingSeries.has(row.bookingSeriesId));
+  const conflicts = (row: LeadflowJob) => blocksDay(row)
+    && (sameScope(selected, row) || (hasExactIdentity(selected) && isSameLeadflowJobIdentity(selected, row)));
   for (const move of moves) {
     if (collisionRows.some(row => !movingIds.has(row.id) && row.jobDate === move.jobDate && conflicts(row))) {
       throw new TRPCError({ code: "CONFLICT", message: "A matching LeadFlow job already exists on a requested date. No visits were changed." });

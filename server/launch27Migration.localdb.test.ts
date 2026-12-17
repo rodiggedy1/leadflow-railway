@@ -264,6 +264,13 @@ run("Release 2: Launch27 booking migration", { timeout: 300_000 }, () => {
     const { skipNativeVisit } = await import("./bookingSkipVisitService");
     const skipped = visits[3];
     await skipNativeVisit(db, { bookingId: ann.id, jobId: skipped.id, actorAgentId: 1 });
+    // Owner, 2026-12-17: the skipped day is free again; the next visit can be moved onto it (and moved back).
+    const { rescheduleOperationalBooking } = await import("./bookingRescheduleService");
+    const moveTo = (row: any, date: string) => db.transaction((tx: any) => rescheduleOperationalBooking(tx, { jobId: row.id, previousLocalDate: row.jobDate,
+      requestedLocalDate: date, requestedLocalTime: "09:00", mode: "visit", today }));
+    await expect(moveTo(visits[4], skipped.jobDate)).resolves.toMatchObject({ movedCount: 1 });
+    expect((await visitsOf(ann.id)).filter((row: any) => row.jobDate === skipped.jobDate).map((row: any) => row.bookingStatus).sort()).toEqual(["assigned", "cancelled"]);
+    await expect(moveTo((await visitsOf(ann.id)).find((row: any) => row.id === visits[4].id), visits[4].jobDate)).resolves.toMatchObject({ movedCount: 1 });
     const { updateCanonicalBookingDetails } = await import("./bookingsRouter");
     // Ann's converted visit kept its earlier team-portal activity, so the Release 1 rule refuses a frequency change; nothing moves.
     const beforeChange = await visitsOf(ann.id);

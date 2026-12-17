@@ -1293,6 +1293,10 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
     extrasKey(activeCommercialDraft.extras) !== extrasKey(active.extras ?? [])) : false;
   const detailsDirty = detailsChanged || Boolean(amountSaveState?.dirty);
   const canReschedule = (["leadflow", "booking", "funnel", "portal"] as const).includes(active.source);
+  const selectedVisitInactive = Boolean(onReinstate && active.source === "booking" && model.activeAppointmentJobId != null
+    && !["cancelled", "canceled"].includes(String(active.status).toLowerCase())
+    && model.appointmentsQuery?.data?.appointments?.some((appointment: any) => appointment.jobId === model.activeAppointmentJobId
+      && (appointment.state === "cancelled" || appointment.state === "skipped")));
   const scheduleDirty = canReschedule && Boolean(model.scheduleDirty);
   const hasUnsavedChanges = detailsDirty || scheduleDirty;
   const forgetDrafts = () => { setCommercialDraft(null); setAmountSaveState(null); setPriceOpenFor(null); setDiscardFor(null); };
@@ -2222,7 +2226,14 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
                 the popup's own button does the work. Any choice closes the menu. */}
             <div className="bcr-v10-menu" role="menu" hidden={!menuOpen} onClick={() => setMenuFor(null)}>
           <small className="bcr-v10-menu-label">This visit</small>
-          {(["leadflow", "booking", "funnel", "portal"] as const).includes(active.source) && (
+          {/* A cancelled or skipped visit (owner, 2026-12-17): Reinstate it here (the same popup as the Appointments tab's
+              Reinstate, where its date and time can be changed) in place of Reschedule. */}
+          {selectedVisitInactive ? (
+            <button type="button" className="bcr-v10-reschedule-toggle bcr-reinstate-visit"
+              onClick={() => onReinstate!(active.id, model.activeAppointmentJobId)}>
+              Reinstate this visit
+            </button>
+          ) : (["leadflow", "booking", "funnel", "portal"] as const).includes(active.source) && (
             <button type="button" className="bcr-v10-reschedule-toggle" aria-expanded={rescheduleOpen}
               onClick={() => setRescheduleFor(active.key)}>
               Reschedule

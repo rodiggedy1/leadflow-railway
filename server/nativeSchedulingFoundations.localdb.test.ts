@@ -276,6 +276,79 @@ run("Release 1: native scheduling foundations", { timeout: 180_000 }, () => {
     await expect(skipNativeVisit(db, { bookingId: once.id, jobId: once.firstVisitId, actorAgentId: 1 })).rejects.toThrow(/recurring booking/);
   });
 
+  // Owner, 2026-12-17: a cancelled or skipped visit never blocks its day; a started visit can still be skipped.
+  it("Reschedule moves a visit onto a day whose visit was cancelled or skipped; active and completed days still refuse; reinstate still refuses a taken day", async () => {
+    const { skipNativeVisit } = await import("./bookingSkipVisitService");
+    const { rescheduleOperationalBooking } = await import("./bookingRescheduleService");
+    const { reinstateByStaff } = await import("./bookingCancelReinstateService");
+    const b = await booking({ firstInDays: 1 });
+    await extend([b.id]);
+    const v = await visitsOf(b.id);
+    const move = (row: any, date: string) => db.transaction((tx: any) => rescheduleOperationalBooking(tx, { jobId: row.id, previousLocalDate: row.jobDate,
+      requestedLocalDate: date, requestedLocalTime: "11:00", mode: "visit", today }));
+    // Skipped day: v[2] skipped, then v[3] moved onto it.
+    await skipNativeVisit(db, { bookingId: b.id, jobId: v[2].id, actorAgentId: 1 });
+    await expect(move(v[3], v[2].jobDate)).resolves.toMatchObject({ movedCount: 1, selectedJobId: v[3].id });
+    // Cancelled day (staff cancel of one visit): v[5] cancelled, then v[4] moved onto it.
+    await db.update(leadflowJobs).set({ bookingStatus: "cancelled" }).where(eq(leadflowJobs.id, v[5].id));
+    await expect(move(v[4], v[5].jobDate)).resolves.toMatchObject({ movedCount: 1 });
+    let after = await visitsOf(b.id);
+    expect(after.filter((r: any) => r.jobDate === v[2].jobDate).map((r: any) => [r.id, r.bookingStatus]).sort())
+      .toEqual([[v[2].id, "cancelled"], [v[3].id, "assigned"]].sort());                                  // the skipped visit stays as history
+    expect(after.filter((r: any) => r.jobDate === v[5].jobDate).map((r: any) => r.bookingStatus).sort()).toEqual(["assigned", "cancelled"]);
+    expect(after.find((r: any) => r.id === v[3].id)?.serviceDateTime).toBe(iso(v[2].jobDate, "11:00"));
+    // A later move of this booking still works with the shared day (no "multiple visits" refusal), and back again.
+    await expect(move(after.find((r: any) => r.id === v[3].id), addDays(v[2].jobDate, 1))).resolves.toMatchObject({ movedCount: 1 });
+    await expect(move(await visitsOf(b.id).then(rows => rows.find((r: any) => r.id === v[3].id)), v[2].jobDate)).resolves.toMatchObject({ movedCount: 1 });
+    // Still refused: a day with an active visit, and a day with a completed visit.
+    await expect(move(v[6], v[7].jobDate)).rejects.toThrow(/already exists on a requested date/);
+    await db.update(leadflowJobs).set({ bookingStatus: "completed" }).where(eq(leadflowJobs.id, v[9].id));
+    await expect(move(v[8], v[9].jobDate)).rejects.toThrow(/already exists on a requested date/);
+    // Reinstating the skipped visit on its own (now taken) day is still refused; on a free day it works.
+    const actor = { id: "1", name: "Test staff" };
+    await expect(db.transaction((tx: any) => reinstateByStaff(tx, { bookingId: b.id, mode: "appointment", jobIds: [v[2].id], date: v[2].jobDate, time: "10:00",
+      team: null, reason: null, actor, today }))).rejects.toThrow(/already has an appointment/);
+    const free = addDays(v[2].jobDate, 2);
+    await db.transaction((tx: any) => reinstateByStaff(tx, { bookingId: b.id, mode: "appointment", jobIds: [v[2].id], date: free, time: "10:00", team: null, reason: null, actor, today }));
+    expect((await visitsOf(b.id)).find((r: any) => r.id === v[2].id)).toMatchObject({ jobDate: free, bookingStatus: "assigned" });
+    // The rolling schedule still never revives the cancelled date, and never puts two active visits on one day.
+    for (const at of [today, addDays(today, 14)]) await extend([b.id], at);
+    after = await visitsOf(b.id);
+    const activeDates = after.filter((r: any) => !["cancelled", "canceled"].includes(r.bookingStatus)).map((r: any) => r.jobDate);
+    expect(new Set(activeDates).size).toBe(activeDates.length);
+    expect(after.filter((r: any) => r.jobDate === v[5].jobDate).length).toBe(2);
+    expect(tails(after).length).toBe(1);
+  });
+
+  it("Skip this visit works on a visit the team already started; a visit completed in the team portal stays locked", async () => {
+    const { skipNativeVisit } = await import("./bookingSkipVisitService");
+    const b = await booking({ firstInDays: 0 });
+    await extend([b.id]);
+    const v = await visitsOf(b.id);
+    const now = new Date();
+    await db.insert(cleanerPortalJobProgress).values({ leadflowJobId: v[0].id, cleanerProfileId: 1, teamId: 1, jobStatus: "in_progress", startedAt: now, createdAt: now, updatedAt: now } as any);
+    await expect(skipNativeVisit(db, { bookingId: b.id, jobId: v[0].id, actorAgentId: 1 })).resolves.toMatchObject({ skippedJobId: v[0].id, nextVisitDate: v[1].jobDate });
+    expect((await visitsOf(b.id)).find((r: any) => r.id === v[0].id)?.bookingStatus).toBe("cancelled");
+    await db.insert(cleanerPortalJobProgress).values({ leadflowJobId: v[1].id, cleanerProfileId: 1, teamId: 1, jobStatus: "completed", startedAt: now, createdAt: now, updatedAt: now } as any);
+    await expect(skipNativeVisit(db, { bookingId: b.id, jobId: v[1].id, actorAgentId: 1 })).rejects.toThrow();
+    expect((await visitsOf(b.id)).find((r: any) => r.id === v[1].id)?.bookingStatus).not.toBe("cancelled");
+  });
+
+  it("Skipping the last visit uses the active next visit when a cancelled one shares its date", async () => {
+    const { skipNativeVisit } = await import("./bookingSkipVisitService");
+    const b = await booking({ firstInDays: 1 });
+    const [first] = await visitsOf(b.id);
+    const next = addDays(first.jobDate, 7);
+    const base = { origin: "leadflow_recurrence", bookingId: b.id, jobDate: next, serviceDateTime: iso(next), customerName: first.customerName, customerPhone: first.customerPhone,
+      customerEmail: first.customerEmail, jobAddress: first.jobAddress, serviceName: first.serviceName, bedrooms: 2, bathrooms: 1, extras: "[]", frequency: "Weekly",
+      teamName: "Fictional Team A", teamId: teamA, jobTotalCents: 18000 };
+    await db.insert(leadflowJobs).values({ ...base, bookingStatus: "cancelled", nextOccurrenceCreatedAt: new Date() });
+    const [activeNext] = await db.insert(leadflowJobs).values({ ...base, bookingStatus: "assigned" });
+    const skipped = await skipNativeVisit(db, { bookingId: b.id, jobId: first.id, actorAgentId: 1 });
+    expect(skipped).toMatchObject({ nextVisitDate: next, nextVisitJobId: Number(activeNext.insertId) });
+    expect((await visitsOf(b.id)).length).toBe(3);                                                       // nothing extra created
+  });
+
   it("Launch27 day sync never overwrites a visit that belongs to a native booking", async () => {
     const b = await booking({ firstInDays: 2 });
     await db.update(leadflowJobs).set({ launch27BookingId: 880555 }).where(eq(leadflowJobs.id, b.firstVisitId));

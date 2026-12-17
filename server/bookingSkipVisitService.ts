@@ -6,7 +6,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
-import { bookings, cleanerPortalJobProgress, leadflowJobs } from "../drizzle/schema";
+import { bookings, leadflowJobs } from "../drizzle/schema";
 import { isRecurringBookingFrequency } from "../shared/bookingReschedule";
 import { operationalBookingLocalTime } from "./bookingRescheduleService";
 import { applyVisitChange, planVisitChange } from "./bookingVisitChangeService";
@@ -26,10 +26,8 @@ export async function skipNativeVisit(db: Db, input: { bookingId: number; jobId:
     if (["cancelled", "canceled"].includes(booking.status.trim().toLowerCase())) refuse("The booking is cancelled.");
     if (booking.recurrence === "one-time" || !isRecurringBookingFrequency(job.frequency)) refuse("Only a visit of a recurring booking can be skipped. Use Cancel booking for a one-time booking.");
     if (job.jobDate < today) refuse("This visit is in the past.");
-    // Every appointment can be skipped alike (owner, 2026-12-07).
-    const [progress] = await tx.select({ startedAt: cleanerPortalJobProgress.startedAt, jobStatus: cleanerPortalJobProgress.jobStatus })
-      .from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
-    if (progress && (progress.startedAt !== null || !["assigned", "new", "not_started"].includes(progress.jobStatus))) refuse("The team has already started this visit.");
+    // Every appointment can be skipped alike (owner, 2026-12-07), also one the team already started (owner, 2026-12-17:
+    // things happen in the field). A visit the team completed in the portal stays locked (planVisitChange).
     const timeZone = booking.requestedTimeZone || "America/New_York";
     const previousTime = operationalBookingLocalTime(job.serviceDateTime, timeZone) ?? booking.requestedLocalTime;
     const plan = await planVisitChange(tx, { kind: "skip_visit", scope: "visit", booking, job, bookingJobs, today, previousTime, timeZone,
