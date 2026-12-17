@@ -7,7 +7,7 @@ import type { PayrollSummaryRow, PayrollTeamDetail } from "@/lib/payrollWorkbook
 import "./payroll-summary-review.css";
 import "./payroll-summary-exact-live.css";
 
-type SummaryRow = {
+export type SummaryRow = {
   teamId: number;
   teamName: string;
   jobs: number;
@@ -21,7 +21,7 @@ type SummaryRow = {
   finalPay: number;
 };
 
-type TeamDetailJob = {
+export type TeamDetailJob = {
   id: number;
   teamId: number;
   teamName: string;
@@ -41,7 +41,7 @@ type TeamDetailJob = {
   finalPay: number;
 };
 
-type TeamDetailData = {
+export type TeamDetailData = {
   source: "leadflow";
   teamId: number;
   teamName: string;
@@ -51,14 +51,14 @@ type TeamDetailData = {
   totalFinalPay: number;
 };
 
-function fmt(date: Date): string {
+export function fmt(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
 
-function getPayWeekStart(date: Date): Date {
+export function getPayWeekStart(date: Date): Date {
   const eastern = date.toLocaleDateString("en-US", { timeZone: "America/New_York" });
   const [month, day, year] = eastern.split("/").map(Number);
   const result = new Date(year!, month! - 1, day!);
@@ -66,28 +66,28 @@ function getPayWeekStart(date: Date): Date {
   return result;
 }
 
-function addDays(date: Date, days: number): Date {
+export function addDays(date: Date, days: number): Date {
   const result = new Date(date);
   result.setDate(result.getDate() + days);
   return result;
 }
 
-function money(value: number): string {
+export function money(value: number): string {
   return `$${Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function signedMoney(value: number): string {
+export function signedMoney(value: number): string {
   if (value === 0) return "—";
   return `${value > 0 ? "+" : "−"}${money(value)}`;
 }
 
-function moneyTone(value: number): string {
+export function moneyTone(value: number): string {
   if (value > 0) return "psr-positive";
   if (value < 0) return "psr-negative";
   return "psr-muted";
 }
 
-function triggerCsvDownload(csv: string, filename: string) {
+export function triggerCsvDownload(csv: string, filename: string) {
   const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -100,7 +100,7 @@ function triggerCsvDownload(csv: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 100);
 }
 
-function buildSummaryCsv(rows: SummaryRow[], weekStart: string, weekEnd: string): string {
+export function buildSummaryCsv(rows: SummaryRow[], weekStart: string, weekEnd: string): string {
   const headers = ["Team", "Jobs", "Job Amount", "Operations Cost (13%)", "Net Job Amount", "Payout %", "Base Pay", "Payroll Adj", "Final Pay"];
   const records = rows.map((row) => [
     row.teamName, row.jobs, row.jobRevenue.toFixed(2), row.operationalCost.toFixed(2), row.netJobAmount.toFixed(2),
@@ -120,7 +120,7 @@ function buildSummaryCsv(rows: SummaryRow[], weekStart: string, weekEnd: string)
     .join("\n");
 }
 
-function buildTeamDetailCsv(teamName: string, weekStart: string, weekEnd: string, jobs: TeamDetailJob[], totalFinalPay: number): string {
+export function buildTeamDetailCsv(teamName: string, weekStart: string, weekEnd: string, jobs: TeamDetailJob[], totalFinalPay: number): string {
   const headers = ["Date", "Time", "Customer", "Address", "Service", "Booking Status", "Job Amount", "Operations Cost (13%)", "Net Job Amount", "Payout %", "Base Pay", "Payroll Adj", "Final Pay"];
   const records = jobs.map((job) => [
     job.jobDate, job.time, job.customer, job.address, job.service, job.status,
@@ -145,11 +145,11 @@ function buildTeamDetailCsv(teamName: string, weekStart: string, weekEnd: string
  * not exist in LeadFlow jobs. Its modern layout already carries exactly the
  * LeadFlow/Portal calculation fields returned by this page for every period.
  */
-function leadflowWorkbookRows(rows: SummaryRow[]): PayrollSummaryRow[] {
+export function leadflowWorkbookRows(rows: SummaryRow[]): PayrollSummaryRow[] {
   return rows.map((row) => ({ ...row, payrollMode: "2026-08-16" as const })) as unknown as PayrollSummaryRow[];
 }
 
-function leadflowWorkbookDetails(details: TeamDetailData[]): PayrollTeamDetail[] {
+export function leadflowWorkbookDetails(details: TeamDetailData[]): PayrollTeamDetail[] {
   return details.map((detail) => ({
     ...detail,
     jobs: detail.jobs.map((job) => ({ ...job, payrollMode: "2026-08-16" as const })),

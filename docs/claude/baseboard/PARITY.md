@@ -316,3 +316,43 @@ In this section "Kept" means: on the old Bookings page and still on the new page
 The old page's left menu only showed pictures of links and did nothing; the Baseboard sidebar replaces it. The old
 page also contained a "New booking" pop-up and a "New quote" pop-up that could never be opened (nothing set them to
 open); New booking still opens the internal booking form, exactly as before.
+
+## Payroll (`/admin/payroll-board`)
+
+**Replaces:** the live Payroll Summary (`/admin/payroll-summary-live`, `PayrollSummaryExactLive.tsx`). The sidebar's
+Payroll link now opens this page. The old page, and the classic `/admin/payroll-summary`, are unchanged and still work.
+**Data:** the same two read-only lookups as the old page (`leadflowJobs.getPayrollSummary` and
+`leadflowJobs.getPayrollTeamDetail`). The week maths, money format, CSV files and workbook are the old page's own
+functions (exported from `PayrollSummaryExactLive.tsx`), so the figures and downloads are identical. Nothing on this page
+writes data.
+**Tests:**
+- `server/baseboardPayrollParity.test.ts`
+- `server/baseboardPayroll.test.ts`: route, sidebar link, totals and search rules, styles kept inside Baseboard.
+
+In this section "Kept" means: on the old Payroll Summary and still on the new page. "Added" means new on this page.
+
+| Function | Status |
+|---|---|
+| Back to Team Pay | Kept |
+| Previous and next pay week, with the week's dates | Kept |
+| Summary CSV download | Kept |
+| Download workbook (summary plus one tab per team) | Kept |
+| LeadFlow-only payroll source line | Kept |
+| Totals: job amount, 13% ops cost, net amount, base pay, payroll adjustments, final payroll and job count | Kept |
+| Team table: jobs, job amount, 13% ops, net amount, payout %, base pay, payroll adj., final pay, with a total row | Kept |
+| Open a team's detail by click or keyboard (Enter or Space) | Kept |
+| Loading, error and empty states | Kept |
+| Total LeadFlow payout this period | Kept |
+| Team detail: each job's date, time, customer, service and every pay figure, with totals | Kept |
+| Team detail: check that the jobs add up to the summary row | Kept |
+| Team detail: Detail CSV download | Kept |
+| Close the team detail (Back to summary, ✕, Escape or clicking outside) | Kept |
+| This week button | Added |
+| Search teams | Added |
+
+### Not built
+
+The prototype's "Approve reviewed payroll", "Approve payout", "Save adjustment" and "Record payment" buttons and its
+Needs review / Approved / Paid tabs were demo-only: LeadFlow has no payroll approval or payment records behind them, and
+building them would need new database tables. Payroll adjustments stay where they are made today (the final-payout
+ledger), and this page shows them.

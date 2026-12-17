@@ -14,7 +14,7 @@ const SEARCH = read("client/src/components/BookingCrmSearch.tsx");
 const PICKER = read("client/src/components/BookingDatePicker.tsx");
 const CANCEL = read("client/src/components/BookingCancelReinstate.tsx");
 const PARITY = read("docs/claude/baseboard/PARITY.md");
-const BOOKINGS_SECTION = PARITY.slice(PARITY.indexOf("## Bookings ("));
+const BOOKINGS_SECTION = PARITY.slice(PARITY.indexOf("## Bookings ("), PARITY.indexOf("## Payroll ("));
 
 const DRAWER = "<BookingDetailDrawer model={model} onBookAgain={setBookAgainFor} onReclean={setRecleanFor} onCancel={() => setCancelOpen(true)} onReinstate={(bookingId, jobId) => setReinstateFor({ bookingId, jobId })} />";
 const CANCEL_DIALOG = "{cancelOpen && model.active && <CancelBookingDialog model={model} onClose={() => setCancelOpen(false)} />}";
