@@ -175,3 +175,35 @@
   border-color: #3b725f;
   background: #202d26;
 }
+
+/* Team requests and confirmation-call notes (owner, 2026-12-17): red when the requested team is not the assigned one. */
+.scr-request.is-mismatch {
+  color: var(--scr-palette-coral, #dc6b5c);
+  font-weight: 600;
+}
+
+.scr-confirm-notes {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: #9fb8d6;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scr-confirm-notes svg {
+  width: 11px;
+  height: 11px;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+.scr-detail-grid .scr-confirm-notes-article {
+  grid-column: 1 / -1;
+}
+
+.scr-detail-grid .scr-confirm-notes {
+  font-size: 11px;
+  white-space: normal;
+}

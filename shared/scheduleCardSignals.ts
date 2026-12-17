@@ -4,6 +4,7 @@
  * The facts come from the read-only day lookup (server/scheduleDaySignals.ts); the assigned team comes from the page.
  */
 import type { TeamRequest } from "./scheduleTeamRequest";
+import type { ConfirmationCallNotes } from "./visitMemory";
 
 export type ScheduleJobSignals = {
   jobId: number;
@@ -25,6 +26,8 @@ export type ScheduleJobSignals = {
   /** LeadFlow booking paying by card with no saved card (never for check payers or customers still billed by Launch27). */
   cardMissing: boolean;
   teamRequest: TeamRequest | null;
+  /** Access/pet notes from this job's confirmation call ("Dog home", "Lockbox"), display only (owner, 2026-12-17). */
+  confirmationNotes?: ConfirmationCallNotes | null;
 };
 
 /**

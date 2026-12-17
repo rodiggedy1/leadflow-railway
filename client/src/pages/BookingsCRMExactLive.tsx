@@ -62,6 +62,7 @@ import "./bookings-notes.css";
 import "./booking-drawer-v10.css";
 import { RescheduleCalendar, rescheduleWhenLabel } from "@/components/RescheduleCalendar";
 import { BookingDatePicker } from "@/components/BookingDatePicker";
+import { BookingConfirmationNotes, BookingTeamRequest } from "@/components/BookingVisitMemory";
 
 const NAV = [
   { label: "Home", icon: House },
@@ -1333,6 +1334,10 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
   const showTab = (tab: DrawerTab) => { setDrawerTab({ key: active.key, tab }); scrollRef.current?.scrollTo?.({ top: 0 }); };
   // The visit summary shows the appointment the drawer was opened from; otherwise the booking's requested date and time.
   const openedVisit = opened ? model.appointmentsQuery?.data?.appointments?.find((appointment: any) => appointment.jobId === opened.jobId) ?? null : null;
+  // The visit the team row talks about (the opened appointment, else the next one), for its remembered requests and call notes.
+  const visitRef = active.source === "leadflow" ? { leadflowJobId: active.id }
+    : active.source === "booking" ? { bookingId: active.id, leadflowJobId: active.teamAppointment && active.teamAppointment !== "loading" ? active.teamAppointment.jobId : undefined }
+    : {};
   const heroDate: string | null = opened ? opened.date : active.requestedLocalDate ?? null;
   const heroTime: string | null = opened ? openedVisit?.time ?? null : active.requestedLocalTime ?? null;
   // The booking's arrival window shows for the opened visit too (owner, 2026-12-10), when the visit starts at the window's
@@ -1453,6 +1458,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
                     </button>
                   )}
                 </div>
+                {(active.source === "booking" || active.source === "leadflow") && <BookingConfirmationNotes {...visitRef} />}
                 {scheduleDirty && (
                   <div className="bcr-v10-pending">
                     <span>Moving to <strong>{rescheduleWhenLabel(model.rescheduleDate, model.rescheduleTime)}</strong> · not saved yet</span>
@@ -1719,6 +1725,14 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
                   </small>
                 </span>
               </button>
+            )}
+            {/* The team the customer asked for (owner, 2026-12-17): red when it is not the assigned team. Display only. */}
+            {(active.source === "booking" || active.source === "leadflow") && (
+              <BookingTeamRequest
+                {...visitRef}
+                assignedTeamId={active.assignedTeamId ?? null}
+                assignedTeamName={active.assignedTeamName ?? null}
+              />
             )}
             {(active.source === "booking" || active.source === "leadflow") && (
               <BookingTeamMagicLink
