@@ -61,6 +61,7 @@ import "./bookings-appointments.css";
 import "./bookings-notes.css";
 import "./booking-drawer-v10.css";
 import { RescheduleCalendar, rescheduleWhenLabel } from "@/components/RescheduleCalendar";
+import { BookingDatePicker } from "@/components/BookingDatePicker";
 
 const NAV = [
   { label: "Home", icon: House },
@@ -2566,15 +2567,8 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
                 </button>
               );
             })}
-            <label>
-              <CalendarDays size={14} />
-              <input
-                aria-label="Choose booking date"
-                type="date"
-                value={date}
-                onChange={event => setDate(event.target.value)}
-              />
-            </label>
+            {/* Owner, 2026-12-17: the whole box opens a month calendar (was the browser's date box with a tiny icon). */}
+            <BookingDatePicker value={date} onChange={setDate} />
           </section>
         )}
         <section className="bcr-metric-row" aria-label="Booking metrics">

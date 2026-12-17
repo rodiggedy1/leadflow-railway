@@ -26,6 +26,7 @@ const childModules: Record<string, unknown> = {
   "@/components/EditPriceDialog": { EditPriceDialog: noop },
   "@/components/EditCustomerDetailsDialog": { EditCustomerDetailsDialog: noop },
   "@/components/RescheduleCalendar": { RescheduleCalendar: noop },
+  "@/components/BookingDatePicker": { BookingDatePicker: noop },
   "@/components/BookingCrmSearch": { BookingCrmSearch: noop },
   "@/components/BookAgainDialog": { BookAgainDialog: noop },
   "@/components/Launch27MoveDialog": { Launch27MoveDialog: noop },
