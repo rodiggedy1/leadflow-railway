@@ -8,7 +8,6 @@
  * official SDK; see CLAUDE_TRANSPORT below.
  */
 import Anthropic from "@anthropic-ai/sdk";
-import { aiTraceEvent, aiTraceUsage, currentAiTrace, estimateCostUsd } from "./aiTrace";
 export const EXISTING_AGENT_ID = "agent_01Naiw8VvfB75yd2VWUtVP6v";
 export const EXISTING_AGENT_VERSION = 1;
 /** Model every session runs on, set per session. The saved agent is not changed; its other model settings
@@ -567,39 +566,6 @@ function logMessagesApiUsage(entry: MessagesApiUsageLog): void {
   try { console.info(`[claude-usage] ${JSON.stringify(entry)}`); } catch { /* logging never changes the outcome */ }
 }
 
-/** AI Inspector (staging only, no-op elsewhere): one model answer exactly as it came back. Never throws. */
-function traceModelCall(message: unknown, answerFormat: boolean, latencyMs: number): void {
-  try {
-    if (!currentAiTrace() || !object(message)) return;
-    const m = message as unknown as Anthropic.Message;
-    const usage = (m.usage ?? {}) as Anthropic.Usage;
-    const counts = { model: String(m.model ?? SESSION_MODEL_ID), inputTokens: usage.input_tokens ?? 0, outputTokens: usage.output_tokens ?? 0,
-      cacheReadTokens: usage.cache_read_input_tokens ?? 0, cacheWrite5mTokens: usage.cache_creation?.ephemeral_5m_input_tokens ?? 0,
-      cacheWrite1hTokens: usage.cache_creation?.ephemeral_1h_input_tokens ?? 0, latencyMs };
-    aiTraceUsage(counts);
-    const content = Array.isArray(m.content) ? m.content : [];
-    aiTraceEvent("model_call", answerFormat ? "Claude answered (answer format enforced)" : "Claude answered (no answer format)", {
-      messageId: m.id ?? null, ...counts, estimatedCostUsd: estimateCostUsd(counts), stopReason: m.stop_reason ?? null, answerFormat,
-      rawAnswer: content.flatMap(block => block.type === "text" ? [block.text] : []).join(""),
-      blockTypes: content.map(block => block.type),
-    }, { long: true });
-  } catch { /* recording only */ }
-}
-/** AI Inspector (staging only, no-op elsewhere): the provider's error, with its message (secrets removed). Never throws. */
-function traceApiError(error: unknown, answerFormat: boolean, latencyMs: number): void {
-  try {
-    if (!currentAiTrace()) return;
-    const apiError = error instanceof Anthropic.APIError ? error : null;
-    const body = apiError?.error as { error?: { type?: unknown; message?: unknown } } | undefined;
-    aiTraceEvent("api_error", apiError ? `Claude API error ${String(apiError.status ?? "")}`.trim() : "Claude request failed", {
-      status: apiError?.status ?? null, type: body?.error?.type ?? null,
-      message: typeof body?.error?.message === "string" ? body.error.message : (error instanceof Error ? error.message : String(error)),
-      requestId: apiError?.requestID ?? null, answerFormat, latencyMs,
-      kind: error instanceof Anthropic.APIUserAbortError ? "cancelled" : error instanceof Error ? error.name : "unknown",
-    });
-  } catch { /* recording only */ }
-}
-
 /** Direct Messages API request: the same model, effort, instructions and customer text as the
  * saved-agent session, no tools, the SDK's automatic retries OFF (callers keep their own single
  * retry), refusal fallback off. The fixed instructions are the only cached block; the customer
@@ -623,25 +589,15 @@ async function runMessagesApiDraft(options: InitialLeadDraftOptions): Promise<Ru
         cache_control: { type: "ephemeral" as const, ttl: cacheTtl } }] } : {}),
       messages: [{ role: "user", content: options.userPrompt }],
     }, options.signal ? { signal: options.signal } : undefined);
-    // AI Inspector (staging only; a no-op elsewhere): exactly what was sent.
-    aiTraceEvent("context", "instructions and customer context sent to Claude", { model: SESSION_MODEL_ID, effort: MESSAGES_API_EFFORT,
-      maxTokens: MESSAGES_API_MAX_TOKENS, answerFormatRequested: !!options.outputSchema, cacheTtl,
-      systemPrompt: options.systemPrompt, userPrompt: options.userPrompt }, { long: true });
     try {
-      let attemptStarted = Date.now(), formatUsed = !!options.outputSchema;
       try {
         message = await create(options.outputSchema);
       } catch (error) {
-        traceApiError(error, formatUsed, Date.now() - attemptStarted);
         // A rejected answer format (400) never stops the reply: the same request once more without it.
         if (!options.outputSchema || !(error instanceof Anthropic.APIError) || error.status !== 400 || options.signal?.aborted) throw error;
         console.warn("[claude-usage] answer format not accepted (400); sent once without it");
-        aiTraceEvent("fallback", "answer format refused (400): same request sent again without it", { status: 400 });
-        attemptStarted = Date.now(); formatUsed = false;
-        try { message = await create(undefined); }
-        catch (retryError) { traceApiError(retryError, false, Date.now() - attemptStarted); throw retryError; }
+        message = await create(undefined);
       }
-      traceModelCall(message, formatUsed, Date.now() - attemptStarted);
     } catch (error) {
       // Never keep or log the provider error body.
       if (error instanceof Anthropic.APIUserAbortError || options.signal?.aborted) throw new ManagedAgentDemoError("CANCELLED");

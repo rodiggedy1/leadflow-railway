@@ -20,7 +20,6 @@ import { getDb } from "./db";
 import { bookingTeamDefault, readBookingAssignmentsForSchedule } from "./leadflowScheduleAssignmentDefaults";
 import { readScheduleClientProfile } from "./scheduleClientProfile";
 import { readScheduleDaySignals } from "./scheduleDaySignals";
-import { launch27RequestedTeams } from "./visitMemoryService";
 import { runScheduleRiskCheck } from "./scheduleRiskCheck";
 import { readOverdueRegulars, readScheduleDayRisk } from "./scheduleRiskToday";
 
@@ -459,12 +458,10 @@ export const leadflowScheduleRouter = router({
       const jobStatusById = new Map(jobRows.map(row => [row.job.id, row.jobStatus]));
       const etaTimestampById = new Map(jobRows.map(row => [row.job.id, row.etaTimestamp]));
       const bookingIds = Array.from(new Set(jobs.flatMap(job => job.bookingId == null ? [] : [job.bookingId])));
-      const [assignments, availability, bookingAssignmentsById, requestedTeams] = await Promise.all([
+      const [assignments, availability, bookingAssignmentsById] = await Promise.all([
         readOwnedAssignments(db, input.date, jobs.map(job => job.id)),
         loadAvailability(db, input.date, teams),
         readBookingAssignmentsForSchedule(db, bookingIds),
-        // The team the customer asked for in Launch27, as the old schedule showed it (owner, 2026-12-17). Reads only.
-        launch27RequestedTeams(db, jobs.map(job => job.launch27BookingId)),
       ]);
       const assignmentByJob = new Map(assignments.map(row => [Number(row.leadflowJobId), row]));
       const projectedJobs = jobs.map(job => {
@@ -496,7 +493,7 @@ export const leadflowScheduleRouter = router({
           isNewClient: job.bookingStatus === "new",
           isMoveInOut: /move.?in|move.?out/i.test(serviceType ?? ""),
           isRecurring: Boolean(job.frequency && !/one.?time/i.test(job.frequency)),
-          requestedTeam: job.launch27BookingId != null ? requestedTeams.byBooking.get(job.launch27BookingId) ?? null : null,
+          requestedTeam: null,
           staffNotes: null,
           adminNotes: null,
           checklistItems: null,

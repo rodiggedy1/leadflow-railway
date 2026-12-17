@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Loader2, X } from "lucide-react";
+import { AlertTriangle, CalendarPlus, CheckCircle2, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 
@@ -9,9 +9,10 @@ import { trpc } from "@/lib/trpc";
  */
 type VisitAt = { date: string; time: string | null };
 type CardMeta = {
-  kind: "moved" | "cancelled" | "added"; bookingId: number; publicBookingNumber: string; customerName: string;
-  from: VisitAt | null; to: VisitAt | null; leadflowJobId: number | null;
-  resolution?: { outcome: "moved" | "cancelled" | "kept"; by: string; at: number };
+  /** "new_booking" (owner, 2026-12-16): a new Launch27 booking by a customer not in LeadFlow (no LeadFlow booking: bookingId 0). */
+  kind: "moved" | "cancelled" | "added" | "new_booking"; bookingId: number; publicBookingNumber: string; customerName: string;
+  from: VisitAt | null; to: VisitAt | null; leadflowJobId: number | null; launch27Key?: string; newCustomer?: boolean;
+  resolution?: { outcome: "moved" | "cancelled" | "kept" | "seen"; by: string; at: number };
 };
 type CardMessage = { id: number; body?: string | null; metadata?: string | null; createdAt?: string | Date | number | null };
 
@@ -22,12 +23,12 @@ const timeLabel = (time: string | null) => {
   return `${hours % 12 || 12}:${String(minutes).padStart(2, "0")} ${hours < 12 ? "AM" : "PM"}`;
 };
 export const launch27ChangeWhen = (at: VisitAt) => `${dayLabel(at.date)}${at.time ? ` at ${timeLabel(at.time)}` : ""}`;
-const OUTCOME = { moved: "LeadFlow visit moved", cancelled: "LeadFlow visit cancelled", kept: "Kept LeadFlow as is" } as const;
+const OUTCOME = { moved: "LeadFlow visit moved", cancelled: "LeadFlow visit cancelled", kept: "Kept LeadFlow as is", seen: "Seen" } as const;
 
 export function parseLaunch27ChangeMeta(metadata: string | null | undefined): CardMeta | null {
   try {
     const meta = JSON.parse(metadata ?? "") as CardMeta;
-    return meta && typeof meta.bookingId === "number" && ["moved", "cancelled", "added"].includes(meta.kind) ? meta : null;
+    return meta && typeof meta.bookingId === "number" && ["moved", "cancelled", "added", "new_booking"].includes(meta.kind) ? meta : null;
   } catch { return null; }
 }
 
@@ -77,17 +78,22 @@ function useLaunch27ChangeCard(msg: CardMessage) {
   const keep = async () => {
     try { await resolve.mutateAsync({ messageId: msg.id, outcome: "kept" }); } catch (error) { toast.error((error as Error).message); }
   };
-  return { meta, who, busy, done, move, cancel, moveVisit, cancelVisit, keep };
+  const seen = async () => {
+    try { await resolve.mutateAsync({ messageId: msg.id, outcome: "seen" }); } catch (error) { toast.error((error as Error).message); }
+  };
+  const isNew = meta?.kind === "new_booking";
+  const title = isNew ? "New booking in Launch27" : "Changed in Launch27";
+  return { meta, who, busy, done, move, cancel, moveVisit, cancelVisit, keep, seen, isNew, title };
 }
 
 export default function Launch27ChangeCard({ msg, onDismiss }: { msg: CardMessage; onDismiss: () => void }) {
-  const { meta, who, busy, done, move, cancel, moveVisit, cancelVisit, keep } = useLaunch27ChangeCard(msg);
+  const { meta, who, busy, done, move, cancel, moveVisit, cancelVisit, keep, seen, isNew, title } = useLaunch27ChangeCard(msg);
 
   return <div className="flex justify-start" data-launch27-change-card={msg.id}>
     <div className={`max-w-[85%] rounded-xl overflow-hidden border shadow-sm ${done ? "border-slate-300" : "border-amber-400"}`}>
       <div className={`flex items-center gap-1.5 px-3 py-1.5 ${done ? "bg-slate-500" : "bg-amber-600"}`}>
         {done ? <CheckCircle2 className="h-3 w-3 text-white" /> : <AlertTriangle className="h-3 w-3 text-amber-100" />}
-        <span className="text-[10px] font-semibold text-white uppercase tracking-widest">Changed in Launch27</span>
+        <span className="text-[10px] font-semibold text-white uppercase tracking-widest">{title}{isNew && meta?.newCustomer ? " · New customer" : ""}</span>
         <button className="ml-auto text-white/80 hover:text-white transition-colors" title="Dismiss" aria-label="Dismiss" onClick={onDismiss}><X className="h-3 w-3" /></button>
       </div>
       <div className={`px-3 py-2.5 ${done ? "bg-slate-50" : "bg-amber-50"}`}>
@@ -99,8 +105,10 @@ export default function Launch27ChangeCard({ msg, onDismiss }: { msg: CardMessag
               className="text-xs px-2 py-1 rounded-md bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50">{move.isPending ? <Loader2 className="inline h-3 w-3 animate-spin" /> : null} Move LeadFlow visit to {launch27ChangeWhen(meta.to)}</button>}
             {meta.kind === "cancelled" && meta.leadflowJobId && meta.from && <button type="button" disabled={busy} onClick={() => void cancelVisit()}
               className="text-xs px-2 py-1 rounded-md bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50">{cancel.isPending ? <Loader2 className="inline h-3 w-3 animate-spin" /> : null} Cancel LeadFlow visit</button>}
+            {isNew && <button type="button" disabled={busy} onClick={() => void seen()}
+              className="text-xs px-2 py-1 rounded-md bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50">Got it</button>}
             <a href="/admin/bookings" target="_blank" rel="noreferrer" className="text-xs px-2 py-1 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">Open Booking CRM</a>
-            <button type="button" disabled={busy} onClick={() => void keep()} className="text-xs px-2 py-1 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50">Keep LeadFlow as is</button>
+            {!isNew && <button type="button" disabled={busy} onClick={() => void keep()} className="text-xs px-2 py-1 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50">Keep LeadFlow as is</button>}
           </div>}
       </div>
     </div>
@@ -112,9 +120,10 @@ export default function Launch27ChangeCard({ msg, onDismiss }: { msg: CardMessag
  * these showed as a plain line with no customer and no buttons). Same data and the same buttons as the card above.
  */
 export function CompactLaunch27ChangeCard({ msg, time, onDismiss }: { msg: CardMessage; time: string; onDismiss: () => void }) {
-  const { meta, who, busy, done, move, cancel, moveVisit, cancelVisit, keep } = useLaunch27ChangeCard(msg);
-  return <div className={`ccc-live-system-card ccc-live-payrec ccc-live-l27chg ${done ? "is-closed" : ""}`} role="note" data-launch27-change-card={msg.id}>
-    <header>{done ? <CheckCircle2 /> : <AlertTriangle />}<strong>Changed in Launch27{who.customerName ? ` · ${who.customerName}` : ""}</strong><time>{time}</time>
+  const { meta, who, busy, done, move, cancel, moveVisit, cancelVisit, keep, seen, isNew, title } = useLaunch27ChangeCard(msg);
+  return <div className={`ccc-live-system-card ccc-live-payrec ccc-live-l27chg ${isNew ? "is-new-booking" : ""} ${done ? "is-closed" : ""}`} role="note" data-launch27-change-card={msg.id}>
+    <header>{done ? <CheckCircle2 /> : isNew ? <CalendarPlus /> : <AlertTriangle />}<strong>{title}{who.customerName ? ` · ${who.customerName}` : ""}</strong>
+      {isNew && meta?.newCustomer && <span className="ccc-live-l27chg-badge">New customer</span>}<time>{time}</time>
       <button type="button" className="ccc-live-payrec-x" title="Dismiss" aria-label="Dismiss" onClick={onDismiss}><X /></button></header>
     <p>{who.text}</p>
     {who.bookingNumber && <p className="ccc-live-l27chg-number">Booking {who.bookingNumber}</p>}
@@ -122,7 +131,8 @@ export function CompactLaunch27ChangeCard({ msg, time, onDismiss }: { msg: CardM
       : meta && <div className="ccc-live-payrec-actions">
         {meta.kind === "moved" && meta.leadflowJobId && meta.to && <button type="button" className="is-primary" disabled={busy} onClick={() => void moveVisit()}>{move.isPending ? <Loader2 className="animate-spin" /> : null}Move LeadFlow visit to {launch27ChangeWhen(meta.to)}</button>}
         {meta.kind === "cancelled" && meta.leadflowJobId && meta.from && <button type="button" className="is-primary" disabled={busy} onClick={() => void cancelVisit()}>{cancel.isPending ? <Loader2 className="animate-spin" /> : null}Cancel LeadFlow visit</button>}
-        <button type="button" disabled={busy} onClick={() => void keep()}>Keep LeadFlow as is</button>
+        {isNew ? <button type="button" className="is-primary" disabled={busy} onClick={() => void seen()}>Got it</button>
+          : <button type="button" disabled={busy} onClick={() => void keep()}>Keep LeadFlow as is</button>}
         <a href="/admin/bookings" target="_blank" rel="noreferrer">Booking CRM</a>
       </div>}
   </div>;

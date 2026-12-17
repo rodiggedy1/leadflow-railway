@@ -438,24 +438,6 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] ConversationFollowUps: scheduled (every 5 min; does nothing unless switched on in Settings)");
 
-  // ── Instinct memory reader (owner-approved Step 2, 2026-12-17): every 5 minutes. Does nothing unless the owner switched
-  // it on in Settings → General → "Instinct memory" (off by default). Reads new texts, calls, notes and booking changes and
-  // stores what is worth remembering; never sends, books or charges anything. Stops for the day at the daily AI-call limit.
-  cron.schedule("45 */5 * * * *", async () => {
-    try {
-      const db = await getDb();
-      if (!db) return;
-      const { runMemoryReader } = await import("./instinct/memory/memoryReader");
-      const summary = await runMemoryReader(db as any);
-      if (!summary.skipped && (summary.calls || summary.expired || summary.failed)) {
-        console.log(`[InternalCron] InstinctMemory: people ${summary.subjects}, AI calls ${summary.calls}, stored ${summary.stored}, updated ${summary.updated}, refused ${summary.rejected}, expired ${summary.expired}, failed ${summary.failed}${summary.note ? ` (${summary.note})` : ""}`);
-      }
-    } catch (err) {
-      console.error("[InternalCron] InstinctMemory failed:", err instanceof Error ? err.message : String(err));
-    }
-  }, { timezone: "America/New_York" });
-  console.log("[InternalCron] InstinctMemory: scheduled (every 5 min; does nothing unless switched on in Settings)");
-
   // ── AI Insights cache warm-up: DISABLED (AI Center page hidden, saving LLM tokens) ──
   // cron.schedule("0 0,30 * * * *", async () => { ... }, { timezone: "America/New_York" });
   console.log("[InternalCron] AiCacheWarmUp: DISABLED (AI Center hidden)");

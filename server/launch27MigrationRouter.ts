@@ -39,7 +39,7 @@ async function readWindow(db: Awaited<ReturnType<typeof dbRequired>>, input: z.i
   let window: ReturnType<typeof migrationWindow>;
   try { window = migrationWindow(input); } catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message }); }
   const reader = await launch27MigrationReader(db);
-  if (!reader) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Launch27 isn't connected here, and there are no simulated Launch27 records." });
+  if (!reader) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Launch27 isn't connected here." });
   let entries: Awaited<ReturnType<typeof readLaunch27MigrationWindow>>;
   try { entries = await readLaunch27MigrationWindow(reader, window.dates); }
   catch (error) { throw new TRPCError({ code: "BAD_GATEWAY" as never, message: (error as Error).message }); }
@@ -211,8 +211,9 @@ export const launch27MigrationRouter = router({
       const { launch27ChangeCardBookings } = await import("./launch27ChangeWatch");
       return launch27ChangeCardBookings(await dbRequired(), input.bookingIds);
     }),
-  /** A Launch27 change card is done: staff moved or cancelled the LeadFlow visit (with the Booking CRM action) or kept it. */
-  resolveChangeCard: bookingsAgentProcedure.input(z.object({ messageId: z.number().int().positive(), outcome: z.enum(["moved", "cancelled", "kept"]) }).strict())
+  /** A Launch27 change card is done: staff moved or cancelled the LeadFlow visit (with the Booking CRM action) or kept it;
+   * "seen" = Got it on a New booking in Launch27 card (owner, 2026-12-16). */
+  resolveChangeCard: bookingsAgentProcedure.input(z.object({ messageId: z.number().int().positive(), outcome: z.enum(["moved", "cancelled", "kept", "seen"]) }).strict())
     .mutation(async ({ input, ctx }) => {
       const { resolveLaunch27ChangeCard } = await import("./launch27ChangeWatch");
       const actor = ctx.agent ? { id: String(ctx.agent.agentId), name: ctx.agent.agentName } : null;

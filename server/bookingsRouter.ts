@@ -1364,16 +1364,6 @@ export const bookingsRouter = router({
       if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found." });
       return result;
     }),
-  /** What LeadFlow remembers about a visit (owner, 2026-12-17): team requests and confirmation-call notes. Read-only. */
-  visitMemory: bookingsAgentProcedure
-    .input(z.object({ bookingId: z.number().int().positive().optional(), leadflowJobId: z.number().int().positive().optional() })
-      .refine(value => value.bookingId !== undefined || value.leadflowJobId !== undefined, "A booking or appointment is required."))
-    .query(async ({ input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking service unavailable." });
-      const { readVisitMemory } = await import("./visitMemoryService");
-      return readVisitMemory(db, input);
-    }),
   saveGeneralInstructions: bookingsAgentProcedure
     .input(z.object({ bookingId: z.number().int().positive(), text: z.string().max(GENERAL_INSTRUCTIONS_MAX), expectedText: z.string().max(GENERAL_INSTRUCTIONS_MAX).nullable(), append: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {

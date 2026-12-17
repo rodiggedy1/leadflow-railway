@@ -57,8 +57,8 @@ run("Release 2: operations use the LeadFlow visit of migrated bookings", { timeo
     const M = await import("./launch27MigrationService");
     const window = M.migrationWindow({ days: 21 }, today);
     const entries = A.map(booking => ({ date: new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(booking.serviceDate)), booking }));
-    const preview = await M.previewLaunch27Migration(db, entries, window, "simulated");
-    const result = await M.migrateLaunch27Schedules(db, { entries, window, source: "simulated", scheduleKeys: [preview.schedules[0].key], confirmDuplicates: [], actor: { agentId: 7, agentName: "Fictional Admin" } });
+    const preview = await M.previewLaunch27Migration(db, entries, window, "launch27");
+    const result = await M.migrateLaunch27Schedules(db, { entries, window, source: "launch27", scheduleKeys: [preview.schedules[0].key], confirmDuplicates: [], actor: { agentId: 7, agentName: "Fictional Admin" } });
     expect(result.outcomes[0].result).toBe("migrated");
     bookingId = result.outcomes[0].bookingId!;
   });

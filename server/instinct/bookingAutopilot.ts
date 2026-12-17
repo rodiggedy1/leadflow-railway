@@ -39,7 +39,7 @@ const when = (date: string, time: string | null, window: { start: string; end: s
 /** Several changes from one text (owner, 2026-12-02): the run stops before its texts (`reached`), waits until the other
  * changes from that text are made (`release`), then sends them with the cleanings' final dates and times. */
 export interface NoticeHold { reached: () => void; release: Promise<void> }
-export async function runBookingAutopilot(db: BookingActionDb, taskId: number, deps: AutopilotDeps = {}, stagingTestBy: { id: string; name: string } | null = null,
+export async function runBookingAutopilot(db: BookingActionDb, taskId: number, deps: AutopilotDeps = {},
   hold: NoticeHold | null = null): Promise<AutopilotResult> {
   const actions = await import("./claudeBookingActions");
   // A switch that was never saved reads as its default: off, except book again by text (on, owner 2026-12-01).
@@ -71,8 +71,7 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // No new time: the visit keeps its current time (or its arrival window). A short gap to the next cleaning is noted, not a
   // stop (owner, 2026-12-01): the customer's request goes ahead.
   // A later text from the customer no longer stops the change (owner, 2026-12-01).
-  const started = stagingTestBy ? [`Staging test run started by ${stagingTestBy.name}.`] : [];
-  if (reasons.length) return finish("not_run", started, Array.from(new Set(reasons)));
+  if (reasons.length) return finish("not_run", [], Array.from(new Set(reasons)));
 
   // 2. Execute (exactly once, the existing function), as LeadFlow AI, without claiming the task. Book again: the booking copied.
   const visit = bookAgain ? { jobId: assessment!.bookAgain!.sourceBookingId } : assessment!.visit!;
@@ -86,9 +85,9 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     if (!result.executedNow) return "off"; // staff handled it meanwhile
     executed = result.record;
   } catch (error) {
-    return finish("open", started, [`The change could not be made (${messageOf(error)}). Review it and approve it on the card.`]);
+    return finish("open", [], [`The change could not be made (${messageOf(error)}). Review it and approve it on the card.`]);
   }
-  const done = [...started, changeLine(executed)];
+  const done = [changeLine(executed)];
 
   // 3. Verify the stored result (the existing check). Nothing else happens unless it is verified.
   let current = executed;
@@ -277,61 +276,6 @@ async function announce(): Promise<void> {
   } catch { /* refresh only */ }
 }
 
-/** STAGING ONLY (refused elsewhere): staging receives no real customer texts, so this runs the same autonomous step for
- * every Claude proposal still waiting, as if each request had just arrived. The switches still apply. */
-export async function runAutopilotStagingTest(db: BookingActionDb, startedBy: { id: string; name: string }, deps: AutopilotDeps = {}, environment = process.env.RAILWAY_ENVIRONMENT_NAME) {
-  if (environment !== "staging") throw new Error("The AI staging test runs on the staging site only.");
-  const { BOOKING_ACTION_CHANNEL, BOOKING_ACTION_QUICK_ACTION, bookingActionRecordSchema } = await import("../../shared/claudeBookingActions");
-  const rows = rowsOf(await db.execute(sql`SELECT metadata FROM ops_chat_messages WHERE channel = ${BOOKING_ACTION_CHANNEL} AND quickAction = ${BOOKING_ACTION_QUICK_ACTION}
-    AND activeDedupKey LIKE 'claude-booking-action:v1:%' AND activeDedupKey NOT LIKE '%:dismissed:%' ORDER BY id LIMIT 100`));
-  const waiting = rows.flatMap(row => {
-    const parsed = bookingActionRecordSchema.safeParse((() => { try { return JSON.parse(String(row.metadata)); } catch { return null; } })());
-    return parsed.success && parsed.data.status === "proposed" && parsed.data.source === "claude" && parsed.data.revision === 1 && !parsed.data.autopilot ? [parsed.data.taskId] : [];
-  });
-  const tally = { waiting: waiting.length, completed: 0, partly: 0, notDone: 0, switchedOff: 0 };
-  for (const taskId of waiting) {
-    const outcome = await runBookingAutopilot(db, taskId, deps, startedBy);
-    if (outcome === "resolved") tally.completed++; else if (outcome === "open") tally.partly++; else if (outcome === "not_run") tally.notDone++; else tally.switchedOff++;
-  }
-  if (waiting.length) await announce();
-  return tally;
-}
-
-/** STAGING ONLY (owner-approved 2026-12-01): no real texts reach staging, so this plays a fictional "I'd like to book again"
- * text from a phone that has a staging booking: the conversation turn, the task and the "book again" proposal exactly as
- * Claude would make them, then the AI handles it as it would a real text (the switches apply). Refused off staging. */
-export async function stagingBookAgainText(db: BookingActionDb, input: { phone: string; date: string; time: string | null },
-  startedBy: { id: string; name: string }, environment = process.env.RAILWAY_ENVIRONMENT_NAME) {
-  if (environment !== "staging") throw new Error("This test runs on the staging site only.");
-  const { normalizePhone } = await import("../utils/phone");
-  const phone = normalizePhone(input.phone);
-  if (!phone) throw new Error("Enter a valid phone number.");
-  const [booking] = rowsOf(await db.execute(sql`SELECT customerName FROM bookings WHERE customerPhone = ${phone} ORDER BY id DESC LIMIT 1`));
-  const name = String(booking?.customerName ?? "Staging customer");
-  const when = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" }).format(new Date(`${input.date}T12:00:00Z`));
-  const inbound = `Hi! I'd like to book again for ${when}${input.time ? ` at ${input.time}` : ""}`;
-  const now = Date.now(), messageId = `staging-book-again-${now}`;
-  const inserted = await db.execute(sql`INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (${phone}, ${name},
-    ${JSON.stringify([{ role: "user", content: inbound, ts: now, opMsgId: messageId }])})`) as unknown as [{ insertId?: number }];
-  const sessionId = Number(inserted[0]?.insertId);
-  if (!Number.isSafeInteger(sessionId) || sessionId <= 0) throw new Error("The test conversation could not be created.");
-  const actions = await import("./claudeBookingActions");
-  const { createClaudeCustomerTaskPersistence } = await import("./claudeCustomerTasksStore");
-  const persistence = createClaudeCustomerTaskPersistence();
-  const proposal = { type: "book_again", visitDate: input.date, newDate: null, newTime: input.time, evidenceQuote: inbound };
-  const taskId = await db.transaction(async tx => {
-    const id = await persistence.createTask(tx as any, { sessionId, customerName: name, customerPhone: phone, sourceMessageId: messageId, sourceText: inbound,
-      receivedAt: now, receivingPhoneNumberId: "PN-staging", receivingPhoneNumber: "+10000000000" },
-      { replyText: "Of course! I'll get that set up and confirm shortly.", task: { title: `Book again for ${when}`, items: [{ title: "Book again", evidenceQuote: inbound }], bookingAction: proposal } },
-      `staging-book-again:${now}`);
-    await actions.attachProposedBookingAction(tx as any, { id: id!, items: [{ id: "item-1", evidenceQuote: inbound }] }, proposal, inbound);
-    return id!;
-  });
-  const outcome = await runBookingAutopilot(db, taskId, {}, startedBy);
-  await announce();
-  return { taskId, outcome, text: inbound };
-}
-
 /** After LeadFlow's reply to the customer is accepted: find the task(s) for that message and run in the background.
  * Never throws and never delays the reply; everything it does is on the task card. Several booking changes from one message
  * (owner, 2026-12-02) run one after another, a reschedule last, so a change to the same cleaning is made before it moves;
@@ -369,7 +313,7 @@ async function runTasksInOrder(db: BookingActionDb, ids: number[], deps: Autopil
   for (const id of order) {
     let reached!: () => void, release!: () => void;
     const atTexts = new Promise<void>(resolve => { reached = resolve; }), released = new Promise<void>(resolve => { release = resolve; });
-    const run = runBookingAutopilot(db, id, deps, null, order.length > 1 ? { reached, release: released } : null)
+    const run = runBookingAutopilot(db, id, deps, order.length > 1 ? { reached, release: released } : null)
       .catch(error => { console.error("[BookingAutopilot] run stopped; the task stays with staff:", messageOf(error)); return "error" as const; });
     await Promise.race([run, atTexts]);
     held.push({ release, run });

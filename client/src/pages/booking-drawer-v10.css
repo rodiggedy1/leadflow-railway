@@ -442,11 +442,3 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-pending { margin-top: 8px;
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-pending strong { color: #fff3d2; font-weight: 600; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-pending .bcr-v10-link { padding: 0; font-size: 12.5px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-save-changes:disabled { opacity: .45; cursor: not-allowed; }
-
-/* What LeadFlow remembers (owner, 2026-12-17): team requests next to the team picker, confirmation-call notes in the visit summary. */
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-requests { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-request { max-width: 100%; padding: 3px 9px; overflow: hidden; border: 1px solid #5a4a26; border-radius: 999px; background: #2a2416; color: #e7b24e; font-size: 12px; font-weight: 600; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-request.is-match { border-color: #2f5e4b; background: #17281f; color: #5fd3a5; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-request.is-mismatch { border-color: #7a3730; background: #33191a; color: #ff8a7a; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-hero .bcr-confirm-notes { margin: 6px 0 0; display: flex; align-items: flex-start; gap: 6px; color: #b9cdea; font-size: 12px; line-height: 17px; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-hero .bcr-confirm-notes svg { flex: none; margin-top: 2px; color: #8fb0e0; }

@@ -35,7 +35,6 @@ let overrideRows: Row[];
 let unavailableRows: Row[];
 let queries: Query[];
 let failTable: string | null;
-let requestedTeamRows: Row[];
 
 function job(values: Partial<FixtureJob> = {}): FixtureJob {
   return {
@@ -81,15 +80,8 @@ function selectedRows(sql: string, rows: Record<string, Row>[]) {
 
 // Enforce the complete read boundary for every executed query, even when a
 // procedure rejects. Concatenated forbidden names keep the scoped source clean.
-// The one approved read of the old cleaner-app jobs (owner, 2026-12-17): Launch27's requested team, by Launch27 booking ID.
-const REQUESTED_TEAM_READ = "select `bookingId`, `requestedTeam` from `" + "cleaner" + "_jobs` where (`" + "cleaner" + "_jobs`.`bookingId` in (";
-const requestedTeamQueries = () => queries.filter(q => q.sql.startsWith(REQUESTED_TEAM_READ));
 function assertReadBoundary(sql: string) {
   expect(sql).toMatch(/^select /);
-  if (sql.startsWith(REQUESTED_TEAM_READ)) {
-    expect(sql).toMatch(/order by `cleaner_jobs`\.`id` desc limit \?$/);
-    return;
-  }
   for (const forbidden of ["cleaner" + "_jobs", "cleaner" + "Jobs", "job_geo_cache"]) {
     expect(sql).not.toContain(forbidden);
   }
@@ -111,7 +103,7 @@ beforeEach(() => {
     team({ id: 12, name: "Native-only team", launch27TeamId: null })];
   bookingRows = [bookingAssignment()];
   scheduleRows = []; progressRows = []; weeklyRows = []; overrideRows = []; unavailableRows = [];
-  queries = []; failTable = null; requestedTeamRows = [];
+  queries = []; failTable = null;
   vi.mocked(getAgentFromRequest).mockResolvedValue(authenticatedAgent);
   vi.spyOn(globalThis, "fetch").mockImplementation(async () => { throw new Error("Unexpected network request"); });
   const db = drizzle(async (sql, params) => {
@@ -119,12 +111,6 @@ beforeEach(() => {
     assertReadBoundary(sql);
     const source = sql.match(/ from `([^`]+)`/)?.[1];
     if (source === failTable) throw new Error(`Fixture read failed: ${source}`);
-    if (sql.startsWith(REQUESTED_TEAM_READ)) {
-      const wanted = params.slice(0, -1);
-      const rows = requestedTeamRows.filter(row => wanted.includes(row.bookingId) && typeof row.requestedTeam === "string" && row.requestedTeam.trim())
-        .sort((a, b) => Number(b.id) - Number(a.id));
-      return { rows: selectedRows(sql, rows.map(row => ({ ["cleaner" + "_jobs"]: row }))) };
-    }
     if (source === "leadflow_jobs") {
       expect(sql).toContain("`leadflow_jobs`.`jobDate` = ?");
       expect(sql).toContain("`leadflow_jobs`.`bookingStatus` not in");
@@ -370,28 +356,5 @@ describe("getSchedule read-only rejection boundaries", () => {
     failTable = "leadflow_jobs";
     await expect(caller().getSchedule({ date })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
     expect(bookingQueries()).toEqual([]);
-  });
-});
-
-describe("getSchedule Launch27 team requests (owner, 2026-12-17)", () => {
-  it("shows the newest Launch27 requested team for an imported Launch27 visit, read-only and in one lookup", async () => {
-    jobs = [job(), job({ id: 7, origin: "launch27", bookingId: null, launch27BookingId: 555, teamId: 700 }),
-      job({ id: 8, origin: "launch27", bookingId: null, launch27BookingId: 556, teamId: 700 })];
-    requestedTeamRows = [
-      { id: 10, bookingId: 555, requestedTeam: "Team Old" },
-      { id: 11, bookingId: 555, requestedTeam: "Team Rosa" },
-      { id: 12, bookingId: 556, requestedTeam: "  " },
-      { id: 13, bookingId: 999, requestedTeam: "Someone else's team" },
-    ];
-    const result = await caller().getSchedule({ date });
-    expect(result.jobs.map(j => [j.id, j.requestedTeam])).toEqual([[1, null], [7, "Team Rosa"], [8, null]]);
-    expect(requestedTeamQueries()).toHaveLength(1);
-    expect(requestedTeamQueries()[0].params).toEqual([555, 556, 2000]);
-  });
-
-  it("does not look anything up when the day has no Launch27 visits", async () => {
-    const result = await caller().getSchedule({ date });
-    expect(result.jobs[0].requestedTeam).toBeNull();
-    expect(requestedTeamQueries()).toHaveLength(0);
   });
 });

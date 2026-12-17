@@ -54,7 +54,7 @@ export default function Launch27MigrationPanel() {
         <p>Moves customers' upcoming Launch27 bookings into LeadFlow, so staff and AI manage them here. Prices are kept exactly; Day Board visits keep their history, photos and portal activity. Nothing is sent to customers or teams. <b>Payments stay in Launch27.</b></p></div></header>
       <div className="settings-live-fields">
         {status.isLoading ? <Loader2 className="settings-live-loader animate-spin" /> : status.isError ? <div className="settings-live-empty">Only admin staff can use the migration tool.</div> : <>
-          <article className="settings-live-field"><div><b>Launch27 source</b><p>{status.data?.source === "launch27" ? "Live Launch27 (read only)." : status.data?.source === "simulated" ? "Simulated Launch27 records (staging test data). Launch27 isn't connected here." : "Not available: Launch27 isn't connected and there are no simulated records."}</p></div></article>
+          <article className="settings-live-field"><div><b>Launch27 source</b><p>{status.data?.source === "launch27" ? "Live Launch27 (read only)." : "Not available: Launch27 isn't connected here."}</p></div></article>
           <article className="settings-live-field"><div><b>Recurring visits</b><p>{status.data?.recurringVisitsOn ? "On: LeadFlow adds each migrated customer's later visits." : "Off. Turn on Recurring visits (General tab) before migrating: migrated customers rely on it for their visits after the Launch27 dates."}</p></div></article>
           <article className="settings-live-field"><div><b>Preview window</b><p>Upcoming Launch27 visits from today. Today's visits are included unless the team has already started or finished them. A longer window reads Launch27 for more days.</p></div>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -66,7 +66,7 @@ export default function Launch27MigrationPanel() {
     </section>
 
     {data && <section className="settings-card" aria-label="Migration preview">
-      <header><div><span>Preview · {data.source === "simulated" ? "simulated Launch27 records" : "live Launch27"} · {dayLabel(data.window.startDate)} – {dayLabel(data.window.endDate)}</span>
+      <header><div><span>Preview · live Launch27 · {dayLabel(data.window.startDate)} – {dayLabel(data.window.endDate)}</span>
         <h2>{data.schedules.length} schedule{data.schedules.length === 1 ? "" : "s"}</h2>
         <p>{data.totals.ready} ready · {data.totals.needs_confirmation} to confirm · {data.totals.blocked} need review · {data.totals.migrated} already in LeadFlow (not listed). Nothing has been changed.</p></div>
         <button type="button" className="settings-save" disabled={!selected.filter(selectable).length || migrate.isPending || !data.recurringVisitsOn} onClick={() => void runMigrate()}>
@@ -161,7 +161,7 @@ function Launch27ChangeWatchSection() {
   const last = state.data?.lastRun ?? null;
   return <section className="settings-card" aria-label="Launch27 changes by migrated customers">
     <header><div><span>Alerts</span><h2>Launch27 changes by migrated customers</h2>
-      <p>LeadFlow keeps a picture of migrated customers' cleanings in Launch27 for the next 90 days. It checks the next 14 days every 30 minutes (6 AM–9:30 PM) and all 90 days every night and on Check now. When a migrated customer moves, cancels or adds a cleaning in Launch27 and LeadFlow doesn't show it, a card appears in Command Chat. Changes made in LeadFlow never raise a card. Nothing is changed automatically, nothing is sent, and nothing is written to Launch27.</p></div></header>
+      <p>LeadFlow keeps a picture of migrated customers' cleanings in Launch27 for the next 90 days. It checks the next 14 days every 30 minutes (6 AM–9:30 PM) and all 90 days every night and on Check now. When a migrated customer moves, cancels or adds a cleaning in Launch27 and LeadFlow doesn't show it, a card appears in Command Chat. A new booking in Launch27 by any other customer (including new customers LeadFlow has never seen) also raises a "New booking in Launch27" card; Launch27's own repeat visits of a recurring booking don't. Changes made in LeadFlow never raise a card. Nothing is changed automatically, nothing is sent, and nothing is written to Launch27.</p></div></header>
     <div className="settings-live-fields">
       {state.isLoading ? <Loader2 className="settings-live-loader animate-spin" /> : state.isError ? <div className="settings-live-empty">Only admin staff can view or change this setting.</div> : <>
         <article className="settings-live-field"><div><b>Watch Launch27 for changes</b><p>Off until you turn it on. The first check only takes a picture of the next 90 days in Launch27 (no cards); it takes about a minute. Turning it off forgets the picture.</p></div>
@@ -170,7 +170,8 @@ function Launch27ChangeWatchSection() {
         <article className="settings-live-field"><div><b>Last check</b>
           {last ? <p>{new Date(last.at).toLocaleString()} ({last.by}{last.scope === "near" ? ", next 14 days" : last.scope === "full" ? ", all 90 days" : ""}): {last.error ? last.error
             : last.firstPicture ? `first picture taken: ${last.visitsWatched} visits of ${last.customersWatched} migrated customers (${dayLabel(last.start)} – ${dayLabel(last.end)}).`
-            : `${last.visitsWatched} visits of ${last.customersWatched} migrated customers checked; ${last.changesSeen} Launch27 change${last.changesSeen === 1 ? "" : "s"}, ${last.alreadyInLeadFlow} already in LeadFlow, ${last.cardsCreated} card${last.cardsCreated === 1 ? "" : "s"} raised.`}</p>
+            : `${last.visitsWatched} visits of ${last.customersWatched} migrated customers checked; ${last.changesSeen} Launch27 change${last.changesSeen === 1 ? "" : "s"}, ${last.alreadyInLeadFlow} already in LeadFlow, ${last.cardsCreated} card${last.cardsCreated === 1 ? "" : "s"} raised${last.othersFirstPicture ? "; new bookings by other customers are watched from now on"
+              : typeof last.newBookingCards === "number" ? ` (${last.newBookingCards} for new Launch27 booking${last.newBookingCards === 1 ? "" : "s"})` : ""}.`}</p>
             : <p>Not checked yet.</p>}</div>
           <button type="button" className="settings-quiet" disabled={!enabled || run.isPending} onClick={() => run.mutate()}>{run.isPending ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}Check now</button></article>
       </>}

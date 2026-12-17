@@ -12,7 +12,6 @@ import {
 import { runInitialLeadDraft, type InitialLeadDraftOptions } from "./claudeAgentClient";
 import { validateClaudeReviewReply } from "./claudeSmsAlternative";
 import { createGenerationRecovery } from "./generationRecovery";
-import { aiTraceEvent } from "./aiTrace";
 import { createSmsBookingQuotePresentation } from "./bookingQuotePresentation";
 import { createSmsBookingQuoteMissingQuestion } from "./smsBookingQuoteMissingQuestion";
 import { historyWindowStart } from "./claudeHistoryWindow";
@@ -207,8 +206,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       try { records = await options.readCustomerRecords(binding); }
       catch { records = { openStaffTasks: null, bookingContext: null, unavailableRecords: ["openStaffTasks", "bookings"] }; }
     }
-    if (!stateLoaded) { loaded = await options.smsBookingQuote.readState(binding); stateLoaded = true;
-      aiTraceEvent("quote_state", "quote state before this text", { state: loaded }); }
+    if (!stateLoaded) { loaded = await options.smsBookingQuote.readState(binding); stateLoaded = true; }
     // Thumbtack leads (owner, 2026-12-08): the customer's own Thumbtack request comes first, as their message, so its details
     // can be used for the quote (Instinct asks only for what is missing). Used the same way for the model, the quote check
     // and the save; the stored conversation itself is unchanged.
@@ -269,15 +267,6 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
           // The answer's shape is enforced by the Claude API (owner, 2026-12-02); the instructions are unchanged by it.
           outputSchema: SMS_ANSWER_SCHEMA,
         };
-        aiTraceEvent("context", "LeadFlow chose the instructions and context", {
-          instructionSet: sales ? "sales" : "production",
-          includedSections: { bookAgain: !!records?.returningCustomer, customerCard: !!records?.bookingContext?.customerCard,
-            todayArrival: !!records?.bookingContext?.todayArrival, cleanerToday: !!records?.bookingContext?.cleanerToday,
-            appointmentConfirmation: !!records?.bookingContext?.appointmentConfirmation, leadFollowUp: !isExistingCustomer(records) },
-          thumbtackRequestShown: shift > 0, earlierMessagesOmitted: Math.max(0, windowStart - pinned.length),
-          unavailableRecords: records?.unavailableRecords ?? [], leadflowFeedback: leadflowFeedback ?? null,
-          systemPromptCharacters: request.systemPrompt.length, userPromptCharacters: request.userPrompt.length,
-        });
         }
         capture.output = null;
         options.signal?.throwIfAborted();
@@ -286,11 +275,8 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
         // Read loosely (owner, 2026-12-02): text around the answer, unknown fields, a booking change outside the task or a
         // half-filled task are repaired; an unusable task or quote update is left out. Only a missing reply is unusable.
         // The enforced shape first (owner, 2026-12-02); anything else (a refusal, a cut-off answer) is read leniently as before.
-        const structured = fromStructuredAnswer(output.finalSmsText, binding.inboundText);
-        const read = structured ?? readInstinctAnswer(output.finalSmsText, binding.inboundText);
+        const read = fromStructuredAnswer(output.finalSmsText, binding.inboundText) ?? readInstinctAnswer(output.finalSmsText, binding.inboundText);
         dropped = read.dropped; quotePromised = read.quotePromised === true;
-        aiTraceEvent("parse", structured ? "answer read in the enforced format" : "answer read leniently (not in the enforced format)", {
-          readAs: structured ? "structured" : "lenient", droppedParts: read.dropped, quoteAskedButUnreadable: quotePromised, answer: read.value });
         const parsed = extendedReplySchema.parse(read.value);
         capture.output = parsed;
         return { finalSmsText: JSON.stringify({ replyText: parsed.replyText, task: parsed.task }) };
@@ -306,20 +292,12 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     if (output.bookingQuote === null) {
       qualityLabel = output.qualityComplaint; followUpLabel = output.leadFollowUp; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
       // Owner, 2026-12-08: a quote was asked for but couldn't be read: its promise is not sent (holding text instead).
-      if (quotePromised) aiTraceEvent("fallback", "quote asked for but unreadable: holding text replaces Claude's reply", { claudeReply: plan.replyText });
       return withDroppedNote(quotePromised ? withoutQuotePromise(plan) : plan, dropped, binding.inboundText);
     }
     let update = output.bookingQuote;
     try {
     // Pure validation now; the durable preparation transaction repeats it later.
     const advanced = advanceSmsBookingQuote(previous, update, { binding, originalConversation: conversation, nowMs });
-    aiTraceEvent("validation", "LeadFlow checked the quote details", { requestedAction: update.action, actionCarriedOut: advanced.action ?? null,
-      fieldsSent: update.fields, unbackedFieldsRemoved: advanced.unbacked, stillMissing: advanced.missing, bookingBlocked: advanced.bookingBlocked ?? null,
-      fullQuote: advanced.preview?.success === true, priceOnly: !!advanced.priceOnly, recurrenceDefaulted: advanced.recurrenceDefaulted === true,
-      pricedInput: advanced.input ?? advanced.priceOnly?.preview.priceSnapshot.input ?? null,
-      firstCleaningTotalCents: advanced.preview?.success ? advanced.preview.firstCleaningTotalCents : advanced.priceOnly?.preview.firstCleaningTotalCents ?? null,
-      futureVisitTotalCents: advanced.preview?.success ? advanced.preview.futureVisitTotalCents : null,
-      quoteStateAfter: advanced.state });
     // Owner, 2026-12-08: a fact that didn't point at the customer's own message is left out of what is saved too; the
     // customer is asked for it below when it is still needed.
     if (advanced.unbacked.length) {
@@ -352,9 +330,6 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       const missingQuestion = createSmsBookingQuoteMissingQuestion(advanced, update.action, language);
       const offerInstead = advanced.bookingBlocked && advanced.priceOnly && missingQuestion === null ? BOOKING_OFFER_TEXT[language] : null;
       qualityLabel = output.qualityComplaint; followUpLabel = output.leadFollowUp; askTeam = output.askTeamForEta === true; handled = { confirm: output.confirmAppointment === true, arrivedJob: output.cleanerArrivedJob?.trim() || null };
-      if (missingQuestion !== null || offerInstead !== null) aiTraceEvent("fallback", missingQuestion !== null
-        ? "LeadFlow's fixed missing-detail question replaces Claude's reply" : "LeadFlow's fixed booking offer replaces Claude's reply",
-        { claudeReply: plan.replyText, serverText: missingQuestion ?? offerInstead });
       return withDroppedNote({ ...plan, replyText: missingQuestion ?? offerInstead ?? plan.replyText,
         smsBookingQuote: { previous, update, originalConversation: conversation, quoteTextTemplate: presentation,
           ...(missingQuestion !== null ? { missingQuestionLanguage: language } : {}) } }, dropped, binding.inboundText);
@@ -362,17 +337,14 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
     if (feedback && leadflowFeedback === null) {
       console.info(`[SmsBookingQuote] ${feedback.notDone} not done for session ${binding.sessionId} (${feedback.reason}); Instinct answers again`);
       leadflowFeedback = feedback; request = undefined;
-      aiTraceEvent("fallback", `LeadFlow could not ${feedback.notDone}: Claude asked to answer again`, { feedback, firstClaudeReply: plan.replyText });
       try { return await operation(); }
       catch (error) {
         if (options.signal?.aborted) throw error;
         console.warn(`[SmsBookingQuote] second answer unavailable for session ${binding.sessionId}; last-resort text used`, { error: error instanceof Error ? error.name : "unknown" });
-        aiTraceEvent("fallback", "second answer unavailable: last-resort text used", { error });
         return finish();
       }
     }
-    if (feedback) { console.warn(`[SmsBookingQuote] ${feedback.notDone} still not possible after feedback for session ${binding.sessionId}; last-resort text used`);
-      aiTraceEvent("fallback", `${feedback.notDone} still not possible after LeadFlow's feedback`, { feedback }); }
+    if (feedback) console.warn(`[SmsBookingQuote] ${feedback.notDone} still not possible after feedback for session ${binding.sessionId}; last-resort text used`);
     return finish();
     } catch (error) {
       // A quote update that can't be used is left out; the reply still goes out (owner, 2026-12-02).
@@ -382,8 +354,6 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
       console.warn("[SmsBookingQuote] quote update left out; reply kept", { code });
       // Owner, 2026-12-08: when a quote was asked for, its promise is not sent; the customer gets the holding text instead.
       const promised = update.action === "quote" || update.action === "link";
-      aiTraceEvent("fallback", promised ? "quote update unusable: holding text replaces Claude's reply" : "quote update unusable: left out, reply kept",
-        { code, error, quoteUpdate: update, claudeReply: plan.replyText });
       return withDroppedNote(promised ? withoutQuotePromise(plan) : plan, [...dropped, quoteNotSentNote(code)], binding.inboundText);
     }
     };

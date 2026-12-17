@@ -35,7 +35,6 @@ import LeadflowScheduleIssueDialog from "@/components/LeadflowScheduleIssueDialo
 import { LeadflowScheduleMap } from "@/components/LeadflowScheduleMap";
 import { SmartCard, SmartTags, SpotlightBar, TeamRiskBadge, useDaySmarts, type SmartCardInfo } from "@/components/ScheduleSmartCards";
 import type { SpotlightKey } from "@shared/scheduleCardSignals";
-import { confirmationNotesLine, requestedTeamStatus, type ConfirmationCallNotes } from "@shared/visitMemory";
 import "./operations-crm-review.css";
 import "./schedule-crm-review.css";
 import "./schedule-leads-cohesion.css";
@@ -202,19 +201,6 @@ function ScheduleSidebar() {
   );
 }
 
-/** Launch27 team request (owner, 2026-12-17): red with the assigned team when it does not match, as on the old schedule. */
-function RequestedTeam({ requested, assigned }: { requested?: string | null; assigned?: string | null }) {
-  const status = requestedTeamStatus(requested, assigned);
-  if (!status) return null;
-  return <span className={`scr-request is-${status}`} title={status === "mismatch" ? `Requested ${requested}, assigned to ${assigned}` : `Requested ${requested} in Launch27`}>Requested: {requested}{status === "mismatch" && ` · assigned to ${assigned}`}</span>;
-}
-
-/** Confirmation-call notes for this visit (owner, 2026-12-17): display only, never copied anywhere. */
-function ConfirmationNotes({ notes }: { notes?: ConfirmationCallNotes | null }) {
-  const line = confirmationNotesLine(notes);
-  return line ? <span className="scr-confirm-notes" title={line}><Phone size={11} />{line}</span> : null;
-}
-
 function LiveJobCard({ job, selected, locked, conflict, onSelect, smart }: { job: Job; selected: boolean; locked: boolean; conflict: boolean; onSelect: () => void; smart?: SmartCardInfo }) {
   const name = customerName(job);
   const kind = frequency(job);
@@ -223,7 +209,7 @@ function LiveJobCard({ job, selected, locked, conflict, onSelect, smart }: { job
     <SmartCard smart={smart} customerNotes={job.customerNotes}>
     <button className={`scr-job-card ${selected ? "is-selected" : ""} ${conflict ? "is-conflict" : ""}`} type="button" onClick={onSelect}>
       <span className="scr-job-person"><CustomerPortrait name={name} /><span className="scr-job-person-name">{name}</span></span>
-      <span className="scr-job-context"><span className="scr-job-service">{service(job)}</span><span className="scr-job-address"><MapPin size={12} />{job.jobAddress || "Address unavailable"}</span><SmartTags smart={smart} /><RequestedTeam requested={job.requestedTeam} assigned={job.assignment?.teamName} /><ConfirmationNotes notes={smart?.signals?.confirmationNotes} />{conflict && <span className="scr-conflict"><AlertTriangle size={12} />Time conflict — review</span>}</span>
+      <span className="scr-job-context"><span className="scr-job-service">{service(job)}</span><span className="scr-job-address"><MapPin size={12} />{job.jobAddress || "Address unavailable"}</span><SmartTags smart={smart} />{job.requestedTeam && <span className="scr-request">Requested: {job.requestedTeam}</span>}{conflict && <span className="scr-conflict"><AlertTriangle size={12} />Time conflict — review</span>}</span>
       <span className="scr-job-timing"><span className="scr-job-card-top"><GripVertical size={14} /><time>{timeLabel(job.serviceDateTime)}</time><span className={`scr-job-tag ${tagClass}`}>{kind}</span>{locked && <Lock size={12} />}</span></span>
       <span className="scr-drive"><Navigation size={12} />{driveLabel(job.assignment?.driveTimeSecs)}</span>
     </button>
@@ -246,7 +232,7 @@ function TeamRoute({ team, jobs, selectedJobId, lockedJobIds, conflictJobIds, on
   );
 }
 
-function ClientDrawer({ job, teams, onClose, onRaiseIssue, smart }: { job: Job | null; teams: Team[]; onClose: () => void; onRaiseIssue: (job: Job) => void; smart?: SmartCardInfo }) {
+function ClientDrawer({ job, teams, onClose, onRaiseIssue }: { job: Job | null; teams: Team[]; onClose: () => void; onRaiseIssue: (job: Job) => void }) {
   const utils = trpc.useUtils();
   const [showReassign, setShowReassign] = useState(false);
   const manualAssign = trpc.leadflowSchedule.manualAssign.useMutation({
@@ -270,7 +256,7 @@ function ClientDrawer({ job, teams, onClose, onRaiseIssue, smart }: { job: Job |
         <header><div className="scr-client-identity"><CustomerPortrait name={name} detail /><div><span className="scr-overline">CLIENT PROFILE</span><h2>{name}{profile?.isVip && <span className="scr-vip-badge"><Crown />VIP</span>}</h2><p><MapPin size={13} />{job.jobAddress || "Address unavailable"}</p></div></div><button type="button" aria-label="Close customer profile" onClick={onClose}><X /></button></header>
         <div className="scr-drawer-scroll">
           <section className="scr-client-stats"><div><b>{history?.totalBookings ?? "—"}</b><span>Cleanings</span></div><div><b>{history ? `$${history.lifetimeValue.toLocaleString()}` : "—"}</b><span>Lifetime</span></div><div><b>{history ? `$${history.avgPrice}` : "—"}</b><span>Avg / visit</span></div><div><b>{history?.usualTeam || job.assignment?.teamName || "—"}</b><span>Usual team</span></div></section>
-          <section><h3><CalendarDays />This Job</h3><div className="scr-detail-grid"><article><label>Service</label><b>{service(job)}</b></article><article><label>Scheduled</label><b>{dateTimeLabel(job.serviceDateTime)}</b></article><article><label>Frequency</label><b>{frequency(job)}</b></article><article><label>Team</label><b>{job.assignment?.teamName || "Unassigned"}</b></article>{job.requestedTeam && <article><label>Requested team</label><b><RequestedTeam requested={job.requestedTeam} assigned={job.assignment?.teamName} /></b></article>}{size && <article><label>Size</label><b>{size}</b></article>}{confirmationNotesLine(smart?.signals?.confirmationNotes) && <article className="scr-confirm-notes-article"><label>Confirmation call</label><b><ConfirmationNotes notes={smart?.signals?.confirmationNotes} /></b></article>}{job.jobTotalCents != null && job.jobTotalCents > 0 && <article><label>Revenue</label><b className="scr-revenue">${(job.jobTotalCents / 100).toLocaleString("en-US", { minimumFractionDigits: job.jobTotalCents % 100 ? 2 : 0, maximumFractionDigits: 2 })}</b></article>}</div></section>
+          <section><h3><CalendarDays />This Job</h3><div className="scr-detail-grid"><article><label>Service</label><b>{service(job)}</b></article><article><label>Scheduled</label><b>{dateTimeLabel(job.serviceDateTime)}</b></article><article><label>Frequency</label><b>{frequency(job)}</b></article><article><label>Team</label><b>{job.assignment?.teamName || "Unassigned"}</b></article>{size && <article><label>Size</label><b>{size}</b></article>}{job.jobTotalCents != null && job.jobTotalCents > 0 && <article><label>Revenue</label><b className="scr-revenue">${(job.jobTotalCents / 100).toLocaleString("en-US", { minimumFractionDigits: job.jobTotalCents % 100 ? 2 : 0, maximumFractionDigits: 2 })}</b></article>}</div></section>
           <section className="scr-assignment-section"><div className="scr-assignment-heading"><h3><Users />Assignment</h3><span>{job.assignment?.teamName || "Unassigned"}</span></div><p>{job.assignment?.source === "booking_default" ? "Defaulted from the team assigned in Bookings. Choose a different team here to override it." : "Choose the team assigned to this service."}</p><button className="scr-assignment-open" type="button" onClick={() => setShowReassign(true)}><Users />{job.assignment?.source === "booking_default" ? "Override booking team" : job.assignment?.teamName ? "Change team" : "Assign a team"}<ChevronDown /></button></section>
           {(job.customerNotes || job.staffNotes || job.adminNotes || checklist.length > 0) && <section><h3><FileText />Notes & checklist</h3>{job.customerNotes && <div className="scr-note-card"><label>Customer notes</label><p>{job.customerNotes}</p></div>}{job.staffNotes && <div className="scr-note-card"><label>Staff notes</label><p>{job.staffNotes}</p></div>}{job.adminNotes && <div className="scr-note-card"><label>Admin notes</label><p>{job.adminNotes}</p></div>}{checklist.length > 0 && <div className="scr-checklist">{checklist.map((item, index) => <span key={`${item.text}-${index}`}>{item.checked ? "✓" : "○"} {item.text}</span>)}</div>}</section>}
           {history?.aiMemoryBullets && history.aiMemoryBullets.length > 0 && <section><h3><Sparkles />AI memory</h3><ul className="scr-memory">{history.aiMemoryBullets.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></section>}
@@ -370,6 +356,6 @@ export default function LeadflowScheduleCRMExactLive() {
     {showTeams && <TeamModal teams={teams} selectedTeam={selectedTeam} onClose={() => { setShowTeams(false); setSelectedTeam(null); }} onChanged={() => { utils.leadflowSchedule.getTeams.invalidate(); utils.leadflowSchedule.getSchedule.invalidate({ date }); }} />}
     {showCalls && <LeadflowScheduleCallLogPanel open={showCalls} onClose={() => setShowCalls(false)} jobDate={date} />}
     {issueJob && <LeadflowScheduleIssueDialog open={Boolean(issueJob)} onClose={() => setIssueJob(null)} leadflowJobId={issueJob.id} jobDate={date} onCallFired={() => setShowCalls(true)} />}
-    <ClientDrawer job={selectedJob} teams={teams} onClose={() => setSelectedJob(null)} onRaiseIssue={setIssueJob} smart={selectedJob ? smarts.byJob.get(selectedJob.id) : undefined} />
+    <ClientDrawer job={selectedJob} teams={teams} onClose={() => setSelectedJob(null)} onRaiseIssue={setIssueJob} />
   </main>;
 }
