@@ -69,6 +69,9 @@ const BaseboardCalls = lazy(() => import("./pages/BaseboardCalls"));
 const BaseboardEmails = lazy(() => import("./pages/BaseboardEmails"));
 const BaseboardSchedule = lazy(() => import("./pages/BaseboardSchedule"));
 const BaseboardBookings = lazy(() => import("./pages/BaseboardBookings"));
+// Baseboard Payroll (owner, 2026-12-17): the prototype's Payroll page with the live Payroll Summary's functions.
+// /admin/payroll-summary-live and /admin/payroll-summary are unchanged.
+const BaseboardPayroll = lazy(() => import("./pages/BaseboardPayroll"));
 const LeadNurturing = lazy(() => import("./pages/LeadNurturing"));
 const EmailInbox = lazy(() => import("./pages/EmailInbox"));
 const SenderPoliciesPage = lazy(() => import("./pages/SenderPoliciesPage"));
@@ -337,6 +340,7 @@ function Router() {
         <Route path={"/admin/emails-board"} component={BaseboardEmails} />
         <Route path={"/admin/schedule-board"} component={BaseboardSchedule} />
         <Route path={"/admin/bookings-board"} component={BaseboardBookings} />
+        <Route path={"/admin/payroll-board"} component={BaseboardPayroll} />
         <Route path={"/admin/lead-nurturing"} component={LeadNurturing} />
         <Route path={"/admin/inbox"} component={EmailInbox} />
         <Route path={"/admin/inbox/sender-policies"} component={SenderPoliciesPage} />

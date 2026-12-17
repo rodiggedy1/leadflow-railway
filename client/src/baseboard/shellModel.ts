@@ -17,7 +17,7 @@ export const BB_NAV_ITEMS: readonly BbNavItem[] = [
   { key: "schedule", label: "Schedule", href: "/admin/schedule-board", icon: "schedule" },
   { key: "bookings", label: "Bookings", href: "/admin/bookings-board", icon: "bookings" },
   { key: "invoices", label: "Invoices", href: "/admin/invoices/collect", icon: "invoices" },
-  { key: "payroll", label: "Payroll", href: "/admin/payroll-summary-live", icon: "payroll" },
+  { key: "payroll", label: "Payroll", href: "/admin/payroll-board", icon: "payroll" },
 ] as const;
 
 /** Command Chat channels shown as Baseboard "Boards" (same keys and names as Command Chat). */

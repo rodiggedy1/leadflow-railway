@@ -1,0 +1,116 @@
+/* Baseboard Payroll (owner, 2026-12-17): the prototype's Payroll page (Baseboard v33.2 .prpage / .prdialog) for
+   /admin/payroll-board. Every selector sits under .bb-root .bb-pay, so the old Payroll Summary keeps its own look. */
+
+/* ── Page (prototype .prpage) ────────────────────────────────────────────────────────── */
+.bb-root .bb-pay { max-width: 1400px; padding: 28px 32px 32px; color: #242b27; font-size: 13px; box-sizing: border-box; min-width: 0; }
+.bb-root .bb-pay *, .bb-root .bb-pay *::before, .bb-root .bb-pay *::after { box-sizing: border-box; }
+.bb-root .bb-pay button, .bb-root .bb-pay input { font-family: inherit; }
+.bb-root .bb-pay button { cursor: pointer; }
+.bb-root .bb-pay button:disabled { cursor: not-allowed; opacity: .5; }
+
+.bb-root .bb-pay-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.bb-root .bb-pay-head h1 { margin: 0 0 6px; font-size: 28px; font-weight: 650; letter-spacing: -.8px; line-height: 1.15; color: #242b27; }
+.bb-root .bb-pay-head p { margin: 0; color: #778078; font-size: 13px; }
+.bb-root .bb-pay-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Buttons (prototype .prbtn and .bkprimary). */
+.bb-root .bb-pay-button, .bb-root .bb-pay-primary {
+  display: inline-flex; align-items: center; gap: 7px; padding: 9px 13px; border: 1px solid #dce2de; border-radius: 8px;
+  background: #ffffff; color: #35423a; font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.bb-root .bb-pay-button:hover:not(:disabled) { background: #f6f8f6; }
+.bb-root .bb-pay-button svg { color: #6c756d; }
+.bb-root .bb-pay-primary { background: #315c43; border-color: #315c43; color: #ffffff; font-weight: 600; }
+.bb-root .bb-pay-primary:hover:not(:disabled) { background: #2a5139; }
+
+/* Pay week row (prototype .prperiod). */
+.bb-root .bb-pay-period { display: flex; align-items: center; gap: 10px; margin: 24px 0 16px; flex-wrap: wrap; }
+.bb-root .bb-pay-week { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; }
+.bb-root .bb-pay-week > b { min-width: 0; font-size: 14px; font-weight: 600; color: #242b27; text-align: center; }
+.bb-root .bb-pay-period > span { color: #778078; font-size: 12.5px; }
+.bb-root .bb-pay-step { width: 36px; height: 36px; display: inline-grid; place-items: center; border: 1px solid #dce2de; border-radius: 8px; background: #ffffff; color: #35423a; }
+.bb-root .bb-pay-step:hover { background: #f6f8f6; }
+
+/* Number cards (prototype .prstats). */
+.bb-root .bb-pay-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 0 0 24px; }
+.bb-root .bb-pay-stats article { display: flex; flex-direction: column; gap: 4px; padding: 17px; border: 1px solid #e1e6e2; border-radius: 12px; background: #ffffff; min-width: 0; }
+.bb-root .bb-pay-stats small { color: #778078; font-size: 12px; }
+.bb-root .bb-pay-stats strong { margin: 5px 0; font-size: 24px; font-weight: 600; letter-spacing: -.6px; color: #242b27; white-space: nowrap; }
+.bb-root .bb-pay-stats strong.tone-negative { color: #a14a3d; }
+.bb-root .bb-pay-stats strong.tone-positive { color: #2f6b45; }
+.bb-root .bb-pay-stats span { color: #778078; font-size: 12px; }
+
+/* Hint and team search (prototype .prtools / .prsearch). */
+.bb-root .bb-pay-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0; flex-wrap: wrap; }
+.bb-root .bb-pay-hint { color: #69736d; font-size: 12.5px; }
+.bb-root .bb-pay-search { display: inline-flex; align-items: center; gap: 7px; width: 240px; max-width: 100%; padding: 0 10px; border: 1px solid #dce2de; border-radius: 8px; background: #ffffff; color: #7b847d; }
+.bb-root .bb-pay-search:focus-within { border-color: #a9c1b0; }
+.bb-root .bb-pay-search input { flex: 1; min-width: 0; padding: 10px 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: #242b27; font-size: 13px; }
+
+/* Team table (prototype .prtablewrap / .prtable). */
+.bb-root .bb-pay-tablewrap { border: 1px solid #e0e5e1; border-radius: 12px; overflow: auto; background: #ffffff; max-width: 100%; }
+.bb-root .bb-pay-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: 13px; }
+.bb-root .bb-pay-table th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; color: #79827c; background: #f8faf8; }
+.bb-root .bb-pay-table td, .bb-root .bb-pay-table th { padding: 15px 12px; border-bottom: 1px solid #edf0ed; }
+.bb-root .bb-pay-table tbody tr { cursor: pointer; }
+.bb-root .bb-pay-table tbody tr:hover, .bb-root .bb-pay-table tbody tr:focus-visible { background: #f7faf7; outline: 0; }
+.bb-root .bb-pay-table tbody tr.is-selected { background: #eef5ef; }
+.bb-root .bb-pay-table tbody tr.bb-pay-none { cursor: default; }
+.bb-root .bb-pay-table tbody tr.bb-pay-none td { color: #778078; }
+.bb-root .bb-pay-table tfoot td { border-bottom: 0; background: #f8faf8; font-weight: 600; color: #242b27; }
+.bb-root .bb-pay-table td small { display: block; margin-top: 2px; color: #79827c; font-size: 11.5px; }
+.bb-root .bb-pay-chevron { color: #9aa39c; width: 28px; }
+.bb-root .bb-pay-team { display: flex; align-items: center; gap: 10px; }
+.bb-root .bb-pay-avatar { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 12px; color: #47614f; background: #e4eee6; }
+.bb-root .bb-pay-negative { color: #a14a3d; }
+.bb-root .bb-pay-positive { color: #2f6b45; }
+.bb-root .bb-pay-muted { color: #8a928c; }
+
+.bb-root .bb-pay-state { display: flex; align-items: center; gap: 8px; padding: 28px 20px; color: #69736d; }
+.bb-root .bb-pay-state.is-error { color: #a14a3d; }
+
+/* Source line and total (prototype .prfooter). */
+.bb-root .bb-pay-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; color: #778078; font-size: 12px; flex-wrap: wrap; }
+.bb-root .bb-pay-badge { display: inline-block; margin-right: 8px; padding: 3px 7px; border-radius: 6px; background: #e7f3e9; color: #327449; font-size: 10.5px; font-weight: 600; letter-spacing: .4px; }
+.bb-root .bb-pay-total { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; color: #4d5850; font-size: 13px; }
+.bb-root .bb-pay-total b { font-size: 16px; color: #242b27; }
+.bb-root .bb-pay-total small { color: #8a928c; font-size: 12px; }
+
+/* Team detail (prototype .prdialog, widened for the job table). */
+.bb-root .bb-pay-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 24px; background: rgba(24, 35, 27, .33); }
+.bb-root .bb-pay-dialog { display: flex; flex-direction: column; width: min(1080px, 100%); min-width: 0; max-height: calc(100vh - 48px); border: 1px solid #dce2de; border-radius: 16px; background: #ffffff; color: #253029; box-shadow: 0 24px 60px rgba(24, 35, 27, .22); }
+.bb-root .bb-pay-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 22px 24px 14px; }
+.bb-root .bb-pay-dialog-head h2 { margin: 0 0 3px; font-size: 20px; font-weight: 650; letter-spacing: -.4px; }
+.bb-root .bb-pay-dialog-head p { margin: 0; color: #778078; font-size: 12.5px; }
+.bb-root .bb-pay-close { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border: 1px solid #dce2de; border-radius: 8px; background: #ffffff; color: #35423a; }
+.bb-root .bb-pay-dialog-body { flex: 1; min-height: 0; overflow: auto; padding: 0 24px 8px; }
+.bb-root .bb-pay-lines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 24px; margin-bottom: 12px; }
+.bb-root .bb-pay-line { display: flex; justify-content: space-between; gap: 10px; padding: 12px 0; border-bottom: 1px solid #e9ede9; }
+.bb-root .bb-pay-line span { color: #5f6a63; }
+.bb-root .bb-pay-line.is-total b { font-size: 15px; }
+.bb-root .bb-pay-notice { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; padding: 12px; border-radius: 8px; background: #edf5ee; color: #386348; }
+.bb-root .bb-pay-notice svg { flex: none; margin-top: 1px; }
+.bb-root .bb-pay-notice strong { display: block; font-weight: 600; }
+.bb-root .bb-pay-notice span { font-size: 12.5px; }
+.bb-root .bb-pay-notice.is-warning { background: #fff1df; color: #97621e; }
+.bb-root .bb-pay-detail td, .bb-root .bb-pay-detail th { padding: 12px 10px; }
+.bb-root .bb-pay-detail tbody tr { cursor: default; }
+.bb-root .bb-pay-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 24px 20px; border-top: 1px solid #edf0ed; }
+
+/* ── Narrower screens ────────────────────────────────────────────────────────────────── */
+@media (max-width: 1280px) {
+  .bb-root .bb-pay-stats { grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); }
+}
+@media (max-width: 850px) {
+  .bb-root .bb-pay { padding: 20px 16px 28px; }
+  .bb-root .bb-pay-stats { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .bb-root .bb-pay-stats strong { font-size: 20px; }
+  .bb-root .bb-pay-lines { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bb-root .bb-pay-search { width: 100%; }
+  .bb-root .bb-pay-backdrop { padding: 10px; }
+  .bb-root .bb-pay-dialog { max-height: calc(100vh - 20px); }
+  .bb-root .bb-pay-dialog-head, .bb-root .bb-pay-dialog-foot { padding-left: 16px; padding-right: 16px; }
+  .bb-root .bb-pay-dialog-body { padding: 0 16px 8px; }
+}
+@media (max-width: 520px) {
+  .bb-root .bb-pay-lines { grid-template-columns: minmax(0, 1fr); }
+}
