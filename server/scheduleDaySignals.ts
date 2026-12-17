@@ -8,6 +8,7 @@ import { bookingPaymentProfiles, bookings, cleanerJobs, completedJobs, confirmat
 import type { ScheduleJobSignals } from "../shared/scheduleCardSignals";
 import { TEAM_QUALITY_CATEGORIES } from "../shared/teamQualityIncidents";
 import { findTeamRequest } from "../shared/scheduleTeamRequest";
+import { confirmationNotesFrom } from "../shared/visitMemory";
 import { bookingChangeRecordSchema, BOOKING_CHANGE_ACTION } from "./bookingActivityService";
 import { bookingChangeRecords } from "./bookingAppointmentsService";
 import { bookingNoteRecords, currentNoteRecords } from "./bookingNotesService";
@@ -61,7 +62,8 @@ export async function readScheduleDaySignals(db: Db, date: string, nowMs = Date.
       WHERE t.primaryId IS NULL AND t.status <> 'dismissed' AND t.category <> 'unclassified' AND t.reportedAtMs >= ${since90}
         AND ${PHONE10(sql`t.customerPhone`)} IN (${sql.join(phones.map(phone => sql`${phone}`), sql`, `)})
       ORDER BY t.reportedAtMs DESC LIMIT 1000`).then(rowsOf) : none<Record<string, any>>(),
-    db.select({ leadflowJobId: confirmationCalls.leadflowJobId, status: confirmationCalls.status, aiOutcome: confirmationCalls.aiOutcome, manualOutcome: confirmationCalls.manualOutcome })
+    db.select({ leadflowJobId: confirmationCalls.leadflowJobId, status: confirmationCalls.status, aiOutcome: confirmationCalls.aiOutcome, manualOutcome: confirmationCalls.manualOutcome,
+      aiNotes: confirmationCalls.aiNotes, completedAt: confirmationCalls.completedAt, firedAt: confirmationCalls.firedAt })
       .from(confirmationCalls).where(inArray(confirmationCalls.leadflowJobId, jobIds)).orderBy(desc(confirmationCalls.id)),
     bookingIds.length ? db.select({ id: bookings.id, paymentMethod: bookings.paymentMethod, source: bookings.source, companyNotes: bookings.companyNotes, specialRequestNotes: bookings.specialRequestNotes })
       .from(bookings).where(inArray(bookings.id, bookingIds)) : none<{ id: number; paymentMethod: string; source: string | null; companyNotes: string | null; specialRequestNotes: unknown }>(),
@@ -107,6 +109,9 @@ export async function readScheduleDaySignals(db: Db, date: string, nowMs = Date.
   }
   const confirmationByJob = new Map<number, (typeof calls)[number]>();
   for (const call of calls) if (call.leadflowJobId != null && !confirmationByJob.has(call.leadflowJobId)) confirmationByJob.set(call.leadflowJobId, call);
+  // The newest call per job that had notes (a later voicemail call keeps the earlier "Dog home"). Display only.
+  const callsByJob = new Map<number, Array<(typeof calls)[number]>>();
+  for (const call of calls) if (call.leadflowJobId != null) callsByJob.set(call.leadflowJobId, [...(callsByJob.get(call.leadflowJobId) ?? []), call]);
 
   const teamNames = new Map(teams.map(team => [team.id, team.name]));
   return jobs.map(job => {
@@ -160,6 +165,7 @@ export async function readScheduleDaySignals(db: Db, date: string, nowMs = Date.
       confirmationProblem,
       cardMissing,
       teamRequest,
+      confirmationNotes: confirmationNotesFrom(callsByJob.get(job.id) ?? []),
     };
   });
 }

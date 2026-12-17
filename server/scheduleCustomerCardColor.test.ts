@@ -256,7 +256,60 @@ const approvedRiskCardChanges: Record<string, Array<[string, string]>> = {
   ]
  ]
 };
-const withoutApprovedChanges = (relativePath: string, source: string) => [approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
+/** What LeadFlow remembers (owner-approved 2026-12-17): Launch27 team requests and confirmation-call notes. Undone first. */
+const approvedVisitMemoryChanges: Record<string, Array<[string, string]>> = {
+ "client/src/pages/LeadflowScheduleCRMExactLive.tsx": [
+  [
+   "import type { SpotlightKey } from \"@shared/scheduleCardSignals\";\nimport { confirmationNotesLine, requestedTeamStatus, type ConfirmationCallNotes } from \"@shared/visitMemory\";\n",
+   "import type { SpotlightKey } from \"@shared/scheduleCardSignals\";\n"
+  ],
+  [
+   "\n/** Launch27 team request (owner, 2026-12-17): red with the assigned team when it does not match, as on the old schedule. */\nfunction RequestedTeam({ requested, assigned }: { requested?: string | null; assigned?: string | null }) {\n  const status = requestedTeamStatus(requested, assigned);\n  if (!status) return null;\n  return <span className={`scr-request is-${status}`} title={status === \"mismatch\" ? `Requested ${requested}, assigned to ${assigned}` : `Requested ${requested} in Launch27`}>Requested: {requested}{status === \"mismatch\" && ` · assigned to ${assigned}`}</span>;\n}\n\n/** Confirmation-call notes for this visit (owner, 2026-12-17): display only, never copied anywhere. */\nfunction ConfirmationNotes({ notes }: { notes?: ConfirmationCallNotes | null }) {\n  const line = confirmationNotesLine(notes);\n  return line ? <span className=\"scr-confirm-notes\" title={line}><Phone size={11} />{line}</span> : null;\n}\n\n",
+   "\n"
+  ],
+  [
+   "      <span className=\"scr-job-person\"><CustomerPortrait name={name} /><span className=\"scr-job-person-name\">{name}</span></span>\n      <span className=\"scr-job-context\"><span className=\"scr-job-service\">{service(job)}</span><span className=\"scr-job-address\"><MapPin size={12} />{job.jobAddress || \"Address unavailable\"}</span><SmartTags smart={smart} /><RequestedTeam requested={job.requestedTeam} assigned={job.assignment?.teamName} /><ConfirmationNotes notes={smart?.signals?.confirmationNotes} />{conflict && <span className=\"scr-conflict\"><AlertTriangle size={12} />Time conflict — review</span>}</span>\n",
+   "      <span className=\"scr-job-person\"><CustomerPortrait name={name} /><span className=\"scr-job-person-name\">{name}</span></span>\n      <span className=\"scr-job-context\"><span className=\"scr-job-service\">{service(job)}</span><span className=\"scr-job-address\"><MapPin size={12} />{job.jobAddress || \"Address unavailable\"}</span><SmartTags smart={smart} />{job.requestedTeam && <span className=\"scr-request\">Requested: {job.requestedTeam}</span>}{conflict && <span className=\"scr-conflict\"><AlertTriangle size={12} />Time conflict — review</span>}</span>\n"
+  ],
+  [
+   "\nfunction ClientDrawer({ job, teams, onClose, onRaiseIssue, smart }: { job: Job | null; teams: Team[]; onClose: () => void; onRaiseIssue: (job: Job) => void; smart?: SmartCardInfo }) {\n",
+   "\nfunction ClientDrawer({ job, teams, onClose, onRaiseIssue }: { job: Job | null; teams: Team[]; onClose: () => void; onRaiseIssue: (job: Job) => void }) {\n"
+  ],
+  [
+   "          <section className=\"scr-client-stats\"><div><b>{history?.totalBookings ?? \"—\"}</b><span>Cleanings</span></div><div><b>{history ? `$${history.lifetimeValue.toLocaleString()}` : \"—\"}</b><span>Lifetime</span></div><div><b>{history ? `$${history.avgPrice}` : \"—\"}</b><span>Avg / visit</span></div><div><b>{history?.usualTeam || job.assignment?.teamName || \"—\"}</b><span>Usual team</span></div></section>\n          <section><h3><CalendarDays />This Job</h3><div className=\"scr-detail-grid\"><article><label>Service</label><b>{service(job)}</b></article><article><label>Scheduled</label><b>{dateTimeLabel(job.serviceDateTime)}</b></article><article><label>Frequency</label><b>{frequency(job)}</b></article><article><label>Team</label><b>{job.assignment?.teamName || \"Unassigned\"}</b></article>{job.requestedTeam && <article><label>Requested team</label><b><RequestedTeam requested={job.requestedTeam} assigned={job.assignment?.teamName} /></b></article>}{size && <article><label>Size</label><b>{size}</b></article>}{confirmationNotesLine(smart?.signals?.confirmationNotes) && <article className=\"scr-confirm-notes-article\"><label>Confirmation call</label><b><ConfirmationNotes notes={smart?.signals?.confirmationNotes} /></b></article>}{job.jobTotalCents != null && job.jobTotalCents > 0 && <article><label>Revenue</label><b className=\"scr-revenue\">${(job.jobTotalCents / 100).toLocaleString(\"en-US\", { minimumFractionDigits: job.jobTotalCents % 100 ? 2 : 0, maximumFractionDigits: 2 })}</b></article>}</div></section>\n",
+   "          <section className=\"scr-client-stats\"><div><b>{history?.totalBookings ?? \"—\"}</b><span>Cleanings</span></div><div><b>{history ? `$${history.lifetimeValue.toLocaleString()}` : \"—\"}</b><span>Lifetime</span></div><div><b>{history ? `$${history.avgPrice}` : \"—\"}</b><span>Avg / visit</span></div><div><b>{history?.usualTeam || job.assignment?.teamName || \"—\"}</b><span>Usual team</span></div></section>\n          <section><h3><CalendarDays />This Job</h3><div className=\"scr-detail-grid\"><article><label>Service</label><b>{service(job)}</b></article><article><label>Scheduled</label><b>{dateTimeLabel(job.serviceDateTime)}</b></article><article><label>Frequency</label><b>{frequency(job)}</b></article><article><label>Team</label><b>{job.assignment?.teamName || \"Unassigned\"}</b></article>{size && <article><label>Size</label><b>{size}</b></article>}{job.jobTotalCents != null && job.jobTotalCents > 0 && <article><label>Revenue</label><b className=\"scr-revenue\">${(job.jobTotalCents / 100).toLocaleString(\"en-US\", { minimumFractionDigits: job.jobTotalCents % 100 ? 2 : 0, maximumFractionDigits: 2 })}</b></article>}</div></section>\n"
+  ],
+  [
+   "    {issueJob && <LeadflowScheduleIssueDialog open={Boolean(issueJob)} onClose={() => setIssueJob(null)} leadflowJobId={issueJob.id} jobDate={date} onCallFired={() => setShowCalls(true)} />}\n    <ClientDrawer job={selectedJob} teams={teams} onClose={() => setSelectedJob(null)} onRaiseIssue={setIssueJob} smart={selectedJob ? smarts.byJob.get(selectedJob.id) : undefined} />\n",
+   "    {issueJob && <LeadflowScheduleIssueDialog open={Boolean(issueJob)} onClose={() => setIssueJob(null)} leadflowJobId={issueJob.id} jobDate={date} onCallFired={() => setShowCalls(true)} />}\n    <ClientDrawer job={selectedJob} teams={teams} onClose={() => setSelectedJob(null)} onRaiseIssue={setIssueJob} />\n"
+  ]
+ ],
+ "server/leadflowScheduleRouter.ts": [
+  [
+   "import { readScheduleDaySignals } from \"./scheduleDaySignals\";\nimport { launch27RequestedTeams } from \"./visitMemoryService\";\n",
+   "import { readScheduleDaySignals } from \"./scheduleDaySignals\";\n"
+  ],
+  [
+   "      const bookingIds = Array.from(new Set(jobs.flatMap(job => job.bookingId == null ? [] : [job.bookingId])));\n      const [assignments, availability, bookingAssignmentsById, requestedTeams] = await Promise.all([\n",
+   "      const bookingIds = Array.from(new Set(jobs.flatMap(job => job.bookingId == null ? [] : [job.bookingId])));\n      const [assignments, availability, bookingAssignmentsById] = await Promise.all([\n"
+  ],
+  [
+   "        readBookingAssignmentsForSchedule(db, bookingIds),\n        // The team the customer asked for in Launch27, as the old schedule showed it (owner, 2026-12-17). Reads only.\n        launch27RequestedTeams(db, jobs.map(job => job.launch27BookingId)),\n",
+   "        readBookingAssignmentsForSchedule(db, bookingIds),\n"
+  ],
+  [
+   "          isRecurring: Boolean(job.frequency && !/one.?time/i.test(job.frequency)),\n          requestedTeam: job.launch27BookingId != null ? requestedTeams.byBooking.get(job.launch27BookingId) ?? null : null,\n",
+   "          isRecurring: Boolean(job.frequency && !/one.?time/i.test(job.frequency)),\n          requestedTeam: null,\n"
+  ]
+ ],
+ "client/src/pages/schedule-palette-balance.css": [
+  [
+   "}\n\n/* Team requests and confirmation-call notes (owner, 2026-12-17): red when the requested team is not the assigned one. */\n.scr-request.is-mismatch {\n  color: var(--scr-palette-coral, #dc6b5c);\n  font-weight: 600;\n}\n\n.scr-confirm-notes {\n  display: block;\n  min-width: 0;\n  overflow: hidden;\n  color: #9fb8d6;\n  font-size: 10px;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.scr-confirm-notes svg {\n  width: 11px;\n  height: 11px;\n  margin-right: 4px;\n  vertical-align: -2px;\n}\n\n.scr-detail-grid .scr-confirm-notes-article {\n  grid-column: 1 / -1;\n}\n\n.scr-detail-grid .scr-confirm-notes {\n  font-size: 11px;\n  white-space: normal;\n}\n",
+   "}\n"
+  ]
+ ]
+};
+const withoutApprovedChanges = (relativePath: string, source: string) => [approvedVisitMemoryChanges, approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
   expect(text.split(now).length - 1, `${relativePath}: approved change present exactly once`).toBe(1);
   return text.replace(now, () => before);
 }, current), source);

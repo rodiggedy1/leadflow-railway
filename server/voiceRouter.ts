@@ -255,6 +255,38 @@ export const voiceRouter = router({
     }),
 
   /**
+   * Callbacks waiting (owner, 2026-12-17): open callbacks for the Command Chat header list, newest first. Read-only and
+   * light (no transcripts or recordings); the done tick is the existing completeCallback below.
+   */
+  waitingCallbacks: agentProcedure
+    .query(async () => {
+      const db = await getDb();
+      if (!db) return { total: 0, callbacks: [] };
+      const [rows, [count]] = await Promise.all([
+        db.select({
+          id: callbackTasks.id,
+          callerName: callbackTasks.callerName,
+          callerPhone: callbackTasks.callerPhone,
+          preferredCallbackTime: callbackTasks.preferredCallbackTime,
+          notes: callbackTasks.notes,
+          createdAt: callbackTasks.createdAt,
+        }).from(callbackTasks).where(eq(callbackTasks.completed, 0)).orderBy(desc(callbackTasks.createdAt), desc(callbackTasks.id)).limit(50),
+        db.select({ n: sql<number>`COUNT(*)` }).from(callbackTasks).where(eq(callbackTasks.completed, 0)),
+      ]);
+      return {
+        total: Number(count?.n ?? rows.length),
+        callbacks: rows.map(row => ({
+          id: row.id,
+          callerName: row.callerName ?? null,
+          callerPhone: row.callerPhone,
+          preferredCallbackTime: row.preferredCallbackTime ?? null,
+          notes: row.notes ?? null,
+          createdAtMs: row.createdAt instanceof Date ? row.createdAt.getTime() : new Date(row.createdAt as unknown as string).getTime(),
+        })),
+      };
+    }),
+
+  /**
    * Mark a callback task as completed.
    */
   completeCallback: agentProcedure
