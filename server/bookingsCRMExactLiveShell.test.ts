@@ -41,7 +41,7 @@ describe("Bookings CRM exact live shell", () => {
       "model.assignActiveBookingTeam(Number(event.target.value))"
     );
     expect(page).toContain('className="bcr-save-changes"');
-    expect(page).toContain("Save booking updates");
+    expect(page).toContain("Save changes");
     expect(styles).toContain(".bcr-workspace");
     expect(styles).toContain(".bcr-team-assignment-picker");
     expect(entry).toContain(
