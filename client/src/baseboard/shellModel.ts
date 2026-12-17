@@ -1,0 +1,81 @@
+// Baseboard shell: which existing LeadFlow page each sidebar item opens, and small pure helpers.
+// Owner decision (2026-12-17): the Baseboard sidebar replaces the old top tabs; every old destination stays
+// reachable through the workspace menu (see allPagesMenu).
+import type { BbIconName } from "./BbIcon";
+
+export type BbNavKey = "home" | "metrics" | "inbox" | "leads" | "calls" | "emails" | "schedule" | "bookings" | "invoices" | "payroll";
+
+export type BbNavItem = { key: BbNavKey; label: string; href: string; icon?: BbIconName; glyph?: string };
+
+export const BB_NAV_ITEMS: readonly BbNavItem[] = [
+  { key: "home", label: "Home", href: "/admin/dashboard", glyph: "⌂" },
+  { key: "metrics", label: "Metrics", href: "/admin/metrics", glyph: "▥" },
+  { key: "inbox", label: "Inbox", href: "/admin/sms", icon: "inbox" },
+  { key: "leads", label: "Leads", href: "/admin/leads", icon: "leads" },
+  { key: "calls", label: "Calls", href: "/admin/calls", icon: "calls" },
+  { key: "emails", label: "Emails", href: "/admin/emails", icon: "emails" },
+  { key: "schedule", label: "Schedule", href: "/admin/schedule", icon: "schedule" },
+  { key: "bookings", label: "Bookings", href: "/admin/bookings", icon: "bookings" },
+  { key: "invoices", label: "Invoices", href: "/admin/invoices/collect", icon: "invoices" },
+  { key: "payroll", label: "Payroll", href: "/admin/payroll-summary-live", icon: "payroll" },
+] as const;
+
+/** Command Chat channels shown as Baseboard "Boards" (same keys and names as Command Chat). */
+export const BB_BOARDS = [
+  { key: "command", label: "mib-command", glyph: "✦" },
+  { key: "urgent", label: "urgent", glyph: "!" },
+  { key: "dispatch", label: "dispatch-today", glyph: "#" },
+  { key: "general", label: "general", glyph: "#" },
+  { key: "cleaners", label: "team-updates", glyph: "#" },
+] as const;
+
+export const COMMAND_CHAT_HREF = "/admin/command-chat";
+export const SETTINGS_HREF = "/admin/settings";
+export const AGENT_WORKSPACE_HREF = "/agent";
+export const WORKSPACE_NAME = "Maids in Black";
+
+export type MenuGroup = { label: string; links: Array<{ label: string; href: string }> };
+
+type HeaderEntry = { id: string; label: string; href?: string; children?: Array<{ id: string; label: string; href: string }> };
+
+/**
+ * Every destination of the old Metrics top menu (AdminHeader NAV_ENTRIES), plus the two links that lived in its
+ * logo row (AI Center via the logo, and "Workspace" for agents). Nothing that was reachable is dropped.
+ */
+export function allPagesMenu(entries: readonly HeaderEntry[]): MenuGroup[] {
+  const groups: MenuGroup[] = [];
+  const singles: Array<{ label: string; href: string }> = [];
+  for (const entry of entries) {
+    if (entry.children?.length) groups.push({ label: entry.label, links: entry.children.map((child) => ({ label: child.label, href: child.href })) });
+    else if (entry.href) singles.push({ label: entry.label, href: entry.href });
+  }
+  singles.push({ label: "AI Center", href: "/admin/command-center" }, { label: "Agent workspace", href: AGENT_WORKSPACE_HREF });
+  groups.push({ label: "More", links: singles });
+  return groups;
+}
+
+/** Same rule as Command Chat's presence dot: online only when seen in the last 2 minutes and not away/on a call. */
+export function isOnline(agent: { lastSeenAt: number | null; awayStatus: string | null; onCallSince: number | null }, now: number): boolean {
+  if (agent.onCallSince || agent.awayStatus || !agent.lastSeenAt) return false;
+  return Math.floor((now - agent.lastSeenAt) / 60_000) <= 2;
+}
+
+export type DmPerson = { agentId: number; name: string; photoUrl: string | null; unread: number; lastMessage: { ts: number } | null };
+
+/** Direct messages: unread first, then most recent conversation; people never messaged come last. */
+export function sortDirectMessages<T extends DmPerson>(people: T[], limit = 5): T[] {
+  return [...people]
+    .sort((a, b) => (b.unread > 0 ? 1 : 0) - (a.unread > 0 ? 1 : 0) || (b.lastMessage?.ts ?? 0) - (a.lastMessage?.ts ?? 0) || a.name.localeCompare(b.name))
+    .slice(0, limit);
+}
+
+export function initials(name: string | null | undefined): string {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+}
+
+export function badge(count: number | null | undefined): string | null {
+  if (!count || count <= 0) return null;
+  return count > 99 ? "99+" : String(count);
+}
