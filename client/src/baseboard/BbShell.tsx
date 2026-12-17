@@ -107,7 +107,8 @@ function CustomerSearch() {
   );
 }
 
-export function BbShell({ active, children }: { active: BbNavKey; children: ReactNode }) {
+/** `aside` is an optional full-height pane to the right of the page (the Inbox conversation view). */
+export function BbShell({ active, children, aside }: { active: BbNavKey; children: ReactNode; aside?: ReactNode }) {
   const [narrow, setNarrow] = useState(readNarrow);
   const [boardsOpen, setBoardsOpen] = useState(true);
   const toggleNarrow = () => setNarrow((value) => {
@@ -138,7 +139,7 @@ export function BbShell({ active, children }: { active: BbNavKey; children: Reac
   const myName = (me.data as { name?: string } | null | undefined)?.name ?? "";
 
   return (
-    <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}`}>
+    <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${aside ? " bb-has-aside" : ""}`}>
       <aside className="bb-sidebar" aria-label="Main navigation">
         <div className="bb-brand">
           <span className="bb-brand-logo" aria-hidden="true">✣</span> Baseboard
@@ -208,6 +209,7 @@ export function BbShell({ active, children }: { active: BbNavKey; children: Reac
         </header>
         <div className="bb-feed">{children}</div>
       </div>
+      {aside}
     </div>
   );
 }
