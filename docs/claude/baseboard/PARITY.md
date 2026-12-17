@@ -196,3 +196,74 @@ left out. Every email in this list already has a Madison draft, so a "Drafts" fi
 it is left out. LeadFlow has no board per email, so the board filter and board tags are left out, and Command chat
 does not show attachments, so attachment links are left out. The filters are real: All, Needs reply, Sent (waiting on
 the customer) and Unread, using the email workspace's existing rule for who sent the latest email.
+
+## Schedule (`/admin/schedule-board`)
+
+**Replaces:** the live Schedule page (`/admin/schedule`, `LeadflowScheduleCRMExactLive.tsx`) and the live Day Board
+(`/admin/day-board`, `DayBoardExactLive.tsx`), as the prototype's two tabs "Schedule" and "Day Board". The sidebar's
+Schedule link now opens this page. Both old pages are unchanged and still work.
+**Data:** the same requests as the old pages (`leadflowSchedule.getSchedule`, `getJobLocks`, `analyzeSchedule`,
+`suggestSlots`, `leadflowScheduleCalls.getDayIssues`, the smart-card lookups, `leadflowJobs.dayBoard` and
+`dayBoardUnreadReplies`). The customer drawer, team manager, calls panel, raise-issue dialog, route map, smart cards,
+Day Board timeline and Day Board drawer are the old pages' own components, so every action runs the same code; only
+the layout and colours change. The map uses light colours here; the old page keeps its night map.
+**Tests:**
+- `server/baseboardScheduleParity.test.ts`
+- `server/baseboardSchedule.test.ts`: route, sidebar link, tabs, Day Board filters, styles kept inside Baseboard.
+
+In this section "Kept" means: on the old Schedule page or the old Day Board and still on the new page. "Added" means
+new on this page.
+
+### From the Schedule page (`/admin/schedule`)
+
+| Function | Status |
+|---|---|
+| Jobs for the day grouped by team, in time order, plus the Unassigned list | Kept |
+| Previous day, next day and pick a date | Kept |
+| Job and team count for the day | Kept |
+| Route filters All, New, Recurring and Move In/Out with counts | Kept |
+| Smart cards: coloured edge, tags and quick look | Kept |
+| Spotlight filters and the regulars-overdue list | Kept |
+| Team header: off-today note, time-conflict and at-risk badges, drive time | Kept |
+| Job card: customer, service, address, time, kind, requested team, time conflict, drive time, lock | Kept |
+| Route map with team routes; clicking a pin opens the customer | Kept |
+| Customer drawer: profile, this job, notes and checklist, AI memory, last jobs, calls and messages | Kept |
+| Assign, change or override the team from the customer drawer | Kept |
+| Raise issue (AI call) from the customer drawer | Kept |
+| Teams: add a team, archive or restore it (also from a team's name) | Kept |
+| Calls panel with the day's issue count | Kept |
+| Optimize routes and Re-optimize | Kept |
+| Reset, Rerun Distances and Lock All | Kept |
+| Analyze: schedule analysis and its issues | Kept |
+| Find best slot for an address | Kept |
+| Weekly team schedule (available or off today) | Kept |
+| The schedule refreshes by itself when a job changes | Kept |
+| Team filter (show one team or Unassigned) | Added |
+| Links to the other Field Management tabs (Control Tower, Job Log, Workflow, AI Concierge) | Not yet |
+
+### From the Day Board (`/admin/day-board`)
+
+| Function | Status |
+|---|---|
+| Timeline by team from 7 AM to 9 PM with the Now line and live status colours | Kept |
+| Five-day date row and date picker | Kept |
+| Counts: Total, Active, Issues, Done and SMS failed | Kept |
+| SMS health bar on each job and the SMS activity strip | Kept |
+| Unread customer replies: dot on the job, sound and notice | Kept |
+| Test sound | Kept |
+| Job drawer: status, start, duration, team, service, SMS steps, ETA and issue note | Kept |
+| Job drawer Timeline of texts and calls | Kept |
+| Job drawer Messages: read and send a text to the customer | Kept |
+| Removed from Schedule list (cancelled and rescheduled), each one opens | Kept |
+| Refreshes every minute | Kept |
+| Close the drawer (✕, Escape or clicking outside) | Kept |
+| Status and team filters (the old buttons did nothing) | Added |
+| Links to Team availability and Workflow, and the Field Management button | Not yet |
+
+### Prototype items with no real function behind them (not built)
+
+The prototype's "+ New booking" button on the Day Board and its "One-time" route filter are left out: the schedule has
+no booking form of its own (bookings are made in Bookings), and it has no one-time count (its filters are New,
+Recurring and Move In/Out). The prototype's sample map and sample portraits are replaced by the real route map and
+the real customer drawer. The customer drawer's "Text customer" button does nothing on the old page either (texts are
+sent from Inbox); it is kept exactly as it was.

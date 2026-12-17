@@ -20,6 +20,20 @@ const SCHEDULE_ROUTE_NIGHT_STYLE: google.maps.MapTypeStyle[] = [
   { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#5d98aa" }] },
 ];
 
+/** Baseboard Schedule (2026-12-17): the prototype's soft green-grey map, used only when the light prop is on. */
+const SCHEDULE_ROUTE_LIGHT_STYLE: google.maps.MapTypeStyle[] = [
+  { elementType: "geometry", stylers: [{ color: "#edf0e7" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#68756a" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#f7f8f4" }] },
+  { featureType: "poi", stylers: [{ visibility: "off" }] },
+  { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: "#dce8d5" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#ffffff" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#f4efe0" }] },
+  { featureType: "road.highway", elementType: "geometry.stroke", stylers: [{ color: "#d6cba9" }] },
+  { featureType: "transit", stylers: [{ visibility: "off" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#c0dce6" }] },
+];
+
 export type LeadflowScheduleMapTeam = {
   id: number;
   name: string;
@@ -77,12 +91,15 @@ export function LeadflowScheduleMap({
   selectedJobId,
   onJobSelect,
   pinLooks,
+  light = false,
 }: {
   jobs: LeadflowScheduleMapJob[];
   teams: LeadflowScheduleMapTeam[];
   selectedJobId: number | null;
   onJobSelect: (id: number) => void;
   pinLooks?: Map<number, LeadflowScheduleMapPinLook>;
+  /** Baseboard Schedule (2026-12-17): light map colours. Off by default, so the old schedule page keeps its night map. */
+  light?: boolean;
 }) {
   const mapRef = useRef<google.maps.Map | null>(null);
   const markersRef = useRef<google.maps.Marker[]>([]);
@@ -298,9 +315,15 @@ export function LeadflowScheduleMap({
     }
   }, [jobs, onJobSelect, restyle, selectedJobId, teams]);
 
+  // Baseboard Schedule (2026-12-17): the light map swaps in its colours as soon as the map exists; the old page keeps the night map.
+  const handleMapReady = useCallback((map: google.maps.Map) => {
+    if (light) map.setOptions({ styles: SCHEDULE_ROUTE_LIGHT_STYLE });
+    renderMap(map);
+  }, [light, renderMap]);
+
   return (
     <MapView
-      onMapReady={renderMap}
+      onMapReady={handleMapReady}
       mapOptions={{ mapId: null, styles: SCHEDULE_ROUTE_NIGHT_STYLE }}
       className="w-full h-full rounded-xl overflow-hidden"
       initialCenter={{ lat: 38.9, lng: -77.03 }}

@@ -11,7 +11,7 @@ const PAGE = read("client/src/pages/BaseboardEmails.tsx");
 const CMD = read("client/src/pages/CommandChatExactLive.tsx");
 const DETAIL = read("client/src/pages/CommandChatEmailDetail.tsx");
 const PARITY = read("docs/claude/baseboard/PARITY.md");
-const EMAILS_SECTION = PARITY.slice(PARITY.indexOf("## Emails ("));
+const EMAILS_SECTION = PARITY.slice(PARITY.indexOf("## Emails ("), PARITY.indexOf("## Schedule ("));
 
 const PANEL = "<CommandChatEmailDetail key={openThreadId} initialThreadId={openThreadId} onCloseDetail={() => setOpenThreadId(null)} detailOnly />";
 
