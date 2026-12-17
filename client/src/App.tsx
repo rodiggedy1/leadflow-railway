@@ -66,6 +66,7 @@ const BaseboardHome = lazy(() => import("./pages/BaseboardHome"));
 // /admin/leads (the old Leads CRM page) and Command Chat are unchanged.
 const BaseboardLeads = lazy(() => import("./pages/BaseboardLeads"));
 const BaseboardCalls = lazy(() => import("./pages/BaseboardCalls"));
+const BaseboardEmails = lazy(() => import("./pages/BaseboardEmails"));
 const LeadNurturing = lazy(() => import("./pages/LeadNurturing"));
 const EmailInbox = lazy(() => import("./pages/EmailInbox"));
 const SenderPoliciesPage = lazy(() => import("./pages/SenderPoliciesPage"));
@@ -331,6 +332,7 @@ function Router() {
         <Route path={"/admin/home"} component={BaseboardHome} />
         <Route path={"/admin/leads-board"} component={BaseboardLeads} />
         <Route path={"/admin/calls-board"} component={BaseboardCalls} />
+        <Route path={"/admin/emails-board"} component={BaseboardEmails} />
         <Route path={"/admin/lead-nurturing"} component={LeadNurturing} />
         <Route path={"/admin/inbox"} component={EmailInbox} />
         <Route path={"/admin/inbox/sender-policies"} component={SenderPoliciesPage} />

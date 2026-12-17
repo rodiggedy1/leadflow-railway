@@ -10,7 +10,7 @@ const read = (file: string) => readFileSync(resolve(root, file), "utf8");
 const PAGE = read("client/src/pages/BaseboardCalls.tsx");
 const CMD = read("client/src/pages/CommandChatExactLive.tsx");
 const PARITY = read("docs/claude/baseboard/PARITY.md");
-const CALLS_SECTION = PARITY.slice(PARITY.indexOf("## Calls ("));
+const CALLS_SECTION = PARITY.slice(PARITY.indexOf("## Calls ("), PARITY.includes("## Emails (") ? PARITY.indexOf("## Emails (") : undefined);
 
 /** Each "Kept" row of the Calls section of PARITY.md and the code that proves it is still on the page. */
 const CHECKLIST: Array<[string, string[]]> = [

@@ -154,3 +154,45 @@ In this section "Kept" means: on Command chat's call cards and still on the new 
 LeadFlow records only Madison's inbound calls, so the prototype's Inbound and Outbound counts and filters are left out.
 The board filter, the AI employee picture and the "SMS conversation" and board buttons are also left out. The filters
 are the real call outcomes, and the tiles show real numbers (total calls, last 30 days, booked, average length).
+
+## Emails (`/admin/emails-board`)
+
+**Replaces:** the Email list in Command chat's left column and the email panel it opens (`EmailInboxRow` and
+`ExactEmailWorkspaceOverlay` in `CommandChatExactLive.tsx`; the panel is `CommandChatEmailDetail.tsx` in its Command
+chat mode). The owner chose these as the source of the functions (2026-12-17). The sidebar's Emails link now opens
+this page. Command chat's email list and panel and the old Emails page (`/admin/emails`) are unchanged and still work.
+**Data:** the same email list Command chat reads (`opsChat.listEmailInboxThreads`, refreshed every 15 seconds and on
+the live "new Gmail messages" event), shown 50 at a time. Opening an email shows Command chat's own email panel, so
+reading, Madison's draft, replying and resolving use exactly the same code; only its colours change.
+**Tests:**
+- `server/baseboardEmailsParity.test.ts`
+- `server/baseboardEmails.test.ts`: route, sidebar link, same list request, filters, paging, styles kept inside Baseboard.
+
+In this section "Kept" means: in Command chat's email list or panel and still on the new page.
+
+### From Command chat's email list and email panel
+
+| Function | Status |
+|---|---|
+| Sender name, newest email first | Kept |
+| Subject and preview | Kept |
+| Unread marker | Kept |
+| Time of the latest email | Kept |
+| Search by name, email address, subject and preview | Kept |
+| New emails appear by themselves (15-second refresh and live Gmail update) | Kept |
+| Whole email thread, received and sent, with who sent each reply | Kept |
+| Madison's drafted reply: Insert Draft or dismiss | Kept |
+| Write and send a reply (Cmd/Ctrl+Enter also sends) | Kept |
+| Resolve the thread | Kept |
+| Contact and booking context | Kept |
+| "Email sent" confirmation with View message | Kept |
+| Close the email (✕, Escape or clicking outside) | Kept |
+| The panel's "Back to Command Chat" button closes the panel; its wording still says Command Chat | Not yet |
+
+### Prototype items with no real function behind them (not built)
+
+Command chat cannot write a brand-new email (its "+ New" button is switched off), so the prototype's Compose button is
+left out. Every email in this list already has a Madison draft, so a "Drafts" filter would show the same list as All;
+it is left out. LeadFlow has no board per email, so the board filter and board tags are left out, and Command chat
+does not show attachments, so attachment links are left out. The filters are real: All, Needs reply, Sent (waiting on
+the customer) and Unread, using the email workspace's existing rule for who sent the latest email.
