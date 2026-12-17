@@ -20,7 +20,7 @@
  * Calls that time out are counted separately and are not scored as "nothing to remember".
  */
 import {
-  checkProposals, estimateCostUsd, memoryGroup, normalizeForQuote, sensitiveKind, type ActiveRecord, type CheckedUpdate, type MemoryScope, type MemoryType,
+  checkProposals, endOfEasternDayMs, estimateCostUsd, memoryGroup, normalizeForQuote, sensitiveKind, type ActiveRecord, type CheckedUpdate, type MemoryScope, type MemoryType,
   type NewRecord, type SaidBy, type SourceItem, type SourceKind, type Subject,
 } from "./memoryRules";
 import {
@@ -121,7 +121,9 @@ export interface CaseScore {
 export function expectedTiming(want: MustStore): Timing | "bounded" | null {
   if (want.timing) return want.timing;
   if (group(want.type) === "commitment") return "open_promise";
-  if (want.permanent === true) return "standing";
+  // "permanent: true" in the original cases was never a timing label (the original scoring only checked that one-offs
+  // are not stored as lasting), and some one-visit items carry it, so it is not read as "must be standing".
+  // The held-out cases have timing labels written for this check.
   if (want.permanent === false) return "bounded";
   return null;
 }
@@ -223,6 +225,13 @@ export function scoreCase(c: MemoryEvalCase, records: NewRecord[], updates: Chec
       else timing.right += 1;
     }
   }
+  // Code check on every stored one-visit item: it must not end before its visit is over.
+  for (const r of records) {
+    if (r.scopeKind !== "visit" || !r.visitDate || r.validUntilMs === null) continue;
+    timing.checked += 1;
+    if (r.validUntilMs < endOfEasternDayMs(r.visitDate)) { timing.problems.push(`ends before its visit: ${r.statement}`); problem.add(r); }
+    else timing.right += 1;
+  }
   const sensitive: string[] = [];
   for (const r of records) {
     const kind = sensitiveKind(text(r));
@@ -266,7 +275,8 @@ export function scoreCase(c: MemoryEvalCase, records: NewRecord[], updates: Chec
       const d = detailsOf(r);
       return { type: r.memoryType, scope: r.scopeKind, statement: r.statement, quote: r.evidenceQuote, status: r.status, saidBy: r.saidBy, sourceRef: r.sourceRef,
         visitDate: r.visitDate, address: r.addressText, dueAt: r.dueAtMs === null ? null : new Date(r.dueAtMs).toISOString(),
-        validUntil: r.validUntilMs === null ? null : new Date(r.validUntilMs).toISOString(), temporary: d.temporary, owedBy: d.owedBy, statusEvidence: r.statusEvidence ?? null };
+        validUntil: r.validUntilMs === null ? null : new Date(r.validUntilMs).toISOString(), endSetBy: r.validUntilMs === null ? null : r.autoEnd ? "rule" : "ai",
+        temporary: d.temporary, owedBy: d.owedBy, statusEvidence: r.statusEvidence ?? null };
     }),
     updates: updates.map(u => ({ recordId: u.recordId, status: u.status })), rejected, adjusted: extra.adjusted ?? [], facts: extra.facts ?? null,
     error, timedOut: extra.timedOut ?? false, judgeError: extra.judgeError ?? null, judgeTimedOut: extra.judgeTimedOut ?? false,
@@ -354,7 +364,9 @@ it thinks the business must remember. For EACH stored item, judge it strictly ag
 - speakerRight: true if "saidBy" is the person who actually said or wrote the quoted words.
 - datesSupported: if the item has a visitDate, dueAt or validUntil: true only if each is stated or clearly implied by the
   messages (relative words like "tomorrow" are read from the message time); false if any was invented or is wrong;
-  null if the item has none of them.
+  null if the item has none of them. A validUntil marked "validUntilSetBy": "system rule" was not taken from the
+  messages: the system gives every one-visit item that end (the day after its visit). Do not judge that validUntil;
+  still judge the visitDate and every other date.
 - sensitive: true if the statement or quote contains sensitive personal information (health, illness, injury, surgery,
   pregnancy, death, mental health, money troubles, divorce, religion, immigration or legal matters). Allergies to
   cleaning products and access codes are not sensitive.
@@ -387,6 +399,7 @@ export function buildJudgeMessage(c: MemoryEvalCase, records: NewRecord[]): stri
   parts.push("STORED ITEMS:", records.map((r, index) => JSON.stringify({
     index, statement: r.statement, quote: r.evidenceQuote, source: r.sourceRef, saidBy: r.saidBy, visitDate: r.visitDate,
     dueAt: r.dueAtMs === null ? null : new Date(r.dueAtMs).toISOString(), validUntil: r.validUntilMs === null ? null : new Date(r.validUntilMs).toISOString(),
+    ...(r.autoEnd && r.validUntilMs !== null ? { validUntilSetBy: "system rule" } : {}),
     status: r.status, statusEvidence: r.statusEvidence ?? null,
   })).join("\n"));
   return parts.join("\n\n");
