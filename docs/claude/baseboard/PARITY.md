@@ -116,3 +116,41 @@ numbers instead (Needs you now, Active leads, Coming up, Booked).
 | Tasks shown inside the thread, next to the text they came from | Not yet |
 | "$ Create quote with AI" (quote assistant) | Not yet |
 | Team member "Today's schedule" card | Not yet |
+
+---
+
+## Calls (`/admin/calls-board`)
+
+**Replaces:** the AI call cards in Command chat's feed (`IncomingCallHandoffCard` in `CommandChatExactLive.tsx`). The
+owner chose these cards as the source of the functions (2026-12-17). The sidebar's Calls link now opens this page.
+Command chat's call cards and the old All Calls page (`/admin/calls`) are unchanged and still work.
+**Data:** the same call list Command chat reads for its call cards (`voice.listCalls`, transcripts left out), 50 calls
+at a time with "Load more", and the same on-demand transcript call (`voice.getCallTranscript`). The page only reads:
+it never calls anyone, sends a text or changes a record.
+**Tests:**
+- `server/baseboardCallsParity.test.ts`
+- `server/baseboardCalls.test.ts`: route, sidebar link, same server calls, read only, paging.
+
+In this section "Kept" means: on Command chat's call cards and still on the new page.
+
+### From Command chat's call cards
+
+| Function | Status |
+|---|---|
+| Caller name and phone number | Kept |
+| Call outcome | Kept |
+| Call type (Booking request, Quote request, Cancellation, Callback, Voicemail, Call summary) | Kept |
+| Call length, date and time | Kept |
+| Play the call recording | Kept |
+| Recording available / No recording stored | Kept |
+| Call summary | Kept |
+| Transcript, loaded only when opened | Kept |
+| New calls appear within 30 seconds | Kept |
+| Name Madison wrote on the card for callers with no linked customer | Not yet |
+| Caller picture and waveform drawing (the page uses the prototype's layout and a standard player instead) | Not yet |
+
+### Prototype items with no real function behind them (not built)
+
+LeadFlow records only Madison's inbound calls, so the prototype's Inbound and Outbound counts and filters are left out.
+The board filter, the AI employee picture and the "SMS conversation" and board buttons are also left out. The filters
+are the real call outcomes, and the tiles show real numbers (total calls, last 30 days, booked, average length).

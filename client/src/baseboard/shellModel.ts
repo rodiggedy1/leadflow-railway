@@ -12,7 +12,7 @@ export const BB_NAV_ITEMS: readonly BbNavItem[] = [
   { key: "metrics", label: "Metrics", href: "/admin/metrics", glyph: "▥" },
   { key: "inbox", label: "Inbox", href: "/admin/sms", icon: "inbox" },
   { key: "leads", label: "Leads", href: "/admin/leads-board", icon: "leads" },
-  { key: "calls", label: "Calls", href: "/admin/calls", icon: "calls" },
+  { key: "calls", label: "Calls", href: "/admin/calls-board", icon: "calls" },
   { key: "emails", label: "Emails", href: "/admin/emails", icon: "emails" },
   { key: "schedule", label: "Schedule", href: "/admin/schedule", icon: "schedule" },
   { key: "bookings", label: "Bookings", href: "/admin/bookings", icon: "bookings" },

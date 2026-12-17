@@ -50,7 +50,9 @@ describe("Baseboard Inbox — no lost functions (PARITY.md)", () => {
   });
 
   it("the checklist file and this test list the same Kept/Added functions", () => {
-    const rows = [...PARITY.matchAll(/^\| (.+?) \| (Kept|Added) \|$/gm)].map((m) => m[1]);
+    // Only the Inbox part of the file (the Calls section comes after it).
+    const inboxSection = PARITY.slice(0, PARITY.includes("## Calls (") ? PARITY.indexOf("## Calls (") : undefined);
+    const rows = [...inboxSection.matchAll(/^\| (.+?) \| (Kept|Added) \|$/gm)].map((m) => m[1]);
     expect(rows.slice(rows.length - CHECKLIST.length)).toEqual(CHECKLIST.map(([feature]) => feature));
     // "Not yet" rows stay visible to the owner until they are built.
     expect(PARITY).toMatch(/\| Not yet \|/);
