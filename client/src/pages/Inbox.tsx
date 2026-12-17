@@ -26,6 +26,9 @@ import WorldClassReplyPanel from "@/components/WorldClassReplyPanel";
 import InsertResponseModal from "@/components/InsertResponseModal";
 import CsRightPanelClient from "@/components/CsRightPanelClient";
 import CsRightPanelTeam from "@/components/CsRightPanelTeam";
+// The same two Instinct pieces Command chat shows in its SMS conversation (owner, 2026-12-17).
+import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
+import { InstinctPauseBar } from "@/components/InstinctPauseBar";
 import { BbShell } from "@/baseboard/BbShell";
 import {
   INBOX_FILTERS, QUOTE_BASE_PRICE, QUOTE_BATH_OPTIONS, QUOTE_BATH_PRICE, QUOTE_EXTRA_KEYS, QUOTE_SERVICE_SURCHARGES, QUOTE_SERVICE_TYPES,
@@ -464,6 +467,7 @@ export default function Inbox() {
         <button type="button" className={showDetails ? "bb-on" : ""} aria-pressed={showDetails} onClick={() => setShowDetails(open => !open)}>{showDetails ? "Back to messages" : isTeamMember(selected) ? "Team details" : "Customer details"}</button>
         {!isTeamMember(selected) && selected.phone ? <a href={`/admin/customer-profile?phone=${encodeURIComponent(selected.phone)}`}>Customer profile ↗</a> : null}
       </div>
+      {!showDetails && !isTeamMember(selected) && selected.id > 0 && <div className="bb-instinct-card"><InstinctCustomerCard sessionId={selected.id} /></div>}
       {showDetails ? (
         <div className="bb-thread-feed">{isTeamMember(selected) ? <TeamDetails conversation={selected} openTools={openTools} /> : <CustomerDetails conversation={selected} openTools={openTools} activeMission={activeMission} setActiveMission={setActiveMission} />}</div>
       ) : (
@@ -503,6 +507,7 @@ export default function Inbox() {
       <WorldClassReplyPanel open={worldClassOpen} onClose={() => setWorldClassOpen(false)} onInsert={text => { setCompose(text); setWorldClassOpen(false); }} conversationContext={smsConversationContext} customerName={selected.name} jobContext={jobContext} />
       {composeMode === "reply" && autoDraftLoading && <div className="bb-draft-status" aria-live="polite"><RefreshCw size={13} className="animate-spin" />AI is drafting a reply…</div>}
       {composeMode === "reply" && !autoDraftLoading && autoDraftReady && autoDraftText && <article className="bb-draft"><header><span><Sparkles size={13} />Suggested reply</span><small>Review before sending</small></header><p>{autoDraftText}</p><div><button type="button" className="bb-btn bb-btn-sm bb-btn-primary" onClick={insertAutoDraft}><Pencil size={13} />Insert into reply</button><button type="button" className="bb-btn bb-btn-sm" onClick={regenerateAutoDraft}><RefreshCw size={13} />Regenerate</button></div></article>}
+      {!isTeamMember(selected) && <div className="bb-instinct-pause"><InstinctPauseBar phone={selected.phone || null} hasDraft={compose.trim().length > 0} /></div>}
       <div className="bb-smsnotice">{composeMode === "note" ? <>Internal note · only your team sees this · <button type="button" className="bb-link-btn" onClick={() => setComposeMode("reply")}>Switch to reply</button></> : `Replies here are sent to ${firstName || "the customer"} by text`}</div>
       <div className="bb-composewrap">
         <ObjectionsPanel open={objectionsOpen} onClose={() => setObjectionsOpen(false)} />

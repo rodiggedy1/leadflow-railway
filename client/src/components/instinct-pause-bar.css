@@ -41,4 +41,24 @@
   .ipb-paused .ipb-dot{display:none}
   .ipb-paused .ipb-why{flex-basis:100%}
 }
+/* Baseboard Inbox (owner, 2026-12-17): the same switch in the light Baseboard look. Only inside .bb-root; Command chat is unchanged. */
+.bb-root .ipb{margin:0 0 10px;padding:9px 9px 9px 12px;border-color:#e5e5e1;border-radius:12px;background:#fff}
+.bb-root .ipb-text>b{color:#242522;font-size:13px;font-weight:600}
+.bb-root .ipb-text>small{color:#777;font-size:12px}
+.bb-root .ipb button{height:32px;padding:0 12px;border-radius:9px;font-size:12.5px;font-weight:600}
+.bb-root .ipb-live{background:#54936b;box-shadow:0 0 0 3px rgba(84,147,107,.16)}
+.bb-root .ipb-live::after{border-color:rgba(84,147,107,.5)}
+.bb-root .ipb-pause{border-color:#deded9;background:#fff;color:#292a28}
+.bb-root .ipb-pause:hover:not(:disabled){border-color:#d9b27a;background:#fbf5ec;color:#8a5a17}
+.bb-root .ipb button:focus-visible{outline-color:#71917d}
+.bb-root .ipb-paused{border-color:#ead3ad;background:linear-gradient(135deg,#fbf3e6,#fff 75%)}
+.bb-root .ipb-icon{background:#f6e6cb;color:#a86f1d}
+.bb-root .ipb-paused .ipb-text>b{color:#8a5a17}
+.bb-root .ipb-dot{color:#c9a36a}
+.bb-root .ipb-why{color:#5c4a2e}
+.bb-root .ipb-paused .ipb-text>small{color:#7a6b55}
+.bb-root .ipb-resume{background:#315a49;box-shadow:none}
+.bb-root .ipb-resume:hover:not(:disabled){background:#3d6b57}
+.bb-root .ipb-progress{background:linear-gradient(90deg,#d9a14f,#ecc78a)}
+
 @media (prefers-reduced-motion:reduce){.ipb-live::after,.ipb-spin{animation:none}.ipb-progress,.ipb{transition:none}}

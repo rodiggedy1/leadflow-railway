@@ -182,6 +182,28 @@ describe("Baseboard Inbox — page", () => {
     expect(mutate).not.toHaveBeenCalled(); // nothing is sent or changed just by opening the page
   });
 
+  it("shows What Instinct knows and the Instinct pause switch in customer threads, like Command chat", () => {
+    expect(NEW).toContain('import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";');
+    expect(NEW).toContain('import { InstinctPauseBar } from "@/components/InstinctPauseBar";');
+    expect(NEW).toContain("{!showDetails && !isTeamMember(selected) && selected.id > 0 && <div className=\"bb-instinct-card\"><InstinctCustomerCard sessionId={selected.id} /></div>}");
+    expect(NEW).toContain("{!isTeamMember(selected) && <div className=\"bb-instinct-pause\"><InstinctPauseBar phone={selected.phone || null} hasDraft={compose.trim().length > 0} /></div>}");
+    // Same components Command chat uses, unchanged; only a light look added for inside .bb-root.
+    const cmd = read("client/src/pages/CommandChatExactLive.tsx");
+    expect(cmd).toContain("<InstinctCustomerCard sessionId={conversation.id} />");
+    expect(cmd).toContain("<InstinctPauseBar phone={instinctPausePhone} hasDraft={draft.trim().length > 0} />");
+    for (const file of ["client/src/components/instinct-customer-card.css", "client/src/components/instinct-pause-bar.css"]) {
+      const raw = read(file);
+      const start = raw.indexOf("/* Baseboard Inbox");
+      const end = raw.indexOf("@media", start);
+      const added = raw.slice(start, end === -1 ? undefined : end).replace(/\/\*[\s\S]*?\*\//g, "");
+      const heads = (added.match(/[^{}]+\{/g) ?? []).map((h) => h.slice(0, -1).trim()).filter((h) => !h.startsWith("@") && !/^(\d+%|from|to)/.test(h));
+      expect(heads.length).toBeGreaterThan(5);
+      for (const head of heads) for (const sel of head.split(",")) expect(sel.trim().startsWith(".bb-root ")).toBe(true);
+    }
+    // A staff text from this page goes through leads.sendMessage, which already pauses Instinct (server middleware).
+    expect(read("server/_core/trpc.ts")).toContain('"leads.sendMessage": z.object({');
+  });
+
   it("styles are scoped to the Baseboard root", () => {
     const css = read("client/src/baseboard/baseboard.css");
     expect(css).toContain(".bb-root .bb-inbox-row");
