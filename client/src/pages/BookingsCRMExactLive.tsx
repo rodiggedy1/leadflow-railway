@@ -215,7 +215,7 @@ function rowPaymentStatus(row: any): { label: string; tone: "ok" | "pending" | "
   return null;
 }
 
-function BookingListRow({
+export function BookingListRow({
   row,
   selected,
   onSelect,
@@ -347,7 +347,7 @@ function BookingListRow({
   );
 }
 
-function PhotoLightbox({ model }: { model: any }) {
+export function PhotoLightbox({ model }: { model: any }) {
   const { photoLightbox, activePhoto, setPhotoLightbox } = model;
   if (!photoLightbox || !activePhoto) return null;
   return (
@@ -1204,7 +1204,7 @@ function OneTimeDialog({ model, onClose }: { model: any; onClose: () => void }) 
 
 type DrawerTab = "overview" | "appointments" | "payments" | "notes" | "field" | "activity";
 
-function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onReclean }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void; onReclean?: (bookingId: number) => void }) {
+export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onReclean }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void; onReclean?: (bookingId: number) => void }) {
   const { active } = model;
   const [commercialDraft, setCommercialDraft] = useState<{
     bookingKey: string;
@@ -2290,7 +2290,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
 }
 
 /** The day list's Filters menu: one option, off by default; closes on Escape or a click outside. */
-function BookingListFilters({ showInactive, onShowInactive }: { showInactive: boolean; onShowInactive: (show: boolean) => void }) {
+export function BookingListFilters({ showInactive, onShowInactive }: { showInactive: boolean; onShowInactive: (show: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
