@@ -343,7 +343,7 @@ function initials(value: string) {
   return value.split(/\s+/).filter(Boolean).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "MI";
 }
 
-function formatTime(value: number) {
+export function formatTime(value: number) {
   const date = new Date(value);
   return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
@@ -434,7 +434,7 @@ function quoteRequestedTime(lead: CommandLead | null) {
   return "10:30";
 }
 
-function dateLabel(value: number) {
+export function dateLabel(value: number) {
   return new Date(value).toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
@@ -2401,16 +2401,16 @@ function SystemAlertCard({ alert, timestamp }: { alert: NonNullable<ReturnType<t
   </div>;
 }
 
-function formatCallDuration(seconds: number | null) {
+export function formatCallDuration(seconds: number | null) {
   if (!seconds || seconds < 1) return "—";
   return seconds < 60 ? `0:${String(seconds).padStart(2, "0")}` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function outcomeLabel(outcome: string) {
+export function outcomeLabel(outcome: string) {
   return outcome.replace(/_/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
-function callCueLabel(value: string | null) {
+export function callCueLabel(value: string | null) {
   const text = value?.toLowerCase() ?? "";
   if (/cancel|stop|refund/.test(text)) return "Cancellation";
   if (/book|reserve|schedule|appointment/.test(text)) return "Booking request";
