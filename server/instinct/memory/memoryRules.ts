@@ -7,8 +7,24 @@
  */
 import { createHash } from "crypto";
 
-export const MEMORY_TYPES = ["preference", "restriction", "commitment", "exception", "obligation", "access", "decision", "identity"] as const;
+/**
+ * The four categories (owner-approved adjustment, 2026-12-17):
+ * commitment = Commitments & Obligations (a promise or something owed, by us or by them);
+ * preference = Preferences & Restrictions; decision = Decisions & Changes; fact = Customer & Property Facts.
+ * Scope (where it applies) and timing (standing / temporary / one appointment) are kept separately from the category.
+ */
+export const MEMORY_TYPES = ["commitment", "preference", "decision", "fact"] as const;
 export type MemoryType = typeof MEMORY_TYPES[number];
+/** Items stored before the four categories keep their old type in the database; this is the category each belongs to. */
+export const LEGACY_TYPE_GROUP: Record<string, MemoryType> = {
+  commitment: "commitment", obligation: "commitment", preference: "preference", restriction: "preference",
+  decision: "decision", exception: "decision", fact: "fact", access: "fact", identity: "fact",
+};
+export const memoryGroup = (type: string): MemoryType | null => LEGACY_TYPE_GROUP[type] ?? null;
+/** Promises and things owed: never expire or close by themselves (only evidence or staff close them). */
+export const isPromiseType = (type: string) => memoryGroup(type) === "commitment";
+export const OWED_BY = ["us", "them"] as const;
+export type OwedBy = typeof OWED_BY[number];
 export const MEMORY_SCOPES = ["customer", "address", "booking", "visit", "conversation"] as const;
 export type MemoryScope = typeof MEMORY_SCOPES[number];
 export const MEMORY_STATUSES = ["active", "fulfilled", "expired", "superseded", "disputed"] as const;
@@ -23,7 +39,7 @@ export type SourceKind = typeof SOURCE_KINDS[number];
 export type Authority = "customer" | "cleaner" | "staff" | "system" | "ai";
 
 /** Bumped whenever the instructions or rules change, so every stored item says which version made it. */
-export const EXTRACTOR_VERSION = "memory-v1";
+export const EXTRACTOR_VERSION = "memory-v2";
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** A quote shorter than this proves nothing ("ok", "yes"). */
 export const MIN_QUOTE_CHARS = 4;
@@ -57,8 +73,15 @@ export interface ProposedRecord {
   address: string | null;
   dueAt: string | null;
   validUntil: string | null;
+  /** True for an instruction that applies for a limited period (with or without a stated end). */
+  temporary?: boolean | null;
+  /** Commitments only: who owes it. */
+  owedBy?: string | null;
   aboutOther: string | null;
   initialStatus: string | null;
+  /** When initialStatus is not "active": the new or later message that shows it, and an exact quote from it. */
+  statusItemId?: string | null;
+  statusQuote?: string | null;
   replacesRecordId: number | null;
   confidence: number | null;
 }
@@ -92,6 +115,7 @@ export interface NewRecord {
   authority: Authority;
   status: MemoryStatus;
   statusReason: string | null;
+  statusEvidence: string | null;
   supersedesId: number | null;
   dueAtMs: number | null;
   validUntilMs: number | null;
@@ -100,6 +124,29 @@ export interface NewRecord {
 }
 export interface CheckedUpdate { recordId: number; status: Exclude<MemoryStatus, "active">; reason: string; evidence: string; atMs: number }
 export interface Rejection { what: "record" | "update"; itemId: string | null; reason: string }
+/** Something the checks changed instead of refusing (for example a "done" with no evidence is kept open). */
+export interface Adjustment { itemId: string | null; note: string }
+
+/**
+ * Sensitive personal information is never stored (owner-approved adjustment, 2026-12-17). The AI is told to keep the
+ * operational instruction and leave the reason out; this is the code safety net: a statement or quote containing one of
+ * these words is refused. Allergies or sensitivities to products are NOT on the list (they are operational).
+ */
+const SENSITIVE_PATTERNS: Array<[string, RegExp]> = [
+  ["health", /\b(cancer|chemo\w*|tumou?r|surger(y|ies)|operation on|hospital\w*|hospice|diagnos\w*|illness|sick|covid|flu|stroke|heart attack|dementia|alzheimer'?s?|diabet\w*|disabilit\w*|medication|meds|injur(y|ies|ed)|broke (my|his|her) (leg|arm|hip|wrist|ankle)|recovering|physical therapy|doctor'?s orders|terminal)\b/],
+  ["pregnancy", /\b(pregnan\w*|miscarr\w*|expecting a baby|due date for the baby|maternity|ivf)\b/],
+  ["death", /\b(passed away|died|dying|death|funeral|bereave\w*|memorial service|wake for|lost (my|his|her|our) (mom|mother|dad|father|husband|wife|son|daughter|brother|sister|grandma|grandmother|grandpa|grandfather))\b/],
+  ["mental health", /\b(depress\w*|mental health|therap(y|ist)|psychiatr\w*|rehab|panic attacks?|suicid\w*|breakdown)\b/],
+  ["money trouble", /\b(bankrupt\w*|unemploy\w*|laid off|lost (my|his|her) job|can'?t afford|money is tight|tight on money|financial (hardship|trouble|difficult\w*)|behind on (rent|bills))\b/],
+  ["family/legal", /\b(divorc\w*|separat(ed|ing) from|custody|restraining order|arrest\w*|jail|prison|probation|lawsuit|immigration|deport\w*|visa status)\b/],
+  ["religion", /\b(religio\w*|church service|mosque|synagogue|ramadan|shabbat|sabbath)\b/],
+];
+/** The kind of sensitive information found in the text, or null. */
+export function sensitiveKind(text: string): string | null {
+  const value = normalizeForQuote(text);
+  for (const [kind, pattern] of SENSITIVE_PATTERNS) if (pattern.test(value)) return kind;
+  return null;
+}
 
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === "string" && (list as readonly string[]).includes(value);
 
@@ -165,19 +212,42 @@ export function endOfEasternDayMs(date: string): number {
 
 const clip = (value: string, max: number) => value.length > max ? value.slice(0, max - 1) + "…" : value;
 
+/** What is kept in the record's details column (no schema change): who it is about, temporary, who owes it. */
+export function detailsJson(input: { aboutOther: string | null; temporary: boolean; owedBy: OwedBy | null }): string | null {
+  const value: Record<string, unknown> = {};
+  if (input.aboutOther) value.aboutOther = input.aboutOther;
+  if (input.temporary) value.temporary = true;
+  if (input.owedBy) value.owedBy = input.owedBy;
+  return Object.keys(value).length ? JSON.stringify(value) : null;
+}
+export function readDetails(raw: unknown): { aboutOther: string | null; temporary: boolean; owedBy: OwedBy | null } {
+  try {
+    const value = raw ? JSON.parse(String(raw)) : null;
+    return {
+      aboutOther: typeof value?.aboutOther === "string" ? value.aboutOther : null,
+      temporary: value?.temporary === true,
+      owedBy: oneOf(OWED_BY, value?.owedBy) ? value.owedBy : null,
+    };
+  } catch { return { aboutOther: null, temporary: false, owedBy: null }; }
+}
+
 /**
  * Checks the AI's proposals against the items it was shown. Returns what may be stored and why the rest was refused.
- * Only NEW items (not the context shown for understanding) can be the source of a new item or an update.
+ * Only NEW items (not the context shown for understanding) can be the source of a new item or an update. LATER items
+ * (after the new ones) may only serve as evidence that a new item is already done.
  */
 export function checkProposals(input: {
   subject: Subject;
   proposals: Proposals;
   newItems: Record<string, SourceItem>;
+  laterItems?: Record<string, SourceItem>;
   active: ActiveRecord[];
   nowMs: number;
-}): { records: NewRecord[]; updates: CheckedUpdate[]; rejected: Rejection[] } {
+}): { records: NewRecord[]; updates: CheckedUpdate[]; rejected: Rejection[]; adjusted: Adjustment[] } {
   const { subject, proposals, newItems, active, nowMs } = input;
+  const laterItems = input.laterItems ?? {};
   const rejected: Rejection[] = [];
+  const adjusted: Adjustment[] = [];
   const records: NewRecord[] = [];
   const activeIds = new Map(active.map(record => [record.id, record]));
   const replaced = new Set<number>();
@@ -188,26 +258,52 @@ export function checkProposals(input: {
     const item = itemId ? newItems[itemId] : undefined;
     if (!item) { refuse("cites a message that is not one of the new messages"); continue; }
     if (!oneOf(MEMORY_TYPES, p.type)) { refuse(`unknown type ${String(p.type)}`); continue; }
+    const type: MemoryType = p.type;
+    const promise = type === "commitment";
     if (!oneOf(MEMORY_SCOPES, p.scope)) { refuse(`unknown scope ${String(p.scope)}`); continue; }
     const statement = typeof p.statement === "string" ? p.statement.replace(/\s+/g, " ").trim() : "";
     if (statement.length < 3) { refuse("empty statement"); continue; }
     const quote = typeof p.quote === "string" ? trimQuote(p.quote) : "";
     if (!quoteAppearsIn(quote, item.text)) { refuse("quote not found word for word in the cited message"); continue; }
+    const sensitive = sensitiveKind(`${statement} \n ${quote}`);
+    if (sensitive) { refuse(`sensitive personal information (${sensitive})`); continue; }
     const confidence = typeof p.confidence === "number" && Number.isFinite(p.confidence) ? Math.max(0, Math.min(1, p.confidence)) : null;
     if (confidence !== null && confidence < MIN_CONFIDENCE) { refuse("AI not confident enough"); continue; }
     const visitDate = validDate(p.visitDate) ? p.visitDate : null;
     if (p.scope === "visit" && !visitDate) { refuse("one-visit item without a valid date"); continue; }
-    const addressText = typeof p.address === "string" && p.address.trim() ? clip(p.address.trim(), 255) : null;
-    if (p.scope === "address" && !addressText) { refuse("address item without the address"); continue; }
+    // About one property but the messages don't say which: kept as "property not identified" (address scope with no
+    // address), never widened to the whole customer, so it cannot be applied to another property.
+    const addressText = p.scope === "address" && typeof p.address === "string" && p.address.trim() ? clip(p.address.trim(), 255) : null;
 
-    const dueAtMs = (p.type === "commitment" || p.type === "obligation") ? isoMs(p.dueAt) : null;
-    let validUntilMs = isoMs(p.validUntil);
-    if (validUntilMs === null && p.scope === "visit" && visitDate) validUntilMs = endOfEasternDayMs(visitDate) + DAY_MS;
+    // Promises: a deadline only when the AI says one was stated or clearly implied (code never invents one), and no end
+    // date, so a promise never expires or closes by itself. A missed deadline makes it overdue, not done.
+    const dueAtMs = promise ? isoMs(p.dueAt) : null;
+    let validUntilMs = promise ? null : isoMs(p.validUntil);
+    if (validUntilMs === null && !promise && p.scope === "visit" && visitDate) validUntilMs = endOfEasternDayMs(visitDate) + DAY_MS;
+    const temporary = !promise && p.scope !== "visit" && p.temporary === true;
+    const owedBy: OwedBy | null = promise ? (oneOf(OWED_BY, p.owedBy) ? p.owedBy : null) : null;
     // The message author is known for texts; for calls, notes and changes the AI says who said it.
     const saidBy: SaidBy = item.channel === "sms" ? item.who : (oneOf(SAID_BY, p.saidBy) ? p.saidBy : item.who);
 
-    let status: MemoryStatus = oneOf(["active", "fulfilled", "expired"] as const, p.initialStatus) ? p.initialStatus as MemoryStatus : "active";
-    if (status === "active" && validUntilMs !== null && validUntilMs < nowMs) status = "expired";
+    // Already done or passed when read: only with an exact quote from a new or later message that shows it. Without
+    // that evidence the item is kept open (never closed on the AI's word alone).
+    let status: MemoryStatus = "active";
+    let statusEvidence: string | null = null;
+    if (p.initialStatus === "fulfilled" || p.initialStatus === "expired") {
+      const evidenceId = typeof p.statusItemId === "string" ? p.statusItemId : null;
+      const evidenceItem = evidenceId ? (newItems[evidenceId] ?? laterItems[evidenceId]) : undefined;
+      const evidenceQuote = typeof p.statusQuote === "string" ? trimQuote(p.statusQuote) : "";
+      if (evidenceItem && quoteAppearsIn(evidenceQuote, evidenceItem.text)) {
+        status = p.initialStatus;
+        statusEvidence = clip(`${evidenceQuote} [${evidenceItem.ref}]`, 1000);
+      } else {
+        adjusted.push({ itemId, note: `kept open: "${p.initialStatus}" without a quote from a new or later message that shows it` });
+      }
+    }
+    if (status === "active" && !promise && validUntilMs !== null && validUntilMs < nowMs) {
+      status = "expired";
+      statusEvidence = "end date passed before it was read";
+    }
 
     let supersedesId: number | null = null;
     if (typeof p.replacesRecordId === "number") {
@@ -215,15 +311,15 @@ export function checkProposals(input: {
       supersedesId = p.replacesRecordId;
     }
     const aboutOther = typeof p.aboutOther === "string" && p.aboutOther.trim() ? clip(p.aboutOther.trim(), 255) : null;
-    const details = aboutOther ? JSON.stringify({ aboutOther }) : null;
-    const recordKey = recordKeyOf(subject.key, item.ref, p.type, statement);
+    const details = detailsJson({ aboutOther, temporary, owedBy });
+    const recordKey = recordKeyOf(subject.key, item.ref, type, statement);
     if (records.some(r => r.recordKey === recordKey)) { refuse("duplicate of another item in the same answer"); continue; }
     if (supersedesId !== null) replaced.add(supersedesId);
     records.push({
       recordKey, subjectKind: subject.kind, subjectKey: subject.key, scopeKind: p.scope, bookingId: null, visitDate, addressText,
-      memoryType: p.type, statement: clip(statement, MAX_STATEMENT_CHARS), details, evidenceQuote: clip(quote, MAX_QUOTE_CHARS),
+      memoryType: type, statement: clip(statement, MAX_STATEMENT_CHARS), details, evidenceQuote: clip(quote, MAX_QUOTE_CHARS),
       sourceKind: item.channel, sourceRef: item.ref, saidBy, saidByName: item.whoName ? clip(item.whoName, 128) : null, saidAtMs: item.atMs,
-      authority: authorityOf(saidBy), status, statusReason: status === "active" ? null : "already done or passed when read",
+      authority: authorityOf(saidBy), status, statusReason: status === "active" ? null : "already done or passed when read", statusEvidence,
       supersedesId, dueAtMs, validUntilMs, confidence: confidence === null ? null : Math.round(confidence * 100), extractorVersion: EXTRACTOR_VERSION,
     });
   }
@@ -250,18 +346,17 @@ export function checkProposals(input: {
       updates.push({ recordId: id, status: "superseded", reason: "replaced by a newer item", evidence: clip(`${by.evidenceQuote} [${by.sourceRef}]`, 1000), atMs: by.saidAtMs });
     }
   }
-  return { records, updates, rejected };
+  return { records, updates, rejected, adjusted };
 }
 
 /** Promises and things owed whose deadline has passed while still open. */
 export function isOverdue(record: { memoryType: string; status: string; dueAtMs: number | null }, nowMs: number): boolean {
-  return record.status === "active" && (record.memoryType === "commitment" || record.memoryType === "obligation")
-    && record.dueAtMs !== null && record.dueAtMs < nowMs;
+  return record.status === "active" && isPromiseType(record.memoryType) && record.dueAtMs !== null && record.dueAtMs < nowMs;
 }
 
-/** Items whose own end date has passed. */
-export function dueToExpire(record: { status: string; validUntilMs: number | null }, nowMs: number): boolean {
-  return record.status === "active" && record.validUntilMs !== null && record.validUntilMs < nowMs;
+/** Items whose own end date has passed. Promises never expire by themselves. */
+export function dueToExpire(record: { memoryType: string; status: string; validUntilMs: number | null }, nowMs: number): boolean {
+  return record.status === "active" && !isPromiseType(record.memoryType) && record.validUntilMs !== null && record.validUntilMs < nowMs;
 }
 
 /** Staff buttons on the panel: Done closes a promise or owed item; Wrong marks any item as disputed. */
@@ -280,8 +375,12 @@ export const MODEL_PRICES: Record<string, { input: number; output: number; cache
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.10, cacheWrite: 2.5 },
 };
 export const MEMORY_MODELS = Object.keys(MODEL_PRICES) as Array<keyof typeof MODEL_PRICES>;
+/** The quality check's fact-checker (staging only; never used by the reader). */
+export const JUDGE_PRICES: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
+  "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.20, cacheWrite: 5 },
+};
 export function estimateCostUsd(model: string, usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }): number {
-  const price = MODEL_PRICES[model] ?? MODEL_PRICES["claude-sonnet-5-5"];
+  const price = MODEL_PRICES[model] ?? JUDGE_PRICES[model] ?? MODEL_PRICES["claude-sonnet-5-5"];
   return (usage.inputTokens * price.input + usage.outputTokens * price.output + usage.cacheReadTokens * price.cacheRead
     + usage.cacheWriteTokens * price.cacheWrite) / 1_000_000;
 }
