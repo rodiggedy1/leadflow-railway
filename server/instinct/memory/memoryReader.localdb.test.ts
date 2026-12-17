@@ -20,7 +20,7 @@ let db: Executor;
 
 const MIN = 60_000;
 const T0 = Date.parse("2027-04-05T14:00:00Z"); // switched on here
-const ANA = "+15550107001", BEN = "+15550107002", CLEO = "+15550107003", OLD = "+15550107004";
+const ANA = "+15550107001", BEN = "+15550107002", CLEO = "+15550107003", OLD = "+15550107004", DEV = "+15550107006", EVA = "+15550107007";
 const SETTINGS = "('instinctMemoryEnabled', 'instinctMemoryDailyLimit', 'instinctMemoryModel', 'instinctMemoryState')";
 const calls: string[] = [];
 
@@ -67,7 +67,17 @@ const scripted: MemoryModelCall = async ({ message }) => {
   const base = { saidBy: null, visitDate: null, address: null, dueAt: null, validUntil: null, aboutOther: null, initialStatus: "active", replacesRecordId: null, confidence: 0.9 };
   for (const item of fresh) {
     if (item.text.includes("FAIL-PLEASE")) throw new MemoryModelError("PROVIDER_ERROR", "provider error 529");
-    if (item.text.includes("gate code is")) recordsOut.push({ ...base, itemId: item.id, type: "access", scope: "customer", statement: "Gate code 4411.", quote: "the gate code is 4411", saidBy: "customer" });
+    if (item.text.includes("SLOW-PLEASE")) throw new MemoryModelError("TIMEOUT", "timed out after 2 minutes");
+    if (item.text.includes("lockbox at the rental")) recordsOut.push({ ...base, itemId: item.id, type: "fact", scope: "address", statement: "Lockbox at the rental property.",
+      quote: "lockbox at the rental", saidBy: "customer" });
+    if (item.text.includes("refund the $20")) {
+      const later = Array.from(message.matchAll(/\[(l\d+)\] [^\n]*\n([^\n]*)/g)).find(m => m[2].includes("refund of $20 sent"));
+      recordsOut.push({ ...base, itemId: item.id, type: "commitment", scope: "customer", statement: "We will refund $20.", quote: "refund the $20", owedBy: "us",
+        initialStatus: "fulfilled", statusItemId: later?.[1] ?? null, statusQuote: "refund of $20 sent" });
+    }
+    if (item.text.includes("skip upstairs for 3 weeks")) recordsOut.push({ ...base, itemId: item.id, type: "preference", scope: "customer", statement: "Skip upstairs for 3 weeks.",
+      quote: "skip upstairs for 3 weeks", temporary: true });
+    if (item.text.includes("gate code is")) recordsOut.push({ ...base, itemId: item.id, type: "fact", scope: "customer", statement: "Gate code 4411.", quote: "the gate code is 4411", saidBy: "customer" });
     if (item.text.includes("text you the arrival time")) recordsOut.push({ ...base, itemId: item.id, type: "commitment", scope: "visit", statement: "We will text the arrival time.",
       quote: "we'll text you the arrival time", visitDate: "2027-04-07", dueAt: "2027-04-06T18:00:00-04:00" });
     if (item.text.includes("made-up")) recordsOut.push({ ...base, itemId: item.id, type: "preference", scope: "customer", statement: "Likes jazz.", quote: "I love jazz music" });
@@ -75,9 +85,9 @@ const scripted: MemoryModelCall = async ({ message }) => {
       const id = Number(message.match(/#(\d+) commitment/)?.[1]);
       updates.push({ recordId: id, status: "fulfilled", itemId: item.id, quote: "got the arrival time", reason: "time was sent" });
     }
-    if (item.text.includes("Dog in back yard")) recordsOut.push({ ...base, itemId: item.id, type: "access", scope: "booking", statement: "Dog in the back yard; keep the gate shut.", quote: "Dog in back yard", saidBy: "staff" });
+    if (item.text.includes("Dog in back yard")) recordsOut.push({ ...base, itemId: item.id, type: "fact", scope: "booking", statement: "Dog in the back yard; keep the gate shut.", quote: "Dog in back yard", saidBy: "staff" });
     if (item.text.includes("bring the steam mop")) recordsOut.push({ ...base, itemId: item.id, type: "preference", scope: "customer", statement: "Wants the steam mop used.", quote: "bring the steam mop", saidBy: "customer" });
-    if (item.text.includes("only work in Virginia")) recordsOut.push({ ...base, itemId: item.id, type: "restriction", scope: "customer", statement: "Works in Virginia only.", quote: "only work in Virginia" });
+    if (item.text.includes("only work in Virginia")) recordsOut.push({ ...base, itemId: item.id, type: "preference", scope: "customer", statement: "Works in Virginia only.", quote: "only work in Virginia" });
     if (item.text.includes("old fact")) recordsOut.push({ ...base, itemId: item.id, type: "preference", scope: "customer", statement: "Old fact from before.", quote: "old fact" });
   }
   return { proposals: { records: recordsOut, updates }, usage: { inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 }, model: "claude-haiku-5-5" };
@@ -137,7 +147,7 @@ run("Instinct memory reader on a real local TiDB", () => {
     expect(calls[0].split("NEW MESSAGES")[1]).not.toContain("old fact from last year");
     expect((await records(ANA)).some(r => r.statement.includes("Old fact"))).toBe(false);
     const rows = await records(ANA);
-    expect(rows.map(r => [r.memoryType, r.saidBy, r.sourceKind])).toEqual([["access", "customer", "sms"], ["commitment", "staff", "sms"]]);
+    expect(rows.map(r => [r.memoryType, r.saidBy, r.sourceKind])).toEqual([["fact", "customer", "sms"], ["commitment", "staff", "sms"]]);
     expect(rows[1]).toMatchObject({ scopeKind: "visit", visitDate: "2027-04-07", dueAtMs: Date.parse("2027-04-06T18:00:00-04:00") });
     const progress = (await readProgress(db, [ANA])).get(ANA)!;
     expect(progress).toMatchObject({ subjectKind: "customer", textsUpToMs: T0 + 4 * MIN, attempts: 0, lastError: null });
@@ -175,7 +185,7 @@ run("Instinct memory reader on a real local TiDB", () => {
     expect(result).toMatchObject({ calls: 1, stored: 2 });
     const rows = await records(ANA);
     expect(rows.filter(r => r.sourceKind === "call")[0]).toMatchObject({ memoryType: "preference", saidBy: "customer" });
-    expect(rows.filter(r => r.sourceKind === "note")[0]).toMatchObject({ memoryType: "access", scopeKind: "booking", saidBy: "staff" });
+    expect(rows.filter(r => r.sourceKind === "note")[0]).toMatchObject({ memoryType: "fact", scopeKind: "booking", saidBy: "staff" });
     // Forget the read point: everything is read again, but nothing is stored twice.
     const count = rows.length;
     await pool.query("DELETE FROM instinct_memory_progress WHERE subjectKey = ?", [ANA]);
@@ -190,7 +200,7 @@ run("Instinct memory reader on a real local TiDB", () => {
   it("finds our cleaners by their text line and keeps their own facts on them", async () => {
     await session(CLEO, [msg("user", "fyi I only work in Virginia now", T0 + 50 * MIN)], T0 + 50 * MIN, "cs-inbound-cleaner");
     await reader(T0 + 55 * MIN);
-    expect(await records(CLEO)).toEqual([expect.objectContaining({ memoryType: "restriction", saidBy: "cleaner" })]);
+    expect(await records(CLEO)).toEqual([expect.objectContaining({ memoryType: "preference", saidBy: "cleaner" })]);
     expect((await readProgress(db, [CLEO])).get(CLEO)!.subjectKind).toBe("cleaner");
   });
 
@@ -228,11 +238,40 @@ run("Instinct memory reader on a real local TiDB", () => {
     expect(await records(OLD)).toHaveLength(1);
   });
 
+  it("a timed-out AI call is counted on its own and the same messages are read again next run", async () => {
+    await session(DEV, [msg("user", "SLOW-PLEASE", T0 + 110 * MIN)], T0 + 110 * MIN);
+    const result = await reader(T0 + 111 * MIN);
+    expect(result).toMatchObject({ calls: 1, failed: 1, timedOut: 1, stored: 0 });
+    expect((await readProgress(db, [DEV])).get(DEV)).toMatchObject({ attempts: 1, lastError: "TIMEOUT: timed out after 2 minutes" });
+    const settings = await readMemorySettings(db);
+    expect(settings.state.lastRun).toMatchObject({ timedOut: 1, failed: 1 });
+    expect(Object.values(settings.state.usage)[0].timedOut).toBe(1);
+    const before = calls.length;
+    expect(await reader(T0 + 112 * MIN)).toMatchObject({ calls: 1, timedOut: 1 });
+    expect(calls.slice(before).join("")).toContain("SLOW-PLEASE");
+  });
+
+  it("keeps the property-not-identified scope, the temporary mark, who owes a promise and the evidence it was kept", async () => {
+    await session(EVA, [msg("user", "the lockbox at the rental is 2290. also skip upstairs for 3 weeks please", T0 + 120 * MIN),
+      msg("assistant", "So sorry! We'll refund the $20 today.", T0 + 121 * MIN, "Priya")], T0 + 121 * MIN);
+    await reader(T0 + 122 * MIN);
+    const view = await listRecordsForSubject(db, EVA);
+    const lockbox = view.open.find(r => r.statement.includes("Lockbox"))!;
+    expect(lockbox).toMatchObject({ scopeKind: "address", addressText: null, memoryType: "fact" });
+    expect(view.open.find(r => r.statement.includes("upstairs"))).toMatchObject({ temporary: true, validUntilMs: null });
+    // No later message showed the refund was sent, so it stays open.
+    expect(view.open.find(r => r.memoryType === "commitment")).toMatchObject({ owedBy: "us", status: "active", statusEvidence: null });
+  });
+
   it("end dates close items automatically; staff Done and Wrong are recorded with who pressed them", async () => {
     const [anaRows] = [await records(ANA)];
-    const access = anaRows.find(r => r.memoryType === "access" && r.sourceKind === "sms");
+    const access = anaRows.find(r => r.memoryType === "fact" && r.sourceKind === "sms");
     await pool.query("UPDATE instinct_memory_records SET validUntilMs = ? WHERE id = ?", [T0, access.id]);
+    // Promises never expire by themselves, even with a past end date (old rows or a hand edit).
+    await pool.query("UPDATE instinct_memory_records SET status = 'active', validUntilMs = ? WHERE memoryType = 'commitment' AND subjectKey = ?", [T0, ANA]);
     expect(await expirePassedRecords(db, T0 + 2 * DAY_MS)).toBe(1);
+    expect((await records(ANA)).find(r => r.memoryType === "commitment").status).toBe("active");
+    await pool.query("UPDATE instinct_memory_records SET status = 'fulfilled', validUntilMs = NULL WHERE memoryType = 'commitment' AND subjectKey = ?", [ANA]);
     const steam = anaRows.find(r => r.sourceKind === "call");
     const wrong = await staffSetRecordStatus(db, { id: steam.id, action: "wrong", by: "Priya" });
     expect(wrong).toMatchObject({ status: "disputed", statusChangedBy: "Priya" });

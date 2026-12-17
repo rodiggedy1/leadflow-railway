@@ -8,7 +8,7 @@
  * It never sends, books, changes or charges anything, and stops for the day at the daily AI-call limit.
  */
 import { checkProposals, estimateCostUsd, type Proposals } from "./memoryRules";
-import { buildExtractionMessage, callMemoryModel, MEMORY_ANSWER_SCHEMA, MEMORY_INSTRUCTIONS, MemoryModelError, type MemoryModelCall, type ModelUsage } from "./memoryExtractor";
+import { buildExtractionMessage, callMemoryModel, isTimeout, MEMORY_ANSWER_SCHEMA, MEMORY_INSTRUCTIONS, MemoryModelError, type MemoryModelCall, type ModelUsage } from "./memoryExtractor";
 import {
   applyUpdates, easternDate, expirePassedRecords, insertRecords, listActiveRecords, readMemorySettings, readProgress, saveProgress, writeMemoryState,
   type DayUsage, type Executor, type LastRun, type MemoryState,
@@ -27,16 +27,20 @@ export interface ReaderDeps { callModel?: MemoryModelCall; now?: () => number; f
 export interface RunResult extends LastRun { skipped: string | null }
 
 let running = false;
+let runStartedAtMs: number | null = null;
 export const isMemoryReaderRunning = () => running;
+/** When the current run started (for the elapsed time in Settings); null when no run is going. */
+export const memoryReaderStartedAtMs = () => running ? runStartedAtMs : null;
 
-const emptyDay = (): DayUsage => ({ calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, stored: 0, failed: 0 });
+const emptyDay = (): DayUsage => ({ calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, stored: 0, failed: 0, timedOut: 0 });
 
 export async function runMemoryReader(db: Executor, deps: ReaderDeps = {}): Promise<RunResult> {
   const clock = deps.now ?? Date.now;
   const startMs = clock();
-  const blank: RunResult = { atMs: startMs, subjects: 0, calls: 0, stored: 0, updated: 0, rejected: 0, expired: 0, failed: 0, note: null, skipped: null };
+  const blank: RunResult = { atMs: startMs, subjects: 0, calls: 0, stored: 0, updated: 0, rejected: 0, expired: 0, failed: 0, timedOut: 0, note: null, skipped: null };
   if (running) return { ...blank, skipped: "already running" };
   running = true;
+  runStartedAtMs = startMs;
   try {
     const settings = await readMemorySettings(db);
     if (!settings.enabled && !deps.force) return { ...blank, skipped: "switched off" };
@@ -46,6 +50,7 @@ export async function runMemoryReader(db: Executor, deps: ReaderDeps = {}): Prom
     const state: MemoryState = { ...settings.state, usage: { ...settings.state.usage } };
     const today = easternDate(startMs);
     const day: DayUsage = { ...emptyDay(), ...(state.usage[today] ?? {}) };
+    day.timedOut = day.timedOut ?? 0;
     const result: RunResult = { ...blank };
 
     result.expired = await expirePassedRecords(db, startMs);
@@ -81,16 +86,18 @@ export async function runMemoryReader(db: Executor, deps: ReaderDeps = {}): Prom
       }
 
       const active = await listActiveRecords(db, candidate.subjectKey);
-      const { text, newItems } = buildExtractionMessage({ subject: items.subject, nowMs: clock(), active, context: chunk.context, fresh: chunk.fresh, later: chunk.later });
+      const { text, newItems, laterItems } = buildExtractionMessage({ subject: items.subject, nowMs: clock(), active, context: chunk.context, fresh: chunk.fresh, later: chunk.later });
       let proposals: Proposals | null = null;
       let usage: ModelUsage | null = null;
       let model = settings.model;
       let error: string | null = null;
+      let timedOut = false;
       try {
         const answer = await callModel({ model: settings.model, system: MEMORY_INSTRUCTIONS, message: text, schema: MEMORY_ANSWER_SCHEMA });
         proposals = answer.proposals; usage = answer.usage; model = answer.model || settings.model;
       } catch (e) {
         error = e instanceof MemoryModelError ? `${e.code}${e.message && e.message !== e.code ? `: ${e.message}` : ""}` : "unexpected error";
+        timedOut = isTimeout(e);
         usage = (e as any)?.usage ?? null;
       }
       day.calls += 1; result.calls += 1;
@@ -101,11 +108,13 @@ export async function runMemoryReader(db: Executor, deps: ReaderDeps = {}): Prom
       }
       if (!proposals) {
         day.failed += 1; result.failed += 1; contiguous = false;
+        // Timed-out calls are counted on their own; the same messages are read again next run (never treated as "nothing to store").
+        if (timedOut) { day.timedOut = (day.timedOut ?? 0) + 1; result.timedOut = (result.timedOut ?? 0) + 1; }
         await saveProgress(db, { subjectKey: candidate.subjectKey, subjectKind: items.subject.kind, ...toProgress(point), attempts: attempts + 1, lastError: error }, clock());
         if (error?.startsWith("MISSING_API_KEY")) { result.note = "No AI key on this server; nothing was read."; break; }
         continue;
       }
-      const checked = checkProposals({ subject: items.subject, proposals, newItems, active, nowMs: clock() });
+      const checked = checkProposals({ subject: items.subject, proposals, newItems, laterItems, active, nowMs: clock() });
       const stored = await insertRecords(db, checked.records, clock());
       const updated = await applyUpdates(db, candidate.subjectKey, checked.updates, clock());
       await saveProgress(db, { subjectKey: candidate.subjectKey, subjectKind: items.subject.kind, ...toProgress(advance(point, chunk.fresh)), attempts: 0, lastError: null }, clock());
@@ -121,7 +130,7 @@ export async function runMemoryReader(db: Executor, deps: ReaderDeps = {}): Prom
     state.sweepFromMs = sweepTo;
     state.usage[today] = day;
     state.lastRun = { atMs: startMs, subjects: result.subjects, calls: result.calls, stored: result.stored, updated: result.updated, rejected: result.rejected,
-      expired: result.expired, failed: result.failed, note: result.note };
+      expired: result.expired, failed: result.failed, timedOut: result.timedOut ?? 0, note: result.note };
     // Re-read so a catch-up or switch-off pressed during the run is not overwritten (only the reader's own fields change).
     const latest = await readMemorySettings(db);
     const merged: MemoryState = { ...latest.state, usage: { ...latest.state.usage, [today]: day }, lastRun: state.lastRun,
@@ -131,6 +140,7 @@ export async function runMemoryReader(db: Executor, deps: ReaderDeps = {}): Prom
     return result;
   } finally {
     running = false;
+    runStartedAtMs = null;
   }
 }
 

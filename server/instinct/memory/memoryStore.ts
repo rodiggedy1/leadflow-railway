@@ -4,7 +4,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  dueToExpire, MEMORY_MODELS, staffChange, type ActiveRecord, type CheckedUpdate, type MemoryScope, type MemoryStatus, type MemoryType,
+  dueToExpire, MEMORY_MODELS, readDetails, staffChange, type ActiveRecord, type OwedBy, type CheckedUpdate, type MemoryScope, type MemoryStatus, type MemoryType,
   type NewRecord, type SubjectKind,
 } from "./memoryRules";
 import { DEFAULT_MEMORY_MODEL } from "./memoryExtractor";
@@ -25,8 +25,9 @@ export const MEMORY_STATE_SETTING = "instinctMemoryState";
 export const DEFAULT_DAILY_LIMIT = 1000;
 export const MAX_DAILY_LIMIT = 20_000;
 
-export interface DayUsage { calls: number; inputTokens: number; outputTokens: number; costUsd: number; stored: number; failed: number }
-export interface LastRun { atMs: number; subjects: number; calls: number; stored: number; updated: number; rejected: number; expired: number; failed: number; note: string | null }
+/** timedOut: AI calls that hit the two-minute limit (also counted in failed; those messages are read again next run). */
+export interface DayUsage { calls: number; inputTokens: number; outputTokens: number; costUsd: number; stored: number; failed: number; timedOut?: number }
+export interface LastRun { atMs: number; subjects: number; calls: number; stored: number; updated: number; rejected: number; expired: number; failed: number; timedOut?: number; note: string | null }
 export interface MemoryState {
   /** When the reader was first switched on. */
   startedAtMs: number | null;
@@ -162,11 +163,11 @@ export async function insertRecords(db: Executor, records: NewRecord[], now = Da
   let stored = 0;
   for (const r of records) {
     const result = await db.execute(sql`INSERT IGNORE INTO instinct_memory_records (recordKey, subjectKind, subjectKey, scopeKind, bookingId, visitDate, addressText,
-        memoryType, statement, details, evidenceQuote, sourceKind, sourceRef, saidBy, saidByName, saidAtMs, authority, status, statusReason, statusChangedAtMs,
+        memoryType, statement, details, evidenceQuote, sourceKind, sourceRef, saidBy, saidByName, saidAtMs, authority, status, statusReason, statusEvidence, statusChangedAtMs,
         statusChangedBy, supersedesId, dueAtMs, validUntilMs, confidence, extractorVersion, createdAtMs, updatedAtMs)
       VALUES (${r.recordKey}, ${r.subjectKind}, ${r.subjectKey}, ${r.scopeKind}, ${r.bookingId}, ${r.visitDate}, ${r.addressText}, ${r.memoryType}, ${r.statement},
         ${r.details}, ${r.evidenceQuote}, ${r.sourceKind}, ${r.sourceRef}, ${r.saidBy}, ${r.saidByName}, ${Math.round(r.saidAtMs)}, ${r.authority}, ${r.status},
-        ${r.statusReason}, ${r.status === "active" ? null : now}, ${r.status === "active" ? null : "memory reader"}, ${r.supersedesId}, ${r.dueAtMs === null ? null : Math.round(r.dueAtMs)},
+        ${r.statusReason}, ${r.statusEvidence ?? null}, ${r.status === "active" ? null : now}, ${r.status === "active" ? null : "memory reader"}, ${r.supersedesId}, ${r.dueAtMs === null ? null : Math.round(r.dueAtMs)},
         ${r.validUntilMs === null ? null : Math.round(r.validUntilMs)}, ${r.confidence}, ${r.extractorVersion}, ${now}, ${now})`);
     stored += affected(result) > 0 ? 1 : 0;
   }
@@ -185,29 +186,28 @@ export async function applyUpdates(db: Executor, subjectKey: string, updates: Ch
   return changed;
 }
 
-/** Items whose end date has passed are closed as expired (no AI involved). */
+/** Items whose end date has passed are closed as expired (no AI involved). Promises never expire by themselves. */
 export async function expirePassedRecords(db: Executor, now = Date.now()): Promise<number> {
   const result = await db.execute(sql`UPDATE instinct_memory_records SET status = 'expired', statusReason = ${"end date passed"}, statusChangedAtMs = ${now},
       statusChangedBy = ${"memory reader"}, updatedAtMs = ${now}
-    WHERE status = 'active' AND validUntilMs IS NOT NULL AND validUntilMs < ${now}`);
+    WHERE status = 'active' AND validUntilMs IS NOT NULL AND validUntilMs < ${now} AND memoryType NOT IN ('commitment', 'obligation')`);
   return affected(result);
 }
 
 export interface MemoryRecordView {
   id: number; subjectKind: SubjectKind; subjectKey: string; memoryType: MemoryType; scopeKind: MemoryScope; visitDate: string | null; addressText: string | null;
-  statement: string; aboutOther: string | null; evidenceQuote: string; sourceKind: string; saidBy: string; saidByName: string | null; saidAtMs: number;
-  status: MemoryStatus; statusReason: string | null; statusChangedAtMs: number | null; statusChangedBy: string | null; dueAtMs: number | null;
+  statement: string; aboutOther: string | null; temporary: boolean; owedBy: OwedBy | null; evidenceQuote: string; sourceKind: string; saidBy: string;
+  saidByName: string | null; saidAtMs: number; status: MemoryStatus; statusReason: string | null; statusEvidence: string | null; statusChangedAtMs: number | null; statusChangedBy: string | null; dueAtMs: number | null;
   validUntilMs: number | null; confidence: number | null; supersedesId: number | null;
 }
 
 function recordView(row: any): MemoryRecordView {
-  let aboutOther: string | null = null;
-  try { const details = row.details ? JSON.parse(String(row.details)) : null; aboutOther = typeof details?.aboutOther === "string" ? details.aboutOther : null; } catch { aboutOther = null; }
+  const { aboutOther, temporary, owedBy } = readDetails(row.details);
   return {
     id: Number(row.id), subjectKind: row.subjectKind, subjectKey: String(row.subjectKey), memoryType: row.memoryType, scopeKind: row.scopeKind,
-    visitDate: row.visitDate ?? null, addressText: row.addressText ?? null, statement: String(row.statement), aboutOther, evidenceQuote: String(row.evidenceQuote),
+    visitDate: row.visitDate ?? null, addressText: row.addressText ?? null, statement: String(row.statement), aboutOther, temporary, owedBy, evidenceQuote: String(row.evidenceQuote),
     sourceKind: String(row.sourceKind), saidBy: String(row.saidBy), saidByName: row.saidByName ?? null, saidAtMs: num(row.saidAtMs) ?? 0, status: row.status,
-    statusReason: row.statusReason ?? null, statusChangedAtMs: num(row.statusChangedAtMs), statusChangedBy: row.statusChangedBy ?? null, dueAtMs: num(row.dueAtMs),
+    statusReason: row.statusReason ?? null, statusEvidence: row.statusEvidence ?? null, statusChangedAtMs: num(row.statusChangedAtMs), statusChangedBy: row.statusChangedBy ?? null, dueAtMs: num(row.dueAtMs),
     validUntilMs: num(row.validUntilMs), confidence: num(row.confidence), supersedesId: num(row.supersedesId),
   };
 }

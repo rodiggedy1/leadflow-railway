@@ -11,8 +11,14 @@ import { isOverdue, MEMORY_MODELS, MODEL_PRICES, subjectPhone } from "./memoryRu
 import {
   easternDate, listRecordsForSubject, MAX_DAILY_LIMIT, readMemorySettings, rowsOf, saveMemorySettings, staffSetRecordStatus, startCatchUp, type Executor,
 } from "./memoryStore";
-import { isMemoryReaderRunning, runMemoryReader } from "./memoryReader";
-import { currentEvalRun, isStagingServer, startEvalRun, summarize } from "./memoryEval";
+import { isMemoryReaderRunning, memoryReaderStartedAtMs, runMemoryReader } from "./memoryReader";
+import { currentEvalRun, isStagingServer, JUDGE_MODEL, startEvalRun, summarize, type EvalSet, type MemoryEvalCase } from "./memoryEval";
+
+/** The two invented case sets (loaded only on staging, only when needed). */
+async function evalCases(set: EvalSet): Promise<MemoryEvalCase[]> {
+  if (set === "heldout") return (await import("./memoryEvalHeldout")).MEMORY_EVAL_HELDOUT_CASES;
+  return (await import("./memoryEvalCases")).MEMORY_EVAL_CASES;
+}
 
 async function database(): Promise<Executor> {
   const { getDb } = await import("../../db");
@@ -76,18 +82,23 @@ export const instinctMemoryRouter = router({
     const counts = rowsOf(await db.execute(sql`SELECT status, COUNT(*) AS n FROM instinct_memory_records GROUP BY status`));
     const people = rowsOf(await db.execute(sql`SELECT COUNT(*) AS n FROM instinct_memory_progress`))[0]?.n ?? 0;
     const run = currentEvalRun();
+    const evalAvailable = isStagingServer();
     return {
       ...settings,
       today: settings.state.usage[easternDate(Date.now())] ?? null,
       counts: Object.fromEntries(counts.map(row => [String(row.status), Number(row.n)])),
       people: Number(people),
       running: isMemoryReaderRunning(),
+      runStartedAtMs: memoryReaderStartedAtMs(),
+      serverNowMs: Date.now(),
       models: MEMORY_MODELS.map(id => ({ id, prices: MODEL_PRICES[id] })),
       maxDailyLimit: MAX_DAILY_LIMIT,
       runBlocked: process.env.PREVIEW_MODE === "true" ? "Run now is off on Preview (it shares the live database)." : null,
-      evalAvailable: isStagingServer(),
-      evalRun: run ? { id: run.id, model: run.model, status: run.status, startedAtMs: run.startedAtMs, finishedAtMs: run.finishedAtMs, total: run.total,
-        done: run.scores.length, usage: run.usage, summary: summarize(run.scores, run.total) } : null,
+      evalAvailable,
+      evalSets: evalAvailable ? { original: (await evalCases("original")).length, heldout: (await evalCases("heldout")).length } : null,
+      judgeModel: JUDGE_MODEL,
+      evalRun: run ? { id: run.id, set: run.set, model: run.model, factCheck: run.factCheck, status: run.status, startedAtMs: run.startedAtMs, finishedAtMs: run.finishedAtMs,
+        total: run.total, done: run.scores.length, usage: run.usage, judgeUsage: run.judgeUsage, summary: summarize(run.scores, run.total, run.factCheck) } : null,
     };
   }),
   saveSettings: adminAgentProcedure.input(z.object({
@@ -120,13 +131,16 @@ export const instinctMemoryRouter = router({
   }),
 
   /** Quality check on invented conversations — staging only. */
-  startEval: adminAgentProcedure.input(z.object({ model: z.enum(MEMORY_MODELS as [string, ...string[]]), limit: z.number().int().min(1).max(1000).optional() }).strict())
+  startEval: adminAgentProcedure.input(z.object({
+    model: z.enum(MEMORY_MODELS as [string, ...string[]]), set: z.enum(["original", "heldout"]).default("original"), factCheck: z.boolean().default(true),
+    limit: z.number().int().min(1).max(1000).optional(),
+  }).strict())
     .mutation(async ({ input, ctx }) => {
       if (!isStagingServer()) throw new TRPCError({ code: "FORBIDDEN", message: "The memory quality check runs on the staging site only." });
-      const { MEMORY_EVAL_CASES } = await import("./memoryEvalCases");
+      const cases = await evalCases(input.set);
       try {
-        const run = startEvalRun({ model: input.model, cases: MEMORY_EVAL_CASES, limit: input.limit });
-        console.log(`[instinct-memory] quality check started by ${ctx.agent.agentName}: ${run.total} cases on ${run.model}`);
+        const run = startEvalRun({ model: input.model, cases, set: input.set, factCheck: input.factCheck, limit: input.limit });
+        console.log(`[instinct-memory] quality check started by ${ctx.agent.agentName}: ${run.total} ${run.set} cases on ${run.model}${run.factCheck ? ` + fact check (${JUDGE_MODEL})` : ""}`);
         return { id: run.id, total: run.total };
       } catch (error) { return fail(error); }
     }),
@@ -134,6 +148,6 @@ export const instinctMemoryRouter = router({
   evalResult: adminAgentProcedure.query(() => {
     if (!isStagingServer()) throw new TRPCError({ code: "FORBIDDEN", message: "The memory quality check runs on the staging site only." });
     const run = currentEvalRun();
-    return run ? { ...run, summary: summarize(run.scores, run.total) } : null;
+    return run ? { ...run, summary: summarize(run.scores, run.total, run.factCheck) } : null;
   }),
 });

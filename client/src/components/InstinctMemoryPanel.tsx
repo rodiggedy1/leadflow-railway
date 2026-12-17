@@ -4,21 +4,30 @@ import { trpc } from "@/lib/trpc";
 import "./instinct-memory-panel.css";
 
 /**
- * Instinct memory (owner-approved Step 2, 2026-12-17): what the memory reader has stored about this person — promises we
- * made, things we owe, preferences, one-visit changes, access details — each with the exact words it came from.
+ * Instinct memory (owner-approved Step 2, 2026-12-17): what the memory reader has stored about this person — commitments
+ * and obligations, preferences and restrictions, decisions and changes, customer and property facts — each with the exact
+ * words it came from, where it applies (standing, one appointment, one property, temporary) and, for closed items, why.
  * Read-only except two buttons: Done (a promise or owed item is finished) and Wrong (the item is not true).
  * Nothing shows when nothing is stored. Instinct does not use these items yet (that is Step 3).
  */
 type Item = {
   id: number; memoryType: string; scopeKind: string; visitDate: string | null; addressText: string | null; statement: string; aboutOther: string | null;
+  temporary?: boolean; owedBy?: string | null; statusEvidence?: string | null;
   evidenceQuote: string; sourceKind: string; saidBy: string; saidByName: string | null; saidAtMs: number; status: string; statusReason: string | null;
   statusChangedAtMs: number | null; statusChangedBy: string | null; dueAtMs: number | null; validUntilMs: number | null;
 };
 
+/** The four categories; items stored before them keep their old labels. */
 const TYPE_LABEL: Record<string, string> = {
-  commitment: "We promised", obligation: "We owe", preference: "Prefers", restriction: "Rule", exception: "One-off change",
-  access: "Access", decision: "Decided", identity: "Who's who",
+  commitment: "Commitment", preference: "Preference", decision: "Decision", fact: "Fact",
+  obligation: "We owe", restriction: "Rule", exception: "One-off change", access: "Access", identity: "Who's who",
 };
+const isPromise = (type: string) => type === "commitment" || type === "obligation";
+function typeLabel(item: Item): string {
+  if (item.memoryType === "commitment" && item.owedBy === "us") return "We promised";
+  if (item.memoryType === "commitment" && item.owedBy === "them") return "They agreed";
+  return TYPE_LABEL[item.memoryType] ?? item.memoryType;
+}
 const SAID_BY_LABEL: Record<string, string> = {
   customer: "customer", cleaner: "cleaner", staff: "staff", instinct: "Instinct", auto_text: "automatic text", phone_ai: "phone AI", other_ai: "AI", unknown: "our side",
 };
@@ -32,10 +41,16 @@ function scopeLabel(item: Item): string {
   switch (item.scopeKind) {
     case "visit": return item.visitDate ? `Visit ${visitDay(item.visitDate)} only` : "One visit";
     case "booking": return "Their regular schedule";
-    case "address": return item.addressText ? `At ${item.addressText}` : "This address";
+    case "address": return item.addressText ? `At ${item.addressText}` : "Property not identified";
     case "conversation": return "This conversation";
-    default: return "Always";
+    default: return "Standing";
   }
+}
+function timingLabel(item: Item): string | null {
+  if (item.scopeKind === "visit" || isPromise(item.memoryType)) return null;
+  if (item.validUntilMs !== null && (item.temporary || item.scopeKind !== "visit")) return `Until ${fmtDate(item.validUntilMs)}`;
+  if (item.temporary) return "Temporary (end not stated)";
+  return null;
 }
 
 export function InstinctMemoryPanel(props: { sessionId: number; bookingId?: undefined; tone?: "dark" | "light" } | { bookingId: number; sessionId?: undefined; tone?: "dark" | "light" }) {
@@ -55,7 +70,7 @@ export function InstinctMemoryPanel(props: { sessionId: number; bookingId?: unde
   const closedItems = data.closed as Item[];
   const overdue = new Set<number>(data.overdueIds);
   const summary = [`${openItems.length} open ${openItems.length === 1 ? "item" : "items"}`, overdue.size ? `${overdue.size} overdue` : null,
-    openItems.some(i => i.memoryType === "commitment" || i.memoryType === "obligation") && !overdue.size ? "promises to keep" : null].filter(Boolean).join(" · ");
+    openItems.some(i => isPromise(i.memoryType)) && !overdue.size ? "commitments open" : null].filter(Boolean).join(" · ");
 
   const mark = async (id: number, action: "done" | "wrong") => {
     setError(null);
@@ -67,19 +82,22 @@ export function InstinctMemoryPanel(props: { sessionId: number; bookingId?: unde
   };
 
   const row = (item: Item, closed: boolean) => {
-    const promise = item.memoryType === "commitment" || item.memoryType === "obligation";
+    const promise = isPromise(item.memoryType);
+    const timing = timingLabel(item);
     return <li key={item.id} className={`imp-item${overdue.has(item.id) ? " imp-overdue" : ""}${closed ? " imp-closed" : ""}`}>
       <div className="imp-head">
-        <em className={`imp-type imp-type-${item.memoryType}`}>{TYPE_LABEL[item.memoryType] ?? item.memoryType}</em>
+        <em className={`imp-type imp-type-${item.memoryType}`}>{typeLabel(item)}</em>
         <span className="imp-scope">{scopeLabel(item)}</span>
+        {timing && <span className="imp-scope">{timing}</span>}
         {overdue.has(item.id) && item.dueAtMs !== null && <span className="imp-due imp-due-late">Overdue since {fmtDateTime(item.dueAtMs)}</span>}
         {!overdue.has(item.id) && !closed && item.dueAtMs !== null && <span className="imp-due">Due {fmtDateTime(item.dueAtMs)}</span>}
         {closed && <span className="imp-state">{STATUS_LABEL[item.status] ?? item.status}{item.statusChangedBy ? ` · ${item.statusChangedBy}` : ""}</span>}
       </div>
       <p className="imp-statement">{item.statement}{item.aboutOther ? <span className="imp-about"> (about {item.aboutOther})</span> : null}</p>
       <blockquote className="imp-quote">“{item.evidenceQuote}”<small>{SAID_BY_LABEL[item.saidBy] ?? item.saidBy}{item.saidByName ? ` (${item.saidByName})` : ""} · {SOURCE_LABEL[item.sourceKind] ?? item.sourceKind} · {fmtDate(item.saidAtMs)}</small></blockquote>
+      {closed && item.statusEvidence && /\[[^\]]+\]$/.test(item.statusEvidence) && <blockquote className="imp-quote">“{item.statusEvidence.replace(/\s*\[[^\]]+\]$/, "")}”<small>shows it is {STATUS_LABEL[item.status]?.toLowerCase() ?? item.status}</small></blockquote>}
       {!closed && <div className="imp-actions">
-        {promise && <button type="button" disabled={busy} onClick={() => void mark(item.id, "done")} title="The promise or owed item is finished"><Check aria-hidden="true" />Done</button>}
+        {promise && <button type="button" disabled={busy} onClick={() => void mark(item.id, "done")} title="The commitment was kept"><Check aria-hidden="true" />Done</button>}
         <button type="button" disabled={busy} onClick={() => void mark(item.id, "wrong")} title="This is not true or was misread"><X aria-hidden="true" />Wrong</button>
       </div>}
     </li>;

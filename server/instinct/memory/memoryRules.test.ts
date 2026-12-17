@@ -1,7 +1,8 @@
 // Instinct Memory rules (owner-approved Step 2): pure checks, invented data only.
 import { describe, expect, it } from "vitest";
 import {
-  checkProposals, DAY_MS, endOfEasternDayMs, estimateCostUsd, isOverdue, quoteAppearsIn, recordKeyOf, staffChange, subjectPhone, trimQuote, validDate,
+  checkProposals, DAY_MS, detailsJson, dueToExpire, endOfEasternDayMs, estimateCostUsd, isOverdue, isPromiseType, memoryGroup, quoteAppearsIn, readDetails, recordKeyOf,
+  sensitiveKind, staffChange, subjectPhone, trimQuote, validDate,
   type ActiveRecord, type ProposedRecord, type SourceItem, type Subject,
 } from "./memoryRules";
 
@@ -12,8 +13,8 @@ const proposal = (over: Partial<ProposedRecord> = {}): ProposedRecord => ({
   itemId: "n1", type: "preference", scope: "customer", statement: "Prefers the afternoon.", quote: "afternoons are better", saidBy: "customer", visitDate: null,
   address: null, dueAt: null, validUntil: null, aboutOther: null, initialStatus: "active", replacesRecordId: null, confidence: 0.9, ...over,
 });
-const check = (records: ProposedRecord[], newItems: Record<string, SourceItem>, active: ActiveRecord[] = [], updates: any[] = []) =>
-  checkProposals({ subject, proposals: { records, updates }, newItems, active, nowMs: NOW });
+const check = (records: ProposedRecord[], newItems: Record<string, SourceItem>, active: ActiveRecord[] = [], updates: any[] = [], laterItems: Record<string, SourceItem> = {}) =>
+  checkProposals({ subject, proposals: { records, updates }, newItems, laterItems, active, nowMs: NOW });
 const activeRecord = (over: Partial<ActiveRecord> = {}): ActiveRecord => ({
   id: 7, memoryType: "commitment", scopeKind: "visit", statement: "We will text the arrival time.", evidenceQuote: "we'll text you", visitDate: "2027-03-12",
   dueAtMs: null, validUntilMs: null, status: "active", ...over,
@@ -37,7 +38,7 @@ describe("checkProposals", () => {
     expect(rejected).toEqual([]);
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ subjectKey: subject.key, memoryType: "preference", scopeKind: "customer", saidBy: "customer", authority: "customer",
-      sourceKind: "sms", sourceRef: "sms:ref-aaaa", status: "active", confidence: 90, extractorVersion: "memory-v1" });
+      sourceKind: "sms", sourceRef: "sms:ref-aaaa", status: "active", confidence: 90, extractorVersion: "memory-v2" });
     expect(records[0].recordKey).toBe(recordKeyOf(subject.key, "sms:ref-aaaa", "preference", "Prefers the afternoon."));
   });
   it("refuses a quote that is not in the cited message (NO QUOTE, NO ITEM)", () => {
@@ -50,24 +51,75 @@ describe("checkProposals", () => {
     expect(records).toEqual([]);
     expect(rejected[0].reason).toMatch(/not one of the new messages/);
   });
-  it("refuses unknown types, unsure answers, visit items without a date and address items without an address", () => {
+  it("refuses unknown types (including the eight old ones), unsure answers and visit items without a date", () => {
     const items = { n1: sms("afternoons are better") };
     expect(check([proposal({ type: "gossip" })], items).records).toEqual([]);
+    expect(check([proposal({ type: "exception" })], items).records).toEqual([]);
     expect(check([proposal({ confidence: 0.3 })], items).records).toEqual([]);
     expect(check([proposal({ scope: "visit", visitDate: "2027-02-30" })], items).records).toEqual([]);
-    expect(check([proposal({ scope: "address", address: " " })], items).records).toEqual([]);
+  });
+  it("a property item without the address is kept as 'property not identified' and never widened to the customer", () => {
+    const { records, rejected } = check([proposal({ scope: "address", address: " " })], { n1: sms("afternoons are better") });
+    expect(rejected).toEqual([]);
+    expect(records[0]).toMatchObject({ scopeKind: "address", addressText: null });
   });
   it("one-visit items end the day after the visit (New York time) and are stored as expired if that already passed", () => {
     const items = { n1: sms("skip the guest room this friday") };
-    const future = check([proposal({ type: "exception", scope: "visit", visitDate: "2027-03-12", quote: "skip the guest room" })], items).records[0];
+    const future = check([proposal({ type: "decision", scope: "visit", visitDate: "2027-03-12", quote: "skip the guest room" })], items).records[0];
     expect(future.validUntilMs).toBe(endOfEasternDayMs("2027-03-12") + DAY_MS);
     expect(future.status).toBe("active");
-    const past = check([proposal({ type: "exception", scope: "visit", visitDate: "2027-03-01", quote: "skip the guest room" })], items).records[0];
+    const past = check([proposal({ type: "decision", scope: "visit", visitDate: "2027-03-01", quote: "skip the guest room" })], items).records[0];
     expect(past.status).toBe("expired");
+  });
+  it("promises never get an end date and never expire by themselves, even for a visit that already passed", () => {
+    const items = { n1: sms("we'll bring the ladder for the high windows", NOW - 60_000, "staff") };
+    const past = check([proposal({ type: "commitment", scope: "visit", visitDate: "2027-03-01", quote: "bring the ladder", validUntil: "2027-03-02T00:00:00Z", owedBy: "us" })], items).records[0];
+    expect(past).toMatchObject({ status: "active", validUntilMs: null, dueAtMs: null, details: JSON.stringify({ owedBy: "us" }) });
+    expect(dueToExpire({ memoryType: "commitment", status: "active", validUntilMs: NOW - 1 }, NOW)).toBe(false);
+    expect(dueToExpire({ memoryType: "obligation", status: "active", validUntilMs: NOW - 1 }, NOW)).toBe(false);
+    expect(dueToExpire({ memoryType: "decision", status: "active", validUntilMs: NOW - 1 }, NOW)).toBe(true);
+  });
+  it("a missed deadline makes a promise overdue, not done", () => {
+    const items = { n1: sms("I'll call you back by friday about the refund", NOW - 60_000, "staff") };
+    const record = check([proposal({ type: "commitment", quote: "call you back by friday", dueAt: "2027-03-05T18:00:00-05:00", owedBy: "us" })], items).records[0];
+    expect(record.status).toBe("active");
+    expect(isOverdue(record, NOW)).toBe(true);
+  });
+  it("'already done' needs an exact quote from a new or later message; without it the item stays open", () => {
+    const items = { n1: sms("we'll refund the $20 today", NOW - 120_000, "staff") };
+    const later = { l1: sms("refund of $20 sent, should show in 3-5 days", NOW - 60_000, "staff") };
+    const done = check([proposal({ type: "commitment", quote: "refund the $20", initialStatus: "fulfilled", statusItemId: "l1", statusQuote: "refund of $20 sent" })], items, [], [], later);
+    expect(done.records[0]).toMatchObject({ status: "fulfilled", statusEvidence: "refund of $20 sent [sms:ref-aaaa]" });
+    const noEvidence = check([proposal({ type: "commitment", quote: "refund the $20", initialStatus: "fulfilled", statusItemId: "l1", statusQuote: "money is back" })], items, [], [], later);
+    expect(noEvidence.records[0]).toMatchObject({ status: "active", statusEvidence: null });
+    expect(noEvidence.adjusted[0].note).toMatch(/kept open/);
+    const noId = check([proposal({ type: "commitment", quote: "refund the $20", initialStatus: "fulfilled" })], items);
+    expect(noId.records[0].status).toBe("active");
+  });
+  it("temporary instructions are marked temporary, with or without an end date; visit items are not", () => {
+    const items = { n1: sms("for the next 3 weeks please skip the upstairs") };
+    const withEnd = check([proposal({ type: "preference", quote: "skip the upstairs", temporary: true, validUntil: "2027-03-31T23:59:00-04:00" })], items).records[0];
+    expect(readDetails(withEnd.details)).toEqual({ aboutOther: null, temporary: true, owedBy: null });
+    expect(withEnd.validUntilMs).toBe(Date.parse("2027-03-31T23:59:00-04:00"));
+    const noEnd = check([proposal({ type: "preference", quote: "skip the upstairs", temporary: true })], items).records[0];
+    expect(readDetails(noEnd.details).temporary).toBe(true);
+    expect(noEnd.validUntilMs).toBeNull();
+    const visit = check([proposal({ type: "decision", scope: "visit", visitDate: "2027-03-12", quote: "skip the upstairs", temporary: true })], items).records[0];
+    expect(readDetails(visit.details).temporary).toBe(false);
+  });
+  it("refuses sensitive personal information but keeps product allergies", () => {
+    const items = { n1: sms("please come after 11, I just had surgery. Also I'm allergic to bleach") };
+    const withReason = check([proposal({ statement: "Come after 11 because of surgery.", quote: "please come after 11, I just had surgery" })], items);
+    expect(withReason.records).toEqual([]);
+    expect(withReason.rejected[0].reason).toMatch(/sensitive personal information \(health\)/);
+    const instructionOnly = check([proposal({ statement: "Arrive after 11 AM.", quote: "please come after 11" })], items);
+    expect(instructionOnly.records).toHaveLength(1);
+    const allergy = check([proposal({ statement: "No bleach (allergic).", quote: "I'm allergic to bleach" })], items);
+    expect(allergy.records).toHaveLength(1);
   });
   it("only promises and owed items keep a due time", () => {
     const items = { n1: sms("We'll text you the new total tomorrow", NOW - 60_000, "staff") };
-    const owed = check([proposal({ type: "obligation", quote: "text you the new total", dueAt: "2027-03-11T18:00:00-05:00" })], items).records[0];
+    const owed = check([proposal({ type: "commitment", quote: "text you the new total", dueAt: "2027-03-11T18:00:00-05:00" })], items).records[0];
     expect(owed.dueAtMs).toBe(Date.parse("2027-03-11T18:00:00-05:00"));
     expect(owed.saidBy).toBe("staff");
     const pref = check([proposal({ quote: "new total", dueAt: "2027-03-11T18:00:00-05:00" })], items).records[0];
@@ -79,7 +131,7 @@ describe("checkProposals", () => {
   });
   it("for calls, the AI says who spoke", () => {
     const call: SourceItem = { ref: "call:voice:3", atMs: NOW - 1000, who: "unknown", whoName: null, channel: "call", text: "Caller: the gate code is 4411" };
-    const records = check([proposal({ type: "access", quote: "the gate code is 4411", saidBy: "customer" })], { n1: call }).records;
+    const records = check([proposal({ type: "fact", quote: "the gate code is 4411", saidBy: "customer" })], { n1: call }).records;
     expect(records[0]).toMatchObject({ saidBy: "customer", sourceKind: "call", sourceRef: "call:voice:3" });
   });
   it("a replacement closes the old item as replaced, even if the AI forgets to say so", () => {
@@ -135,10 +187,29 @@ describe("helpers", () => {
     expect(staffChange("wrong", { status: "fulfilled", memoryType: "preference" })).toEqual({ status: "disputed", reason: "marked wrong by staff" });
     expect(staffChange("wrong", { status: "disputed", memoryType: "preference" })).toHaveProperty("error");
   });
-  it("cost: a typical call is about a tenth of a cent on Haiku and about 2 cents on Sonnet", () => {
-    const usage = { inputTokens: 6000, outputTokens: 600, cacheReadTokens: 3000, cacheWriteTokens: 0 };
-    expect(estimateCostUsd("claude-haiku-5-5", usage)).toBeLessThan(0.0015);
-    expect(estimateCostUsd("claude-sonnet-5-5", usage)).toBeGreaterThan(0.015);
-    expect(estimateCostUsd("claude-sonnet-5-5", usage)).toBeLessThan(0.025);
+  it("cost: a typical call (the first runs' real average) is about $0.0002 on Haiku and $0.003 on Sonnet", () => {
+    const usage = { inputTokens: 650, outputTokens: 170, cacheReadTokens: 1900, cacheWriteTokens: 0 };
+    expect(estimateCostUsd("claude-haiku-5-5", usage)).toBeGreaterThan(0.0001);
+    expect(estimateCostUsd("claude-haiku-5-5", usage)).toBeLessThan(0.0003);
+    expect(estimateCostUsd("claude-sonnet-5-5", usage)).toBeGreaterThan(0.002);
+    expect(estimateCostUsd("claude-sonnet-5-5", usage)).toBeLessThan(0.004);
+    expect(estimateCostUsd("claude-opus-5-5", usage)).toBeGreaterThan(estimateCostUsd("claude-sonnet-5-5", usage));
+  });
+  it("the four categories, and old stored types map to them", () => {
+    expect(["obligation", "commitment"].map(memoryGroup)).toEqual(["commitment", "commitment"]);
+    expect(["restriction", "exception", "access", "identity"].map(memoryGroup)).toEqual(["preference", "decision", "fact", "fact"]);
+    expect(isPromiseType("obligation")).toBe(true);
+    expect(isPromiseType("decision")).toBe(false);
+    expect(readDetails(detailsJson({ aboutOther: "Elm St", temporary: true, owedBy: "them" }))).toEqual({ aboutOther: "Elm St", temporary: true, owedBy: "them" });
+    expect(detailsJson({ aboutOther: null, temporary: false, owedBy: null })).toBeNull();
+    expect(readDetails("not json")).toEqual({ aboutOther: null, temporary: false, owedBy: null });
+  });
+  it("sensitive words are found; ordinary cleaning words are not", () => {
+    expect(sensitiveKind("she is pregnant, use mild products")).toBe("pregnancy");
+    expect(sensitiveKind("my dad passed away last week")).toBe("death");
+    expect(sensitiveKind("we're going through a divorce")).toBe("family/legal");
+    expect(sensitiveKind("money is tight this month")).toBe("money trouble");
+    for (const ok of ["use fragrance-free products", "the gate code is 4411", "don't let the dog out", "skip the guest room", "influence", "fluffy rug", "Ill be home at 2"])
+      expect(sensitiveKind(ok)).toBeNull();
   });
 });
