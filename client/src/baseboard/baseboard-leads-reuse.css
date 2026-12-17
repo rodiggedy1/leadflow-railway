@@ -1,0 +1,42 @@
+/* Baseboard Leads (owner, 2026-12-17): light colours for the Command Chat lead parts the Leads page reuses unchanged
+   (the follow-up strip, the Lost "Undo" bar, the calls list and the call-notes button). Their own stylesheet
+   (components/lead-follow-up.css) is made for Command Chat's dark look; these rules apply only inside the Baseboard
+   Leads page, so Command Chat itself is not affected. Every selector starts with .bb-root (see baseboardLeads.test.ts). */
+.bb-root .bb-leads-strip .ccc-lead-followup { margin: 0 0 10px; padding: 12px 14px; gap: 6px; border: 1px solid #e3e7e3; border-radius: 10px; background: #f7f9f7; color: #4d5650; font-size: 13px; }
+.bb-root .bb-leads-strip .ccc-lead-followup.is-act_now { border-color: #ecd3b4; background: #fcf6ee; }
+.bb-root .bb-leads-strip .ccc-lead-followup.is-act_now.is-replied, .bb-root .bb-leads-strip .ccc-lead-followup.is-act_now.is-missed_call { border-color: #efc7bf; background: #fcf1ef; }
+.bb-root .bb-leads-strip .ccc-lead-followup.is-act_now.is-follow_up_due { border-color: #ecd3b4; background: #fcf6ee; }
+.bb-root .bb-leads-strip .ccc-lead-followup.is-follow_up { border-color: #d5dff0; background: #f6f8fc; }
+.bb-root .bb-leads-strip .ccc-lead-followup-line strong { color: #262b28; font-weight: 650; }
+.bb-root .bb-leads-strip .ccc-lead-followup.is-act_now .ccc-lead-followup-line strong { color: #93631e; }
+.bb-root .bb-leads-strip .ccc-lead-followup.is-replied .ccc-lead-followup-line strong, .bb-root .bb-leads-strip .ccc-lead-followup.is-missed_call .ccc-lead-followup-line strong { color: #a3402f; }
+.bb-root .bb-leads-strip .ccc-lead-followup-dots i { width: 8px; height: 8px; background: #dfe4df; }
+.bb-root .bb-leads-strip .ccc-lead-followup-dots i.is-made { background: #548e70; }
+.bb-root .bb-leads-strip .ccc-lead-followup-last { color: #4d5650; }
+.bb-root .bb-leads-strip .ccc-lead-followup-fu { color: #3f5a8a; }
+.bb-root .bb-leads-strip .ccc-lead-followup-fu.is-due { color: #93631e; }
+.bb-root .bb-leads-strip .ccc-lead-followup-offer { background: #f9efdf; color: #93631e; }
+.bb-root .bb-leads-strip .ccc-lead-followup-actions { gap: 8px; margin-top: 4px; }
+.bb-root .bb-leads-strip .ccc-lead-followup-log, .bb-root .bb-leads-strip .ccc-lead-followup-results button { padding: 7px 12px; border: 1px solid #dce2dd; border-radius: 8px; background: #ffffff; color: #303833; font-size: 13px; font-weight: 550; }
+.bb-root .bb-leads-strip .ccc-lead-followup-log:hover:not(:disabled), .bb-root .bb-leads-strip .ccc-lead-followup-results button:hover:not(:disabled) { background: #f0f4f0; }
+.bb-root .bb-leads-strip .ccc-lead-followup-log.is-follow-up { border-color: #c8d5ee; color: #3f5a8a; }
+.bb-root .bb-leads-strip .ccc-lead-followup-log.is-done { border-color: #cfe0d4; color: #315d43; }
+.bb-root .bb-leads-strip .ccc-lead-followup-log.is-lost { border-color: #e7d2ce; color: #a3402f; }
+.bb-root .bb-leads-strip .ccc-lead-followup-results { gap: 8px; margin-top: 4px; }
+.bb-root .bb-leads-strip .ccc-lead-followup-results button.is-cancel { background: transparent; color: #737d75; }
+.bb-root .bb-leads-strip .ccc-lead-followup-results input { padding: 7px 10px; border: 1px solid #dce2dd; border-radius: 8px; background: #ffffff; color: #262b28; font-size: 13px; color-scheme: light; }
+.bb-root .bb-leads-strip .ccc-lead-followup-results small, .bb-root .bb-leads-strip .ccc-lead-followup-results small.is-lead { color: #737d75; font-size: 12px; }
+.bb-root .bb-leads-undo .ccc-lead-lost-undo { position: static; margin: 0; padding: 10px 14px; border: 1px solid #e3e7e3; border-radius: 10px; background: #262b28; color: #ffffff; font-size: 13px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12); }
+.bb-root .bb-leads-undo .ccc-lead-lost-undo button { padding: 5px 12px; font-size: 12px; }
+.bb-root .bb-leads-history .ccc-lead-call-history { margin: 0; padding: 0; border: 0; background: transparent; }
+.bb-root .bb-leads-history .ccc-lead-call-history > h3 { display: none; }
+.bb-root .bb-leads-history .ccc-lead-call-history-state { margin: 0 0 10px; color: #4d5650; font-size: 13px; }
+.bb-root .bb-leads-history .ccc-lead-detail-list { list-style: none; margin: 0 0 10px; padding: 0 0 0 16px; border-left: 2px solid #dce8df; }
+.bb-root .bb-leads-history .ccc-lead-detail-list li { position: relative; padding: 8px 0; font-size: 13px; line-height: 1.5; }
+.bb-root .bb-leads-history .ccc-lead-detail-list li::before { content: ""; position: absolute; left: -21px; top: 15px; width: 8px; height: 8px; border-radius: 50%; background: #548e70; }
+.bb-root .bb-leads-history .ccc-lead-detail-list li span { color: #737d75; margin-right: 6px; }
+.bb-root .bb-leads-history .ccc-lead-detail-list li q { display: block; color: #4d5650; font-style: italic; }
+.bb-root .bb-leads-history .ccc-lead-followup-offer { margin: 0; padding: 6px 10px; border-radius: 8px; background: #f9efdf; color: #93631e; font-size: 13px; }
+.bb-root .bb-leads-notes .lcn-note-button { width: auto; min-width: 0; height: auto; padding: 9px 12px; border: 1px solid #dce2dd; border-radius: 8px; background: #ffffff; color: #303833; }
+.bb-root .bb-leads-notes .lcn-note-button.has-notes { border-color: #e6d6a8; background: #fbf6e6; color: #7a5d12; }
+.bb-root .bb-leads-notes .lcn-note-button svg { width: 16px; height: 16px; display: block; }
