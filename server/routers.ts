@@ -51,6 +51,7 @@ import { leadflowScheduleCallsRouter } from "./leadflowScheduleCallsRouter";
 import { opsChatRouter } from "./opsChatRouter";
 import { claudeCustomerTasksRouter } from "./claudeCustomerTasksRouter";
 import { instinctCustomerCardRouter } from "./instinctCustomerCardRouter";
+import { instinctMemoryRouter } from "./instinct/memory/memoryRouter";
 import { thumbtackLeadRouter } from "./thumbtackLeadRouter";
 import { madisonMovesRouter } from "./madisonsMovesRouter";
 import { madisonRouter } from "./madisonRouter";
@@ -7646,6 +7647,7 @@ Return JSON with exactly these fields:
   opsChat: opsChatRouter,
   claudeCustomerTasks: claudeCustomerTasksRouter,
   instinctCustomerCard: instinctCustomerCardRouter,
+  instinctMemory: instinctMemoryRouter,
   madison: madisonRouter,
   aiActions: aiActionsRouter,
   followUps: followUpsRouter,

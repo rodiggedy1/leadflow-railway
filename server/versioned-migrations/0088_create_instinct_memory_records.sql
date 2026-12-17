@@ -1,0 +1,41 @@
+-- Owner-approved 2026-12-17 (Instinct Step 2: Instinct Memory): one row per thing Instinct knows about a customer or
+-- cleaner (preference, restriction, promise, exception, something owed, access, past decision, identity), always with the
+-- exact quote it came from, who said it, where and when. Rows are never overwritten: a replaced item stays, marked
+-- superseded, and the new one points to it. The unique key makes reading the same message twice harmless.
+CREATE TABLE IF NOT EXISTS `instinct_memory_records` (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  recordKey VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  subjectKind VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  subjectKey VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  scopeKind VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  bookingId INT NULL,
+  visitDate VARCHAR(10) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  addressText VARCHAR(255) NULL,
+  memoryType VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  statement VARCHAR(500) NOT NULL,
+  details TEXT NULL,
+  evidenceQuote VARCHAR(1000) NOT NULL,
+  sourceKind VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  sourceRef VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  saidBy VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  saidByName VARCHAR(128) NULL,
+  saidAtMs BIGINT UNSIGNED NOT NULL,
+  authority VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  status VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  statusReason VARCHAR(255) NULL,
+  statusEvidence VARCHAR(1000) NULL,
+  statusChangedAtMs BIGINT UNSIGNED NULL,
+  statusChangedBy VARCHAR(128) NULL,
+  supersedesId BIGINT NULL,
+  dueAtMs BIGINT UNSIGNED NULL,
+  validUntilMs BIGINT UNSIGNED NULL,
+  confidence SMALLINT NULL,
+  extractorVersion VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  createdAtMs BIGINT UNSIGNED NOT NULL,
+  updatedAtMs BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_imr_record_key (recordKey),
+  KEY idx_imr_subject_status (subjectKind, subjectKey, status),
+  KEY idx_imr_status_due (status, dueAtMs),
+  KEY idx_imr_booking (bookingId)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

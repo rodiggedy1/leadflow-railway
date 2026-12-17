@@ -671,6 +671,22 @@
       "sha256": "31f7632d3afc2d51984f4b81be60eb042feefb9b970fd5d3de27e65a913b13da",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0087_create_lead_followup_texts.postconditions.json"
+    },
+    {
+      "id": "0088_create_instinct_memory_records",
+      "mode": "create-table",
+      "sqlFile": "0088_create_instinct_memory_records.sql",
+      "sha256": "604750a1ecbcbb4d90814d19fc0b5eed06f9a1f77bf47e1c1829aeaa53431809",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0088_create_instinct_memory_records.postconditions.json"
+    },
+    {
+      "id": "0089_create_instinct_memory_progress",
+      "mode": "create-table",
+      "sqlFile": "0089_create_instinct_memory_progress.sql",
+      "sha256": "2199a701325e6e06e91c1f966b99aa6e15e242e6aa0359f530c97d1578db5805",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0089_create_instinct_memory_progress.postconditions.json"
     }
   ]
 }
