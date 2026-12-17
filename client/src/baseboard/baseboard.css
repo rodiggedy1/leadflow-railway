@@ -564,6 +564,7 @@
 .bb-root .bb-leads-tag.bb-leads-hot { background: #f8e3df; color: #a3402f; }
 .bb-root .bb-leads-found { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: #f0f0ed; color: #737d75; font-size: 11px; font-style: normal; font-weight: 550; vertical-align: middle; }
 .bb-root .bb-leads-empty { margin: 0; padding: 22px 20px; color: #737d75; font-size: 13px; }
+.bb-root .bb-leads-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; border-top: 1px solid #eef0ee; font-size: 13px; }
 .bb-root .bb-leads-foot { margin: 10px 0 0; color: #737d75; font-size: 12px; }
 .bb-root .bb-leads-undo { margin-top: 14px; }
 

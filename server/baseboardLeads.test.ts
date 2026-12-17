@@ -86,6 +86,42 @@ describe("Baseboard Leads page", () => {
     expect(CMD).not.toContain("bb-leads-text");
   });
 
+  it("loads the lead lists on their own and the extras afterwards, like Command chat (load speed)", () => {
+    const optionsOf = (source: string, name: string) => {
+      const start = source.indexOf(`trpc.${name}.useQuery(`);
+      expect(start, name).toBeGreaterThan(-1);
+      return source.slice(start, source.indexOf(");", start));
+    };
+    // Sent on their own in both pages, so the lead list never waits for the slower text inbox.
+    for (const name of ["opsChat.listChannelMessages", "thumbtackLead.listNative", "commandCenter.listCommandChatInbox"]) {
+      expect(optionsOf(HOOK, name), name).toContain("...ownRequest");
+      expect(optionsOf(CMD, name), name).toContain("...ownRequest");
+    }
+    // Extras start once the lead feed has loaded, batched apart from the lead lists, as in Command chat.
+    for (const name of ["opsChat.getMyProfile", "opsChat.getAllAgentPhotoMap", "opsChat.getLeadSessionStatuses", "leadBoard.board"]) {
+      expect(optionsOf(HOOK, name), name).toMatch(/enabled: backgroundReady[\s\S]*\.\.\.background/);
+      expect(optionsOf(CMD, name), name).toContain("...background");
+    }
+    expect(HOOK).toContain('const ownRequest = { trpc: { context: { batch: "none" } } } as const;');
+    expect(HOOK).toContain('const background = { trpc: { context: { batch: "background" } } } as const;');
+    expect(optionsOf(PAGE, "voice.getLeadCallNotesAvailability")).toContain('trpc: { context: { batch: "background" } }');
+  });
+
+  it("shows the list 50 leads at a time, says so when loading fails, and counts every lead", () => {
+    expect(PAGE).toContain("export const LEADS_PAGE_SIZE = 50;");
+    expect(PAGE).toContain("const shown = visible.slice(0, shownCount);");
+    expect(PAGE).toContain("{shown.map((lead) => {");
+    expect(PAGE).not.toContain("{visible.map((lead) => {");
+    expect(PAGE).toContain("setShownCount((count) => count + LEADS_PAGE_SIZE)");
+    expect(PAGE).toContain("useEffect(() => { setShownCount(LEADS_PAGE_SIZE); }, [tab, term, source]);");
+    // Tab counts and tiles still count the whole list, not just the page shown.
+    expect(PAGE).toContain("{item.label} · {item.key === \"needs\" || item.key === \"coming\" ? (followUps ? tabLeads[item.key].length : \"…\") : tabLeads[item.key].length}");
+    expect(PAGE).toContain('{ label: "Active leads", value: String(activeCount) }');
+    expect(PAGE).toContain("Leads could not be loaded.");
+    expect(PAGE).toContain("onClick={data.retryLeads}");
+    expect(HOOK).toContain("const leadsError = ");
+  });
+
   it("the Command chat file only gained `export` keywords for the parts the page reuses", () => {
     for (const name of [
       "export type CommandLead", "export type SmsInboxConversation", "export type ChannelMessage", "export type NativeThumbtackLead",
