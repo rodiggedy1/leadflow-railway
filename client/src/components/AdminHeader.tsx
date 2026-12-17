@@ -314,7 +314,7 @@ interface NavEntry {
   children?: DropdownItem[];
 }
 
-const NAV_ENTRIES: NavEntry[] = [
+export const NAV_ENTRIES: NavEntry[] = [
   // { id: "command-center", label: "AI Center", icon: <BrainCircuit className="w-3.5 h-3.5" />, href: "/admin/command-center", tabId: "command-center" }, // hidden
   {
     id: "performance-group",
