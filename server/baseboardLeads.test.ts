@@ -13,6 +13,7 @@ const PAGE = read("client/src/pages/BaseboardLeads.tsx");
 const HOOK = read("client/src/baseboard/useBaseboardLeads.ts");
 const CMD = read("client/src/pages/CommandChatExactLive.tsx");
 const REUSE_CSS = read("client/src/baseboard/baseboard-leads-reuse.css");
+const TEXT_CSS = read("client/src/baseboard/baseboard-leads-text.css");
 const BOTH = PAGE + HOOK;
 
 const calls = (source: string, kind: "useQuery" | "useMutation") =>
@@ -72,6 +73,17 @@ describe("Baseboard Leads page", () => {
     expect(CMD).toContain("<ClaudeCustomerTasksProvider callerId={String(agentMe.id)}");
     expect(PAGE).toMatch(/<ClaudeCustomerTasksProvider callerId=\{data\.callerId\}>\s*<SmsConversationDrawer /);
     expect(HOOK).toContain('callerId: agentMe ? String((agentMe as { id: number | string }).id) : ""');
+  });
+
+  it("gives the text panel the light Baseboard look only inside this page's panel wrapper", () => {
+    const text = TEXT_CSS.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media[^{]*\{/g, "");
+    const selectors = [...text.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap((m) => m[1].split(",").map((part) => part.trim()).filter(Boolean));
+    expect(selectors.length).toBeGreaterThan(60);
+    expect(selectors.filter((selector) => !selector.startsWith(".bb-root.bb-leads-text.ccc-live "))).toEqual([]);
+    expect(PAGE).toContain('createPortal(<div className="ccc-app ccc-live bb-root bb-leads-text"');
+    expect(PAGE).toContain('import "@/baseboard/baseboard-leads-text.css";');
+    // Command chat itself never gets the wrapper class, so its panel keeps its own look.
+    expect(CMD).not.toContain("bb-leads-text");
   });
 
   it("the Command chat file only gained `export` keywords for the parts the page reuses", () => {

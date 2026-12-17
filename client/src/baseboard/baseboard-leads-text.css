@@ -1,0 +1,147 @@
+/* Baseboard Leads (owner, 2026-12-17): the Text panel on /admin/leads-board in the light Baseboard look, copied from
+   the Baseboard Inbox conversation (.bb-thread, .bb-bubble, .bb-claude-draft, .bb-composer in baseboard.css).
+   It is the same Command chat panel (same buttons and actions); only its colours and spacing change, and only inside
+   the Leads page's text-panel wrapper (.bb-root.bb-leads-text). Command chat keeps its own look.
+   "What Instinct knows" and "Pause AI" already turn light inside .bb-root (instinct-customer-card.css,
+   instinct-pause-bar.css), exactly as on the Inbox. */
+
+/* Panel */
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-backdrop { background: rgba(36, 37, 34, 0.16); backdrop-filter: none; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer { width: min(640px, 100vw); border-left: 1px solid #e5e5e2; background: #fafaf9; color: #292a28; box-shadow: -18px 0 50px rgba(0, 0, 0, 0.08); font-family: var(--bb-font); font-size: 14px; }
+
+/* Header (Inbox .bb-thread-head) */
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer > header { min-height: 76px; padding: 0 25px; border-bottom: 1px solid #ecece9; background: transparent; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer > header img { width: 40px; height: 40px; flex-basis: 40px; border-color: #e5e5e1; background: #eeefed; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer-team { width: 40px; height: 40px; flex-basis: 40px; border-color: #dce7dc; background: #f5f8f5; color: #315a49; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer header strong { color: #242522; font-size: 17px; font-weight: 550; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer header small { margin-top: 2px; color: #777777; font-size: 12px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer-source { color: #315a49; font-size: 11px; font-weight: 600; letter-spacing: 0; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today { color: #666666; font-size: 12px; font-weight: 600; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-on-the-way { color: #2d6a93; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-arrived { color: #1f7a68; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-running-late { color: #a86f1d; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-in-progress { color: #5b52a3; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-completed { color: #315a49; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer header small.ccc-live-sms-drawer-today.is-issue { color: #b83b3b; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer > header button,
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer-header-actions button { width: 34px; height: 34px; border: 1px solid #deded9; border-radius: 9px; background: #ffffff; color: #333333; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer-header-actions button:hover { border-color: #c9c9c3; background: #f6f6f3; color: #242522; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-detail { border-color: #dce7dc; background: #f5f8f5; color: #315a49; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-quote { border-color: #ead3ad; background: #fbf5ec; color: #8a5a17; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-quote:hover:not(:disabled) { border-color: #d9b27a; background: #f8ecd9; color: #7a4f12; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer-header-actions button svg { width: 16px; }
+
+/* What Instinct knows / AI summary / team schedule cards */
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer > .icc { margin: 12px 16px 0; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-summary { margin: 10px 16px 0; padding: 10px 13px; border: 1px solid #e5e5e1; border-radius: 12px; background: #ffffff; color: #292a28; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-summary > svg { color: #315a49; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-summary b { color: #242522; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-summary small { color: #666666; font-size: 12.5px; line-height: 1.45; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule { margin: 12px 16px 0; border-color: #dce7dc; background: #f5f8f5; color: #292a28; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule > header span { color: #315a49; font-size: 11px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule > header span svg { color: #527b63; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule > header b,
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule > p,
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule li small { color: #666666; font-size: 11.5px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule li { border-top-color: #dce7dc; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule li time { color: #315a49; font-size: 12px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule li strong,
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule li > strong { color: #242522; font-size: 13px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule > a { color: #315a49; font-size: 12px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-team-schedule > a:hover { color: #23463a; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-job-status > b,
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-job-status > small { font-size: 10.5px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-job-status.is-scheduled { color: #666666; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-job-status.is-on-the-way { color: #2d6a93; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-job-status.is-arrived { color: #1f7a68; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-job-status.is-running-late { color: #a86f1d; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-job-status.is-in-progress { color: #5b52a3; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-job-status.is-completed { color: #315a49; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-job-status.is-issue { color: #b83b3b; }
+
+/* Messages (Inbox .bb-thread-feed / .bb-bubble) */
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-messages { gap: 14px; padding: 20px 24px 12px; scrollbar-color: #d6d6d1 transparent; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-messages::-webkit-scrollbar-track { background: transparent; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-messages::-webkit-scrollbar-thumb { border-color: #fafaf9; background: #d6d6d1; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-empty { color: #777777; font-size: 13px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-message small { margin: 6px 4px 0; color: #777777; font-size: 12px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-message p { padding: 12px 16px; border: 0; border-radius: 16px; background: #eeefed; color: #292a28; font-size: 15px; line-height: 1.55; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-message.is-outgoing p { border: 0; border-radius: 16px; background: #e4ece5; color: #292a28; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-outbound-sender { color: #777777; font-size: 12px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-outbound-avatar { width: 22px; height: 22px; border-color: #dce7dc; background: #f5f8f5; color: #315a49; font-size: 9px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-media-photo,
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-message.is-outgoing .ccc-live-sms-media-photo,
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-media-video { border-color: #e5e5e1; background: #eeefed; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-media-photo:hover,
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-media-missing:hover { border-color: #c9c9c3; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-media-missing { border-color: #deded9; background: #ffffff; color: #666666; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-media-missing b { color: #292a28; font-size: 12px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-message .ccc-live-sms-media-missing small { color: #315a49; font-size: 11px; }
+
+/* Bottom: Claude alternative (Inbox .bb-claude-draft), Pause AI, typing box (Inbox .bb-composer) */
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer > footer { padding: 10px 16px 16px; border-top: 0; background: transparent; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-status { color: #666666; font-size: 12px; font-weight: 500; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-card { gap: 8px; margin: 0 0 10px; padding: 12px 14px; border: 1px solid #e5e5e1; border-radius: 13px; background: #ffffff; box-shadow: none; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-card > header > span { color: #242522; font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-card > header > small,
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-card > small { color: #777777; font-size: 12px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-card > p { color: #292a28; font-size: 14px; line-height: 1.5; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-card > p[role="status"] { color: #666666; font-size: 13px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-card > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-card > div > button { height: 36px; padding: 0 14px; border-radius: 8px; font-size: 14px; font-weight: 500; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-insert { border: 1px solid #deded9; background: #ffffff; color: #292a28; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-insert:first-child { border-color: #2f302d; background: #2f302d; color: #ffffff; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-insert:hover:not(:disabled) { border-color: #c9c9c3; background: #f6f6f3; color: #242522; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-insert:first-child:hover:not(:disabled) { border-color: #1f201e; background: #1f201e; color: #ffffff; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-insert:disabled { opacity: 0.5; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-regenerate { margin-left: 0; border: 1px solid #deded9; background: #ffffff; color: #292a28; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-regenerate:hover { background: #f6f6f3; color: #242522; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-toggle { border-color: #deded9; background: #ffffff; color: #666666; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-ai-draft-toggle:hover { background: #f6f6f3; color: #242522; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-composer { display: flex; align-items: flex-end; gap: 10px; padding: 10px 10px 10px 18px; border: 1px solid #b9c8bd; border-radius: 26px; background: #ffffff; box-shadow: 0 3px 7px rgba(0, 0, 0, 0.02); }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer textarea { flex: 1; min-width: 0; min-height: 48px; max-height: 200px; padding: 4px 0; border: 0; border-radius: 0; background: transparent; color: #292a28; font-family: var(--bb-font); font-size: 15px; line-height: 22px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer textarea::placeholder { color: #8a8a85; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-composer > button { width: 38px; height: 38px; flex: 0 0 38px; border-radius: 50%; background: #315a49; color: #ffffff; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-composer > button:hover:not(:disabled) { background: #23463a; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-composer > button:disabled { background: #e5e5e1; color: #9a9a95; }
+
+/* Quote popup ($ button) */
+.bb-root.bb-leads-text.ccc-live .ccc-modal-backdrop { background: rgba(36, 37, 34, 0.22); backdrop-filter: blur(2px); }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal { border: 1px solid #e5e5e1; border-radius: 14px; background: #ffffff; color: #292a28; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.14); font-family: var(--bb-font); }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal header { border-bottom-color: #ecece9; }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal header strong { color: #242522; font-size: 15px; }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal header > div > svg { color: #315a49; }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal header small { color: #777777; font-size: 12px; }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal header > button { border-color: #deded9; background: #ffffff; color: #333333; }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal label { color: #666666; font-size: 12px; }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal input,
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal textarea,
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal select,
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-grid input,
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-grid select { border: 1px solid #deded9; background: #ffffff; color: #292a28; font-size: 14px; }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal footer { border-top-color: #ecece9; }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal footer button,
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-modal footer button { height: 36px; padding: 0 14px; border: 1px solid #deded9; border-radius: 8px; background: #ffffff; color: #292a28; font-size: 14px; font-weight: 500; }
+.bb-root.bb-leads-text.ccc-live .ccc-static-modal footer button:last-child,
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-modal footer .ccc-live-quote-assistant-create { border-color: #315a49; background: #315a49; color: #ffffff; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-customer { border-color: #e5e5e1; background: #fafaf9; color: #242522; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-customer span { color: #777777; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-grid label,
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-extras legend { color: #666666; letter-spacing: 0.02em; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-extras label { color: #292a28; font-size: 13px; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-extras input { accent-color: #315a49; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-price { border-color: #dce7dc; background: #f5f8f5; color: #315a49; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-price strong { color: #242522; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-missing { background: #fbf5ec; color: #8a5a17; }
+.bb-root.bb-leads-text.ccc-live .ccc-live-quote-assistant-error { background: #fbeeee; color: #b83b3b; }
+
+/* Claude task notes under messages */
+.bb-root.bb-leads-text.ccc-live .cct-message-tasks { color: #292a28; font-size: 12.5px; }
+.bb-root.bb-leads-text.ccc-live .cct-message-tasks p { color: #666666; }
+.bb-root.bb-leads-text.ccc-live .cct-message-tasks p button { color: #315a49; }
+
+@media (max-width: 600px) {
+  .bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer > header { padding: 0 12px; }
+  .bb-root.bb-leads-text.ccc-live .ccc-live-sms-messages { padding: 16px 12px 10px; }
+  .bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer > footer { padding: 8px 10px 12px; }
+}
