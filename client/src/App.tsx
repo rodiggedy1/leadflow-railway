@@ -60,6 +60,8 @@ const PayrollSummary = lazy(() => import("./pages/PayrollSummary"));
 const PayrollSummaryExactLive = lazy(() => import("./pages/PayrollSummaryExactLive"));
 const Performance = lazy(() => import("./pages/Performance"));
 const Metrics = lazy(() => import("./pages/Metrics"));
+// Baseboard Home (owner, 2026-12-17): the prototype's daily briefing. /admin/dashboard is unchanged.
+const BaseboardHome = lazy(() => import("./pages/BaseboardHome"));
 const LeadNurturing = lazy(() => import("./pages/LeadNurturing"));
 const EmailInbox = lazy(() => import("./pages/EmailInbox"));
 const SenderPoliciesPage = lazy(() => import("./pages/SenderPoliciesPage"));
@@ -322,6 +324,7 @@ function Router() {
         <Route path={"/admin/payroll-summary-live"} component={AdminPayrollSummaryExactLiveRoute} />
         <Route path={"/admin/performance"} component={Performance} />
         <Route path={"/admin/metrics"} component={Metrics} />
+        <Route path={"/admin/home"} component={BaseboardHome} />
         <Route path={"/admin/lead-nurturing"} component={LeadNurturing} />
         <Route path={"/admin/inbox"} component={EmailInbox} />
         <Route path={"/admin/inbox/sender-policies"} component={SenderPoliciesPage} />

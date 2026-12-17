@@ -8,7 +8,7 @@ export type BbNavKey = "home" | "metrics" | "inbox" | "leads" | "calls" | "email
 export type BbNavItem = { key: BbNavKey; label: string; href: string; icon?: BbIconName; glyph?: string };
 
 export const BB_NAV_ITEMS: readonly BbNavItem[] = [
-  { key: "home", label: "Home", href: "/admin/dashboard", glyph: "⌂" },
+  { key: "home", label: "Home", href: "/admin/home", glyph: "⌂" },
   { key: "metrics", label: "Metrics", href: "/admin/metrics", glyph: "▥" },
   { key: "inbox", label: "Inbox", href: "/admin/sms", icon: "inbox" },
   { key: "leads", label: "Leads", href: "/admin/leads", icon: "leads" },
