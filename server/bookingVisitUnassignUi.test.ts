@@ -29,6 +29,8 @@ const childModules: Record<string, unknown> = {
   "@/components/BookingDatePicker": { BookingDatePicker: noop },
   "@/components/BookingVisitMemory": { BookingConfirmationNotes: noop, BookingTeamRequest: noop },
   "@/components/BookingCrmSearch": { BookingCrmSearch: noop },
+  // Instinct memory (owner-approved Step 2, 2026-12-17): its own read-only panel, rendered as nothing here.
+  "@/components/InstinctMemoryPanel": { InstinctMemoryPanel: noop },
   "@/components/BookAgainDialog": { BookAgainDialog: noop },
   "@/components/Launch27MoveDialog": { Launch27MoveDialog: noop },
   "@/components/VisitPaymentActions": { VisitPaymentActions },

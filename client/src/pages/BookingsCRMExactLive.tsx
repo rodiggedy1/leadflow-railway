@@ -63,6 +63,7 @@ import "./booking-drawer-v10.css";
 import { RescheduleCalendar, rescheduleWhenLabel } from "@/components/RescheduleCalendar";
 import { BookingDatePicker } from "@/components/BookingDatePicker";
 import { BookingConfirmationNotes, BookingTeamRequest } from "@/components/BookingVisitMemory";
+import { InstinctMemoryPanel } from "@/components/InstinctMemoryPanel";
 
 const NAV = [
   { label: "Home", icon: House },
@@ -1492,6 +1493,8 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
         <div ref={scrollRef} className="ocr-detail-drawer-scroll bcr-workspace-detail-scroll bcr-v10-content">
           {activityShown ? <BookingActivityPanel bookingId={active.id} /> : <>
           <div role="tabpanel" className="bcr-v10-panel" aria-label="Overview" hidden={shownTab !== "overview"}>
+          {/* Instinct memory (owner-approved Step 2, 2026-12-17): stored promises, preferences and one-off changes, read-only. */}
+          {active.id > 0 && <InstinctMemoryPanel bookingId={active.id} tone="light" />}
           {/* One details sheet (owner, 2026-12-10): label column on the left, value in the middle, action on the right. Layout only. */}
           <div className="bcr-v10-sheet">
           <section className="bcr-editor-section bcr-v10-instructions">

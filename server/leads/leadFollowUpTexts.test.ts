@@ -209,9 +209,9 @@ describe("scope (owner-approved Phase B1)", () => {
   it("migration 0087 is the last one, has the exact hash and creates one table only", () => {
     const manifest = JSON.parse(readFileSync("server/versioned-migrations/manifest.json", "utf8"));
     const ids = manifest.migrations.map((m: { id: string }) => m.id);
-    expect(ids.at(-1)).toBe("0087_create_lead_followup_texts");
-    expect(ids.at(-2)).toBe("0086_create_lead_call_attempts");
-    const entry = manifest.migrations.at(-1);
+    // Found by id (later migrations, e.g. 0088/0089 Instinct memory, come after it).
+    expect(ids.indexOf("0087_create_lead_followup_texts")).toBe(ids.indexOf("0086_create_lead_call_attempts") + 1);
+    const entry = manifest.migrations.find((m: { id: string }) => m.id === "0087_create_lead_followup_texts");
     const sqlText = readFileSync(`server/versioned-migrations/${entry.sqlFile}`, "utf8");
     expect(entry).toMatchObject({ mode: "create-table", replayMode: "verified-idempotent", sha256: createHash("sha256").update(sqlText).digest("hex") });
     const post = JSON.parse(readFileSync(`server/versioned-migrations/${entry.postconditionsFile}`, "utf8"));
