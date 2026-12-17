@@ -27,7 +27,7 @@ sidebar's Leads link now opens this page. Command chat's Leads column and the ol
 unchanged and still work.
 **Reused unchanged from Command chat:** the follow-up strip, the Lost "Undo" bar, the calls list (`LeadFollowUp.tsx`),
 the call notes (`LeadCallNotes.tsx`) and the text conversation panel (`SmsConversationDrawer`). They save exactly as in
-Command chat. The text conversation panel keeps Command chat's dark look for now.
+Command chat. The text conversation panel is the same Command chat panel in the light Baseboard look of the Inbox conversation (client/src/baseboard/baseboard-leads-text.css).
 **Tests:**
 - `server/baseboardLeadsParity.test.ts`
 - `server/baseboardLeads.test.ts`: route, sidebar link, same server calls, nothing else changes data.

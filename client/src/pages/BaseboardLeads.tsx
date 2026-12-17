@@ -22,6 +22,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import "@/baseboard/baseboard-leads-reuse.css";
+import "@/baseboard/baseboard-leads-text.css";
 
 type LeadTab = "needs" | "coming" | "new" | "booked" | "all";
 export const LEAD_TABS: ReadonlyArray<{ key: LeadTab; label: string }> = [
@@ -305,7 +306,7 @@ function BaseboardLeadsPage() {
 
     {/* Text: the same Command Chat text conversation panel. Its styles need a Command Chat ancestor, so it is drawn in a
         thin wrapper on the page body that takes no space and has no background of its own. */}
-    {data.text ? createPortal(<div className="ccc-app ccc-live" style={{ position: "fixed", inset: 0, height: 0, minHeight: 0, overflow: "visible", background: "transparent", zIndex: 60 }}>
+    {data.text ? createPortal(<div className="ccc-app ccc-live bb-root bb-leads-text" style={{ position: "fixed", inset: 0, height: 0, minHeight: 0, overflow: "visible", background: "transparent", zIndex: 60 }}>
       {/* The text panel needs the same customer-task provider Command Chat wraps it in. */}
       <ClaudeCustomerTasksProvider callerId={data.callerId}>
         <SmsConversationDrawer {...data.text} onNotice={data.showNotice} onOpenLeadDetails={(lead) => { data.closeText(); setSelectedId(lead.id); }} onSessionResolved={data.textSessionResolved} onClose={data.closeText} />

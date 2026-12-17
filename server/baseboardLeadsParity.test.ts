@@ -29,7 +29,7 @@ const CHECKLIST: Array<[string, string[]]> = [
   ["Claim and Unclaim, including Thumbtack and found leads", ["trpc.opsChat.claimLead.useMutation(", "trpc.opsChat.unclaimLead.useMutation()", "leadClaimRoute(lead)", "Already claimed by", "onClaim(lead)", "onUnclaim(lead)"]],
   ["Book (asks for the amount and announces it in Command chat) and Unbook", ["trpc.opsChat.markLeadBooked.useMutation()", "trpc.opsChat.announceBooking.useMutation(", "Enter a whole-dollar amount greater than $0.", "trpc.opsChat.unbookLead.useMutation()", "Booked amount", "<BookingAmountDialog "]],
   ["Call through the office", ["trpc.commandCenter.startTwilioLeadBridge.useMutation()", "Office bridge started for", "Bridge call"]],
-  ["Text: the same text conversation, with the Claude first-text draft for Thumbtack leads", ["<SmsConversationDrawer ", "THUMBTACK_FIRST_RESPONSE_PROMPT", "buildThumbtackLeadDraftContext(lead)", 'className="ccc-app ccc-live"', "onText(lead)"]],
+  ["Text: the same text conversation, with the Claude first-text draft for Thumbtack leads", ["<SmsConversationDrawer ", "THUMBTACK_FIRST_RESPONSE_PROMPT", "buildThumbtackLeadDraftContext(lead)", 'className="ccc-app ccc-live bb-root bb-leads-text"', "onText(lead)"]],
   ["Call notes", ["trpc.voice.getLeadCallNotesAvailability.useQuery(", "<LeadCallNotesButton ", "<LeadCallNotesDialog "]],
   ["Log call, Follow up / Change / Done, Lost with a reason, call dots, last call, automatic texts, Offer sent", ["<LeadFollowUpStrip entry={entry} lead={lead}"]],
   ["Undo after Lost", ["<LeadLostUndoBar ", "onLost={onLost}"]],
