@@ -801,6 +801,15 @@ function isServiceAlert(message: ChannelMessage) {
     || /\bno\s*-?\s*check-?in\b/i.test(message.body);
 }
 
+/** Scrolls only the message list so the element shows centred (or at the top), never the page around it
+ *  (owner, 2026-12-17: the mention bell scrolled the whole page and cut off the top of the header). */
+function scrollWithinList(list: HTMLElement | null, element: HTMLElement | null, block: "center" | "start") {
+  if (!list || !element || !list.contains(element)) return;
+  const offset = element.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+  const top = block === "center" ? offset - (list.clientHeight - element.offsetHeight) / 2 : offset;
+  list.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+}
+
 function Avatar({ name, photoUrl, className = "" }: { name: string; photoUrl?: string | null; className?: string }) {
   return photoUrl ? <img className={className} src={photoUrl} alt={`${name} profile`} /> : <span className={className}>{initials(name)}</span>;
 }
@@ -1494,7 +1503,7 @@ export default function CommandChatExactLive() {
   const focusCommandMessage = useCallback((messageId: number) => {
     const element = document.getElementById(`ccc-command-message-${messageId}`);
     if (!element) { openThreadAt(messageId, null); return; } // older messages open with their context in the side panel
-    element.scrollIntoView({ behavior: "smooth", block: "center" });
+    scrollWithinList(messageStreamRef.current, element, "center");
     element.classList.remove("ccc-live-flash");
     void element.offsetWidth;
     element.classList.add("ccc-live-flash");
@@ -1529,7 +1538,7 @@ export default function CommandChatExactLive() {
   const unreadSinceCount = useMemo(() => unreadAnchorId === null ? 0 : visibleRootMessages.filter((message) => message.id >= unreadAnchorId && !isMyChatName(message.from, chatIdentity)).length, [chatIdentity, unreadAnchorId, visibleRootMessages]);
   const jumpToUnread = useCallback(() => {
     setJumpUnreadOpen(false);
-    document.getElementById("ccc-live-unread-divider")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    scrollWithinList(messageStreamRef.current, document.getElementById("ccc-live-unread-divider"), "start");
   }, []);
   useEffect(() => {
     const stream = messageStreamRef.current;
@@ -2085,7 +2094,7 @@ export default function CommandChatExactLive() {
   const focusNextMention = () => {
     const [nextId, ...remainingIds] = unreadMentionIds;
     if (!nextId) return;
-    document.getElementById(`ccc-command-message-${nextId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    scrollWithinList(messageStreamRef.current, document.getElementById(`ccc-command-message-${nextId}`), "center");
     if (remainingIds.length) {
       try { localStorage.setItem(mentionStorageKey, String(nextId)); } catch { /* browser storage is optional */ }
       setUnreadMentionIds(remainingIds);
