@@ -547,11 +547,11 @@ function smsConversationName(conversation: SmsInboxConversation) {
   return conversation.leadName?.trim() || (conversation.personType === "team" ? "Team message" : "Customer conversation");
 }
 
-function emailThreadName(thread: Pick<EmailInboxThread, "senderName" | "senderEmail">) {
+export function emailThreadName(thread: Pick<EmailInboxThread, "senderName" | "senderEmail">) {
   return thread.senderName?.trim() || thread.senderEmail?.trim() || "Email conversation";
 }
 
-function emailThreadSubject(subject: string | null | undefined) {
+export function emailThreadSubject(subject: string | null | undefined) {
   return (subject ?? "").replace(/^\[From:[^\]]*\]\s*/i, "").trim() || "(no subject)";
 }
 

@@ -1,0 +1,124 @@
+/* Baseboard Emails (owner, 2026-12-17): the prototype's Emails page (Baseboard v33.2 .emailpage / .emailrow /
+   .emailthread / .emaildraft) for /admin/emails-board. The email panel is Command Chat's own email panel
+   (CommandChatEmailDetail); only its colours and spacing change here, and only inside .bb-root .bb-emails-drawer.
+   Command Chat and /admin/emails keep their own look. Every selector sits under .bb-root. */
+
+/* ── List page (prototype .emailpage) ───────────────────────────────────────────────────────────────────────── */
+.bb-root .bb-emails { max-width: 960px; margin: 0 auto; padding: 38px 32px 60px; color: #262b28; font-size: 14px; box-sizing: border-box; }
+.bb-root .bb-emails-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+.bb-root .bb-emails-heading h1 { font-size: 30px; letter-spacing: -1px; margin: 0 0 6px; font-weight: 650; }
+.bb-root .bb-emails-muted { color: #777777; font-size: 13px; }
+.bb-root .bb-emails-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.bb-root .bb-emails-controls input { flex: 1; min-width: 120px; border: 1px solid #dededb; border-radius: 8px; background: #ffffff; padding: 9px 12px; font: inherit; font-size: 13px; }
+.bb-root .bb-emails-filters { display: flex; gap: 6px; flex-wrap: wrap; margin: 16px 0 0; }
+.bb-root .bb-emails-filters button { border: 0; background: transparent; padding: 8px 12px; border-radius: 8px; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; color: inherit; }
+.bb-root .bb-emails-filters button.bb-emails-on { background: #e9e9e7; font-weight: 600; }
+.bb-root .bb-emails-rows { margin-top: 18px; border: 1px solid #e3e3df; border-radius: 12px; background: #ffffff; overflow: hidden; }
+.bb-root .bb-emails-row { display: flex; align-items: flex-start; gap: 13px; padding: 18px; border-bottom: 1px solid #eaeae7; cursor: pointer; }
+.bb-root .bb-emails-row:last-child { border-bottom: 0; }
+.bb-root .bb-emails-row:hover, .bb-root .bb-emails-row:focus-visible { background: #f7f7f5; outline: none; }
+.bb-root .bb-emails-content { flex: 1; min-width: 0; }
+.bb-root .bb-emails-subject { font-weight: 550; margin-top: 5px; }
+.bb-root .bb-emails-preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #777777; margin: 6px 0; }
+.bb-root .bb-emails-time { font-size: 12px; color: #777777; white-space: nowrap; }
+.bb-root .bb-emails-avatar { width: 38px; height: 38px; flex-shrink: 0; border-radius: 10px; background: #eeeee9; display: grid; place-items: center; font-size: 13px; font-weight: 600; color: #62665d; }
+.bb-root .bb-emails-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #547e65; margin-right: 6px; vertical-align: middle; }
+.bb-root .bb-emails-tags { display: flex; gap: 7px; flex-wrap: wrap; }
+.bb-root .bb-emails-tag { font-size: 11px; color: #666666; background: #f0f0ed; border-radius: 5px; padding: 3px 6px; }
+.bb-root .bb-emails-empty { padding: 35px; text-align: center; color: #777777; font-size: 14px; }
+.bb-root .bb-emails-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
+.bb-root .bb-emails-btn { border: 1px solid #dddddd; border-radius: 7px; background: #ffffff; padding: 6px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+.bb-root .bb-emails-btn:hover { background: #f2f2ef; }
+@media (max-width: 850px) {
+  .bb-root .bb-emails { padding: 20px 12px 48px; }
+  .bb-root .bb-emails-row { padding: 12px; gap: 8px; }
+}
+
+/* ── Email panel: Command Chat's panel, opened from the right (prototype thread pane) ──────────────────────── */
+.bb-root .bb-emails-backdrop { position: fixed; z-index: 10020; inset: 0; display: flex; justify-content: flex-end; background: rgba(36, 37, 34, 0.16); }
+.bb-root .bb-emails-drawer.ccc-live-email-workspace-modal { width: min(1000px, 100vw); height: 100dvh; border: 0; border-left: 1px solid #e5e5e2; border-radius: 0; background: #fafaf9; color: #292a28; box-shadow: -18px 0 50px rgba(0, 0, 0, 0.08); font-family: var(--bb-font); }
+.bb-root .bb-emails-drawer .emails-live { width: 100%; height: 100%; min-height: 0; background: transparent; color: #292a28; }
+.bb-root .bb-emails-drawer .email-detail-main-only { background: #fafaf9; }
+.bb-root .bb-emails-drawer .email-detail-main-only > .em2-main { border-right: 1px solid #ecece9; background: #ffffff; }
+
+/* Header */
+.bb-root .bb-emails-drawer .em2-main-head { padding: 22px 25px 16px; border-bottom: 1px solid #ecece9; background: transparent; }
+.bb-root .bb-emails-drawer .em2-subject { color: #242522; font-size: 20px; font-weight: 600; letter-spacing: -0.4px; }
+.bb-root .bb-emails-drawer .em2-badge { border-color: #ead3ad; background: #fbf5ec; color: #8a5a17; font-size: 10px; font-weight: 600; }
+.bb-root .bb-emails-drawer .em2-head-actions .em2-btn { height: 32px; white-space: nowrap; border: 1px solid #deded9; border-radius: 8px; background: #ffffff; color: #333333; font-size: 12px; font-weight: 550; }
+.bb-root .bb-emails-drawer .em2-head-actions .em2-btn:first-child { border-color: #dce7dc; background: #f5f8f5; color: #315a49; }
+.bb-root .bb-emails-drawer .em2-head-actions .em2-btn:hover { background: #f6f6f3; }
+.bb-root .bb-emails-drawer .em2-avatar { border: 0; background: #eeeee9; color: #62665d; font-size: 12px; font-weight: 600; }
+.bb-root .bb-emails-drawer .em2-sender-name { color: #242522; font-size: 13px; font-weight: 600; }
+.bb-root .bb-emails-drawer .em2-sender-email, .bb-root .bb-emails-drawer .em2-to-line, .bb-root .bb-emails-drawer .em2-message-age { color: #777777; font-size: 12px; font-weight: 400; }
+
+/* Thread (prototype .emailthread) */
+.bb-root .bb-emails-drawer .em2-thread { background: transparent; padding: 18px 25px 12px; }
+.bb-root .bb-emails-drawer .em2-thread-entry { border: 1px solid #e5e5e1; border-radius: 12px; background: #ffffff; box-shadow: inset 3px 0 0 #547e65; }
+.bb-root .bb-emails-drawer .em2-thread-entry:not(.outgoing) { background: #ffffff; box-shadow: inset 3px 0 0 #547e65; }
+.bb-root .bb-emails-drawer .em2-thread-entry.outgoing { border-color: #e2e2dd; background: #f7f7f4; box-shadow: inset 3px 0 0 #b4b4ad; }
+.bb-root .bb-emails-drawer .em2-thread-entry-head { border-bottom: 1px solid #eeeeea; }
+.bb-root .bb-emails-drawer .em2-thread-entry-meta, .bb-root .bb-emails-drawer .em2-thread-entry-meta.is-sent { color: #777777; }
+.bb-root .bb-emails-drawer .em2-thread-entry-meta .em2-thread-direction, .bb-root .bb-emails-drawer .em2-thread-entry-meta.is-received .em2-thread-direction { border-color: #dce7dc; background: #edf0eb; color: #46634e; font-size: 10px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.bb-root .bb-emails-drawer .em2-thread-entry-meta.is-sent .em2-thread-direction { border-color: #e2e2dd; background: #f0f0ed; color: #555555; }
+.bb-root .bb-emails-drawer .em2-small-avatar, .bb-root .bb-emails-drawer .em2-thread-entry-identity .em2-small-avatar { background: #eeeee9; color: #62665d; font-weight: 600; }
+.bb-root .bb-emails-drawer .em2-small-avatar.out { background: #e9e9e7; color: #444444; }
+.bb-root .bb-emails-drawer .em2-msg-name { color: #242522; font-size: 13px; font-weight: 600; }
+.bb-root .bb-emails-drawer .em2-msg-email, .bb-root .bb-emails-drawer .em2-msg-time, .bb-root .bb-emails-drawer .em2-thread-entry-route { color: #777777; font-size: 12px; }
+.bb-root .bb-emails-drawer .em2-msg-body { color: #333333; font-size: 14px; line-height: 1.65; scrollbar-color: #c9c9c3 transparent; }
+.bb-root .bb-emails-drawer .em2-thread-entry-body { padding: 14px 16px 16px; color: #333333; font-size: 14px; line-height: 1.65; }
+.bb-root .bb-emails-drawer .em2-msg-body::-webkit-scrollbar-thumb { background: #c9c9c3; background-clip: padding-box; }
+.bb-root .bb-emails-drawer .em2-html-email-body, .bb-root .bb-emails-drawer .em2-html-email-body * { color: #333333 !important; }
+.bb-root .bb-emails-drawer .em2-html-email-body a { color: #315a49 !important; }
+.bb-root .bb-emails-drawer .em2-html-email-body hr { background: #e3e3df !important; color: #e3e3df !important; }
+.bb-root .bb-emails-drawer .emails-live-thread-state { color: #777777; }
+.bb-root .bb-emails-drawer .emails-live-thread-error { border-color: #f0d4d4; background: #fdf6f6; color: #8a2f2f; }
+
+/* Reply box (prototype .emaildraft) */
+.bb-root .bb-emails-drawer .em2-composer { padding: 0 25px 18px; border-top: 0; background: transparent; }
+.bb-root .bb-emails-drawer .em2-compose-box { border: 1px solid #e2e2dd; border-radius: 10px; background: #f7f7f4; }
+.bb-root .bb-emails-drawer .em2-compose-tabs { border-bottom: 1px solid #e6e6e1; }
+.bb-root .bb-emails-drawer .em2-compose-tab { color: #888888; font-size: 12px; font-weight: 550; }
+.bb-root .bb-emails-drawer .em2-compose-tab.active { border-color: #292929; color: #242522; }
+.bb-root .bb-emails-drawer .em2-compose-textarea { width: calc(100% - 20px); min-height: 90px; margin: 10px; padding: 10px; border: 1px solid #dddddd; border-radius: 7px; background: #ffffff; color: #292a28; font: inherit; font-size: 14px; box-sizing: border-box; resize: vertical; }
+.bb-root .bb-emails-drawer .em2-tools { color: #888888; }
+.bb-root .bb-emails-drawer .em2-send-wrap .em2-btn { height: 32px; border: 1px solid #dededb; border-radius: 7px; background: #ffffff; color: #555555; font-size: 12px; }
+.bb-root .bb-emails-drawer .em2-send { height: 32px; padding: 0 12px; border-radius: 7px; background: #292929; color: #ffffff; font-size: 12px; font-weight: 600; }
+.bb-root .bb-emails-drawer .em2-send:disabled { opacity: 0.45; }
+
+/* Madison's drafted reply */
+.bb-root .bb-emails-drawer .em2-ai-draft { border: 1px solid #dce7dc; border-radius: 10px; background: #f5f8f5; box-shadow: inset 3px 0 0 #547e65; }
+.bb-root .bb-emails-drawer .em2-ai-draft-label { color: #315a49; font-size: 12px; font-weight: 600; }
+.bb-root .bb-emails-drawer .em2-ai-draft-use { height: 28px; padding: 0 10px; border-radius: 6px; background: #315a49; color: #ffffff; font-size: 12px; font-weight: 600; }
+.bb-root .bb-emails-drawer .em2-ai-draft-dismiss { color: #666666; }
+.bb-root .bb-emails-drawer .em2-ai-draft-intent { color: #666666; font-size: 12px; }
+.bb-root .bb-emails-drawer .em2-ai-draft-preview { color: #333333; font-size: 13px; line-height: 1.5; }
+
+/* Contact, booking context and thread actions */
+.bb-root .bb-emails-drawer .email-popup-context { border-left: 0; background: #fafaf9; scrollbar-color: #c9c9c3 transparent; }
+.bb-root .bb-emails-drawer .email-popup-context-card { border: 1px solid #e5e5e1; border-radius: 12px; background: #ffffff; }
+.bb-root .bb-emails-drawer .email-popup-context-card h3 { color: #242522; font-size: 13px; font-weight: 600; }
+.bb-root .bb-emails-drawer .email-popup-context .email-detail-portrait-profile { border: 1px solid #e5e5e1; }
+.bb-root .bb-emails-drawer .email-popup-context .email-detail-profile b { color: #242522; font-size: 14px; font-weight: 600; }
+.bb-root .bb-emails-drawer .email-popup-context .email-detail-profile small { color: #777777; font-size: 12px; }
+.bb-root .bb-emails-drawer .email-popup-context .email-detail-profile-tags span { border: 0; background: #f0f0ed; color: #666666; font-size: 11px; }
+.bb-root .bb-emails-drawer .email-popup-booking-context { border-color: #e5e5e1; background: #ffffff; }
+.bb-root .bb-emails-drawer .email-popup-booking-context p { border: 1px dashed #e2e2dd; background: #fafaf9; color: #777777; font-size: 12px; }
+.bb-root .bb-emails-drawer .email-popup-booking-context dl > div { border: 1px solid #ecece9; background: #fafaf9; }
+.bb-root .bb-emails-drawer .email-popup-booking-context dt { color: #888888; font-size: 10px; }
+.bb-root .bb-emails-drawer .email-popup-booking-context dd { color: #292a28; font-size: 13px; font-weight: 550; }
+.bb-root .bb-emails-drawer .email-popup-booking-status { border-color: #dce7dc; background: #edf0eb; color: #46634e; font-size: 11px; }
+.bb-root .bb-emails-drawer .email-detail-context-actions button { border: 1px solid #deded9; border-radius: 8px; background: #ffffff; color: #333333; font-size: 12px; }
+.bb-root .bb-emails-drawer .email-detail-context-actions button:first-child { border-color: #dce7dc; background: #f5f8f5; color: #315a49; }
+.bb-root .bb-emails-drawer .emails-live-disabled-control { opacity: 0.55; }
+
+/* "Email sent" confirmation */
+.bb-root .bb-emails-drawer .email-sent-celebration { background: rgba(250, 250, 249, 0.82); backdrop-filter: blur(4px); }
+.bb-root .bb-emails-drawer .email-sent-celebration-card { border: 1px solid #dce7dc; background: #ffffff; color: #292a28; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1); }
+.bb-root .bb-emails-drawer .email-sent-celebration-check { border: 0; background: #315a49; color: #ffffff; box-shadow: 0 0 0 8px #edf0eb; }
+.bb-root .bb-emails-drawer .email-sent-celebration-eyebrow { color: #315a49; }
+.bb-root .bb-emails-drawer .email-sent-celebration-card h2 { color: #242522; }
+.bb-root .bb-emails-drawer .email-sent-celebration-card p { color: #555555; }
+.bb-root .bb-emails-drawer .email-sent-celebration-card p strong { color: #242522; }
+.bb-root .bb-emails-drawer .email-sent-celebration-actions button { border: 1px solid #deded9; background: #ffffff; color: #333333; }
+.bb-root .bb-emails-drawer .email-sent-celebration-actions button:last-child { border-color: #292929; background: #292929; color: #ffffff; box-shadow: none; }
