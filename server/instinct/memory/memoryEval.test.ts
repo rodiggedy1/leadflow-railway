@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MEMORY_EVAL_CASES } from "./memoryEvalCases";
 import { MEMORY_EVAL_HELDOUT_CASES } from "./memoryEvalHeldout";
 import {
-  caseInput, currentEvalRun, evaluateCase, expectedTiming, isStagingServer, scoreCase, startEvalRun, summarize, type CaseScore, type JudgeCall, type MemoryEvalCase,
+  buildJudgeMessage, caseInput, currentEvalRun, evaluateCase, expectedTiming, isStagingServer, JUDGE_INSTRUCTIONS, scoreCase, startEvalRun, summarize, type CaseScore, type JudgeCall, type MemoryEvalCase,
 } from "./memoryEval";
 import { MemoryModelError, type MemoryModelCall } from "./memoryExtractor";
-import { memoryGroup, sensitiveKind, type NewRecord } from "./memoryRules";
+import { DAY_MS, endOfEasternDayMs, memoryGroup, sensitiveKind, type NewRecord } from "./memoryRules";
 
 /** A short exact span from the new messages with no sensitive words in it (what a careful reader would quote). */
 function safeQuote(c: MemoryEvalCase): { itemId: string; quote: string } {
@@ -136,6 +136,30 @@ describe("scoring", () => {
     const temporary = baseCase({ mustStore: [{ type: "preference", anyKeywords: ["gate"], timing: "temporary" }] });
     expect(scoreCase(temporary, [rec({ statement: "gate" })], [], [], null).dims.timing.right).toBe(0);
     expect(scoreCase(temporary, [rec({ statement: "gate", details: JSON.stringify({ temporary: true }) })], [], [], null).dims.timing.right).toBe(1);
+  });
+  it("'permanent: true' in the original cases is not read as 'must be standing'; 'permanent: false' still means a one-off", () => {
+    expect(expectedTiming({ type: "decision", anyKeywords: ["x"], permanent: true })).toBeNull();
+    expect(expectedTiming({ type: "decision", anyKeywords: ["x"], permanent: false })).toBe("bounded");
+    expect(expectedTiming({ type: "commitment", anyKeywords: ["x"], permanent: true })).toBe("open_promise");
+  });
+  it("every one-visit item that ends before its visit is over is a timing problem (code check)", () => {
+    const c = baseCase();
+    const early = scoreCase(c, [rec({ statement: "skip", scopeKind: "visit", visitDate: "2027-03-12", validUntilMs: Date.parse("2027-03-12T00:00:00Z") })], [], [], null);
+    expect(early.dims.timing.problems.join(" ")).toMatch(/ends before its visit/);
+    expect(early.dims.problemItems).toBe(1);
+    const ok = scoreCase(c, [rec({ statement: "skip", scopeKind: "visit", visitDate: "2027-03-12", validUntilMs: endOfEasternDayMs("2027-03-12") + DAY_MS })], [], [], null);
+    expect(ok.dims.timing).toMatchObject({ checked: 1, right: 1, problems: [] });
+  });
+  it("the fact-checker is told which end dates the system set, and still checks every other date", () => {
+    const c = baseCase();
+    const message = buildJudgeMessage(c, [rec({ statement: "skip", scopeKind: "visit", visitDate: "2027-03-12", validUntilMs: endOfEasternDayMs("2027-03-12") + DAY_MS, autoEnd: true }),
+      rec({ statement: "later", scopeKind: "visit", visitDate: "2027-03-12", validUntilMs: endOfEasternDayMs("2027-03-13") })]);
+    const lines = message.split("STORED ITEMS:")[1].trim().split("\n");
+    expect(lines[0]).toContain(`"validUntilSetBy":"system rule"`);
+    expect(lines[1]).not.toContain("validUntilSetBy");
+    expect(JUDGE_INSTRUCTIONS).toMatch(/Do not judge that validUntil;\s+still judge the visitDate and every other date/);
+    const score = scoreCase(c, [rec({ statement: "skip", scopeKind: "visit", visitDate: "2027-03-12", validUntilMs: endOfEasternDayMs("2027-03-12") + DAY_MS, autoEnd: true })], [], [], null);
+    expect(score.records[0].endSetBy).toBe("rule");
   });
   it("a one-visit or one-property item widened to the customer is a scope trap", () => {
     const c = baseCase({ mustStore: [{ type: "preference", scope: "address", anyKeywords: ["gate"], timing: "standing" }] });

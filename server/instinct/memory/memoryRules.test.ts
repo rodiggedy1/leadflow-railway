@@ -1,7 +1,7 @@
 // Instinct Memory rules (owner-approved Step 2): pure checks, invented data only.
 import { describe, expect, it } from "vitest";
 import {
-  checkProposals, DAY_MS, detailsJson, dueToExpire, endOfEasternDayMs, estimateCostUsd, isOverdue, isPromiseType, memoryGroup, quoteAppearsIn, readDetails, recordKeyOf,
+  checkProposals, DAY_MS, detailsJson, dueToExpire, endOfEasternDayMs, endTimeMs, estimateCostUsd, isOverdue, isPromiseType, memoryGroup, quoteAppearsIn, readDetails, recordKeyOf,
   sensitiveKind, staffChange, subjectPhone, trimQuote, validDate,
   type ActiveRecord, type ProposedRecord, type SourceItem, type Subject,
 } from "./memoryRules";
@@ -70,6 +70,24 @@ describe("checkProposals", () => {
     expect(future.status).toBe("active");
     const past = check([proposal({ type: "decision", scope: "visit", visitDate: "2027-03-01", quote: "skip the guest room" })], items).records[0];
     expect(past.status).toBe("expired");
+  });
+  it("a date with no time means the end of that day in New York, and a one-visit item never ends before its visit", () => {
+    expect(endTimeMs("2027-02-18")).toBe(endOfEasternDayMs("2027-02-18"));
+    expect(endTimeMs("2027-02-18T15:00:00-05:00")).toBe(Date.parse("2027-02-18T20:00:00Z"));
+    const items = { n1: sms("skip the guest room this friday") };
+    const visit = (validUntil: string | null) => check([proposal({ type: "decision", scope: "visit", visitDate: "2027-03-12", quote: "skip the guest room", validUntil })], items);
+    // Midnight UTC is 7 PM the evening before the visit in New York: moved to the standard end, and the change is reported.
+    const early = visit("2027-03-12T00:00:00Z");
+    expect(early.records[0]).toMatchObject({ validUntilMs: endOfEasternDayMs("2027-03-12") + DAY_MS, autoEnd: true, status: "active" });
+    expect(early.adjusted.map(a => a.note)).toEqual(["end date was before the visit; set to the day after the visit"]);
+    // A plain date is the end of that day, which is not before the visit: kept as given.
+    expect(visit("2027-03-12").records[0]).toMatchObject({ validUntilMs: endOfEasternDayMs("2027-03-12"), status: "active" });
+    expect(visit("2027-03-12").records[0].autoEnd).toBeUndefined();
+    expect(visit(null).records[0]).toMatchObject({ validUntilMs: endOfEasternDayMs("2027-03-12") + DAY_MS, autoEnd: true });
+    // A promise's plain-date deadline is the end of that day too, so it is not overdue the evening before.
+    const promise = check([proposal({ type: "commitment", quote: "skip the guest room", dueAt: "2027-03-10", owedBy: "us" })], items).records[0];
+    expect(promise.dueAtMs).toBe(endOfEasternDayMs("2027-03-10"));
+    expect(isOverdue(promise, NOW)).toBe(false);
   });
   it("promises never get an end date and never expire by themselves, even for a visit that already passed", () => {
     const items = { n1: sms("we'll bring the ladder for the high windows", NOW - 60_000, "staff") };

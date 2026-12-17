@@ -121,6 +121,8 @@ export interface NewRecord {
   validUntilMs: number | null;
   confidence: number | null;
   extractorVersion: string;
+  /** The end date was set by the standard one-visit rule, not stated in the messages (not stored; for the quality check). */
+  autoEnd?: boolean;
 }
 export interface CheckedUpdate { recordId: number; status: Exclude<MemoryStatus, "active">; reason: string; evidence: string; atMs: number }
 export interface Rejection { what: "record" | "update"; itemId: string | null; reason: string }
@@ -204,6 +206,12 @@ export function isoMs(value: unknown): number | null {
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : null;
 }
+/** An end or due time the AI gave, as ms. A date with no time ("2027-02-18") means the END of that day in New York,
+ *  not midnight UTC (which is 7 PM the evening before). */
+export function endTimeMs(value: unknown): number | null {
+  if (typeof value === "string" && validDate(value.trim())) return endOfEasternDayMs(value.trim());
+  return isoMs(value);
+}
 /** End of a calendar day in New York (the business's time zone), as ms. */
 export function endOfEasternDayMs(date: string): number {
   // 23:59:59 in New York is 04:59:59 (EST) or 03:59:59 (EDT) UTC the next day; take the later one to be safe.
@@ -277,9 +285,16 @@ export function checkProposals(input: {
 
     // Promises: a deadline only when the AI says one was stated or clearly implied (code never invents one), and no end
     // date, so a promise never expires or closes by itself. A missed deadline makes it overdue, not done.
-    const dueAtMs = promise ? isoMs(p.dueAt) : null;
-    let validUntilMs = promise ? null : isoMs(p.validUntil);
-    if (validUntilMs === null && !promise && p.scope === "visit" && visitDate) validUntilMs = endOfEasternDayMs(visitDate) + DAY_MS;
+    const dueAtMs = promise ? endTimeMs(p.dueAt) : null;
+    let validUntilMs = promise ? null : endTimeMs(p.validUntil);
+    // A one-visit item lasts at least through its visit: with no end, or an end before the visit day is over, it gets
+    // the standard end (end of the day after the visit), so it can never disappear before the cleaning.
+    let autoEnd = false;
+    if (!promise && p.scope === "visit" && visitDate) {
+      const visitEnd = endOfEasternDayMs(visitDate);
+      if (validUntilMs !== null && validUntilMs < visitEnd) adjusted.push({ itemId, note: "end date was before the visit; set to the day after the visit" });
+      if (validUntilMs === null || validUntilMs < visitEnd) { validUntilMs = visitEnd + DAY_MS; autoEnd = true; }
+    }
     const temporary = !promise && p.scope !== "visit" && p.temporary === true;
     const owedBy: OwedBy | null = promise ? (oneOf(OWED_BY, p.owedBy) ? p.owedBy : null) : null;
     // The message author is known for texts; for calls, notes and changes the AI says who said it.
@@ -321,6 +336,7 @@ export function checkProposals(input: {
       sourceKind: item.channel, sourceRef: item.ref, saidBy, saidByName: item.whoName ? clip(item.whoName, 128) : null, saidAtMs: item.atMs,
       authority: authorityOf(saidBy), status, statusReason: status === "active" ? null : "already done or passed when read", statusEvidence,
       supersedesId, dueAtMs, validUntilMs, confidence: confidence === null ? null : Math.round(confidence * 100), extractorVersion: EXTRACTOR_VERSION,
+      ...(autoEnd ? { autoEnd: true } : {}),
     });
   }
 
