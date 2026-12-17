@@ -65,7 +65,7 @@ const appointments = [
   { jobId: 9, date: "2026-12-15", state: "scheduled", bookingVisit: false, teamName: "Synthetic Team" },
   { jobId: 10, date: "2026-12-29", state: "scheduled", bookingVisit: false, teamName: "Synthetic Team" },
 ];
-function markup(source: string, extra: Record<string, unknown> = {}, props: Record<string, unknown> = {}) {
+function markup(source: string, extra: Record<string, unknown> = {}, props: Record<string, unknown> = {}, appts: any[] = appointments) {
   const active = {
     source, key: `${source}:701`, id: 701, publicNumber: source === "leadflow" ? "L27-900701" : "B-900701", customerName: "Synthetic Customer",
     status: "assigned", requestedLocalDate: "2026-12-15", requestedLocalTime: "10:30", address: "701 Test Avenue",
@@ -82,8 +82,8 @@ function markup(source: string, extra: Record<string, unknown> = {}, props: Reco
     updateBookingDetails: mutation, updateFunnelSchedule: mutation, updatePortalSchedule: mutation,
     customerMagicLink: mutation, beforePhotos: [], afterPhotos: [], staffMessages: [],
     rescheduleDate: "2026-12-15", rescheduleTime: "10:30", teamPortalLinkVersion: { current: 0 },
-    activeAppointmentJobId: 9, activeAppointment: appointments[0],
-    appointmentsQuery: { ...query, data: { today, appointments } }, unassignActiveAppointment: () => undefined,
+    activeAppointmentJobId: 9, activeAppointment: appts[0],
+    appointmentsQuery: { ...query, data: { today, appointments: appts } }, unassignActiveAppointment: () => undefined,
     skipActiveAppointment: () => undefined, updateActiveRecordSchedule: () => undefined,
   };
   return renderToStaticMarkup(React.createElement(drawer(), { model, onBookAgain: () => undefined, onCancel: () => undefined, onReinstate: () => undefined, ...props }));
@@ -107,6 +107,20 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
       "Cancel booking", 'aria-label="Reschedule"', "Edit price", "Copy portal link", "Close booking detail panel"]) expect(html).toContain(label);
     expect(html).not.toContain("Move to LeadFlow");
     expect(markup("booking", { status: "cancelled" })).toContain("Reinstate booking");
+  });
+  it("a cancelled or skipped visit shows Reinstate this visit in place of Reschedule; it opens the reinstate popup for that visit (owner, 2026-12-17)", () => {
+    for (const state of ["cancelled", "skipped"]) {
+      const html = markup("booking", {}, {}, [{ ...appointments[0], state }, appointments[1]]);
+      const menu = html.slice(html.indexOf('class="bcr-v10-menu"'));
+      expect(menu).toContain("Reinstate this visit");
+      expect(menu.slice(0, menu.indexOf(">Booking<"))).not.toContain(">Reschedule<");
+      expect(menu).not.toContain("Skip this visit");
+    }
+    expect(markup("booking")).not.toContain("Reinstate this visit");                                   // a scheduled visit: Reschedule as before
+    expect(page).toContain("onClick={() => onReinstate!(active.id, model.activeAppointmentJobId)}");     // the same popup as the Appointments tab
+    const cancelledBooking = markup("booking", { status: "cancelled" }, {}, [{ ...appointments[0], state: "cancelled" }]);
+    expect(cancelledBooking).toContain("Reinstate booking");
+    expect(cancelledBooking).not.toContain("Reinstate this visit");
   });
   it("a Launch27 job keeps Move to LeadFlow (visible in the footer), Reschedule, Cancel and both notes boxes", () => {
     const html = markup("leadflow");

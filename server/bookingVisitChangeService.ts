@@ -89,7 +89,10 @@ export async function planVisitChange(q: Q, input: VisitChangeInput): Promise<Vi
       const date = nextRecurringBusinessDate(job.jobDate, job.frequency);
       if (!date) manual.push("The next recurring visit date can't be worked out. Handle it manually.");
       else {
-        const sameBooking = bookingJobs.filter(row => row.id !== job.id && row.jobDate === date);
+        // An active visit on that date wins over a cancelled/skipped one left there (owner, 2026-12-17).
+        const onNextDate = bookingJobs.filter(row => row.id !== job.id && row.jobDate === date);
+        const activeOnNextDate = onNextDate.filter(visitActive);
+        const sameBooking = activeOnNextDate.length ? activeOnNextDate : onNextDate;
         if (sameBooking.length > 1) manual.push("More than one visit already exists on the next recurring date. Handle it manually.");
         else if (sameBooking.length === 1 && !visitActive(sameBooking[0])) manual.push("The next recurring visit is not active. Handle it manually.");
         else if (sameBooking.length === 1) continuation = { date, time: input.previousTime, existingJobId: sameBooking[0].id, values: null };
