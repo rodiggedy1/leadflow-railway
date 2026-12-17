@@ -611,16 +611,6 @@ export default function NativeBookingsWorkspace({
   const [newBookingOpen, setNewBookingOpen] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [rescheduleTime, setRescheduleTime] = useState("");
-  // Owner, 2026-12-16: no green banner after a save. "Save booking updates" shows "Saved" on the button for a moment instead
-  // (the key of the record just saved); problems still show as a message.
-  const [savedFlashKey, setSavedFlashKey] = useState<string | null>(null);
-  const savedFlashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flashSaved = (key: string) => {
-    setImportSummary(null);
-    setSavedFlashKey(key);
-    if (savedFlashTimer.current) clearTimeout(savedFlashTimer.current);
-    savedFlashTimer.current = setTimeout(() => setSavedFlashKey(null), 1800);
-  };
   const [pendingReschedule, setPendingReschedule] = useState<{
     key: string;
     previousDate: string | null;
@@ -1328,8 +1318,9 @@ export default function NativeBookingsWorkspace({
   useEffect(() => {
     setPendingReschedule(null);
   }, [active?.key, active?.requestedLocalDate, active?.requestedLocalTime]);
-  /** The Reschedule window's own result (owner, 2026-12-16): "Saved" then it closes, or the problem inside the window. */
-  type ScheduleSaveResult = { onSaved?: () => void; onFailed?: (message: string) => void };
+  /** How a schedule save ends (owner, 2026-12-16). `before` runs first, once any "this visit or all future" choice is made
+   *  (the drawer's other changes, saved by the same "Save changes"); the schedule is saved only if it returns true. */
+  type ScheduleSaveResult = { onSaved?: () => void; onFailed?: (message: string) => void; before?: () => Promise<boolean> };
   const scheduleFailed = (result: ScheduleSaveResult | undefined, message: string) => result?.onFailed ? result.onFailed(message) : setImportSummary(message);
   const requestScheduleSave = (
     requestedLocalDate: string,
@@ -1343,11 +1334,13 @@ export default function NativeBookingsWorkspace({
       return;
     }
     const changed = requestedLocalDate !== scheduleNow.date || requestedLocalTime !== scheduleNow.time;
+    const before = result?.before;
+    const run = (mode: BookingRescheduleMode) => before ? void before().then(ok => { if (ok) submit(mode); }) : submit(mode);
     if (changed && isRecurringBookingFrequency(active.recurrence)) {
-      setPendingReschedule({ key: active.key, previousDate: active.requestedLocalDate, previousTime: active.requestedLocalTime, date: requestedLocalDate, time: requestedLocalTime, submit });
+      setPendingReschedule({ key: active.key, previousDate: active.requestedLocalDate, previousTime: active.requestedLocalTime, date: requestedLocalDate, time: requestedLocalTime, submit: run });
       return;
     }
-    submit("visit");
+    run("visit");
   };
   const confirmScheduleSave = (mode: BookingRescheduleMode) => {
     if (!pendingReschedule || scheduleSavePending) return;
@@ -1373,20 +1366,20 @@ export default function NativeBookingsWorkspace({
     companyNotes?: string | null;
   }, options?: { detailsChanged: boolean; beforeSubmit?: () => Promise<boolean>;
     // Extras of the open appointment of a recurring booking (owner, 2026-12-07), instead of the booking's extras.
-    appointmentExtras?: { jobId: number; previous: Array<{ id: string; quantity: number }>; extras: Array<{ id: string; quantity: number }>; scope: "visit" | "future" } }) => {
-    if (!active || active.source !== "booking" || scheduleSavePending || pendingReschedule || bookingSaveInFlight.current) return;
+    appointmentExtras?: { jobId: number; previous: Array<{ id: string; quantity: number }>; extras: Array<{ id: string; quantity: number }>; scope: "visit" | "future" } }): Promise<boolean> => {
+    if (!active || active.source !== "booking" || scheduleSavePending || pendingReschedule || bookingSaveInFlight.current) return Promise.resolve(false);
     const booking = active;
-    // Date and time are saved only by the Reschedule window (owner, 2026-12-16: one save for them). "Save booking updates"
-    // never moves a visit, whatever is left in the Reschedule window.
+    // Extras and price only. A new date/time is saved by saveDrawerChanges, which calls this first (owner, 2026-12-16:
+    // one "Save changes" for everything). Resolves true when saved.
     const extrasKeyOf = (extras: Array<{ id: string; quantity: number }>) =>
       JSON.stringify(extras.map(({ id, quantity }) => ({ id, quantity })).sort((a, b) => a.id.localeCompare(b.id)));
     const throughAppointment = options?.appointmentExtras !== undefined && options.appointmentExtras.jobId === movableAppointmentJobId(booking);
     const extrasRefusal = !throughAppointment && extrasKeyOf(input.extras) !== extrasKeyOf(booking.extras ?? []) ? bookingExtrasRefusal(booking) : null;
-    if (extrasRefusal) { setImportSummary(extrasRefusal); return; }
-    const submit = async () => {
+    if (extrasRefusal) { setImportSummary(extrasRefusal); return Promise.resolve(false); }
+    const submit = async (): Promise<boolean> => {
       if (bookingSaveInFlight.current || activeSaveSelection.current?.key !== booking.key ||
           activeSaveSelection.current.requestedLocalDate !== booking.requestedLocalDate ||
-          activeSaveSelection.current.requestedLocalTime !== booking.requestedLocalTime) return;
+          activeSaveSelection.current.requestedLocalTime !== booking.requestedLocalTime) return false;
       bookingSaveInFlight.current = true;
       setBookingSavePending(true);
       let amountSaved = false;
@@ -1397,7 +1390,7 @@ export default function NativeBookingsWorkspace({
           if (!await options.beforeSubmit()) {
             setImportSummary("Booking updates stopped. Review the amount message and reload the booking before saving again.");
             refreshBookingAndFunnelQueries();
-            return;
+            return false;
           }
           amountSaved = true;
         }
@@ -1406,7 +1399,7 @@ export default function NativeBookingsWorkspace({
             activeSaveSelection.current.requestedLocalTime !== booking.requestedLocalTime) {
           setImportSummary(amountSaved ? "Amount saved. Other updates stopped because the selected booking changed." : "This booking changed. Review its current details before saving.");
           refreshBookingAndFunnelQueries();
-          return;
+          return false;
         }
         const appointmentExtras = options?.appointmentExtras;
         const appointmentJobId = appointmentExtras ? movableAppointmentJobId(booking) : null;
@@ -1418,18 +1411,20 @@ export default function NativeBookingsWorkspace({
         } else if (!options || options.detailsChanged) {
           await updateBookingDetails.mutateAsync({ bookingId: booking.id, ...input });
         }
-        flashSaved(booking.key);
+        setImportSummary(null);
         refreshBookingAndFunnelQueries();
+        return true;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Please try again.";
         setImportSummary(`${amountSaved ? "Amount saved, but other booking updates" : "Booking updates"} could not be saved: ${message}`);
         if (amountSaved) refreshBookingAndFunnelQueries();
+        return false;
       } finally {
         bookingSaveInFlight.current = false;
         setBookingSavePending(false);
       }
     };
-    void submit();
+    return submit();
   };
   const updateActiveBookingSchedule = (input: {
     requestedLocalDate?: string;
@@ -1494,6 +1489,28 @@ export default function NativeBookingsWorkspace({
       { jobId: record.id, jobDate: rescheduleDate, jobTime: rescheduleTime, rescheduleMode },
       { onSuccess: () => scheduleSaved(record.customerName, rescheduleDate, rescheduleTime, result), onError: error => scheduleFailed(result, `Booking schedule could not be saved: ${error.message}`) },
     ), result);
+  };
+  // A new date/time picked in the Reschedule window and not saved yet (owner, 2026-12-16).
+  const scheduleDirty = Boolean(active) && rescheduleDate !== "" &&
+    (rescheduleDate !== scheduleNow.date || rescheduleTime !== scheduleNow.time);
+  const resetReschedule = () => { setRescheduleDate(scheduleNow.date); setRescheduleTime(scheduleNow.time); };
+  /** The drawer's one "Save changes" (owner, 2026-12-16): extras/price (`details`, the arguments of
+   *  updateActiveBookingDetails) and the new date/time together. A recurring booking's "this visit or all future" choice
+   *  comes first; nothing is written if it is cancelled. Then the extras/price, then the date/time. `onSaved` runs once all
+   *  of it is saved; any problem shows as a message and the drawer stays open. */
+  const saveDrawerChanges = (changes: { details?: Parameters<typeof updateActiveBookingDetails>; onSaved: () => void }) => {
+    if (!active || scheduleSavePending || pendingReschedule || bookingSaveInFlight.current) return;
+    const details = changes.details;
+    if (scheduleDirty) {
+      let detailsSaved = false;
+      updateActiveRecordSchedule({
+        before: details ? () => updateActiveBookingDetails(...details).then(ok => { detailsSaved = ok; return ok; }) : undefined,
+        onSaved: changes.onSaved,
+        onFailed: message => setImportSummary(detailsSaved ? `${message} The other changes were saved.` : message),
+      });
+      return;
+    }
+    if (details) void updateActiveBookingDetails(...details).then(ok => { if (ok) changes.onSaved(); });
   };
   const rescheduleChoice = <BookingRescheduleChoice open={pendingReschedule !== null} date={pendingReschedule?.date ?? ""} time={pendingReschedule?.time ?? ""} pending={scheduleSavePending} onCancel={() => setPendingReschedule(null)} onChoose={confirmScheduleSave} />;
   const skipActiveAppointment = () => {
@@ -1593,7 +1610,9 @@ export default function NativeBookingsWorkspace({
           rescheduleDate,
           rescheduleTime,
           scheduleNow,
-          savedFlashKey,
+          scheduleDirty,
+          resetReschedule,
+          saveDrawerChanges,
           scheduleSavePending,
           bookingSavePending,
           revenueCents,

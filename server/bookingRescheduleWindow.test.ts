@@ -1,6 +1,7 @@
-// Booking CRM Reschedule window (owner, 2026-12-16): it opens on the open visit's own date and time, it is the only save
-// for date and time, it says "✓ Saved" and closes by itself, problems show inside it, and it has a month calendar with
-// the usual start times plus a custom time. Offline: executes the actual source with synthetic hooks and spies.
+// Booking CRM Reschedule window and the drawer's one "Save changes" (owner, 2026-12-16): the window opens on the open
+// visit's own date and time, has a month calendar with the usual start times plus a custom time, and only picks (Done).
+// The drawer's one "Save changes" saves the new date/time together with the extras/price, then the drawer closes and a
+// short "Saved" note shows; problems keep it open. Offline: executes the actual source with synthetic hooks and spies.
 import React from "react";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -46,8 +47,8 @@ function arrow(name: string) {
 }
 const workspaceCode = compile([
   ...["scheduleFailed", "requestScheduleSave", "confirmScheduleSave", "scheduleSaved", "updateActiveBookingSchedule",
-    "updateFunnelRecordSchedule", "updatePortalRecordSchedule", "updateActiveRecordSchedule"].map(name => `const ${name} = ${arrow(name)};`),
-  "exports.save = updateActiveRecordSchedule; exports.confirm = confirmScheduleSave;",
+    "updateFunnelRecordSchedule", "updatePortalRecordSchedule", "updateActiveRecordSchedule", "saveDrawerChanges"].map(name => `const ${name} = ${arrow(name)};`),
+  "exports.save = updateActiveRecordSchedule; exports.confirm = confirmScheduleSave; exports.saveAll = saveDrawerChanges;",
 ].join("\n"));
 
 // The booking started on Dec 3 at 8:30; the visit open in the drawer is Dec 17 at 9:30 (the owner's example).
@@ -72,7 +73,12 @@ function harness(options: { active?: any; scheduleNow?: { date: string; time: st
     // React state: the new value is seen from the next event on, not inside the running handler.
     setPendingReschedule: vi.fn((value: any) => { queued = { value }; }),
     setImportSummary: vi.fn(), setDate: vi.fn(), refreshBookingAndFunnelQueries: vi.fn(),
+    bookingSaveInFlight: { current: false },
+    updateActiveBookingDetails: vi.fn(async () => true),
   };
+  // Same rule as the model: a picked date/time that differs from the visit's own.
+  Object.defineProperty(context, "scheduleDirty", { get: () => context.rescheduleDate !== "" &&
+    (context.rescheduleDate !== context.scheduleNow.date || context.rescheduleTime !== context.scheduleNow.time) });
   runInNewContext(workspaceCode, context, { timeout: 1500 });
   const event = (run: () => void) => {
     try { run(); } finally { if (queued) { context.pendingReschedule = queued.value; queued = undefined; } }
@@ -82,6 +88,7 @@ function harness(options: { active?: any; scheduleNow?: { date: string; time: st
     pick(date: string, time: string) { context.rescheduleDate = date; context.rescheduleTime = time; },
     save(result?: { onSaved?: () => void; onFailed?: (message: string) => void }) { event(() => context.exports.save(result)); },
     choose(mode: string) { event(() => context.exports.confirm(mode)); },
+    saveAll(changes: { details?: unknown[]; onSaved: () => void }) { event(() => context.exports.saveAll(changes)); },
   };
 }
 
@@ -92,8 +99,11 @@ describe("Reschedule window: the visit's own date and time (owner, 2026-12-16)",
     expect(workspaceSource).toContain('time: (active?.source === "booking" && activeAppointment?.date ? activeAppointment.time ?? active.requestedLocalTime : active?.requestedLocalTime) ?? ""');
     expect(workspaceSource).toContain("setRescheduleDate(schedulable ? scheduleNow.date : \"\");");
     expect(workspaceSource).toContain("setRescheduleTime(schedulable ? scheduleNow.time : \"\");");
-    // Each time the window opens it starts again from the visit's date and time.
-    expect(pageSource).toContain("if (model.scheduleNow) { model.setRescheduleDate(model.scheduleNow.date); model.setRescheduleTime(model.scheduleNow.time); }");
+    // The window keeps a picked date/time until it is saved or undone; its X / Escape put back what it opened with.
+    expect(pageSource).toContain("if (rescheduleOpen) rescheduleOpenedWith.current = { date: model.rescheduleDate, time: model.rescheduleTime };");
+    expect(pageSource).toContain("if (!keep && openedWith) { model.setRescheduleDate(openedWith.date); model.setRescheduleTime(openedWith.time); }");
+    expect(pageSource).toContain('<button type="button" aria-label="Close reschedule" onClick={() => closeReschedule(false)}>');
+    expect(pageSource).toContain("onDone={() => closeReschedule(true)}");
   });
 
   it("moving the Dec 17 visit to 8:30 (the booking's first time) is a change and moves that visit", () => {
@@ -129,7 +139,78 @@ describe("Reschedule window: the visit's own date and time (owner, 2026-12-16)",
   });
 });
 
-describe("Reschedule window: Saved, then it closes; problems inside the window (owner, 2026-12-16)", () => {
+describe("One Save changes: the new date/time with the extras and price (owner, 2026-12-16)", () => {
+  const details = [{ extras: [], firstCleaningTotalCents: 26000 }, { detailsChanged: true }];
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  it("recurring booking: asks this visit or all future first, then saves extras/price, then moves the visit", async () => {
+    const h = harness(); const onSaved = vi.fn();
+    h.pick("2026-12-18", "10:30"); h.saveAll({ details, onSaved });
+    // Nothing is written before the choice.
+    expect(h.context.pendingReschedule).toMatchObject({ date: "2026-12-18", time: "10:30" });
+    expect(h.context.updateActiveBookingDetails).not.toHaveBeenCalled(); expect(h.job.mutate).not.toHaveBeenCalled();
+    h.choose("visit"); await flush();
+    expect(h.context.updateActiveBookingDetails).toHaveBeenCalledWith(...details);
+    expect(h.job.mutate.mock.calls[0][0]).toEqual({ jobId: 501, jobDate: "2026-12-18", jobTime: "10:30", rescheduleMode: "visit", source: "booking_crm" });
+    expect(onSaved).not.toHaveBeenCalled();
+    h.job.mutate.mock.calls[0][1].onSuccess();
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it("cancelling the this-visit / all-future choice saves nothing", () => {
+    const h = harness(); const onSaved = vi.fn();
+    h.pick("2026-12-18", "10:30"); h.saveAll({ details, onSaved });
+    h.context.pendingReschedule = null;   // the choice popup's Cancel
+    expect(h.context.updateActiveBookingDetails).not.toHaveBeenCalled(); expect(h.job.mutate).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("if the extras/price save fails, the date/time is not moved and the drawer stays open", async () => {
+    const h = harness(); const onSaved = vi.fn();
+    h.context.updateActiveBookingDetails.mockImplementation(async () => false);
+    h.pick("2026-12-18", "10:30"); h.saveAll({ details, onSaved }); h.choose("visit"); await flush();
+    expect(h.job.mutate).not.toHaveBeenCalled(); expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("if the date/time save fails after the extras/price saved, the message says the other changes were saved", async () => {
+    const h = harness(); const onSaved = vi.fn();
+    h.pick("2026-12-18", "10:30"); h.saveAll({ details, onSaved }); h.choose("visit"); await flush();
+    h.job.mutate.mock.calls[0][1].onError({ message: "Synthetic failure" });
+    expect(h.context.setImportSummary).toHaveBeenLastCalledWith("Booking schedule could not be saved: Synthetic failure The other changes were saved.");
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("only a new date/time: saved without touching extras/price", () => {
+    const h = harness(); const onSaved = vi.fn();
+    h.pick("2026-12-18", "10:30"); h.saveAll({ onSaved }); h.choose("visit");
+    expect(h.context.updateActiveBookingDetails).not.toHaveBeenCalled();
+    h.job.mutate.mock.calls[0][1].onSuccess();
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it("only extras/price: saved without any date/time write", async () => {
+    const h = harness(); const onSaved = vi.fn();
+    h.pick(visitNow.date, visitNow.time); h.saveAll({ details, onSaved }); await flush();
+    expect(h.context.updateActiveBookingDetails).toHaveBeenCalledWith(...details);
+    expect(h.context.pendingReschedule).toBeNull();
+    expect(h.job.mutate).not.toHaveBeenCalled(); expect(h.details.mutate).not.toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it("after saving, the drawer closes and a short Saved note shows and fades; closing with unsaved changes asks first", () => {
+    expect(pageSource).toContain("model.setActiveKey(null);\n                    showSavedNote(movedTo ? `Saved · ${name} moved to ${movedTo}` : `Saved · ${name}`);");
+    expect(pageSource).toContain("savedNoteTimer.current = setTimeout(() => setSavedNote(null), 4000);");
+    expect(pageSource).toContain("if (!active) return savedNoteView;");
+    expect(pageSource).toContain("if (hasUnsavedChanges) { setDiscardFor(active.key); return; }");
+    expect(pageSource).toContain("<strong>Discard unsaved changes?</strong>");
+    expect(pageSource).toContain(">Keep editing</button>");
+    expect(pageSource).toContain("onClick={discardAndClose}>Discard</button>");
+    // The picked time shows under the visit until it is saved, with Change and Undo.
+    expect(pageSource).toContain("Moving to <strong>{rescheduleWhenLabel(model.rescheduleDate, model.rescheduleTime)}</strong> · not saved yet");
+  });
+});
+
+describe("Schedule saves report back (owner, 2026-12-16)", () => {
   it("success: no green banner, the window's onSaved runs, the day list follows the new date", () => {
     const h = harness(); const onSaved = vi.fn(), onFailed = vi.fn();
     h.pick("2026-12-18", "10:30"); h.save({ onSaved, onFailed }); h.choose("visit");
@@ -172,13 +253,7 @@ describe("Reschedule window: Saved, then it closes; problems inside the window (
     expect(onSaved).toHaveBeenCalledOnce();
   });
 
-  it("the drawer shows Saved, then closes the window by itself; an error stays in the window", () => {
-    expect(pageSource).toContain("setRescheduleResult({ saved: true, error: null });");
-    expect(pageSource).toContain("rescheduleCloseTimer.current = setTimeout(() => setRescheduleFor(current => current === key ? null : current), 1100);");
-    expect(pageSource).toContain("onFailed: (message: string) => setRescheduleResult({ saved: false, error: message }),");
-  });
-
-  it("Save booking updates is not a second date/time save, and no 'saved' banners are left in the drawer", () => {
+  it("the extras/price save never writes a date/time itself, and no 'saved' banners are left in the drawer", () => {
     const detailsSave = workspaceSource.slice(workspaceSource.indexOf("const updateActiveBookingDetails ="), workspaceSource.indexOf("const updateActiveBookingSchedule ="));
     expect(detailsSave).not.toContain("rescheduleDate"); expect(detailsSave).not.toContain("updateLeadflowJob");
     expect(detailsSave).not.toContain("requestedLocalDate: targetDate");
@@ -194,8 +269,7 @@ describe("Reschedule window: Saved, then it closes; problems inside the window (
 describe("Reschedule calendar (owner, 2026-12-16)", () => {
   const props = {
     date: "2026-12-18", time: "10:30", currentDate: "2026-12-17", currentTime: "09:30",
-    onDate: () => undefined, onTime: () => undefined, onSave: () => undefined,
-    saving: false, saved: false, error: null as string | null, today: "2026-12-16",
+    onDate: () => undefined, onTime: () => undefined, onDone: () => undefined, today: "2026-12-16",
   };
   const html = (extra: Partial<typeof props> = {}) => renderToStaticMarkup(React.createElement(RescheduleCalendar, { ...props, ...extra }));
 
@@ -221,28 +295,26 @@ describe("Reschedule calendar (owner, 2026-12-16)", () => {
     expect(html({ time: "09:15" })).toContain("bcr-rs-custom bcr-rs-custom-on");
   });
 
-  it("one Save: from → to, disabled until something changes, Saving…, then ✓ Saved; errors in red inside", () => {
+  it("from → to and one Done button (no save in the window)", () => {
     const changed = html();
     expect(changed).toContain('<div class="bcr-rs-from">Thu, Dec 17 · 9:30 AM</div>');
     expect(changed).toContain('<div class="bcr-rs-to">→ Fri, Dec 18 · 10:30 AM</div>');
-    expect(changed).toMatch(/<button type="button" class="bcr-rs-save">Save new date &amp; time<\/button>/);
-    expect(html({ date: "2026-12-17", time: "09:30" })).toMatch(/class="bcr-rs-save" disabled="">Save new date &amp; time</);
-    expect(html({ saving: true })).toMatch(/disabled="">Saving…</);
-    expect(html({ saved: true, date: "2026-12-18", currentDate: "2026-12-18", time: "10:30", currentTime: "10:30" })).toMatch(/class="bcr-rs-save bcr-rs-saved" disabled="">✓ Saved</);
-    expect(html({ error: "Synthetic problem" })).toContain('<p class="bcr-rs-error" role="alert">Synthetic problem</p>');
+    expect(changed).toMatch(/<button type="button" class="bcr-rs-save">Done<\/button>/);
+    expect(html({ date: "2026-12-17", time: "09:30" })).toContain("Pick a new day or time");
     expect((html().match(/<button[^>]*class="bcr-rs-save/g) ?? []).length).toBe(1);
+    expect(changed).not.toContain("Save");
   });
 
-  it("clicks: a day, a time, the custom time and the month arrows", () => {
+  it("clicks: a day, a time, the custom time, Done and the month arrows", () => {
     // Run the real component with plain hooks to reach its click handlers.
-    const onDate = vi.fn(), onTime = vi.fn(), onSave = vi.fn();
+    const onDate = vi.fn(), onTime = vi.fn(), onDone = vi.fn();
     let view: string | undefined;
     const hooks = {
       useState: (initial: () => string) => { view ??= initial(); return [view, (next: string) => { view = next; }]; },
       useEffect: () => undefined,
     };
     const plain = loadCalendar(hooks);
-    const render = () => plain.RescheduleCalendar({ ...props, onDate, onTime, onSave });
+    const render = () => plain.RescheduleCalendar({ ...props, onDate, onTime, onDone });
     const all = (tree: any): any[] => Array.isArray(tree) ? tree.flatMap(all) : React.isValidElement(tree) ? [tree, ...all((tree.props as any).children)] : [];
     const tree = render();
     all(tree).find(node => node.props?.["aria-label"] === "Tuesday, December 22, 2026").props.onClick();
@@ -252,7 +324,7 @@ describe("Reschedule calendar (owner, 2026-12-16)", () => {
     all(tree).find(node => node.props?.["aria-label"] === "Custom time").props.onChange({ target: { value: "07:45" } });
     expect(onTime).toHaveBeenLastCalledWith("07:45");
     all(tree).find(node => node.props?.className === "bcr-rs-save").props.onClick();
-    expect(onSave).toHaveBeenCalledOnce();
+    expect(onDone).toHaveBeenCalledOnce();
     all(tree).find(node => node.props?.["aria-label"] === "Next month").props.onClick();
     expect(view).toBe("2027-01");
     const january = render();

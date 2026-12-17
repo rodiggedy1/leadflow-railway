@@ -216,7 +216,7 @@ export function NativeBookingAmountEditor({
             ? `Only this job. Future visits remain $${formatNativeBookingAmount(active.futureVisitTotalCents)}.`
             : "Only this job. This does not create recurring visits."
           : "Apply from this job forward."}
-        {" "}Use Save booking updates below to save your changes. No payment is charged or refunded.
+        {" "}Use Save changes below to save your changes. No payment is charged or refunded.
       </p>
       {amountCents === null && <p className="bcr-editor-hint" role="alert">Enter an amount from $0.00 to $100,000.00 using no more than two decimal places.</p>}
       {unavailable && <p className="bcr-editor-hint" role="alert">Reload booking to load its current date and amount before saving.</p>}

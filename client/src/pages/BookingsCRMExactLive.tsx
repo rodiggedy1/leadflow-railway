@@ -21,6 +21,7 @@ import { getBookingArrivalWindowLabel } from "@/lib/bookingArrivalDisplay";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import {
   CalendarDays,
+  Check,
   ChevronLeft,
   ChevronRight,
   CircleDollarSign,
@@ -59,7 +60,7 @@ import "./bookings-crm-exact-live.css";
 import "./bookings-appointments.css";
 import "./bookings-notes.css";
 import "./booking-drawer-v10.css";
-import { RescheduleCalendar } from "@/components/RescheduleCalendar";
+import { RescheduleCalendar, rescheduleWhenLabel } from "@/components/RescheduleCalendar";
 
 const NAV = [
   { label: "Home", icon: House },
@@ -858,7 +859,7 @@ function NativeBookingCommercialEditor({
         <label><input type="radio" name="bcr-extras-scope" checked={extrasScope === "visit"} onChange={() => setExtrasScope("visit")} /> This appointment only</label>
         <label><input type="radio" name="bcr-extras-scope" checked={extrasScope === "future"} onChange={() => setExtrasScope("future")} /> This and future appointments</label>
       </fieldset>}
-      {/* The existing price editor, unchanged (same field, same choice, saved by "Save booking updates"). It is only folded
+      {/* The existing price editor, unchanged (same field, same choice, saved by "Save changes"). It is only folded
           away until "Edit price" is tapped, and stays open while it holds an unsaved price. */}
       <div hidden={!priceOpen} className="bcr-v10-price-editor">
       <NativeBookingAmountEditor
@@ -1234,38 +1235,40 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
   const menuOpen = Boolean(active) && menuFor === active.key;
   const rescheduleOpen = Boolean(active) && rescheduleFor === active.key;
   const confirmKind = active && confirmFor && confirmFor.key === active.key ? confirmFor.kind : null;
-  // Reschedule window result (owner, 2026-12-16): "✓ Saved" then the window closes by itself; a problem shows inside it.
-  const [rescheduleResult, setRescheduleResult] = useState<{ saved: boolean; error: string | null }>({ saved: false, error: null });
-  const rescheduleCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // One save (owner, 2026-12-16). The Reschedule window only picks: Done keeps the pick, its X or Escape puts back what
+  // was there when it opened. The drawer's one "Save changes" saves the new date/time with the extras and price, then the
+  // drawer closes and a short note says what was saved. Closing the drawer with unsaved changes asks first.
+  const rescheduleOpenedWith = useRef<{ date: string; time: string } | null>(null);
   useEffect(() => {
-    if (!rescheduleOpen) return;
-    // Each time it opens: start from the visit's date and time now, with no old result.
-    setRescheduleResult({ saved: false, error: null });
-    if (model.scheduleNow) { model.setRescheduleDate(model.scheduleNow.date); model.setRescheduleTime(model.scheduleNow.time); }
+    if (rescheduleOpen) rescheduleOpenedWith.current = { date: model.rescheduleDate, time: model.rescheduleTime };
   }, [rescheduleOpen]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { if (rescheduleCloseTimer.current) clearTimeout(rescheduleCloseTimer.current); }, []);
-  const saveReschedule = () => {
-    if (!active) return;
-    const key = active.key;
-    setRescheduleResult({ saved: false, error: null });
-    model.updateActiveRecordSchedule({
-      onSaved: () => {
-        setRescheduleResult({ saved: true, error: null });
-        if (rescheduleCloseTimer.current) clearTimeout(rescheduleCloseTimer.current);
-        rescheduleCloseTimer.current = setTimeout(() => setRescheduleFor(current => current === key ? null : current), 1100);
-      },
-      onFailed: (message: string) => setRescheduleResult({ saved: false, error: message }),
-    });
+  const closeReschedule = (keep: boolean) => {
+    const openedWith = rescheduleOpenedWith.current;
+    if (!keep && openedWith) { model.setRescheduleDate(openedWith.date); model.setRescheduleTime(openedWith.time); }
+    rescheduleOpenedWith.current = null;
+    setRescheduleFor(null);
   };
+  const [discardFor, setDiscardFor] = useState<string | null>(null);   // "Discard unsaved changes?" when closing the drawer
+  const [savedNote, setSavedNote] = useState<string | null>(null);   // "Saved · …" after Save changes; fades by itself
+  const savedNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (savedNoteTimer.current) clearTimeout(savedNoteTimer.current); }, []);
+  const showSavedNote = (text: string) => {
+    setSavedNote(text);
+    if (savedNoteTimer.current) clearTimeout(savedNoteTimer.current);
+    savedNoteTimer.current = setTimeout(() => setSavedNote(null), 4000);
+  };
+  const savedNoteView = savedNote
+    ? <div className="bcr-saved-note" role="status"><Check size={15} aria-hidden="true" /><span>{savedNote}</span></div>
+    : null;
   useEffect(() => {
     if (!menuOpen && !rescheduleOpen && !confirmKind) return;
     const outside = (event: MouseEvent) => { if (menuOpen && menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuFor(null); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setMenuFor(null); setRescheduleFor(null); setConfirmFor(null); } };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setMenuFor(null); if (rescheduleOpen) closeReschedule(false); setConfirmFor(null); } };
     document.addEventListener("mousedown", outside);
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("keydown", escape); };
   }, [menuOpen, rescheduleOpen, confirmKind]);
-  if (!active) return null;
+  if (!active) return savedNoteView;
   const draftMatchesActiveBooking =
     active.source === "booking" && commercialDraft?.bookingKey === active.key;
   const activeCommercialDraft = draftMatchesActiveBooking
@@ -1280,6 +1283,23 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
           appointment: null,
         }
       : null;
+  // What "Save changes" would save (owner, 2026-12-16): extras/price, and a new date/time picked in the Reschedule window.
+  const extrasKey = (extras: Array<{ id: string; quantity: number }>) =>
+    JSON.stringify(extras.map(({ id, quantity }) => ({ id, quantity })).sort((a, b) => a.id.localeCompare(b.id)));
+  const draftAppointment = activeCommercialDraft?.appointment;
+  const detailsChanged = activeCommercialDraft ? (draftAppointment ? extrasKey(activeCommercialDraft.extras) !== extrasKey(draftAppointment.previous)
+    : activeCommercialDraft.firstCleaningTotalCents !== (active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents) ||
+    extrasKey(activeCommercialDraft.extras) !== extrasKey(active.extras ?? [])) : false;
+  const detailsDirty = detailsChanged || Boolean(amountSaveState?.dirty);
+  const canReschedule = (["leadflow", "booking", "funnel", "portal"] as const).includes(active.source);
+  const scheduleDirty = canReschedule && Boolean(model.scheduleDirty);
+  const hasUnsavedChanges = detailsDirty || scheduleDirty;
+  const forgetDrafts = () => { setCommercialDraft(null); setAmountSaveState(null); setPriceOpenFor(null); setDiscardFor(null); };
+  const requestClose = () => {
+    if (hasUnsavedChanges) { setDiscardFor(active.key); return; }
+    model.setActiveKey(null);
+  };
+  const discardAndClose = () => { model.resetReschedule?.(); forgetDrafts(); model.setActiveKey(null); };
   const opened = openedAppointment(active, model);
   // Payment follows the open appointment (owner, 2026-12-06; every appointment alike, 2026-12-07): its own payment buttons
   // (Pre-authorize → Charge / Release, at its price). A Cash App booking's first visit keeps its Cash App panel (unchanged).
@@ -1357,7 +1377,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
         type="button"
         className="ocr-drawer-backdrop"
         aria-label="Close booking detail"
-        onClick={() => model.setActiveKey(null)}
+        onClick={requestClose}
       />
       <aside
         className="ocr-detail-drawer bcr-workspace-detail"
@@ -1381,7 +1401,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
               type="button"
               className="bcr-v10-close"
               aria-label="Close booking detail panel"
-              onClick={() => model.setActiveKey(null)}
+              onClick={requestClose}
             >
               <X size={18} />
             </button>
@@ -1432,6 +1452,13 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
                     </button>
                   )}
                 </div>
+                {scheduleDirty && (
+                  <div className="bcr-v10-pending">
+                    <span>Moving to <strong>{rescheduleWhenLabel(model.rescheduleDate, model.rescheduleTime)}</strong> · not saved yet</span>
+                    <button type="button" className="bcr-v10-link" onClick={() => setRescheduleFor(active.key)}>Change</button>
+                    <button type="button" className="bcr-v10-link" onClick={() => model.resetReschedule?.()}>Undo</button>
+                  </div>
+                )}
               </div>
               <div className="bcr-v10-hero-price">
                 <div className="bcr-v10-big">{heroTotal}</div>
@@ -2052,7 +2079,7 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
               <strong>{active.source === "booking" ? "Reschedule this visit" : "Reschedule"}</strong>
               <small>{active.source === "booking" ? "Booking date & time. Notes and instructions are in the Notes tab." : "Requested date & time"}</small>
             </div>
-            <button type="button" aria-label="Close reschedule" onClick={() => setRescheduleFor(null)}><X size={16} /></button>
+            <button type="button" aria-label="Close reschedule" onClick={() => closeReschedule(false)}><X size={16} /></button>
           </header>
             {(["leadflow", "booking", "funnel", "portal"] as const).includes(active.source) && (
               <RescheduleCalendar
@@ -2060,12 +2087,9 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
                 time={model.rescheduleTime}
                 currentDate={model.scheduleNow?.date ?? active.requestedLocalDate ?? ""}
                 currentTime={model.scheduleNow?.time ?? active.requestedLocalTime ?? ""}
-                onDate={(value: string) => { setRescheduleResult({ saved: false, error: null }); model.setRescheduleDate(value); }}
-                onTime={(value: string) => { setRescheduleResult({ saved: false, error: null }); model.setRescheduleTime(value); }}
-                onSave={saveReschedule}
-                saving={Boolean(model.scheduleSavePending)}
-                saved={rescheduleResult.saved}
-                error={rescheduleResult.error}
+                onDate={(value: string) => model.setRescheduleDate(value)}
+                onTime={(value: string) => model.setRescheduleTime(value)}
+                onDone={() => closeReschedule(true)}
               />
             )}
         </div>
@@ -2110,53 +2134,81 @@ function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onRecl
           <EditPriceDialog active={active} appointment={openedAppointment(active, model)} onClose={() => setEditPriceFor(null)}
             onSaved={() => { setEditPriceFor(null); model.setImportSummary?.(null); model.refreshBookingAndFunnelQueries?.(); }} />
         )}
+        {discardFor === active.key && (
+          <div className="bcr-v10-reschedule bcr-v10-confirm" role="alertdialog" aria-label="Discard unsaved changes">
+            <header>
+              <div>
+                <strong>Discard unsaved changes?</strong>
+                <small>{active.customerName || "This booking"}</small>
+              </div>
+              <button type="button" aria-label="Close" onClick={() => setDiscardFor(null)}><X size={16} /></button>
+            </header>
+            <p>{[scheduleDirty ? `The move to ${rescheduleWhenLabel(model.rescheduleDate, model.rescheduleTime)}` : null,
+              detailsDirty ? "the extras or price changes" : null].filter(Boolean).join(" and ")} {scheduleDirty && detailsDirty ? "have" : "has"} not been saved.</p>
+            <div className="bcr-v10-confirm-buttons">
+              <button type="button" onClick={() => setDiscardFor(null)}>Keep editing</button>
+              <button type="button" className="bcr-v10-confirm-go" onClick={discardAndClose}>Discard</button>
+            </div>
+          </div>
+        )}
         <footer className="bcr-workspace-detail-footer">
           {/* Move to LeadFlow (owner, 2026-12-09): every Launch27 job can become (part of) a LeadFlow booking. */}
           {active.source === "leadflow" && String(active.publicNumber ?? "").startsWith("L27-") && (
             <button type="button" className="bcr-book-again" onClick={() => setMoveFor(active.key)}>Move to LeadFlow</button>
           )}
-          {active.source === "booking" && activeCommercialDraft && (
+          {/* One "Save changes" (owner, 2026-12-16): the new date/time from the Reschedule window, the extras and the price,
+              together. Greyed out until something changes; after saving the drawer closes and a short note confirms it. */}
+          {(canReschedule || activeCommercialDraft) && (
             <button
               type="button"
               className="bcr-save-changes"
               disabled={
-                !activeCommercialDraft.isSaveable ||
+                !hasUnsavedChanges ||
+                Boolean(detailsDirty && activeCommercialDraft && !activeCommercialDraft.isSaveable) ||
                 model.scheduleSavePending ||
                 model.bookingSavePending ||
                 model.detailQuery.isFetching ||
                 Boolean(amountSaveState?.dirty && !amountSaveState.canSave)
               }
               onClick={() => {
-                const amountControl = amountSaveControlRef.current;
-                const amountIdentity = JSON.stringify([active.key, active.source, active.id, active.requestedLocalDate,
-                  active.firstCleaningTotalCents, active.manualAmountRevision ?? 0, active.recurrence]);
-                if (!amountControl || amountControl.identity !== amountIdentity || (amountControl.dirty && !amountControl.canSave)) return;
-                const extrasKey = (extras: Array<{ id: string; quantity: number }>) =>
-                  JSON.stringify(extras.map(({ id, quantity }) => ({ id, quantity })).sort((a, b) => a.id.localeCompare(b.id)));
-                const appointment = activeCommercialDraft.appointment;
-                const detailsChanged = appointment ? extrasKey(activeCommercialDraft.extras) !== extrasKey(appointment.previous)
-                  : activeCommercialDraft.firstCleaningTotalCents !== (active.originalFirstCleaningTotalCents ?? active.firstCleaningTotalCents) ||
-                  extrasKey(activeCommercialDraft.extras) !== extrasKey(active.extras);
-                model.updateActiveBookingDetails({
-                  extras: activeCommercialDraft.extras.map(extra => ({
-                    id: extra.id,
-                    quantity: extra.quantity,
-                  })),
-                  firstCleaningTotalCents:
-                    activeCommercialDraft.firstCleaningTotalCents ?? 0,
-                }, {
-                  detailsChanged,
-                  appointmentExtras: appointment ? { jobId: appointment.jobId, previous: appointment.previous, scope: appointment.scope,
-                    extras: activeCommercialDraft.extras.map(extra => ({ id: extra.id, quantity: extra.quantity })) } : undefined,
-                  beforeSubmit: amountControl.dirty
-                    ? () => amountControl.save({ deferRefresh: true })
-                    : undefined,
+                let details: unknown[] | undefined;
+                if (detailsDirty && activeCommercialDraft) {
+                  const amountControl = amountSaveControlRef.current;
+                  const amountIdentity = JSON.stringify([active.key, active.source, active.id, active.requestedLocalDate,
+                    active.firstCleaningTotalCents, active.manualAmountRevision ?? 0, active.recurrence]);
+                  if (!amountControl || amountControl.identity !== amountIdentity || (amountControl.dirty && !amountControl.canSave)) return;
+                  const appointment = activeCommercialDraft.appointment;
+                  details = [{
+                    extras: activeCommercialDraft.extras.map(extra => ({
+                      id: extra.id,
+                      quantity: extra.quantity,
+                    })),
+                    firstCleaningTotalCents:
+                      activeCommercialDraft.firstCleaningTotalCents ?? 0,
+                  }, {
+                    detailsChanged,
+                    appointmentExtras: appointment ? { jobId: appointment.jobId, previous: appointment.previous, scope: appointment.scope,
+                      extras: activeCommercialDraft.extras.map(extra => ({ id: extra.id, quantity: extra.quantity })) } : undefined,
+                    beforeSubmit: amountControl.dirty
+                      ? () => amountControl.save({ deferRefresh: true })
+                      : undefined,
+                  }];
+                }
+                const name = active.customerName || "Booking";
+                const movedTo = scheduleDirty ? rescheduleWhenLabel(model.rescheduleDate, model.rescheduleTime) : null;
+                model.saveDrawerChanges({
+                  details,
+                  onSaved: () => {
+                    forgetDrafts();
+                    model.setActiveKey(null);
+                    showSavedNote(movedTo ? `Saved · ${name} moved to ${movedTo}` : `Saved · ${name}`);
+                  },
                 });
               }}
             >
-              {model.updateBookingDetails.isPending || model.bookingSavePending
+              {model.updateBookingDetails?.isPending || model.bookingSavePending || model.scheduleSavePending
                 ? "Saving…"
-                : model.savedFlashKey === active.key ? "✓ Saved" : "Save booking updates"}
+                : "Save changes"}
             </button>
           )}
           {/* Shown at the left of the footer (CSS order); after Save in the source so Save stays the first footer button. */}
