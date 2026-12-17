@@ -33,6 +33,8 @@ export const LEAD_TABS: ReadonlyArray<{ key: LeadTab; label: string }> = [
   { key: "all", label: "All" },
 ];
 const LEAD_STRATEGY_HREF = "/admin/lead-nurturing";
+/** Leads shown per page of the list ("Show more" adds the next ones). */
+export const LEADS_PAGE_SIZE = 50;
 
 function initialsOf(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -176,6 +178,7 @@ function BaseboardLeadsPage() {
   const callNotesAvailabilityInput = useMemo(() => ({ leads: leads.map(lead => ({ key: String(lead.id), sessionId: lead.sessionId, phone: lead.phone })) }), [leads]);
   const callNotesAvailability = trpc.voice.getLeadCallNotesAvailability.useQuery(callNotesAvailabilityInput, {
     enabled: data.isAuthenticated && leads.length > 0, staleTime: 30_000, refetchOnWindowFocus: false, retry: false,
+    trpc: { context: { batch: "background" } },
   });
   const callNotesAvailableById = new Map((callNotesAvailability.isError ? [] : (callNotesAvailability.data as { leads?: Array<{ key: string; hasCalls: boolean }> } | undefined)?.leads ?? []).map(item => [item.key, item.hasCalls]));
 
@@ -216,6 +219,11 @@ function BaseboardLeadsPage() {
     all: orderedLeads,
   };
   const visible = filter(tabLeads[tab]);
+  // Load speed (owner, 2026-12-17): the list shows LEADS_PAGE_SIZE leads at a time with "Show more", so a long list
+  // opens fast. Counts, tabs, search and source filter still cover every lead; changing any of them starts again at the top.
+  const [shownCount, setShownCount] = useState(LEADS_PAGE_SIZE);
+  useEffect(() => { setShownCount(LEADS_PAGE_SIZE); }, [tab, term, source]);
+  const shown = visible.slice(0, shownCount);
   const selected = selectedId === null ? null : leads.find((lead) => lead.id === selectedId) ?? null;
   const refreshBoard = data.refreshBoard;
 
@@ -270,9 +278,10 @@ function BaseboardLeadsPage() {
         })}
       </div>
       {data.leadsLoading && !leads.length ? <p className="bb-leads-muted">Loading leads…</p>
+        : data.leadsError && !leads.length ? <p className="bb-leads-muted" role="alert">Leads could not be loaded. <button type="button" className="bb-leads-btn" onClick={data.retryLeads}>Try again</button></p>
         : !data.isAuthenticated ? <p className="bb-leads-muted">Sign in to see leads. <a href="/admin/command-chat">Open Command Chat to sign in</a>.</p>
         : visible.length ? <div className="bb-leads-rows">
-          {visible.map((lead) => {
+          {shown.map((lead) => {
             const tag = rowTag(lead);
             const conversation = leadCardConversation(lead, smsInbox);
             return <div key={lead.id} className={`bb-leads-row${selectedId === lead.id ? " is-selected" : ""}${tag.hot ? " is-warning" : ""}`} role="button" tabIndex={0} aria-label={`Open ${lead.name}`} onClick={() => setSelectedId(lead.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(lead.id); } }}>
@@ -289,6 +298,10 @@ function BaseboardLeadsPage() {
               <span className="bb-leads-chevron" aria-hidden="true">›</span>
             </div>;
           })}
+          {visible.length > shown.length ? <div className="bb-leads-more">
+            <span className="bb-leads-muted">Showing {shown.length} of {visible.length}</span>
+            <button type="button" className="bb-leads-btn" onClick={() => setShownCount((count) => count + LEADS_PAGE_SIZE)}>Show {Math.min(LEADS_PAGE_SIZE, visible.length - shown.length)} more</button>
+          </div> : null}
         </div>
         : <div className="bb-leads-rows"><p className="bb-leads-empty">{term || source !== "all" ? "No leads match this search." : emptyText[tab]}</p></div>}
       <p className="bb-leads-foot">{board ? "Newest first · Needs you: replies, missed calls and calls due" : "Quote forms and Thumbtack · newest first"}</p>

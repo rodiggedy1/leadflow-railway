@@ -30,20 +30,29 @@ export function useBaseboardLeads() {
   const callerName = (agentMe as { name?: string } | null | undefined)?.name || "MIB Team";
 
   // ── Same queries as Command Chat ─────────────────────────────────────────────────────────────────────────
-  const { data: channelMessages = [], isLoading: messagesLoading } = trpc.opsChat.listChannelMessages.useQuery(
+  // Load speed (owner, 2026-12-17), same loading order as Command Chat: the lead lists are each sent on their own, so
+  // they never wait for the slower text inbox; the extras (booked status, calls and follow-ups, profile, photos) are
+  // batched separately and start once the lead feed has loaded. Polling and live updates are unchanged.
+  const ownRequest = { trpc: { context: { batch: "none" } } } as const;
+  const background = { trpc: { context: { batch: "background" } } } as const;
+  const channelQuery = trpc.opsChat.listChannelMessages.useQuery(
     { channel: CHANNEL },
-    { enabled: isAuthenticated, refetchInterval: 30_000, refetchIntervalInBackground: false },
+    { enabled: isAuthenticated, refetchInterval: 30_000, refetchIntervalInBackground: false, ...ownRequest },
   );
-  const { data: profile } = trpc.opsChat.getMyProfile.useQuery(undefined, { enabled: isAuthenticated, retry: false, staleTime: 5 * 60 * 1000 });
-  const { data: photosData } = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { enabled: isAuthenticated, retry: false, staleTime: 5 * 60 * 1000 });
-  const { data: nativeThumbtackLeads = [], isLoading: nativeThumbtackLoading } = trpc.thumbtackLead.listNative.useQuery(undefined, {
+  const { data: channelMessages = [], isLoading: messagesLoading } = channelQuery;
+  const backgroundReady = isAuthenticated && !messagesLoading;
+  const { data: profile } = trpc.opsChat.getMyProfile.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
+  const { data: photosData } = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
+  const nativeThumbtackQuery = trpc.thumbtackLead.listNative.useQuery(undefined, {
+    ...ownRequest,
     enabled: isAuthenticated,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
+  const { data: nativeThumbtackLeads = [], isLoading: nativeThumbtackLoading } = nativeThumbtackQuery;
   const { data: smsInboxRows = [] } = trpc.commandCenter.listCommandChatInbox.useQuery(
     undefined,
-    { enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000 },
+    { enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest },
   );
   const smsInbox = useMemo(() => (smsInboxRows as unknown as SmsInboxConversation[])
     .filter((conversation) => Boolean(conversation.leadPhone))
@@ -77,7 +86,7 @@ export function useBaseboardLeads() {
   );
   const { data: leadSessionStatuses = [] } = trpc.opsChat.getLeadSessionStatuses.useQuery(
     { sessionIds: commandLeadSessionIds },
-    { enabled: isAuthenticated && commandLeadSessionIds.length > 0, refetchInterval: 30_000, refetchIntervalInBackground: false },
+    { enabled: backgroundReady && commandLeadSessionIds.length > 0, refetchInterval: 30_000, refetchIntervalInBackground: false, ...background },
   );
   const commandLeads = useMemo(() => {
     const statusById = new Map((leadSessionStatuses as Array<{ id: number; isBooked: boolean; bookedByAgentName: string | null }>).map((status) => [status.id, status]));
@@ -101,7 +110,7 @@ export function useBaseboardLeads() {
     }),
     includeUnlisted: true,
   }), [allLeads]);
-  const leadBoardQuery = trpc.leadBoard.board.useQuery(leadBoardInput, { enabled: isAuthenticated && !messagesLoading, refetchInterval: 30_000, refetchIntervalInBackground: false, staleTime: 10_000, retry: false });
+  const leadBoardQuery = trpc.leadBoard.board.useQuery(leadBoardInput, { enabled: backgroundReady, refetchInterval: 30_000, refetchIntervalInBackground: false, staleTime: 10_000, retry: false, ...background });
   const leadBoardData = leadBoardQuery.data as { states: Array<LeadBoardEntry & { key: string }>; unlisted: UnlistedLeadEntry[] } | undefined;
   const unlistedLeadCards = useMemo(() => (leadBoardData?.unlisted ?? []).map((entry) => unlistedLeadToCommandLead(entry as UnlistedLeadEntry)), [leadBoardData]);
   // TEMPORARY (owner request 2026-12-13): Bark leads without a real phone number are hidden and not counted (see isHiddenBarkLead).
@@ -122,6 +131,9 @@ export function useBaseboardLeads() {
     return map;
   }, [leadBoardData]);
   const leadsLoading = isAuthenticated && (messagesLoading || nativeThumbtackLoading);
+  // A failed load says so (with Try again) instead of looking like an empty list or loading forever.
+  const leadsError = isAuthenticated && !leadsLoading && ((channelQuery.isError && !channelQuery.data) || (nativeThumbtackQuery.isError && !nativeThumbtackQuery.data));
+  const retryLeads = () => { void channelQuery.refetch(); void nativeThumbtackQuery.refetch(); };
 
   // Leads Phase A: a short notice when a lead texts back or calls in and nobody has answered (once per moment, not on page load).
   const seenLeadMoments = useRef<Set<string> | null>(null);
@@ -377,7 +389,7 @@ export function useBaseboardLeads() {
   const [todayDateStr] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }));
 
   return {
-    isAuthenticated, callerName, leadsLoading,
+    isAuthenticated, callerName, leadsLoading, leadsError, retryLeads,
     // Same caller id Command Chat gives its customer-task provider (the text panel needs it).
     callerId: agentMe ? String((agentMe as { id: number | string }).id) : "",
     leads: leadQueueLeads, board: leadBoard, smsInbox,
