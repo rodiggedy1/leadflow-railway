@@ -256,7 +256,88 @@ const approvedRiskCardChanges: Record<string, Array<[string, string]>> = {
   ]
  ]
 };
-const withoutApprovedChanges = (relativePath: string, source: string) => [approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
+/** Baseboard Schedule page (owner-approved 2026-12-17, /admin/schedule-board): the new page reuses this page's drawer,
+ * team manager and small helpers (marked "export", nothing else changed) and asks the route map for light colours (off by default).
+ * Undone first, before every earlier approved change. */
+const approvedBaseboardScheduleChanges: Record<string, Array<[string, string]>> = {
+ "client/src/pages/LeadflowScheduleCRMExactLive.tsx": [
+  [
+   "\nexport type Team = {",
+   "\ntype Team = {"
+  ],
+  [
+   "\nexport type Job = {",
+   "\ntype Job = {"
+  ],
+  [
+   "\nexport function todayStr(",
+   "\nfunction todayStr("
+  ],
+  [
+   "\nexport function addDays(",
+   "\nfunction addDays("
+  ],
+  [
+   "\nexport function dayLabel(",
+   "\nfunction dayLabel("
+  ],
+  [
+   "\nexport function timeLabel(",
+   "\nfunction timeLabel("
+  ],
+  [
+   "\nexport function driveLabel(",
+   "\nfunction driveLabel("
+  ],
+  [
+   "\nexport function customerName(",
+   "\nfunction customerName("
+  ],
+  [
+   "\nexport function initials(",
+   "\nfunction initials("
+  ],
+  [
+   "\nexport function frequency(",
+   "\nfunction frequency("
+  ],
+  [
+   "\nexport function service(",
+   "\nfunction service("
+  ],
+  [
+   "\nexport function ClientDrawer(",
+   "\nfunction ClientDrawer("
+  ],
+  [
+   "\nexport function TeamModal(",
+   "\nfunction TeamModal("
+  ]
+ ],
+ "client/src/components/LeadflowScheduleMap.tsx": [
+  [
+   "/** Baseboard Schedule (2026-12-17): the prototype's soft green-grey map, used only when the light prop is on. */\nconst SCHEDULE_ROUTE_LIGHT_STYLE: google.maps.MapTypeStyle[] = [\n  { elementType: \"geometry\", stylers: [{ color: \"#edf0e7\" }] },\n  { elementType: \"labels.text.fill\", stylers: [{ color: \"#68756a\" }] },\n  { elementType: \"labels.text.stroke\", stylers: [{ color: \"#f7f8f4\" }] },\n  { featureType: \"poi\", stylers: [{ visibility: \"off\" }] },\n  { featureType: \"poi.park\", elementType: \"geometry\", stylers: [{ visibility: \"on\" }, { color: \"#dce8d5\" }] },\n  { featureType: \"road\", elementType: \"geometry\", stylers: [{ color: \"#ffffff\" }] },\n  { featureType: \"road.highway\", elementType: \"geometry\", stylers: [{ color: \"#f4efe0\" }] },\n  { featureType: \"road.highway\", elementType: \"geometry.stroke\", stylers: [{ color: \"#d6cba9\" }] },\n  { featureType: \"transit\", stylers: [{ visibility: \"off\" }] },\n  { featureType: \"water\", elementType: \"geometry\", stylers: [{ color: \"#c0dce6\" }] },\n];\n\n",
+   ""
+  ],
+  [
+   "  pinLooks,\n  light = false,\n}: {",
+   "  pinLooks,\n}: {"
+  ],
+  [
+   "  pinLooks?: Map<number, LeadflowScheduleMapPinLook>;\n  /** Baseboard Schedule (2026-12-17): light map colours. Off by default, so the old schedule page keeps its night map. */\n  light?: boolean;\n",
+   "  pinLooks?: Map<number, LeadflowScheduleMapPinLook>;\n"
+  ],
+  [
+   "  }, [jobs, onJobSelect, restyle, selectedJobId, teams]);\n\n  // Baseboard Schedule (2026-12-17): the light map swaps in its colours as soon as the map exists; the old page keeps the night map.\n  const handleMapReady = useCallback((map: google.maps.Map) => {\n    if (light) map.setOptions({ styles: SCHEDULE_ROUTE_LIGHT_STYLE });\n    renderMap(map);\n  }, [light, renderMap]);\n",
+   "  }, [jobs, onJobSelect, restyle, selectedJobId, teams]);\n"
+  ],
+  [
+   "      onMapReady={handleMapReady}\n",
+   "      onMapReady={renderMap}\n"
+  ]
+ ]
+};
+const withoutApprovedChanges = (relativePath: string, source: string) => [approvedBaseboardScheduleChanges, approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
   expect(text.split(now).length - 1, `${relativePath}: approved change present exactly once`).toBe(1);
   return text.replace(now, () => before);
 }, current), source);

@@ -44,7 +44,7 @@ type TimelineEvent = {
   step?: string;
 };
 
-type LiveJob = {
+export type LiveJob = {
   id: number;
   cleanerName: string | null;
   teamName: string | null;
@@ -69,7 +69,7 @@ type LiveJob = {
 };
 
 type DrawerTab = "Timeline" | "Messages";
-type LiveStatus = "not_started" | "on_the_way" | "arrived" | "in_progress" | "running_late" | "finishing_up" | "completed" | "issue";
+export type LiveStatus = "not_started" | "on_the_way" | "arrived" | "in_progress" | "running_late" | "finishing_up" | "completed" | "issue";
 
 const CLIENT_PORTRAITS = [
   "https://files.manuscdn.com/user_upload_by_module/session_file/310519663254023424/xDBqJDhyFPziPsOt.png",
@@ -90,7 +90,7 @@ const DAY_BOARD_OVERLAP_ROW_HEIGHT = 60;
 const DAY_BOARD_JOB_TOP = 20;
 const DAY_BOARD_JOB_HEIGHT = 48;
 
-const statusConfig: Record<LiveStatus, { label: string; color: string; icon: typeof Clock3 }> = {
+export const statusConfig: Record<LiveStatus, { label: string; color: string; icon: typeof Clock3 }> = {
   not_started: { label: "Not Started", color: "#84909b", icon: Clock3 },
   on_the_way: { label: "On the Way", color: "#4a94f5", icon: Activity },
   arrived: { label: "Arrived", color: "#39bbb7", icon: CheckCircle2 },
@@ -118,24 +118,24 @@ function teamColor(name: string) {
   return colors[Math.abs(hash(name)) % colors.length];
 }
 
-function normalizeStatus(status: string | null): LiveStatus {
+export function normalizeStatus(status: string | null): LiveStatus {
   if (status === "issue_at_property" || status === "no_show") return "issue";
   if (status === "wrapping_up") return "finishing_up";
   if (status && status in statusConfig) return status as LiveStatus;
   return "not_started";
 }
 
-function formatDateLabel(value: string) {
+export function formatDateLabel(value: string) {
   return new Date(`${value}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 }
 
-function addDays(value: string, amount: number) {
+export function addDays(value: string, amount: number) {
   const next = new Date(`${value}T12:00:00`);
   next.setDate(next.getDate() + amount);
   return next.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 }
 
-function serviceTime(job: LiveJob) {
+export function serviceTime(job: LiveJob) {
   if (!job.serviceDateTime) return "—";
   const date = new Date(job.serviceDateTime);
   if (Number.isNaN(date.getTime())) return "—";
@@ -233,7 +233,7 @@ function JobBlock({ job, overlapRow, selected, unread, onClick }: { job: LiveJob
   </button>;
 }
 
-function LiveTimelineBoard({ jobs, date, selected, unreadJobIds, select }: { jobs: LiveJob[]; date: string; selected: LiveJob | null; unreadJobIds: Set<number>; select: (job: LiveJob) => void }) {
+export function LiveTimelineBoard({ jobs, date, selected, unreadJobIds, select }: { jobs: LiveJob[]; date: string; selected: LiveJob | null; unreadJobIds: Set<number>; select: (job: LiveJob) => void }) {
   const lanes = useMemo(() => {
     const grouped = new Map<string, LiveJob[]>();
     for (const job of jobs) {
@@ -278,7 +278,7 @@ function LiveSmsHealthStrip({ jobs }: { jobs: LiveJob[] }) {
   return <footer className="dbr-sms-health"><header><b>SMS Activity</b><span><i style={{ background: "#2ec281" }} />Sent <i style={{ background: "#e06c73" }} />Failed <i style={{ background: "#e1aa43" }} />Pending</span></header><div>{hours.map(hour => <i key={hour} />)}{dots.map(dot => <button key={dot.id} title={dot.label} style={{ left: `${dot.left}%`, background: dot.color }} />)}</div></footer>;
 }
 
-function DetailDrawer({ job, close, unread, markRead }: { job: LiveJob; close: () => void; unread: boolean; markRead: (jobId: number) => void }) {
+export function DetailDrawer({ job, close, unread, markRead }: { job: LiveJob; close: () => void; unread: boolean; markRead: (jobId: number) => void }) {
   const [tab, setTab] = useState<DrawerTab>("Timeline");
   const [draft, setDraft] = useState("");
   const { data: messages, isLoading: messagesLoading, refetch: refetchMessages } = trpc.leadflowJobs.dayBoardMessages.useQuery({ leadflowJobId: job.id }, { enabled: tab === "Messages", refetchInterval: tab === "Messages" ? 15_000 : false, staleTime: 10_000 });

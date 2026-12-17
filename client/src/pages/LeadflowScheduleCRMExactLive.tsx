@@ -45,7 +45,7 @@ import "./schedule-crm-exact-live.css";
 
 const ET = "America/New_York";
 
-type Team = {
+export type Team = {
   id: number;
   name: string;
   color: string | null;
@@ -56,7 +56,7 @@ type Team = {
   overrideNote?: string | null;
 };
 
-type Job = {
+export type Job = {
   id: number;
   jobDate: string;
   customerName: string | null;
@@ -108,21 +108,21 @@ const customerPortraits = [
   "https://files.manuscdn.com/user_upload_by_module/session_file/310519663254023424/DOtabpUhLIcbLXur.png",
 ];
 
-function todayStr() {
+export function todayStr() {
   return new Date().toLocaleDateString("en-CA", { timeZone: ET });
 }
 
-function addDays(date: string, days: number) {
+export function addDays(date: string, days: number) {
   const next = new Date(`${date}T12:00:00`);
   next.setDate(next.getDate() + days);
   return next.toLocaleDateString("en-CA", { timeZone: ET });
 }
 
-function dayLabel(date: string) {
+export function dayLabel(date: string) {
   return new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: ET });
 }
 
-function timeLabel(value: string | null) {
+export function timeLabel(value: string | null) {
   if (!value) return "—";
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return "—";
@@ -137,17 +137,17 @@ function dateTimeLabel(value: string | null) {
 }
 
 
-function driveLabel(secs?: number | null) {
+export function driveLabel(secs?: number | null) {
   if (!secs) return "Route not calculated";
   if (secs < 60) return `${secs}s drive`;
   return `${Math.round(secs / 60)}m drive`;
 }
 
-function customerName(job: Job) {
+export function customerName(job: Job) {
   return job.customerName?.trim() || "Customer";
 }
 
-function initials(value: string) {
+export function initials(value: string) {
   return value.split(" ").filter(Boolean).map(part => part[0]).join("").slice(0, 2).toUpperCase();
 }
 
@@ -161,14 +161,14 @@ function CustomerPortrait({ name, detail = false }: { name: string; detail?: boo
   return <img className={`scr-person-portrait${detail ? " scr-person-portrait-detail" : ""}`} src={portraitFor(name)} alt={`Customer portrait for ${name}`} />;
 }
 
-function frequency(job: Job) {
+export function frequency(job: Job) {
   if (job.isMoveInOut) return "Move In/Out";
   if (job.isRecurring) return "Recurring";
   if (job.isNewClient) return "New";
   return job.frequency?.replace(/\s*\(.*?\)/g, "").trim() || "Service";
 }
 
-function service(job: Job) {
+export function service(job: Job) {
   if (job.serviceType) return job.serviceType;
   const parts = [job.bedrooms != null ? `${job.bedrooms} Bed` : null, job.bathrooms != null ? `${job.bathrooms} Bath` : null].filter(Boolean);
   return parts.join(" / ") || "Cleaning service";
@@ -232,7 +232,7 @@ function TeamRoute({ team, jobs, selectedJobId, lockedJobIds, conflictJobIds, on
   );
 }
 
-function ClientDrawer({ job, teams, onClose, onRaiseIssue }: { job: Job | null; teams: Team[]; onClose: () => void; onRaiseIssue: (job: Job) => void }) {
+export function ClientDrawer({ job, teams, onClose, onRaiseIssue }: { job: Job | null; teams: Team[]; onClose: () => void; onRaiseIssue: (job: Job) => void }) {
   const utils = trpc.useUtils();
   const [showReassign, setShowReassign] = useState(false);
   const manualAssign = trpc.leadflowSchedule.manualAssign.useMutation({
@@ -271,7 +271,7 @@ function ClientDrawer({ job, teams, onClose, onRaiseIssue }: { job: Job | null; 
   );
 }
 
-function TeamModal({ teams, selectedTeam, onClose, onChanged }: { teams: Team[]; selectedTeam: Team | null; onClose: () => void; onChanged: () => void }) {
+export function TeamModal({ teams, selectedTeam, onClose, onChanged }: { teams: Team[]; selectedTeam: Team | null; onClose: () => void; onChanged: () => void }) {
   const [name, setName] = useState("");
   const [homeAddress, setHomeAddress] = useState("");
   const [adding, setAdding] = useState(false);
