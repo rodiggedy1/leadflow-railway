@@ -49,6 +49,14 @@ Self-test: `node .claude/hooks/guard-selftest.mjs` (all cases must PASS).
 5. Release only via docs/claude/RELEASE_PROCESS.md, by the owner (scripts/push-main-safe.sh on the owner's Mac).
    Staging replaces the Preview step for Claude Code work; never touch the `preview` branch or Preview environment.
 
+## Baseboard pages — never lose a function (owner, 2026-12-17)
+- Central goal when building each Baseboard page: no regression in functionality. Every function of the screen it
+  replaces must stay; where Command chat shows the same kind of record, its functions come along too, or are listed
+  as "Not yet" for the owner.
+- Each page needs a checklist in docs/claude/baseboard/PARITY.md and a parity test (server/baseboard<Page>Parity.test.ts)
+  that fails if a kept function disappears. Its server calls must include all of the old page's; extra calls must be
+  ones Command chat already makes. Report the checklist to the owner with every page.
+
 ## Landmines
 - Preview shares the PRODUCTION database and has some live keys; its public /api/preview-login is open
   (known, fix deferred by the owner). Treat Preview as production. Never test on it.

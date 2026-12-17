@@ -3,14 +3,15 @@
    client/src/pages/SmsExactLive.tsx (the previous Inbox page, kept in the repo for rollback),
    so the new design shows exactly the same data. Only the filter/label helpers at the end are new. */
 import { getUnansweredUrgencyWindow } from "@shared/csAtRisk";
+import { smsSenderLabel } from "@shared/smsSenderProvenance";
 
 export type Lane = "New" | "Needs Response" | "Waiting on Customer" | "At Risk";
 export type MsgSender = "client" | "agent" | "system" | "cleaner" | "note";
 export type CustomerMission = "payment" | "quote" | "agreement";
-export type RawMessage = { role: string; content: string; ts?: number; senderName?: string; media?: string[] };
+export type RawMessage = { role: string; content: string; ts?: number; senderName?: string; media?: string[]; opMsgId?: string; smsProvenance?: unknown };
 export type CallEntry = { id: number; outcome: string; summary: string | null; durationSeconds: number; recordingUrl: string | null; transcript: string | null; createdAt: number };
 export type PaymentLinkConfirmCard = { recipientName: string; recipientFirstName: string; recipientPhone: string; paymentLinkUrl: string; expiresAt: number; smsText: string };
-export type ThreadMessage = { sender: MsgSender; text: string; time: string; ts?: number; senderName?: string; media?: string[] };
+export type ThreadMessage = { sender: MsgSender; text: string; time: string; ts?: number; senderName?: string; media?: string[]; senderLabel?: string };
 
 export type LiveConversation = {
   id: number;
@@ -102,6 +103,9 @@ export function toThreadMessages(rawMessages: RawMessage[]): ThreadMessage[] {
     ts: message.ts,
     senderName: message.senderName,
     media: message.media ?? [],
+    // Same sender line as Command chat (owner, 2026-12-17): "Name · Claude draft" for a reviewed Claude draft,
+    // "Claude AI · Automatic" for an automatic one, otherwise the sender name ("Agent" when unknown, as before).
+    ...(message.role === "assistant" ? { senderLabel: smsSenderLabel(message, "Agent") } : {}),
   }));
 }
 
