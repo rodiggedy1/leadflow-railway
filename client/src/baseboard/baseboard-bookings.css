@@ -1,0 +1,152 @@
+/* Baseboard Bookings (owner, 2026-12-17): the prototype's Bookings page (Baseboard v33.2 .bkpage) for
+   /admin/bookings-board. The list rows, search box, date picker, filters menu, booking drawer and popups are the old
+   Bookings page's own components; their light colours are in baseboard-bookings-light.css and their page layout here.
+   Every selector sits under .bb-root .bb-book, so the old /admin/bookings page keeps its own look. */
+
+/* ── Page (prototype .bkpage) ────────────────────────────────────────────────────────── */
+.bb-root .bb-book { max-width: 1450px; padding: 24px 28px 32px; color: #262825; font-size: 13px; box-sizing: border-box; min-width: 0; }
+.bb-root .bb-book *, .bb-root .bb-book *::before, .bb-root .bb-book *::after { box-sizing: border-box; }
+.bb-root .bb-book button, .bb-root .bb-book input, .bb-root .bb-book select, .bb-root .bb-book textarea { font-family: inherit; }
+.bb-root .bb-book button { cursor: pointer; }
+.bb-root .bb-book button:disabled { cursor: not-allowed; opacity: .5; }
+
+.bb-root .bb-book-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.bb-root .bb-book-head h1 { margin: 0 0 6px; font-size: 29px; font-weight: 650; letter-spacing: -.8px; line-height: 1.15; color: #262825; }
+.bb-root .bb-book-head p { margin: 0; color: #777d76; font-size: 13px; }
+.bb-root .bb-book-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bb-root .bb-book-button, .bb-root .bb-book-primary {
+  display: inline-flex; align-items: center; gap: 7px; padding: 9px 13px; border: 1px solid #e1e3df; border-radius: 7px;
+  background: #ffffff; color: #3e443f; font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.bb-root .bb-book-button:hover:not(:disabled) { background: #f6f7f5; }
+.bb-root .bb-book-button svg { color: #6c756d; }
+.bb-root .bb-book-primary { background: #315c43; border-color: #315c43; color: #ffffff; font-weight: 600; }
+.bb-root .bb-book-primary:hover { background: #2a5139; }
+
+/* Tabs: Bookings / Leads / Quotes / Cancelled, with the day's Sync and Cancel buttons on the right. */
+.bb-root .bb-book-tabs { display: flex; align-items: center; gap: 22px; margin: 18px 0 0; border-bottom: 1px solid #e5e7e4; flex-wrap: wrap; }
+.bb-root .bb-book-tabs > button { padding: 11px 2px; border: 0; border-bottom: 2px solid transparent; background: none; color: #777777; font-size: 13px; }
+.bb-root .bb-book-tabs > button.is-on { color: #263f32; border-color: #48785c; font-weight: 600; }
+.bb-root .bb-book-tab-tools { margin-left: auto; display: flex; gap: 8px; padding: 6px 0; flex-wrap: wrap; }
+.bb-root .bb-book-tab-tools .bb-book-button { padding: 7px 11px; font-size: 12px; }
+
+/* Date row (prototype .bkdates). */
+.bb-root .bb-book-dates { display: flex; align-items: center; gap: 8px; margin: 18px 0 0; flex-wrap: wrap; }
+.bb-root .bb-book-step { width: 34px; height: 44px; display: inline-grid; place-items: center; border: 1px solid #e1e3df; border-radius: 8px; background: #ffffff; color: #59615a; }
+.bb-root .bb-book-step:hover { background: #f6f7f5; }
+.bb-root .bb-book-day { min-width: 52px; height: 52px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  border: 1px solid #e1e3df; border-radius: 9px; background: #ffffff; color: #262825; }
+.bb-root .bb-book-day small { color: #737b73; font-size: 11px; }
+.bb-root .bb-book-day strong { font-size: 18px; font-weight: 600; line-height: 1.1; }
+.bb-root .bb-book-day:hover { background: #f6f7f5; }
+.bb-root .bb-book-day.is-on { background: #e7ece7; border-color: #c9d8cb; color: #294b3e; }
+.bb-root .bb-book-day.is-on small { color: #48785c; }
+.bb-root .bb-book-picker { display: inline-flex; }
+.bb-root .bb-book-picker .bcr-dp { margin: 0; }
+.bb-root .bb-book-picker .bcr-dp-trigger { height: 38px; border-color: #e1e3df; border-radius: 8px; background: #ffffff; color: #3e443f; }
+.bb-root .bb-book-picker .bcr-dp-trigger:hover, .bb-root .bb-book-picker .bcr-dp-trigger.is-open { border-color: #c9d8cb; background: #f6f7f5; }
+.bb-root .bb-book-picker .bcr-dp-pop { box-shadow: 0 18px 44px rgba(36, 52, 42, .16); }
+.bb-root .bb-book-dates > .bb-book-button { height: 38px; }
+.bb-root .bb-book-dateline { margin-left: 4px; color: #777d76; font-size: 12.5px; }
+
+/* Number cards (prototype .bkstats). */
+.bb-root .bb-book-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 18px 0 0; }
+.bb-root .bb-book-stats article { display: flex; flex-direction: column; gap: 4px; padding: 17px; border: 1px solid #e5e6e2; border-radius: 10px; background: #ffffff; min-width: 0; }
+.bb-root .bb-book-stats small { color: #777d76; font-size: 11px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; }
+.bb-root .bb-book-stats strong { font-size: 25px; font-weight: 600; letter-spacing: -.5px; color: #262825; }
+.bb-root .bb-book-stats strong em { font-style: normal; color: #9aa09a; font-size: 16px; font-weight: 500; }
+.bb-root .bb-book-stats span { color: #777d76; font-size: 12px; }
+
+/* Search, status filters and the Filters menu (prototype .bktools / .bkfilters). */
+.bb-root .bb-book-tools { display: flex; align-items: center; gap: 12px; margin: 18px 0 12px; flex-wrap: wrap; }
+.bb-root .bb-book-search { flex: 1 1 320px; max-width: 420px; min-width: 0; }
+.bb-root .bb-book-search .bcs-wrap { width: 100%; }
+.bb-root .bb-book-search .bcr-search-box.bcs-box { width: 100%; height: 40px; padding: 0 12px; border: 1px solid #dedfdb; border-radius: 8px; background: #ffffff; color: #3e443f; }
+.bb-root .bb-book-search .bcr-search-box.bcs-box:focus-within { border-color: #9fbaa6; box-shadow: 0 0 0 3px rgba(72, 120, 92, .12); }
+.bb-root .bb-book-search .bcr-search-box.bcs-box input { color: #262825; font-size: 13px; border: 0; outline: 0; box-shadow: none; background: transparent; }
+.bb-root .bb-book-search .bcr-search-box.bcs-box input::placeholder { color: #8b918b; }
+.bb-root .bb-book-search .bcr-search-box.bcs-box svg { color: #7b847c; }
+.bb-root .bb-book-status { display: flex; gap: 4px; flex-wrap: wrap; }
+.bb-root .bb-book-status button { padding: 7px 11px; border: 0; border-radius: 7px; background: transparent; color: #777777; font-size: 12.5px; }
+.bb-root .bb-book-status button:hover { color: #294b3e; }
+.bb-root .bb-book-status button.is-on { background: #e7ece7; color: #294b3e; font-weight: 600; }
+.bb-root .bb-book-filter { margin-left: auto; }
+.bb-root .bb-book-filter .bcr-filters { position: relative; }
+.bb-root .bb-book-filter .bcr-filter-button { height: 34px; margin: 0; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e1e3df; border-radius: 7px; background: #ffffff; color: #3e443f; font-size: 12.5px; }
+.bb-root .bb-book-filter .bcr-filter-button:hover { background: #f6f7f5; }
+.bb-root .bb-book-filter .bcr-filter-button.active { background: #e7ece7; border-color: #c9d8cb; color: #294b3e; font-weight: 600; }
+.bb-root .bb-book-filter .bcr-filters-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 290px; padding: 12px 14px;
+  border: 1px solid #e1e3df; border-radius: 10px; background: #ffffff; color: #262825; box-shadow: 0 14px 36px rgba(36, 52, 42, .14); }
+.bb-root .bb-book-filter .bcr-filters-menu label { display: flex; align-items: flex-start; gap: 9px; font-size: 12.5px; line-height: 17px; cursor: pointer; }
+.bb-root .bb-book-filter .bcr-filters-menu input { margin-top: 2px; accent-color: #315c43; }
+.bb-root .bb-book-filter .bcr-filters-menu small { display: block; margin-top: 3px; color: #777d76; font-size: 11.5px; line-height: 15px; }
+
+.bb-root .bb-book-notice { margin: 0 0 12px; padding: 10px 13px; border: 1px solid #d9e4da; border-radius: 8px; background: #f1f6f1; color: #2e4d3a; font-size: 12.5px; }
+.bb-root .bb-book-notice[role="alert"] { border-color: #ecc9c1; background: #fbece9; color: #9b3d33; }
+.bb-root .bb-book-cancelled { margin: 16px 0 0; }
+
+/* ── Table (prototype .bktable) with the old list rows ───────────────────────────────── */
+.bb-root .bb-book-table { border: 1px solid #e4e6e1; border-radius: 10px; background: #ffffff; overflow: hidden; }
+.bb-root .bb-book-thead, .bb-root .bb-book .bcr-booking-row {
+  display: grid; grid-template-columns: minmax(270px, 2.1fr) minmax(170px, 1.4fr) minmax(150px, 1.1fr) minmax(150px, 1.1fr) 84px 28px;
+  gap: 14px; align-items: center; min-width: 0; }
+.bb-root .bb-book-thead { padding: 12px 15px; background: #f7f8f6; color: #777d76; font-size: 11px; font-weight: 600; letter-spacing: .65px; text-transform: uppercase; }
+.bb-root .bb-book-th-first { display: grid; grid-template-columns: 74px 8px minmax(0, 1fr); gap: 10px; align-items: center; }
+.bb-root .bb-book .bcr-booking-row {
+  width: 100%; min-height: 66px; padding: 13px 15px; border: 0; border-top: 1px solid #eeefec; border-radius: 0; background: #ffffff;
+  color: #262825; font-size: 13px; text-align: left; box-shadow: none; }
+.bb-root .bb-book .bcr-booking-row:first-child { border-top: 0; }
+.bb-root .bb-book .bcr-booking-row:hover { background: #f8faf7; }
+.bb-root .bb-book .bcr-booking-row.selected { background: #f1f6f1; box-shadow: inset 3px 0 #48785c; }
+.bb-root .bb-book .bcr-booking-row.needs-attention { box-shadow: inset 3px 0 #c98a4b; }
+.bb-root .bb-book .bcr-customer-cell { display: grid; grid-template-columns: 74px 8px minmax(0, 1fr); gap: 10px; align-items: center; min-width: 0; }
+.bb-root .bb-book .bcr-customer-cell > b { width: auto; color: #3e443f; font-size: 12px; font-weight: 600; line-height: 15px; }
+.bb-root .bb-book .bcr-status-dot { width: 7px; height: 7px; border-radius: 50%; background: #48765e; }
+.bb-root .bb-book .bcr-status-dot.attention { background: #c98a4b; }
+.bb-root .bb-book .bcr-customer-cell > span, .bb-root .bb-book .bcr-team-cell > span, .bb-root .bb-book .bcr-service-cell { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.bb-root .bb-book .bcr-customer-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bb-root .bb-book .bcr-customer-portrait { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; object-fit: cover; background: #e9ede6; }
+.bb-root .bb-book .bcr-customer-cell strong, .bb-root .bb-book .bcr-team-cell strong, .bb-root .bb-book .bcr-service-cell strong {
+  overflow: hidden; color: #262825; font-size: 13px; font-weight: 600; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-book .bcr-service-cell strong { font-weight: 500; }
+.bb-root .bb-book .bcr-customer-cell small, .bb-root .bb-book .bcr-team-cell small, .bb-root .bb-book .bcr-service-cell small {
+  overflow: hidden; display: flex; align-items: center; gap: 4px; color: #838780; font-size: 11px; line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-book .bcr-customer-cell > span > small { padding-left: 44px; }
+.bb-root .bb-book .bcr-customer-cell small svg { flex: 0 0 11px; }
+.bb-root .bb-book .bcr-service-cell em { max-width: 100%; overflow: hidden; color: #48765e; font-size: 11px; font-style: normal; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-book .bcr-team-cell { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.bb-root .bb-book .bcr-team-cell > i { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border-radius: 50%; color: #ffffff; font-size: 10px; font-style: normal; font-weight: 700; }
+.bb-root .bb-book .bcr-payment-ok, .bb-root .bb-book .bcr-payment-missing { display: inline-flex; align-items: center; gap: 6px; color: #48765e; font-size: 12.5px; white-space: nowrap; }
+.bb-root .bb-book .bcr-payment-missing { color: #a16b32; }
+.bb-root .bb-book .bcr-row-price { color: #262825; font-size: 13px; font-weight: 600; }
+.bb-root .bb-book .bcr-booking-row > svg { color: #9aa09a; }
+.bb-root .bb-book-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 42px 16px; color: #777d76; text-align: center; }
+.bb-root .bb-book-empty h3 { margin: 0; color: #3e443f; font-size: 14px; font-weight: 600; }
+.bb-root .bb-book-empty p { margin: 0; font-size: 12.5px; }
+.bb-root .bb-book-foot { padding: 12px 2px 0; color: #888888; font-size: 12px; }
+
+/* ── Old drawer and popups ───────────────────────────────────────────────────────────── */
+/* The old page's wrapper keeps the drawer's and popups' own layout rules without taking any space itself. */
+.bb-root .bb-book .bb-book-legacy { display: contents; }
+.bb-root .bb-book .ocr-drawer-backdrop { background: rgba(30, 40, 34, .22); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail { border-left: 1px solid #e4e6e1; box-shadow: -18px 0 50px rgba(36, 52, 42, .14); }
+
+/* ── Smaller screens ─────────────────────────────────────────────────────────────────── */
+@media (max-width: 1100px) {
+  .bb-root .bb-book-thead, .bb-root .bb-book .bcr-booking-row { grid-template-columns: minmax(230px, 2fr) minmax(150px, 1.3fr) minmax(130px, 1fr) minmax(120px, 1fr) 74px 22px; gap: 10px; }
+}
+@media (max-width: 760px) {
+  .bb-root .bb-book { padding: 16px 16px 24px; }
+  .bb-root .bb-book-head h1 { font-size: 25px; }
+  .bb-root .bb-book-actions, .bb-root .bb-book-tab-tools { width: 100%; }
+  .bb-root .bb-book-tab-tools { margin-left: 0; }
+  .bb-root .bb-book-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bb-root .bb-book-search { max-width: none; flex-basis: 100%; }
+  .bb-root .bb-book-filter { margin-left: 0; }
+  .bb-root .bb-book-dateline { flex-basis: 100%; margin-left: 0; }
+  .bb-root .bb-book-thead { display: none; }
+  /* Each booking becomes a small card: customer on top, then service, team, payment and total. */
+  .bb-root .bb-book .bcr-booking-row { min-width: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 13px 14px; }
+  .bb-root .bb-book .bcr-customer-cell { grid-column: 1 / -1; grid-template-columns: auto 8px minmax(0, 1fr); }
+  .bb-root .bb-book .bcr-booking-row > svg { display: none; }
+  .bb-root .bb-book .bcr-row-price { justify-self: end; }
+}

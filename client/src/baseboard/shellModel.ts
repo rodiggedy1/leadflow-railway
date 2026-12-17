@@ -15,7 +15,7 @@ export const BB_NAV_ITEMS: readonly BbNavItem[] = [
   { key: "calls", label: "Calls", href: "/admin/calls-board", icon: "calls" },
   { key: "emails", label: "Emails", href: "/admin/emails-board", icon: "emails" },
   { key: "schedule", label: "Schedule", href: "/admin/schedule-board", icon: "schedule" },
-  { key: "bookings", label: "Bookings", href: "/admin/bookings", icon: "bookings" },
+  { key: "bookings", label: "Bookings", href: "/admin/bookings-board", icon: "bookings" },
   { key: "invoices", label: "Invoices", href: "/admin/invoices/collect", icon: "invoices" },
   { key: "payroll", label: "Payroll", href: "/admin/payroll-summary-live", icon: "payroll" },
 ] as const;

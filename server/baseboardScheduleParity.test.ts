@@ -14,7 +14,7 @@ const SMART = read("client/src/components/ScheduleSmartCards.tsx");
 const MAP = read("client/src/components/LeadflowScheduleMap.tsx");
 const HISTORY = read("client/src/components/ScheduleClientHistory.tsx");
 const PARITY = read("docs/claude/baseboard/PARITY.md");
-const SCHEDULE_SECTION = PARITY.slice(PARITY.indexOf("## Schedule ("));
+const SCHEDULE_SECTION = PARITY.slice(PARITY.indexOf("## Schedule ("), PARITY.indexOf("## Bookings ("));
 
 const DRAWER = "<ClientDrawer job={selectedJob} teams={teams} onClose={() => setSelectedJob(null)} onRaiseIssue={setIssueJob} />";
 const DB_DRAWER = "<DetailDrawer job={selected} close={() => setSelected(null)} unread={unreadJobIds.has(selected.id)} markRead={markRead} />";

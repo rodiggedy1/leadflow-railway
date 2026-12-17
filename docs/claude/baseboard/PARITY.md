@@ -267,3 +267,52 @@ no booking form of its own (bookings are made in Bookings), and it has no one-ti
 Recurring and Move In/Out). The prototype's sample map and sample portraits are replaced by the real route map and
 the real customer drawer. The customer drawer's "Text customer" button does nothing on the old page either (texts are
 sent from Inbox); it is kept exactly as it was.
+
+## Bookings (`/admin/bookings-board`)
+
+**Replaces:** the live Bookings page (`/admin/bookings`, `BookingsCRMExactLive.tsx`). The sidebar's Bookings link now
+opens this page. The old page is unchanged and still works.
+**Data:** the same `NativeBookingsWorkspace` as the old page (`bookings.list`, `bookings.dayAppointments`,
+`bookings.teams`, `bookingFunnel.list`, `bookings.staffRequests`, `leadflowJobs.list`, `leadflowJobs.importStatus`,
+and the drawer's own lookups). The list rows, search, date picker, filters menu, Cancelled panel, booking drawer and
+every popup (cancel, reinstate, book again, reclean, photos) are the old page's own components with the same
+settings, so every action runs the same code; only the layout and colours change.
+**Tests:**
+- `server/baseboardBookingsParity.test.ts`
+- `server/baseboardBookings.test.ts`: route, sidebar link, page permission, helper rules, styles kept inside Baseboard.
+
+In this section "Kept" means: on the old Bookings page and still on the new page. "Added" means new on this page.
+
+| Function | Status |
+|---|---|
+| New booking button (opens the internal booking form) | Kept |
+| Refresh team & card details from Launch27 | Kept |
+| Import next 30 days (off once the first import is done) | Kept |
+| Tabs Bookings, Leads, Quotes and Cancelled | Kept |
+| Sync the selected day with Launch27 | Kept |
+| Cancel selected booking | Kept |
+| Cancelled list: open a booking or reinstate it | Kept |
+| Day buttons around the selected date and the month calendar | Kept |
+| Counts: bookings, teams assigned, cards on file, revenue | Kept |
+| Search all bookings (book again and reclean from a result) | Kept |
+| Status filters All, Confirmed, Needs attention and Completed | Kept |
+| Filters menu: show skipped and cancelled appointments | Kept |
+| Import and refresh notices and errors | Kept |
+| Loading, error and empty list states | Kept |
+| Booking rows: time or arrival window, status dot, customer, address, service, home, frequency, source, team, payment, total | Kept |
+| Booking drawer: Overview, Appointments, Payments, Notes, Field management and Activity | Kept |
+| Drawer actions: reschedule, edit price, edit details, extras, frequency, team, Save changes | Kept |
+| Drawer actions: book again, reclean, move to LeadFlow, skip or unassign a visit, reinstate, cancel booking | Kept |
+| Payments: card link, pre-authorize and charge each appointment, team payout | Kept |
+| Before and after photos open full size | Kept |
+| Cancel, reinstate and book again popups | Kept |
+| The list refreshes by itself when a booking changes | Kept |
+| Previous day and next day arrows | Added |
+| Today button | Added |
+| Count of rows shown under the list | Added |
+
+### Not built
+
+The old page's left menu only showed pictures of links and did nothing; the Baseboard sidebar replaces it. The old
+page also contained a "New booking" pop-up and a "New quote" pop-up that could never be opened (nothing set them to
+open); New booking still opens the internal booking form, exactly as before.

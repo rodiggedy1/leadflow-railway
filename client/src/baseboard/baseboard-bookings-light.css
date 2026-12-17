@@ -1,0 +1,806 @@
+/* Baseboard Bookings, light colours for the old Bookings drawer, popups, search, date picker and Cancelled panel
+   (owner, 2026-12-17: "everything gets the light Baseboard look"). Generated from the colour rules of the old Bookings
+   CSS files listed below: each dark colour is replaced by its light Baseboard equivalent and every selector is scoped
+   under .bb-root .bb-book, so the old /admin/bookings page keeps its own look. Only colours are set here; sizes and
+   layout come from the original files. */
+
+/* ── from pages/operations-crm-review.css ── */
+.bb-root .bb-book .operations-crm-review { --ocr-bg: #fcfdfc; --ocr-panel: #fbfbfb; --ocr-raised: #f7f8f6; --ocr-border: #eaece9; --ocr-muted: #8a9588; --ocr-subtle: #d7dcd5; --ocr-text: #2b2f2a; }
+.bb-root .bb-book .ocr-sidebar { background: #fbfbfb; box-shadow: inset -1px 0 rgba(28, 40, 32, 0.35); }
+.bb-root .bb-book .ocr-brand { border-bottom: 1px solid #edeeec; background: #fbfbfb; }
+.bb-root .bb-book .ocr-brand strong { color: #232622; }
+.bb-root .bb-book .ocr-brand span { color: #889385; }
+.bb-root .bb-book .ocr-nav-primary, .bb-root .bb-book .ocr-nav-group { border-bottom: 1px solid #edeeec; }
+.bb-root .bb-book .ocr-nav-primary button, .bb-root .bb-book .ocr-nav-group button, .bb-root .bb-book .ocr-nav-utility > button { color: #889385; }
+.bb-root .bb-book .ocr-nav-primary button:hover, .bb-root .bb-book .ocr-nav-group button:hover, .bb-root .bb-book .ocr-nav-utility > button:hover { color: #232622; background: #f7f8f7; }
+.bb-root .bb-book .ocr-nav-primary button.is-active, .bb-root .bb-book .ocr-nav-group button.is-active { color: #232622; background: #f3f4f2; box-shadow: 0 0 0 1px rgba(28, 40, 32, 0.14), inset 0 1px 0 rgba(28, 40, 32, 0.02), inset 0 0 0 1px rgba(28, 40, 32, 0.012); }
+.bb-root .bb-book .ocr-nav-primary button b { background: #f0f1ef; color: #555e53; }
+.bb-root .bb-book .ocr-nav-group p { color: #313630; }
+.bb-root .bb-book .dot-yellow { background: #f3e3c8; }
+.bb-root .bb-book .dot-pink { background: #c4503f; }
+.bb-root .bb-book .dot-violet { background: #315d43; }
+.bb-root .bb-book .ocr-nav-utility { border-top: 1px solid #edeeec; background: #fbfbfb; }
+.bb-root .bb-book .ocr-sidebar-footer { border-top: 1px solid #edeeec; background: #fbfbfb; }
+.bb-root .bb-book .ocr-trial strong { color: #232622; }
+.bb-root .bb-book .ocr-trial span { color: #889385; }
+.bb-root .bb-book .ocr-trial button { background: #f3f4f2; box-shadow: 0 0 0 1px rgba(28, 40, 32, 0.14), inset 0 1px 0 rgba(28, 40, 32, 0.02), inset 0 0 0 1px rgba(28, 40, 32, 0.012); color: #232622; }
+.bb-root .bb-book .ocr-workspace { background: #fcfcfc; }
+.bb-root .bb-book .ocr-header { border-bottom: 1px solid #edeeec; }
+.bb-root .bb-book .ocr-page-title h1 { color: #232622; }
+.bb-root .bb-book .ocr-page-title span { color: #555e53; background: #f8f9f8; box-shadow: 0 0 0 1px rgba(28, 40, 32, 0.14), inset 0 1px 0 rgba(28, 40, 32, 0.02), inset 0 0 0 1px rgba(28, 40, 32, 0.012); }
+.bb-root .bb-book .ocr-page-title i { background: #2f8a5f; }
+.bb-root .bb-book .ocr-header-actions > button { background: #f8f9f8; box-shadow: 0 0 0 1px rgba(28, 40, 32, 0.14), inset 0 1px 0 rgba(28, 40, 32, 0.02), inset 0 0 0 1px rgba(28, 40, 32, 0.012); }
+.bb-root .bb-book .ocr-header-actions > button:not(.ocr-profile) { color: #232622; }
+.bb-root .bb-book .ocr-header-actions > button:hover { background: #f3f4f2; }
+.bb-root .bb-book .ocr-header-actions .has-notification::after { background: #c4503f; border: 1px solid #edeeec; }
+.bb-root .bb-book .ocr-profile { color: #232622; }
+.bb-root .bb-book .ocr-profile > i, .bb-root .bb-book .ocr-owner > i { color: #ffffff; background: linear-gradient(135deg, #c4503f, #315d43); }
+.bb-root .bb-book .ocr-tabs { border-bottom: 1px solid #edeeec; }
+.bb-root .bb-book .operations-crm-review .ocr-tabs button { color: #889385; }
+.bb-root .bb-book .ocr-tabs button:hover { color: #535c51; }
+.bb-root .bb-book .ocr-tabs button.is-active { color: #232622; border-bottom-color: #d8dbd6; }
+.bb-root .bb-book .ocr-toolbar { border-bottom: 1px solid #edeeec; }
+.bb-root .bb-book .operations-crm-review .ocr-filter { background: #f8f9f8; box-shadow: 0 0 0 1px rgba(28, 40, 32, 0.14), inset 0 1px 0 rgba(28, 40, 32, 0.02), inset 0 0 0 1px rgba(28, 40, 32, 0.012); color: #232622; }
+.bb-root .bb-book .ocr-filter:hover { background: #f3f4f2; }
+.bb-root .bb-book .operations-crm-review .ocr-filter-label { color: #889385; border-right: 1px solid rgba(36, 52, 42, 0.096); }
+.bb-root .bb-book .operations-crm-review .ocr-filter strong { color: #232622; }
+.bb-root .bb-book .ocr-filter svg { color: #889385; }
+.bb-root .bb-book .ocr-filter-note { color: #50594e; border: 1px solid #e1e4e0; background: #f5f6f4; box-shadow: 0 12px 24px rgba(28, 40, 32, 0.105); }
+.bb-root .bb-book .ocr-export { color: #232622; background: #f8f9f8; box-shadow: 0 0 0 1px rgba(28, 40, 32, 0.14), inset 0 1px 0 rgba(28, 40, 32, 0.02), inset 0 0 0 1px rgba(28, 40, 32, 0.012); }
+.bb-root .bb-book .ocr-new-company { color: #ffffff; background: #315d43; box-shadow: 0 4px 4px rgba(28, 40, 32, 0.112), inset 0 1px rgba(28, 40, 32, 0.048); }
+.bb-root .bb-book .ocr-table thead { background: #fbfcfb; }
+.bb-root .bb-book .ocr-table th { color: #889385; border-bottom: 1px solid #ebedea; }
+.bb-root .bb-book .ocr-table td { border-bottom: 1px solid #eceeeb; color: #424941; }
+.bb-root .bb-book .ocr-table tbody tr:hover { background: #f9f9f8; }
+.bb-root .bb-book .ocr-table tbody tr.is-selected { background: rgba(72, 120, 92, 0.09); }
+.bb-root .bb-book .ocr-checkbox { border: 1px solid #d9ddd7; background: #fafbfa; color: #20231f; }
+.bb-root .bb-book .ocr-checkbox.is-selected { border-color: #48785c; background: #315d43; }
+.bb-root .bb-book .ocr-company button { color: #2e322d; }
+.bb-root .bb-book .ocr-pill-blue { color: #30573d; background: rgba(72, 120, 92, 0.2); border-color: rgba(72, 120, 92, 0.588); }
+.bb-root .bb-book .ocr-pill-green { color: #2f7a55; background: rgba(47, 122, 85, 0.21); border-color: rgba(47, 122, 85, 0.56); }
+.bb-root .bb-book .ocr-pill-amber { color: #9a6326; background: rgba(196, 140, 60, 0.2); border-color: rgba(196, 140, 60, 0.63); }
+.bb-root .bb-book .ocr-pill-orange { color: #9a6326; background: rgba(196, 140, 60, 0.2); border-color: rgba(196, 140, 60, 0.588); }
+.bb-root .bb-book .ocr-pill-rose { color: #b0463b; background: rgba(196, 80, 64, 0.2); border-color: rgba(196, 80, 64, 0.588); }
+.bb-root .bb-book .ocr-pill-violet { color: #30573d; background: rgba(72, 120, 92, 0.22); border-color: rgba(72, 120, 92, 0.644); }
+.bb-root .bb-book .ocr-pill-more { color: #646f62; background: #f3f4f3; border-color: #e4e6e3; }
+.bb-root .bb-book .ocr-owner { color: #40463e; }
+.bb-root .bb-book .ocr-owner > i { border: 1px solid rgba(36, 52, 42, 0.276); }
+.bb-root .bb-book .ocr-owner:hover span { color: #20231f; }
+.bb-root .bb-book .ocr-money { color: #30352f !important; }
+.bb-root .bb-book .ocr-money span { color: #889385; }
+.bb-root .bb-book .ocr-probability-bars span { background: #eceeeb; }
+.bb-root .bb-book .ocr-probability-bars .tone-0 { background: #c4503f; }
+.bb-root .bb-book .ocr-probability-bars .tone-1 { background: #f3e3c8; }
+.bb-root .bb-book .ocr-probability-bars .tone-2 { background: #f3e3c8; }
+.bb-root .bb-book .ocr-probability-bars .tone-3 { background: #2f8a5f; }
+.bb-root .bb-book .ocr-probability strong { color: #3e443d; }
+.bb-root .bb-book .ocr-activity-bars span { background: #2f8a5f; }
+.bb-root .bb-book .ocr-activity-bars span:nth-child(3n) { background: #e8f3ec; }
+.bb-root .bb-book .ocr-interaction { color: #545d52; }
+.bb-root .bb-book .ocr-interaction svg { color: #849082; }
+.bb-root .bb-book .ocr-interaction i { background: #e7e9e5; }
+.bb-root .bb-book .ocr-interaction strong { color: #6c786a; }
+.bb-root .bb-book .ocr-overflow { color: #727e70; }
+.bb-root .bb-book .ocr-overflow:hover { color: #20231f; background: #f3f4f3; }
+.bb-root .bb-book .ocr-calculation-footer { border-top: 1px solid #e8eae7; background: #fafaf9; color: #889385; }
+.bb-root .bb-book .ocr-calculation-footer > div, .bb-root .bb-book .ocr-calculation-footer > button { border-right: 1px solid #eaece9; }
+.bb-root .bb-book .ocr-calculation-footer strong { color: #5c665a; }
+.bb-root .bb-book .ocr-calculation-footer button:hover { background: #f5f6f5; color: #4c534a; }
+.bb-root .bb-book .ocr-drawer-backdrop { background: rgba(30, 40, 34, 0.3); }
+.bb-root .bb-book .ocr-detail-drawer { border-left: 1px solid #e5e7e4; background: #fcfcfc; color: #232622; box-shadow: -22px 0 46px rgba(28, 40, 32, 0.105); }
+.bb-root .bb-book .ocr-detail-drawer-header { border-bottom: 1px solid #e5e7e4; }
+.bb-root .bb-book .ocr-detail-drawer-header button { color: #889385; }
+.bb-root .bb-book .ocr-detail-drawer-header button:hover { color: #232622; background: rgba(36, 52, 42, 0.06); }
+.bb-root .bb-book .ocr-detail-identity { border-bottom: 1px solid #e5e7e4; }
+.bb-root .bb-book .ocr-detail-company-mark { color: #2b2f2a; background: #f3f4f3; box-shadow: inset 0 1px rgba(28, 40, 32, 0.012), 0 5px 11px rgba(28, 40, 32, 0.07); }
+.bb-root .bb-book .ocr-detail-identity h2 { color: #232622; }
+.bb-root .bb-book .ocr-detail-section { border-bottom: 1px solid #e5e7e4; }
+.bb-root .bb-book .ocr-detail-section h3 { color: #232622; }
+.bb-root .bb-book .ocr-detail-contact { color: #232622; }
+.bb-root .bb-book .ocr-detail-contact > i { border: 2px solid #edeeec; color: #20231f; box-shadow: 0 0 0 1px rgba(28, 40, 32, 0.35); }
+.bb-root .bb-book .ocr-detail-contact span { color: #343933; }
+.bb-root .bb-book .ocr-detail-contact span svg { color: #6c786a; }
+.bb-root .bb-book .ocr-detail-probability { color: #232622; }
+.bb-root .bb-book .ocr-detail-pipeline > p, .bb-root .bb-book .ocr-detail-activity > p { color: #798677; }
+.bb-root .bb-book .ocr-detail-health-list > div > div { color: #292d28; }
+.bb-root .bb-book .ocr-detail-health-bar i { border: 1px solid #e2e5e1; background: #f3f4f2; }
+.bb-root .bb-book .ocr-detail-health-bar i.is-filled.is-coral { border-color: #d27a6c; background: #c4503f; }
+.bb-root .bb-book .ocr-detail-health-bar i.is-filled.is-amber { border-color: #d2a464; background: #f3e3c8; }
+.bb-root .bb-book .ocr-detail-health-bar i.is-filled.is-mint { border-color: #5a9d7a; background: #2f8a5f; }
+.bb-root .bb-book .ocr-detail-section-heading button { background: #f6f7f5; box-shadow: 0 0 0 1px rgba(28, 40, 32, 0.35); color: #232622; }
+.bb-root .bb-book .ocr-detail-section-heading button svg { color: #889385; }
+.bb-root .bb-book .ocr-detail-activity-total > strong { color: #232622; }
+.bb-root .bb-book .ocr-detail-sparkline i { background: #2f8a5f; }
+.bb-root .bb-book .ocr-detail-sparkline i:nth-child(3n) { background: #e8f3ec; }
+.bb-root .bb-book .ocr-detail-stat-grid > div { border: 1px solid #e5e7e3; background: #fbfbfa; }
+.bb-root .bb-book .ocr-detail-stat-grid span { color: #6e7a6c; }
+.bb-root .bb-book .ocr-detail-stat-grid span svg { color: #646f62; }
+.bb-root .bb-book .ocr-detail-stat-grid strong { color: #2b2f2a; }
+.bb-root .bb-book .ocr-detail-scorecard article { border: 1px solid #e7e9e6; background: #f7f8f7; }
+.bb-root .bb-book .ocr-detail-scorecard article > strong { color: #232622; }
+.bb-root .bb-book .ocr-detail-scorecard article p { color: #7a8778; }
+.bb-root .bb-book .ocr-detail-scorecard article footer { color: #464d45; }
+.bb-root .bb-book .ocr-detail-scorecard article footer i { color: #20231f; }
+.bb-root .bb-book .ocr-detail-scorecard article em { color: #8b9689; }
+.bb-root .bb-book .ocr-detail-scorecard article b span { color: #2f7a55; }
+.bb-root .bb-book .ocr-detail-drawer-footer { border-top: 1px solid #e5e7e4; background: #fcfcfc; }
+.bb-root .bb-book .ocr-detail-drawer-footer > a { color: #232622; }
+.bb-root .bb-book .ocr-detail-drawer-footer button { background: #f6f7f5; box-shadow: 0 0 0 1px rgba(28, 40, 32, 0.35); color: #232622; }
+.bb-root .bb-book .ocr-detail-drawer-footer .ocr-detail-save { background: #315d43; box-shadow: 0 4px 4px rgba(28, 40, 32, 0.112), inset 0 1px rgba(28, 40, 32, 0.048); }
+.bb-root .bb-book .ocr-detail-drawer-footer button:hover { background: #f2f3f1; }
+.bb-root .bb-book .ocr-detail-drawer-footer .ocr-detail-save:hover { background: #315d43; }
+@media (max-width: 760px) {
+  .bb-root .bb-book .ocr-sidebar { border-bottom: 1px solid #ebedea; }
+  .bb-root .bb-book .ocr-calculation-footer > div, .bb-root .bb-book .ocr-calculation-footer > button { border-bottom: 1px solid #ecedeb; }
+}
+
+/* ── from pages/bookings-crm-review.css ── */
+.bb-root .bb-book .bcr-full-workspace { --bcr-line: #e9ebe8; --bcr-soft: #8b9689; --bcr-copy: #2a2e29; --bcr-panel: #f9f9f8; }
+.bb-root .bb-book .bcr-full-workspace .ocr-workspace { background: #fcfcfc; }
+.bb-root .bb-book .bcr-page-intro p { color: #b0463b; }
+.bb-root .bb-book .bcr-page-intro > span { color: #8d988b; }
+.bb-root .bb-book .bcr-header-actions button { border: 1px solid #e7e9e6; background: #f7f8f7; color: #434a42; }
+.bb-root .bb-book .bcr-header-actions button:hover { border-color: #dbded9; background: #f3f4f3; }
+.bb-root .bb-book .bcr-header-actions .bcr-new-booking { background: linear-gradient(135deg,#315d43,#315d43); color: #ffffff; box-shadow: inset 0 1px rgba(28, 40, 32, 0.048), 0 5px 12px rgba(72, 120, 92, 0.12); }
+.bb-root .bb-book .bcr-inline-action { border: 1px solid #e6e8e5; background: #f7f8f7; color: #4c534a; }
+.bb-root .bb-book .bcr-inline-action:hover, .bb-root .bb-book .bcr-filter-button:hover { background: #f3f4f3; }
+.bb-root .bb-book .bcr-date-rail > button { color: #7f8b7d; }
+.bb-root .bb-book .bcr-date-rail > button:hover { background: #f7f8f6; }
+.bb-root .bb-book .bcr-date-rail > button strong { color: #424941; }
+.bb-root .bb-book .bcr-date-rail > button.date-active { background: #f5f6f4; color: #2e322d; }
+.bb-root .bb-book .bcr-date-rail > button.date-active strong { color: #20231f; }
+.bb-root .bb-book .bcr-date-rail > button.date-active i { background: #315d43; }
+.bb-root .bb-book .bcr-date-rail label { border: 1px solid #e7e9e6; color: #6e7a6c; }
+.bb-root .bb-book .bcr-date-rail input { color: #6d796b; }
+.bb-root .bb-book .bcr-metric-row article { border: 1px solid #e9ebe8; background: #f9faf9; }
+.bb-root .bb-book .bcr-metric-icon.coral { color: #b0463b; background: rgba(196, 80, 64, 0.15); }
+.bb-root .bb-book .bcr-metric-icon.violet { color: #30573d; background: rgba(72, 120, 92, 0.15); }
+.bb-root .bb-book .bcr-metric-icon.green { color: #2f7a55; background: rgba(47, 122, 85, 0.14); }
+.bb-root .bb-book .bcr-metric-icon.gold { color: #9a6326; background: rgba(196, 140, 60, 0.15); }
+.bb-root .bb-book .bcr-metric-row small { color: #889385; }
+.bb-root .bb-book .bcr-metric-row strong { color: #292d28; }
+.bb-root .bb-book .bcr-metric-row em { color: #8e998c; }
+.bb-root .bb-book .bcr-metric-row p { color: #899487; }
+.bb-root .bb-book .bcr-search-box { border: 1px solid #e7e9e6; background: #f9f9f8; color: #889385; }
+.bb-root .bb-book .bcr-search-box input { color: #2f342e; }
+.bb-root .bb-book .bcr-search-box input::placeholder { color: #889385; }
+.bb-root .bb-book .bcr-status-tabs { border: 1px solid #e7e9e6; background: #f8f9f8; }
+.bb-root .bb-book .bcr-status-tabs button { border-right: 1px solid #e7e9e6; color: #828e80; }
+.bb-root .bb-book .bcr-status-tabs button.active { background: #f2f3f1; color: #20231f; }
+.bb-root .bb-book .bcr-filter-button { border: 1px solid #e6e8e5; background: #f7f8f7; color: #495047; }
+.bb-root .bb-book .bcr-static-notice { border: 1px solid rgba(72, 120, 92, 0.63); background: rgba(72, 120, 92, 0.1); color: #30573d; }
+.bb-root .bb-book .bcr-booking-list { border: 1px solid #e8eae7; background: #fafbfa; }
+.bb-root .bb-book .bcr-booking-list-head { border-bottom: 1px solid #e8eae7; color: #889385; }
+.bb-root .bb-book .bcr-booking-row { border-bottom: 1px solid #ebedea; color: #40463e; }
+.bb-root .bb-book .bcr-booking-row:hover { background: #f7f8f7; }
+.bb-root .bb-book .bcr-booking-row.selected { background: rgba(72, 120, 92, 0.1); box-shadow: inset 2px 0 rgba(72, 120, 92, 0.6); }
+.bb-root .bb-book .bcr-booking-row.needs-attention { box-shadow: inset 2px 0 rgba(196, 140, 60, 0.6); }
+.bb-root .bb-book .bcr-booking-row.selected.needs-attention { box-shadow: inset 2px 0 rgba(196, 140, 60, 0.6); }
+.bb-root .bb-book .bcr-customer-cell > b { color: #2f342e; }
+.bb-root .bb-book .bcr-status-dot { background: #2f8a5f; }
+.bb-root .bb-book .bcr-status-dot.attention { background: #f3e3c8; }
+.bb-root .bb-book .bcr-customer-cell strong, .bb-root .bb-book .bcr-team-cell strong { color: #2e322d; }
+.bb-root .bb-book .bcr-customer-cell small, .bb-root .bb-book .bcr-team-cell small { color: #889385; }
+.bb-root .bb-book .bcr-service-cell strong { color: #3f453e; }
+.bb-root .bb-book .bcr-service-cell small { color: #889385; }
+.bb-root .bb-book .bcr-service-cell em { color: #30573d; }
+.bb-root .bb-book .bcr-team-cell > i { background: #eff0ee; color: #555e53; }
+.bb-root .bb-book .bcr-payment-ok, .bb-root .bb-book .bcr-payment-missing { color: #596357; }
+.bb-root .bb-book .bcr-payment-missing { color: #9a6326; }
+.bb-root .bb-book .bcr-row-price { color: #292d28; }
+.bb-root .bb-book .bcr-booking-row > svg { color: #889385; }
+.bb-root .bb-book .bcr-empty-day { color: #889385; }
+.bb-root .bb-book .bcr-empty-day h3 { color: #3f453e; }
+.bb-root .bb-book .bcr-empty-day p { color: #889385; }
+.bb-root .bb-book .bcr-workspace-detail-header { border-bottom: 1px solid #e5e7e4; }
+.bb-root .bb-book .bcr-workspace-detail-header small, .bb-root .bb-book .bcr-editor-section > small, .bb-root .bb-book .bcr-detail-summary small { color: #889385; }
+.bb-root .bb-book .bcr-workspace-detail-header h2 { color: #292d28; }
+.bb-root .bb-book .bcr-workspace-detail-header > button { color: #919b8f; }
+.bb-root .bb-book .bcr-workspace-detail-header > button:hover { background: #f5f6f4; color: #20231f; }
+.bb-root .bb-book .bcr-detail-status { background: rgba(47, 122, 85, 0.2); color: #586257; }
+.bb-root .bb-book .bcr-detail-status.attention { background: rgba(196, 140, 60, 0.18); color: #9a6326; }
+.bb-root .bb-book .bcr-detail-status.payment { background: rgba(196, 140, 60, 0.18); color: #9a6326; }
+.bb-root .bb-book .bcr-detail-summary { border-bottom: 1px solid #e5e7e4; }
+.bb-root .bb-book .bcr-detail-summary > div { color: #727e70; }
+.bb-root .bb-book .bcr-detail-summary strong { color: #323731; }
+.bb-root .bb-book .bcr-editor-section { border-bottom: 1px solid #e5e7e4; }
+.bb-root .bb-book .bcr-section-title h3, .bb-root .bb-book .bcr-photo-review-title h3 { color: #2d312c; }
+.bb-root .bb-book .bcr-section-title > strong { color: #262a25; }
+.bb-root .bb-book .bcr-home-line { color: #6d796b; }
+.bb-root .bb-book .bcr-selected-extras button { border: 1px solid #e5e7e3; background: #f5f6f4; color: #5b6559; }
+.bb-root .bb-book .bcr-choice-grid button { border: 1px solid #e5e7e3; background: #f7f8f7; color: #707c6e; }
+.bb-root .bb-book .bcr-choice-grid button.choice-active { border-color: #48785c; background: rgba(72, 120, 92, 0.16); color: #343933; }
+.bb-root .bb-book .bcr-editor-hint { color: #889385; }
+.bb-root .bb-book .bcr-team-option { border: 1px solid #e5e7e3; background: #f7f8f7; }
+.bb-root .bb-book .bcr-team-option i { background: #ebedea; color: #4b5249; }
+.bb-root .bb-book .bcr-team-option strong { color: #2f342e; }
+.bb-root .bb-book .bcr-team-option small { color: #919b8f; }
+.bb-root .bb-book .bcr-card-panel { border: 1px solid rgba(47, 122, 85, 0.476); background: rgba(47, 122, 85, 0.12); color: #2f7a55; }
+.bb-root .bb-book .bcr-card-panel.missing { border-color: rgba(196, 140, 60, 0.476); background: rgba(196, 140, 60, 0.12); color: #9a6326; }
+.bb-root .bb-book .bcr-card-panel strong { color: #363b35; }
+.bb-root .bb-book .bcr-card-panel p { color: #849082; }
+.bb-root .bb-book .bcr-photo-review-title > svg { color: #879285; }
+.bb-root .bb-book .bcr-photo-review-title p { color: #919b8f; }
+.bb-root .bb-book .bcr-photo-group { border: 1px solid #e5e8e4; }
+.bb-root .bb-book .bcr-photo-group.after { border-color: rgba(47, 122, 85, 0.532); }
+.bb-root .bb-book .bcr-photo-group header { border-bottom: 1px solid #e8eae6; background: #f7f8f7; }
+.bb-root .bb-book .bcr-photo-group header strong { color: #3e443d; }
+.bb-root .bb-book .bcr-photo-group header span, .bb-root .bb-book .bcr-photo-group header small { color: #919b8f; }
+.bb-root .bb-book .bcr-photo-thumb b, .bb-root .bb-book .bcr-photo-thumb em { color: #20231f; text-shadow: 0 1px 3px rgba(28, 40, 32, 0.35); }
+.bb-root .bb-book .bcr-customer-actions > button, .bb-root .bb-book .bcr-customer-actions > div > button { border: 1px solid #e5e7e3; background: #f6f7f5; color: #424941; }
+.bb-root .bb-book .bcr-editor-section textarea { border: 1px solid #e5e8e4; background: #f9f9f8; color: #5d675b; }
+.bb-root .bb-book .bcr-request-actions label { border: 1px solid #e5e8e4; color: #5e685c; }
+.bb-root .bb-book .bcr-request-actions input { color: #4e564d; }
+.bb-root .bb-book .bcr-workspace-detail-footer { border-top: 1px solid #e5e7e4; background: #fbfcfb; }
+.bb-root .bb-book .bcr-workspace-detail-footer button { border: 1px solid #e2e4e0; background: #f4f5f3; color: #353a34; }
+.bb-root .bb-book .bcr-workspace-detail-footer .bcr-cancel-booking { border-color: rgba(196, 80, 64, 0.7); background: rgba(196, 80, 64, 0.16); color: #b0463b; }
+.bb-root .bb-book .bcr-workspace-detail-footer .bcr-save-changes { background: linear-gradient(135deg,#315d43,#315d43); color: #ffffff; box-shadow: inset 0 1px rgba(28, 40, 32, 0.044); }
+.bb-root .bb-book .bcr-photo-lightbox { background: rgba(30, 40, 34, 0.445); }
+.bb-root .bb-book .bcr-photo-lightbox header { color: #30352f; }
+.bb-root .bb-book .bcr-photo-lightbox header a { color: #353a34; }
+.bb-root .bb-book .bcr-photo-lightbox header button, .bb-root .bb-book .bcr-photo-lightbox > button { color: #292d28; }
+.bb-root .bb-book .bcr-photo-full { border: 1px solid #dee1dc; box-shadow: 0 26px 80px rgba(28, 40, 32, 0.35); color: #20231f; text-shadow: 0 1px 3px rgba(28, 40, 32, 0.35); }
+
+/* ── from pages/bookings-crm-exact-live.css ── */
+.bb-root .bb-book .booking-crm-review .bcr-live-notice { border: 1px solid rgba(72, 120, 92, 0.63); background: rgba(72, 120, 92, 0.1); color: #30573d; }
+.bb-root .bb-book .booking-crm-review .bcr-photo-review-empty { border: 1px dashed #e1e4e0; color: #919b8f; }
+.bb-root .bb-book .booking-crm-review .bcr-photo-review-empty.error { color: #b0463b; border-color: rgba(196, 80, 64, 0.63); background: rgba(196, 80, 64, 0.1); }
+.bb-root .bb-book .booking-crm-review .bcr-photo-full { background: #fefefe; }
+.bb-root .bb-book .booking-crm-review .bcr-card-panel small { color: #b0463b; }
+.bb-root .bb-book .booking-crm-review .bcr-signoff-not-home { border: 1px solid rgba(196, 140, 60, 0.504); background: rgba(196, 140, 60, 0.12); color: #9a6326; }
+.bb-root .bb-book .booking-crm-review .bcr-signoff-summary > div { border: 1px solid #e6e8e5; background: #f9f9f8; }
+.bb-root .bb-book .booking-crm-review .bcr-signoff-summary small { color: #889385; }
+.bb-root .bb-book .booking-crm-review .bcr-signoff-summary p { color: #5d675b; }
+.bb-root .bb-book .booking-crm-review .bcr-signoff-summary img { background: #ffffff; }
+.bb-root .bb-book .booking-crm-review .bcr-signoff-response.great { color: #2f7a55; }
+.bb-root .bb-book .booking-crm-review .bcr-signoff-response.touchup { color: #9a6326; }
+.bb-root .bb-book .booking-crm-review .bcr-signoff-response.issue { color: #b0463b; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-section { border: 1px solid #d7dbd6; background: linear-gradient(135deg, #f5f6f4, #f8f9f8); }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-heading h3 { color: #282d28; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-heading h3 svg { color: #30573d; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-heading p, .bb-root .bb-book .booking-crm-review .bcr-payroll-muted { color: #677265; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-heading > button { color: #262a25; border: 1px solid #48785c; background: #e8ebe7; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-total { border: 1px solid #dcdfda; background: rgba(30, 40, 34, 0.16); }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-total > span, .bb-root .bb-book .booking-crm-review .bcr-payroll-history > span { color: #5e685c; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-total b { color: #232622; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-total small { color: #4e564c; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-form label { color: #525b50; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-form input, .bb-root .bb-book .booking-crm-review .bcr-payroll-form textarea { color: #232722; border: 1px solid #d5d9d3; background: #fbfcfb; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-form > p { color: #40473f; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-form > div button { color: #3a4039; border: 1px solid #daddd8; background: #f2f4f2; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-form > div button:last-child { color: #ffffff; border-color: #48785c; background: #315d43; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-history { border-top: 1px solid #dde1dc; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-history article > b.is-positive { color: #2f7a55; background: #f1f3f1; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-history article > b.is-negative { color: #b0463b; background: #ebedea; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-history p { color: #333832; }
+.bb-root .bb-book .booking-crm-review .bcr-payroll-history small { color: #748071; }
+.bb-root .bb-book .booking-crm-review .bcr-team-assignment-picker { border: 1px solid #dcdfda; background: linear-gradient(135deg, #f6f7f6, #f8f9f8); }
+.bb-root .bb-book .booking-crm-review .bcr-team-assignment-picker i { border: 1px solid rgba(36, 52, 42, 0.276); color: #20231f; }
+.bb-root .bb-book .booking-crm-review .bcr-team-assignment-picker strong { color: #282d28; }
+.bb-root .bb-book .booking-crm-review .bcr-team-assignment-picker small { color: #6a7568; }
+.bb-root .bb-book .booking-crm-review .bcr-team-assignment-picker select { border: 1px solid #d5d9d3; background: #fbfcfb; color: #232722; }
+.bb-root .bb-book .booking-crm-review .bcr-team-assignment-picker select:hover:not(:disabled), .bb-root .bb-book .booking-crm-review .bcr-team-assignment-picker select:focus-visible { border-color: #48785c; box-shadow: 0 0 0 3px rgba(72, 120, 92, 0.096); }
+.bb-root .bb-book .booking-crm-review .bcr-booking-commercial-editor { border: 1px solid #dcdfda; background: linear-gradient(135deg, #f6f7f6, #f8f9f8); }
+.bb-root .bb-book .booking-crm-review .bcr-booking-commercial-editor .bcr-section-title > span { color: #6a7568; }
+.bb-root .bb-book .booking-crm-review .bcr-extra-editor-item { border: 1px solid #e4e6e2; background: rgba(30, 40, 34, 0.125); }
+.bb-root .bb-book .booking-crm-review .bcr-extra-editor-item.selected { border-color: #48785c; background: rgba(72, 120, 92, 0.14); }
+.bb-root .bb-book .booking-crm-review .bcr-extra-editor-item strong { color: #2d322c; }
+.bb-root .bb-book .booking-crm-review .bcr-extra-editor-item small { color: #6a7568; }
+.bb-root .bb-book .booking-crm-review .bcr-extra-stepper { border: 1px solid #d7dad5; background: #fbfcfb; }
+.bb-root .bb-book .booking-crm-review .bcr-extra-stepper button { color: #333832; }
+.bb-root .bb-book .booking-crm-review .bcr-extra-stepper button:hover:not(:disabled) { background: #ebedea; }
+.bb-root .bb-book .booking-crm-review .bcr-extra-stepper b { color: #232722; }
+.bb-root .bb-book .booking-crm-review .bcr-booking-price-input, .bb-root .bb-book .booking-crm-review .bcr-booking-company-notes { color: #525b50; }
+.bb-root .bb-book .booking-crm-review .bcr-booking-price-input input, .bb-root .bb-book .booking-crm-review .bcr-booking-company-notes textarea { color: #232722; border: 1px solid #d5d9d3; background: #fbfcfb; }
+.bb-root .bb-book .booking-crm-review .bcr-booking-price-input input:focus-visible, .bb-root .bb-book .booking-crm-review .bcr-booking-company-notes textarea:focus-visible { border-color: #48785c; box-shadow: 0 0 0 3px rgba(72, 120, 92, 0.096); }
+.bb-root .bb-book .booking-crm-review .bcr-commercial-actions { background: linear-gradient(to bottom, rgba(30, 40, 34, 0), #f8f9f8 28%); }
+.bb-root .bb-book .booking-crm-review .bcr-commercial-actions > span { color: #6a7568; }
+.bb-root .bb-book .booking-crm-review .bcr-commercial-actions > button { border: 1px solid #48785c; background: #315d43; color: #ffffff; }
+.bb-root .bb-book .booking-crm-review .bcr-new-quote { color: #313630; border: 1px solid #d2a464; background: #fbf3e6; }
+.bb-root .bb-book .booking-crm-review .bcr-new-quote:hover { background: #fbf3e6; }
+.bb-root .bb-book .bcr-quote-modal-backdrop { background: rgba(30, 40, 34, 0.39); }
+.bb-root .bb-book .bcr-quote-modal { border: 1px solid #e0e3df; background: #f6f2ec; box-shadow: 0 30px 100px rgba(28, 40, 32, 0.158); }
+.bb-root .bb-book .bcr-quote-modal-header { color: #2c302b; background: #f4f5f4; }
+.bb-root .bb-book .bcr-quote-modal-header small { color: #9a6326; }
+.bb-root .bb-book .bcr-quote-modal-header p { color: #596357; }
+.bb-root .bb-book .bcr-quote-modal-header > button { color: #2c302b; border: 1px solid #d9dcd7; }
+.bb-root .bb-book .bcr-quote-modal-header > button:hover { background: rgba(36, 52, 42, 0.1); }
+.bb-root .bb-book .bcr-quote-modal-scroll > main { background: #f6f2ec; }
+.bb-root .bb-book .booking-crm-review .bcr-team-portal-actions button, .bb-root .bb-book .booking-crm-review .bcr-team-portal-actions a { border: 1px solid #48785c; background: #e8ebe7; color: #262a25; }
+.bb-root .bb-book .booking-crm-review .bcr-team-portal-actions button:focus-visible, .bb-root .bb-book .booking-crm-review .bcr-team-portal-actions a:focus-visible, .bb-root .bb-book .booking-crm-review .bcr-team-portal-link input:focus-visible { outline: 2px solid #30573d; }
+.bb-root .bb-book .booking-crm-review .bcr-team-portal-link p { color: #677265; }
+.bb-root .bb-book .booking-crm-review .bcr-team-portal-link p[role="alert"] { color: #b0463b; }
+.bb-root .bb-book .booking-crm-review .bcr-team-portal-link input { border: 1px solid #d5d9d3; background: #fbfcfb; color: #232722; }
+.bb-root .bb-book .bcr-live-notice.bcr-drawer-notice { border: 1px solid rgba(72, 120, 92, 0.63); background: rgba(72, 120, 92, 0.1); color: #30573d; }
+.bb-root .bb-book .bcr-saved-note { border: 1px solid #e3e6e2; background: #f8f9f8; color: #2e332d; box-shadow: 0 10px 30px rgba(28, 40, 32, 0.122); }
+.bb-root .bb-book .bcr-saved-note svg { color: #2f7a55; }
+.bb-root .bb-book .bcr-dp-trigger { border: 1px solid #e7e9e6; background: #f9f9f8; color: #373c35; }
+.bb-root .bb-book .bcr-dp-trigger:hover, .bb-root .bb-book .bcr-dp-trigger.is-open { border-color: #daddd8; background: #f5f6f4; }
+.bb-root .bb-book .bcr-dp-trigger svg { color: #6e7a6c; }
+.bb-root .bb-book .bcr-dp-pop { border: 1px solid #d8dcd6; background: #f8f9f8; color: #272b26; box-shadow: 0 25px 80px rgba(28, 40, 32, 0.21); }
+.bb-root .bb-book .bcr-dp-arrow { border: 1px solid #e0e3df; background: #f5f6f4; color: #272b26; }
+.bb-root .bb-book .bcr-dp-arrow:hover { background: #eef0ed; }
+.bb-root .bb-book .bcr-dp-weekdays span { color: #6e7a6c; }
+.bb-root .bb-book .bcr-dp-day { background: #f5f6f4; color: #272b26; }
+.bb-root .bb-book .bcr-dp-day:hover { background: #edefec; }
+.bb-root .bb-book .bcr-dp-day.bcr-dp-today { box-shadow: inset 0 0 0 1px rgba(28, 40, 32, 0.2); }
+.bb-root .bb-book .bcr-dp-day.bcr-dp-picked { background: #2f8a5f; color: #ffffff; box-shadow: inset 0 0 0 1px rgba(47, 122, 85, 0.6); }
+.bb-root .bb-book .bcr-dp-quick button { border: 1px solid #e0e3df; background: #f5f6f4; color: #272b26; }
+.bb-root .bb-book .bcr-dp-quick button:hover { background: #edefec; }
+.bb-root .bb-book .bcr-dp-quick button.is-on { border-color: #5a9d7a; color: #2f7a55; }
+
+/* ── from pages/bookings-appointments.css ── */
+.bb-root .bb-book .bcr-appointments-note, .bb-root .bb-book .bcr-defaults-note { color: #899487; }
+.bb-root .bb-book .bcr-payment-scope-note { color: #9a6326; }
+.bb-root .bb-book .bcr-appointments-group { color: #889385; }
+.bb-root .bb-book .bcr-appointment { border: 1px solid #e5e8e4; background: #f9f9f8; }
+.bb-root .bb-book .bcr-appointment.highlighted { border-color: #48785c; background: rgba(72, 120, 92, 0.12); box-shadow: 0 0 0 1px rgba(72, 120, 92, 0.21); }
+.bb-root .bb-book .bcr-appointment header strong { color: #313630; }
+.bb-root .bb-book .bcr-appointment p { color: #5c665a; }
+.bb-root .bb-book .bcr-appointment p > span { color: #889385; }
+.bb-root .bb-book .bcr-appointment-selected { color: #30573d; }
+.bb-root .bb-book .bcr-appointment-change { color: #778475 !important; }
+.bb-root .bb-book .bcr-appointment-state { background: rgba(47, 122, 85, 0.2); color: #586257; }
+.bb-root .bb-book .bcr-appointment-state.completed { background: #f3f4f2; color: #636e61; }
+.bb-root .bb-book .bcr-appointment-state.skipped, .bb-root .bb-book .bcr-appointment-state.cancelled, .bb-root .bb-book .bcr-appointment-state.rescheduled { background: rgba(196, 140, 60, 0.18); color: #9a6326; }
+.bb-root .bb-book .bcr-appointment-state.past { background: rgba(196, 80, 64, 0.16); color: #b0463b; }
+.bb-root .bb-book .bcr-appointment.state-skipped header strong, .bb-root .bb-book .bcr-appointment.state-cancelled header strong { color: #7c897a; }
+.bb-root .bb-book .bcr-appointments-toggle { border: 1px solid #e5e7e3; background: #f6f7f5; color: #4b5249; }
+.bb-root .bb-book .booking-crm-review .bcr-filter-button.active { border-color: #48785c; color: #20231f; }
+.bb-root .bb-book .booking-crm-review .bcr-filters-menu { border: 1px solid #e5e7e3; background: #f8f9f7; color: #373c35; box-shadow: 0 10px 28px rgba(28, 40, 32, 0.158); }
+.bb-root .bb-book .booking-crm-review .bcr-filters-menu input { accent-color: #30573d; }
+.bb-root .bb-book .booking-crm-review .bcr-filters-menu small { color: #899487; }
+.bb-root .bb-book .bcr-appt-notes { color: #5c665a; }
+.bb-root .bb-book .bcr-appt-notes > span { color: #889385; }
+.bb-root .bb-book .bcr-appt-summary em { color: #7c897a; }
+.bb-root .bb-book .bcr-appt-summary button { color: #30573d !important; }
+.bb-root .bb-book .bcr-appt-own { border-left: 2px solid #48785c; background: rgba(72, 120, 92, 0.1); color: #333831 !important; }
+.bb-root .bb-book .bcr-appt-full { border: 1px solid #e8eae6; background: #fcfcfc; color: #525b50; }
+.bb-root .bb-book .bcr-appt-full span.own { color: #333831; }
+.bb-root .bb-book .bcr-appt-none { color: #889385; }
+.bb-root .bb-book .bcr-extras-toggle { border: 1px dashed #dee1dd; color: #30573d; }
+.bb-root .bb-book .bcr-extras-toggle:hover { border-color: #48785c; background: rgba(72, 120, 92, 0.08); }
+.bb-root .bb-book .bcr-extras-scope { color: #30573d; }
+
+/* ── from pages/bookings-notes.css ── */
+.bb-root .bb-book .bcr-notes-head > small { color: #899487; }
+.bb-root .bb-book .bcr-notes-buttons button { border: 1px solid #e5e7e3; background: #f6f7f5; color: #3c423b; }
+.bb-root .bb-book .bcr-notes-buttons button small { color: #889385; }
+.bb-root .bb-book .bcr-notes-buttons button[aria-pressed="true"] { border-color: #48785c; background: rgba(72, 120, 92, 0.18); color: #20231f; }
+.bb-root .bb-book .bcr-notes-buttons button:disabled { color: #889385; }
+.bb-root .bb-book .bcr-notes-form { border: 1px solid #e7e9e6; background: #fafaf9; }
+.bb-root .bb-book .bcr-notes-form textarea { border: 1px solid #e5e7e3; background: #fcfdfc; color: #373c35; }
+.bb-root .bb-book .bcr-notes-form select { border: 1px solid #e5e7e3; background: #fcfdfc; color: #373c35; }
+.bb-root .bb-book .bcr-notes-modes button { border: 1px solid #e5e7e3; color: #5c665a; }
+.bb-root .bb-book .bcr-notes-modes button[aria-checked="true"] { border-color: #48785c; color: #20231f; }
+.bb-root .bb-book .bcr-notes-modes button:disabled { color: #889385; }
+.bb-root .bb-book .bcr-notes-modes span { color: #899487; }
+.bb-root .bb-book .bcr-notes-private { color: #9a6326; }
+.bb-root .bb-book .bcr-notes-actions button { border: 1px solid #e5e7e3; background: #f6f7f5; color: #4b5249; }
+.bb-root .bb-book .bcr-notes-actions button.primary { border-color: #48785c; background: #315d43; color: #ffffff; }
+.bb-root .bb-book .bcr-notes-saved { color: #586257; }
+.bb-root .bb-book .bcr-notes-error { color: #b0463b; }
+.bb-root .bb-book .bcr-notes-empty { color: #889385; }
+.bb-root .bb-book .bcr-note { border-top: 1px solid #ebedea; }
+.bb-root .bb-book .bcr-note p { color: #383e37; }
+.bb-root .bb-book .bcr-note-type { background: #f3f4f2; color: #4c534a; }
+.bb-root .bb-book .bcr-note-type.general { background: rgba(47, 122, 85, 0.2); color: #586257; }
+.bb-root .bb-book .bcr-note-type.appointment { background: rgba(72, 120, 92, 0.2); color: #30573d; }
+.bb-root .bb-book .bcr-note-type.staff { background: rgba(196, 140, 60, 0.18); color: #9a6326; }
+.bb-root .bb-book .bcr-note-private { color: #9a6326; }
+.bb-root .bb-book .bcr-note-when { color: #313630; }
+.bb-root .bb-book .bcr-note-scope { color: #7c897a; }
+.bb-root .bb-book .bcr-note-by { color: #889385; }
+.bb-root .bb-book .bcr-notes-more { color: #30573d; }
+.bb-root .bb-book .bcr-appointment-note { color: #30573d !important; }
+.bb-root .bb-book .bcr-note-tools button { color: #879285; }
+.bb-root .bb-book .bcr-note-tools button:hover:not(:disabled), .bb-root .bb-book .bcr-note-tools button:focus-visible { border-color: #e5e7e3; background: #f6f7f5; color: #373c35; }
+.bb-root .bb-book .bcr-note-tools button:last-child:hover:not(:disabled) { color: #b0463b; }
+.bb-root .bb-book .bcr-note-edit textarea { border: 1px solid #48785c; background: #fcfdfc; color: #373c35; }
+.bb-root .bb-book .bcr-note-foot { color: #889385; }
+.bb-root .bb-book .bcr-note-type.customer { background: rgba(72, 120, 92, 0.18); color: #30573d; }
+
+/* ── from pages/booking-drawer-v10.css ── */
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail { --v10-bg: #fefefe; --v10-surface: #f8f9f8; --v10-surface-2: #f5f6f4; --v10-line: #e6e8e5; --v10-line-2: #e0e3df; --v10-muted: #6e7a6c; --v10-text: #272b26; --v10-accent: #30573d; --v10-primary: #315d43; --v10-green: #2f7a55; --v10-amber: #9a6326; box-shadow: -20px 0 80px rgba(28, 40, 32, 0.158); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-chip { background: #f9faf9; color: #3d433c; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-portal:hover:not(:disabled) { background: rgba(72, 120, 92, 0.1); color: #30573d; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-avatar { background: linear-gradient(140deg, #315d43, #eceeeb); box-shadow: inset 0 0 0 1px rgba(72, 120, 92, 0.132); color: #30573d; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reclean { background: #f3e3c8; color: #313630; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-edit { border: 1px solid #dde1dc; background: #f4f5f3; color: #30352f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-edit:hover { border-color: #48785c; background: #ebedea; color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-close:hover { background: #eaece9; color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-hero { border: 1px solid #e1e4df; background: linear-gradient(135deg, #f1f2f0 0%, #f7f8f6 70%); box-shadow: 0 1px 0 rgba(28, 40, 32, 0.008) inset, 0 10px 30px rgba(28, 40, 32, 0.087); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date { border: 1px solid #d9dcd7; background: #edefec; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date small { color: #30573d; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal { background: #f5f7fc; box-shadow: 0 2px 0 rgba(28, 40, 32, 0.2), 0 6px 14px rgba(28, 40, 32, 0.122); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal small { background: #c4503f; color: #ffffff; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal strong { color: #313630; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal em { color: #889385; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal::before, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-date.is-cal::after { background: #d9deea; box-shadow: inset 0 -2px 0 rgba(28, 40, 32, 0.2); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-hero-price { border-left: 1px solid #e1e4df; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-hero-bottom { border-top: 1px solid #e3e6e2; background: rgba(30, 40, 34, 0.175); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-link:hover { color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-tabs button:hover { color: #30352f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-tabs button.active { color: #30352f; border-bottom-color: #cddccc; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-editor-section { border: 1px solid #e7e9e6; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-instructions-text { border-left: 3px solid #d2a464; background: #f8f9f7; color: #9a6326; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-selected-extras button { background: #f1f3f1; color: #4b5249; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-choice-grid button { border: 1px solid #e3e6e2; color: #4b5249; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-choice-grid button:hover:not(:disabled) { background: #eaece9; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-choice-grid button.choice-active { border-color: #48785c; background: #f1f2f0; color: #30352f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-team-assignment-picker, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-team-option { border-color: #e5e8e4; background: #fafbfa; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-customer-actions > button, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-customer-actions > div > button { border: 1px solid #dee1dd; background: #f2f3f1; color: #313630; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-edit-price { border: 1px solid #dde1dc; background: #f1f2f0; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-edit-price:hover { background: #eaece9; color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-toast { box-shadow: 0 12px 32px rgba(28, 40, 32, 0.158); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule { border: 1px solid #d8dcd6; box-shadow: 0 25px 80px rgba(28, 40, 32, 0.21); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-schedule-fields > button { border: 1px solid #48785c; color: #ffffff; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-schedule-fields > button:disabled { border-color: #e3e6e2; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-arrow:hover { background: #eef0ed; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-day:hover { background: #edefec; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-day.bcr-rs-today { box-shadow: inset 0 0 0 1px rgba(28, 40, 32, 0.2); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-day.bcr-rs-current, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-time.bcr-rs-current { background: #f3f5f3; box-shadow: inset 0 0 0 1px rgba(196, 140, 60, 0.6); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-day.bcr-rs-picked, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-time.bcr-rs-picked { background: #2f8a5f; color: #ffffff; box-shadow: inset 0 0 0 1px rgba(47, 122, 85, 0.6); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-legend .bcr-rs-key-current { background: #f3f5f3; box-shadow: inset 0 0 0 1px rgba(196, 140, 60, 0.6); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-legend .bcr-rs-key-picked { background: #2f8a5f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-legend .bcr-rs-key-today { box-shadow: inset 0 0 0 1px rgba(28, 40, 32, 0.2); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-time:hover { background: #edefec; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-reschedule .bcr-rs-custom.bcr-rs-custom-on { border-color: #5a9d7a; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-save { border: 1px solid #5a9d7a; background: #2f8a5f; color: #ffffff; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-save:hover:not(:disabled) { background: #2f8a5f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-rs-save:disabled { border-color: #e3e6e2; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer { background: #fbfbfb; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer button { border: 1px solid #e3e6e2; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer button:hover:not(:disabled) { background: #eaece9; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer .bcr-save-changes { border-color: #48785c; color: #ffffff; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer .bcr-save-changes:hover:not(:disabled) { background: #315d43; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-menu { background: #f4f5f3; box-shadow: 0 10px 30px rgba(28, 40, 32, 0.193); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer .bcr-v10-menu button:hover:not(:disabled) { background: #edefec; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-workspace-detail-footer .bcr-v10-menu .bcr-cancel-booking:not(.bcr-skip-visit) { color: #b0463b; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons button { border: 1px solid #e3e6e2; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons button:hover:not(:disabled) { background: #eaece9; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons .bcr-v10-confirm-go { border-color: #48785c; color: #ffffff; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-confirm-buttons .bcr-v10-confirm-go:hover:not(:disabled) { background: #315d43; }
+@media (max-width: 650px) {
+  .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-hero-price { border-top: 1px solid #e3e6e2; }
+}
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-appointment:hover { background: #f2f3f1; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-appointment.highlighted { border-color: #48785c; background: #f1f2f0; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-appointment p { color: #4b5249; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-appointments-toggle, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-notes-more { border: 1px solid #dee1dd; background: #f2f3f1; color: #313630; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-appointments-toggle:hover, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-notes-more:hover { background: #eaece9; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content div[class*="bg-[#f3fbf7]"] { background: #fafbfa !important; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content div[class*="bg-[#f3fbf7]"] button[class*="bg-[#168d61]"] { border: 1px solid #48785c !important; color: #ffffff !important; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content div[class*="bg-[#f3fbf7]"] button[class*="bg-white"] { border: 1px solid #dee1dd !important; background: #f2f3f1 !important; color: #313630 !important; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bpl-actions .bcr-visit-payment button { border: 1px solid #dee1dd; background: #f2f3f1; color: #313630; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bpl-actions .bcr-visit-payment button:last-child { border-color: #48785c; color: #ffffff; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bcr-native-amount-scope label { color: #3b413a; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras-row { border-top: 1px solid #e9ebe8; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-chip { border: 1px solid #e3e6e2; color: #3c423b; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-extras-toggle:hover { color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-price-editor { border-top: 1px solid #e9ebe8; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-extras .bcr-v10-extras-price { border: 1px solid rgba(72, 120, 92, 0.392); background: rgba(72, 120, 92, 0.08); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker > span > i, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option > i { color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet { border: 1px solid #e9ebe8; background: linear-gradient(180deg, #f7f8f7 0%, #f9faf9 100%); box-shadow: 0 1px 0 rgba(28, 40, 32, 0.006) inset, 0 12px 32px -18px rgba(28, 40, 32, 0.21); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet > .bcr-editor-section { border-top: 1px solid rgba(36, 52, 42, 0.12); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-label, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-editor-section > small.bcr-v10-label, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras-label { color: #7e8a7c; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-instructions-text { color: #9a6326; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-empty-line { color: #889385; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-head .bcr-home-line { color: #7e8a7c; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-service-price small { color: #879285; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-extras-row { border-top: 1px solid rgba(36, 52, 42, 0.12); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-chip { background: rgba(36, 52, 42, 0.12); color: #343933; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-chip-empty { color: #889385; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-price-editor { border-top-color: rgba(36, 52, 42, 0.12); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-choice-grid { border: 1px solid rgba(36, 52, 42, 0.12); background: #fcfdfc; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-choice-grid button { color: #758173; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-choice-grid button:hover:not(:disabled):not(.choice-active) { background: rgba(36, 52, 42, 0.08); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-choice-grid button.choice-active { background: #eceeeb; color: #20231f; box-shadow: 0 1px 2px rgba(28, 40, 32, 0.158), inset 0 1px 0 rgba(28, 40, 32, 0.012); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-frequency .bcr-editor-hint { color: #879285; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-assignment-picker:hover { background: rgba(36, 52, 42, 0.08); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-assignment-picker::after { border-right: 1.5px solid #d8dbd6; border-bottom: 1.5px solid #d8dbd6; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-portal-link button:hover:not(:disabled) { color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-v10-team .bcr-team-portal-link button:disabled { color: #889385; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item { border: 1px solid rgba(36, 52, 42, 0.168); background: rgba(36, 52, 42, 0.04); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item:hover { border-color: rgba(36, 52, 42, 0.312); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item.selected { border-color: rgba(72, 120, 92, 0.77); background: rgba(72, 120, 92, 0.14); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item small { color: #7e8a7c; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-stepper { background: #fcfdfc; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-stepper button { color: #464d45; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-stepper button:hover:not(:disabled) { background: rgba(36, 52, 42, 0.14); color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-sheet .bcr-extra-editor-item:not(.selected) .bcr-extra-stepper b { color: #889385; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-pending { border: 1px solid #ecd9b8; background: #f3f5f3; color: #9a6326; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-pending strong { color: #343a33; }
+
+/* ── from pages/bookings-preview.css ── */
+.bb-root .bb-book .bookings-ops-shell { --ink: #313630; --muted: #889385; --line: #d8dbd6; --coral: #c4503f; background: #f6f6f4; }
+.bb-root .bb-book .bookings-new-booking { background: #f4f5f3; color: #20231f; }
+.bb-root .bb-book .bookings-date-rail>button { background: #ffffff; }
+.bb-root .bb-book .bookings-date-rail small { color: #7e8a7c; }
+.bb-root .bb-book .bookings-date-rail .date-active { background: #fff5f2; color: #b0463b; }
+.bb-root .bb-book .bookings-date-rail label { background: #ffffff; }
+.bb-root .bb-book .bookings-date-rail input { color: #889385; }
+.bb-root .bb-book .bookings-metric-row article { background: #ffffff; }
+.bb-root .bb-book .bookings-metric-icon.coral { background: #fff0ec; }
+.bb-root .bb-book .bookings-metric-icon.violet { background: #f0edff; color: #30573d; }
+.bb-root .bb-book .bookings-metric-icon.green { background: #eaf9f3; color: #2f7a55; }
+.bb-root .bb-book .bookings-metric-icon.gold { background: #fff7df; color: #9a6326; }
+.bb-root .bb-book .bookings-metric-row small { color: #8c978a; }
+.bb-root .bb-book .bookings-metric-row strong em { color: #808c7d; }
+.bb-root .bb-book .bookings-metric-row p { color: #8c978a; }
+.bb-root .bb-book .bookings-search-box { background: #ffffff; }
+.bb-root .bb-book .bookings-search-box svg { color: #798576; }
+.bb-root .bb-book .bookings-status-tabs { background: #ffffff; }
+.bb-root .bb-book .bookings-status-tabs button { color: #889385; }
+.bb-root .bb-book .bookings-status-tabs .active { background: #f3f4f2; color: #20231f; }
+.bb-root .bb-book .bookings-filter-button { background: #ffffff; }
+.bb-root .bb-book .bookings-list { background: #ffffff; }
+.bb-root .bb-book .bookings-list-head { background: #fafafa; color: #8c978a; }
+.bb-root .bb-book .bookings-row { border-bottom: 1px solid #d8dbd6; background: #ffffff; }
+.bb-root .bb-book .bookings-row:hover, .bb-root .bb-book .bookings-row.selected { background: #fff8f6; }
+.bb-root .bb-book .bookings-row.source-missing { background: #fff2f2; box-shadow: inset 3px 0 rgba(196, 80, 64, 0.6); }
+.bb-root .bb-book .bookings-row.source-missing:hover, .bb-root .bb-book .bookings-row.source-missing.selected { background: #ffe6e6; }
+.bb-root .bb-book .bookings-status-dot { background: #2f8a5f; }
+.bb-root .bb-book .bookings-status-dot.attention { background: #f3e3c8; }
+.bb-root .bb-book .bookings-status-dot.source-missing { background: #c4503f; }
+.bb-root .bb-book .bookings-customer-cell small, .bb-root .bb-book .bookings-service-cell small, .bb-root .bb-book .bookings-team-cell small { color: #939d91; }
+.bb-root .bb-book .bookings-service-cell em { background: #fff0ec; color: #b0463b; }
+.bb-root .bb-book .bookings-service-cell .bookings-source-missing-label { background: #fee4e2; color: #b0463b; }
+.bb-root .bb-book .bookings-team-avatar.violet { background: #eeeaff; color: #30573d; }
+.bb-root .bb-book .bookings-team-avatar.coral { background: #ffe8e2; color: #b0463b; }
+.bb-root .bb-book .bookings-team-avatar.green { background: #e7f8f1; color: #2f7a55; }
+.bb-root .bb-book .bookings-team-avatar.gray { background: #eeeeef; color: #889385; }
+.bb-root .bb-book .bookings-payment-ok { color: #2f7a55; }
+.bb-root .bb-book .bookings-payment-missing { color: #b0463b; }
+.bb-root .bb-book .bookings-row>svg { color: #7d8a7b; }
+.bb-root .bb-book .bookings-empty-day { color: #7d8a7b; }
+.bb-root .bb-book .bookings-empty-day h3 { color: #313630; }
+.bb-root .bb-book .bookings-detail-panel { background: #ffffff; box-shadow: -12px 0 35px rgba(28, 40, 32, 0.021); }
+.bb-root .bb-book .bookings-detail-panel header small, .bb-root .bb-book .bookings-editor-section>small, .bb-root .bb-book .bookings-section-title small { color: #8c978a; }
+.bb-root .bb-book .bookings-detail-panel header>button { background: #ffffff; }
+.bb-root .bb-book .bookings-detail-status { background: #e8f8f1; color: #2f7a55; }
+.bb-root .bb-book .bookings-detail-status.attention { background: #fff5df; color: #9a6326; }
+.bb-root .bb-book .bookings-detail-status.source-missing { background: #fee4e2; color: #b0463b; }
+.bb-root .bb-book .bookings-source-missing-notice { border: 1px solid #ecc9c1; background: #fff2f2; color: #b0463b; }
+.bb-root .bb-book .bookings-detail-summary { background: #fafafa; }
+.bb-root .bb-book .bookings-detail-summary small { color: #8c978a; }
+.bb-root .bb-book .bookings-home-line { color: #889385; }
+.bb-root .bb-book .bookings-selected-extras button { border: 1px solid #ecc9c1; background: #fff6f3; color: #b0463b; }
+.bb-root .bb-book .bookings-selected-extras .add-extra { border-color: #d8dbd6; background: #ffffff; color: #889385; }
+.bb-root .bb-book .bookings-extra-picker button { background: #ffffff; color: #889385; }
+.bb-root .bb-book .bookings-extra-picker .picked { border-color: #ecc9c1; background: #fff8f6; color: #b0463b; }
+.bb-root .bb-book .bookings-choice-grid button { background: #ffffff; }
+.bb-root .bb-book .bookings-choice-grid button span { color: #2f7a55; }
+.bb-root .bb-book .bookings-choice-grid .choice-active { background: #fff7f5; box-shadow: 0 0 0 2px rgba(196, 80, 64, 0.06); }
+.bb-root .bb-book .bookings-editor-hint { color: #889385; }
+.bb-root .bb-book .bookings-team-option { background: #ffffff; }
+.bb-root .bb-book .bookings-team-option small { color: #8c978a; }
+.bb-root .bb-book .bookings-team-option>svg { color: #2f7a55; }
+.bb-root .bb-book .bookings-team-option.active { border-color: #5a9d7a; background: #f5fcf9; }
+.bb-root .bb-book .bookings-card-panel.secured { background: #eff9f5; color: #2f7a55; }
+.bb-root .bb-book .bookings-card-panel.missing { background: #fff4f1; color: #b0463b; }
+.bb-root .bb-book .bookings-card-panel button { color: #20231f; }
+.bb-root .bb-book .bookings-editor-section textarea:focus { box-shadow: 0 0 0 3px rgba(196, 80, 64, 0.06); }
+.bb-root .bb-book .bookings-customer-actions button { background: #ffffff; }
+.bb-root .bb-book .bookings-detail-panel>footer { background: #ffffff; }
+.bb-root .bb-book .bookings-cancel-button { border: 1px solid #ecc9c1; background: #ffffff; color: #b0463b; }
+.bb-root .bb-book .bookings-save-button { background: #f4f5f4; color: #20231f; }
+.bb-root .bb-book .bookings-photo-review-title p { color: #889385; }
+.bb-root .bb-book .bookings-photo-review-title>svg { color: #b0463b; }
+.bb-root .bb-book .bookings-photo-review-group { background: #fcfcfb; }
+.bb-root .bb-book .bookings-photo-review-group.after { border-color: #d8dbd6; background: #f9fdfa; }
+.bb-root .bb-book .bookings-photo-review-group header span, .bb-root .bb-book .bookings-photo-review-group header small { color: #889385; }
+.bb-root .bb-book .bookings-photo-review-thumb { background: #ececeb; }
+.bb-root .bb-book .bookings-photo-review-thumb span { background: rgba(30, 40, 34, 0.36); color: #20231f; }
+.bb-root .bb-book .bookings-photo-review-empty { border: 1px dashed #d8dbd6; color: #8c978a; }
+.bb-root .bb-book .bookings-photo-review-empty.error { color: #b0463b; border-color: #ecc9c1; background: #fff8f6; }
+.bb-root .bb-book .bookings-photo-lightbox { background: rgba(30, 40, 34, 0.43); }
+.bb-root .bb-book .bookings-photo-lightbox>img { box-shadow: 0 26px 80px rgba(28, 40, 32, 0.161); }
+.bb-root .bb-book .bookings-photo-lightbox__toolbar { color: #20231f; }
+.bb-root .bb-book .bookings-photo-lightbox__toolbar a, .bb-root .bb-book .bookings-photo-lightbox__toolbar button { background: rgba(36, 52, 42, 0.14); color: #20231f; }
+.bb-root .bb-book .bookings-photo-lightbox__toolbar a:hover, .bb-root .bb-book .bookings-photo-lightbox__toolbar button:hover { background: rgba(36, 52, 42, 0.24); }
+.bb-root .bb-book .bookings-photo-lightbox__previous, .bb-root .bb-book .bookings-photo-lightbox__next { background: rgba(36, 52, 42, 0.16); color: #20231f; }
+.bb-root .bb-book .bookings-photo-lightbox__previous:hover, .bb-root .bb-book .bookings-photo-lightbox__next:hover { background: rgba(36, 52, 42, 0.28); }
+.bb-root .bb-book .bookings-signoff-summary>div { background: #fcfcfb; }
+.bb-root .bb-book .bookings-signoff-summary small { color: #8c978a; }
+.bb-root .bb-book .bookings-signoff-summary p { color: #889385; }
+.bb-root .bb-book .bookings-signoff-summary img { background: #ffffff; }
+.bb-root .bb-book .bookings-signoff-response.great { background: #e8f8f1; color: #2f7a55; }
+.bb-root .bb-book .bookings-signoff-response.touchup { background: #fff5df; color: #9a6326; }
+.bb-root .bb-book .bookings-signoff-response.issue { background: #fff0ed; color: #b0463b; }
+.bb-root .bb-book .bookings-signoff-not-home { border: 1px solid #d2a464; background: #fffaf0; color: #9a6326; }
+.bb-root .bb-book .bookings-reference-frame { background: radial-gradient(circle at 22% 18%,rgba(36, 52, 42, 0.34),transparent 28%),#faf9f7; }
+.bb-root .bb-book .bookings-reference-sidebar { border-right: 1px solid #d8dbd6; background: rgba(36, 52, 42, 0.75); }
+.bb-root .bb-book .bookings-reference-brand img { box-shadow: 0 9px 23px rgba(196, 80, 64, 0.102); }
+.bb-root .bb-book .bookings-reference-nav-item { color: #889385; }
+.bb-root .bb-book .bookings-reference-nav-item.active { background: linear-gradient(90deg,#fff0eb,#fff9f6); color: #b0463b; box-shadow: inset 3px 0 rgba(196, 80, 64, 0.6); }
+.bb-root .bb-book .bookings-reference-nav-item em { background: #c4503f; color: #ffffff; }
+.bb-root .bb-book .bookings-reference-help { border-top: 1px solid #d8dbd6; color: #313630; }
+.bb-root .bb-book .bookings-reference-help p { color: #8c978a; }
+.bb-root .bb-book .bookings-reference-help button { border: 1px solid #d8dbd6; background: #ffffff; color: #313630; }
+.bb-root .bb-book .bookings-ops-header p { color: #b0463b; }
+.bb-root .bb-book .bookings-new-booking { background: linear-gradient(120deg,#c4503f,#c4503f); box-shadow: 0 9px 20px rgba(196, 80, 64, 0.108); }
+.bb-root .bb-book .bookings-ops-header>.bookings-new-booking:nth-of-type(n+2) { background: #ffffff; color: #889385; border: 1px solid #d8dbd6; }
+.bb-root .bb-book .bookings-toolbar:first-of-type .bookings-status-tabs .active { background: #ffffff; color: #b0463b; box-shadow: inset 0 -2px rgba(196, 80, 64, 0.6); }
+.bb-root .bb-book .bookings-toolbar:first-of-type .bookings-filter-button { color: #313630; }
+.bb-root .bb-book .bookings-date-rail>button { background: rgba(36, 52, 42, 0.86); }
+.bb-root .bb-book .bookings-date-rail label { background: rgba(36, 52, 42, 0.9); }
+.bb-root .bb-book .bookings-metric-row article { background: rgba(36, 52, 42, 0.88); box-shadow: 0 9px 24px rgba(28, 40, 32, 0.012); }
+.bb-root .bb-book .bookings-search-box, .bb-root .bb-book .bookings-status-tabs, .bb-root .bb-book .bookings-filter-button { border-color: #d8dbd6; background: rgba(36, 52, 42, 0.9); }
+.bb-root .bb-book .bookings-list { border-color: #d8dbd6; box-shadow: 0 11px 25px rgba(28, 40, 32, 0.012); }
+.bb-root .bb-book .bookings-list-head { background: #fdfcfb; }
+.bb-root .bb-book .bookings-row:hover, .bb-root .bb-book .bookings-row.selected { background: #fffaf8; }
+
+/* ── from components/booking-crm-search.css ── */
+.bb-root .bb-book .bcr-search-box.bcs-box:focus-within { border-color: #48785c; background: #f7f8f7; box-shadow: 0 0 0 3px rgba(72, 120, 92, 0.096); color: #30573d; }
+.bb-root .bb-book .bcs-kbd, .bb-root .bb-book .bcs-foot kbd { border: 1px solid #e4e6e3; background: #f5f6f4; color: #7c897a; }
+.bb-root .bb-book .bcs-clear { color: #8c978a; }
+.bb-root .bb-book .bcs-clear:hover { background: #f2f4f2; color: #2f342e; }
+.bb-root .bb-book .bcs-panel { border: 1px solid #e5e7e4; background: #f9faf9; box-shadow: 0 18px 48px -12px rgba(28, 40, 32, 0.245), 0 0 0 1px rgba(72, 120, 92, 0.036); }
+.bb-root .bb-book .bcs-head { border-bottom: 1px solid #eaece9; background: #f9faf9; color: #879285; }
+.bb-root .bb-book .bcs-spin { color: #30573d; }
+.bb-root .bb-book .bcs-result { border-bottom: 1px solid #eceeeb; color: #3f453e; }
+.bb-root .bb-book .bcs-result.is-active { background: rgba(72, 120, 92, 0.12); box-shadow: inset 2px 0 rgba(72, 120, 92, 0.6); }
+.bb-root .bb-book .bcs-avatar { background: linear-gradient(145deg, #eaece9, #f0f2f0); color: #30573d; }
+.bb-root .bb-book .bcs-line1 strong { color: #2a2e29; }
+.bb-root .bb-book .bcs-status, .bb-root .bb-book .bcs-source { background: rgba(47, 122, 85, 0.14); color: #2f7a55; }
+.bb-root .bb-book .bcs-status.is-inactive { background: #f1f2f0; color: #788576; }
+.bb-root .bb-book .bcs-source { background: rgba(196, 140, 60, 0.14); color: #9a6326; }
+.bb-root .bb-book .bcs-line2, .bb-root .bb-book .bcs-line3 { color: #828e80; }
+.bb-root .bb-book .bcs-number { color: #30573d; }
+.bb-root .bb-book .bcs-hit { color: #9a6326; }
+.bb-root .bb-book .bcs-result mark { background: rgba(196, 140, 60, 0.22); color: #9a6326; }
+.bb-root .bb-book .bcs-when { color: #788576; }
+.bb-root .bb-book .bcs-when small { color: #889385; }
+.bb-root .bb-book .bcs-when.is-next { color: #333932; }
+.bb-root .bb-book .bcs-when.is-next small { color: #30573d; }
+.bb-root .bb-book .bcs-enter { color: #30573d; }
+.bb-root .bb-book .bcs-empty { color: #828e80; }
+.bb-root .bb-book .bcs-empty strong { color: #353a34; }
+.bb-root .bb-book .bcs-foot { border-top: 1px solid #eaece9; background: #fafafa; color: #889385; }
+.bb-root .bb-book .bcs-when:hover { border-color: #e1e4e0; background: rgba(72, 120, 92, 0.1); }
+.bb-root .bb-book .bcs-all { color: #30573d; }
+.bb-root .bb-book .bcs-all:hover { color: #373d36; }
+.bb-root .bb-book .bcs-visits { border-bottom: 1px solid #eceeeb; background: #fafbfa; }
+.bb-root .bb-book .bcs-visit { color: #41473f; }
+.bb-root .bb-book .bcs-visit:hover { background: rgba(72, 120, 92, 0.12); }
+.bb-root .bb-book .bcs-visit em { color: #2f7a55; }
+.bb-root .bb-book .bcs-visit.is-inactive em { color: #788576; }
+.bb-root .bb-book .bcs-visit small { color: #30573d; }
+.bb-root .bb-book .bcs-visits p { color: #889385; }
+.bb-root .bb-book .bcs-again { color: #9a6326; }
+
+/* ── from components/booking-cancel-reinstate.css ── */
+.bb-root .bb-book .bcx-backdrop { background: rgba(30, 40, 34, 0.275); }
+.bb-root .bb-book .bcx-modal { border: 1px solid #e5e7e3; background: #f9faf9; color: #373c35; box-shadow: 0 18px 48px rgba(28, 40, 32, 0.175); }
+.bb-root .bb-book .bcx-modal > header button { color: #6d796b; }
+.bb-root .bb-book .bcx-facts dt { color: #899487; }
+.bb-root .bb-book .bcx-facts dd { color: #2e322d; }
+.bb-root .bb-book .bcx-field { color: #7c897a; }
+.bb-root .bb-book .bcx-field input, .bb-root .bb-book .bcx-field select, .bb-root .bb-book .bcx-field textarea { border: 1px solid #e5e7e3; background: #fdfdfd; color: #373c35; }
+.bb-root .bb-book .bcx-choices label { border: 1px solid #e7e9e6; }
+.bb-root .bb-book .bcx-choices label.selected { border-color: #48785c; background: rgba(72, 120, 92, 0.1); }
+.bb-root .bb-book .bcx-choices input { accent-color: #30573d; }
+.bb-root .bb-book .bcx-choices strong { color: #2e322d; }
+.bb-root .bb-book .bcx-choices small { color: #7c897a; }
+.bb-root .bb-book .bcx-warning { color: #9a6326; }
+.bb-root .bb-book .bcx-error { color: #b0463b; }
+.bb-root .bb-book .bcx-muted { color: #7c897a; }
+.bb-root .bb-book .bcx-actions button, .bb-root .bb-book .bcx-item-actions button { border: 1px solid #e5e7e3; background: #f5f6f4; color: #3c423b; }
+.bb-root .bb-book .bcx-actions button.danger { border-color: #d27a6c; background: #c4503f; color: #ffffff; }
+.bb-root .bb-book .bcx-actions button.primary, .bb-root .bb-book .bcx-item-actions button.primary { border-color: #48785c; background: #315d43; color: #ffffff; }
+.bb-root .bb-book .bcx-panel-head input, .bb-root .bb-book .bcx-panel-head select { border: 1px solid #e5e7e3; background: #fafbfa; color: #373c35; }
+.bb-root .bb-book .bcx-panel-head small { color: #899487; }
+.bb-root .bb-book .bcx-item { border: 1px solid #e8eae6; background: #fafaf9; }
+.bb-root .bb-book .bcx-item-main small, .bb-root .bb-book .bcx-by { color: #899487; }
+.bb-root .bb-book .bcx-item-why em { color: #889385; }
+.bb-root .bb-book .bcx-link { color: #2e322d; }
+.bb-root .bb-book .bcx-badge.one_time_booking { background: rgba(196, 80, 64, 0.2); color: #b0463b; }
+.bb-root .bb-book .bcx-badge.recurring_schedule { background: rgba(196, 80, 64, 0.32); color: #b0463b; }
+.bb-root .bb-book .bcx-badge.appointment { background: rgba(196, 140, 60, 0.18); color: #9a6326; }
+.bb-root .bb-book .bcx-badge.skipped_appointment { background: #f2f3f1; color: #525b50; }
+.bb-root .bb-book .bcr-appointment-reinstate { border: 1px solid #48785c; color: #30573d; }
+.bb-root .bb-book .bcx-consequence { background: rgba(47, 122, 85, 0.14); color: #4d554b; }
+.bb-root .bb-book .bcx-consequence.ends { background: rgba(196, 80, 64, 0.18); color: #b0463b; }
+.bb-root .bb-book .bcr-edit-price { border: 1px solid #48785c; background: rgba(72, 120, 92, 0.12); color: #353b34; }
+.bb-root .bb-book .bcr-edit-price:hover { background: rgba(72, 120, 92, 0.22); }
+.bb-root .bb-book .bcr-workspace-detail-footer .bcr-book-again:hover { border-color: #d8dbd6; background: #f0f1ef; }
+
+/* ── from components/book-again.css ── */
+.bb-root .bb-book .bka-from { color: #5c655a; }
+.bb-root .bb-book .bka-from b { color: #2a2f29; }
+.bb-root .bb-book .bka-section { border: 1px solid #e8eae7; background: #f8f9f8; }
+.bb-root .bb-book .bka-section h4 { color: #828e80; }
+.bb-root .bb-book .bka-chips button { border: 1px solid #e3e5e1; background: #f5f6f4; color: #323731; }
+.bb-root .bb-book .bka-chips button small { color: #778475; }
+.bb-root .bb-book .bka-chips button.is-on { border-color: #48785c; background: rgba(72, 120, 92, 0.16); }
+.bb-root .bb-book .bka-field { color: #6c786a; }
+.bb-root .bb-book .bka-field input, .bb-root .bb-book .bka-field select, .bb-root .bb-book .bka-field textarea { border: 1px solid #e3e5e1; background: #fcfcfc; color: #2a2f29; }
+.bb-root .bb-book .bka-field input:focus, .bb-root .bb-book .bka-field select:focus, .bb-root .bb-book .bka-field textarea:focus { outline: 2px solid #30573d; }
+.bb-root .bb-book .bka-seg button { border: 1px solid #e3e5e1; background: #f5f6f4; color: #424840; }
+.bb-root .bb-book .bka-seg button[aria-pressed="true"] { border-color: #48785c; background: rgba(72, 120, 92, 0.18); color: #20231f; }
+.bb-root .bb-book .bka-stepper { border: 1px solid #e6e8e5; color: #424840; }
+.bb-root .bb-book .bka-stepper button, .bb-root .bb-book .bka-extra button:not(.bka-remove) { border: 1px solid #e3e5e1; background: #f5f6f4; color: #323731; }
+.bb-root .bb-book .bka-stepper b, .bb-root .bb-book .bka-extra b { color: #20231f; }
+.bb-root .bb-book .bka-extra { border: 1px solid #e6e8e5; color: #323731; }
+.bb-root .bb-book .bka-remove { color: #6a7567; }
+.bb-root .bb-book .bka-link { color: #30573d; }
+.bb-root .bb-book .bka-add button { border: 1px dashed #dcdfda; color: #373c35; }
+.bb-root .bb-book .bka-add button small { color: #778475; }
+.bb-root .bb-book .bka-add button:hover { border-color: #48785c; background: rgba(72, 120, 92, 0.08); }
+.bb-root .bb-book .bka-card { color: #40463e; }
+.bb-root .bb-book .bka-check { color: #424840; }
+.bb-root .bb-book .bka-muted { color: #778475; }
+.bb-root .bb-book .bka-note { color: #9a6326; }
+.bb-root .bb-book .bka-error { background: rgba(196, 80, 64, 0.1); color: #b0463b; }
+.bb-root .bb-book .bka-primary { background: linear-gradient(135deg, #315d43, #315d43); color: #ffffff; }
+.bb-root .bb-book .bka-secondary { border: 1px solid #e3e5e1; background: #f5f6f4; color: #373c35; }
+.bb-root .bb-book .bka-ok { color: #2f7a55; }
+.bb-root .bb-book .bka-done-icon { background: rgba(47, 122, 85, 0.16); color: #2f7a55; }
+.bb-root .bb-book .bka-done h3 { color: #20231f; }
+.bb-root .bb-book .bka-done p { color: #424840; }
+
+/* ── from components/visit-payment-actions.css ── */
+.bb-root .bb-book .bcr-visit-payment em.paid { color: #2f7a55; }
+.bb-root .bb-book .bcr-visit-payment em.failed { color: #b0463b; }
+.bb-root .bb-book .bcr-visit-payment button { border: 1px solid #48785c; color: #30573d; }
+
+/* ── from components/booking-activity.css ── */
+.bb-root .bb-book .bcr-drawer-tabs { border-bottom: 1px solid #eaece9; }
+.bb-root .bb-book .bcr-drawer-tabs button { color: #7c897a; }
+.bb-root .bb-book .bcr-drawer-tabs button[aria-selected="true"] { border-bottom-color: #48785c; color: #2e322d; }
+.bb-root .bb-book .bcr-drawer-tabs button:hover { color: #373c35; }
+.bb-root .bb-book .ba-panel { --ba-blue: #315d43; --ba-red: #b0463b; --ba-green: #2f7a55; --ba-amber: #9a6326; --ba-teal: #2f8a5f; --ba-violet: #30573d; --ba-slate: #748071; }
+.bb-root .bb-book .ba-muted, .bb-root .bb-book .ba-empty { color: #899487; }
+.bb-root .bb-book .ba-empty { border: 1px dashed #e8eae6; }
+.bb-root .bb-book .ba-error { color: #b0463b; }
+.bb-root .bb-book .ba-origin { border: 1px solid #eaece9; background: linear-gradient(180deg, #f9f9f8 0%, #fbfcfb 100%); }
+.bb-root .bb-book .ba-origin dt { color: #899487; }
+.bb-root .bb-book .ba-origin dd { color: #2c302b; }
+.bb-root .bb-book .ba-origin dd.missing { color: #899487; }
+.bb-root .bb-book .ba-origin dd small { color: #7c897a; }
+.bb-root .bb-book .ba-filters button { border: 1px solid #e7e9e6; background: #fafbfa; color: #565f54; }
+.bb-root .bb-book .ba-filters button span { background: #f3f4f2; color: #7c897a; }
+.bb-root .bb-book .ba-filters button:hover { border-color: #dee1dd; }
+.bb-root .bb-book .ba-filters button[aria-selected="true"] { border-color: #48785c; background: rgba(72, 120, 92, 0.16); color: #20231f; }
+.bb-root .bb-book .ba-filters button[aria-selected="true"] span { background: #315d43; color: #ffffff; }
+.bb-root .bb-book .ba-day h4 { color: #899487; }
+.bb-root .bb-book .ba-entry::before { background: linear-gradient(180deg, #eef0ed, #f5f6f4); }
+.bb-root .bb-book .ba-dot { background: color-mix(in srgb, var(--tone) 14%, #fcfcfc); }
+.bb-root .bb-book .ba-card { border: 1px solid #ebedea; background: #fafafa; }
+.bb-root .bb-book .ba-card:hover { border-color: #e5e8e4; }
+.bb-root .bb-book .ba-head strong { color: #2c302b; }
+.bb-root .bb-book .ba-head time { color: #899487; }
+.bb-root .bb-book .ba-private { background: rgba(196, 140, 60, 0.16); }
+.bb-root .bb-book .ba-meta { color: #899487; }
+.bb-root .bb-book .ba-chip { background: #f5f6f4; color: #40463e; }
+.bb-root .bb-book .ba-chip i { background: #ebedea; color: #2e322d; }
+.bb-root .bb-book .ba-chip.ai { background: rgba(72, 120, 92, 0.14); }
+.bb-root .bb-book .ba-chip.customer { background: rgba(72, 120, 92, 0.14); }
+.bb-root .bb-book .ba-chip.system { background: #f6f7f5; color: #748071; }
+.bb-root .bb-book .ba-approved { color: #899487; }
+.bb-root .bb-book .ba-source::before { color: #889385; }
+.bb-root .bb-book .ba-pill { background: #f6f7f5; color: #636e61; }
+.bb-root .bb-book .ba-pill.appt { background: color-mix(in srgb, var(--tone) 12%, #f8f9f7); color: color-mix(in srgb, var(--tone) 80%, #20231f); }
+.bb-root .bb-book .ba-line { color: #454c44; }
+.bb-root .bb-book .ba-diff em { color: #7c897a; }
+.bb-root .bb-book .ba-diff s { color: #8c978a; text-decoration-color: rgba(176, 70, 59, 0.6); }
+.bb-root .bb-book .ba-arrow { color: #889385; }
+.bb-root .bb-book .ba-diff b { color: #2c302b; }
+.bb-root .bb-book .ba-dates span { background: color-mix(in srgb, var(--tone) 12%, #f8f9f7); color: #454c44; }
+.bb-root .bb-book .ba-reason { background: #fcfcfc; color: #525b50; }
+
+/* ── from components/portal-job-corrections.css ── */
+.bb-root .bb-book .bcr-portal-status .bcr-portal-action { border: 1px solid rgba(196, 140, 60, 0.77); background: rgba(196, 140, 60, 0.12); color: #9a6326; }
+.bb-root .bb-book .bcr-portal-status-note { color: #626c60; }
+.bb-root .bb-book .bcr-portal-status-note.ok { color: #2f7a55; }
+.bb-root .bb-book .bcr-portal-status-note.error { color: #b0463b; }
+.bb-root .bb-book .bcr-portal-confirm { border: 1px solid rgba(196, 140, 60, 0.63); background: rgba(196, 140, 60, 0.08); }
+.bb-root .bb-book .bcr-portal-confirm p { color: #333832; }
+.bb-root .bb-book .bcr-portal-confirm button, .bb-root .bb-book .bcr-photo-remove-confirm button { border: 1px solid #d8dcd6; background: #f2f3f1; color: #333832; }
+.bb-root .bb-book .bcr-portal-confirm button.bcr-portal-danger, .bb-root .bb-book .bcr-photo-remove-confirm button.bcr-portal-danger { border-color: rgba(196, 80, 64, 0.84); background: rgba(196, 80, 64, 0.28); color: #353b34; }
+.bb-root .bb-book .bcr-photo-lightbox header .bcr-photo-remove { border: 1px solid rgba(196, 80, 64, 0.84); background: rgba(196, 80, 64, 0.28); color: #353b34; }
+.bb-root .bb-book .bcr-photo-lightbox header .bcr-photo-remove-confirm button { border: 1px solid #d8dcd6; background: #f2f3f1; color: #333832; }
+.bb-root .bb-book .bcr-photo-lightbox header .bcr-photo-remove-confirm button.bcr-portal-danger { border-color: rgba(196, 80, 64, 0.84); background: rgba(196, 80, 64, 0.28); color: #353b34; }
+.bb-root .bb-book .bcr-photo-remove-confirm { border: 1px solid rgba(196, 80, 64, 0.7); background: rgba(30, 40, 34, 0.46); }
+.bb-root .bb-book .bcr-photo-remove-error { color: #b0463b; }
