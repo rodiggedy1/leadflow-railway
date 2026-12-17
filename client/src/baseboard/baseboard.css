@@ -445,3 +445,83 @@
   .bb-root .bb-skel { animation: none; }
   .bb-root .bb-sidebar, .bb-root .bb-alert-caret { transition: none; }
 }
+
+/* Baseboard Home — the daily briefing (owner, 2026-12-17). Copied from the Baseboard v33.2 prototype's own CSS,
+   same values, scoped under .bb-root. Used only by client/src/pages/BaseboardHome.tsx. */
+.bb-root .bb-briefing .bb-humansection { margin: 24px 0px; }
+.bb-root .bb-briefing .bb-humanteam { display: grid; grid-template-columns: repeat(5, minmax(0px, 1fr)); gap: 12px; }
+.bb-root .bb-briefing .bb-humanperson { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0px; padding: 9px; text-align: left; background: rgb(255, 255, 255); border: 1px solid rgb(228, 228, 225); border-radius: 12px; cursor: pointer; color: rgb(37, 38, 36); font: inherit; }
+.bb-root .bb-briefing .bb-humanperson:hover { border-color: rgb(162, 170, 162); }
+.bb-root .bb-briefing .bb-humanperson img { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; }
+.bb-root .bb-briefing .bb-humanname { font-size: 13px; font-weight: 600; }
+.bb-root .bb-briefing .bb-humanperson small, .bb-root .bb-briefing .bb-humanstatus { font-size: 11px; color: rgb(119, 119, 119); }
+.bb-root .bb-briefing .bb-humanstatus { display: flex; align-items: center; gap: 5px; }
+.bb-root .bb-briefing .bb-humanindicator { width: 7px; height: 7px; border-radius: 50%; background: rgb(170, 170, 170); }
+.bb-root .bb-briefing .bb-humanindicator.bb-online { background: rgb(84, 141, 112); }
+.bb-root .bb-briefing .bb-humanindicator.bb-away { background: rgb(196, 154, 82); }
+.bb-root .bb-briefing .bb-humanindicator.bb-busy { background: rgb(189, 120, 109); }
+@media (max-width: 760px) { .bb-root .bb-briefing .bb-humanteam { grid-template-columns: repeat(3, minmax(0px, 1fr)); } }
+@media (max-width: 480px) { .bb-root .bb-briefing .bb-humanteam { grid-template-columns: repeat(2, minmax(0px, 1fr)); } }
+.bb-root .bb-homepage { max-width: 1050px; margin: auto; padding: 42px 44px 60px; color: rgb(36, 37, 34); }
+.bb-root .bb-homepage h1 { font-size: 32px; letter-spacing: -1.2px; margin: 8px 0px; font-weight: 600; }
+.bb-root .bb-homepage h2 { font-size: 17px; font-weight: 600; margin: 0px 0px 16px; }
+.bb-root .bb-homeintro { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 30px; }
+.bb-root .bb-homedate { font-size: 13px; color: rgb(119, 119, 119); }
+.bb-root .bb-homebrief { font-size: 15px; color: rgb(102, 102, 102); line-height: 1.6; max-width: 650px; }
+.bb-root .bb-homemetric, .bb-root .bb-homeblock { background: white; border: 1px solid rgb(229, 229, 225); border-radius: 12px; padding: 18px; text-align: left; }
+.bb-root .bb-homemetric:hover, .bb-root .bb-homerow:hover { background: rgb(246, 246, 243); }
+.bb-root .bb-homemetric small, .bb-root .bb-homeblock small { color: rgb(119, 119, 119); font-size: 12px; line-height: 1.5; }
+.bb-root .bb-homerow { display: flex; width: 100%; align-items: center; gap: 12px; padding: 13px 0px; border-width: 0px 0px 1px; border-style: none none solid; border-color: currentcolor currentcolor rgb(239, 239, 235); border-image: none; background: transparent; text-align: left; color: inherit; cursor: pointer; font: inherit; }
+.bb-root .bb-homerow:last-child { border-bottom: 0px; }
+.bb-root .bb-homerow span:first-child { flex: 1 1 0%; }
+.bb-root .bb-homerow b { font-weight: 600; }
+.bb-root .bb-homepage .bb-homecall { border: 1px solid rgb(222, 222, 217); background: white; border-radius: 8px; padding: 10px 14px; white-space: nowrap; cursor: pointer; }
+@media (max-width: 850px) { .bb-root .bb-homepage { padding: 24px 18px; } }
+@media (max-width: 850px) { .bb-root .bb-homeintro { align-items: flex-start; flex-wrap: wrap; } }
+.bb-root .bb-homepage { padding-top: 28px; }
+.bb-root .bb-briefing .bb-voiceportrait { position: relative; display: block; width: 100%; min-width: 0px; }
+.bb-root .bb-briefing .bb-voicepill { position: absolute; bottom: 9px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; border-radius: 30px; background: rgba(255, 255, 255, 0.91); backdrop-filter: blur(12px); color: rgb(48, 58, 53); white-space: nowrap; font-size: 11px; font-weight: 600; box-shadow: rgba(0, 0, 0, 0.133) 0px 2px 8px; cursor: pointer; max-width: 96%; }
+.bb-root .bb-briefing .bb-voicepill.bb-heard { color: rgb(48, 58, 53); }
+.bb-root .bb-briefing .bb-voicepill:hover { background: rgb(255, 255, 255); }
+.bb-root .bb-briefing .bb-voicepill.bb-playing { background: rgba(255, 255, 255, 0.96); }
+.bb-root .bb-voicepill .bb-vwave { display: flex; align-items: center; gap: 2px; height: 14px; }
+.bb-root .bb-vwave i { width: 2px; background: currentcolor; border-radius: 2px; height: var(--h); }
+.bb-root .bb-voicepill.bb-playing .bb-vwave i { animation-duration: 0.7s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; animation-direction: alternate; animation-fill-mode: none; animation-play-state: running; animation-name: bb-voicewave; animation-timeline: auto; animation-range: normal; animation-delay: var(--d); }
+.bb-root .bb-voicepill .bb-vnew { width: 5px; height: 5px; border-radius: 50%; background: rgb(57, 132, 94); }
+.bb-root .bb-voicepill:focus-visible { outline: white solid 2px; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .bb-root .bb-voicepill.bb-playing .bb-vwave i { animation: auto ease 0s 1 normal none running none; } }
+.bb-root .bb-briefing .bb-voicequeue { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.bb-root .bb-briefing .bb-voicequeue button { border: 1px solid rgb(222, 222, 217); background: rgb(255, 255, 255); border-radius: 20px; padding: 6px 12px; font-size: 12px; font-weight: 600; color: rgb(52, 72, 61); cursor: pointer; }
+.bb-root .bb-briefing .bb-voicequeue button:hover { background: rgb(238, 242, 238); }
+.bb-root .bb-briefing .bb-briefheading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 26px 0px 14px; flex-wrap: wrap; }
+.bb-root .bb-briefing .bb-briefheading h2 { font-size: 17px; margin: 0px; font-weight: 600; }
+.bb-root .bb-briefing .bb-briefheading small { color: rgb(119, 119, 119); font-size: 12px; }
+.bb-root .bb-briefing .bb-briefteam { display: grid; grid-template-columns: repeat(5, minmax(0px, 1fr)); gap: 12px; }
+.bb-root .bb-briefing .bb-briefperson { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0px; padding: 9px; text-align: left; background: white; border: 1px solid rgb(228, 228, 225); border-radius: 12px; cursor: pointer; overflow: hidden; }
+.bb-root .bb-briefing .bb-briefperson.bb-chosen { border-color: rgb(120, 147, 132); box-shadow: rgb(120, 147, 132) 0px 0px 0px 1px; }
+.bb-root .bb-briefing .bb-briefperson img { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; }
+.bb-root .bb-briefing .bb-briefperson strong { font-size: 15px; margin-top: 3px; }
+.bb-root .bb-briefing .bb-briefperson small { font-size: 12px; color: rgb(115, 117, 112); line-height: 1.3; }
+.bb-root .bb-briefing .bb-briefstate { font-size: 11px; color: rgb(82, 112, 94); margin-top: 3px; }
+.bb-root .bb-briefing .bb-briefstate.bb-urgent { color: rgb(161, 107, 53); }
+.bb-root .bb-briefing .bb-briefstage { display: flex; align-items: center; gap: 24px; padding: 22px; background: white; border: 1px solid rgb(228, 228, 225); border-radius: 14px; margin-top: 20px; }
+.bb-root .bb-briefing .bb-briefportrait { width: 24%; max-width: 190px; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 12px; flex-shrink: 0; }
+.bb-root .bb-briefing .bb-briefcopy { flex: 1 1 0%; min-width: 0px; }
+.bb-root .bb-briefing .bb-briefcopy small { font-size: 12px; color: rgb(119, 119, 119); }
+.bb-root .bb-briefing .bb-briefcopy h2 { font-size: 22px; letter-spacing: -0.5px; margin: 7px 0px 10px; }
+.bb-root .bb-briefing .bb-briefcopy p { font-size: 14px; line-height: 1.6; margin: 8px 0px; }
+.bb-root .bb-briefing .bb-briefdetail { color: rgb(115, 117, 112); }
+.bb-root .bb-briefing .bb-briefbuttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.bb-root .bb-briefing .bb-briefbuttons button { border: 1px solid rgb(222, 222, 219); background: white; border-radius: 7px; padding: 8px 12px; font-size: 13px; cursor: pointer; }
+.bb-root .bb-briefing .bb-briefbuttons button:first-child { background: rgb(53, 72, 61); color: white; border-color: rgb(53, 72, 61); }
+.bb-root .bb-briefing .bb-briefrow { display: flex; align-items: center; gap: 12px; text-align: left; }
+.bb-root .bb-briefing .bb-briefrow img { width: 38px; height: 38px; object-fit: cover; border-radius: 8px; }
+.bb-root .bb-briefing .bb-briefrow strong, .bb-root .bb-briefing .bb-briefrow small { display: block; }
+.bb-root .bb-briefing .bb-briefrow small { color: rgb(119, 119, 119); font-size: 12px; margin-top: 4px; }
+.bb-root .bb-briefing .bb-briefrow strong { font-size: 14px; font-weight: 500; }
+@media (max-width: 800px) { .bb-root .bb-briefing .bb-briefteam { grid-template-columns: repeat(3, minmax(0px, 1fr)); } }
+@media (max-width: 800px) { .bb-root .bb-briefing .bb-briefstage { gap: 14px; padding: 15px; } }
+@media (max-width: 480px) { .bb-root .bb-briefing .bb-briefteam { grid-template-columns: repeat(2, minmax(0px, 1fr)); } }
+@media (max-width: 480px) { .bb-root .bb-briefing .bb-briefstage { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 480px) { .bb-root .bb-briefing .bb-briefportrait { width: 100px; } }
+@keyframes bb-voicewave { 100% { transform: scaleY(0.35); } }
