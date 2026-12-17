@@ -91,7 +91,7 @@ import "./command-chat-exact-live.css";
 type ModalKind = "issue" | "reminder" | "pin" | "booking" | null;
 type ChannelKey = "command" | "urgent" | "dispatch" | "general" | "cleaners";
 const MAX_MANUAL_BOOKING_DOLLARS = Math.floor(Number.MAX_SAFE_INTEGER / 100);
-type ChannelMessage = {
+export type ChannelMessage = {
   id: number;
   ts: number;
   from: string;
@@ -117,7 +117,7 @@ type QuoteReplyTarget = {
   author: string;
 };
 
-type CommandLead = {
+export type CommandLead = {
   id: number;
   /** Leads Phase A: found by the lead list, not from a chat card. Claim is saved on its conversation (owner-approved 2026-12-15). */
   unlisted?: boolean;
@@ -168,7 +168,7 @@ type CommandLead = {
   messageId: number | null;
 };
 
-type NativeThumbtackLead = Omit<CommandLead, "id" | "sourceLabel" | "detail" | "priceLabel" | "ts" | "queue">;
+export type NativeThumbtackLead = Omit<CommandLead, "id" | "sourceLabel" | "detail" | "priceLabel" | "ts" | "queue">;
 
 type ConfirmationReplyAlert = {
   intent: "cancellation" | "unclear";
@@ -196,7 +196,7 @@ type VoiceCallEvidence = {
   recordingUrl: string | null;
 };
 
-type SmsInboxConversation = {
+export type SmsInboxConversation = {
   id: number;
   leadName: string | null;
   leadPhone: string | null;
@@ -348,7 +348,7 @@ function formatTime(value: number) {
   return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-function formatRelative(value: number) {
+export function formatRelative(value: number) {
   const delta = Math.max(0, Date.now() - value);
   const minutes = Math.floor(delta / 60_000);
   if (minutes < 1) return "now";
@@ -371,7 +371,7 @@ function taskConversation(task: Extract<CustomerTask, { sessionId: number }>, in
   };
 }
 
-function formatPhoneDisplay(value: string) {
+export function formatPhoneDisplay(value: string) {
   const digits = value.replace(/\D/g, "");
   const local = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
   return local.length === 10 ? `(${local.slice(0, 3)}) ${local.slice(3, 6)}-${local.slice(6)}` : value;
@@ -394,7 +394,7 @@ function quoteAssistantLeadFacts(lead: CommandLead | null) {
   ].filter((value): value is string => Boolean(value)).join("\n");
 }
 
-function firstName(value: string | null) {
+export function firstName(value: string | null) {
   return value?.trim().split(/\s+/)[0] || "Claimed";
 }
 
@@ -534,12 +534,12 @@ function commandPresenceStatus(agent: { lastSeenAt: number | null; awayStatus: s
   return "offline" as const;
 }
 
-function customerPortraitFor(value: string) {
+export function customerPortraitFor(value: string) {
   const total = Array.from(value).reduce((sum, character) => sum + character.charCodeAt(0), 0);
   return CUSTOMER_PORTRAITS[Math.abs(total) % CUSTOMER_PORTRAITS.length];
 }
 
-function smsInboxTimestamp(conversation: SmsInboxConversation) {
+export function smsInboxTimestamp(conversation: SmsInboxConversation) {
   return conversation.lastMsgTs ?? conversation.lastMessageTs ?? 0;
 }
 
@@ -602,7 +602,7 @@ function callHandoffFromMessage(message: ChannelMessage): IncomingCallHandoff | 
   return { vapiCallId, callerName, callerPhone, durationSeconds, outcome, recordingUrl };
 }
 
-function leadFromCommandMessage(message: ChannelMessage): CommandLead | null {
+export function leadFromCommandMessage(message: ChannelMessage): CommandLead | null {
   if (message.quickAction !== "new_lead") return null;
   let metadata: Record<string, unknown> = {};
   try {
@@ -642,7 +642,7 @@ function leadFromCommandMessage(message: ChannelMessage): CommandLead | null {
   return { id: message.id, sessionId, name, sourceLabel, detail, phone, address, claimedBy, isBooked: false, bookedByAgentName: null, priceLabel, ts: message.ts, queue: isIncoming ? "incoming" : "web", serviceType, location, requestedDates, bedrooms, bathrooms, homeSize: null, rooms, propertyType, frequency, extras, summary, description: null, negotiationId: null, requestId: null, customerId: null, category: null, categoryId: null, pets: null, travelPreferences: [], nativeDetails: [], proposedTimes: [], status: null, leadPrice: null, leadPriceBreakdown: null, estimate: null, createdAt: null, requestReviewLink: null, refundRequestLink: null, attachments: [], messageId: null };
 }
 
-function normalizedLeadPhone(value: string | null) {
+export function normalizedLeadPhone(value: string | null) {
   return value?.replace(/\D/g, "").slice(-10) || "";
 }
 
@@ -657,7 +657,7 @@ function displayLeadSource(source: string | null | undefined) {
   return normalized.replace(/[-_]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function nativeValue(value: unknown) {
+export function nativeValue(value: unknown) {
   if (value == null || value === "") return null;
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
   try { return JSON.stringify(value, null, 2); } catch { return String(value); }
@@ -671,7 +671,7 @@ function leadNamesMatch(legacyName: string, nativeName: string) {
     && (legacyParts[1] === nativeParts[1] || legacyParts[1][0] === nativeParts[1][0]);
 }
 
-function leadForConversation(conversation: SmsInboxConversation, leads: CommandLead[]) {
+export function leadForConversation(conversation: SmsInboxConversation, leads: CommandLead[]) {
   if (conversation.personType === "team") return null;
   const phone = normalizedLeadPhone(conversation.leadPhone);
   const name = conversation.leadName?.trim().toLowerCase() ?? "";
@@ -751,7 +751,7 @@ function mergeNativeThumbtackLead(lead: CommandLead, nativeLeads: NativeThumbtac
   };
 }
 
-function leadHref(lead: CommandLead) {
+export function leadHref(lead: CommandLead) {
   return lead.sessionId ? `/admin/leads?leadId=${lead.sessionId}` : `/admin/leads?search=${encodeURIComponent(lead.name)}`;
 }
 
@@ -762,7 +762,7 @@ function nativeMatchesLead(lead: CommandLead, native: NativeThumbtackLead) {
 }
 
 /** Leads Phase A: a lead conversation the lead list found that has no chat card (for example a lead that only texted or called). */
-function unlistedLeadToCommandLead(entry: UnlistedLeadEntry): CommandLead {
+export function unlistedLeadToCommandLead(entry: UnlistedLeadEntry): CommandLead {
   const sourceLabel = displayLeadSource(entry.source);
   const detail = [entry.serviceType, entry.bedrooms && entry.bathrooms ? `${entry.bedrooms} Bed · ${entry.bathrooms} Bath` : null].filter(Boolean).join(" · ") || "New inquiry";
   // A Thumbtack card's dollar amount is the Thumbtack lead price; our quote is never shown in its place (owner, 2026-12-13).
@@ -771,7 +771,7 @@ function unlistedLeadToCommandLead(entry: UnlistedLeadEntry): CommandLead {
   return { id: unlistedLeadId(entry.sessionId), unlisted: true, sessionId: entry.sessionId, receivedAt: entry.receivedAtMs, name: entry.name, sourceLabel, detail, phone: entry.phone, address: entry.address, claimedBy: entry.claimedBy ?? null, isBooked: false, bookedByAgentName: null, priceLabel, ts: entry.receivedAtMs, queue: "incoming", serviceType: entry.serviceType, location, requestedDates: null, bedrooms: entry.bedrooms, bathrooms: entry.bathrooms, homeSize: null, rooms: null, propertyType: null, frequency: null, extras: [], summary: null, description: null, negotiationId: null, requestId: null, customerId: null, category: null, categoryId: null, pets: null, travelPreferences: [], nativeDetails: [], proposedTimes: [], status: null, leadPrice: null, leadPriceBreakdown: null, estimate: null, createdAt: null, requestReviewLink: null, refundRequestLink: null, attachments: [], messageId: null };
 }
 
-function nativeLeadToCommandLead(native: NativeThumbtackLead): CommandLead {
+export function nativeLeadToCommandLead(native: NativeThumbtackLead): CommandLead {
   const fallbackId = -Math.abs(native.negotiationId.split("").reduce((hash, char) => ((hash << 5) - hash + char.charCodeAt(0)) | 0, 0));
   return {
     ...native,
@@ -829,7 +829,7 @@ function performanceDateLabel(value: string) {
   return new Date(Date.UTC(year, month - 1, day, 12)).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function leadCardConversation(lead: CommandLead, smsInbox: SmsInboxConversation[]) {
+export function leadCardConversation(lead: CommandLead, smsInbox: SmsInboxConversation[]) {
   const phone = normalizedLeadPhone(lead.phone);
   const name = lead.name.trim().toLowerCase();
   return smsInbox.find((conversation) => (
@@ -839,7 +839,7 @@ function leadCardConversation(lead: CommandLead, smsInbox: SmsInboxConversation[
   )) ?? null;
 }
 
-function leadCardStatus(lead: CommandLead, smsInbox: SmsInboxConversation[]) {
+export function leadCardStatus(lead: CommandLead, smsInbox: SmsInboxConversation[]) {
   if (lead.isBooked) return { kind: "booked", label: "Booked", ts: lead.ts } as const;
   const conversation = leadCardConversation(lead, smsInbox);
   if (!conversation) return { kind: "new", label: "New", ts: lead.ts } as const;
@@ -2979,7 +2979,7 @@ function SmsPhotoViewer({ viewer, onChange, onClose }: { viewer: { urls: string[
   </div>, document.body);
 }
 
-function SmsConversationDrawer({ conversation, conversations, callerName, callerPhotoUrl, photoMap, businessDate, leadCardPhone, leadDraft, leadCardSnapshot, lead, onNotice, onOpenLeadDetails, onSessionResolved, onClose }: { conversation: SmsInboxConversation; conversations: SmsInboxConversation[]; callerName: string; callerPhotoUrl: string | null; photoMap: Record<string, string | null>; businessDate: string; leadCardPhone?: string | null; leadDraft?: { scenario: string; jobContext: string } | null; leadCardSnapshot?: CommandLead | null; lead: CommandLead | null; onNotice: (message: string) => void; onOpenLeadDetails: (lead: CommandLead) => void; onSessionResolved: (sessionId: number) => void; onClose: () => void }) {
+export function SmsConversationDrawer({ conversation, conversations, callerName, callerPhotoUrl, photoMap, businessDate, leadCardPhone, leadDraft, leadCardSnapshot, lead, onNotice, onOpenLeadDetails, onSessionResolved, onClose }: { conversation: SmsInboxConversation; conversations: SmsInboxConversation[]; callerName: string; callerPhotoUrl: string | null; photoMap: Record<string, string | null>; businessDate: string; leadCardPhone?: string | null; leadDraft?: { scenario: string; jobContext: string } | null; leadCardSnapshot?: CommandLead | null; lead: CommandLead | null; onNotice: (message: string) => void; onOpenLeadDetails: (lead: CommandLead) => void; onSessionResolved: (sessionId: number) => void; onClose: () => void }) {
   // Only explicit, verified Use reply selects assistance. No text/history inference.
   function createSmsDraftAttributionController() {
     let targetKey = "";

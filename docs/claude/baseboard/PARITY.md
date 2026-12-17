@@ -19,6 +19,58 @@ Status words:
 
 ---
 
+## Leads (`/admin/leads-board`)
+
+**Replaces:** the Leads column on the right of Command chat (`LeadQueue`, `LeadDetailPanel` and the booking-amount
+pop-up in `CommandChatExactLive.tsx`). The owner chose this column as the source of the functions (2026-12-17). The
+sidebar's Leads link now opens this page. Command chat's Leads column and the old Leads CRM page (`/admin/leads`) are
+unchanged and still work.
+**Reused unchanged from Command chat:** the follow-up strip, the Lost "Undo" bar, the calls list (`LeadFollowUp.tsx`),
+the call notes (`LeadCallNotes.tsx`) and the text conversation panel (`SmsConversationDrawer`). They save exactly as in
+Command chat. The text conversation panel keeps Command chat's dark look for now.
+**Tests:**
+- `server/baseboardLeadsParity.test.ts`
+- `server/baseboardLeads.test.ts`: route, sidebar link, same server calls, nothing else changes data.
+
+In this section "Kept" means: in Command chat's Leads column and still on the new page.
+
+### From Command chat's Leads column
+
+| Function | Status |
+|---|---|
+| Lead list: quote forms, Thumbtack and found leads, newest first | Kept |
+| Lost leads leave the list; Bark leads without a real phone stay hidden | Kept |
+| Booked status and who booked it | Kept |
+| Calls, follow-ups and next call for every lead, refreshed every 30 seconds | Kept |
+| "Needs you now" and "Coming up" | Kept |
+| Badges: Replied, Called us, Follow-up due, Callback due, Call due, New | Kept |
+| Blinking tabs for new leads and for leads that newly need you | Kept |
+| Notice when a lead replies, calls in, or a follow-up or callback comes due | Kept |
+| Status (New, Texted, Replied, Booked), received and called times | Kept |
+| Phone, service, location, details and price | Kept |
+| Claim and Unclaim, including Thumbtack and found leads | Kept |
+| Book (asks for the amount and announces it in Command chat) and Unbook | Kept |
+| Call through the office | Kept |
+| Text: the same text conversation, with the Claude first-text draft for Thumbtack leads | Kept |
+| Call notes | Kept |
+| Log call, Follow up / Change / Done, Lost with a reason, call dots, last call, automatic texts, Offer sent | Kept |
+| Undo after Lost | Kept |
+| Lead details: Thumbtack fields, request, proposed times, payload references | Kept |
+| Calls and follow-up history | Kept |
+| Copy phone | Kept |
+| Open CRM link | Kept |
+| Live updates | Kept |
+| New-lead alert sound (still plays in Command chat) | Not yet |
+
+### Prototype items with no real function behind them (not built)
+
+These are in the prototype's Leads page but LeadFlow has nothing that does them yet, so they are left out rather
+than shown as fake buttons: "First response" and "Converted" tiles, the Email button, the "Quote amount" box, the
+Owner picker, "Pause AI", "Take over", "Reschedule" and the "Conversation update" box. The four tiles show real
+numbers instead (Needs you now, Active leads, Coming up, Booked).
+
+---
+
 ## Inbox (`/admin/sms`)
 
 **Replaces:** `client/src/pages/SmsExactLive.tsx`. It is still in the repo for rollback.
