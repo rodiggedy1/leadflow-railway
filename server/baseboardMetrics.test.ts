@@ -129,6 +129,19 @@ describe("Baseboard Metrics page", async () => {
     expect(text).toContain("41%");
   });
 
+  it("shows Performance first, under the greeting, and today's cards after it (owner, 2026-12-18)", () => {
+    const greeting = text.search(/Good (morning|afternoon|evening), Test\./);
+    const performance = text.indexOf("Performance Revenue, leads, bookings");
+    const todayHead = text.indexOf("Today Today's schedule, sales and what needs your attention.");
+    expect(greeting).toBeGreaterThanOrEqual(0);
+    expect(performance).toBeGreaterThan(greeting);
+    expect(text.indexOf("Total revenue")).toBeGreaterThan(performance);
+    expect(todayHead).toBeGreaterThan(text.indexOf("Operational health"));
+    for (const later of ["Scheduled revenue", "Needs your attention", "Sales today", "AI workforce *", "Latest activity", "Sample figures from the Baseboard prototype"]) {
+      expect(text.indexOf(later), later).toBeGreaterThan(todayHead);
+    }
+  });
+
   it("uses only existing read-only queries and starts no data changes", () => {
     expect(new Set(calls)).toEqual(new Set([
       "agents.me", "leads.getUnansweredCsCount", "leadflowJobs.dashboardOverview", "gmail.getUnreadCount",
