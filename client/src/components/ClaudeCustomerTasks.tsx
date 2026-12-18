@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { taskIntro } from "@/baseboard/taskIntro";
 import DOMPurify from "dompurify";
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardList, Clock3, History, Info, Loader2, Mail, MessageCircle, MessageSquare, Phone, RefreshCw } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -476,11 +477,10 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const boardFeed = Boolean(look["data-cct-look"]) && placement === "stream" && !inline;
   const first = name.split(/\s+/)[0] || name;
   const instinctDone = Boolean(instinct && instinct.tone !== "failed") || handledAt !== null;
-  const boardLine = instinct && instinct.tone === "partial" ? `I handled part of ${first}'s request. The rest needs someone on the team.`
-    : instinctDone ? `I handled ${first}'s request.`
-    : done ? `${task.completedBy?.name || "Staff"} finished ${first}'s request.`
-    : task.owner ? `${task.owner.name} is on ${first}'s request.`
-    : `New request from ${name}. It needs someone on the team.`;
+  // Who did the work (owner, 2026-12-18): the AI's own change is told in the first person, with who approved/confirmed it.
+  const intro = taskIntro({ first, name, done, completedBy: task.completedBy?.name ?? null, owner: task.owner?.name ?? null, record: manual ? null : record,
+    instinct: instinct && instinct.tone !== "failed" ? instinct.tone : null, handledWithoutChange: handledAt !== null });
+  const boardLine = intro.line;
   const boardCard = boardFeed ? <BoardDelivered name={BOARD_PERSONAS.maya.name} photo={BOARD_PERSONAS.maya.photo} time={feedTime(task.receivedAt)} line={boardLine}>
     <div className={`bb-feed-card bb-feed-task${"email" in task ? " bb-feed-email" : ""}${done || instinctDone ? " is-done" : ""}`}>
       {"email" in task ? <>
@@ -505,7 +505,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       {boardExcerpt(task) && <p className="bb-feed-excerpt">{boardExcerpt(task)}</p>}
       </>}
       <div className="bb-feed-chips">
-        <span className={`bb-feed-chip${!done && !instinctDone && !task.owner ? " is-attention" : ""}`}>{instinctDone ? "Handled by Instinct" : done ? `Done · ${task.completedBy?.name || "Staff"}` : task.owner ? `Claimed by ${task.owner.name}` : "Needs staff"}</span>
+        <span className={`bb-feed-chip${intro.attention ? " is-attention" : ""}`}>{intro.chip}</span>
         {!("email" in task) && <span className="bb-feed-chip">{channel}</span>}
         {status && <span className={`bb-feed-chip${status.tone === "warning" ? " is-attention" : ""}`}>{status.text}</span>}
       </div>
