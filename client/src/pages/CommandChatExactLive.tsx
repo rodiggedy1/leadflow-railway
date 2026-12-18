@@ -66,8 +66,8 @@ import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, Com
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
 import { BoardRouteStrip } from "@/baseboard/BoardRouteStrip";
-import { roomPlaceholder } from "@/baseboard/boardRoom";
-import { COMMAND_BOARD_KEY, boardLabel, boardShowsMessage, boardShowsTeamEvent, newestOfEachConversation, routeControl, routeFor, routeRequest, type FeedRoutes } from "@/baseboard/boardFeed";
+import { boardTeam, roomPlaceholder } from "@/baseboard/boardRoom";
+import { COMMAND_BOARD_KEY, boardLabel, boardShowsMessage, boardShowsTeamEvent, nameFromMetadata, leadMomentLine, newestOfEachConversation, routeControl, routeFor, routeRequest, type FeedRoutes } from "@/baseboard/boardFeed";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
@@ -79,6 +79,7 @@ import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, Lea
 import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
+import { systemIntro } from "@/baseboard/systemIntro";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -293,9 +294,12 @@ type TeamSmsStreamEvent = {
   ts: number;
 };
 
+/** Baseboard Sales board: a lead that needs someone now, introduced by the board's AI lead (owner, 2026-12-18). */
+type LeadMoment = { lead: CommandLead; reason: string; followUpReason: string | null };
 type CommandTimelineEntry =
   | { kind: "internal"; id: string; ts: number; message: ChannelMessage }
-  | { kind: "team-sms"; id: string; ts: number; event: TeamSmsStreamEvent };
+  | { kind: "team-sms"; id: string; ts: number; event: TeamSmsStreamEvent }
+  | { kind: "lead-moment"; id: string; ts: number; moment: LeadMoment };
 
 type VoiceCallerIdentity = {
   callerName: string | null;
@@ -1457,17 +1461,28 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     () => boardKey ? (teamSmsEvents as TeamSmsStreamEvent[]).filter((event) => boardShowsTeamEvent(boardKey, event.sessionId, feedRoutes, routingFailed)) : teamSmsEvents as TeamSmsStreamEvent[],
     [boardKey, feedRoutes, routingFailed, teamSmsEvents],
   );
+  // Sales board: each lead waiting on us now (Leads "Act now") arrives as a card from the board's AI lead, in place of a pop-up.
+  const leadMomentEntries = useMemo<CommandTimelineEntry[]>(() => {
+    if (boardKey !== "sales" || !leadBoard) return [];
+    return leadQueueLeads.flatMap((lead) => {
+      const entry = leadBoard.get(String(lead.id));
+      if (entry?.group !== "act_now" || entry.waitingSinceMs === null || !leadMomentLine(entry.actNowReason, lead.name)) return [];
+      return [{ kind: "lead-moment" as const, id: `lead-moment-${lead.id}-${entry.actNowReason}-${entry.waitingSinceMs}`, ts: entry.waitingSinceMs,
+        moment: { lead, reason: String(entry.actNowReason), followUpReason: entry.followUp?.reason ?? null } }];
+    });
+  }, [boardKey, leadBoard, leadQueueLeads]);
   const commandTimeline = useMemo<CommandTimelineEntry[]>(
     () => [
       ...visibleRootMessages.map((message) => ({ kind: "internal" as const, id: `channel-${message.id}`, ts: message.ts, message })),
       ...visibleTeamSmsEvents.map((event) => ({ kind: "team-sms" as const, id: `team-sms-${event.id}`, ts: event.ts, event })),
+      ...leadMomentEntries,
     ].sort((left, right) => left.ts - right.ts || left.id.localeCompare(right.id)),
-    [visibleTeamSmsEvents, visibleRootMessages],
+    [leadMomentEntries, visibleTeamSmsEvents, visibleRootMessages],
   );
   // One set of routing controls per conversation, under its newest item on this board.
   const routeControlIds = useMemo(() => boardKey ? newestOfEachConversation(commandTimeline.map((entry) => ({
     id: entry.id,
-    route: entry.kind === "internal" ? routeFor(feedRoutes, { kind: "message", id: entry.message.id }) : routeFor(feedRoutes, { kind: "team", sessionId: entry.event.sessionId }),
+    route: entry.kind === "internal" ? routeFor(feedRoutes, { kind: "message", id: entry.message.id }) : entry.kind === "team-sms" ? routeFor(feedRoutes, { kind: "team", sessionId: entry.event.sessionId }) : null,
   }))) : null, [boardKey, commandTimeline, feedRoutes]);
   const latestTimelineTimestamp = commandTimeline.at(-1)?.ts ?? 0;
   const effectiveMentionNames = useMemo(() => new Set([callerName, profile?.name].filter((name): name is string => Boolean(name))), [callerName, profile?.name]);
@@ -1506,11 +1521,15 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // Board routing: Resolve / choose a board (Command Chat) or Send to Command Chat (other boards), under each
   // conversation's newest item on a Baseboard board.
   const renderRoute = useCallback((entry: CommandTimelineEntry) => {
-    if (!boardKey || !routeControlIds?.has(entry.id)) return null;
+    if (!boardKey || entry.kind === "lead-moment" || !routeControlIds?.has(entry.id)) return null;
     const route = entry.kind === "internal" ? routeFor(feedRoutes, { kind: "message", id: entry.message.id }) : routeFor(feedRoutes, { kind: "team", sessionId: entry.event.sessionId });
     const control = routeControl(boardKey, route);
-    return control ? <BoardRouteStrip control={control} onNotice={showNotice} /> : null;
-  }, [boardKey, feedRoutes, routeControlIds, showNotice]);
+    if (!control) return null;
+    // Who the conversation is with, and whether an escalation's reason is the card right above (not repeated).
+    const name = entry.kind === "team-sms" ? entry.event.name : nameFromMetadata(entry.message.metadata);
+    const sameAsCard = control.kind === "resolve" && entry.kind === "internal" && Boolean(control.reason) && entry.message.body.trim().startsWith(control.reason!.trim().slice(0, 80));
+    return <BoardRouteStrip control={control} onNotice={showNotice} name={name} sameAsCard={sameAsCard} at={entry.ts} photoFor={(person) => photoMap[person] ?? null} />;
+  }, [boardKey, feedRoutes, photoMap, routeControlIds, showNotice]);
   // Leads Phase A: a short notice when a lead texts back or calls in and nobody has answered (once per moment, not on page load).
   const seenLeadMoments = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -1519,20 +1538,24 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       const entry = leadBoard.get(String(lead.id));
       if (entry?.group !== "act_now" || entry.waitingSinceMs === null) return [];
       const key = `${lead.id}:${entry.actNowReason}:${entry.waitingSinceMs}`;
+      const line = leadMomentLine(entry.actNowReason, lead.name, entry.followUp?.reason);
       switch (entry.actNowReason) {
-        case "replied": return [{ key, text: `${lead.name} replied — needs you (Leads, Follow-ups).` }];
-        case "missed_call": return [{ key, text: `${lead.name} called and nobody picked up — call back (Leads, Follow-ups).` }];
+        case "replied": return [{ key, text: `${lead.name} replied — needs you (Leads, Follow-ups).`, line }];
+        case "missed_call": return [{ key, text: `${lead.name} called and nobody picked up — call back (Leads, Follow-ups).`, line }];
         // Lead follow-ups (owner-approved 2026-12-13): a follow-up or callback that just came due.
-        case "follow_up_due": return [{ key, text: `${lead.name} — follow-up due${entry.followUp?.reason ? `: ${entry.followUp.reason}` : ""} (Leads, Follow-ups).` }];
-        case "callback_due": return [{ key, text: `${lead.name} — callback due (Leads, Follow-ups).` }];
+        case "follow_up_due": return [{ key, text: `${lead.name} — follow-up due${entry.followUp?.reason ? `: ${entry.followUp.reason}` : ""} (Leads, Follow-ups).`, line }];
+        case "callback_due": return [{ key, text: `${lead.name} — callback due (Leads, Follow-ups).`, line }];
         default: return [];
       }
     });
     if (seenLeadMoments.current === null) { seenLeadMoments.current = new Set(moments.map((moment) => moment.key)); return; }
     const fresh = moments.filter((moment) => !seenLeadMoments.current!.has(moment.key));
     for (const moment of fresh) seenLeadMoments.current.add(moment.key);
-    if (fresh.length) showNotice(fresh.length === 1 ? fresh[0].text : `${fresh.length} leads need you now (Leads, Follow-ups).`);
-  }, [leadBoard, leadQueueLeads, showNotice]);
+    // Baseboard boards: the Sales board shows these as cards from its AI lead instead; other boards get the same words.
+    if (boardKey === "sales" || !fresh.length) return;
+    if (boardKey) { showNotice(fresh.length === 1 ? `${fresh[0].line ?? fresh[0].text} (Sales board)` : `${fresh.length} leads are waiting on us (Sales board).`); return; }
+    showNotice(fresh.length === 1 ? fresh[0].text : `${fresh.length} leads need you now (Leads, Follow-ups).`);
+  }, [boardKey, leadBoard, leadQueueLeads, showNotice]);
 
   // ── Command Chat, Slack-style basics (owner-approved 2026-12-12) ─────────────────────────────────────────
   const { data: chatIdentity = null } = trpc.opsChat.chatIdentity.useQuery(undefined, { enabled: isAuthenticated, staleTime: 5 * 60_000, retry: 1, ...ownRequest });
@@ -1900,6 +1923,22 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     });
   }, [showNotice, smsInbox]);
 
+  // Sales board: a lead waiting on us, introduced by the board's AI lead, with the same buttons the Leads column has.
+  const renderLeadMoment = useCallback((moment: LeadMoment, ts: number) => {
+    const salesLead = boardTeam("sales")[0];
+    const chip = moment.reason === "replied" ? "Replied" : moment.reason === "missed_call" ? "Missed call" : moment.reason === "callback_due" ? "Callback due" : "Follow-up due";
+    return <BoardDelivered name={salesLead?.name ?? "Sales"} photo={salesLead?.photo ?? null} time={feedTime(ts)} line={leadMomentLine(moment.reason, moment.lead.name, moment.followUpReason)}>
+      <div className="bb-feed-card bb-lead-moment">
+        <div className="bb-feed-title-row"><strong>{moment.lead.name}</strong><span className="bb-feed-chip is-attention">{chip}</span></div>
+        <div className="bb-feed-foot">
+          <span className="bb-feed-muted">{moment.lead.sourceLabel || "Lead"}{moment.lead.claimedBy ? ` · Claimed by ${moment.lead.claimedBy}` : " · Unclaimed"}</span>
+          <button type="button" className="bb-feed-button" onClick={() => openSmsDrawerFromLead(moment.lead)}>Open texts</button>
+          <button type="button" className="cct-primary" onClick={() => setSelectedLeadDetail(moment.lead)}>Open lead</button>
+        </div>
+      </div>
+    </BoardDelivered>;
+  }, [openSmsDrawerFromLead]);
+
   const addPendingOutgoingMessage = useCallback((message: ChannelMessage) => {
     scrollAfterSendRef.current = true;
     setUnreadAnchorId(null);
@@ -2198,7 +2237,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const conversationStream = <>
               {jumpUnreadOpen && unreadSinceCount > 0 && <JumpToUnread count={unreadSinceCount} onJump={jumpToUnread} onDismiss={() => setJumpUnreadOpen(false)} />}
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
-                <CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} />
+                <CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} />
               </div>
               {incomingCommandMessage && <button type="button" className="ccc-live-new-command-message" onClick={dismissIncomingCommandMessage}><ChevronDown />New message from {incomingCommandMessage.from}</button>}
               <TypingLine typers={commandTypers} />
@@ -2461,6 +2500,17 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
       return wrap(BOARD_PERSONAS.maya, `I answered a call from ${first}.`, <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence ?? null} timestamp={message.ts} />);
     }
     const boardAlert = system ? systemAlertView(message.body) : null;
+    // Owner, 2026-12-18: every automatic alert is introduced by an AI teammate in the first person (display only).
+    const intro = system ? systemIntro(message) : null;
+    if (intro) {
+      const who = intro.persona === "person" ? { name: message.from, photo: photoMap[message.from] ?? null } : BOARD_PERSONAS[intro.persona];
+      const card = !intro.keepBody ? null : boardAlert ? <div className={`bb-feed-card bb-feed-note is-${boardAlert.tone}`} role="note">
+        <div className="bb-feed-title-row"><strong>{boardAlert.title}</strong></div>
+        {boardAlert.lines.map((line, index) => <p key={index}>{renderMessageBody(line)}</p>)}
+        {boardAlert.quote && <blockquote title={boardAlert.quote}>{boardAlert.quote}</blockquote>}
+      </div> : <div className="bb-feed-card bb-feed-note is-info" role="note"><p>{renderMessageBody(message.body)}</p></div>;
+      return wrap(who, intro.line, card);
+    }
     if (boardAlert) return wrap(BOARD_PERSONAS.felix, boardAlert.title, <div className={`bb-feed-card bb-feed-note is-${boardAlert.tone}`} role="note">
       {boardAlert.lines.map((line, index) => <p key={index}>{renderMessageBody(line)}</p>)}
       {boardAlert.quote && <blockquote title={boardAlert.quote}>{boardAlert.quote}</blockquote>}
@@ -2747,10 +2797,12 @@ function isPlainChatMessage(message: ChannelMessage) {
     && !callHandoffFromMessage(message);
 }
 
-const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, renderRoute, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
+const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, renderRoute, renderLeadMoment, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
   messagesLoading: boolean;
   /** Baseboard boards only: routing controls under a conversation's newest item. */
   renderRoute?: (entry: CommandTimelineEntry) => ReactNode;
+  /** Baseboard Sales board only: a lead waiting on us, as a card from the board's AI lead. */
+  renderLeadMoment?: (moment: LeadMoment, ts: number) => ReactNode;
   unreadAnchorId: number | null;
   seenBy: { messageId: number; names: string[] } | null;
   timeline: CommandTimelineEntry[];
@@ -2781,7 +2833,7 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
     if (!isPlainChatMessage(previous.message) || !isPlainChatMessage(entry.message)) continue;
     if (groupsWithPrevious(previous.message, entry.message)) groupedIds.add(entry.message.id);
   }
-  return <>{timeline.map((entry) => entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}{renderRoute?.(entry)}</Fragment> : <Fragment key={entry.id}><TeamSmsFeedMessage event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />{renderRoute?.(entry)}</Fragment>)}</>;
+  return <>{timeline.map((entry) => entry.kind === "lead-moment" ? <Fragment key={entry.id}>{renderLeadMoment?.(entry.moment, entry.ts)}</Fragment> : entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}{renderRoute?.(entry)}</Fragment> : <Fragment key={entry.id}><TeamSmsFeedMessage event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />{renderRoute?.(entry)}</Fragment>)}</>;
 });
 
 
