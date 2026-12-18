@@ -8,6 +8,8 @@
  * A small separate AI read decides this, so Instinct's own answer format is unchanged; Instinct's reply is only told what
  * LeadFlow will do (cleanerToday.leadflowWillDo). Anything unclear is left out (Instinct then answers as before, adding a task
  * when it can't help). Logged as [CleanerNotice].
+ * Lockouts (owner-approved 2026-12-18): a text that says the team is at one of today's jobs but can't get in starts the
+ * lockout case (server/lockoutCase.ts): LeadFlow texts the customer, checks back with the team and offers a call.
  */
 import { sql } from "drizzle-orm";
 import type { getDb } from "../db";
@@ -24,6 +26,8 @@ const ARRIVED_ALREADY = new Set(["arrived", "in_progress", "completed", "finishe
 /** How far ahead a text may set availability, and how many days one entry may cover. */
 const MAX_DAYS_AHEAD = 120;
 const MAX_SPAN_DAYS = 31;
+/** Statuses after which the team is already inside: no lockout. ("arrived" is fine: they're at the door.) */
+const INSIDE_ALREADY = new Set(["in_progress", "completed", "finished", "finishing_up", "wrapping_up"]);
 /** A customer who got a running-late text this recently isn't texted again. */
 const RECENT_LATE_TEXT_MS = 30 * 60_000;
 
@@ -31,16 +35,19 @@ export interface CleanerNoticeJob { jobKey: string; time?: string | null; custom
 export interface CleanerAvailabilityChange { kind: "off" | "available" | "start_time"; from: string; to: string | null; startTime: string | null }
 export interface CleanerNotice {
   runningLate: { jobKey: string; minutes: number } | null;
+  /** The team is at this job and can't get in (lockout). */
+  noAccess: { jobKey: string } | null;
   availability: CleanerAvailabilityChange[];
   /** The cleaner's own words that say it (part of their text). */
   evidenceQuote: string;
 }
 
 export const CLEANER_NOTICE_SCHEMA: Record<string, unknown> = {
-  type: "object", additionalProperties: false, required: ["runningLate", "availability", "evidenceQuote"],
+  type: "object", additionalProperties: false, required: ["runningLate", "noAccess", "availability", "evidenceQuote"],
   properties: {
     runningLate: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["jobKey", "minutes"],
       properties: { jobKey: { type: "string" }, minutes: { type: "integer" } } }] },
+    noAccess: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["jobKey"], properties: { jobKey: { type: "string" } } }] },
     availability: { type: "array", items: { type: "object", additionalProperties: false, required: ["kind", "from", "to", "startTime"],
       properties: { kind: { type: "string", enum: ["off", "available", "start_time"] }, from: { type: "string" }, to: { type: "string" }, startTime: { type: "string" } } } },
     evidenceQuote: { type: "string" },
@@ -49,6 +56,7 @@ export const CLEANER_NOTICE_SCHEMA: Record<string, unknown> = {
 
 export const CLEANER_NOTICE_SYSTEM_PROMPT = `You read one text message that one of our cleaning teams sent the office (Maids in Black). Report only what the text itself clearly says, as JSON:
 - runningLate: the team says they will be late for one of today's jobs (jobs, by jobKey). Give it only when it's clear which job (the job they name, or their only job today that hasn't started) and about how late: minutes = how many minutes after that job's time they expect to get there (if they give an arrival time, the difference from the job's time; "a few minutes" is 10). Otherwise null. Not for "on my way", "I'm here", arrived, finished, questions, or being late in the past.
+- noAccess: the team says they are at one of today's jobs now and can't get in: nobody answers the door, they're locked out, or the key, code or lockbox doesn't work. Give { jobKey } only when it's clear which job (the job they name, or their only job today that hasn't started). Otherwise null. Not for parking, running late, asking for the entry code before they get there, or a problem they already solved.
 - availability: each change to the days they can work that the text clearly states, for today (today) or later, using calendar to turn day names into dates. kind "off": they can't work those days. kind "available": they can work those days (for example back from time off, or free on a day they don't usually work). kind "start_time": on those days they can only start at startTime (24-hour HH:MM). from and to are YYYY-MM-DD (the same date for one day); to is "" only for a start time with no end ("from now on"). startTime is "" unless kind is start_time. An empty list when the text doesn't say.
 - evidenceQuote: the exact words of the text that say it, copied from the text ("" when you report nothing).
 Never guess: when a day, a job or a time isn't clear, leave it out.`;
@@ -72,6 +80,12 @@ export function validateCleanerNotice(raw: unknown, input: { inboundText: string
     const job = input.jobs.find(entry => entry.jobKey === jobKey);
     if (job && Number.isInteger(minutes) && minutes >= 5 && minutes <= 240 && !ARRIVED_ALREADY.has(String(job.status ?? ""))) runningLate = { jobKey, minutes };
   }
+  let noAccess: CleanerNotice["noAccess"] = null;
+  if (isObj(raw.noAccess)) {
+    const jobKey = typeof raw.noAccess.jobKey === "string" ? raw.noAccess.jobKey.trim() : "";
+    const job = input.jobs.find(entry => entry.jobKey === jobKey);
+    if (job && !INSIDE_ALREADY.has(String(job.status ?? ""))) noAccess = { jobKey };
+  }
   const availability: CleanerAvailabilityChange[] = [];
   const last = addDays(input.today, MAX_DAYS_AHEAD);
   for (const entry of Array.isArray(raw.availability) ? raw.availability.filter(isObj).slice(0, 5) : []) {
@@ -85,8 +99,8 @@ export function validateCleanerNotice(raw: unknown, input: { inboundText: string
     if (kind === "start_time" ? !TIME.test(startTime) || startTime < "05:00" || startTime > "20:00" : startTime) continue;
     availability.push({ kind, from, to: toText || null, startTime: kind === "start_time" ? startTime : null });
   }
-  if (!runningLate && !availability.length) return null;
-  return { runningLate, availability, evidenceQuote: quote };
+  if (!runningLate && !noAccess && !availability.length) return null;
+  return { runningLate, noAccess, availability, evidenceQuote: quote };
 }
 
 export type CleanerNoticeRunner = (request: { systemPrompt: string; userPrompt: string; outputSchema: Record<string, unknown> }) => Promise<string>;
@@ -114,7 +128,7 @@ export async function readCleanerNotice(input: { inboundText: string; cleanerNam
         jobs: input.jobs.map(job => ({ jobKey: job.jobKey, time: job.time ?? null, customer: job.customerName ?? null, status: job.status ?? null })) }) });
     const start = raw.indexOf("{"), end = raw.lastIndexOf("}");
     const notice = start >= 0 && end > start ? validateCleanerNotice(JSON.parse(raw.slice(start, end + 1)), { inboundText: input.inboundText, jobs: input.jobs, today }) : null;
-    if (notice) log(`read: ${notice.runningLate ? `running late ${notice.runningLate.minutes} min (${notice.runningLate.jobKey})` : "not late"}; ${notice.availability.length} availability change(s)`);
+    if (notice) log(`read: ${notice.runningLate ? `running late ${notice.runningLate.minutes} min (${notice.runningLate.jobKey})` : "not late"}; ${notice.noAccess ? `can't get in (${notice.noAccess.jobKey})` : "no lockout"}; ${notice.availability.length} availability change(s)`);
     return notice;
   } catch (error) {
     log(`read failed (${errorText(error)}); Instinct answers as before`);
@@ -130,8 +144,15 @@ export const clockLabel = (time: string) => {
 };
 
 /** What Instinct is told LeadFlow does right after its reply (cleanerToday.leadflowWillDo). */
-export function noticeForInstinct(notice: CleanerNotice, jobs: CleanerNoticeJob[]): string[] {
+export function noticeForInstinct(notice: CleanerNotice, jobs: CleanerNoticeJob[], options: { lockoutTextsCustomer?: boolean } = {}): string[] {
   const lines: string[] = [];
+  if (notice.noAccess) {
+    const job = jobs.find(entry => entry.jobKey === notice.noAccess!.jobKey);
+    const place = `the ${job?.time ? `${job.time} ` : ""}job (${job?.customerName ?? "today's job"})`;
+    lines.push(options.lockoutTextsCustomer
+      ? `The team can't get into ${place}: text that customer right away to call or text back, then check back with the team in 5 minutes.`
+      : `The team can't get into ${place}: tell the office in Command Chat right away so staff can reach the customer.`);
+  }
   if (notice.runningLate) {
     const job = jobs.find(entry => entry.jobKey === notice.runningLate!.jobKey);
     lines.push(`Text the customer of the ${job?.time ? `${job.time} ` : ""}job (${job?.customerName ?? "today's job"}) the usual text that the team is running about ${notice.runningLate.minutes} minutes behind.`);

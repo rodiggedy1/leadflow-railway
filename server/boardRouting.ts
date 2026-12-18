@@ -37,7 +37,7 @@ export const ESCALATION_CARD_ACTIONS = new Set(["unanswered_alarm", "issue", "ge
 export const CARD_BOARD_HINTS: Readonly<Record<string, RouteBoard>> = {
   new_lead: "sales", lead_assignment: "sales", announce_booking: "sales", follow_up_created: "sales", sales_agent_memory: "sales", madisons_move: "sales",
   cleaner_status: SAME_DAY_BOARD, eta_call_result: SAME_DAY_BOARD, stale_eta: SAME_DAY_BOARD, possible_noshow: SAME_DAY_BOARD,
-  noshow_alert: SAME_DAY_BOARD, post_start_overdue: SAME_DAY_BOARD, portal_ghost: SAME_DAY_BOARD,
+  noshow_alert: SAME_DAY_BOARD, post_start_overdue: SAME_DAY_BOARD, portal_ghost: SAME_DAY_BOARD, lockout_case: SAME_DAY_BOARD,
   weekly_schedule: "schedule", schedule_escalation_flag: "schedule", booking_rescheduled: "schedule", customer_portal_reschedule_request: "schedule",
   booking_change: "schedule", booking_note: "schedule", launch27_change: "schedule", native_recurrence_run: "schedule", checkin_availability: "schedule",
   customer_portal_add_extras_request: "schedule",
@@ -387,6 +387,9 @@ export async function routeFeed(db: any, input: { messageIds: readonly number[];
   };
   for (const card of cards) {
     const key = cardKey.get(card.id);
+    // A lockout (owner-approved 2026-12-18) is always a same-day problem, even when the job isn't a LeadFlow one; while it
+    // is raised (escalated) it shows in Command Chat like any escalation, and goes back to Same Day Operations when resolved.
+    if (key && card.quickAction === "lockout_case") { const entry = entryFor(key, SAME_DAY_BOARD); refs[`m:${card.id}`] = entry.escalation ? entry : { ...entry, board: SAME_DAY_BOARD }; continue; }
     if (key) { refs[`m:${card.id}`] = entryFor(key, "schedule"); continue; }
     const hint = card.quickAction ? CARD_BOARD_HINTS[card.quickAction] : undefined;
     // Staff messages and team-status posts are the management conversation; unknown system cards stay there too.

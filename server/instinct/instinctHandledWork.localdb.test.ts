@@ -119,6 +119,38 @@ run("cleaner texts and YES confirmations: real local TiDB, fake texts", { timeou
     expect((await tasksFor(again.sessionId))[0].task.items[0].title).toContain("already marked arrived");
   });
 
+  it("lockout (owner-approved 2026-12-18): one text per problem — the lockout text replaces the arrived text; switch off: arrived text as before", async () => {
+    const { runInstinctHandledWork } = await import("./instinctHandledWork");
+    const { readFileSync } = await import("node:fs");
+    for (const file of ["0090_create_conversation_boards.sql", "0085_create_instinct_conversation_pauses.sql"]) await pool.query(readFileSync(`server/versioned-migrations/${file}`, "utf8"));
+    const lockoutWork = (c: Awaited<ReturnType<typeof cleaner>>, binding: any) => work(binding, { cleanerText: true, arrivedJobKey: c.jobKey, cleanerNotice: {
+      cleanerId: c.profileId, cleanerName: "Team Rosa",
+      jobs: [{ jobKey: c.jobKey, time: "10:00 AM", customerName: "Fiona Fictional", status: "assigned", customerPhone: c.customerPhone, address: "12 Example Lane" }],
+      notice: { runningLate: null, noAccess: { jobKey: c.jobKey }, availability: [], evidenceQuote: "nobody is answering" } } });
+    const lockoutCards = async (phone: string) => (await rows("SELECT metadata FROM ops_chat_messages WHERE quickAction = 'lockout_case'"))
+      .map(row => typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata).filter(meta => meta.customerPhone === phone);
+
+    // Switch on: the lockout text only; no arrived text, no "Handled by Instinct" card (the lockout card is the record).
+    const on = await cleaner();
+    const t = await textFrom(on.phone, "We're at Fiona's but nobody is answering", "Sorry about that! Reaching Fiona now.");
+    const settings = { aiUrgentSameDayTexts: "true" } as Record<string, string>;
+    const lockout = { readSetting: async (key: string, fallback: string) => settings[key] ?? fallback, broadcast: () => {} };
+    expect(await runInstinctHandledWork(db, lockoutWork(on, t.binding) as any, { lockout })).toBe("none");
+    expect(sent).toEqual([{ to: on.customerPhone, content: "Hi Fiona, your Maids in Black team is at 12 Example Lane but can't get in. Can you call or text us back so we can get started?" }]);
+    expect(await tasksFor(t.sessionId)).toEqual([]);
+    expect(await lockoutCards(on.customerPhone!)).toEqual([expect.objectContaining({ step: "customer_texted", cleanerName: "Team Rosa", leadflowJobId: on.jobId })]);
+
+    // Switch off: the card asks staff, and the usual arrived text goes out as it always has.
+    sent.length = 0;
+    settings.aiUrgentSameDayTexts = "false";
+    const off = await cleaner();
+    const t2 = await textFrom(off.phone, "We're here but nobody is answering", "Sorry about that! Letting the office know.");
+    expect(await runInstinctHandledWork(db, lockoutWork(off, t2.binding) as any, { lockout })).toBe("card");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].content).toContain("Your Maids in Black team has arrived");
+    expect(await lockoutCards(off.customerPhone!)).toEqual([expect.objectContaining({ step: "needs_text" })]);
+  });
+
   it("#1 the customer text fails, or the job isn't theirs today → a staff task (not ticked), never the green card", async () => {
     const { runInstinctHandledWork } = await import("./instinctHandledWork");
     const c = await cleaner();

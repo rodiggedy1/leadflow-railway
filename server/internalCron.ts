@@ -531,6 +531,21 @@ export function startInternalCron(): void {
   // ── Unclaimed lead escalation: DISABLED per user request ────────────────────
   // (was: posts a ⚠️ nudge if a new_lead card sits unclaimed for 5+ min)
 
+  // ── Lockouts: every minute (owner-approved 2026-12-18) ──────────────────────
+  // The 5-minute steps of open lockout cases (server/lockoutCase.ts): ask the team whether they got in, raise it to
+  // Command Chat when they didn't, and pick up call results. Nothing to do (and no work) while no case is open.
+  cron.schedule("30 * * * * *", async () => {
+    try {
+      const db = await getDb();
+      if (!db) return;
+      const { runLockoutChecks } = await import("./lockoutCase");
+      const result = await runLockoutChecks(db);
+      if (result.checked > 0) console.log(`[InternalCron] Lockout checks — open cases: ${result.checked}`);
+    } catch (err) {
+      console.error("[InternalCron] Lockout checks failed:", err);
+    }
+  }, { timezone: "America/New_York" });
+
   // ── Ops Reminder fire: every minute ────────────────────────────────────────
   // Atomic claim pattern: stamp firedAt FIRST (UPDATE WHERE firedAt IS NULL),
   // check affectedRows — only insert the chat message if we claimed the row.

@@ -16,7 +16,7 @@ describe("cleaner notice checks (owner-approved 2026-12-16)", () => {
   it("keeps a clear running-late job and availability changes quoted from the text", () => {
     expect(check({ runningLate: { jobKey: "leadflow:12", minutes: 20 }, evidenceQuote: "Running 20 min late for the 1pm",
       availability: [{ kind: "off", from: "2026-12-18", to: "2026-12-19", startTime: "" }, { kind: "start_time", from: today, to: "", startTime: "10:00" }] }))
-      .toEqual({ runningLate: { jobKey: "leadflow:12", minutes: 20 }, evidenceQuote: "Running 20 min late for the 1pm",
+      .toEqual({ runningLate: { jobKey: "leadflow:12", minutes: 20 }, noAccess: null, evidenceQuote: "Running 20 min late for the 1pm",
         availability: [{ kind: "off", from: "2026-12-18", to: "2026-12-19", startTime: null }, { kind: "start_time", from: today, to: null, startTime: "10:00" }] });
   });
 
