@@ -76,7 +76,7 @@ describe("line and label together", () => {
 describe("only the Baseboard board card changes", () => {
   const src = readFileSync("client/src/components/ClaudeCustomerTasks.tsx", "utf8");
   it("the board card uses the new line and label", () => {
-    expect(src).toContain("const boardLine = intro.line;");
+    expect(src).toContain("const boardLine = <BoardAgentLine taskId={task.id} fallback={intro.line} />;");
     expect(src).toContain('<span className={`bb-feed-chip${intro.attention ? " is-attention" : ""}`}>{intro.chip}</span>');
     expect(src).not.toContain("finished ${first}'s request");
   });

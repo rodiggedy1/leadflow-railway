@@ -59,6 +59,7 @@ import { getAgentFromRequest } from "./_core/agentAuth";
 import * as slackChat from "./commandChatSlack";
 import * as boardRooms from "./boardRooms";
 import * as boardRouting from "./boardRouting";
+import { boardAgentLine } from "./boardAgentLines";
 
 const MAX_MANUAL_BOOKING_DOLLARS = Math.floor(Number.MAX_SAFE_INTEGER / 100);
 import { invokeLLM } from "./_core/llm";
@@ -384,6 +385,15 @@ export const opsChatRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
       return boardRouting.routeFeed(db, input);
+    }),
+  // Maya's line (owner, 2026-12-18): a small AI writes the line above each board task card. Read only: it never writes to
+  // the database, changes a task or sends anything; null while the line is being written (the card keeps its usual line).
+  boardAgentLine: opsChatProcedure
+    .input(z.object({ taskId: z.number().int().positive(), status: z.string().max(500) }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      return boardAgentLine(db, input);
     }),
   escalateConversation: opsChatProcedure
     .input(z.object({ key: z.string().regex(boardRouting.CONVERSATION_KEY_PATTERN).max(191), reason: z.string().trim().min(1).max(255) }))

@@ -383,6 +383,16 @@ function boardExcerpt(task: CustomerTask) {
   return text.length > 220 ? `${text.slice(0, 217).trimEnd()}…` : text;
 }
 
+/** Maya's line on a board card (owner, 2026-12-18): written by a small AI from the task and the conversation (read only on
+ * the server). Shows the usual line until the AI line is ready, or if it can't be written. Only board cards render this. */
+function BoardAgentLine({ taskId, fallback }: { taskId: number; fallback: string }) {
+  const agentLine = trpc.opsChat.boardAgentLine.useQuery({ taskId, status: fallback.slice(0, 500) }, {
+    retry: false, refetchOnWindowFocus: false, staleTime: 60_000,
+    refetchInterval: (query) => (query.state.data?.pending && query.state.dataUpdateCount < 10 ? 6_000 : false),
+  });
+  return <>{agentLine.data?.line || fallback}</>;
+}
+
 export function TaskCard({ task, callerId, pending = false, actions, onOpenConversation, placement = "queue", now = Date.now(), defaultExpanded = false }: {
   task: CustomerTask; callerId: string; pending?: boolean; actions: CustomerTaskActions;
   onOpenConversation?: (task: CustomerTask) => void; placement?: "queue" | "stream"; now?: number; defaultExpanded?: boolean;
@@ -486,7 +496,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const intro = taskIntro({ first, name, done, completedBy: task.completedBy?.name ?? null, owner: task.owner?.name ?? null, record: manual ? null : record,
     instinct: instinct && instinct.tone !== "failed" ? instinct.tone : null, handledWithoutChange: handledAt !== null, bookingLink,
     handled: "email" in task ? null : handledWorkLine(task, name) });
-  const boardLine = intro.line;
+  // Maya's line (owner, 2026-12-18): on the boards a small AI writes this line (BoardAgentLine below); the usual line shows
+  // until it is ready.
+  const boardLine = <BoardAgentLine taskId={task.id} fallback={intro.line} />;
   const announcer = bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya;
   const boardTitle = bookingLink && task.title === BOOKING_LINK_TITLE ? "New booking · follow up on the payment" : task.title;
   const boardCard = boardFeed ? <BoardDelivered name={announcer.name} photo={announcer.photo} time={feedTime(task.receivedAt)} line={boardLine}>
