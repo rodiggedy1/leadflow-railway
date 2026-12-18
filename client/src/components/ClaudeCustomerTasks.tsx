@@ -482,16 +482,31 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     : task.owner ? `${task.owner.name} is on ${first}'s request.`
     : `New request from ${name}. It needs someone on the team.`;
   const boardCard = boardFeed ? <BoardDelivered name={BOARD_PERSONAS.maya.name} photo={BOARD_PERSONAS.maya.photo} time={feedTime(task.receivedAt)} line={boardLine}>
-    <div className={`bb-feed-card bb-feed-task${done || instinctDone ? " is-done" : ""}`}>
+    <div className={`bb-feed-card bb-feed-task${"email" in task ? " bb-feed-email" : ""}${done || instinctDone ? " is-done" : ""}`}>
+      {"email" in task ? <>
+      {/* Email requests (owner, 2026-12-18): the prototype's email card (Outbound Sales "Send email"): mail tile and
+          title, a From / Subject row, the message in a grey box, buttons on the right. Same buttons as every task card. */}
+      <div className="bb-feed-email-head">
+        <span className="bb-feed-email-tile" aria-hidden="true"><svg viewBox="0 0 48 36" focusable="false"><path fill="#4285f4" d="M3 36h8V16.6L0 8.4V33a3 3 0 0 0 3 3z" /><path fill="#34a853" d="M37 36h8a3 3 0 0 0 3-3V8.4l-11 8.2z" /><path fill="#fbbc04" d="M37 2.2v14.4l11-8.2V4c0-3.7-4.2-5.8-7.2-3.6z" /><path fill="#ea4335" d="M11 16.6V2.2l13 9.7 13-9.7v14.4L24 26.3z" /><path fill="#c5221f" d="M0 4v4.4l11 8.2V2.2L7.2.4C4.2-1.8 0 .3 0 4z" /></svg></span>
+        <strong>{task.title}</strong>
+        <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time>
+      </div>
+      <dl className="bb-feed-email-rows">
+        <dt>From</dt><dd>{name}{contact && contact !== name ? ` · ${displayContact(contact)}` : ""}</dd>
+        {task.email.subject.trim() && <><dt>Subject</dt><dd>{task.email.subject}</dd></>}
+      </dl>
+      {boardExcerpt(task) && <div className="bb-feed-email-body"><p>{boardExcerpt(task)}</p></div>}
+      </> : <>
       <div className="bb-feed-task-head">
         <span className="bb-feed-icon" aria-hidden="true">{call ? <Phone /> : "email" in task ? <Mail /> : <MessageSquare />}</span>
         <div className="bb-feed-task-title"><strong>{task.title}</strong>
           <small>{name}{contact ? ` · ${displayContact(contact)}` : ""} · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></small></div>
       </div>
       {boardExcerpt(task) && <p className="bb-feed-excerpt">{boardExcerpt(task)}</p>}
+      </>}
       <div className="bb-feed-chips">
         <span className={`bb-feed-chip${!done && !instinctDone && !task.owner ? " is-attention" : ""}`}>{instinctDone ? "Handled by Instinct" : done ? `Done · ${task.completedBy?.name || "Staff"}` : task.owner ? `Claimed by ${task.owner.name}` : "Needs staff"}</span>
-        <span className="bb-feed-chip">{channel}</span>
+        {!("email" in task) && <span className="bb-feed-chip">{channel}</span>}
         {status && <span className={`bb-feed-chip${status.tone === "warning" ? " is-attention" : ""}`}>{status.text}</span>}
       </div>
       <div className="bb-feed-foot">
