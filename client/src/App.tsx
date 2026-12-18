@@ -75,6 +75,10 @@ const BaseboardBookings = lazy(() => import("./pages/BaseboardBookings"));
 const BaseboardPayroll = lazy(() => import("./pages/BaseboardPayroll"));
 // Baseboard Invoices (owner, 2026-12-17): prototype design + Group invoice popup; /admin/invoices/collect and /admin/invoices are unchanged.
 const BaseboardInvoices = lazy(() => import("./pages/BaseboardInvoices"));
+// Baseboard Tasks and Customers (owner, 2026-12-18): the utility bar's Tasks and Customers buttons open these.
+// Command Chat's Tasks tab and /admin/customer-profile are unchanged.
+const BaseboardTasks = lazy(() => import("./pages/BaseboardTasks"));
+const BaseboardCustomers = lazy(() => import("./pages/BaseboardCustomers"));
 const LeadNurturing = lazy(() => import("./pages/LeadNurturing"));
 const EmailInbox = lazy(() => import("./pages/EmailInbox"));
 const SenderPoliciesPage = lazy(() => import("./pages/SenderPoliciesPage"));
@@ -346,6 +350,8 @@ function Router() {
         <Route path={"/admin/bookings-board"} component={BaseboardBookings} />
         <Route path={"/admin/payroll-board"} component={BaseboardPayroll} />
         <Route path={"/admin/invoices-board"} component={AdminBaseboardInvoicesRoute} />
+        <Route path={"/admin/tasks"} component={BaseboardTasks} />
+        <Route path={"/admin/customers"} component={BaseboardCustomers} />
         <Route path={"/admin/lead-nurturing"} component={LeadNurturing} />
         <Route path={"/admin/inbox"} component={EmailInbox} />
         <Route path={"/admin/inbox/sender-policies"} component={SenderPoliciesPage} />

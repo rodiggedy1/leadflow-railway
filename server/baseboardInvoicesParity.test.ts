@@ -13,7 +13,7 @@ const SAVED = read("client/src/components/invoices/ExistingInvoicePanel.tsx");
 const RULES = read("client/src/baseboard/invoicesBoard.ts");
 const API_HELPERS = read("client/src/baseboard/invoiceApi.ts");
 const PARITY = read("docs/claude/baseboard/PARITY.md");
-const INVOICES_SECTION = PARITY.slice(PARITY.indexOf("## Invoices ("));
+const INVOICES_SECTION = PARITY.slice(PARITY.indexOf("## Invoices ("), PARITY.indexOf("## Utility bar"));
 
 // Lines that must be word-for-word the same on the old and new pages, so both send the same requests.
 const SAME = {

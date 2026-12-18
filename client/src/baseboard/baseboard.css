@@ -129,11 +129,45 @@
 .bb-root .bb-iconbtn svg { width: 21px; height: 21px; }
 .bb-root .bb-count-bubble { position: absolute; top: -2px; right: -3px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 10px; background: var(--bb-green-dark); color: #fff; font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; }
 .bb-root .bb-bell-slot { position: relative; display: grid; place-items: center; width: 34px; height: 34px; color: #555; }
-.bb-root .bb-bell-slot button { width: 34px; height: 34px; border-radius: 8px; }
-.bb-root .bb-search-pop { right: 20px; top: 46px; width: 340px; }
-.bb-root .bb-search-pop input { width: 100%; height: 36px; padding: 0 10px; border: 1px solid var(--bb-outline); border-radius: 8px; font: inherit; font-size: 14px; background: #fff; color: var(--bb-text); }
-.bb-root .bb-search-pop small { display: block; font-size: 12px; color: var(--bb-label); }
-.bb-root .bb-search-empty { padding: 10px; font-size: 13px; color: var(--bb-label); }
+.bb-root .bb-bell-slot > button { width: 34px; height: 34px; border-radius: 8px; }
+.bb-root .bb-iconbtn.is-active { background: var(--bb-nav-active); }
+.bb-root button.bb-iconbtn { border: 0; background: transparent; cursor: pointer; font: inherit; }
+.bb-root button.bb-iconbtn.is-active { background: var(--bb-nav-active); }
+
+/* Prototype side panel (Search): white, 350px, under the utility bar. */
+.bb-root .bb-sidepanel { position: fixed; z-index: 70; top: 48px; right: 0; bottom: 0; width: min(350px, 100vw); overflow-y: auto; padding: 22px; background: #fff; border-left: 1px solid #ddd; box-shadow: -8px 0 30px rgba(0, 0, 0, .03); color: var(--bb-text); }
+.bb-root .bb-sidepanel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+.bb-root .bb-sidepanel-head h3 { margin: 0; font-size: 19px; font-weight: 650; }
+.bb-root .bb-sidepanel-close { border: 0; background: transparent; font-size: 24px; line-height: 1; color: var(--bb-text); cursor: pointer; padding: 2px 6px; border-radius: 8px; }
+.bb-root .bb-sidepanel-close:hover { background: var(--bb-nav-active); }
+.bb-root .bb-sidepanel-sub { margin: 0 0 14px; font-size: 16px; color: var(--bb-text); }
+.bb-root .bb-sidepanel-input { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font: inherit; font-size: 16px; background: #fff; color: var(--bb-text); }
+.bb-root .bb-sidepanel-input:focus { outline: 2px solid #292a28; outline-offset: -1px; }
+.bb-root .bb-sidepanel-results { margin-top: 2px; }
+.bb-root .bb-sidepanel-action { display: block; width: 100%; margin: 10px 0; padding: 10px; border: 1px solid #ddd; border-radius: 10px; background: #fff; color: var(--bb-text); font-size: 16px; text-align: left; text-decoration: none; }
+.bb-root .bb-sidepanel-action:hover { background: var(--bb-hover); }
+.bb-root .bb-sidepanel-action small { display: block; margin-top: 2px; font-size: 13px; color: var(--bb-label); }
+.bb-root .bb-sidepanel-note { margin: 12px 2px; font-size: 14px; color: var(--bb-label); }
+
+/* Prototype notifications popover. */
+.bb-root .bb-noticepanel { position: fixed; z-index: 90; top: 52px; right: 20px; width: min(390px, calc(100vw - 32px)); max-height: 75vh; overflow: auto; padding: 16px; background: #fff; border: 1px solid #ddd; border-radius: 14px; box-shadow: 0 12px 45px rgba(0, 0, 0, .13); color: var(--bb-text); text-align: left; }
+.bb-root .bb-noticehead { display: flex; align-items: center; gap: 8px; }
+.bb-root .bb-noticehead h3 { margin: 0 auto 0 0; font-size: 17px; font-weight: 650; }
+.bb-root .bb-noticebtn { border: 1px solid #ddd; border-radius: 7px; padding: 6px 9px; background: #fff; color: var(--bb-text); font: inherit; font-size: 12px; cursor: pointer; }
+.bb-root .bb-noticebtn:hover { background: var(--bb-hover); }
+.bb-root .bb-noticebtn:disabled { cursor: default; opacity: .55; }
+.bb-root .bb-noticebtn.is-active { background: #eee; }
+.bb-root .bb-noticeclose { margin-left: 32px; padding: 4px 9px; font-size: 13px; }
+.bb-root .bb-noticefilters { display: flex; gap: 8px; margin: 14px 0; }
+.bb-root .bb-noticerow { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 13px 4px; border-top: 1px solid #eee; background: #fff; color: var(--bb-text); text-decoration: none; }
+.bb-root .bb-noticerow:hover { background: var(--bb-hover); }
+.bb-root .bb-noticerow.has-unread { background: #f7f7f5; }
+.bb-root .bb-noticeavatar { flex: 0 0 42px; width: 42px; height: 42px; border-radius: 10px; object-fit: cover; display: grid; place-items: center; background: #e9efe9; color: var(--bb-green-dark); font-size: 14px; font-weight: 650; }
+.bb-root .bb-noticecopy { min-width: 0; }
+.bb-root .bb-noticecopy strong { font-size: 13px; font-weight: 650; }
+.bb-root .bb-noticecopy p { margin: 4px 0; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.bb-root .bb-noticecopy small { font-size: 13px; color: var(--bb-label); }
+.bb-root .bb-noticeempty { margin: 6px 4px; padding-top: 12px; border-top: 1px solid #eee; font-size: 13px; color: var(--bb-label); }
 .bb-root .bb-feed { flex: 1 1 auto; overflow-y: auto; }
 
 /* ── Page ──────────────────────────────────────────────── */

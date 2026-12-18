@@ -248,6 +248,8 @@ describe("nothing staff saw before the popup is hidden", () => {
     expect(css).toContain(".cct-task-popup .bcx-backdrop { z-index: 20; border-radius: 20px; }");
     expect(css).toContain(".cct-task-popup .bcx-modal { max-height: 100%; }");
     expect(source).toContain('const keepPopupForEditor = (event: KeyboardEvent) => { if (document.querySelector(".cct-task-popup .bcx-backdrop")) event.preventDefault(); };');
-    expect(count(source, "onEscapeKeyDown={keepPopupForEditor}")).toBe(2);
+    // Every task popup keeps this rule (Command Chat's two, plus the Baseboard Tasks page popup, owner 2026-12-18).
+    expect(count(source, '<DialogContent className="cct-task-popup')).toBe(3);
+    expect(count(source, "onEscapeKeyDown={keepPopupForEditor}")).toBe(count(source, '<DialogContent className="cct-task-popup'));
   });
 });

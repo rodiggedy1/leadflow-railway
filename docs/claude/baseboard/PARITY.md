@@ -455,3 +455,69 @@ The prototype's "Save draft", "Void", "Mark paid" (for a whole invoice) and "Sen
 LeadFlow invoices have no draft or void step and no reminder email, and adding them would change customer
 communications or need new database fields, so they are not built. Paid lines are recorded with the existing
 "already paid" step above.
+
+---
+
+## Utility bar (top right of every Baseboard page)
+
+**Changed (owner, 2026-12-18):** the prototype's four buttons. Customers opens the new Customers page. Tasks opens the new
+Tasks page and shows the number of open tasks. Search opens the prototype's white side panel. The bell opens the
+prototype's Notifications popover.
+**Tests:** `server/baseboardUtility.test.ts`, `server/baseboardMetrics.test.ts` (calls the shell makes).
+
+| Function | Status |
+|---|---|
+| Customer search (same `opsChat.searchCustomers` lookup), now in the Search side panel | Kept |
+| Search lists the boards by name | Added |
+| Notifications: @mentions, unread thread replies and unread private messages (Command Chat's own rules and read markers) | Added |
+| Notifications: All / Unread / Mentions, and Mark all read (mentions "last seen" + `opsChat.markAllActiveThreadsRead`) | Added |
+| Tasks button with the real open-task count | Added |
+
+The old bell (`NotificationBell`) never loaded anything on Baseboard: its feed was switched off. Nothing is lost by
+replacing it. The MIB Command board's own search button keeps searching team chat messages and jumping to them; it now
+opens in the same white side panel.
+
+## Tasks (`/admin/tasks`)
+
+**Compared with:** Command Chat's Tasks tab (`ClaudeCustomerTasksQueue`). That tab is unchanged.
+**Data:** the same task list (`claudeCustomerTasks.list` through `ClaudeCustomerTasksProvider`) and the same shared
+booking-change lookup (`claudeCustomerTasks.bookingActionVersions`). Every action runs in the existing task popup.
+**Tests:** `server/baseboardTasksParity.test.ts`, `server/baseboardUtility.test.ts`.
+
+| Function | Status |
+|---|---|
+| The same task list as Command Chat's Tasks tab | Kept |
+| Open / Mine / Done views (as status filters plus "Only mine") | Kept |
+| Refresh, and the "could not be refreshed" message | Kept |
+| Open a task in the task popup: Claim, Take over, Mark done | Kept |
+| Booking changes: approve, edit or dismiss in the popup | Kept |
+| Open the customer's conversation from a task | Kept |
+| Loading and empty messages | Kept |
+| Approvals tab: tasks with a booking change waiting for staff | Added |
+| Date and type (SMS / Phone call / AI call / Email) filters, and the four counts | Added |
+
+### Not yet
+- The task popup still uses the task card's existing dark look (the same popup as Command Chat and the MIB Command board).
+
+## Customers (`/admin/customers`)
+
+**Compared with:** the Customer Profile page (`/admin/customer-profile`, `CustomerProfileExactLive.tsx`). That page is
+unchanged and still works.
+**Data:** the same four read-only lookups (`leadflowJobs.customerDirectory`, `leadflowJobs.customerConversationSession`,
+`leads.getCsConversation`, `leadflowJobs.customerProfile`). Nothing on this page writes data.
+**Tests:** `server/baseboardCustomersParity.test.ts`, `server/baseboardUtility.test.ts`.
+
+| Function | Status |
+|---|---|
+| Search customers by name, phone, email or address | Kept |
+| Open a customer's profile | Kept |
+| Overview, Bookings, Communication, Payments and My Home tabs | Kept |
+| Customer messages and recorded calls, with call playback | Kept |
+| Reply draft with the "Continue in the existing SMS workspace" notice (sends nothing) | Kept |
+| Link to the SMS workspace (now the Baseboard Inbox) | Kept |
+| Loading and error messages | Kept |
+| Recurring / One-time filter and the three counts | Added |
+
+### Not built
+The prototype's Bookings count, Paid to date, Recorded payments, Edit notes and "Memory & notes" tab have no data
+behind them on this page today, so they are not shown. Last service, Team and Upcoming services are shown instead.
