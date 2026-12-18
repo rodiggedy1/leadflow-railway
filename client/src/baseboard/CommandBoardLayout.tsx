@@ -128,7 +128,6 @@ function BoardBody(props: Props) {
           </div>
           <div className="bb-board-convo ccc-center-panel">
             {props.conversationTop}
-            <div className="ccc-day-divider bb-board-day"><span>Today</span></div>
             {props.conversationStream}
             <div className="bb-board-composer">
               <QuickActionMenu>{props.quickActions}</QuickActionMenu>

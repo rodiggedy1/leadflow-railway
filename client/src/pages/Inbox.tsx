@@ -579,7 +579,7 @@ export default function Inbox() {
         {plusOpen && <div className="bb-plus-menu" role="menu">
           <button type="button" role="menuitem" onClick={() => pickTool(() => setComposeMode(mode => mode === "note" ? "reply" : "note"))}><Lock size={14} />{composeMode === "note" ? "Write a reply instead" : "Internal note"}</button>
           {composeMode === "reply" && <>
-            <button type="button" role="menuitem" onClick={() => pickTool(() => { setWorldClassOpen(true); setFaqOpen(false); setObjectionsOpen(false); })}><Sparkles size={14} />World-class reply</button>
+            <button type="button" role="menuitem" onClick={() => pickTool(() => { setWorldClassOpen(true); setFaqOpen(false); setObjectionsOpen(false); })}><Sparkles size={14} />Suggest a reply</button>
             <button type="button" role="menuitem" onClick={() => pickTool(() => setFaqOpen(true))}><BookOpen size={14} />FAQ</button>
             <button type="button" role="menuitem" onClick={() => pickTool(() => setResponsesOpen(true))}><FileText size={14} />Saved responses</button>
             <button type="button" role="menuitem" onClick={() => pickTool(() => setObjectionsOpen(true))}><ShieldAlert size={14} />Objections</button>

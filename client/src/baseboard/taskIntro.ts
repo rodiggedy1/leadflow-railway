@@ -38,7 +38,7 @@ export function aiActionLine(record: BookingActionRecord | null | undefined, fir
   const at = execution.at;
   const type = record.request.type;
   const expected = execution.expected;
-  if (type === "book_again" && expected.date) return `I booked ${first}'s next cleaning for ${whenWords(expected.date, expected.time, expected.arrivalWindow, at)}.`;
+  if (type === "book_again" && expected.date) return `All set! I booked ${first}'s next cleaning for ${whenWords(expected.date, expected.time, expected.arrivalWindow, at)}.`;
   if (type === "cancel_visit" || expected.cancelled) return `I cancelled ${first}'s cleaning ${onDay(execution.previous.date, at)}.`;
   if (type === "reschedule_visit" && expected.date) {
     const when = whenWords(expected.date, expected.time, expected.arrivalWindow, at);
@@ -84,11 +84,11 @@ export function taskIntro(input: TaskIntroInput): { line: string; chip: string; 
     if (owner) return { line: `🎉 I booked ${first} ${how} and texted the card link. ${owner} is following up on the payment.`, chip: `Claimed by ${owner}`, attention: false };
     return { line: `🎉 New booking! I booked ${first} ${how} and texted the card link. Can someone follow up to make sure the payment goes through?`, chip: "Payment follow-up", attention: true };
   }
-  if (input.instinct === "partial") return { line: `I handled part of ${first}'s request. The rest needs someone on the team.`, chip: done ? `Confirmed by ${staff}` : "Handled by Instinct", attention: false };
+  if (input.instinct === "partial") return { line: `I took care of part of ${first}'s request, but the rest needs someone on the team. Can someone finish it up?`, chip: done ? `Confirmed by ${staff}` : "Handled by Instinct", attention: false };
   if (action && approver) return { line: action, chip: `Approved by ${approver}`, attention: false };
   if (action) return { line: action, chip: done ? `Confirmed by ${staff}` : "Handled by Instinct", attention: false };
-  if (input.instinct === "handled" || input.handledWithoutChange) return { line: `I handled ${first}'s request.`, chip: done ? `Confirmed by ${staff}` : "Handled by Instinct", attention: false };
-  if (done) return { line: `${staff} finished ${first}'s request.`, chip: `Confirmed by ${staff}`, attention: false };
-  if (owner) return { line: `${owner} is on ${first}'s request.`, chip: `Claimed by ${owner}`, attention: false };
-  return { line: `New request from ${name}. It needs someone on the team.`, chip: "Needs staff", attention: true };
+  if (input.instinct === "handled" || input.handledWithoutChange) return { line: `I took care of ${first}'s request 👍`, chip: done ? `Confirmed by ${staff}` : "Handled by Instinct", attention: false };
+  if (done) return { line: `${staff} wrapped up ${first}'s request ✅`, chip: `Confirmed by ${staff}`, attention: false };
+  if (owner) return { line: `${owner} is on ${first}'s request 👍`, chip: `Claimed by ${owner}`, attention: false };
+  return { line: `${name} sent in a new request and it needs someone on the team. Who can take it?`, chip: "Needs staff", attention: true };
 }

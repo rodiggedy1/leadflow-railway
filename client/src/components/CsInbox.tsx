@@ -3117,7 +3117,7 @@ export default function CsInbox({ onSwitchTab, activeFilter: filterProp, setActi
                     <div className="flex items-center gap-2 px-4 pt-3 pb-0">
                       <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-violet-500 bg-violet-50 border border-violet-200 rounded-full px-2 py-0.5">
                         <Sparkles className="h-3 w-3" />
-                        World-class draft
+                        Suggested reply
                       </span>
                       <span className="text-xs text-slate-400">Review before sending</span>
                       <button

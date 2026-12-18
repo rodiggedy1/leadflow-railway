@@ -468,13 +468,13 @@ describe("board page filter (client)", () => {
   // Owner, 2026-12-18: escalations and unsorted conversations arrive as full cards introduced by an AI teammate.
   it("words escalations like an employee: AI in the first person, a person's escalation as theirs", () => {
     expect(escalationIntro({ name: "Sheila Grant", by: "AI", reason: "Existing customer is unhappy after missed visit.", sameAsCard: false }))
-      .toEqual({ fromAi: true, line: "Sheila is unhappy after missed visit. I need a manager to decide.", detail: null });
+      .toEqual({ fromAi: true, line: "Sheila is unhappy after missed visit. I need a manager to decide on this one.", detail: null });
     expect(escalationIntro({ name: "Sheila Grant", by: "Ops Bot", reason: "UNANSWERED — text", sameAsCard: true }))
-      .toEqual({ fromAi: true, line: "I flagged Sheila's conversation for a manager. Resolve it here when it's handled and I'll send it back to its board.", detail: null });
+      .toEqual({ fromAi: true, line: "I flagged Sheila's conversation for a manager. Once it's sorted, hit Resolve and I'll send it back to its board.", detail: null });
     expect(escalationIntro({ name: null, by: "Rizalina", reason: "Wants a refund", sameAsCard: false }))
       .toEqual({ fromAi: false, line: "Sending this conversation to management.", detail: "Wants a refund" });
-    expect(unsortedIntro("Dana Lee")).toBe("I couldn't tell which board Dana's conversation belongs to. Pick one and I'll keep it there.");
-    expect(unsortedIntro(null)).toBe("I couldn't tell which board this conversation belongs to. Pick one and I'll keep it there.");
+    expect(unsortedIntro("Dana Lee")).toBe("I wasn't sure which board Dana's conversation belongs on. Can you pick one? I'll keep it there from now on.");
+    expect(unsortedIntro(null)).toBe("I wasn't sure which board this conversation belongs on. Can you pick one? I'll keep it there from now on.");
   });
 
   it("tells AI escalations from a person's, and reads who a card is about", () => {

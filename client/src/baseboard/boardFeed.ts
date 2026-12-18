@@ -141,13 +141,13 @@ export function escalationSentence(reason: string, name: string | null | undefin
   const waiting = raw.match(/UNANSWERED\s*[—–-]\s*(\d+)\s*MIN/i);
   if (waiting) {
     const preview = raw.match(/"([^"\n]+)"/)?.[1]?.trim();
-    return `${first ?? "A customer"} has been waiting ${waiting[1]} minutes for a reply${preview ? `: “${preview}”` : ""}. Can someone answer?`;
+    return `${first ?? "A customer"} has been waiting ${waiting[1]} minutes for a reply${preview ? `: “${preview}”` : ""}. Can someone jump in? 🙏`;
   }
   let text = raw.replace(/\s+/g, " ");
   if (CUSTOMER_SUBJECT.test(text)) text = first ? text.replace(CUSTOMER_SUBJECT, first) : text.replace(CUSTOMER_SUBJECT, (found) => `The ${found.replace(/^(?:the|an?)\s+/i, "").toLowerCase()}`);
   text = text.charAt(0).toUpperCase() + text.slice(1);
   if (!/[.!?]$/.test(text)) text += ".";
-  return `${text} ${/manag/i.test(text) ? "Can a manager take this?" : "I need a manager to decide."}`;
+  return `${text} ${/manag/i.test(text) ? "Can a manager take this one?" : "I need a manager to decide on this one."}`;
 }
 
 // New-booking notices (owner, 2026-12-18): our own "New booking: …" text to the office line goes unanswered, so the
@@ -178,7 +178,7 @@ export function escalationIntro(input: { name: string | null; by: string | null;
     ? { fromAi: true, line: NEW_BOOKING_CHECK_LINE, detail: null }
     : { fromAi: true, line: NEW_BOOKING_LINE, detail: booking };
   if (escalatedByAi(input.by)) {
-    if (input.sameAsCard || !reason) return { fromAi: true, line: `I flagged ${whose} for a manager. Resolve it here when it's handled and I'll send it back to its board.`, detail: null };
+    if (input.sameAsCard || !reason) return { fromAi: true, line: `I flagged ${whose} for a manager. Once it's sorted, hit Resolve and I'll send it back to its board.`, detail: null };
     // Owner, 2026-12-18: "the ai should never just say that, say what is happening" — the AI's own note, with the name.
     return { fromAi: true, line: escalationSentence(reason, input.name), detail: null };
   }
@@ -188,17 +188,17 @@ export function escalationIntro(input: { name: string | null; by: string | null;
 /** How a conversation the AI couldn't place reads on Command Chat. */
 export function unsortedIntro(name: string | null): string {
   const first = firstNameOf(name);
-  return `I couldn't tell which board ${first ? `${first}'s conversation` : "this conversation"} belongs to. Pick one and I'll keep it there.`;
+  return `I wasn't sure which board ${first ? `${first}'s conversation` : "this conversation"} belongs on. Can you pick one? I'll keep it there from now on.`;
 }
 
 /** The Sales board's AI lead introduces a lead that needs someone now (Leads "Act now"), in the first person. */
 export function leadMomentLine(reason: string | null | undefined, name: string | null | undefined, followUpReason?: string | null): string | null {
   const first = firstNameOf(name) ?? "A lead";
   switch (reason) {
-    case "replied": return `${first} texted back and is waiting on us. Can someone pick this up?`;
-    case "missed_call": return `${first} called and nobody picked up. They need a call back.`;
-    case "follow_up_due": return `It's time to follow up with ${first}${followUpReason?.trim() ? `: ${followUpReason.trim()}` : "."}`;
-    case "callback_due": return `${first}'s callback is due now. Can someone call them?`;
+    case "replied": return `${first} texted back and is waiting on us. Can someone jump in? 🙏`;
+    case "missed_call": return `${first} called and we missed it 😬 Can someone give them a call back?`;
+    case "follow_up_due": return `⏰ Time to follow up with ${first}${followUpReason?.trim() ? `: ${followUpReason.trim()}` : "."}`;
+    case "callback_due": return `${first}'s callback is due now. Can someone give them a ring? 📞`;
     default: return null;
   }
 }

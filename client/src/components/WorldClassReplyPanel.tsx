@@ -153,7 +153,7 @@ export default function WorldClassReplyPanel({ open, onClose, onInsert, conversa
                       <div className="flex items-center gap-1.5 mb-2">
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-violet-600 bg-violet-50 border border-violet-200 rounded-full px-2 py-0.5">
                           <Sparkles className="h-2.5 w-2.5" />
-                          World-class response
+                          Suggested reply
                         </span>
                       </div>
                       <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
@@ -183,7 +183,7 @@ export default function WorldClassReplyPanel({ open, onClose, onInsert, conversa
                 <div className="flex justify-start">
                   <div className="bg-slate-50 border border-slate-200 rounded-2xl rounded-tl-sm px-3.5 py-3 flex items-center gap-2">
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-500" />
-                    <span className="text-xs text-slate-400">Crafting world-class response…</span>
+                    <span className="text-xs text-slate-400">Writing a suggested reply…</span>
                   </div>
                 </div>
               )}

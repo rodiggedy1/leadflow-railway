@@ -81,7 +81,8 @@ import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
 import { systemIntro } from "@/baseboard/systemIntro";
-import { confirmationIntro, displayPhone, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
+import { BoardCustomerButtons } from "@/baseboard/BoardCustomerButtons";
+import { boardDayLabel, callIntroLine, confirmationIntro, displayMentionPattern, displayPhone, easternDay, phoneFromKey, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -1496,6 +1497,9 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     const names = Array.from(effectiveMentionNames).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
     return new RegExp(`@(${names})(?:\\b|\\s|$)`, "i");
   }, [effectiveMentionNames]);
+  // Boards (owner, 2026-12-18): every teammate's @mention is blue, with the full name, in everyone's messages.
+  // Display only: mention alerts and the mentions list still use mentionPattern above.
+  const displayPattern = useMemo(() => boardKey ? displayMentionPattern([...mentionNames, ...Array.from(effectiveMentionNames)]) ?? mentionPattern : mentionPattern, [boardKey, effectiveMentionNames, mentionNames, mentionPattern]);
   const mentionStorageKey = useMemo(() => `cmd_lastSeenMsgId_${callerName}`, [callerName]);
   const mentionMessages = useMemo(
     () => mentionPattern ? visibleRootMessages.filter((message) => !effectiveMentionNames.has(message.from) && mentionPattern.test(message.body)) : [],
@@ -1546,8 +1550,12 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     // Who the conversation is with, and whether an escalation's reason is the card right above (not repeated).
     const name = entry.kind === "team-sms" ? entry.event.name : nameFromMetadata(entry.message.metadata);
     const sameAsCard = control.kind === "resolve" && entry.kind === "internal" && Boolean(control.reason) && entry.message.body.trim().startsWith(control.reason!.trim().slice(0, 80));
-    return <BoardRouteStrip control={control} onNotice={showNotice} name={name} sameAsCard={sameAsCard} at={entry.ts} photoFor={(person) => photoMap[person] ?? null} onOpenConversation={openSmsByPhone} />;
-  }, [boardKey, feedRoutes, openSmsByPhone, photoMap, routeControlIds, showNotice]);
+    // Owner, 2026-12-18: "give the full context in the escalation": the newest text in that conversation.
+    const digits = control.kind === "resolve" ? normalizedLeadPhone(phoneFromKey(control.key)) : "";
+    const inbox = digits ? smsInbox.find((conversation) => normalizedLeadPhone(conversation.leadPhone) === digits) : undefined;
+    const latest = inbox?.lastMessageText?.trim() ? { text: inbox.lastMessageText.trim(), fromCustomer: inbox.lastSenderRole === "user", ts: inbox.lastMessageTs ?? inbox.lastMsgTs ?? null } : null;
+    return <BoardRouteStrip control={control} onNotice={showNotice} name={name} sameAsCard={sameAsCard} at={entry.ts} photoFor={(person) => photoMap[person] ?? null} onOpenConversation={openSmsByPhone} latest={latest} />;
+  }, [boardKey, feedRoutes, openSmsByPhone, photoMap, routeControlIds, showNotice, smsInbox]);
   // Leads Phase A: a short notice when a lead texts back or calls in and nobody has answered (once per moment, not on page load).
   const seenLeadMoments = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -1715,7 +1723,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const addCommandPinMutate = addCommandPin.mutate;
   const removeCommandPinMutate = removeCommandPin.mutate;
   const chatExtras = useMemo<CommandChatExtras>(() => ({
-    mentionPattern,
+    mentionPattern: displayPattern,
     mentionNames,
     reactionsByMessage,
     onReaction: handleReaction,
@@ -1727,7 +1735,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     threadMedia,
     setThreadMedia,
     threadSeenBy,
-  }), [addCommandPinMutate, handleReaction, mentionNames, mentionPattern, pinnedMessageIds, reactionsByMessage, removeCommandPinMutate, showNotice, threadMedia, threadSeenBy]);
+  }), [addCommandPinMutate, displayPattern, handleReaction, mentionNames, pinnedMessageIds, reactionsByMessage, removeCommandPinMutate, showNotice, threadMedia, threadSeenBy]);
   const claimCommandLead = trpc.opsChat.claimLead.useMutation({
     onSuccess: (result, variables) => {
       if (!result.success) {
@@ -2255,7 +2263,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const conversationStream = <>
               {jumpUnreadOpen && unreadSinceCount > 0 && <JumpToUnread count={unreadSinceCount} onJump={jumpToUnread} onDismiss={() => setJumpUnreadOpen(false)} />}
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
-                <BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></BoardConversationOpener.Provider>
+                <BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></BoardConversationOpener.Provider>
               </div>
               {incomingCommandMessage && <button type="button" className="ccc-live-new-command-message" onClick={dismissIncomingCommandMessage}><ChevronDown />New message from {incomingCommandMessage.from}</button>}
               <TypingLine typers={commandTypers} />
@@ -2504,7 +2512,7 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     if (message.quickAction === "payment_recovery") {
       const meta = parsePaymentRecoveryMeta(message.metadata);
       const who = meta?.customerName || meta?.customerPhone || "A customer";
-      return wrap(BOARD_PERSONAS.mabel, `${who}'s payment was declined. I can retry the card or send a card link.`, <LivePaymentRecoveryCard message={message} />);
+      return wrap(BOARD_PERSONAS.mabel, `${who}'s card was declined 😕 I can retry it or text them a link to update their card. Just tap below.`, <LivePaymentRecoveryCard message={message} />);
     }
     // Lockouts (owner-approved 2026-12-18): Felix (operations) reports what was done and asks before any call.
     if (message.quickAction === "lockout_case") return wrap(BOARD_PERSONAS.felix, lockoutIntro(message.body), <LockoutCaseCard messageId={message.id} />);
@@ -2512,12 +2520,13 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
       const meta = parseLaunch27ChangeMeta(message.metadata);
       const who = meta?.customerName?.trim() || "A customer";
       const what = meta?.kind === "new_booking" ? "booked a new cleaning" : meta?.kind === "cancelled" ? "cancelled a cleaning" : meta?.kind === "added" ? "added a cleaning" : "moved a cleaning";
-      return wrap(BOARD_PERSONAS.felix, `${who} ${what} in Launch27.`, <LiveLaunch27ChangeCard message={message} />);
+      return wrap(BOARD_PERSONAS.felix, `FYI, ${who} just ${what} in Launch27.`, <LiveLaunch27ChangeCard message={message} />);
     }
     if (confirmationReply) return <div id={`ccc-command-message-${message.id}`}><BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} /></div>;
     if (resolvedCallHandoff) {
-      const first = resolvedCallHandoff.callerName.split(/\s+/)[0] || resolvedCallHandoff.callerName;
-      return wrap(BOARD_PERSONAS.maya, `I answered a call from ${first}.`, <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence ?? null} timestamp={message.ts} />);
+      // Owner, 2026-12-18: Maya says what the call was about, from the call's own summary, outcome and length.
+      const line = callIntroLine({ name: resolvedCallHandoff.callerName, summary: voiceEvidence?.summary || voiceEvidence?.endedReason || null, outcome: resolvedCallHandoff.outcome, durationSeconds: resolvedCallHandoff.durationSeconds, ts: message.ts, now: Date.now() });
+      return wrap(BOARD_PERSONAS.maya, line, <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence ?? null} timestamp={message.ts} />);
     }
     const boardAlert = system ? systemAlertView(message.body) : null;
     // Owner, 2026-12-18: every automatic alert is introduced by an AI teammate in the first person (display only).
@@ -2642,17 +2651,19 @@ function IncomingCallHandoffCard({ handoff, evidence, timestamp }: { handoff: In
   if (boardLook) {
     // Baseboard board (owner, 2026-12-18): the prototype's plain call card. Same data and functions as below: caller,
     // number, outcome, call type, date, time, length, the summary, the recording and the transcript (loaded on opening).
-    const duration = formatCallDuration(handoff.durationSeconds);
+    // Owner, 2026-12-18: no "—" placeholders when the call's length isn't known.
+    const length = formatCallDuration(handoff.durationSeconds);
+    const duration = length === "—" ? null : length;
     return <article className="bb-call-card" aria-label={`AI-handled inbound call from ${handoff.callerName}`}>
       <div className="bb-call-head">
         <span className="bb-call-icon" aria-hidden="true">↙</span>
         <div><strong>{handoff.callerName}</strong><div className="bb-call-muted">{handoff.callerPhone ? formatPhoneDisplay(handoff.callerPhone) : "No number"}</div></div>
         <span className={`bb-call-outcome${cue === "Callback" ? " bb-call-attention" : ""}`}>{outcomeLabel(handoff.outcome)}</span>
       </div>
-      <div className="bb-call-meta">Inbound · {cue} · {dateLabel(timestamp)} · {formatTime(timestamp)} · {duration}</div>
+      <div className="bb-call-meta">{["Inbound", cue, dateLabel(timestamp), formatTime(timestamp), duration].filter(Boolean).join(" · ")}</div>
       {detailText ? <p>{detailText}</p> : null}
       {recordingUrl ? <audio controls preload="none" src={recordingUrl} aria-label={`Call recording for ${handoff.callerName}`} /> : null}
-      <div className="bb-call-note">{recordingUrl ? `Recording available · ${duration}` : "No recording stored"}</div>
+      <div className="bb-call-note">{recordingUrl ? (duration ? `Recording available · ${duration}` : "Recording available") : "No recording stored"}</div>
       {transcript || evidence?.hasTranscript ? <details onToggle={(event) => setDetailsOpen((event.currentTarget as HTMLDetailsElement).open)}>
         <summary>View transcript</summary>
         {transcript ? transcriptLines(transcript).map((line, index) => <div className="bb-call-line" key={index}>{line.who ? <strong>{line.who}</strong> : null}<span>{line.text}</span></div>)
@@ -2768,9 +2779,8 @@ function BoardConfirmationReply({ alert, timestamp }: { alert: ConfirmationReply
         {(visit || alert.serviceDate) && <><dt>Cleaning</dt><dd>{visit ? visitLine(visit, timestamp) : visitDay(alert.serviceDate!, timestamp)}{visit?.address ? <small>{visit.address}</small> : null}</dd></>}
         <dt>Reply</dt><dd>{alert.replyUrl ? <>Sent a link · {attachmentHost}</> : <q>{alert.replyText}</q>}</dd>
       </dl>
-      <div className="bb-feed-foot"><span className="bb-feed-muted">Reply to a confirmation text</span>
-        {phone && openConversation && <button type="button" className="bb-feed-button" onClick={() => openConversation(phone, name)}>Open conversation</button>}
-        <a className="bb-feed-button" href="/admin/confirmation-calls">Open Confirmation Calls ↗</a></div>
+      {/* Owner, 2026-12-18: no Confirmation Calls link; buttons to act on it right here. */}
+      {phone && <div className="bb-feed-foot"><BoardCustomerButtons phone={phone} name={name} onText={openConversation} /></div>}
     </div>
   </BoardDelivered>;
 }
@@ -2843,7 +2853,7 @@ function isPlainChatMessage(message: ChannelMessage) {
     && !callHandoffFromMessage(message);
 }
 
-const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, renderRoute, renderLeadMoment, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
+const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, renderRoute, renderLeadMoment, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, dayDividers = false, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
   messagesLoading: boolean;
   /** Baseboard boards only: routing controls under a conversation's newest item. */
   renderRoute?: (entry: CommandTimelineEntry) => ReactNode;
@@ -2857,6 +2867,8 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
   voiceCallIdentityByVapiId: Map<string, VoiceCallerIdentity>;
   voiceCallEvidenceByVapiId: Map<string, VoiceCallEvidence>;
   mentionPattern: RegExp | null;
+  /** Baseboard boards only (owner, 2026-12-18): a "Today" / "Yesterday" / "Wed, Dec 16" divider wherever the day changes. */
+  dayDividers?: boolean;
   superAlertMessageIdSet: Set<number>;
   reactionsByMessage: Record<number, Record<string, { count: number; names: string[] }>>;
   teamSmsConversations: Map<number, SmsInboxConversation>;
@@ -2874,12 +2886,17 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
     const previous = timeline[index - 1];
     const entry = timeline[index];
     if (previous.kind !== "internal" || entry.kind !== "internal") continue;
+    if (dayDividers && easternDay(previous.ts) !== easternDay(entry.ts)) continue;
     if (entry.message.id === unreadAnchorId || seenBy?.messageId === previous.message.id) continue;
     if (superAlertMessageIdSet.has(previous.message.id) || superAlertMessageIdSet.has(entry.message.id)) continue;
     if (!isPlainChatMessage(previous.message) || !isPlainChatMessage(entry.message)) continue;
     if (groupsWithPrevious(previous.message, entry.message)) groupedIds.add(entry.message.id);
   }
-  return <>{timeline.map((entry) => entry.kind === "lead-moment" ? <Fragment key={entry.id}>{renderLeadMoment?.(entry.moment, entry.ts)}</Fragment> : entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}{renderRoute?.(entry)}</Fragment> : <Fragment key={entry.id}><TeamSmsFeedMessage event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />{renderRoute?.(entry)}</Fragment>)}</>;
+  const now = Date.now();
+  const dividerIds = new Set<string>();
+  if (dayDividers) timeline.forEach((entry, index) => { if (index === 0 || easternDay(timeline[index - 1].ts) !== easternDay(entry.ts)) dividerIds.add(String(entry.id)); });
+  const dayDivider = (entry: CommandTimelineEntry) => dividerIds.has(String(entry.id)) ? <div className="ccc-day-divider bb-board-day"><span>{boardDayLabel(entry.ts, now)}</span></div> : null;
+  return <>{timeline.map((entry) => <Fragment key={entry.id}>{dayDivider(entry)}{entry.kind === "lead-moment" ? <Fragment key={entry.id}>{renderLeadMoment?.(entry.moment, entry.ts)}</Fragment> : entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}{renderRoute?.(entry)}</Fragment> : <Fragment key={entry.id}><TeamSmsFeedMessage event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />{renderRoute?.(entry)}</Fragment>}</Fragment>)}</>;
 });
 
 
