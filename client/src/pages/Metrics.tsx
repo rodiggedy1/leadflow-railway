@@ -35,7 +35,10 @@ type DashboardOverview = {
 };
 
 // ── Today (prototype layout) ─────────────────────────────────────────────
-function TodayBriefing() {
+// Owner (2026-12-18): Performance comes first on the page. The greeting stays at the top ("intro"); today's cards,
+// attention list, AI workforce and latest activity ("today") move below Performance. Both parts read the same
+// cached queries, so splitting them adds no requests.
+function TodayBriefing({ part }: { part: "intro" | "today" }) {
   const now = new Date();
   const date = easternIsoDate(now);
   const me = trpc.agents.me.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
@@ -55,14 +58,23 @@ function TodayBriefing() {
   const opsError = overviewQuery.isError;
   const aiPct = Math.round((SAMPLE.aiHandledAutonomously / SAMPLE.aiActions) * 100);
 
-  return (
-    <>
+  if (part === "intro") return (
       <BbPageIntro
         date={`${easternLongDate(now)} · Daily briefing`}
         title={`${greetingFor(now)}${name ? `, ${name}` : ""}.`}
         brief={opsLoading ? <BbSkeleton width={420} /> : opsError ? "Today's schedule could not be loaded. Here's how the business is doing and what needs your attention." : `Your team has ${plural(metrics?.jobsToday ?? 0, "cleaning")} on the schedule today. Here's how the business is doing and what needs your attention.`}
         action={<BbButton href={COMMAND_CHAT_HREF}>♧ Morning meeting</BbButton>}
       />
+  );
+
+  return (
+    <>
+      <div className="bb-section-head">
+        <div>
+          <h2 className="bb-section-title">Today</h2>
+          <p className="bb-brief">Today's schedule, sales and what needs your attention.</p>
+        </div>
+      </div>
 
       <div className="bb-grid4">
         <BbStatTile
@@ -358,8 +370,9 @@ export default function Metrics() {
     <AdminPageGuard pageId="metrics">
       <BbShell active="metrics">
         <div className="bb-page">
-          <TodayBriefing />
+          <TodayBriefing part="intro" />
           <PerformanceAnalytics />
+          <TodayBriefing part="today" />
         </div>
       </BbShell>
     </AdminPageGuard>
