@@ -148,6 +148,119 @@ async function markCallFailed(db: Db, callLogId: number): Promise<void> {
   `);
 }
 
+/** The AI Caller's outbound call (Vapi "Ava"), shared by the AI Caller page and the lockout card's "Yes, call …" button. */
+export type AiCallInput = {
+  leadflowJobId: number | null; jobDate: string; personName: string; phone: string; scenario: string; script: string;
+  scriptMode: "literal" | "instructions"; audience: "customer" | "cleaner"; language: "en" | "es";
+};
+export async function placeAiCall(db: Db, input: AiCallInput, callerName: string): Promise<{ callLogId: number; vapiCallId: string | null; fieldMgmtCallId: number | null }> {
+  const normalizedPhone = input.audience === "customer" && input.leadflowJobId === null
+    ? normalizeDialPhone(input.phone)
+    : normalizePhoneLegacy(input.phone);
+  if (!normalizedPhone) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Enter a valid phone number, including +country code for international calls" });
+  }
+  if (normalizedPhone === VAPI_OUTBOUND_PHONE_NUMBER) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Self-call protection: cannot call the VAPI outbound number" });
+  }
+
+  if (input.leadflowJobId !== null) {
+    const [job] = await db.select({
+      id: leadflowJobs.id,
+      jobDate: leadflowJobs.jobDate,
+      customerPhone: leadflowJobs.customerPhone,
+    }).from(leadflowJobs).where(and(
+      eq(leadflowJobs.id, input.leadflowJobId),
+      eq(leadflowJobs.jobDate, input.jobDate),
+      notInArray(leadflowJobs.bookingStatus, [...activeBookingStatuses]),
+    )).limit(1);
+    if (!job) throw new TRPCError({ code: "NOT_FOUND", message: "LeadFlow job was not found for the supplied date" });
+    if (input.audience === "customer" && normalizePhoneLegacy(job.customerPhone ?? "") !== normalizedPhone) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Customer phone does not match the selected LeadFlow job" });
+    }
+  }
+
+  const now = Date.now();
+  const step = input.audience === "cleaner" ? "ai_matrix_cleaner" : "ai_matrix_customer";
+  const callInsert = await db.execute(sql`
+    INSERT INTO call_log (
+      leadflowJobId, cleanerJobId, clientName, calledPhone, calledTarget,
+      resolvedScript, status, jobDate, firedBy, firedAt, transcriptLanguage
+    ) VALUES (
+      ${input.leadflowJobId}, NULL, ${input.personName}, ${normalizedPhone},
+      ${input.audience === "cleaner" ? "team" : "client"}, ${input.script.slice(0, 1000)},
+      'pending', ${input.jobDate}, ${callerName}, ${now}, ${input.language}
+    )
+  `);
+  const callLogId = insertIdFrom(callInsert);
+
+  const isSpanish = input.language === "es";
+  let vapiCallId: string | null = null;
+  try {
+    const systemPrompt = input.scriptMode === "instructions"
+      ? buildAiCallerConversationPrompt({
+        personName: normalizeDialPhone(input.personName) ? null : input.personName,
+        scenario: input.scenario, instructions: input.script,
+        audience: input.audience, language: input.language,
+      })
+      : isSpanish
+      ? `Eres Ava, coordinadora de operaciones de Maids in Black, una empresa de limpieza premium. Estás llamando a ${input.personName} en relación a: ${input.scenario}. Sé cálida, concisa y profesional. Escucha atentamente para identificar el resultado de la llamada. IMPORTANTE: Debes terminar cada llamada con EXACTAMENTE estas palabras, sin variación: "¡Fue un placer hablar contigo! ¡Que tengas un excelente resto del día, cuídate mucho!" — di esto textualmente antes de terminar la llamada. Si la persona dice que llamará después o que no puede hablar, di EXACTAMENTE: "Por supuesto, absolutamente no hay problema. Tomaré nota y alguien te dará seguimiento pronto. ¡Que tengas un excelente día, cuídate!" y luego termina la llamada. Deja que la conversación fluya — espera a que la persona termine de hablar antes de responder. No te apresures a terminar la llamada. No te repitas. No hagas múltiples preguntas. No hables de precios, otros servicios ni nada fuera del alcance de esta llamada. Habla siempre en español, independientemente del idioma en que te hablen.`
+      : `You are Ava, a professional operations coordinator for Maids in Black, a premium cleaning company. You are calling ${input.personName} regarding: ${input.scenario}. Be warm, concise, and professional. Listen carefully for the outcome. IMPORTANT: You MUST end every call with EXACTLY these words, no variation: "It was so great talking with you! Have a wonderful rest of your day, take care!" — say this verbatim before ending the call. If the person says they will call back or cannot talk, say EXACTLY: "Of course, absolutely no problem! I'll make a note and have someone follow up with you soon. You have a great day, take care!" then end the call. Let the conversation breathe — wait for the person to fully finish speaking before responding. Do not rush to end the call. Do not repeat yourself. Do not ask multiple questions. Do not discuss pricing, other services, or anything outside the scope of this call.`;
+    const voicemailMessage = isSpanish
+      ? `Hola, soy Ava de Maids in Black. Llamaba por ${input.scenario.toLowerCase()}. Por favor llámenos cuando pueda. ¡Gracias!`
+      : `Hi, this is Ava from Maids in Black. I was calling about ${input.scenario.toLowerCase()}. Please call us back at your convenience. Thank you!`;
+    const result = await vapiPost("/call", {
+      phoneNumberId: VAPI_OUTBOUND_PHONE_NUMBER_ID,
+      customer: { number: normalizedPhone },
+      assistant: {
+        name: "Ava",
+        ...(input.scriptMode === "instructions"
+          ? { firstMessageMode: "assistant-speaks-first-with-model-generated-message" }
+          : { firstMessage: input.script }),
+        model: { provider: "openai", model: "gpt-4o-mini", messages: [{ role: "system", content: systemPrompt }] },
+        voice: { provider: "11labs", voiceId: isSpanish ? VOICE_ID_ES : VOICE_ID_EN, stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true },
+        transcriber: { provider: "deepgram", model: "nova-2", language: isSpanish ? "es" : "en-US" },
+        maxDurationSeconds: 180,
+        endCallFunctionEnabled: true,
+        silenceTimeoutSeconds: 30,
+        voicemailDetection: { provider: "twilio", voicemailDetectionTypes: ["machine_end_beep", "machine_end_silence"], enabled: true, machineDetectionTimeout: 8 },
+        voicemailMessage,
+      },
+    });
+    vapiCallId = result.id ?? null;
+  } catch (error) {
+    await markCallFailed(db, callLogId);
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: `VAPI call failed: ${error instanceof Error ? error.message : String(error)}`,
+    });
+  }
+
+  await db.execute(sql`
+    UPDATE call_log
+    SET status = 'fired', vapiCallId = ${vapiCallId}
+    WHERE id = ${callLogId}
+  `);
+  let fieldMgmtCallId: number | null = null;
+  if (vapiCallId) {
+    try {
+      const fieldInsert = await db.execute(sql`
+        INSERT INTO field_mgmt_calls (
+          leadflowJobId, cleanerJobId, step, vapiCallId, calledPhone,
+          outcome, durationSeconds, transcript, summary, endedReason, recordingUrl
+        ) VALUES (
+          ${input.leadflowJobId}, NULL, ${step}, ${vapiCallId}, ${normalizedPhone},
+          'no_answer', 0, NULL, NULL, NULL, NULL
+        )
+      `);
+      fieldMgmtCallId = insertIdFrom(fieldInsert);
+    } catch (error) {
+      console.error("[LeadflowCallMatrix] Failed to insert outbound-call guard:", error);
+    }
+  }
+  return { callLogId, vapiCallId, fieldMgmtCallId };
+}
+
 export const leadflowCallMatrixRouter = router({
   searchContacts: aiCallerContactSearch,
 
@@ -308,114 +421,10 @@ export const leadflowCallMatrixRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-      const normalizedPhone = input.audience === "customer" && input.leadflowJobId === null
-        ? normalizeDialPhone(input.phone)
-        : normalizePhoneLegacy(input.phone);
-      if (!normalizedPhone) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Enter a valid phone number, including +country code for international calls" });
-      }
-      if (normalizedPhone === VAPI_OUTBOUND_PHONE_NUMBER) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Self-call protection: cannot call the VAPI outbound number" });
-      }
-
-      if (input.leadflowJobId !== null) {
-        const [job] = await db.select({
-          id: leadflowJobs.id,
-          jobDate: leadflowJobs.jobDate,
-          customerPhone: leadflowJobs.customerPhone,
-        }).from(leadflowJobs).where(and(
-          eq(leadflowJobs.id, input.leadflowJobId),
-          eq(leadflowJobs.jobDate, input.jobDate),
-          notInArray(leadflowJobs.bookingStatus, [...activeBookingStatuses]),
-        )).limit(1);
-        if (!job) throw new TRPCError({ code: "NOT_FOUND", message: "LeadFlow job was not found for the supplied date" });
-        if (input.audience === "customer" && normalizePhoneLegacy(job.customerPhone ?? "") !== normalizedPhone) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "Customer phone does not match the selected LeadFlow job" });
-        }
-      }
-
       const callerName = (ctx as { agent?: { name?: string }; user?: { name?: string } }).agent?.name
         ?? (ctx as { user?: { name?: string } }).user?.name
         ?? "Dispatcher";
-      const now = Date.now();
-      const step = input.audience === "cleaner" ? "ai_matrix_cleaner" : "ai_matrix_customer";
-      const callInsert = await db.execute(sql`
-        INSERT INTO call_log (
-          leadflowJobId, cleanerJobId, clientName, calledPhone, calledTarget,
-          resolvedScript, status, jobDate, firedBy, firedAt, transcriptLanguage
-        ) VALUES (
-          ${input.leadflowJobId}, NULL, ${input.personName}, ${normalizedPhone},
-          ${input.audience === "cleaner" ? "team" : "client"}, ${input.script.slice(0, 1000)},
-          'pending', ${input.jobDate}, ${callerName}, ${now}, ${input.language}
-        )
-      `);
-      const callLogId = insertIdFrom(callInsert);
-
-      const isSpanish = input.language === "es";
-      let vapiCallId: string | null = null;
-      try {
-        const systemPrompt = input.scriptMode === "instructions"
-          ? buildAiCallerConversationPrompt({
-            personName: normalizeDialPhone(input.personName) ? null : input.personName,
-            scenario: input.scenario, instructions: input.script,
-            audience: input.audience, language: input.language,
-          })
-          : isSpanish
-          ? `Eres Ava, coordinadora de operaciones de Maids in Black, una empresa de limpieza premium. Estás llamando a ${input.personName} en relación a: ${input.scenario}. Sé cálida, concisa y profesional. Escucha atentamente para identificar el resultado de la llamada. IMPORTANTE: Debes terminar cada llamada con EXACTAMENTE estas palabras, sin variación: "¡Fue un placer hablar contigo! ¡Que tengas un excelente resto del día, cuídate mucho!" — di esto textualmente antes de terminar la llamada. Si la persona dice que llamará después o que no puede hablar, di EXACTAMENTE: "Por supuesto, absolutamente no hay problema. Tomaré nota y alguien te dará seguimiento pronto. ¡Que tengas un excelente día, cuídate!" y luego termina la llamada. Deja que la conversación fluya — espera a que la persona termine de hablar antes de responder. No te apresures a terminar la llamada. No te repitas. No hagas múltiples preguntas. No hables de precios, otros servicios ni nada fuera del alcance de esta llamada. Habla siempre en español, independientemente del idioma en que te hablen.`
-          : `You are Ava, a professional operations coordinator for Maids in Black, a premium cleaning company. You are calling ${input.personName} regarding: ${input.scenario}. Be warm, concise, and professional. Listen carefully for the outcome. IMPORTANT: You MUST end every call with EXACTLY these words, no variation: "It was so great talking with you! Have a wonderful rest of your day, take care!" — say this verbatim before ending the call. If the person says they will call back or cannot talk, say EXACTLY: "Of course, absolutely no problem! I'll make a note and have someone follow up with you soon. You have a great day, take care!" then end the call. Let the conversation breathe — wait for the person to fully finish speaking before responding. Do not rush to end the call. Do not repeat yourself. Do not ask multiple questions. Do not discuss pricing, other services, or anything outside the scope of this call.`;
-        const voicemailMessage = isSpanish
-          ? `Hola, soy Ava de Maids in Black. Llamaba por ${input.scenario.toLowerCase()}. Por favor llámenos cuando pueda. ¡Gracias!`
-          : `Hi, this is Ava from Maids in Black. I was calling about ${input.scenario.toLowerCase()}. Please call us back at your convenience. Thank you!`;
-        const result = await vapiPost("/call", {
-          phoneNumberId: VAPI_OUTBOUND_PHONE_NUMBER_ID,
-          customer: { number: normalizedPhone },
-          assistant: {
-            name: "Ava",
-            ...(input.scriptMode === "instructions"
-              ? { firstMessageMode: "assistant-speaks-first-with-model-generated-message" }
-              : { firstMessage: input.script }),
-            model: { provider: "openai", model: "gpt-4o-mini", messages: [{ role: "system", content: systemPrompt }] },
-            voice: { provider: "11labs", voiceId: isSpanish ? VOICE_ID_ES : VOICE_ID_EN, stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true },
-            transcriber: { provider: "deepgram", model: "nova-2", language: isSpanish ? "es" : "en-US" },
-            maxDurationSeconds: 180,
-            endCallFunctionEnabled: true,
-            silenceTimeoutSeconds: 30,
-            voicemailDetection: { provider: "twilio", voicemailDetectionTypes: ["machine_end_beep", "machine_end_silence"], enabled: true, machineDetectionTimeout: 8 },
-            voicemailMessage,
-          },
-        });
-        vapiCallId = result.id ?? null;
-      } catch (error) {
-        await markCallFailed(db, callLogId);
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: `VAPI call failed: ${error instanceof Error ? error.message : String(error)}`,
-        });
-      }
-
-      await db.execute(sql`
-        UPDATE call_log
-        SET status = 'fired', vapiCallId = ${vapiCallId}
-        WHERE id = ${callLogId}
-      `);
-      let fieldMgmtCallId: number | null = null;
-      if (vapiCallId) {
-        try {
-          const fieldInsert = await db.execute(sql`
-            INSERT INTO field_mgmt_calls (
-              leadflowJobId, cleanerJobId, step, vapiCallId, calledPhone,
-              outcome, durationSeconds, transcript, summary, endedReason, recordingUrl
-            ) VALUES (
-              ${input.leadflowJobId}, NULL, ${step}, ${vapiCallId}, ${normalizedPhone},
-              'no_answer', 0, NULL, NULL, NULL, NULL
-            )
-          `);
-          fieldMgmtCallId = insertIdFrom(fieldInsert);
-        } catch (error) {
-          console.error("[LeadflowCallMatrix] Failed to insert outbound-call guard:", error);
-        }
-      }
-      return { callLogId, vapiCallId, fieldMgmtCallId };
+      return placeAiCall(db, input, callerName);
     }),
 
   pollCall: agentProcedure

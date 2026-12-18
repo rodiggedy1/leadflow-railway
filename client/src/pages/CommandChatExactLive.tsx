@@ -79,6 +79,7 @@ import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, Lea
 import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
+import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
 import { systemIntro } from "@/baseboard/systemIntro";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
@@ -2488,6 +2489,8 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
       const who = meta?.customerName || meta?.customerPhone || "A customer";
       return wrap(BOARD_PERSONAS.mabel, `${who}'s payment was declined. I can retry the card or send a card link.`, <LivePaymentRecoveryCard message={message} />);
     }
+    // Lockouts (owner-approved 2026-12-18): Felix (operations) reports what was done and asks before any call.
+    if (message.quickAction === "lockout_case") return wrap(BOARD_PERSONAS.felix, lockoutIntro(message.body), <LockoutCaseCard messageId={message.id} />);
     if (message.quickAction === "launch27_change") {
       const meta = parseLaunch27ChangeMeta(message.metadata);
       const who = meta?.customerName?.trim() || "A customer";
@@ -2522,6 +2525,7 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   if (message.quickAction === "payment_recovery") return <div id={`ccc-command-message-${message.id}`}><LivePaymentRecoveryCard message={message} /></div>;
   // Launch27 change by a migrated customer (owner, 2026-12-16): the customer, booking and buttons, in this page's alert-card style.
   if (message.quickAction === "launch27_change") return <div id={`ccc-command-message-${message.id}`}><LiveLaunch27ChangeCard message={message} /></div>;
+  if (message.quickAction === "lockout_case") return <div id={`ccc-command-message-${message.id}`}><LockoutCaseCard messageId={message.id} /></div>;
   if (confirmationReply) return <ConfirmationReplyCard alert={confirmationReply} timestamp={message.ts} />;
   if (resolvedCallHandoff) return <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence} timestamp={message.ts} />;
   // Command Chat polish (owner-approved 2026-12-12): alarms and longer notices read as a card; short notices keep the pill.

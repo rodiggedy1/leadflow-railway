@@ -2445,6 +2445,17 @@ async function handleCsInboundMessage(msg: any) {
     }).catch(err => console.error("[CS] tryAdvanceGetEtaMission error:", err));
   }
 
+  // ── Lockouts (owner-approved 2026-12-18) ──────────────────────────────────
+  // While a lockout case is open, the team's YES/NO ("did you get in?") and the customer's reply move it along. Nothing
+  // else changes: the text is handled and answered as usual. Fire-and-forget; a failure is only logged.
+  if (inboundText.trim()) {
+    import("./lockoutCase").then(async ({ handleLockoutTeamText, handleLockoutCustomerText }) => {
+      if (isCleaner) await handleLockoutTeamText(db, fromPhone, inboundText);
+      else await handleLockoutCustomerText(db, fromPhone, inboundText);
+    })
+      .catch(err => console.error("[CS] lockout reply error:", err));
+  }
+
   // ── Client status inquiry auto-handler ─── DISABLED ───────────────────────
   // Customers texting 202-888-5362 were receiving automated AI responses.
   // Disabled so all inbound CS messages go to staff for manual reply only.

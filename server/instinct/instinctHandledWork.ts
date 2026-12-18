@@ -30,6 +30,8 @@ export interface HandledWorkDeps {
   readJobsToday?: (cleanerId: number) => Promise<PortalJob[]>;
   /** The cleaner app's Arrived step (default: the portal's own). */
   markArrived?: (cleanerId: number, portalJobKey: string) => Promise<{ customerNotified: boolean; notificationError: string | null; notificationAlreadySent: boolean; notificationMessageId: string | null }>;
+  /** Lockout case sends, settings and clock (tests). */
+  lockout?: import("../lockoutCase").LockoutDeps;
 }
 const readJobsDefault = async (cleanerId: number) => (await import("../cleanerPortalReadOnlyRouter")).readCleanerJobsToday(cleanerId);
 const markArrivedDefault = async (cleanerId: number, key: string) => (await import("../cleanerPortalProgressRouter")).markCleanerArrived(cleanerId, key);
@@ -91,8 +93,16 @@ export async function readCleanerTodayWithNotice(db: Db, phone: string, inboundT
   const jobs = found.jobs.map(job => ({ jobKey: job.portalJobKey, time: job.time || null, customerName: job.customerName, status: job.jobStatus,
     customerPhone: job.customerPhone || null, address: job.address || null }));
   const notice = await (deps.readNotice ?? (input => notices.readCleanerNotice(input)))({ inboundText, cleanerName: found.cleaner.name, jobs }).catch(() => null);
-  if (!notice) return cleanerToday;
-  cleanerToday.leadflowWillDo = notices.noticeForInstinct(notice, jobs);
+  // Lockouts (owner-approved 2026-12-18): an open case for this team (LeadFlow asked them "did you get in?").
+  const lockout = await import("../lockoutCase");
+  const openLockouts = await lockout.openLockoutLinesForTeam(db, phone).catch(() => [] as string[]);
+  if (!notice) {
+    if (openLockouts.length) cleanerToday.leadflowWillDo = openLockouts;
+    return cleanerToday;
+  }
+  const noAccessJob = notice.noAccess ? jobs.find(job => job.jobKey === notice.noAccess!.jobKey) : undefined;
+  const lockoutTextsCustomer = noAccessJob ? (await lockout.autoTextCheck(db, noAccessJob.customerPhone ?? null, deps.lockout)).ok : false;
+  cleanerToday.leadflowWillDo = [...notices.noticeForInstinct(notice, jobs, { lockoutTextsCustomer }), ...openLockouts];
   notices.attachCleanerNotice(cleanerToday, { notice, cleanerId: found.cleaner.id, cleanerName: found.cleaner.name, jobs });
   return cleanerToday;
 }
@@ -191,7 +201,28 @@ export async function runInstinctHandledWork(db: Db, work: InstinctHandledWork, 
       items.push({ done: false, title: `Instinct told the customer they're confirmed, but recording it failed (${errorText(error)}). Mark it confirmed on the Confirmation Calls page.` });
     }
   }
-  if (work.arrivedJobKey) {
+  // Lockouts (owner-approved 2026-12-18): the case (its own Command Chat card) starts first. When it texted the customer,
+  // the usual "your team has arrived" text for that job isn't sent as well (one text per problem).
+  let lockoutStarted = false, lockoutTextedJob: string | null = null;
+  const noAccess = work.cleanerNotice?.notice.noAccess;
+  if (work.cleanerNotice && noAccess) {
+    const { cleanerId, cleanerName, jobs, notice } = work.cleanerNotice;
+    const job = jobs.find(entry => entry.jobKey === noAccess.jobKey);
+    if (job) {
+      try {
+        const { startLockoutCase } = await import("../lockoutCase");
+        const started = await startLockoutCase(db, { jobKey: job.jobKey, customerName: job.customerName ?? null, customerPhone: job.customerPhone ?? null,
+          address: job.address ?? null, jobTime: job.time ?? null, cleanerId, cleanerName, cleanerPhone: binding.fromPhone, evidenceQuote: notice.evidenceQuote }, deps.lockout);
+        lockoutStarted = started.cardId !== null;
+        if (started.customerTexted) lockoutTextedJob = job.jobKey;
+      } catch (error) {
+        log(`session ${binding.sessionId}: the lockout case couldn't start (${errorText(error)})`);
+        title ||= "Team can't get in";
+        items.push({ done: false, title: `${cleanerName} said they can't get into ${job.customerName ?? "today's job"}${job.time ? ` (${job.time})` : ""}, but LeadFlow couldn't start the lockout steps. Text or call the customer.` });
+      }
+    }
+  }
+  if (work.arrivedJobKey && work.arrivedJobKey !== lockoutTextedJob) {
     title ||= "Cleaner arrived: customer texted";
     items.push(await markArrivedFromText(db, binding.fromPhone, work.arrivedJobKey, deps));
   }
@@ -213,6 +244,8 @@ export async function runInstinctHandledWork(db: Db, work: InstinctHandledWork, 
   // was recorded it is closed by LeadFlow AI right away (nothing for staff to do); cleanings to move keep it open as a task.
   if (availabilityItems.length) await recordAvailabilityTask(db, binding, availabilityItems, now);
   if (work.cleanerText && !items.length && availabilityItems.length) return availabilityItems.every(item => item.done) ? "card" : "task";
+  // The lockout card is the record of a lockout: no second "Handled by Instinct" card for it.
+  if (lockoutStarted && !items.length) return "none";
   if (work.cleanerText && !items.length) {
     title = "Answered a cleaner's question";
     items.push({ done: true, title: "Answered from the cleaner's jobs today, as the cleaner app shows them." });

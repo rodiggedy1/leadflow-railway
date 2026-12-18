@@ -541,3 +541,24 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-sort .bb-feed-foot { padding-top: 0; border-top: 0; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-card .bb-feed-foot .cct-primary:disabled { border-color: #c9c9c4; background: #c9c9c4; cursor: default; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-card .bb-route-select { height: 34px; border-radius: 9px; font-size: 13px; }
+
+/* Lockout card (owner-approved 2026-12-18): who can't get in, every text word for word, calls with outcome, recording and
+   transcript, and buttons that say exactly what happens. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout .bb-feed-task-head .bb-feed-chip { margin-left: auto; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout.is-closed { opacity: 0.86; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-quote { margin: 0; padding-left: 10px; border-left: 3px solid #e2e2dd; color: #6f706b; overflow-wrap: anywhere; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-timeline { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-timeline li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 9px; align-items: start; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-timeline li > svg { width: 15px; height: 15px; margin-top: 2px; color: #777771; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-timeline li > div { display: grid; gap: 5px; min-width: 0; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-timeline b { color: #3a3b38; font-size: 12.5px; font-weight: 600; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-timeline blockquote { margin: 0; padding: 9px 12px; border-radius: 10px; background: #f5f5f3; color: #3a3b38; font-size: 13.5px; overflow-wrap: anywhere; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-timeline small { color: #777777; font-size: 12px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-timeline small.is-attention { color: #946126; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-outcome { display: flex; align-items: center; gap: 8px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-call audio { width: 100%; max-width: 360px; height: 34px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-call .bb-feed-link { justify-self: start; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-transcript { max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border-radius: 10px; background: #f5f5f3; color: #3a3b38; font: 12.5px/1.5 inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout .bb-feed-foot .bb-lockout-spacer { flex: 1; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout .bb-feed-foot .cct-primary { display: inline-flex; align-items: center; gap: 6px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-staging { border-top-style: dashed; }
