@@ -68,9 +68,12 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-day-divider::after { background: #e5e5e1; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-day-divider span { padding: 3px 14px; border: 1px solid #e5e5e1; border-radius: 999px; background: #ffffff; color: #555651; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; gap: 18px; padding: 16px 30px 18px; background: transparent; }
-/* No black scrollbar on the boards (owner, 2026-12-18): the old dark page's bar is hidden here; the feed still scrolls. */
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { scrollbar-width: none; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar { display: none; }
+/* Boards (owner, 2026-12-18): no big black scrollbar, but a thin light one so you can see where you are in the feed. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { scrollbar-width: thin; scrollbar-color: #d4d4cf transparent; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar { display: block; width: 6px; background: transparent; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar-track { background: transparent; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar-thumb { border: 0; border-radius: 999px; background: #d4d4cf; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar-thumb:hover { background: #a9a9a3; }
 
 /* Composer: "+" actions menu and the rounded message bar (prototype composer). */
 .bb-root .bb-board-composer { position: relative; display: flex; align-items: flex-end; gap: 10px; margin: 6px 30px 18px; padding: 10px 12px; border: 1px solid #e5e5e1; border-radius: 26px; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04); }

@@ -1,4 +1,4 @@
-# Agent lines use the salesperson's AI call, unrequested limits removed, no black board scrollbar (2026-12-18)
+# Agent lines use the salesperson's AI call, unrequested limits removed, board scrolling fixed (2026-12-18)
 
 Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the usual owner steps, expecting `main` at
 942565a2.
@@ -32,9 +32,17 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
   each, up to 15 minutes after the request".
   - Older history as a short summary is the next step. The customer memory feature that would provide it is on
     staging only, not on production.
-- **Board scrollbar (`client/src/baseboard/baseboard-board.css`).** The black scrollbar inherited from the old dark
-  Command Chat page is hidden on the boards. The feed still scrolls with the mouse wheel or trackpad. The old Command
-  Chat page is unchanged.
+- **Board scrollbar (`client/src/baseboard/baseboard-board.css`).** The big black scrollbar inherited from the old dark
+  Command Chat page is replaced on the boards by a thin (6px) light grey one, darker on hover, so you can see where you
+  are. The old Command Chat page is unchanged.
+- **Where a board opens (`client/src/baseboard/boardScroll.ts`, wired in `CommandChatExactLive.tsx`).** Boards no
+  longer open at the top:
+  1. unread cards → it opens at the "New messages" line;
+  2. nothing unread, and you were scrolled up on that board earlier in the same browser tab → back to that spot;
+  3. otherwise → the newest card at the bottom.
+  - While cards, lines and photos load, the view holds that spot until you scroll, click or type.
+  - If you are at the bottom, it stays at the bottom as late lines and photos come in.
+  - The old Command Chat page keeps its own first scroll, unchanged.
 - **Skills** (instructions for Claude, no effect on the app):
   - `.claude/skills/release-restrictions`: list every restriction, assumption and blocker before each release;
     unrequested restrictions are recommended, never built in;
@@ -50,7 +58,10 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
 | The conversation the agent reads starts at the message that created the card | `boardAgentLines.ts` `recentConversation` | Owner agreed 2026-12-18 |
 | An empty answer is refused and retried | `boardAgentLines.ts` `readLineAnswer` | Not a limit: there is no line to show |
 | Ids, links, tokens, phone numbers and emails in a card's details are not sent to the AI; links in messages become "[link]" | `boardAgentLines.ts` `HIDDEN_KEY`, `cardFacts`, `noteFacts` | NOT asked: kept from the card release as a recommendation (keeps secrets and contact details out of the AI and out of the line). Owner to decide |
-| The board feed's scrollbar is hidden | `client/src/baseboard/baseboard-board.css` | Owner asked 2026-12-18 |
+| The board feed's scrollbar is thin and light (6px) | `client/src/baseboard/baseboard-board.css` | Owner asked 2026-12-18 |
+| The spot you left a board at is remembered only in that browser tab, until it is reloaded | `boardScroll.ts` `savedSpots` | Owner chose my proposal 2026-12-18 (nothing saved to the server) |
+| If where you stopped reading hasn't loaded after 2 seconds, the board opens at the bottom, then moves to the "New messages" line when it arrives (unless you already scrolled) | `boardScroll.ts` `READ_POSITION_WAIT_MS` | Part of the proposal: so the board never waits blank |
+| "Near the bottom" means within 250px, the same as the rest of the page | `boardScroll.ts` `NEAR_BOTTOM_PX` | Same value the page already used |
 
 ### Assumptions
 - **The salesperson's call works for lines on production.** It works there for the salesperson, with the same key and
@@ -59,6 +70,8 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
   Haiku would, but Haiku never returned a line.
 - **Usage log:** each line adds one `[claude-usage]` line to the production log, the same as each salesperson reply.
 - **Memory grows until the next restart.** Lines are kept in the server's memory with no cap. Every deploy clears them.
+- **Board scrolling** was checked in a real browser on a small test page with invented cards that load late; not on
+  the real boards with real data. Safari draws its own scrollbar style (thin and light, but its own look).
 - **Many lines at once.** A board with many new cards sends that many AI requests at once. If the AI service turns
   some away, those lines retry after 1 minute.
 
@@ -75,7 +88,7 @@ The board-sorting AI (`server/boardRouting.ts`, `BOARD_SORT_MODEL`) makes its ow
 rules put them. Recommend moving it onto the same salesperson call, separately.
 
 ## Checks
-- **Related tests:** 112 of 112 pass, offline. They check:
+- **Related tests:** 120 of 120 pass, offline (8 new for where a board opens and the thin scrollbar). They check:
   - the line goes through the salesperson's call (its model, room and effort);
   - nothing the AI reads is cut short, and the board and router send the full status;
   - the conversation starts at the message that created the card;

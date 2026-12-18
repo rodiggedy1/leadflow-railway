@@ -62,6 +62,7 @@ import { useTabLeader } from "@/hooks/useTabLeader";
 import { IssueEngineOverlay } from "@/components/IssueEngineOverlay";
 import AllThreadsPanel from "@/components/AllThreadsPanel";
 import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEditor, CommandChatSlackProvider, DirectMessageList, DirectMessagePanel, TeamChatSearchPanel, channelDesktopAlerts, chatMessageFlags, directMessageDesktopAlerts, firstLine, isMyChatName, useDesktopAlerts, useUnreadTabTitle, type ChatPresence, type TeamChatSearchResult } from "@/components/CommandChatSlack";
+import { useBoardOpenPosition } from "@/baseboard/boardScroll";
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
@@ -1653,6 +1654,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const [unreadAnchorId, setUnreadAnchorId] = useState<number | null>(null);
   const [jumpUnreadOpen, setJumpUnreadOpen] = useState(false);
   const unreadAnchorSetRef = useRef(false);
+  const [unreadDecided, setUnreadDecided] = useState(false);
   // Boards (owner, 2026-12-18): each department board gets the same "New messages" line and notice, from where you stopped
   // reading that board (the position its sidebar number already uses). Read only.
   const { data: boardReadPosition } = trpc.opsChat.boardReadState.useQuery({ channel: (roomChannel ?? "sales") as BoardRoomChannel },
@@ -1665,6 +1667,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     const anchor = firstUnreadMessageId(visibleRootMessages.filter((message) => message.id > 0).map((message) => ({ id: message.id, mine: isMyChatName(message.from, chatIdentity) })), readPosition.lastReadMessageId);
     setUnreadAnchorId(anchor);
     setJumpUnreadOpen(anchor !== null);
+    setUnreadDecided(true);
   }, [chatIdentity, feedLoading, readPosition, visibleRootMessages]);
   const unreadSinceCount = useMemo(() => unreadAnchorId === null ? 0 : visibleRootMessages.filter((message) => message.id >= unreadAnchorId && !isMyChatName(message.from, chatIdentity)).length, [chatIdentity, unreadAnchorId, visibleRootMessages]);
   const jumpToUnread = useCallback(() => {
@@ -2245,7 +2248,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     const stream = messageStreamRef.current;
     if (!stream) return;
     const nearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 250;
-    const shouldScroll = scrollAfterSendRef.current || !centerFeedInitialScrollDone.current || nearBottom;
+    // Boards choose their own opening spot (useBoardOpenPosition below); the old Command Chat page is unchanged.
+    const shouldScroll = scrollAfterSendRef.current || (layout !== "board" && !centerFeedInitialScrollDone.current) || nearBottom;
     if (!shouldScroll) return;
     const frame = requestAnimationFrame(() => {
       stream.scrollTop = stream.scrollHeight;
@@ -2256,6 +2260,12 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     });
     return () => cancelAnimationFrame(frame);
   }, [latestTimelineTimestamp, pendingRootMessages.length]);
+  // Boards open at the "New messages" line, else where you left off (this tab), else the newest card; held steady while loading.
+  useBoardOpenPosition({
+    enabled: layout === "board", boardKey, streamRef: messageStreamRef, nearBottomRef: centerFeedNearBottomRef,
+    feedReady: !feedLoading, unreadDecided, unreadAnchorId,
+    onOpened: (spot) => { centerFeedInitialScrollDone.current = true; if (spot === "unread") setJumpUnreadOpen(false); },
+  });
 
   useEffect(() => {
     setPendingOutgoingMessages((current) => {
