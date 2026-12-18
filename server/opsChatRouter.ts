@@ -57,6 +57,7 @@ import { broadcastOpsUpdate } from "./sseBroadcast";
 import { markReactivationContactBooked } from "./campaignRouter";
 import { getAgentFromRequest } from "./_core/agentAuth";
 import * as slackChat from "./commandChatSlack";
+import * as boardRooms from "./boardRooms";
 
 const MAX_MANUAL_BOOKING_DOLLARS = Math.floor(Number.MAX_SAFE_INTEGER / 100);
 import { invokeLLM } from "./_core/llm";
@@ -351,6 +352,17 @@ export const opsChatRouter = router({
     .mutation(({ ctx, input }) => slackChatAction(async () => {
       const { db, identity } = await slackChatContext(ctx);
       return slackChat.markChannelRead(db, identity, input);
+    })),
+  // ── Baseboard boards (owner, 2026-12-18): new-message numbers in the sidebar, read position per board ────────
+  boardUnreadCounts: opsChatProcedure.query(({ ctx }) => slackChatAction(async () => {
+    const { db, identity } = await slackChatContext(ctx);
+    return boardRooms.boardUnreadCounts(db, identity);
+  })),
+  markBoardRead: opsChatProcedure
+    .input(z.object({ channel: z.enum(boardRooms.BOARD_ROOM_KEYS), lastMessageId: z.number().int().positive() }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return slackChat.markChannelRead(db, identity, { lastMessageId: input.lastMessageId }, input.channel);
     })),
   directMessageSeen: opsChatProcedure
     .input(z.object({ withKey: z.string().min(1).max(320) }))

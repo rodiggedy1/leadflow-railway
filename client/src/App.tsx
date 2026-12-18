@@ -66,6 +66,7 @@ const BaseboardHome = lazy(() => import("./pages/BaseboardHome"));
 // /admin/leads (the old Leads CRM page) and Command Chat are unchanged.
 const BaseboardLeads = lazy(() => import("./pages/BaseboardLeads"));
 const BaseboardBoard = lazy(() => import("./pages/BaseboardBoard"));
+const BaseboardRoom = lazy(() => import("./pages/BaseboardRoom"));
 const BaseboardCalls = lazy(() => import("./pages/BaseboardCalls"));
 const BaseboardEmails = lazy(() => import("./pages/BaseboardEmails"));
 const BaseboardSchedule = lazy(() => import("./pages/BaseboardSchedule"));
@@ -344,6 +345,7 @@ function Router() {
         <Route path={"/admin/home"} component={BaseboardHome} />
         <Route path={"/admin/leads-board"} component={BaseboardLeads} />
         <Route path={"/admin/boards/mib-command"} component={BaseboardBoard} />
+        <Route path={"/admin/boards/:key"} component={BaseboardRoom} />
         <Route path={"/admin/calls-board"} component={BaseboardCalls} />
         <Route path={"/admin/emails-board"} component={BaseboardEmails} />
         <Route path={"/admin/schedule-board"} component={BaseboardSchedule} />

@@ -1,0 +1,45 @@
+/* Baseboard boards (owner, 2026-12-18): the eight team boards, in the same light look as the Command Chat board.
+   Everything is scoped to .bb-root .bb-roomboard so no other page changes. */
+.bb-root .bb-roomboard .bb-board-head { padding-top: 18px; }
+.bb-root .bb-roomfaces { display: flex; align-items: center; gap: 10px; }
+.bb-root .bb-roomface { display: block; width: 84px; height: 84px; padding: 3px; box-sizing: border-box; border: 1px solid #e9e9e6; border-radius: 25px; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.035); }
+.bb-root .bb-roomface img { display: block; width: 100%; height: 100%; border-radius: 21px; object-fit: cover; }
+
+.bb-root .bb-roomstream { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 14px 30px 18px; border-top: 1px solid #ecece9; margin-top: 8px; }
+.bb-root .bb-roomnote { margin: 24px auto; color: #777777; font-size: 14px; text-align: center; }
+.bb-root .bb-roomnote a,
+.bb-root .bb-roomnote button { border: 0; padding: 0; background: none; color: #315a49; font-weight: 600; text-decoration: underline; }
+.bb-root .bb-roomempty { margin: auto; display: grid; gap: 6px; padding: 28px; text-align: center; color: #777777; font-size: 14px; }
+.bb-root .bb-roomempty strong { color: #242522; font-size: 17px; font-weight: 650; }
+
+.bb-root .bb-roomday { display: flex; align-items: center; gap: 12px; margin: 16px 0 6px; color: #555651; font-size: 13px; font-weight: 500; }
+.bb-root .bb-roomday::before,
+.bb-root .bb-roomday::after { content: ""; flex: 1 1 auto; height: 1px; background: #e5e5e1; }
+.bb-root .bb-roomday span { padding: 3px 14px; border: 1px solid #e5e5e1; border-radius: 999px; background: #ffffff; }
+
+.bb-root .bb-roommsg { position: relative; display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 12px; margin: 12px -12px 0; padding: 7px 12px; border-radius: 12px; }
+.bb-root .bb-roommsg.is-grouped { margin-top: -2px; padding-top: 3px; padding-bottom: 3px; }
+.bb-root .bb-roommsg:hover { background: #f2f2ef; }
+.bb-root .bb-roommsg-avatar { position: relative; display: grid; place-items: center; width: 42px; height: 42px; overflow: hidden; border-radius: 12px; background: #e8eef5; color: #3b5574; font-size: 14px; font-weight: 650; }
+.bb-root .bb-roommsg-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.bb-root .bb-roommsg-side { align-self: center; color: transparent; font-size: 10px; text-align: center; white-space: nowrap; }
+.bb-root .bb-roommsg:hover .bb-roommsg-side { color: #8a8a85; }
+.bb-root .bb-roommsg-body { display: grid; gap: 3px; min-width: 0; }
+.bb-root .bb-roommsg-meta { display: flex; align-items: baseline; gap: 8px; }
+.bb-root .bb-roommsg-meta strong { color: #242522; font-size: 15px; font-weight: 650; }
+.bb-root .bb-roommsg-meta time { color: #8a8a85; font-size: 12px; }
+.bb-root .bb-roommsg-body p { max-width: 760px; margin: 0; color: #292a28; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.bb-root .bb-roomboard .bb-roomcomposer { margin: 6px 30px 18px; align-items: flex-end; }
+.bb-root .bb-roomcomposer textarea { flex: 1 1 auto; min-width: 0; min-height: 40px; max-height: 180px; padding: 10px 4px; border: 0; background: transparent; color: #242522; font: inherit; font-size: 15px; resize: none; outline: 0; }
+.bb-root .bb-roomcomposer textarea::placeholder { color: #8a8a85; }
+.bb-root .bb-roomsend { flex: 0 0 auto; height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: #315a49; color: #ffffff; font-weight: 600; }
+.bb-root .bb-roomsend:disabled { background: #c9d3ce; cursor: default; }
+.bb-root .bb-roomerror { margin: -10px 30px 14px; color: #b42318; font-size: 13px; }
+
+@media (max-width: 720px) {
+  .bb-root .bb-roomface { width: 56px; height: 56px; border-radius: 18px; }
+  .bb-root .bb-roomface img { border-radius: 15px; }
+  .bb-root .bb-roomstream { padding: 12px 16px; }
+  .bb-root .bb-roomboard .bb-roomcomposer { margin: 6px 16px 14px; }
+}

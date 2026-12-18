@@ -25,9 +25,9 @@ describe("Baseboard #mib-command board", () => {
     expect(APP).toMatch(/path=\{?"\/admin\/command-chat"/);
   });
 
-  it("the sidebar's Command Chat board (was mib-command) opens the board; the other boards still open Command Chat", () => {
+  it("the sidebar's Command Chat board (was mib-command) opens the board; the other boards open their own rooms", () => {
     expect(BB_BOARDS.find((board) => board.key === "command")?.href).toBe(COMMAND_BOARD_HREF);
-    for (const board of BB_BOARDS.filter((item) => item.key !== "command")) expect(board.href, board.key).toBe("/admin/command-chat");
+    for (const board of BB_BOARDS.filter((item) => item.key !== "command")) expect(board.href, board.key).toBe(`/admin/boards/${board.key}`);
     expect(BB_BOARDS.find((board) => board.key === "command")?.label).toBe(BOARD_NAME);
     expect(BOARD_NAME).toBe("Command Chat");
     expect(SHELL).toContain("href={board.href}");

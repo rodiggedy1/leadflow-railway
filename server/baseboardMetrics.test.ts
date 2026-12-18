@@ -29,7 +29,7 @@ const FIXTURES: Record<string, unknown> = {
   "leads.getUnansweredCsCount": { count: 6 },
   "gmail.getUnreadCount": { count: 2 },
   "missedCalls.getPendingCount": { count: 1 },
-  "opsChat.getUnreadCounts": { urgent: 3, dispatch: 0, general: 1, cleaners: 0 },
+  "opsChat.boardUnreadCounts": { command: 0, sales: 4, office: 120 },
   "opsChat.directMessageInbox": [{ agentId: 7, key: "k", name: "Invented Person", photoUrl: null, unread: 2, lastMessage: { id: 1, ts: 1, from: "x", body: "y", mine: false } }],
   "opsChat.getAgentStatusList": { agents: [{ id: 7, lastSeenAt: Date.now(), awayStatus: null, onCallSince: null }] },
   "metrics.getAiAlerts": { alerts: [{ type: "warning", title: "Invented alert", summary: "Summary", detail: "Detail" }] },
@@ -145,7 +145,7 @@ describe("Baseboard Metrics page", async () => {
   it("uses only existing read-only queries and starts no data changes", () => {
     expect(new Set(calls)).toEqual(new Set([
       "agents.me", "leads.getUnansweredCsCount", "leadflowJobs.dashboardOverview", "gmail.getUnreadCount",
-      "missedCalls.getPendingCount", "opsChat.getUnreadCounts", "opsChat.directMessageInbox", "opsChat.getAgentStatusList",
+      "missedCalls.getPendingCount", "opsChat.boardUnreadCounts", "opsChat.directMessageInbox", "opsChat.getAgentStatusList",
       "opsChat.searchCustomers", "bookings.todayStats", "metrics.getOverview", "metrics.getAiAlerts",
       // Utility bar (owner, 2026-12-18): open-task count and the Notifications popover (all existing read-only queries).
       "claudeCustomerTasks.list", "opsChat.getMyProfile", "opsChat.listChannelMessages", "opsChat.listActiveThreads", "opsChat.getAllAgentPhotoMap",
@@ -159,6 +159,11 @@ describe("Baseboard Metrics page", async () => {
     expect(html).toMatch(/href="\/admin\/emails-board" class="bb-nav"[^>]*>.*?<span class="bb-nav-count">2<\/span>/);
     expect(text).toContain("Command Chat");
     expect(text).toContain("Same day operations");
+    // New-message numbers next to the boards (owner, 2026-12-18), "99+" above 99; none when a board has nothing new.
+    expect(html).toMatch(/href="\/admin\/boards\/sales" class="bb-room has-unread"[^>]*>.*?<span class="bb-room-unread">4<\/span>/);
+    expect(html).toMatch(/href="\/admin\/boards\/office" class="bb-room has-unread"[^>]*>.*?<span class="bb-room-unread">99\+<\/span>/);
+    expect(html).toContain('href="/admin/boards/renewals" class="bb-room"');
+    expect(html).toContain('href="/admin/boards/mib-command" class="bb-room"');
     expect(text).toContain("Invented Person");
     // The old bell never loaded anything (its query was switched off); the prototype Notifications button replaces it.
     expect(html).toContain('aria-label="Notifications');
