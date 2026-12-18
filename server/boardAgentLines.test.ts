@@ -55,6 +55,9 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(request.system).toBe(agentInstructions("Maya"));
     expect(request.system.startsWith(LINE_INSTRUCTIONS)).toBe(true);
     expect(request.output_config.format.schema).toEqual(LINE_SCHEMA);
+    // Fix 2026-12-18: room for the model's thinking plus the line, and brief thinking (200 tokens left no line at all).
+    expect(request.max_tokens).toBeGreaterThanOrEqual(1024);
+    expect(request.output_config.effort).toBe("low");
     expect(request.messages[0].content).toContain("From: Krystle Example (one of our cleaners)");
     expect(request.messages[0].content).toContain(`What LeadFlow shows right now: ${STATUS}`);
   });
@@ -71,7 +74,26 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(create).toHaveBeenCalledTimes(2);
   });
 
-  it("with no AI key it does nothing and the card shows Maya typing (never a fixed line)", async () => {
+  it("a line the AI could not write keeps the card waiting and is tried again a minute later (no daily cap)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const db = fakeDb(task());
+      create.mockRejectedValueOnce(new Error("overloaded"));
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await boardAgentLine(db, { taskId: 41, status: STATUS }); await settleBoardAgentLinesForTests();
+      // Still waiting: the board keeps checking.
+      expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: null, pending: true });
+      expect(create).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + 61_000);
+      create.mockResolvedValue(answer("Krystle's running late for Jane. Can someone let Jane know?"));
+      expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: null, pending: true });
+      await settleBoardAgentLinesForTests();
+      expect((await boardAgentLine(db, { taskId: 41, status: STATUS })).line).toContain("running late");
+      expect(create).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("with no AI key it does nothing and the card shows no line (never a fixed line)", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "");
     const db = fakeDb(task());
     expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: null, pending: false });
@@ -79,12 +101,12 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("a failed or unreadable answer keeps Maya typing and waits before trying that card again", async () => {
+  it("a failed or unreadable answer keeps the card waiting (no line) and does not ask again straight away", async () => {
     create.mockRejectedValueOnce(new Error("overloaded"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const db = fakeDb(task());
     await boardAgentLine(db, { taskId: 41, status: STATUS }); await settleBoardAgentLinesForTests();
-    expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: null, pending: false });
+    expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: null, pending: true });
     expect(create).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });
@@ -148,9 +170,10 @@ describe("what the AI is given and what is accepted back", () => {
 describe("where it is wired (display only)", () => {
   const card = read("client/src/components/ClaudeCustomerTasks.tsx");
   const router = read("server/opsChatRouter.ts");
-  it("only board cards ask for the AI line, and the agent shows as typing until it is ready (no fixed line)", () => {
+  it("only board cards ask for the AI line, and there is no line (no typing, no fixed line) until it is ready", () => {
     expect(card).toContain("const boardLine = <BoardAgentLine taskId={task.id} status={intro.line} agent={announcer.name} />;");
-    expect(card).toContain("<TypingLine name={agent} />");
+    expect(card).toContain("<NoLineYet />");
+    expect(card).not.toMatch(/is typing/);
     expect(card).not.toContain("fallback={intro.line}");
     expect(card.match(/<BoardAgentLine /g)?.length).toBe(1);
     expect(card).toContain("const boardCard = boardFeed ? <BoardDelivered name={announcer.name} photo={announcer.photo} time={feedTime(task.receivedAt)} line={boardLine}>");

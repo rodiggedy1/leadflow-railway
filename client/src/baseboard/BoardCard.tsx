@@ -157,13 +157,13 @@ export function ClaimFoot({ claim, actions, confirm, doneLabel = "Done", canClai
 
 /** The agent's line above a board card, written by the agent's AI from the card (owner, 2026-12-18: "the agents are
  * always AI"). `status` is what the card shows right now, in plain words: it is what the AI reads, never what is shown.
- * "Felix is typing…" until the line is ready. */
+ * No line until it is ready (owner, 2026-12-18: no "typing…", never a canned line). */
 export function AgentLine({ messageId, agent, status }: { messageId: number; agent: string; status: string }) {
   const line = trpc.opsChat.boardCardLine.useQuery({ messageId, agent, status: status.slice(0, 500) }, {
     retry: false, refetchOnWindowFocus: false, staleTime: 60_000,
-    refetchInterval: (query) => (query.state.data?.pending && query.state.dataUpdateCount < 10 ? 6_000 : false),
+    refetchInterval: (query) => (query.state.data?.pending ? 6_000 : false),
   });
-  return line.data?.line ? <>{line.data.line}</> : <TypingLine name={agent} />;
+  return line.data?.line ? <>{line.data.line}</> : <NoLineYet />;
 }
 
 /** The agent's line on a card that has no message of its own (escalations, "which board", lead moments): written by the
@@ -171,12 +171,13 @@ export function AgentLine({ messageId, agent, status }: { messageId: number; age
 export function AgentNoteLine({ subject, agent, status }: { subject: string; agent: string; status: string }) {
   const line = trpc.opsChat.boardNoteLine.useQuery({ subject: subject.slice(0, 80), agent, status: status.slice(0, 1000) }, {
     retry: false, refetchOnWindowFocus: false, staleTime: 60_000,
-    refetchInterval: (query) => (query.state.data?.pending && query.state.dataUpdateCount < 10 ? 6_000 : false),
+    refetchInterval: (query) => (query.state.data?.pending ? 6_000 : false),
   });
-  return line.data?.line ? <>{line.data.line}</> : <TypingLine name={agent} />;
+  return line.data?.line ? <>{line.data.line}</> : <NoLineYet />;
 }
 
-/** The agent's line while the AI is still writing it: "Felix is typing…" (owner: never a canned line). */
-export function TypingLine({ name }: { name: string }) {
-  return <span className="bcd-typing" aria-live="polite">{name} is typing…</span>;
+/** While the AI is still writing the agent's line: nothing (owner, 2026-12-18: "i never asked for this typing"; never a
+ * canned line either). The card shows the agent's name and time, and the line appears when it is ready. */
+export function NoLineYet() {
+  return null;
 }

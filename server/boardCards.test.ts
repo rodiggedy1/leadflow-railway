@@ -145,7 +145,7 @@ describe("the agents write every board card's line (owner: they are AI agents)",
     for (const hidden of ["2025550161", "pm_invented", "pay.example.com"]) expect(facts).not.toContain(hidden);
   });
 
-  it("no AI key: nothing is asked and the card shows the agent typing", async () => {
+  it("no AI key: nothing is asked and the card shows no line", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "");
     expect(await boardCardLine(db, { messageId: 9, agent: "Felix", status: "x" })).toEqual({ line: null, pending: false });
     expect(await boardNoteLine({ subject: "Which board?", agent: "Felix", status: "x" })).toEqual({ line: null, pending: false });

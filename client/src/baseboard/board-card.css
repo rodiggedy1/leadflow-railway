@@ -123,7 +123,6 @@
 .bcd-result.is-denied .bcd-ok { color: var(--bcd-amber); }
 .bcd-done-note { text-align: right; color: var(--bcd-label); font-size: 14px; margin: -8px 0 0; overflow-wrap: anywhere; }
 .bcd-error { color: var(--bcd-amber); font-size: 14px; margin: -6px 0 0; text-align: right; }
-.bcd-typing { color: var(--bcd-label, #858582); font-style: italic; }
 
 @media (max-width: 540px) {
   .bcd-card { padding: 18px 16px 16px; border-radius: 16px; }

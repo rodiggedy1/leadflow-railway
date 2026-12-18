@@ -441,6 +441,8 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-meta strong { color: #242522; font-size: 15px; font-weight: 650; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-meta time { color: #8a8a85; font-size: 12px; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-line { margin: 0; color: #292a28; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+/* No empty gap while an agent's line is still being written (2026-12-18). */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-line:empty { display: none; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-team .bb-delivered-avatar { background: #e8eef5; color: #3b5574; }
 /* Cards inside a message sit under its line (no indent of their own). */
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .bb-call-card,

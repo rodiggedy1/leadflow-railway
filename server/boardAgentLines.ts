@@ -8,7 +8,7 @@
  * READ ONLY. It reads the task and the conversation, asks the AI for one line and keeps the answer in memory. It never
  * writes to the database, never changes a task, never sends anything and never touches Instinct or task creation.
  * Lines are kept in memory only: after a restart each card's line is written again the first time it is shown. Until a
- * line is ready the board shows "Maya is typing…" (owner, 2026-12-18: "the agents are always AI", never a canned line).
+ * line is ready the board shows only the agent's name and time, never a canned line and never "typing…" (owner, 2026-12-18).
  *
  * Card redesign (owner-approved 2026-12-18): every agent on the boards writes its own line (Felix, Mabel, Rafael, Madison…)
  * for every card it posts (payments, Launch27, lockouts, calls, alerts, leads), each in its own voice (AGENT_PERSONAS,
@@ -21,23 +21,25 @@ import { z } from "zod";
 import { CLAUDE_CUSTOMER_TASK_ACTION, customerTaskSchema, type CustomerTask } from "../shared/claudeCustomerTasks";
 
 export const BOARD_AGENT_LINE_MODEL = "claude-haiku-5-5";
-const CONCURRENCY = 2;
-const RETRY_MS = 10 * 60_000;
+const CONCURRENCY = 4;
+/** A line the AI could not write is tried again a minute later; the board keeps waiting for it (owner: no limits). */
+const RETRY_MS = 60_000;
 const MAX_CACHED = 3000;
-const MAX_PENDING = 400;
-const DAILY_LIMIT = 4000;
 export const MAX_LINE_LENGTH = 300;
+/** Fix 2026-12-18: this model thinks before it answers and the thinking counts toward max_tokens. With 200 the thinking
+ * used up the room and no line came back (every card stayed empty on production). Room for thinking plus the line, and
+ * low effort so it thinks briefly. */
+export const BOARD_AGENT_LINE_MAX_TOKENS = 1024;
+export const BOARD_AGENT_LINE_EFFORT = "low";
 
 type LineJob = { key: string; kind: "task" | "card" | "note"; id: number; status: string; agent: string; subject?: string };
 const lines = new Map<string, string>();
 const pending = new Map<string, LineJob>();
 const inFlight = new Set<string>();
 const retryAfter = new Map<string, number>();
-let day = { date: "", calls: 0 };
 
 const rowsOf = (result: any): any[] => (Array.isArray(result) && Array.isArray(result[0]) ? result[0] : Array.isArray(result) ? result : result?.rows ?? []);
 const clip = (value: string | null | undefined, length: number) => (value ? value.replace(/\s+/g, " ").trim().slice(0, length) : "");
-const etDate = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(ms));
 const envelopeSchema = z.object({ taskId: z.number().int().positive(), task: customerTaskSchema }).passthrough();
 
 /** What the card currently shows decides whether the line must be written again: a claim, a finished step or a changed
@@ -140,7 +142,7 @@ export function taskFacts(task: CustomerTask, input: { status: string; isCleaner
   return facts.join("\n").slice(0, 7000);
 }
 
-/** The line for one task card, or null while it is being written (the board shows "Maya is typing…" meanwhile). */
+/** The line for one task card, or null while it is being written (the board shows no line meanwhile). */
 export async function boardAgentLine(db: any, input: { taskId: number; status: string; agent?: string }): Promise<{ line: string | null; pending: boolean }> {
   if (!process.env.ANTHROPIC_API_KEY?.trim()) return { line: null, pending: false };
   const task = await readTask(db, input.taskId);
@@ -179,9 +181,9 @@ export function noteFacts(subject: string, status: string): string {
 function queueLine(job: LineJob, db: any): { line: string | null; pending: boolean } {
   const saved = lines.get(job.key);
   if (saved) return { line: saved, pending: false };
-  if ((retryAfter.get(job.key) ?? 0) > Date.now()) return { line: null, pending: false };
+  // Still waiting to try again: the board keeps checking (pending) until the line is written.
+  if ((retryAfter.get(job.key) ?? 0) > Date.now()) return { line: null, pending: true };
   if (!inFlight.has(job.key) && !pending.has(job.key)) {
-    if (pending.size >= MAX_PENDING) return { line: null, pending: false };
     pending.set(job.key, job);
     void drain(db);
   }
@@ -289,16 +291,12 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
     if (!row || cardKey(row, job.agent, job.status) !== job.key) return;
     facts = cardFacts(row, job.status);
   }
-  const today = etDate(Date.now());
-  if (day.date !== today) day = { date: today, calls: 0 };
-  if (day.calls >= DAILY_LIMIT) return;
-  day.calls += 1;
   const sdk = new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0, timeout: 30_000 });
   const message = await sdk.messages.create({
     model: BOARD_AGENT_LINE_MODEL,
-    max_tokens: 200,
+    max_tokens: BOARD_AGENT_LINE_MAX_TOKENS,
     system: agentInstructions(job.agent),
-    output_config: { format: { type: "json_schema", schema: LINE_SCHEMA as unknown as Record<string, unknown> } },
+    output_config: { effort: BOARD_AGENT_LINE_EFFORT, format: { type: "json_schema", schema: LINE_SCHEMA as unknown as Record<string, unknown> } },
     messages: [{ role: "user", content: facts }],
   } as any);
   const block = (message.content as Array<{ type: string; text?: string }>).find((part) => part.type === "text");
@@ -316,13 +314,13 @@ async function drain(db: any): Promise<void> {
     pending.delete(key);
     inFlight.add(key);
     void writeLine(db, job)
-      .catch(() => { if (retryAfter.size >= MAX_CACHED) retryAfter.clear(); retryAfter.set(key, Date.now() + RETRY_MS); console.warn("[board-agent-line] could not write a line; the card shows the agent typing and tries again later"); })
+      .catch(() => { if (retryAfter.size >= MAX_CACHED) retryAfter.clear(); retryAfter.set(key, Date.now() + RETRY_MS); console.warn("[board-agent-line] could not write a line; the card shows no line and tries again later"); })
       .finally(() => { inFlight.delete(key); void drain(db); });
   }
 }
 
 /** Tests only. */
-export function resetBoardAgentLinesForTests() { lines.clear(); pending.clear(); inFlight.clear(); retryAfter.clear(); day = { date: "", calls: 0 }; }
+export function resetBoardAgentLinesForTests() { lines.clear(); pending.clear(); inFlight.clear(); retryAfter.clear(); }
 /** Tests only: wait until nothing is being written. */
 export async function settleBoardAgentLinesForTests() {
   for (let i = 0; i < 200 && (pending.size || inFlight.size); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));

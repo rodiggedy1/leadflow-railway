@@ -13,7 +13,7 @@ import "./claude-customer-tasks.css";
 import "./task-popup-light.css";
 import { useTaskPopupLook } from "./taskPopupLook";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
-import { BoardCard, CardButton, CardLink, CardPanel, CardRows, DoneLine, GmailIcon, HasIt, TextBubbleIcon, TypingLine } from "@/baseboard/BoardCard";
+import { BoardCard, CardButton, CardLink, CardPanel, CardRows, DoneLine, GmailIcon, HasIt, TextBubbleIcon, NoLineYet } from "@/baseboard/BoardCard";
 import { BoardBookingChange } from "@/baseboard/BoardBookingChange";
 import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
 import { InstinctStepsList, InstinctWorkCard, SlimDoneCard, instinctHandledAt, instinctSlim } from "./InstinctCompletion";
@@ -386,13 +386,13 @@ function boardExcerpt(task: CustomerTask) {
 }
 
 /** The agent's line on a board card (owner, 2026-12-18: "the agents are always AI"): written by a small AI from the task
- * and the conversation (read only on the server). "Maya is typing…" until it's ready; never a line written in code. */
+ * and the conversation (read only on the server). No line until it's ready; never a line written in code. */
 function BoardAgentLine({ taskId, status, agent }: { taskId: number; status: string; agent: string }) {
   const agentLine = trpc.opsChat.boardAgentLine.useQuery({ taskId, status: status.slice(0, 500), agent }, {
     retry: false, refetchOnWindowFocus: false, staleTime: 60_000,
-    refetchInterval: (query) => (query.state.data?.pending && query.state.dataUpdateCount < 10 ? 6_000 : false),
+    refetchInterval: (query) => (query.state.data?.pending ? 6_000 : false),
   });
-  return agentLine.data?.line ? <>{agentLine.data.line}</> : <TypingLine name={agent} />;
+  return agentLine.data?.line ? <>{agentLine.data.line}</> : <NoLineYet />;
 }
 
 export function TaskCard({ task, callerId, pending = false, actions, onOpenConversation, placement = "queue", now = Date.now(), defaultExpanded = false }: {
@@ -498,7 +498,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const intro = taskIntro({ first, name, done, completedBy: task.completedBy?.name ?? null, owner: task.owner?.name ?? null, record: manual ? null : record,
     instinct: instinct && instinct.tone !== "failed" ? instinct.tone : null, handledWithoutChange: handledAt !== null, bookingLink,
     handled: "email" in task ? null : handledWorkLine(task, name) });
-  // Maya's line (owner, 2026-12-18): on the boards the agent's AI writes this line; "Maya is typing…" until it's ready.
+  // Maya's line (owner, 2026-12-18): on the boards the agent's AI writes this line; no line until it's ready.
   const announcer = bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya;
   const boardLine = <BoardAgentLine taskId={task.id} status={intro.line} agent={announcer.name} />;
   const boardTitle = bookingLink && task.title === BOOKING_LINK_TITLE ? "New booking · follow up on the payment" : task.title;
