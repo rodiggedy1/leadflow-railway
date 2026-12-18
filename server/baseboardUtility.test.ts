@@ -103,6 +103,22 @@ describe("Routes, links and styles", () => {
     expect(app).toContain('"/admin/customer-profile"');
   });
 
+  it("workspace dropdown (owner, 2026-12-18): Customers, Invoices and Payroll move from the sidebar list into the dropdown", async () => {
+    const { BB_MENU_ITEMS, BB_SIDEBAR_ITEMS, BB_NAV_ITEMS } = await import("../client/src/baseboard/shellModel");
+    expect(BB_MENU_ITEMS.map((item) => item.key)).toEqual(["customers", "invoices", "payroll"]);
+    expect(BB_SIDEBAR_ITEMS.map((item) => item.key)).toEqual(["home", "metrics", "inbox", "tasks", "leads", "calls", "emails", "schedule", "bookings"]);
+    // Nothing lost: every page is in exactly one of the two places, with the same link.
+    expect([...BB_SIDEBAR_ITEMS, ...BB_MENU_ITEMS].map((item) => item.href).sort()).toEqual(BB_NAV_ITEMS.map((item) => item.href).sort());
+    expect(shell).toContain("{BB_SIDEBAR_ITEMS.map((item) => (");
+    expect(shell).toContain("{BB_MENU_ITEMS.map((item) => (");
+    expect(shell).toContain("<WorkspaceSwitcher active={active} />");
+    // Settings, Command Chat and every classic page stay reachable from the dropdown.
+    expect(shell).toContain('href={SETTINGS_HREF}><BbIcon name="settings" /><span>Settings</span></a>');
+    expect(shell).toContain('href={COMMAND_CHAT_HREF}>');
+    expect(shell).toContain("const groups = allPagesMenu(NAV_ENTRIES);");
+    expect(shell).toContain("{group.links.map((link) => <a role=\"menuitem\"");
+  });
+
   it("the utility bar's buttons open Tasks, Search and Notifications; Tasks and Customers are also in the left menu", () => {
     expect(shell).not.toContain('title="Customers"');
     const nav = read("client/src/baseboard/shellModel.ts");

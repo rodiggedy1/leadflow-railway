@@ -10,7 +10,7 @@ import { UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtili
 import { PORTRAITS } from "./homeBriefing";
 import { TaskPopupLookContext } from "@/components/taskPopupLook";
 import {
-  AGENT_WORKSPACE_HREF, BB_BOARDS, BB_NAV_ITEMS, COMMAND_CHAT_HREF, HOME_HREF, SETTINGS_HREF, WORKSPACE_NAME,
+  AGENT_WORKSPACE_HREF, BB_BOARDS, BB_MENU_ITEMS, BB_SIDEBAR_ITEMS, COMMAND_CHAT_HREF, HOME_HREF, SETTINGS_HREF, WORKSPACE_NAME,
   allPagesMenu, badge, initials, isOnline, sortDirectMessages, type BbNavKey,
 } from "./shellModel";
 import "./baseboard.css";
@@ -35,25 +35,46 @@ function useOutsideClose(open: boolean, close: () => void) {
   return ref;
 }
 
-function WorkspaceSwitcher() {
+// Workspace dropdown (owner, 2026-12-18): Customers, Invoices and Payroll live here instead of the sidebar list, above
+// Settings, Command Chat and every classic LeadFlow page (folded under "All LeadFlow pages" so the menu stays short).
+function WorkspaceSwitcher({ active }: { active: BbNavKey | null }) {
   const [open, setOpen] = useState(false);
+  const [allOpen, setAllOpen] = useState(false);
   const ref = useOutsideClose(open, () => setOpen(false));
   const groups = allPagesMenu(NAV_ENTRIES);
+  const current = BB_MENU_ITEMS.find((item) => item.key === active) ?? null;
   return (
     <div className="bb-workspace-wrap" ref={ref}>
-      <button type="button" className="bb-workspace" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      <button type="button" className={`bb-workspace${current ? " is-active" : ""}${open ? " is-open" : ""}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <span className="bb-workspace-initial">{WORKSPACE_NAME[0]}</span>
-        <span className="bb-workspace-name">{WORKSPACE_NAME}</span>
-        <span className="bb-workspace-caret" aria-hidden="true">⌄</span>
+        <span className="bb-workspace-text"><span className="bb-workspace-name">{WORKSPACE_NAME}</span><small>{current ? current.label : "Workspace"}</small></span>
+        <BbIcon name="chevrons" />
       </button>
       {open ? (
-        <div className="bb-menu bb-menu-workspace" role="menu" aria-label="All pages">
-          {groups.map((group) => (
-            <div key={group.label}>
-              <div className="bb-menu-label">{group.label}</div>
-              {group.links.map((link) => <a role="menuitem" key={`${group.label}-${link.href}-${link.label}`} href={link.href}>{link.label}</a>)}
-            </div>
+        <div className="bb-menu bb-menu-workspace" role="menu" aria-label="Workspace menu">
+          <div className="bb-wsmenu-label">Workspace</div>
+          {BB_MENU_ITEMS.map((item) => (
+            <a role="menuitem" key={item.key} href={item.href} className={`bb-wsmenu-item${item.key === active ? " is-active" : ""}`} aria-current={item.key === active ? "page" : undefined}>
+              {item.icon ? <BbIcon name={item.icon} /> : null}<span>{item.label}</span>
+            </a>
           ))}
+          <hr />
+          <a role="menuitem" className="bb-wsmenu-item" href={SETTINGS_HREF}><BbIcon name="settings" /><span>Settings</span></a>
+          <a role="menuitem" className="bb-wsmenu-item" href={COMMAND_CHAT_HREF}><span className="bb-wsmenu-glyph" aria-hidden="true">✦</span><span>Command Chat</span></a>
+          <hr />
+          <button type="button" className="bb-wsmenu-item bb-wsmenu-more" aria-expanded={allOpen} onClick={() => setAllOpen((value) => !value)}>
+            <span className="bb-wsmenu-glyph" aria-hidden="true">▤</span><span>All LeadFlow pages</span><span className="bb-wsmenu-caret" aria-hidden="true">{allOpen ? "⌃" : "⌄"}</span>
+          </button>
+          {allOpen ? (
+            <div className="bb-wsmenu-all">
+              {groups.map((group) => (
+                <div key={group.label}>
+                  <div className="bb-menu-label">{group.label}</div>
+                  {group.links.map((link) => <a role="menuitem" key={`${group.label}-${link.href}-${link.label}`} href={link.href}>{link.label}</a>)}
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -130,9 +151,9 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
           <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">✣</span> Baseboard</a>
           <button type="button" className="bb-brand-toggle" onClick={toggleNarrow} aria-label={narrow ? "Widen sidebar" : "Narrow sidebar"} title={narrow ? "Widen sidebar" : "Narrow sidebar"}>◫</button>
         </div>
-        <WorkspaceSwitcher />
+        <WorkspaceSwitcher active={active} />
         <nav aria-label="Pages">
-          {BB_NAV_ITEMS.map((item) => (
+          {BB_SIDEBAR_ITEMS.map((item) => (
             <a key={item.key} href={item.href} className={`bb-nav${item.key === active ? " is-active" : ""}`} aria-current={item.key === active ? "page" : undefined}>
               {item.icon ? <BbIcon name={item.icon} /> : <span className="bb-nav-glyph" aria-hidden="true">{item.glyph}</span>}
               <span className="bb-nav-label">{item.label}</span>
