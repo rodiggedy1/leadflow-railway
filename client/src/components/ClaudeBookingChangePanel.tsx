@@ -192,7 +192,7 @@ const ACTIONS: Array<{ type: ActionType; label: string; approve: string; done: s
   { type: "update_instructions", label: "Update cleaning instructions", approve: "Approve instructions", done: "Instructions updated" },
   { type: "reassign_team", label: "Change team", approve: "Approve team change", done: "Team changed" },
 ];
-const actionOf = (type: ActionType | null) => ACTIONS.find(action => action.type === type) ?? null;
+export const actionOf = (type: ActionType | null) => ACTIONS.find(action => action.type === type) ?? null;
 const visitWhen = (date: string, time: string | null, window: { start: string; end: string } | null) =>
   `${shortDate(date)} · ${window ? formatArrivalWindow(window) : time ? formatBookingTime(time) : "time not set"}`;
 /** Cancel works on a booking's own appointment; reschedule (owner, 2026-11-30) and the other actions on any upcoming appointment. */
@@ -217,13 +217,13 @@ function requestOf(draft: Draft, visit: BookingActionVisit | undefined): Booking
     ...(type === "update_instructions" && draft.teamMessage ? { teamMessage: draft.teamMessage } : {}) };
 }
 /** Team notice: the exact team and message the server checks again when staff approve the instructions. */
-function approvedTeamNotice(request: BookingActionRequest, assessment: BookingActionAssessment, customerName: string | null) {
+export function approvedTeamNotice(request: BookingActionRequest, assessment: BookingActionAssessment, customerName: string | null) {
   const recipient = assessment.teamRecipient, visit = assessment.visit;
   if (!recipient || recipient.problem || !visit) return { cleanerProfileId: null, text: null };
   return { cleanerProfileId: recipient.cleanerProfileId, text: teamNoticeDraft({ request, language: recipient.language, customerName, date: visit.date, time: visit.time }).text };
 }
 /** The server's reasons, in plain words (no explanation of how recurring visits are stored). */
-const plainReason = (reason: string) => /^Cancelling one visit of a recurring booking/.test(reason) ? "For a recurring cleaning, use Skip appointment for one visit."
+export const plainReason = (reason: string) => /^Cancelling one visit of a recurring booking/.test(reason) ? "For a recurring cleaning, use Skip appointment for one visit."
   : /^The customer asked for /.test(reason) ? "Choose the new team." : reason;
 /** Only the notes that matter for this action; the fields already show kept times and windows. */
 function plainNotes(warnings: string[], teamName: string | null): string[] {
@@ -281,7 +281,7 @@ const KINDS: Record<BookingActionType, { kicker: string; title: string }> = {
   update_instructions: { kicker: "Cleaning instructions", title: "Update cleaning instructions" },
   reassign_team: { kicker: "Team change", title: "Change the team" },
 };
-function kindOf(request: BookingActionRequest) {
+export function kindOf(request: BookingActionRequest) {
   if (request.type === "update_instructions" && request.extras?.length) return request.instructions?.trim()
     ? { kicker: "Extras & instructions", title: "Change extras and instructions" } : { kicker: "Extras", title: "Change extras" };
   if (request.type === "reschedule_visit" && request.scope === "future") return { kicker: "Reschedule", title: "Move the recurring schedule" };

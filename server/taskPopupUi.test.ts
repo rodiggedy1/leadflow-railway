@@ -84,6 +84,9 @@ describe("task popup: the card in the list", () => {
     expect(source).toContain('<DialogContent className="cct-task-popup cct-related-task-dialog" {...look} onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor}');
     // Mark done still goes through the existing confirmation (ticked box) before anything is saved.
     expect(source).toContain("<TaskCompletionConfirm task={task} note={note} pending={busy} error={error} allowed={canComplete}");
-    expect(source.match(/actions\.complete\(/g)?.length).toBe(1); expect(source.match(/actions\.claim\(/g)?.length).toBe(2);
+    expect(source.match(/actions\.complete\(/g)?.length).toBe(1);
+    // Claim and Take over: the popup's buttons plus the board card's own (owner-approved card redesign, 2026-12-18),
+    // all through the same actions.claim handler.
+    expect(source.match(/actions\.claim\(/g)?.length).toBe(4);
   });
 });

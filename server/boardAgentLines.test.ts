@@ -6,7 +6,7 @@ const create = vi.fn();
 vi.mock("@anthropic-ai/sdk", () => ({ default: class { messages = { create }; } }));
 
 import {
-  BOARD_AGENT_LINE_MODEL, LINE_INSTRUCTIONS, LINE_SCHEMA, boardAgentLine, lineKey, readLineAnswer,
+  BOARD_AGENT_LINE_MODEL, LINE_INSTRUCTIONS, LINE_SCHEMA, agentInstructions, boardAgentLine, lineKey, readLineAnswer,
   resetBoardAgentLinesForTests, settleBoardAgentLinesForTests, taskFacts,
 } from "./boardAgentLines";
 
@@ -52,7 +52,8 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(create).toHaveBeenCalledTimes(1);
     const request = create.mock.calls[0][0];
     expect(request.model).toBe(BOARD_AGENT_LINE_MODEL);
-    expect(request.system).toBe(LINE_INSTRUCTIONS);
+    expect(request.system).toBe(agentInstructions("Maya"));
+    expect(request.system.startsWith(LINE_INSTRUCTIONS)).toBe(true);
     expect(request.output_config.format.schema).toEqual(LINE_SCHEMA);
     expect(request.messages[0].content).toContain("From: Krystle Example (one of our cleaners)");
     expect(request.messages[0].content).toContain(`What LeadFlow shows right now: ${STATUS}`);
@@ -70,7 +71,7 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(create).toHaveBeenCalledTimes(2);
   });
 
-  it("with no AI key it does nothing and the card keeps its usual line", async () => {
+  it("with no AI key it does nothing and the card shows Maya typing (never a fixed line)", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "");
     const db = fakeDb(task());
     expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: null, pending: false });
@@ -78,7 +79,7 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("a failed or unreadable answer keeps the usual line and waits before trying that card again", async () => {
+  it("a failed or unreadable answer keeps Maya typing and waits before trying that card again", async () => {
     create.mockRejectedValueOnce(new Error("overloaded"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const db = fakeDb(task());
@@ -88,10 +89,11 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     warn.mockRestore();
   });
 
-  it("old cards, missing tasks and other messages are left alone", async () => {
-    expect(await boardAgentLine(fakeDb(task({ receivedAt: NOW - 20 * 24 * 60 * 60_000 })), { taskId: 41, status: STATUS })).toEqual({ line: null, pending: false });
+  it("missing tasks are left alone; old cards get a line too (owner: the agents always write their line)", async () => {
     expect(await boardAgentLine(fakeDb(null), { taskId: 41, status: STATUS })).toEqual({ line: null, pending: false });
     expect(create).not.toHaveBeenCalled();
+    create.mockResolvedValue(answer("That one's from a few weeks back and it's all sorted."));
+    expect(await boardAgentLine(fakeDb(task({ receivedAt: NOW - 20 * 24 * 60 * 60_000 })), { taskId: 41, status: STATUS })).toEqual({ line: null, pending: true });
   });
 
   it("only ever reads: no insert, update or delete is sent to the database", async () => {
@@ -146,14 +148,15 @@ describe("what the AI is given and what is accepted back", () => {
 describe("where it is wired (display only)", () => {
   const card = read("client/src/components/ClaudeCustomerTasks.tsx");
   const router = read("server/opsChatRouter.ts");
-  it("only board cards ask for the AI line, and the usual line shows until it is ready", () => {
-    expect(card).toContain("const boardLine = <BoardAgentLine taskId={task.id} fallback={intro.line} />;");
-    expect(card).toContain("return <>{agentLine.data?.line || fallback}</>;");
+  it("only board cards ask for the AI line, and the agent shows as typing until it is ready (no fixed line)", () => {
+    expect(card).toContain("const boardLine = <BoardAgentLine taskId={task.id} status={intro.line} agent={announcer.name} />;");
+    expect(card).toContain("<TypingLine name={agent} />");
+    expect(card).not.toContain("fallback={intro.line}");
     expect(card.match(/<BoardAgentLine /g)?.length).toBe(1);
     expect(card).toContain("const boardCard = boardFeed ? <BoardDelivered name={announcer.name} photo={announcer.photo} time={feedTime(task.receivedAt)} line={boardLine}>");
   });
   it("the lookup is a read-only query and the old Command Chat page never uses it", () => {
-    expect(router).toMatch(/boardAgentLine: opsChatProcedure\n\s+\.input\(z\.object\(\{ taskId: z\.number\(\)\.int\(\)\.positive\(\), status: z\.string\(\)\.max\(500\) \}\)\)\n\s+\.query\(/);
+    expect(router).toMatch(/boardAgentLine: opsChatProcedure\n\s+\.input\(z\.object\(\{ taskId: z\.number\(\)\.int\(\)\.positive\(\), status: z\.string\(\)\.max\(500\), agent: [^\n]+\}\)\)\n\s+\.query\(/);
     for (const page of ["client/src/pages/CommandChat.tsx", "client/src/pages/CommandChatExactLive.tsx"]) {
       try { expect(read(page)).not.toContain("boardAgentLine"); } catch (error: any) { if (error?.code !== "ENOENT") throw error; }
     }

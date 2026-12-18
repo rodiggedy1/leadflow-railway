@@ -8,6 +8,7 @@ import { DoorClosed, MessageSquare, Phone, PhoneCall, StickyNote } from "lucide-
 import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { useTaskPopupLook } from "@/components/taskPopupLook";
+import { BoardCard, CardButton, CardConfirm, CardPanel, CardRows, ClaimFoot, DoneLine, useBoardCardClaim } from "./BoardCard";
 // The old Command Chat page (dark look) has none of the board's card styles; this file styles the card there only.
 import "./lockout-classic.css";
 
@@ -45,7 +46,10 @@ export function LockoutCaseCard({ messageId }: { messageId: number }) {
   const staging = trpc.lockoutCase.stagingStep.useMutation({ onSuccess: () => done(undefined), onError: fail });
   const busy = text.isPending || call.isPending || decline.isPending || close.isPending || staging.isPending;
   // Baseboard pages provide the light look; anywhere else (the old Command Chat page) the card gets its dark styles.
-  const base = `bb-feed-card bb-lockout${useTaskPopupLook()["data-cct-look"] ? "" : " bb-lockout-classic"}`;
+  const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
+  const base = `bb-feed-card bb-lockout${boardLook ? "" : " bb-lockout-classic"}`;
+  // Card redesign (owner-approved 2026-12-18): Claim / Mark done kept in the card's own message.
+  const claim = useBoardCardClaim(messageId, card.data ? JSON.stringify(card.data.meta) : null);
 
   if (card.isLoading) return <div className={base} aria-busy="true"><p className="bb-feed-muted">Loading the lockout…</p></div>;
   if (!card.data) return <div className={base}><p className="bb-feed-muted">This lockout couldn't be loaded.</p></div>;
@@ -72,6 +76,54 @@ export function LockoutCaseCard({ messageId }: { messageId: number }) {
             {openTranscript === index && <pre className="bb-lockout-transcript">{entry.transcript}</pre>}</>}
         </>}</div></li> })),
   ].sort((a, b) => a.at - b.at);
+
+  if (boardLook) {
+    // Card redesign (owner-approved 2026-12-18): the approved frame. What the team said, "What I've done" (every text word
+    // for word, notes, each call with its recording and transcript), Felix's yes/no question in the card, Claim / Close / got in.
+    const steps = [
+      ...meta.texts.map((entry, index) => ({ at: entry.at, node: <li key={`t${index}`} className={entry.status === "failed" ? "is-failed" : ""}>
+        <MessageSquare aria-hidden="true" /><div><div className="bcd-what">I texted {entry.to === "customer" ? customer : team} <small>{entry.by === "LeadFlow AI" ? "" : `(${entry.by} said yes) `}· {clock(entry.at)}</small></div>
+          <p className="bcd-said">{entry.body}</p>
+          {entry.status === "failed" ? <p className="bcd-snote">Didn't go through{entry.detail ? `: ${entry.detail}` : ""}</p> : entry.detail ? <p className="bcd-snote">{entry.detail}</p> : null}</div></li> })),
+      ...meta.notes.map((entry, index) => ({ at: entry.at, node: <li key={`n${index}`}><StickyNote aria-hidden="true" /><div><div className="bcd-what"><small>{clock(entry.at)}</small></div><p className="bcd-snote">{entry.text}</p></div></li> })),
+      ...calls.map((entry, index) => ({ at: entry.at, node: <li key={`c${index}`}><PhoneCall aria-hidden="true" /><div>
+        <div className="bcd-what">I called {customer}{entry.final ? " (final notice)" : ""} <small>({entry.by} said yes) · {clock(entry.at)}</small>
+          {!entry.error && <span className={`bcd-outcome${entry.outcome && entry.outcome !== "answered" ? " is-warn" : ""}`}>{outcomeText(entry.ended ? entry.outcome : null)}{duration(entry.durationSeconds) ? ` · ${duration(entry.durationSeconds)}` : ""}</span>}</div>
+        {entry.error ? <p className="bcd-snote">The call didn't go through: {entry.error}</p> : <>
+          {entry.summary && <p className="bcd-snote">{entry.summary}</p>}
+          {entry.recordingUrl && <audio controls preload="none" src={proxyRecordingUrl(entry.recordingUrl) ?? undefined} aria-label={`Recording of the call to ${customer}`} />}
+          {entry.transcript && <>
+            <button type="button" className="bcd-folded" onClick={() => setOpenTranscript(openTranscript === index ? null : index)}>{openTranscript === index ? "Hide transcript" : "View transcript"}</button>
+            {openTranscript === index && <pre className="bcd-transcript">{entry.transcript}</pre>}</>}
+        </>}</div></li> })),
+    ].sort((a, b) => a.at - b.at);
+    const question = !active ? null
+      : step === "needs_text" ? <CardConfirm text={`Text ${customer} that ${team} is at the door?`}>
+          <CardButton disabled={busy} onClick={() => decline.mutate({ messageId })}>No thanks</CardButton>
+          <CardButton primary disabled={busy} onClick={() => text.mutate({ messageId })}>Yes, text {customer}</CardButton></CardConfirm>
+      : step === "offer_call" ? <CardConfirm text={finalCall ? `Call ${customer} again?` : `Call ${customer} now?`} small={`The AI phone agent calls ${customer} and tells them ${team} is at the door.`}>
+          <CardButton disabled={busy} onClick={() => decline.mutate({ messageId })}>No thanks</CardButton>
+          <CardButton primary disabled={busy} onClick={() => call.mutate({ messageId })}>{finalCall ? `Yes, call ${customer} again (final notice)` : `Yes, call ${customer}`}</CardButton></CardConfirm>
+      : null;
+    return <BoardCard icon={<DoorClosed aria-hidden="true" />} title={`${team} can't get into ${customer}'s`} label={`Lockout: ${meta.customerName}`}
+      tag={active ? status.label : undefined} tagTone={status.attention ? "warn" : "info"} className={active ? undefined : "is-done"}>
+      <CardRows rows={[["Cleaning", [meta.jobTime, meta.address].filter(Boolean).join(" · ") || "Today's cleaning"], ["Team", meta.cleanerName]]} />
+      {meta.evidenceQuote && <CardPanel label={`${team} said`}><p className="bcd-quote">{meta.evidenceQuote}</p></CardPanel>}
+      {steps.length > 0 && <CardPanel label="What I've done"><ol className="bcd-steps">{steps.map(entry => entry.node)}</ol></CardPanel>}
+      {notice && <p className="bcd-fine" role="status">{notice}</p>}
+      {question}
+      {active ? <ClaimFoot claim={claim} claimPrimary actions={<>
+          <CardButton disabled={busy} onClick={() => close.mutate({ messageId, gotIn: false })}>Close</CardButton>
+          <CardButton disabled={busy} onClick={() => close.mutate({ messageId, gotIn: true })}>{team} got in</CardButton></>} />
+        : <DoneLine label={meta.outcome === "got_in" ? `${team} got in` : "Closed"} name={meta.outcome === "expired" ? "Felix" : meta.closedBy} agent={meta.outcome === "expired"} at={meta.closedAt} />}
+      {active && stagingTools && <div className="bcd-foot" aria-label="Staging test buttons">
+        <span className="bcd-fine">Staging test (nothing is really sent or called):</span>
+        <CardButton disabled={busy} onClick={() => staging.mutate({ messageId, action: "skip" })}>Skip the 5-minute wait</CardButton>
+        <CardButton disabled={busy} onClick={() => staging.mutate({ messageId, action: "team_yes" })}>{team} replies YES</CardButton>
+        <CardButton disabled={busy} onClick={() => staging.mutate({ messageId, action: "team_no" })}>{team} replies NO</CardButton>
+      </div>}
+    </BoardCard>;
+  }
 
   return <div className={`${base}${active ? "" : " is-closed"}`} data-lockout-step={step}>
     <div className="bb-feed-task-head">

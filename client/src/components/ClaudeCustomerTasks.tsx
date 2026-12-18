@@ -13,6 +13,8 @@ import "./claude-customer-tasks.css";
 import "./task-popup-light.css";
 import { useTaskPopupLook } from "./taskPopupLook";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
+import { BoardCard, CardButton, CardLink, CardPanel, CardRows, DoneLine, GmailIcon, HasIt, TextBubbleIcon, TypingLine } from "@/baseboard/BoardCard";
+import { BoardBookingChange } from "@/baseboard/BoardBookingChange";
 import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
 import { InstinctStepsList, InstinctWorkCard, SlimDoneCard, instinctHandledAt, instinctSlim } from "./InstinctCompletion";
 import { PopupCallout, PopupFooterSlot, PopupMessage, PopupRequest } from "./TaskPopupLayout";
@@ -383,14 +385,14 @@ function boardExcerpt(task: CustomerTask) {
   return text.length > 220 ? `${text.slice(0, 217).trimEnd()}…` : text;
 }
 
-/** Maya's line on a board card (owner, 2026-12-18): written by a small AI from the task and the conversation (read only on
- * the server). Shows the usual line until the AI line is ready, or if it can't be written. Only board cards render this. */
-function BoardAgentLine({ taskId, fallback }: { taskId: number; fallback: string }) {
-  const agentLine = trpc.opsChat.boardAgentLine.useQuery({ taskId, status: fallback.slice(0, 500) }, {
+/** The agent's line on a board card (owner, 2026-12-18: "the agents are always AI"): written by a small AI from the task
+ * and the conversation (read only on the server). "Maya is typing…" until it's ready; never a line written in code. */
+function BoardAgentLine({ taskId, status, agent }: { taskId: number; status: string; agent: string }) {
+  const agentLine = trpc.opsChat.boardAgentLine.useQuery({ taskId, status: status.slice(0, 500), agent }, {
     retry: false, refetchOnWindowFocus: false, staleTime: 60_000,
     refetchInterval: (query) => (query.state.data?.pending && query.state.dataUpdateCount < 10 ? 6_000 : false),
   });
-  return <>{agentLine.data?.line || fallback}</>;
+  return agentLine.data?.line ? <>{agentLine.data.line}</> : <TypingLine name={agent} />;
 }
 
 export function TaskCard({ task, callerId, pending = false, actions, onOpenConversation, placement = "queue", now = Date.now(), defaultExpanded = false }: {
@@ -496,46 +498,50 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const intro = taskIntro({ first, name, done, completedBy: task.completedBy?.name ?? null, owner: task.owner?.name ?? null, record: manual ? null : record,
     instinct: instinct && instinct.tone !== "failed" ? instinct.tone : null, handledWithoutChange: handledAt !== null, bookingLink,
     handled: "email" in task ? null : handledWorkLine(task, name) });
-  // Maya's line (owner, 2026-12-18): on the boards a small AI writes this line (BoardAgentLine below); the usual line shows
-  // until it is ready.
-  const boardLine = <BoardAgentLine taskId={task.id} fallback={intro.line} />;
+  // Maya's line (owner, 2026-12-18): on the boards the agent's AI writes this line; "Maya is typing…" until it's ready.
   const announcer = bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya;
+  const boardLine = <BoardAgentLine taskId={task.id} status={intro.line} agent={announcer.name} />;
   const boardTitle = bookingLink && task.title === BOOKING_LINK_TITLE ? "New booking · follow up on the payment" : task.title;
+  // Card redesign (owner-approved 2026-12-18): the approved email / text / call card. Same data and the same buttons as
+  // before (Claim / Take over / Mark done with its confirmation, Open task, the conversation); a booking change Maya set up
+  // shows its before and after with Edit / Deny / Approve on the card (BoardBookingChange, the popup's own steps).
+  const excerpt = boardExcerpt(task);
+  const bookingView = booking.data && !booking.view.isError && (!call || call.provider === "vapi") && !("email" in task) ? booking.data : null;
+  const waitingForOk = Boolean(bookingView && bookingView.record.status === "proposed" && bookingView.record.autopilot?.outcome !== "resolved" && (!manual || manual.source === "both"));
+  const boardTag = bookingLink ? "Card link sent" : status && status.tone === "warning" && !bookingView ? status.text : null;
+  const openButton = <CardButton aria-haspopup="dialog" aria-label={`Task details: ${task.title}`} onClick={open}>Open task</CardButton>;
+  const boardFoot = done ? <DoneLine name={task.completedBy?.name || "Staff"} at={task.completedAt} note={task.completionNote} />
+    : waitingForOk ? null
+    : <>{instinctDone && !bookingView?.record.execution ? <DoneLine label="Handled" name={announcer.name} agent photo={announcer.photo} at={handledAt ?? instinct?.record.execution?.at ?? null} /> : null}
+      <div className="bcd-foot">
+        {task.status === "claimed" && task.owner ? <HasIt name={task.owner.name} /> : null}
+        {openButton}
+        {task.status === "unclaimed" && <CardButton primary disabled={busy || !callerId} onClick={() => void update(() => actions.claim(task.id))}>
+          {busy ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}{busy ? "Claiming…" : "Claim"}</CardButton>}
+        {task.status === "claimed" && !mine && task.owner && <CardButton primary disabled={busy || !callerId} title={`Take over from ${task.owner.name}`}
+          onClick={() => void update(() => actions.claim(task.id, task.owner!.id))}>{busy ? "Taking over…" : "Take over"}</CardButton>}
+        {editable && <CardButton primary disabled={busy || !canComplete} title="Confirm all actions in this task are complete"
+          onClick={() => { if (!canComplete || busy) return; setError(""); setNote(""); setConfirmOpen(true); }}>Mark done</CardButton>}
+      </div></>;
   const boardCard = boardFeed ? <BoardDelivered name={announcer.name} photo={announcer.photo} time={feedTime(task.receivedAt)} line={boardLine}>
-    <div className={`bb-feed-card bb-feed-task${"email" in task ? " bb-feed-email" : ""}${done || instinctDone ? " is-done" : ""}`}>
-      {"email" in task ? <>
-      {/* Email requests (owner, 2026-12-18): the prototype's email card (Outbound Sales "Send email"): mail tile and
-          title, a From / Subject row, the message in a grey box, buttons on the right. Same buttons as every task card. */}
-      <div className="bb-feed-email-head">
-        <span className="bb-feed-email-tile" aria-hidden="true"><svg viewBox="0 0 48 36" focusable="false"><path fill="#4285f4" d="M3 36h8V16.6L0 8.4V33a3 3 0 0 0 3 3z" /><path fill="#34a853" d="M37 36h8a3 3 0 0 0 3-3V8.4l-11 8.2z" /><path fill="#fbbc04" d="M37 2.2v14.4l11-8.2V4c0-3.7-4.2-5.8-7.2-3.6z" /><path fill="#ea4335" d="M11 16.6V2.2l13 9.7 13-9.7v14.4L24 26.3z" /><path fill="#c5221f" d="M0 4v4.4l11 8.2V2.2L7.2.4C4.2-1.8 0 .3 0 4z" /></svg></span>
-        <strong>{task.title}</strong>
-        <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time>
-      </div>
-      <dl className="bb-feed-email-rows">
-        <dt>From</dt><dd>{name}{contact && contact !== name ? ` · ${displayContact(contact)}` : ""}</dd>
-        {task.email.subject.trim() && <><dt>Subject</dt><dd>{task.email.subject}</dd></>}
-      </dl>
-      {boardExcerpt(task) && <div className="bb-feed-email-body"><p>{boardExcerpt(task)}</p></div>}
-      </> : <>
-      <div className="bb-feed-task-head">
-        <span className="bb-feed-icon" aria-hidden="true">{call ? <Phone /> : "email" in task ? <Mail /> : <MessageSquare />}</span>
-        <div className="bb-feed-task-title"><strong>{boardTitle}</strong>
-          <small>{name}{contact ? ` · ${displayContact(contact)}` : ""} · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></small></div>
-      </div>
-      {boardExcerpt(task) && <p className="bb-feed-excerpt">{boardExcerpt(task)}</p>}
-      </>}
-      <div className="bb-feed-chips">
-        <span className={`bb-feed-chip${intro.attention ? " is-attention" : ""}`}>{intro.chip}</span>
-        {!("email" in task) && <span className="bb-feed-chip">{channel}</span>}
-        {bookingLink && <span className="bb-feed-chip">Card link sent</span>}
-        {status && <span className={`bb-feed-chip${status.tone === "warning" ? " is-attention" : ""}`}>{status.text}</span>}
-      </div>
-      <div className="bb-feed-foot">
-        {taskButtons()}
-        <button type="button" className="bb-feed-button" aria-haspopup="dialog" aria-label={`Task details: ${task.title}`} onClick={open}>Open task ↗</button>
-        {canOpenConversation && <button type="button" className="bb-feed-link" onClick={() => { if (onOpenConversation) onOpenConversation(task); }}>View conversation →</button>}
-      </div>
-    </div>
+    <BoardCard className={done || instinctDone ? "is-done" : undefined} label={`Task: ${task.title}`}
+      icon={call ? <Phone aria-hidden="true" /> : "email" in task ? <GmailIcon /> : <TextBubbleIcon />}
+      title={boardTitle} tag={boardTag} tagTone={bookingLink ? "ok" : "warn"}>
+      <CardRows rows={[
+        ["From", <>{name}{contact && contact !== name ? ` · ${displayContact(contact)}` : ""}</>],
+        "email" in task && task.email.subject.trim() ? ["Subject", task.email.subject] : null,
+      ]} />
+      {(excerpt || call || canOpenConversation) && <CardPanel label={bookingView && excerpt ? `${first} said` : undefined}>
+        {excerpt ? <p>{"email" in task || call ? excerpt : `“${excerpt}”`}</p> : null}
+        <div className="bcd-links">
+          {"call" in task ? <CustomerTaskCallEvidence task={task} />
+            : canOpenConversation ? <CardLink onClick={() => { if (onOpenConversation) onOpenConversation(task); }}>{"email" in task ? "Open the email thread" : "Open the conversation"}</CardLink> : null}
+        </div>
+      </CardPanel>}
+      {manual && !bookingView && status ? <p className="bcd-fine">{status.text}</p> : null}
+      {bookingView && <BoardBookingChange task={task} view={bookingView} manual={manual} onEdit={open} />}
+      {boardFoot}
+    </BoardCard>
   </BoardDelivered> : null;
   return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}${slim ? " cct-card-slim" : ""}${boardFeed ? " bb-task-delivered" : ""}`} {...look} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
     {boardCard ? boardCard

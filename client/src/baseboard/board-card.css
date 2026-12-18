@@ -1,0 +1,167 @@
+/* Board card (owner-approved card redesign, 2026-12-18): the approved email-card frame used by every card on the Baseboard
+   boards. Every rule is scoped to a .bcd-* class, so nothing outside these cards changes (the old Command Chat page never
+   renders them). Colours and sizes are the approved mockups' own. */
+.bcd-card {
+  --bcd-card: #ffffff; --bcd-inset: #f6f6f5; --bcd-tile: #f3f3f1; --bcd-border: #e4e4e1; --bcd-title: #2e2e2c; --bcd-text: #3a3a38;
+  --bcd-label: #858582; --bcd-body: #55554f; --bcd-primary: #696967; --bcd-green: #3f7a57; --bcd-blue: #2f6bd8; --bcd-amber: #9a5b3c;
+  box-sizing: border-box; max-width: 620px; width: 100%; background: var(--bcd-card); border: 1px solid var(--bcd-border); border-radius: 18px;
+  padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 16px; color: var(--bcd-text);
+  font-size: 15px; line-height: 1.5; text-align: left;
+}
+.bcd-card *, .bcd-card *::before, .bcd-card *::after { box-sizing: border-box; }
+.bcd-head { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.bcd-ico { width: 34px; height: 34px; flex-shrink: 0; border-radius: 9px; background: var(--bcd-tile); display: grid; place-items: center; color: var(--bcd-text); }
+.bcd-ico svg { width: 20px; height: 20px; }
+.bcd-ico svg.bcd-gmail { width: 19px; height: 14px; }
+.bcd-ico svg.bcd-sms { width: 23px; height: 23px; }
+.bcd-head-text { flex: 1; min-width: 0; }
+.bcd-head h3 { margin: 0; font-size: 18px; font-weight: 500; letter-spacing: -.15px; color: var(--bcd-title); line-height: 1.3; overflow-wrap: anywhere; }
+.bcd-head-sub { color: var(--bcd-label); font-size: 14.5px; }
+.bcd-tag { flex-shrink: 0; font-size: 12.5px; border-radius: 7px; padding: 4px 9px; white-space: nowrap; background: #eef1f6; color: #3d5a8a; }
+.bcd-tag.is-warn { background: #f6eee4; color: #946126; }
+.bcd-tag.is-ok { background: #edf1ec; color: var(--bcd-green); }
+.bcd-meta { color: var(--bcd-label); font-size: 14px; margin-top: -6px; }
+
+.bcd-rows, .bcd-facts { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 8px 0; margin: 0; font-size: 15px; }
+.bcd-facts { grid-template-columns: 120px minmax(0, 1fr); gap: 9px 0; }
+.bcd-rows dt, .bcd-facts dt { color: var(--bcd-label); }
+.bcd-rows dd, .bcd-facts dd { margin: 0; color: var(--bcd-text); overflow-wrap: anywhere; }
+.bcd-facts dd small { display: block; color: var(--bcd-label); font-size: 13.5px; }
+.bcd-facts .is-amount { font-size: 17px; font-weight: 600; color: var(--bcd-title); }
+.bcd-facts .is-good { color: var(--bcd-green); }
+.bcd-facts .is-warn { color: var(--bcd-amber); }
+.bcd-stars { color: #c98a2b; letter-spacing: 1px; }
+.bcd-stars i { color: #d9d9d4; font-style: normal; }
+
+/* The grey box: what came in, the facts, the links. */
+.bcd-body { background: var(--bcd-inset); border-radius: 14px; padding: 16px 18px; }
+.bcd-body > p, .bcd-text { margin: 0; font-size: 15px; line-height: 1.8; color: var(--bcd-body); overflow-wrap: anywhere; white-space: pre-line; }
+.bcd-body .bcd-quote { font-size: 16px; color: var(--bcd-title); line-height: 1.6; margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.bcd-body .bcd-why { font-size: 15px; color: var(--bcd-text); line-height: 1.65; margin: 0; }
+.bcd-body .bcd-split { border-top: 1px solid #e6e6e2; margin: 14px 0; }
+.bcd-body + .bcd-body { margin-top: -4px; }
+.bcd-body.is-white { background: #fff; border: 1px solid var(--bcd-border); }
+.bcd-label { font-size: 13px; color: var(--bcd-label); margin-bottom: 6px; }
+.bcd-label time { margin-left: 4px; }
+.bcd-said { margin: 14px 0 0; background: #fff; border: 1px solid var(--bcd-border); border-radius: 11px; padding: 11px 14px; font-size: 15.5px; line-height: 1.6; color: var(--bcd-title); overflow-wrap: anywhere; white-space: pre-line; }
+.bcd-said:first-child { margin-top: 0; }
+.bcd-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; }
+.bcd-link { display: inline-flex; align-items: center; gap: 8px; color: var(--bcd-blue); font: inherit; font-size: 15px; text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; padding: 0; cursor: pointer; }
+.bcd-link:disabled { color: var(--bcd-label); cursor: default; }
+.bcd-link svg { width: 16px; height: 16px; }
+.bcd-fine { font-size: 13.5px; color: var(--bcd-label); margin: 0; }
+.bcd-body .bcd-fine { margin-top: 12px; }
+
+/* A visit or a before/after pair (white, green for the new one, amber for a cancelled one). */
+.bcd-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.bcd-body .bcd-compare, .bcd-body .bcd-visit { margin-top: 12px; }
+.bcd-body .bcd-compare:first-child, .bcd-body .bcd-visit:first-child { margin-top: 0; }
+.bcd-slot, .bcd-visit { background: #fff; border: 1px solid var(--bcd-border); border-radius: 12px; padding: 13px 16px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.bcd-slot .bcd-label, .bcd-visit .bcd-label { margin-bottom: 2px; }
+.bcd-day { font-size: 16px; font-weight: 600; color: var(--bcd-title); }
+.bcd-time { font-size: 15px; color: var(--bcd-text); }
+.bcd-team { font-size: 14px; color: var(--bcd-label); }
+.bcd-flag { display: flex; align-items: center; gap: 6px; font-size: 14px; margin-top: 3px; }
+.bcd-flag svg { width: 15px; height: 15px; }
+.bcd-slot.is-new, .bcd-visit.is-new { background: #edf3ee; border-color: #d3e3d7; }
+.bcd-slot.is-new .bcd-label, .bcd-slot.is-new .bcd-day, .bcd-slot.is-new .bcd-flag, .bcd-visit.is-new .bcd-label { color: var(--bcd-green); }
+.bcd-slot.is-gone, .bcd-visit.is-gone { background: #f8efe6; border-color: #ecdccb; }
+.bcd-slot.is-gone .bcd-label, .bcd-slot.is-gone .bcd-day, .bcd-slot.is-gone .bcd-flag, .bcd-visit.is-gone .bcd-label { color: var(--bcd-amber); }
+
+/* "What I've done" timeline (lockout). */
+.bcd-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.bcd-steps li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; }
+.bcd-steps li > svg { width: 17px; height: 17px; margin-top: 3px; color: var(--bcd-label); }
+.bcd-steps .bcd-what { font-size: 15px; color: var(--bcd-text); }
+.bcd-steps .bcd-what small { color: var(--bcd-label); font-size: 14px; }
+.bcd-steps .bcd-said { margin-top: 7px; font-size: 14.5px; line-height: 1.65; color: var(--bcd-body); padding: 10px 13px; }
+.bcd-steps .bcd-snote { margin: 4px 0 0; font-size: 14.5px; color: var(--bcd-body); line-height: 1.6; }
+.bcd-steps .is-failed .bcd-what { color: var(--bcd-amber); }
+.bcd-outcome { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 7px; background: #edf0eb; color: #46634e; font-size: 12.5px; vertical-align: 1px; }
+.bcd-outcome.is-warn { background: #f6eee4; color: #946126; }
+.bcd-card audio { width: 100%; height: 38px; margin-top: 9px; }
+.bcd-card pre.bcd-transcript { white-space: pre-wrap; font: inherit; font-size: 14px; color: var(--bcd-body); margin: 8px 0 0; max-height: 320px; overflow: auto; }
+.bcd-folded { font-size: 14px; color: var(--bcd-label); background: none; border: 0; padding: 0; text-align: left; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Lists (sync check: missing jobs). */
+.bcd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.bcd-list li { background: #fff; border: 1px solid var(--bcd-border); border-radius: 10px; padding: 10px 13px; font-size: 15px; color: var(--bcd-text); overflow-wrap: anywhere; }
+
+/* Call card (kept as it is, inside the frame). */
+.bcd-summary { margin: 0; font-size: 15px; line-height: 1.75; color: var(--bcd-body); }
+.bcd-rec-note { color: var(--bcd-label); font-size: 13px; margin-top: -8px; }
+.bcd-card details.bcd-transcript-box { border-top: 1px solid #efefec; padding-top: 12px; }
+.bcd-card details.bcd-transcript-box summary { cursor: pointer; font-size: 15px; color: var(--bcd-title); }
+.bcd-tline { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 10px; padding: 9px 0; border-bottom: 1px solid #f2f2ef; font-size: 14px; color: var(--bcd-body); }
+.bcd-tline b { font-weight: 600; color: var(--bcd-text); font-size: 13px; }
+
+/* "Are you sure", the agent's yes/no question, the card link and the done note, inside the card. */
+.bcd-confirm { border: 1px solid var(--bcd-border); border-radius: 13px; padding: 14px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bcd-confirm p { margin: 0; flex: 1 1 250px; color: var(--bcd-title); font-size: 15.5px; }
+.bcd-confirm small { display: block; color: var(--bcd-label); font-size: 13.5px; margin-top: 2px; }
+.bcd-confirm textarea { flex: 1 1 100%; min-height: 64px; font: inherit; font-size: 15px; border: 1px solid var(--bcd-border); border-radius: 10px; padding: 9px 11px; color: var(--bcd-text); resize: vertical; }
+.bcd-confirm .bcd-confirm-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-left: auto; }
+.bcd-linkbox { border: 1px solid var(--bcd-border); border-radius: 13px; padding: 14px 16px; }
+
+/* Bottom row: buttons on the right; who has it on the left; the green done line. */
+.bcd-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.bcd-btn { font: inherit; font-size: 15px; font-weight: 450; min-height: 40px; padding: 0 17px; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; text-decoration: none; white-space: nowrap; }
+.bcd-btn svg { width: 16px; height: 16px; }
+.bcd-btn:disabled { opacity: .55; cursor: default; }
+.bcd-btn.is-primary { background: var(--bcd-primary); border: 1px solid var(--bcd-primary); color: #fff; }
+.bcd-btn.is-secondary { background: #fff; border: 1px solid var(--bcd-border); color: var(--bcd-title); }
+.bcd-has { margin-right: auto; display: inline-flex; align-items: center; gap: 8px; color: var(--bcd-label); font-size: 15px; }
+.bcd-has b { color: var(--bcd-text); font-weight: 500; }
+.bcd-face { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: var(--bcd-tile); display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; color: var(--bcd-label); overflow: hidden; }
+.bcd-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bcd-face.is-agent { border-radius: 7px; }
+.bcd-result { display: inline-flex; align-items: center; gap: 8px; font-size: 15.5px; color: var(--bcd-label); flex-wrap: wrap; }
+.bcd-result .bcd-ok { display: inline-flex; align-items: center; gap: 7px; color: var(--bcd-green); font-weight: 500; }
+.bcd-result .bcd-ok svg { width: 20px; height: 20px; }
+.bcd-result .bcd-name { color: var(--bcd-text); }
+.bcd-result small { color: var(--bcd-label); font-size: 14px; }
+.bcd-result.is-denied .bcd-ok { color: var(--bcd-amber); }
+.bcd-done-note { text-align: right; color: var(--bcd-label); font-size: 14px; margin: -8px 0 0; overflow-wrap: anywhere; }
+.bcd-error { color: var(--bcd-amber); font-size: 14px; margin: -6px 0 0; text-align: right; }
+.bcd-typing { color: var(--bcd-label, #858582); font-style: italic; }
+
+@media (max-width: 540px) {
+  .bcd-card { padding: 18px 16px 16px; border-radius: 16px; }
+  .bcd-rows { grid-template-columns: 70px minmax(0, 1fr); }
+  .bcd-facts { grid-template-columns: 100px minmax(0, 1fr); }
+  .bcd-compare { grid-template-columns: 1fr; }
+  .bcd-foot { justify-content: flex-start; }
+  .bcd-has { margin-right: 0; flex-basis: 100%; }
+  .bcd-btn { white-space: normal; }
+}
+
+/* The call card's existing "Open full call" button, shown as a card link. */
+.bcd-links .cct-conversation-link { color: var(--bcd-blue); font: inherit; font-size: 15px; text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; padding: 0; cursor: pointer; }
+.bcd-card.is-done { gap: 14px; }
+
+/* AI call card in the shared frame (owner-approved 2026-12-18): the approved call card inside, the frame's bottom row. */
+.bcd-card.bcd-call { gap: 12px; padding: 18px 20px; }
+.bcd-card.bcd-call p { margin: 0; }
+.bcd-card.bcd-call audio { margin-top: 0; }
+.bcd-card .bcd-alert-line { margin: 0 0 4px; color: var(--bcd-text); overflow-wrap: anywhere; }
+.bcd-card .bcd-alert-line:last-child { margin-bottom: 0; }
+/* Command Chat routing cards (owner-approved 2026-12-18): "Why I flagged it", and the six board buttons on "Which board?". */
+.bcd-card .bcd-why { margin: 0; color: var(--bcd-text); overflow-wrap: anywhere; }
+.bcd-card .bcd-split { height: 1px; background: var(--bcd-border); margin: 14px 0; }
+.bcd-card .bcd-label time { font-weight: 400; }
+.bcd-boards { display: flex; flex-wrap: wrap; gap: 8px; }
+.bcd-board { font: inherit; font-size: 14.5px; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--bcd-border); background: #fff; color: var(--bcd-text); cursor: pointer; }
+.bcd-board b { color: var(--bcd-label); font-weight: 500; }
+.bcd-board.is-picked { background: #edf3ee; border-color: #b9d3c1; color: var(--bcd-green); }
+.bcd-board.is-picked b { color: var(--bcd-green); }
+.bcd-board:disabled { opacity: .55; cursor: default; }
+
+/* The board resets every button (.bb-root button: no padding, border, background or colour, and it outranks a single
+   class). The card's buttons, links and board chips keep the approved look on the board. */
+.bb-root .bcd-card button.bcd-btn { padding: 0 17px; }
+.bb-root .bcd-card a.bcd-link,
+.bb-root .bcd-card button.bcd-link,
+.bb-root .bcd-card .bcd-links button.cct-conversation-link { color: var(--bcd-blue); }
+.bb-root .bcd-card button.bcd-link:disabled { color: var(--bcd-label); }
+.bb-root .bcd-card button.bcd-board { padding: 0 13px; border: 1px solid var(--bcd-border); background: #fff; color: var(--bcd-text); }
+.bb-root .bcd-card button.bcd-board.is-picked { background: #edf3ee; border-color: #b9d3c1; color: var(--bcd-green); }

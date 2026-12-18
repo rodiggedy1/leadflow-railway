@@ -20,10 +20,10 @@ type Meta = {
 };
 type CardMessage = { id: number; body?: string | null; metadata?: string | null };
 
-const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-const cardLabel = (card: Card | null | undefined) => card?.last4 ? `${card.brand ? card.brand[0].toUpperCase() + card.brand.slice(1) : "Card"} ••${card.last4}` : "Saved card";
-const dayLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-const OUTCOME = { authorized: "Pre-authorization went through", cancelled: "Cleaning cancelled or skipped", waived: "Price set to $0" } as const;
+export const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+export const cardLabel = (card: Card | null | undefined) => card?.last4 ? `${card.brand ? card.brand[0].toUpperCase() + card.brand.slice(1) : "Card"} ••${card.last4}` : "Saved card";
+export const dayLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+export const OUTCOME = { authorized: "Pre-authorization went through", cancelled: "Cleaning cancelled or skipped", waived: "Price set to $0" } as const;
 
 export function parsePaymentRecoveryMeta(metadata: string | null | undefined): Meta | null {
   try {
@@ -42,7 +42,7 @@ export function newerPaymentRecoveryMeta(a: Meta | null, b: Meta | null): Meta |
 }
 
 /** Everything the card does (shared by the classic card and the compact card on the main Command Chat page). */
-function usePaymentRecoveryCard(msg: CardMessage) {
+export function usePaymentRecoveryCard(msg: CardMessage) {
   const utils = trpc.useUtils();
   const stored = parsePaymentRecoveryMeta(msg.metadata);
   // The card keeps itself up to date while shown (new card saved, settled elsewhere, cancelled, $0).
@@ -67,8 +67,9 @@ function usePaymentRecoveryCard(msg: CardMessage) {
   const retryCard = meta.newCard ?? meta.declinedCard;
   const busy = visitRetry.isPending || pageRetry.isPending;
 
-  const retry = async () => {
-    if (!window.confirm(`Pre-authorize ${money(amountCents)} on the ${cardLabel(retryCard)} for ${meta.customerName || "this customer"}?\n\nThis places a new hold; nothing is charged until you press Charge.`)) return;
+  /** `confirmed`: the board card asked "are you sure" in the card itself (owner-approved redesign, 2026-12-18). */
+  const retry = async (confirmed = false) => {
+    if (!confirmed && !window.confirm(`Pre-authorize ${money(amountCents)} on the ${cardLabel(retryCard)} for ${meta.customerName || "this customer"}?\n\nThis places a new hold; nothing is charged until you press Charge.`)) return;
     try {
       const result = meta.target.kind === "visit"
         ? await visitRetry.mutateAsync({ bookingId: meta.target.bookingId, jobId: meta.target.jobId, expectedAmountCents: amountCents, confirmed: true })
@@ -85,7 +86,7 @@ function usePaymentRecoveryCard(msg: CardMessage) {
     catch { window.prompt("Copy this card link (nothing was sent):", link.url); }
   };
   const what = meta.target.kind === "visit" ? `Cleaning ${meta.visitDate ? dayLabel(meta.visitDate) : ""}${check.data?.visitStatus ? ` · ${check.data.visitStatus}` : ""}` : meta.target.jobLabel ?? "Payments page hold";
-  return { meta, done, ready, amountCents, busy, retry, copyCardLink, cardLinkPending: cardLink.isPending, what };
+  return { meta, done, ready, amountCents, busy, retry, copyCardLink, cardLinkPending: cardLink.isPending, what, retryCard, check: check.data ?? null };
 }
 
 export default function PaymentRecoveryCard({ msg, onDismiss }: { msg: CardMessage; onDismiss: () => void }) {

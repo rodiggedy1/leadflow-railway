@@ -59,7 +59,8 @@ import { getAgentFromRequest } from "./_core/agentAuth";
 import * as slackChat from "./commandChatSlack";
 import * as boardRooms from "./boardRooms";
 import * as boardRouting from "./boardRouting";
-import { boardAgentLine } from "./boardAgentLines";
+import { boardAgentLine, boardCardLine, boardNoteLine } from "./boardAgentLines";
+import { MAX_BOARD_CARD_NOTE, applyBoardCardAction } from "./boardCardActions";
 
 const MAX_MANUAL_BOOKING_DOLLARS = Math.floor(Number.MAX_SAFE_INTEGER / 100);
 import { invokeLLM } from "./_core/llm";
@@ -389,12 +390,37 @@ export const opsChatRouter = router({
   // Maya's line (owner, 2026-12-18): a small AI writes the line above each board task card. Read only: it never writes to
   // the database, changes a task or sends anything; null while the line is being written (the card keeps its usual line).
   boardAgentLine: opsChatProcedure
-    .input(z.object({ taskId: z.number().int().positive(), status: z.string().max(500) }))
+    .input(z.object({ taskId: z.number().int().positive(), status: z.string().max(500), agent: z.string().trim().min(1).max(40).optional() }))
     .query(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
       return boardAgentLine(db, input);
     }),
+  // Card redesign (owner-approved 2026-12-18): every agent's line on every other board card, written by AI (read only).
+  boardCardLine: opsChatProcedure
+    .input(z.object({ messageId: z.number().int().positive(), status: z.string().max(500), agent: z.string().trim().min(1).max(40) }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      return boardCardLine(db, input);
+    }),
+  // Card redesign (owner-approved 2026-12-18): the line on a board card that has no message of its own (escalations, cards
+  // waiting for a board, lead moments), written by AI from what the card shows (read only).
+  boardNoteLine: opsChatProcedure
+    .input(z.object({ subject: z.string().trim().min(1).max(80), status: z.string().max(1000), agent: z.string().trim().min(1).max(40) }))
+    .query(async ({ input }) => boardNoteLine(input)),
+  // Card redesign (owner-approved 2026-12-18): Claim / Take over / Mark done on board cards. Saved inside the card's own
+  // message (metadata.boardCard) under the signed-in person's chat name. Never deletes a card, never changes cardStatus,
+  // never sends anything.
+  boardCardAction: opsChatProcedure
+    .input(z.object({ messageId: z.number().int().positive(), action: z.enum(["claim", "take_over", "done"]), note: z.string().max(MAX_BOARD_CARD_NOTE).optional() }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      const result = await applyBoardCardAction(db, { messageId: input.messageId, action: input.action, actor: identity.name, note: input.note ?? null });
+      // "task_update": open boards reload their cards (the same refresh a task claim uses).
+      if (result.ok) broadcastOpsUpdate("task_update", { channel: "command" });
+      return result;
+    })),
   escalateConversation: opsChatProcedure
     .input(z.object({ key: z.string().regex(boardRouting.CONVERSATION_KEY_PATTERN).max(191), reason: z.string().trim().min(1).max(255) }))
     .mutation(({ ctx, input }) => slackChatAction(async () => {

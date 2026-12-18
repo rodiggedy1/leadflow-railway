@@ -142,7 +142,9 @@ describe("a booking the AI made is celebrated by the Sales AI", () => {
     const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
     expect(tasks).toContain('const announcer = bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya;');
     expect(tasks).toContain('"New booking · follow up on the payment"');
-    expect(tasks).toContain('{bookingLink && <span className="bb-feed-chip">Card link sent</span>}');
+    // Card redesign (owner-approved 2026-12-18): the chip is the card's green tag.
+    expect(tasks).toContain('const boardTag = bookingLink ? "Card link sent" :');
+    expect(tasks).toContain('tag={boardTag} tagTone={bookingLink ? "ok" : "warn"}');
   });
 });
 
@@ -152,16 +154,22 @@ describe("markup: buttons and scoping", () => {
   const css = read("client/src/baseboard/baseboard-board.css");
   it("'Needs a manager' card shows the customer, the next cleaning, their latest text, Text / Call / Customer profile and Resolve", () => {
     expect(strip).toContain("trpc.leadflowJobs.customerProfile.useQuery");
-    expect(strip).toContain("<dt>Customer</dt>");
-    expect(strip).toContain("<dt>Next cleaning</dt>");
-    expect(strip).toContain('{latest.fromCustomer ? "They said" : "Our last text"}');
-    expect(strip).toContain("<BoardCustomerButtons phone={phone} name={customer} onText={onOpenConversation} />");
-    expect(strip).toContain("Resolve");
+    // Card redesign (owner-approved 2026-12-18): same facts and buttons in the shared card frame.
+    expect(strip).toContain('<CardRows rows={[["Customer", contact]]} />');
+    expect(strip).toContain('label: "Next cleaning"');
+    expect(strip).toContain('{latest.fromCustomer ? `${first ?? "They"} said` : "Our last text"}');
+    expect(strip).toContain("<CardLink onClick={() => onOpenConversation(phone, customer)}>Open the conversation</CardLink>");
+    expect(strip).toContain("<CardLink href={customerProfileHref(phone)}>Customer profile</CardLink>");
+    expect(strip).toContain('href={telHref(phone)}>Call {first ?? "customer"}</a>');
+    expect(strip).toContain('onClick={() => resolve.mutate({ key: control.key })}>{busy ? "Saving…" : "Resolve"}</CardButton>');
   });
   it("confirmation reply card shows the reply and Text / Call / Customer profile (no Confirmation Calls link); the old Command Chat card is untouched", () => {
-    expect(page).toContain("<dt>Reply</dt>");
+    // Card redesign (owner-approved 2026-12-18): the reply in the shared card frame, same links and Call.
+    expect(page).toContain('<CardPanel label={`${first ?? "They"} replied`}>');
     expect(page).not.toContain("Open Confirmation Calls ↗");
-    expect(page).toContain("<BoardCustomerButtons phone={phone} name={name} onText={openConversation} />");
+    expect(page).toContain("<CardLink onClick={() => openConversation(phone, name)}>Open the conversation</CardLink>");
+    expect(page).toContain("<CardLink href={customerProfileHref(phone)}>Customer profile</CardLink>");
+    expect(page).toContain('href={telHref(phone)}>Call {first ?? "customer"}</a>');
     expect(page).toContain('<a className="ccc-live-confirmation-action" href="/admin/confirmation-calls">Open Confirmation Calls <ChevronRight /></a>');
   });
   it("the conversation opener is only given on the boards", () => {

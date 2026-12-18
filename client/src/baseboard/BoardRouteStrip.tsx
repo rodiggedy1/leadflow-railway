@@ -3,11 +3,13 @@
 // (owner, 2026-12-18: "get rid of this card and build a regular card introduced by ai"), with Resolve or a board picker.
 // Department boards: "Send to Command Chat" with a short reason. Only the routing row changes; no message is sent.
 import { useState } from "react";
+import { AlertTriangle, Hash } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { AgentNoteLine, BoardCard, CardButton, CardLink, CardPanel, CardRows, CardSlot, firstName } from "./BoardCard";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "./BoardDelivered";
 import { SORTABLE_BOARD_KEYS, boardLabel, escalationIntro, newBookingNotice, unsortedIntro, type RouteControl, type SortableBoardKey } from "./boardFeed";
-import { BoardCustomerButtons } from "./BoardCustomerButtons";
-import { boardDayLabel, displayPhone, emailFromKey, phoneFromKey, visitLine, type ProfileVisit } from "./cardContext";
+import { customerProfileHref, telHref } from "./BoardCustomerButtons";
+import { boardDayLabel, displayPhone, emailFromKey, phoneFromKey, visitClock, visitDay, visitLine, type ProfileVisit } from "./cardContext";
 
 export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = false, photoFor, at, onOpenConversation, latest = null }: {
   control: NonNullable<RouteControl>; onNotice: (message: string) => void;
@@ -30,49 +32,77 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
   const [target, setTarget] = useState<SortableBoardKey | "">("");
   const busy = escalate.isPending || resolve.isPending;
   // Who this is and their next cleaning (owner, 2026-12-18: "doesn't even give customer name, phone number, nothing").
-  const phone = control.kind === "resolve" ? phoneFromKey(control.key) : null;
-  const email = control.kind === "resolve" ? emailFromKey(control.key) : null;
+  const phone = control.kind !== "escalate" ? phoneFromKey(control.key) : null;
+  const email = control.kind !== "escalate" ? emailFromKey(control.key) : null;
   const profile = trpc.leadflowJobs.customerProfile.useQuery({ phone: phone ?? "" }, { enabled: Boolean(phone), staleTime: 60_000, refetchOnWindowFocus: false });
 
+  // Card redesign (owner-approved 2026-12-18): both Command Chat routing cards in the shared frame. Same facts and the same
+  // buttons as before (Resolve, the six boards and Move); the board drop-down became board buttons. The agent's line is
+  // written by the agent's AI from the card; a person's escalation keeps their own words. No Claim here: these cards are a
+  // conversation's routing row, not a message, so there is nowhere to keep it without a database change.
+  const customer = name || profile.data?.name || null;
+  const first = firstName(customer) && !/^(customer|unknown)/i.test(customer ?? "") ? firstName(customer) : null;
+  const contact = [customer, displayPhone(phone) ?? email].filter(Boolean).join(" · ") || "Not on file";
+  const said = latest ? <>
+    <div className="bcd-label">{latest.fromCustomer ? `${first ?? "They"} said` : "Our last text"}{latest.ts ? <time> · {boardDayLabel(latest.ts, Date.now())} {feedTime(latest.ts)}</time> : null}</div>
+    <p className="bcd-quote">{latest.text}</p></> : null;
+  const links = phone ? <div className="bcd-links">
+    {onOpenConversation && <CardLink onClick={() => onOpenConversation(phone, customer)}>Open the conversation</CardLink>}
+    <CardLink href={customerProfileHref(phone)}>Customer profile</CardLink>
+  </div> : null;
+  const call = phone ? <a className="bcd-btn is-secondary" href={telHref(phone)}>Call {first ?? "customer"}</a> : null;
+
   if (control.kind === "resolve") {
-    const customer = name || profile.data?.name || null;
     const intro = escalationIntro({ name: customer, by: control.by, reason: control.reason, sameAsCard });
     const upcoming = (profile.data?.upcoming ?? null) as ProfileVisit | null;
     const who = intro.fromAi ? BOARD_PERSONAS.maya : { name: control.by || "Team", photo: photoFor?.(control.by || "") ?? null };
+    const title = newBookingNotice(control.reason) ? "New booking" : "Needs a manager";
+    const status = [intro.line, intro.detail, `Customer: ${customer ?? "not on file"}.`,
+      upcoming ? `Next cleaning: ${visitLine(upcoming, Date.now())}.` : phone && profile.isSuccess ? "No cleaning booked." : null,
+      latest ? `${latest.fromCustomer ? "Their" : "Our"} last text: "${latest.text.slice(0, 300)}"` : null].filter(Boolean).join(" ");
     return (
       <div className="bb-route-card" role="group" aria-label="Escalation">
-        <BoardDelivered name={who.name} photo={who.photo} time={feedTime(control.at)} line={intro.line} person={!intro.fromAi}>
-          <div className="bb-feed-card bb-route-escalation">
-            <div className="bb-feed-title-row"><strong>{newBookingNotice(control.reason) ? "New booking" : "Needs a manager"}</strong><span className="bb-feed-chip is-attention">{intro.fromAi ? "Escalated by AI" : `Escalated by ${who.name}`}</span></div>
-            {intro.detail && <p>{intro.detail}</p>}
-            <dl className="bb-feed-facts">
-              <dt>Customer</dt><dd>{[customer, displayPhone(phone) ?? email].filter(Boolean).join(" · ") || "Not on file"}</dd>
-              {upcoming && <><dt>Next cleaning</dt><dd>{visitLine(upcoming, Date.now())}{upcoming.address ? <small>{upcoming.address}</small> : null}</dd></>}
-              {phone && profile.isSuccess && !upcoming && <><dt>Next cleaning</dt><dd>None booked</dd></>}
-              {latest && <><dt>{latest.fromCustomer ? "They said" : "Our last text"}</dt><dd><q>{latest.text}</q>{latest.ts ? <small>{boardDayLabel(latest.ts, Date.now())} · {feedTime(latest.ts)}</small> : null}</dd></>}
-            </dl>
-            <div className="bb-feed-foot">
-              {phone && <BoardCustomerButtons phone={phone} name={customer} onText={onOpenConversation} />}
-              <button type="button" className="cct-primary" disabled={busy} title="Resolving sends it back to its board." onClick={() => resolve.mutate({ key: control.key })}>{busy ? "Saving…" : "Resolve"}</button>
+        <BoardDelivered name={who.name} photo={who.photo} time={feedTime(control.at)} person={!intro.fromAi}
+          line={intro.fromAi ? <AgentNoteLine subject={title} agent={who.name} status={status} /> : intro.line}>
+          <BoardCard icon={<AlertTriangle aria-hidden="true" />} title={title} label={title} tagTone="warn"
+            tag={intro.fromAi ? `Flagged by ${who.name}` : `Sent up by ${firstName(who.name) || who.name}`}>
+            <CardRows rows={[["Customer", contact]]} />
+            <CardPanel>
+              {intro.detail && <><div className="bcd-label">{intro.fromAi ? "Why I flagged it" : "Why"}</div><p className="bcd-why">{intro.detail}</p></>}
+              {intro.detail && said ? <div className="bcd-split" /> : null}
+              {said}
+              {upcoming ? <CardSlot visit slot={{ label: "Next cleaning", day: visitDay(upcoming.date, Date.now()),
+                time: [visitClock(upcoming.serviceDateTime), upcoming.address?.trim() || null].filter(Boolean).join(" · ") || undefined,
+                team: [upcoming.serviceName?.trim() || null, upcoming.teamName?.trim() || null].filter(Boolean).join(" · ") || undefined }} />
+                : phone && profile.isSuccess ? <CardRows facts rows={[["Next cleaning", "None booked"]]} /> : null}
+              {links}
+            </CardPanel>
+            <div className="bcd-foot">
+              {call}
+              <CardButton primary disabled={busy} title="Resolving sends it back to its board." onClick={() => resolve.mutate({ key: control.key })}>{busy ? "Saving…" : "Resolve"}</CardButton>
             </div>
-          </div>
+          </BoardCard>
         </BoardDelivered>
       </div>
     );
   }
   if (control.kind === "sort") {
+    const status = [unsortedIntro(customer), latest ? `${latest.fromCustomer ? "Their" : "Our"} last text: "${latest.text.slice(0, 300)}"` : null].filter(Boolean).join(" ");
     return (
       <div className="bb-route-card" role="group" aria-label="Not sorted yet">
-        <BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(at ?? Date.now())} line={unsortedIntro(name)}>
-          <div className="bb-feed-card bb-route-sort">
-            <div className="bb-feed-foot">
-              <select className="bb-route-select" aria-label="Board for this conversation" value={target} disabled={busy} onChange={(event) => setTarget(event.target.value as SortableBoardKey | "")}>
-                <option value="">Choose a board…</option>
-                {SORTABLE_BOARD_KEYS.map((key) => <option key={key} value={key}>{boardLabel(key)}</option>)}
-              </select>
-              <button type="button" className="cct-primary" disabled={busy || !target} onClick={() => { if (target) resolve.mutate({ key: control.key, board: target }); }}>{busy ? "Saving…" : "Move"}</button>
+        <BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(at ?? Date.now())}
+          line={<AgentNoteLine subject="Which board?" agent="Felix" status={status} />}>
+          <BoardCard icon={<Hash aria-hidden="true" />} title="Which board?" label="Which board?" tag="Not sorted">
+            <CardRows rows={[["From", contact]]} />
+            {(said || links) && <CardPanel>{said}{links}</CardPanel>}
+            <div className="bcd-boards" role="radiogroup" aria-label="Board for this conversation">
+              {SORTABLE_BOARD_KEYS.map((key) => <button type="button" role="radio" aria-checked={target === key} key={key} disabled={busy}
+                className={`bcd-board${target === key ? " is-picked" : ""}`} onClick={() => setTarget(key)}><b>#</b>{boardLabel(key)}</button>)}
             </div>
-          </div>
+            <div className="bcd-foot">
+              <CardButton primary disabled={busy || !target} onClick={() => { if (target) resolve.mutate({ key: control.key, board: target }); }}>{busy ? "Saving…" : target ? `Move to ${boardLabel(target)}` : "Move"}</CardButton>
+            </div>
+          </BoardCard>
         </BoardDelivered>
       </div>
     );

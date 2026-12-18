@@ -66,24 +66,24 @@ import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, Com
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
 import { BoardRouteStrip } from "@/baseboard/BoardRouteStrip";
-import { boardTeam, roomPlaceholder } from "@/baseboard/boardRoom";
+import { BOARD_TEAMS, boardTeam, roomPlaceholder } from "@/baseboard/boardRoom";
 import { COMMAND_BOARD_KEY, boardLabel, boardShowsMessage, boardShowsTeamEvent, nameFromMetadata, leadMomentLine, newestOfEachConversation, routeControl, routeFor, routeRequest, type FeedRoutes } from "@/baseboard/boardFeed";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
 import { CompactPaymentRecoveryCard } from "@/components/PaymentRecoveryCard";
-import { parsePaymentRecoveryMeta } from "@/components/PaymentRecoveryCard";
 import { CompactLaunch27ChangeCard } from "@/components/Launch27ChangeCard";
-import { parseLaunch27ChangeMeta } from "@/components/Launch27ChangeCard";
 import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, leadCardTone, newestFirst, readLeadTabAlertMemory, unlistedLeadId, updateLeadTabAlerts, withoutLostLeads, writeLeadTabAlertMemory, type LeadBoardEntry, type LeadLostUndo, type LeadTabAlertMemory, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
 import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
+import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
+import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardStatus } from "@/baseboard/BoardSystemCards";
 import { systemIntro } from "@/baseboard/systemIntro";
 import { AWAY_MS, awayLabel, coveredByTask, taskRefFromMessage } from "@/baseboard/boardHandled";
-import { BoardCustomerButtons } from "@/baseboard/BoardCustomerButtons";
-import { boardDayLabel, callIntroLine, confirmationIntro, displayMentionPattern, displayPhone, easternDay, phoneFromKey, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
+import { customerProfileHref, telHref } from "@/baseboard/BoardCustomerButtons";
+import { boardDayLabel, callIntroLine, confirmationIntro, displayMentionPattern, displayPhone, visitClock, easternDay, phoneFromKey, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -1602,6 +1602,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
 
   // ── Command Chat, Slack-style basics (owner-approved 2026-12-12) ─────────────────────────────────────────
   const { data: chatIdentity = null } = trpc.opsChat.chatIdentity.useQuery(undefined, { enabled: isAuthenticated, staleTime: 5 * 60_000, retry: 1, ...ownRequest });
+  // Card redesign (owner-approved 2026-12-18): who is signed in (for "Jo has it") and anyone's photo by name on board cards.
+  const boardPeople = useMemo(() => ({ me: chatIdentity?.name ?? callerName, photoFor: (name: string) => boardPhotoFor(name, photoMap) }), [chatIdentity?.name, callerName, photoMap]);
   const { data: directInboxData, isLoading: directInboxLoading, isError: directInboxFailed } = trpc.opsChat.directMessageInbox.useQuery(undefined, { enabled: backgroundReady, refetchInterval: 60_000, refetchIntervalInBackground: false, ...background });
   const directInbox = useMemo(() => directInboxData ?? [], [directInboxData]);
   const directUnreadTotal = useMemo(() => directInbox.reduce((sum, person) => sum + person.unread, 0), [directInbox]);
@@ -2021,17 +2023,17 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const renderLeadMoment = useCallback((moment: LeadMoment, ts: number) => {
     const salesLead = boardTeam("sales")[0];
     const chip = moment.reason === "replied" ? "Replied" : moment.reason === "missed_call" ? "Missed call" : moment.reason === "callback_due" ? "Callback due" : "Follow-up due";
-    return <BoardDelivered name={salesLead?.name ?? "Sales"} photo={salesLead?.photo ?? null} time={feedTime(ts)} line={leadMomentLine(moment.reason, moment.lead.name, moment.followUpReason)}>
-      <div className="bb-feed-card bb-lead-moment">
-        <div className="bb-feed-title-row"><strong>{moment.lead.name}</strong><span className="bb-feed-chip is-attention">{chip}</span></div>
-        <div className="bb-feed-foot">
-          <span className="bb-feed-muted">{moment.lead.sourceLabel || "Lead"}{moment.lead.claimedBy ? ` · Claimed by ${moment.lead.claimedBy}` : " · Unclaimed"}</span>
-          <button type="button" className="bb-feed-button" onClick={() => openSmsDrawerFromLead(moment.lead)}>Open texts</button>
-          <button type="button" className="cct-primary" onClick={() => setSelectedLeadDetail(moment.lead)}>Open lead</button>
-        </div>
-      </div>
+    // Card redesign (owner-approved 2026-12-18): the shared frame with the lead's details in the grey box, Open texts,
+    // Open lead, Call on missed calls and callbacks, and the Leads page's own Claim. Rafael's AI writes the line.
+    const agent = salesLead?.name ?? "Rafael";
+    const status = [leadMomentLine(moment.reason, moment.lead.name, moment.followUpReason), `Lead: ${moment.lead.name} from ${moment.lead.sourceLabel || "a lead source"} (${chip}).`,
+      leadFacts(moment.lead).map(([label, value]) => `${label}: ${value}`).join("; "),
+      moment.lead.isBooked ? "They booked." : moment.lead.claimedBy ? `${cardFirstName(moment.lead.claimedBy)} has it.` : "Nobody has it yet."].filter(Boolean).join(" ");
+    return <BoardDelivered name={agent} photo={salesLead?.photo ?? null} time={feedTime(ts)} line={<AgentNoteLine subject={`Lead: ${chip}`} agent={agent} status={status} />}>
+      <BoardLeadMoment lead={moment.lead} chip={chip} callable={moment.reason === "missed_call" || moment.reason === "callback_due"}
+        onTexts={() => openSmsDrawerFromLead(moment.lead)} onOpen={() => setSelectedLeadDetail(moment.lead)} onClaim={() => claimLeadFromQueue(moment.lead)} />
     </BoardDelivered>;
-  }, [openSmsDrawerFromLead]);
+  }, [openSmsDrawerFromLead, claimLeadFromQueue]);
 
   const addPendingOutgoingMessage = useCallback((message: ChannelMessage) => {
     scrollAfterSendRef.current = true;
@@ -2426,10 +2428,10 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       {notice && <div className="ccc-notice" role="status"><CircleDot />{notice}</div>}
       {showNewMessage && <LiveNewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void utils.commandCenter.listCommandChatInbox.invalidate(); }} />}
     </>;
-  if (layout === "board") return <CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
+  if (layout === "board") return <BoardPeople.Provider value={boardPeople}><CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
     headerMetrics={headerMetrics} utilityExtras={boardUtility} utilitySearch={boardSearch} presenceFaces={presenceFaces} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
-    unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} />;
+    unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} /></BoardPeople.Provider>;
 
   return (
     <ClaudeCustomerTasksProvider callerId={String(agentMe.id)} onOpenConversation={openSmsDrawerFromTask}>
@@ -2580,40 +2582,36 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
       <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>{card}</BoardDelivered></div>;
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
     if (message.quickAction === "payment_recovery") {
-      const meta = parsePaymentRecoveryMeta(message.metadata);
-      const who = meta?.customerName || meta?.customerPhone || "A customer";
-      return wrap(BOARD_PERSONAS.mabel, `${who}'s card was declined 😕 I can retry it or text them a link to update their card. Just tap below.`, <LivePaymentRecoveryCard message={message} />);
+      // Card redesign (owner-approved 2026-12-18): Mabel's AI writes her line from the card; the new card frame below.
+      return wrap(BOARD_PERSONAS.mabel, <AgentLine messageId={message.id} agent="Mabel" status={paymentCardStatus(message.metadata)} />, <BoardPaymentCard message={message} />);
     }
     // Lockouts (owner-approved 2026-12-18): Felix (operations) reports what was done and asks before any call.
-    if (message.quickAction === "lockout_case") return wrap(BOARD_PERSONAS.felix, lockoutIntro(message.body), <LockoutCaseCard messageId={message.id} />);
+    if (message.quickAction === "lockout_case") return wrap(BOARD_PERSONAS.felix, <AgentLine messageId={message.id} agent="Felix" status={lockoutIntro(message.body)} />, <LockoutCaseCard messageId={message.id} />);
     if (message.quickAction === "launch27_change") {
-      const meta = parseLaunch27ChangeMeta(message.metadata);
-      const who = meta?.customerName?.trim() || "A customer";
-      const what = meta?.kind === "new_booking" ? "booked a new cleaning" : meta?.kind === "cancelled" ? "cancelled a cleaning" : meta?.kind === "added" ? "added a cleaning" : "moved a cleaning";
-      return wrap(BOARD_PERSONAS.felix, `FYI, ${who} just ${what} in Launch27.`, <LiveLaunch27ChangeCard message={message} />);
+      return wrap(BOARD_PERSONAS.felix, <AgentLine messageId={message.id} agent="Felix" status={launch27CardStatus(message.metadata)} />, <BoardLaunch27Card message={message} />);
     }
-    if (confirmationReply) return <div id={`ccc-command-message-${message.id}`}><BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} messageId={message.id} /></div>;
+    if (confirmationReply) return <div id={`ccc-command-message-${message.id}`}><BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} messageId={message.id} metadata={message.metadata ?? null} /></div>;
     if (resolvedCallHandoff) {
       // Owner, 2026-12-18: Maya says what the call was about, from the call's own summary, outcome and length.
       const line = callIntroLine({ name: resolvedCallHandoff.callerName, summary: voiceEvidence?.summary || voiceEvidence?.endedReason || null, outcome: resolvedCallHandoff.outcome, durationSeconds: resolvedCallHandoff.durationSeconds, ts: message.ts, now: Date.now() });
-      return wrap(BOARD_PERSONAS.maya, line, <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence ?? null} timestamp={message.ts} />);
+      // Card redesign (owner-approved 2026-12-18): Maya's AI writes the line from the call; the card gets the shared frame.
+      return wrap(BOARD_PERSONAS.maya, <AgentLine messageId={message.id} agent="Maya" status={line} />, <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence ?? null} timestamp={message.ts} claimMessage={{ id: message.id, metadata: message.metadata ?? null }} />);
     }
     const boardAlert = system ? systemAlertView(message.body) : null;
     // Owner, 2026-12-18: every automatic alert is introduced by an AI teammate in the first person (display only).
     const intro = system ? systemIntro(message) : null;
+    // Card redesign (owner-approved 2026-12-18): alerts that need someone get the shared frame (title, Urgent tag, the
+    // alert's own words in the grey box, a quoted text in the white box) and Claim / Mark done. FYIs stay one line. The
+    // agent's line is written by the agent's AI from the alert (never a fixed line).
     if (intro) {
-      const who = intro.persona === "person" ? { name: message.from, photo: photoMap[message.from] ?? null } : BOARD_PERSONAS[intro.persona];
-      const card = !intro.keepBody ? null : boardAlert ? <div className={`bb-feed-card bb-feed-note is-${boardAlert.tone}`} role="note">
-        <div className="bb-feed-title-row"><strong>{boardAlert.title}</strong></div>
-        {boardAlert.lines.map((line, index) => <p key={index}>{renderMessageBody(line)}</p>)}
-        {boardAlert.quote && <blockquote title={boardAlert.quote}>{boardAlert.quote}</blockquote>}
-      </div> : <div className="bb-feed-card bb-feed-note is-info" role="note"><p>{renderMessageBody(message.body)}</p></div>;
-      return wrap(who, intro.line, card, intro.persona === "person");
+      const person = intro.persona === "person";
+      const who = person ? { name: message.from, photo: photoMap[message.from] ?? null } : BOARD_PERSONAS[intro.persona as "maya" | "felix" | "mabel"];
+      const card = intro.keepBody ? <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} /> : null;
+      const line = person ? intro.line : <AgentLine messageId={message.id} agent={who.name} status={intro.line} />;
+      return wrap(who, line, card, person);
     }
-    if (boardAlert) return wrap(BOARD_PERSONAS.felix, boardAlert.title, <div className={`bb-feed-card bb-feed-note is-${boardAlert.tone}`} role="note">
-      {boardAlert.lines.map((line, index) => <p key={index}>{renderMessageBody(line)}</p>)}
-      {boardAlert.quote && <blockquote title={boardAlert.quote}>{boardAlert.quote}</blockquote>}
-    </div>);
+    if (boardAlert) return wrap(BOARD_PERSONAS.felix, <AgentLine messageId={message.id} agent="Felix" status={boardAlert.title} />,
+      <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} />);
     if (!boardAlert && system) return wrap(BOARD_PERSONAS.felix, renderMessageBody(message.body), null);
   }
   if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return <div id={`ccc-command-message-${message.id}`}><ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} /></div>;
@@ -2657,6 +2655,57 @@ function ThreadSummaryButton({ count, lastReplyAt, authors, photoMap, onOpen }: 
   </button>;
 }
 
+/** Card redesign (owner-approved 2026-12-18): a lead's details for its board card, only what the lead record has. */
+function leadFacts(lead: CommandLead): Array<[string, string]> {
+  const home = [lead.bedrooms ? `${lead.bedrooms} bed` : null, lead.bathrooms ? `${lead.bathrooms} bath` : null, lead.homeSize?.trim() || null, lead.propertyType?.trim() || null].filter(Boolean).join(" · ");
+  return ([["Service", lead.serviceType?.trim() || ""], ["Home", home], ["Where", lead.location?.trim() || ""], ["Wants", lead.requestedDates?.trim() || ""],
+    ["How often", lead.frequency?.trim() || ""], [lead.isBooked ? "Booked" : "Quoted", lead.priceLabel?.trim() || ""]] as Array<[string, string]>).filter(([, value]) => value);
+}
+
+/** Card redesign (owner-approved 2026-12-18): a lead that needs someone now, on the Sales board. Claim is the Leads page's own. */
+function BoardLeadMoment({ lead, chip, callable, onTexts, onOpen, onClaim }: { lead: CommandLead; chip: string; callable: boolean; onTexts: () => void; onOpen: () => void; onClaim: () => void }) {
+  const facts = leadFacts(lead);
+  const first = cardFirstName(lead.name) || "them";
+  return <BoardCard icon={<Users aria-hidden="true" />} title={lead.name} label={`Lead: ${lead.name}`} tag={lead.isBooked ? undefined : chip} tagTone="warn" className={lead.isBooked ? "is-done" : undefined}>
+    <CardRows rows={[["Lead", [lead.sourceLabel || "Lead", displayPhone(lead.phone)].filter(Boolean).join(" · ")]]} />
+    <CardPanel>
+      {facts.length > 0 && <CardRows facts rows={facts.map(([label, value]) => [label, value, label === "Quoted" || label === "Booked" ? "is-good" : undefined])} />}
+      {!lead.isBooked && <div className="bcd-links"><CardLink onClick={onTexts}>Open texts</CardLink></div>}
+    </CardPanel>
+    {lead.isBooked ? <DoneLine label="Booked" name={lead.claimedBy || lead.bookedByAgentName} at={null} />
+      : <div className="bcd-foot">
+        {lead.claimedBy ? <HasIt name={lead.claimedBy} /> : null}
+        <CardButton onClick={onOpen}>Open lead</CardButton>
+        {callable && lead.phone ? <a className="bcd-btn is-secondary" href={telHref(lead.phone)}>Call {first}</a> : null}
+        {!lead.claimedBy && <CardButton primary onClick={onClaim}>Claim</CardButton>}
+      </div>}
+  </BoardCard>;
+}
+
+/** Card redesign (owner-approved 2026-12-18): an automatic alert in the shared frame, word for word, with Claim / Mark done. */
+function BoardAlertCard({ messageId, metadata, alert, body }: { messageId: number; metadata: string | null; alert: ReturnType<typeof systemAlertView>; body: string }) {
+  const claim = useBoardCardClaim(messageId, metadata);
+  const urgent = alert?.tone === "urgent";
+  const done = Boolean(claim.state.doneBy);
+  return <BoardCard icon={urgent ? <AlertTriangle aria-hidden="true" /> : <Activity aria-hidden="true" />} title={alert?.title ?? firstLine(body)}
+    label={alert?.title ?? "Alert"} tag={urgent && !done ? "Urgent" : undefined} tagTone="warn">
+    <CardPanel>
+      {(alert ? alert.lines : [body]).map((line, index) => <p key={index} className="bcd-alert-line">{renderMessageBody(line)}</p>)}
+      {alert?.quote && <p className="bcd-said" title={alert.quote}>{alert.quote}</p>}
+    </CardPanel>
+    <ClaimFoot claim={claim} />
+  </BoardCard>;
+}
+
+/** Card redesign (owner-approved 2026-12-18): an AI teammate's photo by name (Madison uses Maya's), else the staff photo. */
+function boardPhotoFor(name: string, photoMap: Record<string, string | null>): string | null {
+  const key = name.trim().toLowerCase();
+  const persona = key === "madison" ? BOARD_PERSONAS.maya : Object.values(BOARD_PERSONAS).find((entry) => entry.name.toLowerCase() === key);
+  if (persona) return persona.photo;
+  for (const team of Object.values(BOARD_TEAMS)) for (const bot of team) if (bot.name.toLowerCase() === key) return bot.photo;
+  return photoMap[name] ?? null;
+}
+
 // Command Chat polish (owner-approved 2026-12-12): channel notices as a two-line card (display only; the message is unchanged).
 function LivePaymentRecoveryCard({ message }: { message: ChannelMessage }) {
   const utils = trpc.useUtils();
@@ -2687,6 +2736,11 @@ export function outcomeLabel(outcome: string) {
   return outcome.replace(/_/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
+/** Card redesign (owner-approved 2026-12-18): a call someone needs to follow up on (callback, voicemail, a call that didn't finish). */
+export function callNeedsFollowUp(cue: string, outcome: string): boolean {
+  return cue === "Callback" || cue === "Voicemail" || /voicemail|callback|fail|error|abandon|missed|no[_ ]?answer|transfer|hang/i.test(outcome);
+}
+
 export function callCueLabel(value: string | null) {
   const text = value?.toLowerCase() ?? "";
   if (/cancel|stop|refund/.test(text)) return "Cancellation";
@@ -2697,7 +2751,8 @@ export function callCueLabel(value: string | null) {
   return value?.trim() ? "Call summary" : "AI call";
 }
 
-function IncomingCallHandoffCard({ handoff, evidence, timestamp }: { handoff: IncomingCallHandoff; evidence: VoiceCallEvidence | null; timestamp: number }) {
+function IncomingCallHandoffCard({ handoff, evidence, timestamp, claimMessage }: { handoff: IncomingCallHandoff; evidence: VoiceCallEvidence | null; timestamp: number;
+  /** Board cards only: the message that keeps Claim / Mark done. */ claimMessage?: { id: number; metadata: string | null } }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -2713,6 +2768,7 @@ function IncomingCallHandoffCard({ handoff, evidence, timestamp }: { handoff: In
   const transcriptPending = !transcript && Boolean(evidence?.hasTranscript) && transcriptQuery.isLoading;
   const detailText = evidence?.summary?.trim() || evidence?.endedReason?.trim() || null;
   const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
+  const claim = useBoardCardClaim(claimMessage?.id ?? 0, claimMessage?.metadata ?? null);
   const togglePlayback = () => {
     if (!audioRef.current) return;
     if (audioRef.current.paused) void audioRef.current.play();
@@ -2724,23 +2780,29 @@ function IncomingCallHandoffCard({ handoff, evidence, timestamp }: { handoff: In
     // Owner, 2026-12-18: no "—" placeholders when the call's length isn't known.
     const length = formatCallDuration(handoff.durationSeconds);
     const duration = length === "—" ? null : length;
-    return <article className="bb-call-card" aria-label={`AI-handled inbound call from ${handoff.callerName}`}>
+    // Card redesign (owner-approved 2026-12-18): everything inside stays; it sits in the shared frame with the same bottom row.
+    // Calls that need someone (a callback, a voicemail, a call that didn't finish) get Claim / Mark done; calls Madison
+    // finished on her own show "Handled · Madison" with no buttons (owner's default).
+    const followUp = callNeedsFollowUp(cue, handoff.outcome);
+    return <section className="bcd-card bcd-call" aria-label={`AI-handled inbound call from ${handoff.callerName}`}>
       <div className="bb-call-head">
         <span className="bb-call-icon" aria-hidden="true">↙</span>
         <div><strong>{handoff.callerName}</strong><div className="bb-call-muted">{handoff.callerPhone ? formatPhoneDisplay(handoff.callerPhone) : "No number"}</div></div>
-        <span className={`bb-call-outcome${cue === "Callback" ? " bb-call-attention" : ""}`}>{outcomeLabel(handoff.outcome)}</span>
+        <span className={`bb-call-outcome${followUp ? " bb-call-attention" : ""}`}>{outcomeLabel(handoff.outcome)}</span>
       </div>
       <div className="bb-call-meta">{["Inbound", cue, dateLabel(timestamp), formatTime(timestamp), duration].filter(Boolean).join(" · ")}</div>
       {detailText ? <p>{detailText}</p> : null}
       {recordingUrl ? <audio controls preload="none" src={recordingUrl} aria-label={`Call recording for ${handoff.callerName}`} /> : null}
       <div className="bb-call-note">{recordingUrl ? (duration ? `Recording available · ${duration}` : "Recording available") : "No recording stored"}</div>
-      {transcript || evidence?.hasTranscript ? <details onToggle={(event) => setDetailsOpen((event.currentTarget as HTMLDetailsElement).open)}>
+      {transcript || evidence?.hasTranscript ? <details className="bcd-transcript-box" onToggle={(event) => setDetailsOpen((event.currentTarget as HTMLDetailsElement).open)}>
         <summary>View transcript</summary>
         {transcript ? transcriptLines(transcript).map((line, index) => <div className="bb-call-line" key={index}>{line.who ? <strong>{line.who}</strong> : null}<span>{line.text}</span></div>)
           : transcriptPending ? <p className="bb-call-muted">Loading transcript…</p>
           : detailsOpen ? <p className="bb-call-muted">No transcript stored.</p> : null}
       </details> : <div className="bb-call-note">No transcript stored</div>}
-    </article>;
+      {claimMessage ? followUp || claim.state.claimedBy || claim.state.doneBy ? <ClaimFoot claim={claim} />
+        : <DoneLine label="Handled" name="Madison" agent at={timestamp} /> : null}
+    </section>;
   }
   return <article className="ccc-voice-handoff" aria-label={`AI-handled inbound call from ${handoff.callerName}`}>
     <header><div className="ccc-voice-handoff-identity"><img src={customerPortraitFor(handoff.callerName)} alt={`Caller portrait illustration for ${handoff.callerName}`} /><span><strong>{handoff.callerName}</strong><small><AudioLines />AI-handled inbound call{handoff.callerPhone && <>{" · "}{handoff.callerPhone}</>}</small></span></div><b>{outcomeLabel(handoff.outcome)}</b></header>
@@ -2831,10 +2893,11 @@ const CoveredConfirmations = createContext<ReadonlySet<number>>(new Set());
 // the ai agent"): Felix explains the customer's reply to a confirmation, and the card shows who, which cleaning (time,
 // team, address), the exact reply and the buttons to open the conversation or Confirmation Calls. Same data and link as
 // ConfirmationReplyCard, plus the customer profile lookup the SMS pages already use.
-function BoardConfirmationReply({ alert, timestamp, messageId }: { alert: ConfirmationReplyAlert; timestamp: number; messageId: number }) {
+function BoardConfirmationReply({ alert, timestamp, messageId, metadata }: { alert: ConfirmationReplyAlert; timestamp: number; messageId: number; metadata: string | null }) {
   const isCancellation = alert.intent === "cancellation";
   const openConversation = useContext(BoardConversationOpener);
   const covered = useContext(CoveredConfirmations).has(messageId);
+  const claim = useBoardCardClaim(messageId, metadata);
   const phone = alert.phone ?? null;
   const profile = trpc.leadflowJobs.customerProfile.useQuery({ phone: phone ?? "" }, { enabled: Boolean(phone), staleTime: 60_000, refetchOnWindowFocus: false });
   const attachmentHost = alert.replyUrl ? (() => {
@@ -2847,18 +2910,30 @@ function BoardConfirmationReply({ alert, timestamp, messageId }: { alert: Confir
   if (covered) return <BoardDelivered person name={name} time={feedTime(timestamp)} line={alert.replyUrl ? `Sent a link · ${attachmentHost}` : alert.replyText} className="bb-delivered-team">
     {phone && openConversation && <button type="button" className="bb-feed-link" onClick={() => openConversation(phone, name)} aria-label={`Open and reply to ${name}`}><MessageSquare />View conversation and reply →</button>}
   </BoardDelivered>;
-  const line = confirmationIntro({ name, intent: alert.intent, replyText: alert.replyText, serviceDate: alert.serviceDate, isLink: Boolean(alert.replyUrl), now: timestamp });
-  return <BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(timestamp)} line={line}>
-    <div className="bb-feed-card">
-      <div className="bb-feed-title-row"><strong>Confirmation reply</strong><span className={`bb-feed-chip${isCancellation ? " is-attention" : ""}`}>{isCancellation ? "Cancellation request" : "Needs clarification"}</span></div>
-      <dl className="bb-feed-facts">
-        <dt>Customer</dt><dd>{[name, displayPhone(phone)].filter(Boolean).join(" · ")}</dd>
-        {(visit || alert.serviceDate) && <><dt>Cleaning</dt><dd>{visit ? visitLine(visit, timestamp) : visitDay(alert.serviceDate!, timestamp)}{visit?.address ? <small>{visit.address}</small> : null}</dd></>}
-        <dt>Reply</dt><dd>{alert.replyUrl ? <>Sent a link · {attachmentHost}</> : <q>{alert.replyText}</q>}</dd>
-      </dl>
-      {/* Owner, 2026-12-18: no Confirmation Calls link; buttons to act on it right here. */}
-      {phone && <div className="bb-feed-foot"><BoardCustomerButtons phone={phone} name={name} onText={openConversation} /></div>}
-    </div>
+  // Card redesign (owner-approved 2026-12-18): the approved text-card frame. What they replied in the grey box with the
+  // cleaning it's about under it (amber when they want to cancel), the conversation and profile links, Call, Claim / Mark done.
+  const first = cardFirstName(name) && !/^(customer|unknown)/i.test(name) ? cardFirstName(name) : null;
+  const done = Boolean(claim.state.doneBy);
+  const status = [confirmationIntro({ name, intent: alert.intent, replyText: alert.replyText, serviceDate: alert.serviceDate, isLink: Boolean(alert.replyUrl), now: timestamp }),
+    visit ? `The cleaning: ${visitLine(visit, timestamp)}${visit.address ? ` at ${visit.address}` : ""}.` : null].filter(Boolean).join(" ");
+  const slot = visit || alert.serviceDate ? <CardSlot visit slot={{ label: first ? `The cleaning ${first} means` : "The cleaning", tone: isCancellation ? "gone" : "plain",
+    day: visit ? visitDay(visit.date, timestamp) : visitDay(alert.serviceDate!, timestamp),
+    time: [visitClock(visit?.serviceDateTime), visit?.address?.trim() || null].filter(Boolean).join(" · ") || undefined,
+    team: [visit?.serviceName?.trim() || null, visit?.teamName?.trim() || null].filter(Boolean).join(" · ") || undefined }} /> : null;
+  return <BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(timestamp)} line={<AgentLine messageId={messageId} agent="Felix" status={status} />}>
+    <BoardCard icon={<TextBubbleIcon />} title="Confirmation reply" label={`Confirmation reply from ${name}`}
+      tag={done ? undefined : isCancellation ? "Cancellation request" : "Needs clarification"} tagTone={isCancellation ? "warn" : "info"}>
+      <CardRows rows={[["From", [name, displayPhone(phone)].filter(Boolean).join(" · ")]]} />
+      <CardPanel label={`${first ?? "They"} replied`}>
+        <p className="bcd-quote">{alert.replyUrl ? <>Sent a link · {attachmentHost}</> : alert.replyText}</p>
+        {!done && slot}
+        {phone && <div className="bcd-links">
+          {openConversation && <CardLink onClick={() => openConversation(phone, name)}>Open the conversation</CardLink>}
+          {!done && <CardLink href={customerProfileHref(phone)}>Customer profile</CardLink>}
+        </div>}
+      </CardPanel>
+      <ClaimFoot claim={claim} claimPrimary actions={phone ? <a className="bcd-btn is-secondary" href={telHref(phone)}>Call {first ?? "customer"}</a> : undefined} />
+    </BoardCard>
   </BoardDelivered>;
 }
 

@@ -15,15 +15,17 @@ const BOARD_SECTION = PARITY.slice(PARITY.indexOf("## MIB Command board ("), PAR
 
 // The shared pieces: built once in CommandChatExactLive, used by both the full page and the board.
 const PIECES = ["headerMetrics", "presenceFaces", "conversationTop", "conversationStream", "quickActions", "commandComposer", "sidePanel", "overlays"] as const;
-const BOARD_RETURN = CHAT.slice(CHAT.indexOf("if (layout === \"board\") return <CommandBoardLayout"), CHAT.indexOf("/>;", CHAT.indexOf("if (layout === \"board\") return <CommandBoardLayout")));
-const FULL_RETURN = CHAT.slice(CHAT.indexOf("/>;", CHAT.indexOf("if (layout === \"board\") return <CommandBoardLayout")));
+// The board layout sits inside the shared card-people provider (owner-approved card redesign, 2026-12-18).
+const BOARD_START = "if (layout === \"board\") return <BoardPeople.Provider value={boardPeople}><CommandBoardLayout";
+const BOARD_RETURN = CHAT.slice(CHAT.indexOf(BOARD_START), CHAT.indexOf("/></BoardPeople.Provider>;", CHAT.indexOf(BOARD_START)));
+const FULL_RETURN = CHAT.slice(CHAT.indexOf("/></BoardPeople.Provider>;", CHAT.indexOf(BOARD_START)));
 
 /** Each "Kept" or "Added" row of the board section of PARITY.md and the code that proves it reaches the board. */
 const CHECKLIST: Array<[string, Array<[string, string]>]> = [
   ["Message feed with every card type (team messages, call cards, payment declined, Launch27 changes, customer reply confirmations, system alerts, Claude customer tasks, booking announcements, team SMS items)", [[CHAT, "<CommandTimelineFeed messagesLoading={feedLoading}"], [CHAT, "<IncomingCallHandoffCard"], [CHAT, "<LivePaymentRecoveryCard"], [CHAT, "<CompactPaymentRecoveryCard"], [CHAT, "Launch27ChangeCard"], [CHAT, "<ConfirmationReplyCard"], [CHAT, "<SystemAlertCard"], [CHAT, "<ClaudeCustomerTaskStreamCard"], [CHAT, "\"announce_booking\""], [CHAT, "<TeamSmsFeedMessage"], [LAYOUT, "{props.conversationStream}"]]],
-  ["Call cards on the board in the prototype's plain style: caller, number, outcome, call type, date, time, length, summary, the recording (plain player) and \"View transcript\" (loaded when opened). Command Chat keeps its own call card", [[CHAT, "<article className=\"bb-call-card\""], [CHAT, "<summary>View transcript</summary>"], [CHAT, "return <article className=\"ccc-voice-handoff\""]]],
+  ["Call cards on the board in the prototype's plain style: caller, number, outcome, call type, date, time, length, summary, the recording (plain player) and \"View transcript\" (loaded when opened). Command Chat keeps its own call card", [[CHAT, "<section className=\"bcd-card bcd-call\" aria-label={`AI-handled inbound call from ${handoff.callerName}`}>"], [CHAT, "<summary>View transcript</summary>"], [CHAT, "return <article className=\"ccc-voice-handoff\""]]],
   ["Task cards on the board in the light look: finished-task rows (\"Done by …\") and Instinct cards as single white cards, each still opening the task popup", [[read("client/src/components/ClaudeCustomerTasks.tsx"), "{...look} data-task-id={task.id}"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "<SlimDoneCard title={task.title} onOpen={open}"]]],
-  ['Every card in the board feed arrives as a message (photo, name, time, one line) with one clean card underneath: Maya delivers calls and customer tasks (the Sales AI announces a booking the AI made), Mabel declined payments, Felix Launch27 changes, notices and confirmation replies (with the customer, cleaning and reply); team members (team texts) appear as themselves. Every button stays: Claim, Take over, Mark done, Open task, View conversation, Retry, Card link, Move/Cancel visit, Got it, recording and transcript; confirmation replies and escalations add Text, Call and Customer profile (the Open Confirmation Calls link was removed at the owner\'s request, 2026-12-18). Command Chat keeps its own cards. Email requests use the prototype\'s email card (mail tile, From / Subject, message in a grey box, buttons on the right)', [[CHAT, "BoardDelivered"], [CHAT, "wrap(BOARD_PERSONAS.mabel"], [CHAT, "<LivePaymentRecoveryCard message={message} />);"], [CHAT, "wrap(BOARD_PERSONAS.felix, `FYI, ${who} just ${what} in Launch27.`, <LiveLaunch27ChangeCard message={message} />);"], [CHAT, "<BoardConfirmationReply alert={confirmationReply}"], [CHAT, "<BoardCustomerButtons phone={phone} name={name} onText={openConversation} />"], [read("client/src/baseboard/BoardCustomerButtons.tsx"), "<a className=\"bb-feed-button\" href={telHref(phone)}>Call</a>"], [CHAT, "wrap(BOARD_PERSONAS.maya, line, <IncomingCallHandoffCard"], [CHAT, "View conversation and reply →</button>"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "<BoardDelivered name={announcer.name} photo={announcer.photo}"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "boardTeam(\"sales\")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "{taskButtons()}\n        <button type=\"button\" className=\"bb-feed-button\" aria-haspopup=\"dialog\""], [read("client/src/components/ClaudeCustomerTasks.tsx"), "{canOpenConversation && <button type=\"button\" className=\"bb-feed-link\""]]],
+  ['Every card in the board feed arrives as a message (photo, name, time, one line) with one clean card underneath: Maya delivers calls and customer tasks (the Sales AI announces a booking the AI made), Mabel declined payments, Felix Launch27 changes, notices and confirmation replies (with the customer, cleaning and reply); team members (team texts) appear as themselves. Every button stays: Claim, Take over, Mark done, Open task, View conversation, Retry, Card link, Move/Cancel visit, Got it, recording and transcript; confirmation replies and escalations add Text, Call and Customer profile (the Open Confirmation Calls link was removed at the owner\'s request, 2026-12-18). Command Chat keeps its own cards. Email requests use the prototype\'s email card (mail tile, From / Subject, message in a grey box, buttons on the right)', [[CHAT, "BoardDelivered"], [CHAT, "wrap(BOARD_PERSONAS.mabel"], [CHAT, "<BoardPaymentCard message={message} />);"], [CHAT, "<BoardLaunch27Card message={message} />);"], [CHAT, "<BoardConfirmationReply alert={confirmationReply}"], [CHAT, "<CardLink onClick={() => openConversation(phone, name)}>Open the conversation</CardLink>"], [CHAT, "href={telHref(phone)}>Call {first ?? \"customer\"}</a>"], [CHAT, "wrap(BOARD_PERSONAS.maya, <AgentLine messageId={message.id} agent=\"Maya\" status={line} />, <IncomingCallHandoffCard"], [CHAT, "View conversation and reply →</button>"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "<BoardDelivered name={announcer.name} photo={announcer.photo}"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "boardTeam(\"sales\")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "{openButton}\n        {task.status === \"unclaimed\" && <CardButton primary"], [read("client/src/components/ClaudeCustomerTasks.tsx"), ": canOpenConversation ? <CardLink onClick={() => { if (onOpenConversation) onOpenConversation(task); }}>"]]],
   ["On each message: react, reply with quote, start or open a thread, pin, edit and delete", [[CHAT, "<ReactionPicker"], [CHAT, "<PinMessageButton"], [CHAT, "<ChatMessageChangeTools"], [CHAT, "onThread={() => onOpenThread(entry.message.id)}"], [CHAT, "onReply={() => onReply(entry.message)}"], [CHAT, "onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction}"]]],
   ["Thread pane: read and reply in a thread, react, edit and delete replies", [[CHAT, "<ThreadPanel thread={threadDetail}"], [CHAT, "onSend={submitThreadReply}"], [CHAT, "<ChatMessageChangeTools message={changeable} scope=\"channel\""], [LAYOUT, "{props.sidePanel}"]]],
   ["Private message pane (opens from search results and desktop alerts)", [[CHAT, "const sidePanel = dmOpenKey ? <DirectMessagePanel"], [CHAT, "if (result.dmWithKey) { setLeftRailTab(\"direct\"); openDirectMessage(result.dmWithKey, result.id); }"], [CHAT, "onClick: () => { setLeftRailTab(\"direct\"); openDirectMessage(person.key); }"]]],
@@ -115,11 +117,9 @@ describe("Baseboard #mib-command board — no lost functions (PARITY.md)", () =>
     const end = CHAT.indexOf("  if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return", start);
     expect(start).toBeGreaterThan(0);
     const live = CHAT.slice(start, end);
-    // Each automated card is wrapped, never replaced: the same component with the same props as Command Chat.
-    for (const card of ["<LivePaymentRecoveryCard message={message} />", "<LiveLaunch27ChangeCard message={message} />", "<IncomingCallHandoffCard handoff={resolvedCallHandoff}"]) {
-      expect(live).toContain(card);
-      expect(CHAT.slice(end)).toContain(card);
-    }
+    // Owner-approved card redesign (2026-12-18): the board shows the new cards; Command Chat keeps its own cards.
+    for (const card of ["<BoardPaymentCard message={message} />", "<BoardLaunch27Card message={message} />", "<IncomingCallHandoffCard handoff={resolvedCallHandoff}"]) expect(live).toContain(card);
+    for (const card of ["<LivePaymentRecoveryCard message={message} />", "<LiveLaunch27ChangeCard message={message} />", "<IncomingCallHandoffCard handoff={resolvedCallHandoff}"]) expect(CHAT.slice(end)).toContain(card);
     // Command Chat's own feed after the board block is unchanged.
     expect(CHAT).toContain("if (confirmationReply) return <ConfirmationReplyCard alert={confirmationReply} timestamp={message.ts} />;");
     expect(CHAT).toContain("if (systemAlert) return <SystemAlertCard alert={systemAlert} timestamp={message.ts} />;");
@@ -147,18 +147,18 @@ describe("Baseboard #mib-command board — no lost functions (PARITY.md)", () =>
     const css = read("client/src/baseboard/baseboard-board.css");
     const start = tasks.indexOf("const boardCard = boardFeed ?");
     const card = tasks.slice(start, tasks.indexOf("</BoardDelivered> : null;", start));
-    expect(card).toContain('{"email" in task ? <>');
-    expect(card).toContain('<span className="bb-feed-email-tile" aria-hidden="true">');
-    expect(card).toContain("<dt>From</dt>");
-    expect(card).toContain("<dt>Subject</dt><dd>{task.email.subject}</dd>");
-    expect(card).toContain('<div className="bb-feed-email-body"><p>{boardExcerpt(task)}</p></div>');
-    // One footer for every kind of task: Claim / Take over / Mark done, Open task, View conversation.
-    expect(card.split("{taskButtons()}").length - 1).toBe(1);
-    expect(card.split('aria-label={`Task details: ${task.title}`} onClick={open}>Open task ↗</button>').length - 1).toBe(1);
-    // The board's other email-free task cards keep their own layout, and Command Chat keeps its card (boardFeed only).
-    expect(card).toContain('<div className="bb-feed-task-head">');
-    expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-email-body {");
-    expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-email .bb-feed-foot { justify-content: flex-end;");
+    // Owner-approved card redesign (2026-12-18): one shared card frame with the Gmail logo, From and Subject rows,
+    // the email text, and the same task buttons (Claim / Take over / Mark done, Open task, the email thread).
+    expect(card).toContain('"email" in task ? <GmailIcon />');
+    expect(card).toContain('["From", <>{name}');
+    expect(card).toContain('"email" in task && task.email.subject.trim() ? ["Subject", task.email.subject] : null');
+    expect(card).toContain("{excerpt ? <p>");
+    expect(card).toContain('"Open the email thread"');
+    expect(card.split("{boardFoot}").length - 1).toBe(1);
+    expect(tasks).toContain('const openButton = <CardButton aria-haspopup="dialog" aria-label={`Task details: ${task.title}`} onClick={open}>Open task</CardButton>;');
+    for (const button of ['"Claim"}</CardButton>}', '"Take over"}</CardButton>}', ">Mark done</CardButton>}"]) expect(tasks).toContain(button);
+    // Command Chat keeps its own card: the board card is built only for the board feed.
+    expect(tasks).toContain("{boardCard ? boardCard\n      : compactInstinct ?");
   });
 
   it("team messages on the board have clear rows and spacing (owner, 2026-12-18: \"looks jumbled\"), board only", () => {
