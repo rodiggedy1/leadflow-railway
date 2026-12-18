@@ -62,6 +62,42 @@ export function isNearBottom(stream: { scrollHeight: number; scrollTop: number; 
   return stream.scrollHeight - stream.scrollTop - stream.clientHeight < NEAR_BOTTOM_PX;
 }
 
+/** Scroll pill (owner approved the demo, 2026-12-18): smallest pill height, so it stays easy to grab in a long feed. */
+export const SCROLL_PILL_MIN_PX = 36;
+/** How long the date bubble stays after the last scroll. */
+export const DATE_BUBBLE_HIDE_MS = 900;
+
+/** Where the pill sits on its track: its height and top follow the part of the feed on screen. */
+export function scrollPillGeometry(input: { trackHeight: number; clientHeight: number; scrollHeight: number; scrollTop: number }) {
+  const { trackHeight, clientHeight, scrollHeight, scrollTop } = input;
+  if (scrollHeight <= clientHeight + 1 || trackHeight <= 0) return { visible: false, height: 0, top: 0 };
+  const height = Math.min(trackHeight, Math.max(SCROLL_PILL_MIN_PX, trackHeight * (clientHeight / scrollHeight)));
+  const maxScroll = scrollHeight - clientHeight;
+  const fraction = Math.min(1, Math.max(0, scrollTop / maxScroll));
+  return { visible: true, height, top: (trackHeight - height) * fraction };
+}
+
+/** Clicking the empty track jumps there; dragging the pill moves the feed by the same share. */
+export function scrollTopForTrackPoint(input: { pointY: number; trackHeight: number; clientHeight: number; scrollHeight: number }) {
+  const fraction = Math.min(1, Math.max(0, input.pointY / Math.max(1, input.trackHeight)));
+  return fraction * Math.max(0, input.scrollHeight - input.clientHeight);
+}
+export function scrollTopForPillDrag(input: { startScrollTop: number; movedPx: number; trackHeight: number; pillHeight: number; clientHeight: number; scrollHeight: number }) {
+  const maxScroll = Math.max(0, input.scrollHeight - input.clientHeight);
+  const travel = Math.max(1, input.trackHeight - input.pillHeight);
+  return Math.min(maxScroll, Math.max(0, input.startScrollTop + input.movedPx * (maxScroll / travel)));
+}
+
+/** The date bubble shows the day of the section at the top of the screen: the last day divider above the top edge, else the first one. */
+export function dayAtTop(dividers: ReadonlyArray<{ top: number; label: string }>, topEdge: number): string | null {
+  let label: string | null = dividers[0]?.label ?? null;
+  for (const divider of dividers) {
+    if (divider.top <= topEdge) label = divider.label;
+    else break;
+  }
+  return label;
+}
+
 function topInside(stream: HTMLElement, element: HTMLElement) {
   return element.getBoundingClientRect().top - stream.getBoundingClientRect().top + stream.scrollTop;
 }

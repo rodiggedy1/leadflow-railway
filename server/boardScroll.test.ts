@@ -1,10 +1,10 @@
 // Owner, 2026-12-18: boards must not open at the top. They open at the "New messages" line, else where you left off on
-// that board (this browser tab), else at the newest card; and a thin light scroll bar shows where you are.
+// that board (this browser tab), else at the newest card; and a slim scroll pill plus a date bubble show where you are.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  BOARD_FIRST_DRAW, UNREAD_LINE_MARGIN_PX, boardDrawStart, boardScrollTopFor, chooseBoardOpenSpot, forgetBoardSpots, isNearBottom, rememberBoardSpot, savedBoardSpot,
+  BOARD_FIRST_DRAW, SCROLL_PILL_MIN_PX, UNREAD_LINE_MARGIN_PX, boardDrawStart, dayAtTop, scrollPillGeometry, scrollTopForPillDrag, scrollTopForTrackPoint, boardScrollTopFor, chooseBoardOpenSpot, forgetBoardSpots, isNearBottom, rememberBoardSpot, savedBoardSpot,
 } from "../client/src/baseboard/boardScroll";
 import { REMEMBERED_ROUTES, forgetBoardRoutes, keepOnlyBoards, rememberBoardRoutes, rememberedBoardRoutes } from "../client/src/baseboard/boardRouteMemory";
 
@@ -67,10 +67,43 @@ describe("wiring", () => {
     expect(page).toContain("feedReady: !feedLoading, unreadAnchorId,");
   });
 
-  it("a thin light scroll bar on the board feed, not hidden and not the black one", () => {
-    expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { scrollbar-width: thin; scrollbar-color: #d4d4cf transparent; }");
-    expect(css).toContain("::-webkit-scrollbar { display: block; width: 6px; background: transparent; }");
-    expect(css).not.toContain(".ccc-message-stream { scrollbar-width: none; }");
+  it("boards hide the browser scroll bar and draw the slim pill instead; the old page keeps its own bar", () => {
+    expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { scrollbar-width: none; }");
+    expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar { display: none; }");
+    expect(css).toContain(".bb-root .bb-scroll-pill { position: absolute; top: 0; right: 3px; width: 4px;");
+    expect(css).toContain(".bb-root .bb-scroll-track:hover .bb-scroll-pill, .bb-root .bb-scroll-pill.is-dragging { right: 2px; width: 8px; opacity: 0.55; }");
+    expect(css).toContain(".bb-root .bb-scroll-pill-root.is-scrolling .bb-scroll-day { opacity: 1;");
+    expect(css).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(css).not.toContain("scrollbar-color: #d4d4cf");
+    expect(page).toContain('{layout === "board" && <BoardScrollPill streamRef={messageStreamRef} />}');
+    const oldCss = read("client/src/pages/command-chat-exact-live.css");
+    expect(oldCss).not.toContain("bb-scroll-pill");
+  });
+});
+
+describe("scroll pill and date bubble", () => {
+  it("pill size follows how much of the feed is on screen, never smaller than 36px", () => {
+    expect(scrollPillGeometry({ trackHeight: 500, clientHeight: 500, scrollHeight: 1000, scrollTop: 0 })).toEqual({ visible: true, height: 250, top: 0 });
+    expect(scrollPillGeometry({ trackHeight: 500, clientHeight: 500, scrollHeight: 1000, scrollTop: 500 })).toEqual({ visible: true, height: 250, top: 250 });
+    expect(scrollPillGeometry({ trackHeight: 500, clientHeight: 500, scrollHeight: 100_000, scrollTop: 0 }).height).toBe(SCROLL_PILL_MIN_PX);
+  });
+
+  it("no pill when everything fits on screen", () => {
+    expect(scrollPillGeometry({ trackHeight: 500, clientHeight: 500, scrollHeight: 500, scrollTop: 0 }).visible).toBe(false);
+  });
+
+  it("clicking the track jumps to that share of the feed; dragging moves the feed by the same share", () => {
+    expect(scrollTopForTrackPoint({ pointY: 250, trackHeight: 500, clientHeight: 500, scrollHeight: 1500 })).toBe(500);
+    expect(scrollTopForTrackPoint({ pointY: 900, trackHeight: 500, clientHeight: 500, scrollHeight: 1500 })).toBe(1000);
+    expect(scrollTopForPillDrag({ startScrollTop: 0, movedPx: 125, trackHeight: 500, pillHeight: 250, clientHeight: 500, scrollHeight: 1000 })).toBe(250);
+    expect(scrollTopForPillDrag({ startScrollTop: 0, movedPx: -50, trackHeight: 500, pillHeight: 250, clientHeight: 500, scrollHeight: 1000 })).toBe(0);
+  });
+
+  it("date bubble shows the day of the section at the top of the screen", () => {
+    const dividers = [{ top: -900, label: "Mon, Dec 14" }, { top: -20, label: "Yesterday" }, { top: 300, label: "Today" }];
+    expect(dayAtTop(dividers, 8)).toBe("Yesterday");
+    expect(dayAtTop([{ top: 40, label: "Today" }], 8)).toBe("Today");
+    expect(dayAtTop([], 8)).toBeNull();
   });
 });
 

@@ -32,9 +32,13 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
   each, up to 15 minutes after the request".
   - Older history as a short summary is the next step. The customer memory feature that would provide it is on
     staging only, not on production.
-- **Board scrollbar (`client/src/baseboard/baseboard-board.css`).** The big black scrollbar inherited from the old dark
-  Command Chat page is replaced on the boards by a thin (6px) light grey one, darker on hover, so you can see where you
-  are. The old Command Chat page is unchanged.
+- **Board scroll pill and date bubble (`client/src/baseboard/BoardScrollPill.tsx`, styles in `baseboard-board.css`;
+  owner approved the demo).** The boards hide the browser's scrollbar. A slim pill on the right edge (4px, faint)
+  shows where you are in the feed, the same on every browser and always visible when the feed is longer than the screen.
+  It widens to 8px when you point at it; you can drag it, or click the empty track to jump there. While you scroll, a
+  dark bubble at the top shows the day you're looking at ("Today", "Yesterday", "Tue, Dec 15", the same labels as the
+  day dividers) and fades 0.9 seconds after you stop. Respects the computer's "reduce motion" setting. The old Command
+  Chat page keeps its own scrollbar, unchanged.
 - **Where a board opens (`client/src/baseboard/boardScroll.ts`, wired in `CommandChatExactLive.tsx`).** Boards no
   longer open at the top:
   1. unread cards → it opens at the "New messages" line;
@@ -70,7 +74,7 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
 | The conversation the agent reads starts at the message that created the card | `boardAgentLines.ts` `recentConversation` | Owner agreed 2026-12-18 |
 | An empty answer is refused and retried | `boardAgentLines.ts` `readLineAnswer` | Not a limit: there is no line to show |
 | Ids, links, tokens, phone numbers and emails in a card's details are not sent to the AI; links in messages become "[link]" | `boardAgentLines.ts` `HIDDEN_KEY`, `cardFacts`, `noteFacts` | NOT asked: kept from the card release as a recommendation (keeps secrets and contact details out of the AI and out of the line). Owner to decide |
-| The board feed's scrollbar is thin and light (6px) | `client/src/baseboard/baseboard-board.css` | Owner asked 2026-12-18 |
+| The board feed's scroll pill is 4px (8px when pointed at), never shorter than 36px; the date bubble fades 0.9s after scrolling stops | `BoardScrollPill.tsx`, `boardScroll.ts` `SCROLL_PILL_MIN_PX`, `DATE_BUBBLE_HIDE_MS` | Owner approved the demo with these sizes 2026-12-18 |
 | The spot you left a board at is remembered only in that browser tab, until it is reloaded | `boardScroll.ts` `savedSpots` | Owner chose my proposal 2026-12-18 (nothing saved to the server) |
 | "Near the bottom" means within 250px, the same as the rest of the page | `boardScroll.ts` `NEAR_BOTTOM_PX` | Same value the page already used |
 | A board first draws its newest 50 cards, then 50 more each time you scroll within 400px of the top | `boardScroll.ts` `BOARD_FIRST_DRAW`, `BOARD_DRAW_MORE`, `BOARD_DRAW_MORE_AT_PX` | Owner asked for newest-first loading; the numbers are my choice (recommendation, easy to change) |
@@ -84,7 +88,8 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
 - **Usage log:** each line adds one `[claude-usage]` line to the production log, the same as each salesperson reply.
 - **Memory grows until the next restart.** Lines are kept in the server's memory with no cap. Every deploy clears them.
 - **Board scrolling** was checked in a real browser on a small test page with invented cards that load late; not on
-  the real boards with real data. Safari draws its own scrollbar style (thin and light, but its own look).
+  the real boards with real data. The scroll pill and date bubble were checked the same way (no browser bar, pill
+  follows the feed, drag, track click, bubble day and fade), not on the real boards.
 - **Board opening order:** the board opens at once (at the bottom or your earlier spot) and moves to the "New messages"
   line when where you stopped reading arrives, a moment later, unless you already scrolled, clicked or typed.
 - **Remembered sorting can be a second out of date:** if a conversation was moved to another board since this browser
@@ -109,8 +114,8 @@ The board-sorting AI (`server/boardRouting.ts`, `BOARD_SORT_MODEL`) makes its ow
 rules put them. Recommend moving it onto the same salesperson call, separately.
 
 ## Checks
-- **Related tests:** 127 of 127 pass, offline (15 new for where a board opens, the thin scrollbar and the three speed
-  changes). They check:
+- **Related tests:** 131 of 131 pass, offline (19 for where a board opens, the scroll pill and date bubble, and the
+  three speed changes). They check:
   - the line goes through the salesperson's call (its model, room and effort);
   - nothing the AI reads is cut short, and the board and router send the full status;
   - the conversation starts at the message that created the card;
@@ -119,5 +124,6 @@ rules put them. Recommend moving it onto the same salesperson call, separately.
 - **Build:** passes. The only warning is the old duplicate `customerNotes` warning.
 
 ## Rollback
-- **Code:** redeploy 942565a2 in Railway.
+- **Scroll pill and date bubble only:** redeploy 1444be05 in Railway (the speed release, live before this one).
+- **Code, everything in this document:** redeploy 942565a2 in Railway.
 - **Database:** nothing to undo; nothing is written.

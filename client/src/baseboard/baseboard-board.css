@@ -68,12 +68,19 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-day-divider::after { background: #e5e5e1; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-day-divider span { padding: 3px 14px; border: 1px solid #e5e5e1; border-radius: 999px; background: #ffffff; color: #555651; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; gap: 18px; padding: 16px 30px 18px; background: transparent; }
-/* Boards (owner, 2026-12-18): no big black scrollbar, but a thin light one so you can see where you are in the feed. */
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { scrollbar-width: thin; scrollbar-color: #d4d4cf transparent; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar { display: block; width: 6px; background: transparent; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar-track { background: transparent; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar-thumb { border: 0; border-radius: 999px; background: #d4d4cf; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar-thumb:hover { background: #a9a9a3; }
+/* Boards (owner approved the demo, 2026-12-18): no browser scroll bar; a slim pill shows where you are (BoardScrollPill.tsx). */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { scrollbar-width: none; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar { display: none; }
+.bb-root .bb-scroll-pill-root { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+.bb-root .bb-scroll-track { position: absolute; right: 4px; width: 16px; pointer-events: auto; cursor: pointer; visibility: hidden; }
+.bb-root .bb-scroll-pill { position: absolute; top: 0; right: 3px; width: 4px; border-radius: 999px; background: #242522; opacity: 0.22; cursor: grab; touch-action: none; transition: width 0.15s, right 0.15s, opacity 0.25s; }
+.bb-root .bb-scroll-pill-root.is-scrolling .bb-scroll-pill { opacity: 0.45; }
+.bb-root .bb-scroll-track:hover .bb-scroll-pill, .bb-root .bb-scroll-pill.is-dragging { right: 2px; width: 8px; opacity: 0.55; }
+.bb-root .bb-scroll-pill.is-dragging { cursor: grabbing; }
+.bb-root .bb-scroll-day { position: absolute; left: 50%; padding: 5px 14px; border-radius: 999px; background: rgba(36, 37, 34, 0.86); color: #ffffff; font-size: 13px; font-weight: 500; line-height: 1.4; white-space: nowrap; opacity: 0; transform: translate(-50%, -6px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); transition: opacity 0.25s, transform 0.25s; }
+.bb-root .bb-scroll-day:empty { display: none; }
+.bb-root .bb-scroll-pill-root.is-scrolling .bb-scroll-day { opacity: 1; transform: translate(-50%, 0); }
+@media (prefers-reduced-motion: reduce) { .bb-root .bb-scroll-pill, .bb-root .bb-scroll-day { transition: none; } }
 
 /* Composer: "+" actions menu and the rounded message bar (prototype composer). */
 .bb-root .bb-board-composer { position: relative; display: flex; align-items: flex-end; gap: 10px; margin: 6px 30px 18px; padding: 10px 12px; border: 1px solid #e5e5e1; border-radius: 26px; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04); }
