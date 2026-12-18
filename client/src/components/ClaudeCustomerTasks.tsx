@@ -132,7 +132,8 @@ export function ClaudeCustomerTasksProvider({ callerId, children, onOpenConversa
     failed: query.isError || identity.isError, transientFailure, pendingIds, actions, onOpenConversation, refresh }}>{children}</TaskContext.Provider>;
 }
 
-function useCustomerTasks() {
+/** Exported for the Baseboard Tasks page (owner, 2026-12-18), which lists the same tasks with the same actions. */
+export function useCustomerTasks() {
   const value = useContext(TaskContext);
   if (!value) throw new Error("Customer tasks require the authenticated Command Chat task provider.");
   return value;
@@ -527,6 +528,21 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       </DialogContent>
     </Dialog>}
   </article>;
+}
+
+/** Baseboard Tasks page (owner, 2026-12-18): opens a task in the same popup a task card opens, with the same card,
+ *  the same Claim / Take over / Mark done buttons, booking change panel and conversation link. */
+export function CustomerTaskPopup({ task, open, onOpenChange }: { task: CustomerTask; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const context = useCustomerTasks();
+  const name = task.customerName || ("call" in task && task.call.provider === "openphone" ? "Caller" : "Customer");
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent className="cct-task-popup" onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor}>
+      <DialogTitle className="sr-only">Task: {task.title}</DialogTitle>
+      <DialogDescription className="sr-only">{name}</DialogDescription>
+      {open && <TaskCard task={task} callerId={context.callerId} pending={context.pendingIds.has(task.id)} actions={context.actions} defaultExpanded
+        onOpenConversation={context.onOpenConversation ? (opened) => { onOpenChange(false); context.onOpenConversation!(opened); } : undefined} />}
+    </DialogContent>
+  </Dialog>;
 }
 
 /** The popup header's age in words ("6 days ago"; the list keeps its short "6d"). */

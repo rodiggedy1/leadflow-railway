@@ -1,0 +1,119 @@
+/* Baseboard Tasks and Customers pages (prototype v33.2 renderTaskPage / renderCRM; owner, 2026-12-18).
+   Every selector sits under .bb-root, like baseboard.css. */
+
+/* ── Tasks ─────────────────────────────────────────────── */
+.bb-root .bb-taskpage { max-width: 940px; margin: 0 auto; padding: 56px 24px 40px; color: var(--bb-text); }
+.bb-root .bb-taskhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.bb-root .bb-taskh1 { margin: 0 0 6px; font-size: 24px; font-weight: 650; color: var(--bb-text-strong); }
+.bb-root .bb-tasktabs { display: flex; gap: 6px; }
+.bb-root .bb-tasktabs button { padding: 4px 6px; border: 0; border-radius: 7px; background: transparent; color: var(--bb-text); font: inherit; font-size: 16px; cursor: pointer; }
+.bb-root .bb-tasktabs button:hover { background: var(--bb-nav-active); }
+.bb-root .bb-tasktabs button.is-on { font-weight: 600; }
+.bb-root .bb-taskpickers { display: flex; align-items: center; gap: 6px; }
+.bb-root .bb-taskpickers input, .bb-root .bb-taskpickers select { height: 35px; padding: 0 8px; border: 1px solid #ddd; border-radius: 6px; background: #fff; color: var(--bb-text); font: inherit; font-size: 13px; }
+.bb-root .bb-taskpickers select { min-width: 160px; }
+.bb-root .bb-taskstats { display: flex; gap: 28px; margin: 28px 0 0; padding-bottom: 20px; border-bottom: 1px solid #e9e9e6; }
+.bb-root .bb-taskstats div { display: flex; flex-direction: column; }
+.bb-root .bb-taskstats strong { font-size: 24px; font-weight: 500; line-height: 1.2; }
+.bb-root .bb-taskstats span { font-size: 12px; color: var(--bb-label); }
+.bb-root .bb-taskfilters { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 12px 0 14px; }
+.bb-root .bb-taskfilters button { padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--bb-label); font: inherit; font-size: 13px; cursor: pointer; }
+.bb-root .bb-taskfilters button:hover { background: var(--bb-hover); }
+.bb-root .bb-taskfilters button.is-on { background: #e9e9e7; color: var(--bb-text); font-weight: 600; }
+.bb-root .bb-taskmine { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 13px; color: var(--bb-label); cursor: pointer; }
+.bb-root .bb-tasklist { display: flex; flex-direction: column; }
+.bb-root .bb-taskrow { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 13px 4px; border: 0; border-bottom: 1px solid #eee; border-radius: 0; background: transparent; color: var(--bb-text); font: inherit; text-align: left; cursor: pointer; }
+.bb-root .bb-taskrow:hover { background: var(--bb-hover); }
+.bb-root .bb-taskavatar { flex: 0 0 29px; width: 29px; height: 29px; display: grid; place-items: center; border-radius: 8px; background: #e9efe9; color: var(--bb-green-dark); font-size: 11px; font-weight: 650; }
+.bb-root .bb-taskcopy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bb-root .bb-taskcopy strong { font-size: 14px; font-weight: 650; }
+.bb-root .bb-taskcopy span { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.bb-root .bb-taskcopy small { font-size: 12px; color: var(--bb-label); }
+.bb-root .bb-taskstatus { flex: 0 0 auto; padding-top: 2px; font-size: 12px; color: var(--bb-label); white-space: nowrap; }
+.bb-root .bb-taskstatus.is-completed { color: #4d7d5d; }
+.bb-root .bb-taskstatus.is-approval, .bb-root .bb-taskstatus.is-attention { color: var(--bb-amber); }
+.bb-root .bb-taskchev { flex: 0 0 auto; color: #999; font-size: 14px; }
+.bb-root .bb-taskempty, .bb-root .bb-taskfeedback, .bb-root .bb-taskintro { padding: 18px 0; color: var(--bb-label); font-size: 14px; }
+.bb-root .bb-taskempty { text-align: center; padding: 35px 0; }
+.bb-root .bb-approval { max-width: 850px; margin: 18px 0; }
+.bb-root .bb-approval-who { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.bb-root .bb-approval-who strong { font-size: 15px; }
+.bb-root .bb-approval-who small { font-size: 13px; color: var(--bb-label); }
+.bb-root .bb-approvalcard { border: 1px solid #e4e4e1; border-radius: 18px; padding: 20px 22px; background: #fff; line-height: 1.5; }
+.bb-root .bb-approvalcard h3 { margin: 0 0 12px; font-size: 17px; font-weight: 600; }
+.bb-root .bb-approval-to { display: flex; gap: 32px; margin: 0 0 12px; font-size: 15px; }
+.bb-root .bb-approval-to span { color: var(--bb-label); }
+.bb-root .bb-approvalcard blockquote { margin: 0 0 14px; padding: 16px; border-radius: 12px; background: #f5f5f3; font-size: 15px; }
+.bb-root .bb-approval-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+/* ── Customers ─────────────────────────────────────────── */
+.bb-root .bb-crm { max-width: 1250px; margin: 0 auto; padding: 28px 32px 48px; color: #292d29; font-size: 14px; }
+.bb-root .bb-crm h1 { margin: 0 0 5px; font-size: 29px; font-weight: 650; letter-spacing: -1px; color: var(--bb-text-strong); }
+.bb-root .bb-crm h2 { margin: 16px 0 4px; font-size: 19px; font-weight: 650; }
+.bb-root .bb-crm h3 { margin: 0 0 12px; font-size: 15px; font-weight: 650; }
+.bb-root .bb-crm p { line-height: 1.6; }
+.bb-root .bb-crmmuted { margin: 0; color: var(--bb-label); font-size: 13px; }
+.bb-root .bb-crmhead { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+.bb-root .bb-crmstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0; }
+.bb-root .bb-crmstat, .bb-root .bb-crmcard { border: 1px solid #e5e7e2; border-radius: 12px; background: #fff; padding: 18px; }
+.bb-root .bb-crmstat span { font-size: 13px; color: var(--bb-label); }
+.bb-root .bb-crmstat strong { display: block; margin: 8px 0 0; font-size: 25px; font-weight: 650; }
+.bb-root .bb-crmtools { display: flex; gap: 12px; align-items: center; margin: 22px 0 12px; }
+.bb-root .bb-crmtools input, .bb-root .bb-crmtools select { padding: 10px 12px; border: 1px solid #dedfd9; border-radius: 8px; background: #fff; color: var(--bb-text); font: inherit; }
+.bb-root .bb-crmtools input { flex: 1; max-width: 360px; }
+.bb-root .bb-crmtablewrap { padding: 0; overflow: auto; }
+.bb-root .bb-crmtable { width: 100%; border-collapse: collapse; text-align: left; }
+.bb-root .bb-crmtable th { padding: 12px; background: #f8f9f6; color: #777; font-size: 12px; font-weight: 500; }
+.bb-root .bb-crmtable td { padding: 15px 12px; border-bottom: 1px solid #eee; }
+.bb-root .bb-crmtable tbody tr { cursor: pointer; }
+.bb-root .bb-crmtable tbody tr:hover, .bb-root .bb-crmtable tbody tr:focus-visible { background: #f7f9f6; outline: none; }
+.bb-root .bb-crmchev { color: #555; font-size: 18px; text-align: right; }
+.bb-root .bb-crmname { display: flex; align-items: center; gap: 11px; }
+.bb-root .bb-crmname strong { display: block; font-size: 15px; }
+.bb-root .bb-crmname small { display: block; font-size: 13px; color: #6b6f6a; }
+.bb-root .bb-crmavatar { flex: 0 0 39px; width: 39px; height: 39px; display: grid; place-items: center; border-radius: 50%; background: #e9efe8; color: #48624c; font-weight: 600; }
+.bb-root .bb-crmavatar.is-big { flex-basis: 64px; width: 64px; height: 64px; font-size: 22px; }
+.bb-root .bb-crmtag { display: inline-block; padding: 5px 9px; border-radius: 20px; background: #edf3ec; color: #48654d; font-size: 12px; }
+.bb-root .bb-crmempty { margin: 0; padding: 30px; color: #777; text-align: center; }
+.bb-root .bb-crmback { margin-bottom: 20px; padding: 4px 0; border: 0; background: transparent; color: #666; font: inherit; cursor: pointer; }
+.bb-root .bb-crmchips, .bb-root .bb-crmactions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bb-root .bb-crmchips { margin-top: 9px; }
+.bb-root .bb-crmtabs { display: flex; gap: 24px; margin: 24px 0; border-bottom: 1px solid #e5e7e2; overflow-x: auto; }
+.bb-root .bb-crmtabs button { padding: 12px 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #777; font: inherit; cursor: pointer; white-space: nowrap; }
+.bb-root .bb-crmtabs button.is-on { border-bottom-color: #42694d; color: #294b35; font-weight: 600; }
+.bb-root .bb-crmworkspace { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(220px, 1fr); gap: 16px; }
+.bb-root .bb-crmstack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.bb-root .bb-crmsectionhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.bb-root .bb-crmsectionhead h3 { margin: 0; }
+.bb-root .bb-crmvisitfacts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 18px 0; padding: 14px 0; border: 1px solid #e7eae5; border-radius: 10px; background: #f7f8f6; }
+.bb-root .bb-crmvisitfacts > div { padding: 0 12px; border-right: 1px solid #e3e7e1; }
+.bb-root .bb-crmvisitfacts > div:last-child { border: 0; }
+.bb-root .bb-crmvisitfacts span { display: block; font-size: 10px; letter-spacing: 1.2px; text-transform: uppercase; color: #818780; font-weight: 650; margin-bottom: 4px; }
+.bb-root .bb-crmvisitfacts strong { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.bb-root .bb-crmcontext { margin: 0 0 14px; padding: 12px 15px; border: 1px solid #dce8dc; border-radius: 9px; background: #f0f5ef; color: #365840; }
+.bb-root .bb-crmcontext p { margin: 3px 0; }
+.bb-root .bb-crmnotes { margin-top: 18px; padding-top: 12px; border-top: 1px solid #e9ebe7; }
+.bb-root .bb-crmnotes p { margin: 0; color: var(--bb-label); }
+.bb-root .bb-crmprofilemetrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.bb-root .bb-crmprofilemetrics strong { font-size: 19px; }
+.bb-root .bb-crmai { background: #f5f8f5; border-color: #dce7dc; }
+.bb-root .bb-crmline { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid #eee; }
+.bb-root .bb-crmline:last-child { border: 0; }
+.bb-root .bb-crmline small { display: block; color: var(--bb-label); font-size: 12px; }
+.bb-root .bb-crmpill { padding: 5px 10px; border: 1px solid #e0e4df; border-radius: 7px; font-size: 12px; white-space: nowrap; }
+.bb-root .bb-crmgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.bb-root .bb-crmmsg { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid #f0f0ee; }
+.bb-root .bb-crmmsg p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bb-root .bb-crmmsg small { color: var(--bb-label); }
+.bb-root .bb-crmmsg .bb-crmavatar { flex-basis: 32px; width: 32px; height: 32px; font-size: 12px; }
+.bb-root .bb-crmcall { margin: 12px 0; padding: 12px; border: 1px solid #e5e7e2; border-radius: 10px; background: #fafaf8; }
+.bb-root .bb-crmcall .bb-crmline { padding: 0 0 6px; border: 0; }
+.bb-root .bb-crmcall audio { width: 100%; margin-top: 6px; }
+.bb-root .bb-crmcomposer { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.bb-root .bb-crmcomposer label { font-size: 12px; color: var(--bb-label); }
+.bb-root .bb-crmcomposer textarea { width: 100%; min-height: 90px; padding: 12px; border: 1px solid #ddd; border-radius: 8px; font: inherit; color: var(--bb-text); background: #fff; }
+@media (max-width: 900px) {
+  .bb-root .bb-crmworkspace, .bb-root .bb-crmgrid, .bb-root .bb-crmstats { grid-template-columns: 1fr; }
+  .bb-root .bb-crmvisitfacts, .bb-root .bb-crmprofilemetrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .bb-root .bb-crm, .bb-root .bb-taskpage { padding: 20px 16px; }
+}

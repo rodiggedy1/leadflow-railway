@@ -315,7 +315,8 @@ function whenLabel(ts: number) {
   return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: "short", day: "numeric", year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric" })}, ${time}`;
 }
 
-export function TeamChatSearchPanel({ onClose, onOpenResult }: { onClose: () => void; onOpenResult: (result: TeamChatSearchResult) => void }) {
+/** `title` / `subtitle`: the Baseboard board shows the panel as the prototype's "Search" side panel (owner, 2026-12-18). */
+export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle }: { onClose: () => void; onOpenResult: (result: TeamChatSearchResult) => void; title?: string; subtitle?: string }) {
   const [query, setQuery] = useState("");
   const [term, setTerm] = useState("");
   useEffect(() => {
@@ -324,7 +325,8 @@ export function TeamChatSearchPanel({ onClose, onOpenResult }: { onClose: () => 
   }, [query]);
   const ready = term.length >= 2;
   const { data: results = [], isFetching, isError } = trpc.opsChat.searchTeamChat.useQuery({ query: term }, { enabled: ready, staleTime: 15_000, trpc: { context: { batch: "none" } } });
-  return <section className="ccc-live-team-search" role="dialog" aria-label="Search team chat">
+  return <section className={`ccc-live-team-search${title ? " is-panel" : ""}`} role="dialog" aria-label="Search team chat">
+    {title && <div className="ccc-live-team-search-title"><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>}
     <header>
       <label><Search /><input autoFocus value={query} maxLength={100} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } }} placeholder="Search team chat…" aria-label="Search team chat" /></label>
       <button type="button" aria-label="Close search" onClick={onClose}><X /></button>

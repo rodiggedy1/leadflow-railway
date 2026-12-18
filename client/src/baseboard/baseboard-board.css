@@ -343,3 +343,26 @@
 .bb-board-threads .group:hover .group-hover\:text-\[\#d4caff\] { color: #315a49; }
 .bb-board-threads button.border-\[\#414146\] { border-color: #deded9; background: #ffffff; color: #242522; }
 .bb-board-threads button.border-\[\#414146\]:hover { border-color: #b9cfc3; background: #f4f4f1; }
+
+/* Search team chat (owner, 2026-12-18: "ugly dark popup - too wide"): the prototype's white Search side panel,
+   350px wide under the utility bar. Same search, same results, same jump to the message. */
+.bb-root .bb-board .ccc-live-team-search.is-panel { position: fixed; z-index: 70; top: 48px; right: 0; bottom: 0; left: auto; width: min(350px, 100vw); max-height: none; padding: 22px; overflow-y: auto; border: 0; border-left: 1px solid #ddd; border-radius: 0; background: #fff; box-shadow: -8px 0 30px rgba(0, 0, 0, .03); color: #292a28; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-title h3 { margin: 0 0 24px; font-size: 19px; font-weight: 650; color: #292a28; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-title p { margin: 0 0 14px; font-size: 16px; color: #292a28; }
+.bb-root .bb-board .ccc-live-team-search.is-panel > header { display: block; padding: 0; border: 0; }
+.bb-root .bb-board .ccc-live-team-search.is-panel label { height: auto; padding: 10px; border: 1px solid #ddd; border-radius: 8px; background: #fff; color: #777; }
+.bb-root .bb-board .ccc-live-team-search.is-panel label:focus-within { border-color: #292a28; }
+.bb-root .bb-board .ccc-live-team-search.is-panel input, .bb-root .bb-board .ccc-live-team-search.is-panel input:focus { height: auto; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: #292a28; font-size: 16px; }
+.bb-root .bb-board .ccc-live-team-search.is-panel > header > button { position: absolute; top: 18px; right: 18px; width: 32px; height: 32px; background: transparent; color: #292a28; border-radius: 8px; }
+.bb-root .bb-board .ccc-live-team-search.is-panel > header > button:hover { background: #eeeeec; }
+.bb-root .bb-board .ccc-live-team-search.is-panel > header > button svg { width: 18px; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-results { padding: 2px 0 0; overflow: visible; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-note { padding: 12px 2px; color: #777; font-size: 14px; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-result { margin: 10px 0; padding: 10px; border: 1px solid #ddd; border-radius: 10px; background: #fff; gap: 4px; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-result:hover,
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-result:focus-visible { background: #f6f6f3; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-where { color: #315a49; font-size: 11px; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-meta strong { color: #292a28; font-size: 14px; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-meta time { color: #888; font-size: 12px; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-team-search-result p { color: #444; font-size: 14px; }
+.bb-root .bb-board .ccc-live-team-search.is-panel .ccc-live-search-hit { background: #e3ecdf; color: inherit; border-radius: 3px; }

@@ -1,12 +1,13 @@
 // Baseboard shell: left sidebar, top utility bar and scrolling content area (prototype v33.2).
-// Read-only: every count comes from an existing query; nothing here changes data except "Sign out", which uses the
-// existing agents.logout endpoint.
+// Read-only: every count comes from an existing query; nothing here changes data except "Sign out" (the existing
+// agents.logout endpoint) and the Notifications "Mark all read" (your own read markers; see BbUtility.tsx).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { trpc } from "@/lib/trpc";
-import NotificationBell from "@/components/NotificationBell";
 import { NAV_ENTRIES } from "@/components/AdminHeader";
 import { BbIcon } from "./BbIcon";
-import { BASEBOARD_SAMPLE_FIGURES, easternIsoDate } from "./metricsToday";
+import { easternIsoDate } from "./metricsToday";
+import { UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtility";
+import { CUSTOMERS_HREF } from "./utilityModel";
 import { PORTRAITS } from "./homeBriefing";
 import {
   AGENT_WORKSPACE_HREF, BB_BOARDS, BB_NAV_ITEMS, COMMAND_CHAT_HREF, HOME_HREF, SETTINGS_HREF, WORKSPACE_NAME,
@@ -76,32 +77,6 @@ function OwnerMenu({ name }: { name: string }) {
           <a role="menuitem" href={AGENT_WORKSPACE_HREF}>Agent workspace</a>
           <hr />
           <button type="button" role="menuitem" disabled={logout.isPending} onClick={() => logout.mutate()}>Sign out</button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function CustomerSearch() {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const ref = useOutsideClose(open, () => setOpen(false));
-  const term = query.trim();
-  const { data } = trpc.opsChat.searchCustomers.useQuery({ query: term }, { ...QUIET, enabled: open && term.length >= 2, staleTime: 30_000 });
-  const results = ((data as { customers?: Array<{ phone: string; name: string; address: string | null }> } | undefined)?.customers ?? []).slice(0, 6);
-  return (
-    <div ref={ref}>
-      <button type="button" className="bb-iconbtn" title="Search" aria-label="Search" aria-expanded={open} onClick={() => setOpen((value) => !value)}><BbIcon name="search" /></button>
-      {open ? (
-        <div className="bb-menu bb-search-pop" role="dialog" aria-label="Search customers">
-          <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search customers…" aria-label="Search customers" />
-          {term.length >= 2 ? (
-            results.length ? results.map((result) => (
-              <a key={`${result.phone}-${result.name}`} href={`/admin/customer-profile?phone=${encodeURIComponent(result.phone)}&name=${encodeURIComponent(result.name)}`}>
-                {result.name || result.phone}<small>{result.address || result.phone}</small>
-              </a>
-            )) : <p className="bb-search-empty">No matching customers</p>
-          ) : null}
         </div>
       ) : null}
     </div>
@@ -202,13 +177,12 @@ export function BbShell({ active, activeBoard, children, aside }: { active: BbNa
 
       <div className="bb-main">
         <header className="bb-utility">
-          <a className="bb-iconbtn" href="/admin/customer-profile" title="Customers" aria-label="Customers"><BbIcon name="customers" /></a>
-          <a className="bb-iconbtn" href={COMMAND_CHAT_HREF} title="Tasks and approvals (sample count)" aria-label="Tasks and approvals">
-            <BbIcon name="tasks" /><span className="bb-count-bubble">{BASEBOARD_SAMPLE_FIGURES.taskBadge}</span>
-          </a>
-          <CustomerSearch />
-          {/* Same notification bell the old Metrics header showed, with the same setting (enabled=false). */}
-          <div className="bb-bell-slot" title="Notifications"><NotificationBell enabled={false} /></div>
+          {/* Prototype utility bar (owner, 2026-12-18): Customers page, Tasks page with the real open-task count,
+              the Search side panel and the Notifications popover. */}
+          <a className="bb-iconbtn" href={CUSTOMERS_HREF} title="Customers" aria-label="Customers"><BbIcon name="customers" /></a>
+          <UtilityTasksLink />
+          <UtilitySearch />
+          <UtilityNotifications myName={myName} />
         </header>
         <div className="bb-feed">{children}</div>
       </div>

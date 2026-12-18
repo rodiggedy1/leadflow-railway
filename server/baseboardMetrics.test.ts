@@ -147,9 +147,11 @@ describe("Baseboard Metrics page", async () => {
       "agents.me", "leads.getUnansweredCsCount", "leadflowJobs.dashboardOverview", "gmail.getUnreadCount",
       "missedCalls.getPendingCount", "opsChat.getUnreadCounts", "opsChat.directMessageInbox", "opsChat.getAgentStatusList",
       "opsChat.searchCustomers", "bookings.todayStats", "metrics.getOverview", "metrics.getAiAlerts",
+      // Utility bar (owner, 2026-12-18): open-task count and the Notifications popover (all existing read-only queries).
+      "claudeCustomerTasks.list", "opsChat.getMyProfile", "opsChat.listChannelMessages", "opsChat.listActiveThreads", "opsChat.getAllAgentPhotoMap",
     ]));
-    // Only the existing Sign out endpoint is prepared (it runs only when clicked).
-    expect(new Set(mutations)).toEqual(new Set(["agents.logout"]));
+    // Only Sign out and Notifications' "Mark all read" (the caller's own thread read markers) are prepared; both run only when clicked.
+    expect(new Set(mutations)).toEqual(new Set(["agents.logout", "opsChat.markAllActiveThreadsRead"]));
   });
 
   it("shows real sidebar counts and Command Chat boards and direct messages", () => {
@@ -157,7 +159,10 @@ describe("Baseboard Metrics page", async () => {
     expect(html).toMatch(/href="\/admin\/emails-board" class="bb-nav"[^>]*>.*?<span class="bb-nav-count">2<\/span>/);
     expect(text).toContain("urgent");
     expect(text).toContain("Invented Person");
-    expect(html).toContain('data-bell="existing"');
+    // The old bell never loaded anything (its query was switched off); the prototype Notifications button replaces it.
+    expect(html).toContain('aria-label="Notifications');
+    expect(html).toContain('href="/admin/tasks"');
+    expect(html).toContain('href="/admin/customers"');
   });
 
   it("keeps every destination of the old Metrics top menu reachable", async () => {
