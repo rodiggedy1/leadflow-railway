@@ -44,18 +44,29 @@
 .bb-root .bb-inv-hint { margin: 0 0 12px; color: #777b76; font-size: 12px; }
 
 /* Table (prototype .ivtable). */
-.bb-root .bb-inv-tablewrap { border: 1px solid #e4e5e1; border-radius: 12px; overflow: auto; background: #ffffff; }
-.bb-root .bb-inv-table { border-collapse: collapse; width: 100%; white-space: nowrap; text-align: left; font-size: 13px; }
-.bb-root .bb-inv-table th { background: #f8f9f7; color: #777b76; font-size: 11px; font-weight: 600; padding: 13px 15px; }
-.bb-root .bb-inv-table td { padding: 14px 15px; border-top: 1px solid #eceeea; color: #3c403c; }
+.bb-root .bb-inv-tablewrap { border: 1px solid #e4e5e1; border-radius: 12px; overflow: hidden; background: #ffffff; }
+.bb-root .bb-inv-table { border-collapse: collapse; width: 100%; table-layout: fixed; text-align: left; font-size: 14px; }
+.bb-root .bb-inv-table .c-num { width: 15%; }
+.bb-root .bb-inv-table .c-cust { width: auto; }
+.bb-root .bb-inv-table .c-date { width: 14%; }
+.bb-root .bb-inv-table .c-status { width: 12%; }
+.bb-root .bb-inv-table .c-amt { width: 12%; }
+.bb-root .bb-inv-table .c-chev { width: 40px; }
+.bb-root .bb-inv-table th { background: #f8f9f7; color: #777b76; font-size: 12px; font-weight: 600; padding: 15px 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bb-root .bb-inv-table td { padding: 18px 16px; border-top: 1px solid #eceeea; color: #3c403c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .bb-root .bb-inv-table .num { text-align: right; }
 .bb-root .bb-inv-table .strong { font-weight: 600; color: #252624; }
-.bb-root .bb-inv-table .chev { color: #a0a49f; width: 24px; }
+.bb-root .bb-inv-table .chev { color: #a0a49f; text-align: center; padding-left: 0; padding-right: 12px; }
 .bb-root .bb-inv-table tbody tr[role="button"] { cursor: pointer; }
 .bb-root .bb-inv-table tbody tr[role="button"]:hover, .bb-root .bb-inv-table tbody tr[role="button"]:focus-visible { background: #f8faf7; outline: none; }
-.bb-root .bb-inv-person { display: flex; align-items: center; gap: 10px; }
-.bb-root .bb-inv-person b { font-size: 13px; font-weight: 600; color: #252624; }
-.bb-root .bb-inv-avatar { width: 32px; height: 32px; border-radius: 50%; background: #e8ede5; color: #526c57; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; flex: none; }
+.bb-root .bb-inv-numcell b { font-weight: 650; color: #252624; }
+.bb-root .bb-inv-due { display: block; margin-top: 3px; font-size: 11px; font-weight: 500; color: #8a6a2a; }
+.bb-root .bb-inv-person { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.bb-root .bb-inv-person-text { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.bb-root .bb-inv-person b, .bb-root .bb-inv-person small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-inv-person b { font-size: 14px; font-weight: 600; color: #252624; }
+.bb-root .bb-inv-person small { font-size: 12px; color: #777b76; }
+.bb-root .bb-inv-avatar { width: 34px; height: 34px; border-radius: 50%; background: #e8ede5; color: #526c57; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; flex: none; }
 .bb-root .bb-inv-empty-cell { padding: 35px !important; text-align: center; color: #777b76 !important; }
 .bb-root .bb-inv-more { margin-top: 12px; }
 
@@ -155,7 +166,16 @@
   .bb-root .bb-inv-stats article:nth-child(-n+2) { border-bottom: 1px solid #e5e6e2; }
   .bb-root .bb-inv-stats strong { font-size: 22px; }
 }
+@media (max-width: 760px) {
+  .bb-root .bb-inv-table .hide-sm, .bb-root .bb-inv-table col.c-date { display: none; }
+  .bb-root .bb-inv-table .c-num { width: 30%; }
+  .bb-root .bb-inv-table .c-status { width: 22%; }
+  .bb-root .bb-inv-table .c-amt { width: 22%; }
+}
 @media (max-width: 560px) {
+  .bb-root .bb-inv-table td, .bb-root .bb-inv-table th { padding-left: 10px; padding-right: 10px; }
+  .bb-root .bb-inv-table .c-chev { width: 24px; }
+  .bb-root .bb-inv-avatar { display: none; }
   .bb-root .bb-inv-search, .bb-root .bb-inv-searchfield { width: 100%; }
   .bb-root .bb-inv-searchfield input { width: 100%; }
   .bb-root .bb-inv-fields { grid-template-columns: minmax(0, 1fr); }

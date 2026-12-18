@@ -12,8 +12,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, Copy, Download, ExternalLink, FileText, Loader2, LockKeyhole, Plus, RefreshCw, Search, X } from "lucide-react";
 import { BbShell } from "@/baseboard/BbShell";
 import {
-  INVOICE_TABS, boardInvoiceStatus, clientMatchDetail, dateRangeShortcut, easternToday, filterInvoices, invoiceInitials,
-  invoiceStats, statusBadgeClass, tabCount, type InvoiceClientMatch, type InvoiceTab,
+  INVOICE_TABS, boardInvoiceStatus, clientMatchDetail, customerSubtitle, dateRangeShortcut, easternToday, filterInvoices, invoiceInitials,
+  invoiceStats, shortInvoiceNumber, statusBadgeClass, tabCount, type InvoiceBoardDetail, type InvoiceClientMatch, type InvoiceTab,
 } from "@/baseboard/invoicesBoard";
 import { API, day, money, request, serviceBalance, validDate, type IssuedResult, type LookupResult } from "@/baseboard/invoiceApi";
 import {
@@ -425,6 +425,8 @@ export default function BaseboardInvoices() {
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
   const [groupOpen, setGroupOpen] = useState(false);
+  const [details, setDetails] = useState<Map<number, InvoiceBoardDetail>>(() => new Map());
+  const asked = useRef(new Set<number>());
   const mounted = useRef(false);
   const currentRequest = useRef<AbortController | null>(null);
   const today = easternToday();
@@ -448,6 +450,18 @@ export default function BaseboardInvoices() {
     mounted.current = true; void find("");
     return () => { mounted.current = false; currentRequest.current?.abort(); };
   }, [find]);
+
+  // Issue date and service name for the rows on screen (read-only, 50 at a time). A failed read only leaves them blank.
+  useEffect(() => {
+    const missing = rows.map(row => row.id).filter(id => !asked.current.has(id));
+    for (let start = 0; start < missing.length; start += 50) {
+      const ids = missing.slice(start, start + 50);
+      ids.forEach(id => asked.current.add(id));
+      void request<{ details: InvoiceBoardDetail[] }>("/admin/board/details", "POST", { ids })
+        .then(data => { if (mounted.current) setDetails(old => { const next = new Map(old); for (const detail of data.details ?? []) next.set(detail.id, detail); return next; }); })
+        .catch(() => { ids.forEach(id => asked.current.delete(id)); });
+    }
+  }, [rows]);
 
   // Typing filters the loaded rows at once; after "Search all" the rows already match the server search.
   const localFilter = query.trim() === (matchedSearch ?? "").trim() ? "" : query;
@@ -486,32 +500,30 @@ export default function BaseboardInvoices() {
             <button type="submit" className="bb-inv-button" disabled={loading}>Search all</button>
           </form>
         </div>
-        <p className="bb-inv-hint">
-          {matchedSearch ? <>Showing every saved invoice matching “{matchedSearch}”. <button type="button" className="bb-inv-link" onClick={clearSearch}>Show recent invoices</button></>
-            : "Showing the most recent invoices. Type to filter them, or press Search all to look through every saved invoice by number, client name, phone or email."}
-        </p>
+        {matchedSearch ? <p className="bb-inv-hint">Showing every saved invoice matching “{matchedSearch}”. <button type="button" className="bb-inv-link" onClick={clearSearch}>Show recent invoices</button></p> : null}
         {error && <p className="bb-inv-error" role="alert">{error}</p>}
 
         <div className="bb-inv-tablewrap">
           <table className="bb-inv-table">
-            <thead><tr><th>Invoice</th><th>Customer</th><th>Service period</th><th>Due date</th><th>Status</th><th className="num">Balance</th><th className="num">Amount</th><th aria-hidden="true"></th></tr></thead>
+            <colgroup><col className="c-num" /><col className="c-cust" /><col className="c-date" /><col className="c-date" /><col className="c-status" /><col className="c-amt" /><col className="c-chev" /></colgroup>
+            <thead><tr><th>Invoice</th><th>Customer</th><th className="hide-sm">Issued</th><th className="hide-sm">Due date</th><th>Status</th><th className="num">Amount</th><th aria-hidden="true"></th></tr></thead>
             <tbody>
-              {loading && !rows.length ? <tr><td colSpan={8} className="bb-inv-empty-cell"><Loader2 size={16} className="bb-inv-spin" /> Loading invoices…</td></tr>
+              {loading && !rows.length ? <tr><td colSpan={7} className="bb-inv-empty-cell"><Loader2 size={16} className="bb-inv-spin" /> Loading invoices…</td></tr>
                 : shown.length ? shown.map(row => {
                   const status = boardInvoiceStatus(row, today);
+                  const detail = details.get(row.id), subtitle = customerSubtitle(detail);
                   return (
                     <tr key={row.id} tabIndex={0} role="button" aria-label={`Open ${row.number} for ${row.clientName}`} onClick={() => setOpenId(row.id)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpenId(row.id); } }}>
-                      <td><b>{row.number}</b></td>
-                      <td><div className="bb-inv-person"><span className="bb-inv-avatar">{invoiceInitials(row.clientName)}</span><b>{row.clientName}</b></div></td>
-                      <td>{savedDay(row.from)} — {savedDay(row.to)}</td>
-                      <td>{savedDay(row.dueDate)}</td>
+                      <td className="bb-inv-numcell" title={row.number}><b>{shortInvoiceNumber(row.number)}</b></td>
+                      <td><div className="bb-inv-person"><span className="bb-inv-avatar">{invoiceInitials(row.clientName)}</span><div className="bb-inv-person-text"><b title={row.clientName}>{row.clientName}</b>{subtitle && <small title={subtitle}>{subtitle}</small>}</div></div></td>
+                      <td className="hide-sm">{detail?.issuedOn ? savedDay(detail.issuedOn) : "—"}</td>
+                      <td className="hide-sm">{savedDay(row.dueDate)}</td>
                       <td><span className={`bb-inv-badge ${statusBadgeClass(status)}`} title={statusLabel(row.status)}>{status}</span></td>
-                      <td className="num">{money(row.balanceCents)}</td>
-                      <td className="num strong">{money(row.amountCents)}</td>
+                      <td className="num strong">{money(row.amountCents)}{row.balanceCents > 0 && row.paidCents > 0 && <small className="bb-inv-due">{money(row.balanceCents)} due</small>}</td>
                       <td className="chev">›</td>
                     </tr>
                   );
-                }) : <tr><td colSpan={8} className="bb-inv-empty-cell">{matchedSearch !== null && !rows.length ? (matchedSearch ? "No matching invoices." : "No invoices yet. Create one with Group invoice.") : "No invoices match your filters."}</td></tr>}
+                }) : <tr><td colSpan={7} className="bb-inv-empty-cell">{matchedSearch !== null && !rows.length ? (matchedSearch ? "No matching invoices." : "No invoices yet. Create one with Group invoice.") : "No invoices match your filters."}</td></tr>}
             </tbody>
           </table>
         </div>

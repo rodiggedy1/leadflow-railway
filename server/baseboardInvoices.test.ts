@@ -9,10 +9,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { Pool } from "mysql2/promise";
 import { BB_NAV_ITEMS } from "../client/src/baseboard/shellModel";
 import {
-  boardInvoiceStatus, clientMatchDetail, dateRangeShortcut, displayPhone, easternToday, filterInvoices, invoiceInitials,
-  invoiceStats, tabCount,
+  boardInvoiceStatus, clientMatchDetail, customerSubtitle, dateRangeShortcut, displayPhone, easternToday, filterInvoices, invoiceInitials,
+  invoiceStats, shortInvoiceNumber, tabCount,
 } from "../client/src/baseboard/invoicesBoard";
 import { clientSearchWords, groupInvoiceClients, likeLiteral, searchInvoiceClients } from "./payableInvoiceClientSearch";
+import { boardDetailFromRow, easternDay, readInvoiceBoardDetails } from "./payableInvoiceBoardDetails";
 import { INVOICE_API, registerPayableInvoiceRoutes } from "./payableInvoiceRoutes";
 import type { PayableInvoiceService } from "./payableInvoiceService";
 import type { InvoiceExistingSummary } from "../shared/payableInvoice";
@@ -79,6 +80,8 @@ describe("Baseboard Invoices page", () => {
     expect(page).not.toContain("Numbers above cover the invoices shown.");
     expect(page).not.toContain("Classic invoice builder");
     expect(CSS).not.toContain("bb-inv-foot-note");
+    expect(page).not.toContain("Showing the most recent invoices.");
+    expect(page).toContain("Show recent invoices</button>");
   });
 
   it("the sidebar's Invoices link opens the new page", () => {
@@ -198,5 +201,77 @@ describe("Group invoice — find a client by name (read-only)", () => {
     }
     expect((await inject(server, `${INVOICE_API}/admin/clients/search?name=Avery`, { name: "Avery" }, ORIGIN)).status).toBe(400);
     expect(clientSearch).not.toHaveBeenCalled();
+  });
+});
+
+describe("Invoices list — prototype columns (owner, 2026-12-18)", () => {
+  const PAGE = read("client/src/pages/BaseboardInvoices.tsx");
+
+  it("shows Invoice, Customer, Issued, Due date, Status and Amount, with no sideways scroll", () => {
+    expect(PAGE).toContain("<th>Invoice</th><th>Customer</th><th className=\"hide-sm\">Issued</th><th className=\"hide-sm\">Due date</th><th>Status</th><th className=\"num\">Amount</th>");
+    expect(PAGE).not.toContain("<th>Service period</th>");
+    expect(CSS).toContain(".bb-root .bb-inv-tablewrap { border: 1px solid #e4e5e1; border-radius: 12px; overflow: hidden;");
+    expect(CSS).toContain("table-layout: fixed;");
+  });
+
+  it("shortens long saved invoice numbers and keeps other numbers as they are", () => {
+    expect(shortInvoiceNumber("INV-b243cbf1-b22b-4e8a-843e-b0e84397dbd5")).toBe("INV-B243CBF1");
+    expect(shortInvoiceNumber("INV-1042")).toBe("INV-1042");
+    expect(PAGE).toContain("title={row.number}><b>{shortInvoiceNumber(row.number)}</b>");
+  });
+
+  it("puts the service under the customer's name", () => {
+    expect(customerSubtitle({ id: 1, issuedOn: "2026-12-17", service: "Recurring cleaning", serviceCount: 3 })).toBe("Recurring cleaning");
+    expect(customerSubtitle({ id: 1, issuedOn: "2026-12-17", service: null, serviceCount: 4 })).toBe("4 services");
+    expect(customerSubtitle({ id: 1, issuedOn: "2026-12-17", service: null, serviceCount: 1 })).toBe("1 service");
+    expect(customerSubtitle(undefined)).toBe("");
+  });
+
+  it("reads the issue date in Eastern time and one service name only when all lines match", () => {
+    expect(easternDay(Date.UTC(2026, 11, 18, 3, 0))).toBe("2026-12-17");
+    expect(easternDay(0)).toBe("");
+    expect(boardDetailFromRow({ id: 7, createdAtMs: Date.UTC(2026, 11, 17, 15), lineCount: 3, kinds: 1, firstDescription: "Deep cleaning" }))
+      .toEqual({ id: 7, issuedOn: "2026-12-17", service: "Deep cleaning", serviceCount: 3 });
+    expect(boardDetailFromRow({ id: 8, createdAtMs: Date.UTC(2026, 11, 17, 15), lineCount: 4, kinds: 2, firstDescription: "Deep cleaning" }).service).toBeNull();
+  });
+
+  it("only reads: one SELECT with the IDs as values", async () => {
+    const execute = vi.fn().mockResolvedValue([[]]);
+    await readInvoiceBoardDetails(async () => ({ execute }) as unknown as Pool, [5, 4, 5]);
+    expect(execute).toHaveBeenCalledTimes(1);
+    const [sql, values] = execute.mock.calls[0];
+    expect(sql.trim()).toMatch(/^SELECT /);
+    expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE)\b/i);
+    expect(sql).toContain("WHERE i.id IN (?, ?)");
+    expect(sql).not.toMatch(/tokenHash|clientEmail|clientPhone|requestId/);
+    expect(values).toEqual([5, 4]);
+  });
+
+  const ORIGIN = "https://invoice.example.test";
+  const app = (isAdmin = true) => {
+    const boardDetails = vi.fn().mockResolvedValue({ details: [{ id: 5, issuedOn: "2026-12-17", service: "Standard cleaning", serviceCount: 1 }] });
+    const service = { lookup: vi.fn(), issue: vi.fn(), markAlreadyPaid: vi.fn() };
+    const server = express();
+    registerPayableInvoiceRoutes(server, { origin: ORIGIN, admin: async () => isAdmin ? 17 : false, service: service as unknown as PayableInvoiceService, paymentsReady: true, boardDetails });
+    return { server, boardDetails, service };
+  };
+
+  it("the details route is admin-only, same-site only and checks its input", async () => {
+    const path = `${INVOICE_API}/admin/board/details`;
+    const signedOut = app(false);
+    expect((await inject(signedOut.server, path, { ids: [5] }, ORIGIN)).status).toBe(403);
+    expect((await inject(signedOut.server, path, { ids: [5] }, "https://other.example.test")).status).toBe(403);
+    expect(signedOut.boardDetails).not.toHaveBeenCalled();
+    const ok = app();
+    const response = await inject(ok.server, path, { ids: [5] }, ORIGIN);
+    expect(response.status).toBe(200);
+    expect(ok.boardDetails).toHaveBeenCalledWith([5]);
+    expect(response.body.details[0].service).toBe("Standard cleaning");
+    expect(response.headers["cache-control"]).toBe("no-store");
+    for (const body of [{ ids: [] }, { ids: [0] }, { ids: [1.5] }, { ids: Array.from({ length: 51 }, (_, i) => i + 1) }, { ids: [5], extra: 1 }, {}]) {
+      expect((await inject(ok.server, path, body, ORIGIN)).status).toBe(400);
+    }
+    expect(ok.boardDetails).toHaveBeenCalledTimes(1);
+    expect(ok.service.issue).not.toHaveBeenCalled();
   });
 });

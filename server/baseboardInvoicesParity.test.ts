@@ -66,6 +66,7 @@ const CHECKLIST: Array<[string, Array<[string, string]>]> = [
   ["Number cards: outstanding, overdue, paid and under review", [[PAGE, "invoiceStats(rows, today)"], [RULES, "label: \"Outstanding\""], [RULES, "label: \"Overdue\""], [RULES, "label: \"Paid\""], [RULES, "label: \"Under review\""]]],
   ["Status tabs and instant search box", [[PAGE, "INVOICE_TABS.map(name =>"], [PAGE, "filterInvoices(rows, tab, localFilter, today)"], [PAGE, "placeholder=\"Search invoices…\""]]],
   ["Saved invoice: download PDF", [[PAGE, "href={`${API}/admin/${invoice.id}/pdf`}"]]],
+  ["Invoice list in the prototype's columns: invoice, customer with service, issued, due date, status, amount", [[PAGE, "<th>Invoice</th><th>Customer</th><th className=\"hide-sm\">Issued</th>"], [PAGE, "customerSubtitle(detail)"], [PAGE, "\"/admin/board/details\""], [RULES, "export function shortInvoiceNumber"]]],
 ];
 
 describe("Baseboard Invoices — no lost functions (PARITY.md)", () => {
@@ -93,10 +94,10 @@ describe("Baseboard Invoices — no lost functions (PARITY.md)", () => {
     expect(PAGE).not.toMatch(/(const|function) (money|request|validDate|serviceBalance|existingInvoiceAmounts)\b/);
   });
 
-  it("calls only the existing invoice API paths plus the read-only client name search", () => {
+  it("calls only the existing invoice API paths plus the read-only client name search and list details", () => {
     const paths = [...PAGE.matchAll(/request<[^(]*>\((["`])(\/admin\/[^"`]*)\1/g)].map((m) => m[2]).sort();
     expect(paths).toEqual([
-      "/admin/${issued.invoice.id}/send", "/admin/clients/search", "/admin/existing/${id}", "/admin/existing/${id}/mark-paid",
+      "/admin/${issued.invoice.id}/send", "/admin/board/details", "/admin/clients/search", "/admin/existing/${id}", "/admin/existing/${id}/mark-paid",
       "/admin/existing/search", "/admin/issue", "/admin/lookup", "/admin/mark-paid", "/admin/status",
     ].sort());
     expect(PAGE).not.toMatch(/trpc\./);

@@ -15,9 +15,10 @@ import { invoiceConfiguration, invoiceRuntimeOrigin } from "./payableInvoiceConf
 export { invoiceRuntimeOrigin } from "./payableInvoiceConfig";
 import { invoiceExistingSearchSchema, invoiceExistingMarkPaidSchema } from "../shared/payableInvoice";
 import { invoiceClientSearchSchema, searchInvoiceClients, type InvoiceClientSearchResult } from "./payableInvoiceClientSearch";
+import { invoiceBoardDetailsSchema, readInvoiceBoardDetails, type InvoiceBoardDetailsResult } from "./payableInvoiceBoardDetails";
 
 export const INVOICE_API = "/api/payable-invoices";
-type Options = { service?: PayableInvoiceService; admin?: (req: Request) => Promise<boolean | number>; origin?: string; stripe?: () => Stripe; webhookSecret?: string; paymentsReady?: boolean; outbox?: InvoiceMailOutbox; send?: typeof sendPayableInvoiceEmail; clientSearch?: (name: string) => Promise<InvoiceClientSearchResult> };
+type Options = { service?: PayableInvoiceService; admin?: (req: Request) => Promise<boolean | number>; origin?: string; stripe?: () => Stripe; webhookSecret?: string; paymentsReady?: boolean; outbox?: InvoiceMailOutbox; send?: typeof sendPayableInvoiceEmail; clientSearch?: (name: string) => Promise<InvoiceClientSearchResult>; boardDetails?: (ids: number[]) => Promise<InvoiceBoardDetailsResult> };
 
 async function activeAdmin(req: Request): Promise<number | false> {
   const session = await getAgentFromRequest(req);
@@ -117,6 +118,13 @@ export function registerPayableInvoiceRoutes(app: Express, options: Options = {}
     const parsed = invoiceClientSearchSchema.safeParse(req.body);
     if (!parsed.success) return void res.status(400).json({ success: false, error: "INVALID_INPUT", message: "Enter at least two letters of the client's name." });
     try { res.json(await (options.clientSearch ?? (name => searchInvoiceClients(pool, name)))(parsed.data.name)); } catch (error) { fail(res, error); }
+  });
+  // Invoices board (owner, 2026-12-18): read-only issue date and service name for the invoices the list shows.
+  router.post("/admin/board/details", async (req, res) => {
+    if (!requireOrigin(req, res)) return;
+    const parsed = invoiceBoardDetailsSchema.safeParse(req.body);
+    if (!parsed.success) return void res.status(400).json({ success: false, error: "INVALID_INPUT", message: "Enter up to 50 saved invoice IDs." });
+    try { res.json(await (options.boardDetails ?? (ids => readInvoiceBoardDetails(pool, ids)))(parsed.data.ids)); } catch (error) { fail(res, error); }
   });
   router.get("/admin/existing/:id", async (req, res) => {
     if (!/^[1-9]\d*$/.test(req.params.id) || !Number.isSafeInteger(Number(req.params.id))) return void res.status(400).json({ success: false, error: "INVALID_INPUT", message: "Choose a saved invoice." });

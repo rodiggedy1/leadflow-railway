@@ -361,7 +361,7 @@ ledger), and this page shows them.
 
 **Replaces:** the invoice workspace the sidebar used to open (`/admin/invoices/collect`, `InvoiceCollection.tsx` and
 `components/invoices/ExistingInvoicePanel.tsx`). The sidebar's Invoices link now opens this page. The old workspace and
-the invoice templates page (`/admin/invoices`) are unchanged and still work; both are linked from the new page.
+the invoice templates page (`/admin/invoices`) are unchanged and still work at their addresses.
 **Data:** the same payable-invoice API (`/api/payable-invoices/admin/*`) with the same request bodies. The list and the
 invoice popup use the saved-invoice calls (`existing/search`, `existing/:id`, `existing/:id/mark-paid`). The
 **Group invoice** popup is the old "One invoice. Every service date." builder (`lookup`, `mark-paid`, `issue`,
@@ -371,7 +371,8 @@ request helpers are word-for-word copies in `baseboard/invoiceApi.ts`, because `
 tests (`payableInvoiceExistingUi.test.ts`); the parity test fails if a copy stops matching the original.
 **New on the server (read-only):** `POST /admin/clients/search` finds clients by name in LeadFlow jobs and bookings and
 returns each client's phone and email, which then go through the unchanged `lookup` step. Admin login and the same-site
-check apply, as for every other invoice action. No database changes.
+check apply, as for every other invoice action. `POST /admin/board/details` returns, for up to 50 invoices the list is
+showing, the day each was issued (Eastern time) and its service name; it is one SELECT. No database changes.
 **Tests:**
 - `server/baseboardInvoicesParity.test.ts`
 - `server/baseboardInvoices.test.ts`: route, sidebar link, status/tab/number-card rules, date shortcuts, the name search
@@ -399,6 +400,7 @@ In this section "Kept" means: on the old invoice workspace and still on the new 
 | Number cards: outstanding, overdue, paid and under review | Added |
 | Status tabs and instant search box | Added |
 | Saved invoice: download PDF | Added |
+| Invoice list in the prototype's columns: invoice, customer with service, issued, due date, status, amount | Added |
 
 ### Removed at the owner's request (2026-12-18)
 
