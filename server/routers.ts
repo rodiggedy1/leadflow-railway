@@ -84,6 +84,7 @@ import { paymentRecoveryRouter } from "./paymentRecoveryRouter";
 import { customerPortalRouter } from "./customerPortalRouter";
 import { applicantPortalRouter } from "./applicantPortalRouter";
 import { leadflowJobsRouter } from "./leadflowJobsRouter";
+import { applyCsInboxPage, csInboxPageInput } from "./csInboxPage";
 import { NON_LEAD_SOURCES } from '../shared/leadSources';
 import { computeSessionSummary } from './sessionSummary';
 import { responseTemplatesRouter } from './responseTemplatesRouter';
@@ -3208,7 +3209,9 @@ When the customer gives you their address, ALWAYS confirm it back verbatim befor
      * Accessible to all agents and admins.
      */
     listCsInbox: opsChatProcedure
-      .input(z.object({ showResolved: z.boolean().optional().default(false) }))
+      // `page` is only sent by the Baseboard Inbox (newest 50, load more, search everything). Without it the full
+      // list is returned exactly as before.
+      .input(z.object({ showResolved: z.boolean().optional().default(false), page: csInboxPageInput.optional() }))
       .query(async ({ input }) => {
         const _totalStart = performance.now();
 
@@ -3378,7 +3381,7 @@ When the customer gives you their address, ALWAYS confirm it back verbatim befor
           if (!phoneGroups.has(phone)) phoneGroups.set(phone, []);
           phoneGroups.get(phone)!.push(s);
         }
-        const deduped = Array.from(phoneGroups.values()).map((group) => {
+        let deduped = Array.from(phoneGroups.values()).map((group) => {
           if (group.length === 1) return group[0];
           // Pick the single canonical session: the one with the most recent lastMessageTs.
           // All fields come from this one row — no mixing, no hybrid objects.
@@ -3387,6 +3390,7 @@ When the customer gives you their address, ALWAYS confirm it back verbatim befor
           );
         });
         deduped.sort((a, b) => b.lastMsgTs - a.lastMsgTs);
+        if (input.page) deduped = await applyCsInboxPage(db, deduped, preCallMap, input.page);
         const _d4 = performance.now() - _t4;
 
         // ── Stage 4b: cleaner identity lookup — phone → active cleaner profile ──

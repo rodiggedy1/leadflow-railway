@@ -30,6 +30,8 @@ import CsRightPanelTeam from "@/components/CsRightPanelTeam";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
 import { BbShell } from "@/baseboard/BbShell";
+// Faster Inbox (owner, 2026-12-18): newest 50 first, load more, search on the server, instant open from a browser copy.
+import { INBOX_PAGE_SIZE, readInboxCache, writeInboxCache } from "@/baseboard/inboxCache";
 import {
   INBOX_FILTERS, QUOTE_BASE_PRICE, QUOTE_BATH_OPTIONS, QUOTE_BATH_PRICE, QUOTE_EXTRA_KEYS, QUOTE_SERVICE_SURCHARGES, QUOTE_SERVICE_TYPES,
   callDurationLabel, customerPortraitFor, dayLabel, getLane, imageMediaUrls, isActiveConversation, isTeamMember, isVideoMedia,
@@ -196,6 +198,9 @@ export default function Inbox() {
   const [selected, setSelected] = useState<LiveConversation | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("All messages");
+  const [limit, setLimit] = useState(INBOX_PAGE_SIZE);
+  const [serverSearch, setServerSearch] = useState("");
+  const [cached] = useState(() => readInboxCache<Record<string, unknown>>());
   const [showNewMessage, setShowNewMessage] = useState(false);
   const [compose, setCompose] = useState("");
   const [composeMode, setComposeMode] = useState<"reply" | "note">("reply");
@@ -223,10 +228,25 @@ export default function Inbox() {
   const threadRef = useRef<HTMLDivElement>(null);
   const composeRef = useRef<HTMLTextAreaElement>(null);
 
-  const { data: rawRows, refetch: refetchInbox, isLoading: inboxLoading } = trpc.leads.listCsInbox.useQuery(
-    { showResolved: true },
-    { staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 5_000 },
+  // Search runs on the server (every saved conversation), a moment after typing stops.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setServerSearch(search.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const view = filter === "Resolved" ? "resolved" as const : "active" as const;
+  useEffect(() => { setLimit(INBOX_PAGE_SIZE); }, [view, serverSearch]);
+  const listInput = useMemo(() => ({ showResolved: true, page: { limit, view, ...(serverSearch ? { search: serverSearch } : {}) } }), [limit, view, serverSearch]);
+  const isDefaultList = view === "active" && !serverSearch && limit === INBOX_PAGE_SIZE;
+  // Live updates (useOpsStream below) refresh the list as messages arrive; this 30-second check is only a backup.
+  const { data: rawRows, refetch: refetchInbox, isLoading: inboxLoading, isFetching: inboxFetching, isPlaceholderData: inboxPlaceholder } = trpc.leads.listCsInbox.useQuery(
+    listInput,
+    {
+      staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 30_000,
+      placeholderData: previous => previous,
+      ...(isDefaultList && cached ? { initialData: cached.rows as never, initialDataUpdatedAt: cached.savedAt } : {}),
+    },
   );
+  const hasMore = (rawRows?.length ?? 0) >= limit;
   const { data: agentPhotoMapData } = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, {
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
@@ -234,7 +254,7 @@ export default function Inbox() {
   const agentPhotoMap = agentPhotoMapData?.photos ?? {};
   const phoneBatches = useMemo(() => batchCsInboxPhonesForNameLookup(rawRows?.map(row => row.leadPhone)), [rawRows]);
   const nameCache = useRef(new Map<string, { expires: number; names: Record<string, string> }>());
-  const [names, setNames] = useState<Record<string, string>>({});
+  const [names, setNames] = useState<Record<string, string>>(() => cached?.names ?? {});
   const mmsLightboxUrl = mmsLightbox ? mediaDisplayUrl(mmsLightbox.urls[mmsLightbox.index]) : null;
   const closeMmsLightbox = () => setMmsLightbox(null);
   const previousMmsPhoto = () => setMmsLightbox(current => current && current.index > 0 ? { ...current, index: current.index - 1 } : current);
@@ -263,6 +283,10 @@ export default function Inbox() {
   }, [phoneBatches, utils]);
 
   const conversations = useMemo(() => (rawRows ?? []).map(row => toConversation(row as unknown as Record<string, unknown>, names)), [rawRows, names]);
+  // Keep the browser copy of the default list fresh (only after a real server answer, never the copy itself).
+  useEffect(() => {
+    if (isDefaultList && rawRows && !inboxFetching && rawRows !== (cached?.rows as unknown)) writeInboxCache(rawRows, names);
+  }, [isDefaultList, rawRows, names, inboxFetching, cached]);
   useEffect(() => { selectedIdRef.current = selected?.id ?? null; selectedRef.current = selected; autoDraftSessionIdRef.current = selected?.id ?? null; }, [selected]);
   useEffect(() => {
     if (!selected) return;
@@ -275,12 +299,14 @@ export default function Inbox() {
     if (selectedIdRef.current) void utils.leads.getCsConversation.invalidate({ sessionId: selectedIdRef.current });
   } }, { label: "SmsExactLive" });
 
+  // The server already searched everything for `serverSearch`; filter on screen only while typing or waiting for its answer.
+  const matchesLocalSearch = (conversation: LiveConversation) => (search.trim() === serverSearch && !inboxPlaceholder) || matchesSearch(conversation, search);
   const now = Date.now();
   const activeConversations = useMemo(() => conversations.filter(isActiveConversation), [conversations]);
   // Same lookup the old board made: the conversations on screen, capped at 800.
   const activeCardSessionIds = useMemo(
-    () => Array.from(new Set(conversations.filter(conversation => (filter === "Resolved" ? !isActiveConversation(conversation) : isActiveConversation(conversation)) && matchesSearch(conversation, search)).map(conversation => conversation.id))).sort((a, b) => a - b).slice(0, 800),
-    [conversations, filter, search],
+    () => Array.from(new Set(conversations.filter(conversation => (filter === "Resolved" ? !isActiveConversation(conversation) : isActiveConversation(conversation)) && matchesLocalSearch(conversation)).map(conversation => conversation.id))).sort((a, b) => a - b).slice(0, 800),
+    [conversations, filter, search, serverSearch, inboxPlaceholder],
   );
   const lastAgentNames = trpc.leads.getCsInboxLastAgents.useQuery(
     { sessionIds: activeCardSessionIds },
@@ -288,12 +314,12 @@ export default function Inbox() {
   );
   const lastAgentNameBySessionId = (lastAgentNames.data ?? {}) as Record<number, string | null | undefined>;
   const rows = useMemo(() => sortConversations(conversations.filter(conversation =>
-    matchesSearch(conversation, search) && matchesFilter(conversation, filter, now, lastAgentNameBySessionId[conversation.id], Boolean(lastAgentNames.data)),
+    matchesLocalSearch(conversation) && matchesFilter(conversation, filter, now, lastAgentNameBySessionId[conversation.id], Boolean(lastAgentNames.data)),
   // `now` changes every render; the list refreshes with the 5-second inbox poll like the old board.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  )), [conversations, search, filter, lastAgentNames.data]);
+  )), [conversations, search, serverSearch, inboxPlaceholder, filter, lastAgentNames.data]);
 
-  const syncQuoOutbound = trpc.opsChat.syncCsOutboundMessages.useMutation({ onSuccess: (_result, variables) => { void utils.leads.listCsInbox.invalidate({ showResolved: true }); void utils.leads.getCsConversation.invalidate({ sessionId: variables.sessionId }); } });
+  const syncQuoOutbound = trpc.opsChat.syncCsOutboundMessages.useMutation({ onSuccess: (_result, variables) => { void utils.leads.listCsInbox.invalidate(); void utils.leads.getCsConversation.invalidate({ sessionId: variables.sessionId }); } });
   useEffect(() => {
     if (!selected || !selected.phone.trim()) return;
     syncQuoOutbound.mutate({ sessionId: selected.id, leadPhone: selected.phone });
@@ -337,7 +363,7 @@ export default function Inbox() {
     onSuccess: (_result, variables) => {
       setCompose("");
       const timestamp = Date.now();
-      utils.leads.listCsInbox.setData({ showResolved: true }, old => old?.map(row => {
+      utils.leads.listCsInbox.setData(listInput, old => old?.map(row => {
         if (row.id !== variables.sessionId) return row;
         const rowWithHistory = row as typeof row & { messageHistory?: string };
         return {
@@ -359,7 +385,7 @@ export default function Inbox() {
   });
   const resolveSession = trpc.leads.resolveSession.useMutation({ onSuccess: (_result, variables) => {
     setResolvingId(variables.sessionId);
-    window.setTimeout(() => { setResolvingId(null); setSelected(null); utils.leads.listCsInbox.setData({ showResolved: true }, old => old?.map(row => row.id === variables.sessionId ? ({ ...row, csResolvedAt: new Date() } as unknown as typeof row) : row)); void utils.leads.getUnansweredCsCount.invalidate(); }, 900);
+    window.setTimeout(() => { setResolvingId(null); setSelected(null); utils.leads.listCsInbox.setData(listInput, old => old?.map(row => row.id === variables.sessionId ? ({ ...row, csResolvedAt: new Date() } as unknown as typeof row) : row)); void utils.leads.getUnansweredCsCount.invalidate(); }, 900);
   } });
   const sendCurrent = () => {
     if (!selected || !compose.trim()) return;
@@ -536,7 +562,7 @@ export default function Inbox() {
       <section className={`bb-inbox${selected ? " bb-thread-open" : ""}`}>
         <div className="bb-inbox-heading">
           <div><h1>Inbox</h1><div className="bb-muted">All customer and team conversations</div></div>
-          <div className="bb-inbox-heading-side"><span className="bb-muted">{activeConversations.length} conversations</span><button type="button" className="bb-btn bb-btn-sm" onClick={() => setShowNewMessage(true)}>New message</button></div>
+          <div className="bb-inbox-heading-side"><span className="bb-muted">{activeConversations.length}{hasMore && view === "active" ? "+" : ""} conversations</span><button type="button" className="bb-btn bb-btn-sm" onClick={() => setShowNewMessage(true)}>New message</button></div>
         </div>
         <label className="bb-inbox-search"><span aria-hidden="true">⌕</span><input aria-label="Search conversations" placeholder="Search conversations…" value={search} onChange={event => setSearch(event.target.value)} /></label>
         <div className="bb-inbox-filters" role="tablist" aria-label="Filter conversations">
@@ -561,6 +587,7 @@ export default function Inbox() {
             );
           })}
           {!rows.length && <p className="bb-inbox-empty">{inboxLoading ? "Loading conversations…" : "No conversations"}</p>}
+          {hasMore ? <button type="button" className="bb-btn bb-btn-sm bb-inbox-more" disabled={inboxFetching} onClick={() => setLimit(current => current + INBOX_PAGE_SIZE)}>{inboxFetching ? "Loading…" : "Load more conversations"}</button> : null}
         </div>
       </section>
       {showNewMessage && <NewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void refetchInbox(); }} />}

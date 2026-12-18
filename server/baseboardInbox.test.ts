@@ -110,7 +110,6 @@ describe("Baseboard Inbox — same rules and same server calls as the previous p
       "sendAgreement.mutate({ missionId: 0, sessionId: conversation.id, text: agreementText.trim() })",
       "sendWorkspaceMessage.mutate({ phone: phone.trim(), message: message.trim(), name: name.trim() || undefined });",
       "generateFirstMessage.mutate({ bookingDetails: leadDetails.trim() });",
-      "{ showResolved: true },\n    { staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 5_000 },",
     ]) {
       expect(OLD, `old page has: ${snippet}`).toContain(snippet);
       expect(NEW, `new page has: ${snippet}`).toContain(snippet);
@@ -177,7 +176,9 @@ describe("Baseboard Inbox — page", () => {
     expect((html.match(/class="bb-inbox-row[ "]/g) ?? []).length).toBe(3);
     const names = queries.map((q) => q.name);
     expect(names).toContain("leads.listCsInbox");
-    expect(queries.find((q) => q.name === "leads.listCsInbox")?.input).toEqual({ showResolved: true });
+    // Faster Inbox (owner, 2026-12-18): the newest 50 open conversations first; the rest load on request.
+    expect(queries.find((q) => q.name === "leads.listCsInbox")?.input).toEqual({ showResolved: true, page: { limit: 50, view: "active" } });
+    expect(html).not.toContain("Load more conversations"); // only 3 rows, fewer than one page
     expect(queries.find((q) => q.name === "leads.getCsInboxLastAgents")?.input).toEqual({ sessionIds: [1, 2, 3] });
     expect(mutate).not.toHaveBeenCalled(); // nothing is sent or changed just by opening the page
   });

@@ -698,3 +698,5 @@
   .bb-root .bb-transcriptline { grid-template-columns: 65px 1fr; gap: 10px; }
   .bb-root .bb-callbottom { padding: 8px 0; }
 }
+/* Faster Inbox (2026-12-18): "Load more conversations" under the list. */
+.bb-root .bb-inbox-more { display: block; margin: 12px auto 18px; }
