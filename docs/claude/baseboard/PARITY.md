@@ -19,6 +19,47 @@ Status words:
 
 ---
 
+## MIB Command board (`/admin/boards/mib-command`)
+
+**Replaces:** the middle of Command Chat (`/admin/command-chat`, `CommandChatExactLive.tsx`): the #mib-command channel.
+The sidebar's **mib-command** board opens this page. Command Chat itself is unchanged and still works.
+**How:** the board is Command Chat itself, shown in the Baseboard board layout (`CommandChatExactLive` with
+`layout="board"`). The header numbers, tools, team faces, pins, search, the message feed with every card, the quick
+actions, the typing box, threads, private messages and every pop-up are the same pieces of code Command Chat renders,
+so they save and behave exactly the same. Only the arrangement and the look change (`baseboard-board.css`, light).
+**Data:** exactly Command Chat's lookups and actions; the board adds none.
+**Tests:**
+- `server/baseboardBoardParity.test.ts`
+- `server/baseboardBoard.test.ts`: route, sidebar link, people line, styles kept inside the board.
+
+In this section "Kept" means: in the middle of Command Chat and still on the board. "Added" means it came from
+Command Chat's right-hand panel, or is new on the board.
+
+| Function | Status |
+|---|---|
+| Message feed with every card type (team messages, call cards, payment declined, Launch27 changes, customer reply confirmations, system alerts, Claude customer tasks, booking announcements, team SMS items) | Kept |
+| On each message: react, reply with quote, start or open a thread, pin, edit and delete | Kept |
+| Thread pane: read and reply in a thread, react, edit and delete replies | Kept |
+| Private message pane (opens from search results and desktop alerts) | Kept |
+| Typing box: mentions, photos and files, reply-to quote, send | Kept |
+| Quick actions: away status, start new SMS, open issue, set reminder, pin a note, announce booking, broadcast | Kept |
+| Header numbers: threads (opens all threads), bookings today with the list, revenue today, issues, next unread mention | Kept |
+| Team faces with presence, and each person's performance (today, this week, this month) | Kept |
+| Tools: search team chat, desktop alerts on or off, AI Calls, team availability | Kept |
+| Pinned notes bar and search results | Kept |
+| Unread line, jump to unread, new-message button, who is typing, seen by | Kept |
+| Pop-ups: SMS conversation, lead details, email, all threads, photo viewer, super alert, lead booking amount, issue / reminder / pin / booking forms, issue engine, Madison, notices | Kept |
+| Service alerts | Added |
+| Claude customer tasks (Open, Mine, Done, claim, details, open conversation) in a Tasks tab with the open count | Added |
+| Board pill: #mib-command with how many people and how many are online | Added |
+
+### Not on the board (still on Command Chat and the other Baseboard pages)
+
+Command Chat's left column (SMS, email and private-message lists) and its right-hand Leads list are not part of the
+board: the Inbox, Emails and Leads pages and the sidebar cover them, and Command Chat still has them. The sidebar's
+"Direct messages" list and the other boards (urgent, dispatch-today, general, team-updates) are still the prototype's
+samples; the other boards open Command Chat.
+
 ## Leads (`/admin/leads-board`)
 
 **Replaces:** the Leads column on the right of Command chat (`LeadQueue`, `LeadDetailPanel` and the booking-amount

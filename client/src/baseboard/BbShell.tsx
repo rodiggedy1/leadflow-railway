@@ -109,7 +109,8 @@ function CustomerSearch() {
 }
 
 /** `aside` is an optional full-height pane to the right of the page (the Inbox conversation view). */
-export function BbShell({ active, children, aside }: { active: BbNavKey; children: ReactNode; aside?: ReactNode }) {
+/** `activeBoard` highlights a board in the sidebar (the MIB Command board page); `active` is null there. */
+export function BbShell({ active, activeBoard, children, aside }: { active: BbNavKey | null; activeBoard?: string; children: ReactNode; aside?: ReactNode }) {
   const [narrow, setNarrow] = useState(readNarrow);
   const [boardsOpen, setBoardsOpen] = useState(true);
   const toggleNarrow = () => setNarrow((value) => {
@@ -166,7 +167,7 @@ export function BbShell({ active, children, aside }: { active: BbNavKey; childre
             {BB_BOARDS.map((board) => {
               const unread = badge(unreadByBoard[board.key]);
               return (
-                <a key={board.key} href={COMMAND_CHAT_HREF} className={`bb-room${unread ? " has-unread" : ""}`}>
+                <a key={board.key} href={board.href} className={`bb-room${unread ? " has-unread" : ""}${board.key === activeBoard ? " is-active" : ""}`} aria-current={board.key === activeBoard ? "page" : undefined}>
                   <span className="bb-stack" aria-hidden="true">{board.faces.map((face) => <img key={face} src={PORTRAITS[face]} alt="" />)}</span>
                   <span className="bb-room-name">{board.label}</span>
                   {unread ? <span className="bb-room-unread">{unread}</span> : null}

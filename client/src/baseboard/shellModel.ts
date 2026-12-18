@@ -26,11 +26,12 @@ export const BB_NAV_ITEMS: readonly BbNavItem[] = [
 /** Command Chat channels shown as Baseboard "Boards" (same keys and names as Command Chat). */
 export const BB_BOARDS = [
   // `faces`: the two team pictures stacked beside each board, as in the prototype (look only).
-  { key: "command", label: "mib-command", glyph: "✦", faces: ["maya", "felix"] },
-  { key: "urgent", label: "urgent", glyph: "!", faces: ["bloom", "maya"] },
-  { key: "dispatch", label: "dispatch-today", glyph: "#", faces: ["felix", "dana"] },
-  { key: "general", label: "general", glyph: "#", faces: ["maya", "bloom"] },
-  { key: "cleaners", label: "team-updates", glyph: "#", faces: ["marco", "priya"] },
+  // `href`: mib-command opens the Baseboard board page (owner, 2026-12-18); the others still open Command Chat.
+  { key: "command", label: "mib-command", glyph: "✦", faces: ["maya", "felix"], href: "/admin/boards/mib-command" },
+  { key: "urgent", label: "urgent", glyph: "!", faces: ["bloom", "maya"], href: "/admin/command-chat" },
+  { key: "dispatch", label: "dispatch-today", glyph: "#", faces: ["felix", "dana"], href: "/admin/command-chat" },
+  { key: "general", label: "general", glyph: "#", faces: ["maya", "bloom"], href: "/admin/command-chat" },
+  { key: "cleaners", label: "team-updates", glyph: "#", faces: ["marco", "priya"], href: "/admin/command-chat" },
 ] as const;
 
 export const COMMAND_CHAT_HREF = "/admin/command-chat";

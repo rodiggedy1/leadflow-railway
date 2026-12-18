@@ -124,12 +124,15 @@ interface AllThreadsPanelProps {
   open: boolean;
   onClose: () => void;
   onOpenThread: (parentId: number) => void;
+  /** Extra class on the panel (the Baseboard board uses it for its light look). */
+  className?: string;
 }
 
 export default function AllThreadsPanel({
   open,
   onClose,
   onOpenThread,
+  className,
 }: AllThreadsPanelProps) {
   const { data: threads = [], isLoading } = trpc.opsChat.listActiveThreads.useQuery(undefined, {
     enabled: open,
@@ -158,7 +161,7 @@ export default function AllThreadsPanel({
 
   return (
     <Sheet open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
-      <SheetContent className="w-full sm:max-w-md p-0 flex flex-col gap-0 overflow-hidden border-l-[#343438] bg-[#1b1b1e] text-[#eeeeef] [&_[data-slot=sheet-close]]:text-[#c0c0c6] [&_[data-slot=sheet-close]]:hover:bg-[#29292c]">
+      <SheetContent className={`w-full sm:max-w-md p-0 flex flex-col gap-0 overflow-hidden border-l-[#343438] bg-[#1b1b1e] text-[#eeeeef] [&_[data-slot=sheet-close]]:text-[#c0c0c6] [&_[data-slot=sheet-close]]:hover:bg-[#29292c]${className ? ` ${className}` : ""}`}>
         <SheetHeader className="flex-row items-center justify-between gap-3 px-4 py-3 border-b border-[#343438] shrink-0">
           <SheetTitle className="flex items-center gap-2 text-sm text-[#eeeeef]">
             <MessageSquare className="w-4 h-4 text-[#b8a8ff]" />

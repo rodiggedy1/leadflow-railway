@@ -236,7 +236,9 @@ describe("the page keeps everything it had", () => {
     expect(page).toContain('aria-label="Search team chat" aria-expanded={teamSearchOpen}');
     expect(page).toContain('aria-label={desktopAlerts.enabled ? "Turn desktop alerts off" : "Turn desktop alerts on"}');
     expect(page).toContain('onClick={() => setLeftRailTab("direct")}>Direct');
-    expect(page).toContain("{dmOpenKey ? <DirectMessagePanel withKey={dmOpenKey}");
+    // The private/thread panel is built once (sidePanel) and shown beside the feed (shared with the Baseboard board).
+    expect(page).toContain("const sidePanel = dmOpenKey ? <DirectMessagePanel withKey={dmOpenKey}");
+    expect(page).toContain("{sidePanel ?? <>");
     expect(page).toContain(': threadId !== null ? <ThreadPanel thread={threadDetail}');
     expect(page).toContain("<CommandChatSlackProvider identity={chatIdentity} onNotice={showNotice}>");
     expect(page).toContain('{!editing && <ChatMessageChangeTools message={message} scope="channel" onEdit={() => setEditing(true)} />}');
