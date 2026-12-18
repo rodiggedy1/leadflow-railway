@@ -81,7 +81,10 @@ describe("Baseboard Inbox — same rules and same server calls as the previous p
     }
     // toConversation now builds messages with the shared toThreadMessages helper; the mapping itself is unchanged.
     const oldMap = OLD.match(/messages: rawMessages\.map\(message => \(\{([\s\S]*?)\}\)\),/)![1].replace(/\s+/g, " ");
-    const newMap = MODEL.match(/return rawMessages\.map\(message => \(\{([\s\S]*?)\}\)\);/)![1].replace(/\s+/g, " ");
+    // The one addition (owner, 2026-12-17) is Command chat's sender line (senderLabel); everything else is unchanged.
+    const added = /\n\s+\/\/ Same sender line as Command chat[^\n]*\n[^\n]*\n\s+\.\.\.\(message\.role === "assistant" \? \{ senderLabel: smsSenderLabel\(message, "Agent"\) \} : \{\}\),/;
+    expect(MODEL).toMatch(added);
+    const newMap = MODEL.match(/return rawMessages\.map\(message => \(\{([\s\S]*?)\}\)\);/)![1].replace(added, "").replace(/\s+/g, " ");
     expect(newMap).toBe(oldMap);
     const strip = (s: string) => s.replace(/messages: [^\n]*\n(\s+sender[^\n]*\n)?[\s\S]*?\}\)\),\n|messages: toThreadMessages\(rawMessages\),\n/, "").replace(/\s+/g, " ");
     expect(strip(functionSource(MODEL, "toConversation"))).toBe(strip(functionSource(OLD, "toConversation")));
@@ -91,15 +94,20 @@ describe("Baseboard Inbox — same rules and same server calls as the previous p
     }
   });
 
-  it("uses exactly the same queries and actions as the previous page", () => {
-    expect(trpcCalls(NEW, "useQuery")).toEqual(trpcCalls(OLD, "useQuery"));
-    expect(trpcCalls(NEW, "useMutation")).toEqual(trpcCalls(OLD, "useMutation"));
+  it("uses the same queries and actions as the previous page, plus only Command chat's Claude draft", () => {
+    const HOOK = read("client/src/baseboard/useInboxClaudeDraft.ts");
+    const CMD = read("client/src/pages/CommandChatExactLive.tsx");
+    expect(trpcCalls(NEW + HOOK, "useQuery")).toEqual(trpcCalls(OLD, "useQuery"));
+    const extra = trpcCalls(NEW + HOOK, "useMutation").filter((name) => !trpcCalls(OLD, "useMutation").includes(name));
+    expect(trpcCalls(OLD, "useMutation").every((name) => trpcCalls(NEW + HOOK, "useMutation").includes(name))).toBe(true);
+    expect(extra).toEqual(["madison.claudeAlternative.generate"]);
+    for (const name of extra) expect(trpcCalls(CMD, "useMutation"), `Command chat also calls ${name}`).toContain(name);
   });
 
   it("keeps the exact send, note, resolve, sync, payment, quote and AI-draft calls", () => {
     for (const snippet of [
       "const fromNumberId = getCsInboxReplyPhoneNumberIdForSelectedConversation(selected, conversations);",
-      'sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox" });',
+      'sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox"',
       "saveNote.mutate({ sessionId: selected.id, note: compose.trim() })",
       "resolveSession.mutate({ sessionId: selected.id })",
       "syncQuoOutbound.mutate({ sessionId: selected.id, leadPhone: selected.phone });",
@@ -114,6 +122,9 @@ describe("Baseboard Inbox — same rules and same server calls as the previous p
       expect(OLD, `old page has: ${snippet}`).toContain(snippet);
       expect(NEW, `new page has: ${snippet}`).toContain(snippet);
     }
+    // The only addition to the send: the "Use reply" marking Command chat sends with a Claude draft (owner, 2026-12-17).
+    expect(OLD).toContain('sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox" });');
+    expect(NEW).toContain('sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox", ...(claudeDraftSource ? { claudeDraftSource } : {}) });');
     // The previous page stays in the repo for rollback; /admin/sms now opens the new page.
     const app = read("client/src/App.tsx");
     expect(app).toContain('const Inbox = lazy(() => import("./pages/Inbox"));');

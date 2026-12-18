@@ -140,6 +140,15 @@ describe("wiring", () => {
   it("lockout cards stay on Same Day Operations, and show in Command Chat while raised (tested on a real database in lockoutCase.localdb.test.ts)", () => {
     expect(src("server/boardRouting.ts")).toContain('refs[`m:${card.id}`] = entry.escalation ? entry : { ...entry, board: SAME_DAY_BOARD }; continue; }');
   });
+  it("the card is styled on the old Command Chat page too (dark look), without touching the Baseboard look", () => {
+    const card = src("client/src/baseboard/LockoutCaseCard.tsx");
+    expect(card).toContain('import "./lockout-classic.css";');
+    expect(card).toContain('useTaskPopupLook()["data-cct-look"] ? "" : " bb-lockout-classic"');
+    // Every rule in the old-page file needs the old-page class, so nothing leaks into other cards or the boards.
+    const rules = src("client/src/baseboard/lockout-classic.css").replace(/\/\*[\s\S]*?\*\//g, "").split("}").map(rule => rule.split("{")[0].trim()).filter(Boolean);
+    expect(rules.length).toBeGreaterThan(10);
+    for (const selectorList of rules) for (const selector of selectorList.split(",")) expect(selector.trim()).toMatch(/^\.bb-lockout-classic\b/);
+  });
   it("the AI Caller page still places its calls through the same shared code", () => {
     const router = src("server/leadflowCallMatrixRouter.ts");
     expect(router).toContain("export async function placeAiCall(db: Db, input: AiCallInput, callerName: string)");

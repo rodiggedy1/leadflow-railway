@@ -9,7 +9,7 @@ import Picker from "@emoji-mart/react";
 import emojiData from "@emoji-mart/data";
 import {
   AlertTriangle, BookOpen, CalendarDays, ChevronLeft, ChevronRight, Copy, CreditCard, ExternalLink, FileText, Link2, Lock,
-  MapPin, MessageCircle, Pencil, Phone, RefreshCw, ShieldAlert, Smile, Sparkles, X,
+  Loader2, MapPin, MessageCircle, Pencil, Phone, RefreshCw, ShieldAlert, Smile, Sparkles, X,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
@@ -30,6 +30,8 @@ import CsRightPanelTeam from "@/components/CsRightPanelTeam";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
 import { BbShell } from "@/baseboard/BbShell";
+// Command chat's "Get Claude draft" box, same rules (owner, 2026-12-17).
+import { useInboxClaudeDraft } from "@/baseboard/useInboxClaudeDraft";
 // Faster Inbox (owner, 2026-12-18): newest 50 first, load more, search on the server, instant open from a browser copy.
 import { INBOX_PAGE_SIZE, readInboxCache, writeInboxCache } from "@/baseboard/inboxCache";
 import {
@@ -327,7 +329,7 @@ export default function Inbox() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id, selected?.phone]);
 
-  const { data: detail } = trpc.leads.getCsConversation.useQuery({ sessionId: selected?.id ?? 0 }, { enabled: !!selected, staleTime: 0, refetchOnWindowFocus: false, refetchInterval: 30_000 });
+  const { data: detail, isLoading: detailLoading, isError: detailError } = trpc.leads.getCsConversation.useQuery({ sessionId: selected?.id ?? 0 }, { enabled: !!selected, staleTime: 0, refetchOnWindowFocus: false, refetchInterval: 30_000 });
   const { data: clientProfile } = trpc.leadflowJobs.smsCustomerContext.useQuery({ phone: selected?.phone ?? "" }, { enabled: !!selected && !isTeamMember(selected), staleTime: 60_000, refetchOnWindowFocus: false });
   const detailMessages = useMemo(() => {
     const detailWithHistory = detail as (typeof detail & { messageHistory?: string }) | undefined;
@@ -340,6 +342,29 @@ export default function Inbox() {
   const smsConversationContext = useMemo(() => detailMessages.slice(-5)
     .map(message => `${message.sender === "client" ? "Customer" : "Agent"}: ${message.text}`)
     .join("\n"), [detailMessages]);
+  // "Get Claude draft" (copied from Command chat): the conversation as Command chat sees it, from the same list row.
+  const selectedRow = useMemo(() => selected ? (rawRows ?? []).find(row => row.id === selected.id) as unknown as Record<string, unknown> | undefined : undefined, [rawRows, selected]);
+  const claudeConversation = selected ? {
+    id: selected.id, leadPhone: selected.phone || null, personType: isTeamMember(selected) ? "team" as const : "customer" as const,
+    lastInboundPhoneNumberId: selected.lastInboundPhoneNumberId ?? null, lastSenderRole: selected.lastSenderRole ?? null,
+    lastMessageTs: null, lastMessageText: null,
+  } : null;
+  const claudeLiveConversation = selected && selectedRow ? {
+    id: selected.id, leadPhone: typeof selectedRow.leadPhone === "string" ? selectedRow.leadPhone : null,
+    personType: isTeamMember(selected) ? "team" as const : "customer" as const,
+    lastInboundPhoneNumberId: typeof selectedRow.lastInboundPhoneNumberId === "string" ? selectedRow.lastInboundPhoneNumberId : null,
+    lastSenderRole: typeof selectedRow.lastSenderRole === "string" ? selectedRow.lastSenderRole : null,
+    lastMessageTs: typeof selectedRow.lastMessageTs === "number" ? selectedRow.lastMessageTs : null,
+    lastMessageText: typeof selectedRow.lastMessageText === "string" ? selectedRow.lastMessageText : null,
+  } : null;
+  const claudeDraft = useInboxClaudeDraft({
+    conversation: claudeConversation, liveClaudeConversation: claudeLiveConversation,
+    routingConversation: selected, routingConversations: conversations,
+    detail: detail as { sessionId?: number; leadPhone?: string | null; messageHistory?: string | null } | undefined,
+    setDraft: setCompose, smsComposerRef: composeRef,
+  });
+  /** Filling the reply box any other way ends the Claude-draft marking, as in Command chat. */
+  const replaceCompose = (text: string) => { claudeDraft.clear(); setCompose(text); };
   const calls = useMemo(() => ((detail as { calls?: CallEntry[] } | undefined)?.calls ?? []), [detail]);
   const timeline = useMemo(() => [
     ...detailMessages.map(message => ({ type: "message" as const, timestamp: message.ts ?? 0, message })),
@@ -361,6 +386,7 @@ export default function Inbox() {
 
   const sendMessage = trpc.leads.sendMessage.useMutation({
     onSuccess: (_result, variables) => {
+      claudeDraft.clear();
       setCompose("");
       const timestamp = Date.now();
       utils.leads.listCsInbox.setData(listInput, old => old?.map(row => {
@@ -379,7 +405,7 @@ export default function Inbox() {
   });
   const saveNote = trpc.opsChat.addCsInbox2Note.useMutation({
     onSuccess: (result, variables) => {
-      setCompose(""); setComposeMode("reply");
+      claudeDraft.clear(); setCompose(""); setComposeMode("reply");
       utils.leads.getCsConversation.setData({ sessionId: variables.sessionId }, old => old ? { ...old, messageHistory: JSON.stringify([...(JSON.parse(old.messageHistory ?? "[]") as RawMessage[]), result.note]) } : old);
     },
   });
@@ -390,7 +416,9 @@ export default function Inbox() {
   const sendCurrent = () => {
     if (!selected || !compose.trim()) return;
     const fromNumberId = getCsInboxReplyPhoneNumberIdForSelectedConversation(selected, conversations);
-    sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox" });
+    // A reply taken from "Use reply" is sent marked as a reviewed Claude draft, exactly as Command chat sends it.
+    const claudeDraftSource = claudeDraft.forSend();
+    sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox", ...(claudeDraftSource ? { claudeDraftSource } : {}) });
   };
   const saveCurrentNote = () => { if (selected && compose.trim()) saveNote.mutate({ sessionId: selected.id, note: compose.trim() }); };
 
@@ -469,11 +497,13 @@ export default function Inbox() {
   }, [streamAutoDraft]);
   const insertAutoDraft = useCallback(() => {
     if (!autoDraftText.trim()) return;
+    claudeDraft.clear();
     setCompose(autoDraftText);
     setAutoDraftReady(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoDraftText]);
 
-  const selectConversation = (conversation: LiveConversation) => { window.dispatchEvent(new Event("review-workspace-collapse")); streamAbortRef.current?.abort(); autoDraftedForRef.current = null; autoDraftSessionIdRef.current = conversation.id; autoDraftFallbackSessionIdRef.current = null; setAutoDraftText(""); setAutoDraftReady(false); setAutoDraftLoading(false); setSelected(conversation); setCompose(""); setComposeMode("reply"); setShowTools(false); setActiveMission(null); setPlusOpen(false); setShowEmojiPicker(false); };
+  const selectConversation = (conversation: LiveConversation) => { window.dispatchEvent(new Event("review-workspace-collapse")); streamAbortRef.current?.abort(); autoDraftedForRef.current = null; autoDraftSessionIdRef.current = conversation.id; autoDraftFallbackSessionIdRef.current = null; setAutoDraftText(""); setAutoDraftReady(false); setAutoDraftLoading(false); setSelected(conversation); claudeDraft.clear(); setCompose(""); setComposeMode("reply"); setShowTools(false); setActiveMission(null); setPlusOpen(false); setShowEmojiPicker(false); };
   const closeThread = () => { streamAbortRef.current?.abort(); setSelected(null); setShowTools(false); setPlusOpen(false); setShowEmojiPicker(false); };
   const openTools = () => setShowTools(true);
   const pickTool = (open: () => void) => { setPlusOpen(false); open(); };
@@ -494,6 +524,8 @@ export default function Inbox() {
         {!isTeamMember(selected) && selected.phone ? <a href={`/admin/customer-profile?phone=${encodeURIComponent(selected.phone)}`}>Customer profile ↗</a> : null}
       </div>
       {!showDetails && !isTeamMember(selected) && selected.id > 0 && <div className="bb-instinct-card"><InstinctCustomerCard sessionId={selected.id} /></div>}
+      {/* Command chat's AI summary line, from the same list row (owner, 2026-12-17). */}
+      {!showDetails && typeof selectedRow?.aiSummary === "string" && selectedRow.aiSummary.trim() && <div className="bb-ai-summary"><Sparkles size={13} /><span><b>AI summary</b><small>{selectedRow.aiSummary}</small></span></div>}
       {showDetails ? (
         <div className="bb-thread-feed">{isTeamMember(selected) ? <TeamDetails conversation={selected} openTools={openTools} /> : <CustomerDetails conversation={selected} openTools={openTools} activeMission={activeMission} setActiveMission={setActiveMission} />}</div>
       ) : (
@@ -522,17 +554,24 @@ export default function Inbox() {
                 {message.text.trim() && <span className="bb-bubble-text">{message.text}</span>}
                 {message.media?.length ? <div className="bb-media">{message.media.map(url => isVideoMedia(url) ? <video controls preload="metadata" key={url} src={mediaDisplayUrl(url)}>Your browser cannot play this video.</video> : <button type="button" key={url} onClick={() => { const photos = imageMediaUrls(message.media ?? []); setMmsLightbox({ urls: photos, index: photos.indexOf(url) }); }} title="Click to enlarge"><img src={mediaDisplayUrl(url)} alt="MMS photo" /></button>)}</div> : null}
               </div>,
-              <div className={`bb-stamp ${out ? "bb-out" : "bb-in"}`} key={`stamp-${index}`}>{out ? `${message.senderName ?? "Agent"} · ` : ""}{message.ts ? new Date(message.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : message.time}</div>,
+              <div className={`bb-stamp ${out ? "bb-out" : "bb-in"}`} key={`stamp-${index}`}>{out ? `${message.senderLabel ?? message.senderName ?? "Agent"} · ` : ""}{message.ts ? new Date(message.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : message.time}</div>,
             ];
           })}
-          {!renderableTimeline.length && <p className="bb-empty bb-thread-empty">No messages yet.</p>}
+          {/* Same history states as Command chat: loading, could not load, or empty. */}
+          {!renderableTimeline.length && (detailLoading ? <p className="bb-empty bb-thread-empty">Loading text history…</p> : detailError ? <p className="bb-empty bb-thread-empty" role="status">Text history could not be loaded.</p> : <p className="bb-empty bb-thread-empty">No messages yet.</p>)}
         </div>
       )}
       <FAQPanel open={faqOpen} onClose={() => setFaqOpen(false)} context="CS Chat" />
-      <InsertResponseModal open={responsesOpen} onClose={() => setResponsesOpen(false)} onInsert={text => { setCompose(text); setResponsesOpen(false); }} customerFirstName={firstName} />
-      <WorldClassReplyPanel open={worldClassOpen} onClose={() => setWorldClassOpen(false)} onInsert={text => { setCompose(text); setWorldClassOpen(false); }} conversationContext={smsConversationContext} customerName={selected.name} jobContext={jobContext} />
+      <InsertResponseModal open={responsesOpen} onClose={() => setResponsesOpen(false)} onInsert={text => { replaceCompose(text); setResponsesOpen(false); }} customerFirstName={firstName} />
+      <WorldClassReplyPanel open={worldClassOpen} onClose={() => setWorldClassOpen(false)} onInsert={text => { replaceCompose(text); setWorldClassOpen(false); }} conversationContext={smsConversationContext} customerName={selected.name} jobContext={jobContext} />
       {composeMode === "reply" && autoDraftLoading && <div className="bb-draft-status" aria-live="polite"><RefreshCw size={13} className="animate-spin" />AI is drafting a reply…</div>}
       {composeMode === "reply" && !autoDraftLoading && autoDraftReady && autoDraftText && <article className="bb-draft"><header><span><Sparkles size={13} />Suggested reply</span><small>Review before sending</small></header><p>{autoDraftText}</p><div><button type="button" className="bb-btn bb-btn-sm bb-btn-primary" onClick={insertAutoDraft}><Pencil size={13} />Insert into reply</button><button type="button" className="bb-btn bb-btn-sm" onClick={regenerateAutoDraft}><RefreshCw size={13} />Regenerate</button></div></article>}
+      {composeMode === "reply" && claudeDraft.visible && <article className="bb-claude-draft" aria-label="Optional Claude draft"><header><span><Sparkles size={13} />Claude alternative</span><small>Optional · review only</small></header>
+        {claudeDraft.current && <><small className="bb-claude-draft-line">Reply on {claudeDraft.current.receivingPhoneNumber}</small><p>{claudeDraft.current.replyText}</p></>}
+        {claudeDraft.error && <p role="status" className="bb-claude-draft-error">{claudeDraft.error}</p>}
+        <div><button type="button" className="bb-btn bb-btn-sm bb-btn-primary" disabled={!claudeDraft.eligible || claudeDraft.pending} onClick={claudeDraft.generate}>{claudeDraft.pending ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}{claudeDraft.pending ? "Getting Claude draft…" : "Get Claude draft"}</button>
+          {claudeDraft.current && <><button type="button" className="bb-btn bb-btn-sm" disabled={!claudeDraft.allowUse} onClick={claudeDraft.use}><Pencil size={13} />Use reply</button><button type="button" className="bb-btn bb-btn-sm" onClick={claudeDraft.discard}>Discard</button></>}
+        </div></article>}
       {!isTeamMember(selected) && <div className="bb-instinct-pause"><InstinctPauseBar phone={selected.phone || null} hasDraft={compose.trim().length > 0} /></div>}
       <div className="bb-smsnotice">{composeMode === "note" ? <>Internal note · only your team sees this · <button type="button" className="bb-link-btn" onClick={() => setComposeMode("reply")}>Switch to reply</button></> : `Replies here are sent to ${firstName || "the customer"} by text`}</div>
       <div className="bb-composewrap">
@@ -550,7 +589,7 @@ export default function Inbox() {
         {showEmojiPicker && <div className="bb-emoji-pop"><Picker data={emojiData} onEmojiSelect={(emoji: { native: string }) => { setCompose(current => current + emoji.native); setShowEmojiPicker(false); }} theme="light" previewPosition="none" skinTonePosition="none" /><button type="button" className="bb-link-btn" onClick={() => setShowEmojiPicker(false)}>Close</button></div>}
         <form className={`bb-composer${composeMode === "note" ? " bb-note-mode" : ""}`} onSubmit={event => { event.preventDefault(); if (composeMode === "note") saveCurrentNote(); else sendCurrent(); }}>
           <button type="button" className="bb-composer-plus" title="More options" aria-label="More options" aria-expanded={plusOpen} onClick={() => setPlusOpen(open => !open)}>+</button>
-          <textarea ref={composeRef} aria-label={composeMode === "note" ? "Internal note" : "Reply"} rows={1} value={compose} onChange={event => setCompose(event.target.value)} placeholder={composeMode === "note" ? "Add an internal note…" : `Reply to ${firstName}…`} onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (composeMode === "note") saveCurrentNote(); else sendCurrent(); } }} />
+          <textarea ref={composeRef} aria-label={composeMode === "note" ? "Internal note" : "Reply"} rows={1} value={compose} onBeforeInput={claudeDraft.composer.onBeforeInput} onPaste={claudeDraft.composer.onPaste} onCut={claudeDraft.composer.onCut} onChange={event => { claudeDraft.composer.onEdit(event.target.value); setCompose(event.target.value); }} placeholder={composeMode === "note" ? "Add an internal note…" : `Reply to ${firstName}…`} onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (composeMode === "note") saveCurrentNote(); else sendCurrent(); } else claudeDraft.composer.onKeyDown(event); }} />
           <button type="submit" className="bb-composer-send" title={composeMode === "note" ? "Save note" : "Send reply"} aria-label={composeMode === "note" ? "Save note" : "Send reply"} disabled={composeMode === "note" ? saveNote.isPending || !compose.trim() : sendMessage.isPending || !compose.trim()}>{(composeMode === "note" ? saveNote.isPending : sendMessage.isPending) ? "…" : "↑"}</button>
         </form>
       </div>
@@ -591,7 +630,7 @@ export default function Inbox() {
         </div>
       </section>
       {showNewMessage && <NewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void refetchInbox(); }} />}
-      {selected && showTools && <ToolDialog conversation={selected} close={() => setShowTools(false)} setCompose={setCompose} messages={detailMessages} />}
+      {selected && showTools && <ToolDialog conversation={selected} close={() => setShowTools(false)} setCompose={replaceCompose} messages={detailMessages} />}
       {mmsLightbox && mmsLightboxUrl && <div className="bb-lightbox" role="dialog" aria-modal="true" aria-label="MMS photo viewer" onClick={closeMmsLightbox}>
         <button className="bb-lightbox-close" type="button" onClick={closeMmsLightbox} aria-label="Close photo"><X size={20} /></button>
         <a className="bb-lightbox-original" href={mmsLightbox.urls[mmsLightbox.index]} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()} aria-label="Open original photo"><ExternalLink size={18} /></a>
