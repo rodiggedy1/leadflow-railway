@@ -186,4 +186,13 @@ describe("markup: buttons and scoping", () => {
     expect(rules.length).toBeGreaterThan(0);
     for (const rule of rules.filter((line) => line.trimStart().startsWith("."))) expect(rule.startsWith(".bb-root .bb-board.ccc-live.ccc-widget-app ")).toBe(true);
   });
+  it("Super Alert on boards (owner picked option 2): bolt only, white card, amber-to-coral bar inside the edge", () => {
+    expect(css).toContain("em.ccc-live-super-alert-badge { display: inline-grid !important; place-items: center; width: 22px; height: 22px;");
+    expect(css).toContain("color: transparent !important; font-size: 0 !important;");
+    expect(css).toContain(".bb-super-alert-body::before { content: \"\"; position: absolute; top: 12px; bottom: 12px; left: 9px; width: 4px; border-radius: 999px; background: linear-gradient(180deg, #f2a93b 0%, #e45a4a 100%); }");
+    expect(css).not.toContain("border-left: 4px solid #d64545");
+    expect(page).toContain('<em className="ccc-live-super-alert-badge" title="Super Alert"><Zap />Super Alert</em>');
+    // The old Command Chat page keeps its own look.
+    expect(read("client/src/pages/command-chat-exact-live.css")).toContain(".ccc-live .ccc-live-super-alert-badge{display:inline-flex!important");
+  });
 });

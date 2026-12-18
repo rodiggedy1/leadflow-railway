@@ -607,11 +607,14 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-foot .bb-feed-muted:first-child { margin-right: auto; }
 /* Owner, 2026-12-18 ("improve the look of super alerts"): a clean white card with a red edge, readable paragraphs and bold
    "Name:" labels, instead of a pink block around every line. */
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-super-alert-message .bb-super-alert-body { max-width: 760px; margin-top: 6px; padding: 12px 16px; border: 1px solid #f0dcd9; border-left: 4px solid #d64545; border-radius: 12px; background: #ffffff; box-shadow: 0 1px 2px rgba(20, 20, 18, 0.04); }
+/* Super Alert (owner picked option 2, 2026-12-18): white card, slim amber-to-coral bar inside the left edge, bolt only (no words). */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-super-alert-message .bb-super-alert-body { position: relative; max-width: 760px; margin-top: 6px; padding: 12px 16px 12px 24px; border: 1px solid #e5e5e1; border-radius: 12px; background: #ffffff; box-shadow: 0 1px 2px rgba(20, 20, 18, 0.04); }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-super-alert-message .bb-super-alert-body::before { content: ""; position: absolute; top: 12px; bottom: 12px; left: 9px; width: 4px; border-radius: 999px; background: linear-gradient(180deg, #f2a93b 0%, #e45a4a 100%); }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-super-alert-message .bb-super-alert-body p { margin: 0 0 10px; padding: 0; border: 0; border-radius: 0; background: transparent; color: #2b2b29; font-size: 14.5px; line-height: 1.6; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-super-alert-message .bb-super-alert-body p:last-child { margin-bottom: 0; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-super-alert-message .bb-super-alert-body strong { color: #1f1f1d; font-weight: 650; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-meta em.ccc-live-super-alert-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: #fdecec; color: #c03535; font-size: 11.5px; font-style: normal; font-weight: 650; letter-spacing: 0.02em; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-meta em.ccc-live-super-alert-badge { display: inline-grid !important; place-items: center; width: 22px; height: 22px; padding: 0; gap: 0; border: 0 !important; border-radius: 50% !important; background: #fbefdc !important; color: transparent !important; font-size: 0 !important; letter-spacing: 0; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-meta em.ccc-live-super-alert-badge svg { width: 13px; height: 13px; color: #c97a12; fill: #e79a2b; }
 
 /* "N new messages since you were away · Show" and "N new messages ↓" (owner, 2026-12-18). */
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-jump-unread > button:first-child { background: #171717; border-color: #171717; color: #ffffff; font-size: 12.5px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12); }
