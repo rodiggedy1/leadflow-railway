@@ -1,6 +1,6 @@
 # Maya's line written by an AI (2026-12-18)
 
-Branch `claude/instinct-team-note`: one commit on top of `main` c4768209 (board fixes 3, already released). Release it with
+Branch `claude/instinct-team-note`: three commits on top of `main` c4768209 (board fixes 3, already released). Release it with
 the usual owner steps in docs/claude/RELEASE_PROCESS.md, expecting `main` at c4768209.
 
 ## What staff will see
@@ -24,6 +24,16 @@ every text message are unchanged.
 - New tests: server/boardAgentLines.test.ts (12). Updated source check: server/baseboardTaskIntro.test.ts.
 - Full offline suite: 102 failing files, all on the baseline list, none new; 13,111 tests passed. Type check: 581 (unchanged).
   Build: OK.
+
+## Staging
+Staging has no AI key, so there it only shows today's line (the no-key path, which the tests cover). The first real AI lines
+will appear on production. Nothing else on the page depends on them.
+
+## Owner release steps
+1. Check `main` is still c4768209.
+2. Release the tip of `claude/instinct-team-note` (the commit that adds these steps) with the usual steps in docs/claude/RELEASE_PROCESS.md (fast-forward, no merge).
+3. After the deploy, open a board with a few task cards. Within about 10 seconds the line above each card should change to the
+   AI's wording. If a line reads wrong, send a screenshot; if they are all wrong, roll back (below).
 
 ## Rollback
 - Code: redeploy c4768209 (the current release), or revert this commit. Cards go back to today's line.
