@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "./BoardDelivered";
-import { SORTABLE_BOARD_KEYS, boardLabel, escalationIntro, unsortedIntro, type RouteControl, type SortableBoardKey } from "./boardFeed";
+import { SORTABLE_BOARD_KEYS, boardLabel, escalationIntro, newBookingNotice, unsortedIntro, type RouteControl, type SortableBoardKey } from "./boardFeed";
 
 export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = false, photoFor, at }: {
   control: NonNullable<RouteControl>; onNotice: (message: string) => void;
@@ -29,9 +29,9 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
     const who = intro.fromAi ? BOARD_PERSONAS.maya : { name: control.by || "Team", photo: photoFor?.(control.by || "") ?? null };
     return (
       <div className="bb-route-card" role="group" aria-label="Escalation">
-        <BoardDelivered name={who.name} photo={who.photo} time={feedTime(control.at)} line={intro.line}>
+        <BoardDelivered name={who.name} photo={who.photo} time={feedTime(control.at)} line={intro.line} person={!intro.fromAi}>
           <div className="bb-feed-card bb-route-escalation">
-            <div className="bb-feed-title-row"><strong>Needs a manager</strong><span className="bb-feed-chip is-attention">{intro.fromAi ? "Escalated by AI" : `Escalated by ${who.name}`}</span></div>
+            <div className="bb-feed-title-row"><strong>{newBookingNotice(control.reason) ? "New booking" : "Needs a manager"}</strong><span className="bb-feed-chip is-attention">{intro.fromAi ? "Escalated by AI" : `Escalated by ${who.name}`}</span></div>
             {intro.detail && <p>{intro.detail}</p>}
             <div className="bb-feed-foot">
               <span className="bb-feed-muted">Resolving sends it back to its board.</span>
