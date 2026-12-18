@@ -348,9 +348,9 @@ export function UnreadDivider() {
   return <div className="ccc-live-unread-divider" id="ccc-live-unread-divider" role="separator" aria-label="New messages"><span>New messages</span></div>;
 }
 
-export function JumpToUnread({ count, onJump, onDismiss }: { count: number; onJump: () => void; onDismiss: () => void }) {
+export function JumpToUnread({ count, onJump, onDismiss, label }: { count: number; onJump: () => void; onDismiss: () => void; label?: string }) {
   return <div className="ccc-live-jump-unread" role="status">
-    <button type="button" onClick={onJump}><ArrowUp />{count === 1 ? "1 new message" : `${count} new messages`} · Jump to unread</button>
+    <button type="button" onClick={onJump}><ArrowUp />{label ?? (count === 1 ? "1 new message" : `${count} new messages`)} · {label ? "Show" : "Jump to unread"}</button>
     <button type="button" aria-label="Dismiss new messages notice" onClick={onDismiss}><X /></button>
   </div>;
 }
