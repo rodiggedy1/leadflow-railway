@@ -69,6 +69,8 @@ function load(react = React, trpc: unknown = {}): Ui {
       // Light look for Baseboard pages: the default (dark) look returns no extra attribute.
       if (id === "./taskPopupLook") return { useTaskPopupLook: () => ({}) };
       if (id === "@/baseboard/BoardDelivered") return { BoardDelivered: () => null, BOARD_PERSONAS: { maya: {}, felix: {}, mabel: {} }, feedTime: () => "" };
+      // Baseboard task introductions (board feed only), tested in baseboardTaskIntro.test.ts.
+      if (id === "@/baseboard/taskIntro") return { taskIntro: () => ({ line: "", chip: "", attention: false }) };
       // Phase 1 booking-change panel: rendered and tested separately (claudeBookingChangePanelUi.test.ts).
       if (id === "./ClaudeBookingChangePanel") return { ClaudeBookingChangePanel: () => null, useBookingChange: () => ({ data: null }), bookingChangeStatus: () => null, bookingChangeHistory: () => [], useManualBookingChange: () => null, manualBookingStatus: () => null, ManualBookingNotice: () => null };
       throw new Error(`Unexpected customer task UI import: ${id}`);
