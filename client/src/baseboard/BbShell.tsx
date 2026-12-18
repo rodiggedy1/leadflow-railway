@@ -7,6 +7,7 @@ import NotificationBell from "@/components/NotificationBell";
 import { NAV_ENTRIES } from "@/components/AdminHeader";
 import { BbIcon } from "./BbIcon";
 import { BASEBOARD_SAMPLE_FIGURES, easternIsoDate } from "./metricsToday";
+import { PORTRAITS } from "./homeBriefing";
 import {
   AGENT_WORKSPACE_HREF, BB_BOARDS, BB_NAV_ITEMS, COMMAND_CHAT_HREF, HOME_HREF, SETTINGS_HREF, WORKSPACE_NAME,
   allPagesMenu, badge, initials, isOnline, sortDirectMessages, type BbNavKey,
@@ -166,7 +167,7 @@ export function BbShell({ active, children, aside }: { active: BbNavKey; childre
               const unread = badge(unreadByBoard[board.key]);
               return (
                 <a key={board.key} href={COMMAND_CHAT_HREF} className={`bb-room${unread ? " has-unread" : ""}`}>
-                  <span className="bb-stack" aria-hidden="true"><span style={{ background: "#dfe3dc" }} /><span style={{ background: "#e3e8e2", color: "#315a49" }}>{board.glyph}</span></span>
+                  <span className="bb-stack" aria-hidden="true">{board.faces.map((face) => <img key={face} src={PORTRAITS[face]} alt="" />)}</span>
                   <span className="bb-room-name">{board.label}</span>
                   {unread ? <span className="bb-room-unread">{unread}</span> : null}
                 </a>
@@ -184,7 +185,8 @@ export function BbShell({ active, children, aside }: { active: BbNavKey; childre
               <a key={person.agentId} href={COMMAND_CHAT_HREF} className={`bb-room${unread ? " has-unread" : ""}`}>
                 {person.photoUrl ? <img className="bb-avatar" src={person.photoUrl} alt="" /> : <span className="bb-avatar" aria-hidden="true">{initials(person.name)}</span>}
                 <span className="bb-room-name">{person.name}</span>
-                {status && isOnline(status, now) ? <span className="bb-presence" title="online" /> : null}
+                {/* Green dot always shown for now (owner, 2026-12-18); "online" in the tooltip only when the person really is. */}
+                <span className="bb-presence" title={status && isOnline(status, now) ? "online" : undefined} />
                 {unread ? <span className="bb-room-unread">{unread}</span> : null}
               </a>
             );

@@ -25,11 +25,12 @@ export const BB_NAV_ITEMS: readonly BbNavItem[] = [
 
 /** Command Chat channels shown as Baseboard "Boards" (same keys and names as Command Chat). */
 export const BB_BOARDS = [
-  { key: "command", label: "mib-command", glyph: "✦" },
-  { key: "urgent", label: "urgent", glyph: "!" },
-  { key: "dispatch", label: "dispatch-today", glyph: "#" },
-  { key: "general", label: "general", glyph: "#" },
-  { key: "cleaners", label: "team-updates", glyph: "#" },
+  // `faces`: the two team pictures stacked beside each board, as in the prototype (look only).
+  { key: "command", label: "mib-command", glyph: "✦", faces: ["maya", "felix"] },
+  { key: "urgent", label: "urgent", glyph: "!", faces: ["bloom", "maya"] },
+  { key: "dispatch", label: "dispatch-today", glyph: "#", faces: ["felix", "dana"] },
+  { key: "general", label: "general", glyph: "#", faces: ["maya", "bloom"] },
+  { key: "cleaners", label: "team-updates", glyph: "#", faces: ["marco", "priya"] },
 ] as const;
 
 export const COMMAND_CHAT_HREF = "/admin/command-chat";
