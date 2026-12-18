@@ -19,35 +19,35 @@ const NOW = Date.parse("2026-12-18T15:00:00Z"); // Fri, Dec 18, 10 AM Eastern
 describe("the AI says what is happening instead of 'I need a manager'", () => {
   it("puts the customer's first name in place of 'Customer'", () => {
     expect(escalationSentence("Customer is cancelling all service after a bad cleaning", "Whitney Moore"))
-      .toBe("Whitney is cancelling all service after a bad cleaning. I need a manager to decide.");
-    expect(escalationSentence("Existing customer wants a refund.", "Brad Lane")).toBe("Brad wants a refund. I need a manager to decide.");
-    expect(escalationSentence("the client asked to speak to a manager", "Dana Lee")).toBe("Dana asked to speak to a manager. Can a manager take this?");
+      .toBe("Whitney is cancelling all service after a bad cleaning. I need a manager to decide on this one.");
+    expect(escalationSentence("Existing customer wants a refund.", "Brad Lane")).toBe("Brad wants a refund. I need a manager to decide on this one.");
+    expect(escalationSentence("the client asked to speak to a manager", "Dana Lee")).toBe("Dana asked to speak to a manager. Can a manager take this one?");
   });
 
   it("without a name it says 'The customer', never a blank", () => {
-    expect(escalationSentence("Customer is upset about the price", null)).toBe("The customer is upset about the price. I need a manager to decide.");
-    expect(escalationSentence("Customer is upset about the price", "")).toBe("The customer is upset about the price. I need a manager to decide.");
+    expect(escalationSentence("Customer is upset about the price", null)).toBe("The customer is upset about the price. I need a manager to decide on this one.");
+    expect(escalationSentence("Customer is upset about the price", "")).toBe("The customer is upset about the price. I need a manager to decide on this one.");
   });
 
   it("keeps any other note as written, with a full stop", () => {
-    expect(escalationSentence("Refund request over $200", "Dana Lee")).toBe("Refund request over $200. I need a manager to decide.");
-    expect(escalationSentence("Wants a callback from a manager!", null)).toBe("Wants a callback from a manager! Can a manager take this?");
+    expect(escalationSentence("Refund request over $200", "Dana Lee")).toBe("Refund request over $200. I need a manager to decide on this one.");
+    expect(escalationSentence("Wants a callback from a manager!", null)).toBe("Wants a callback from a manager! Can a manager take this one?");
   });
 
   it("an unanswered-text alarm says who is waiting, how long and what they said", () => {
     expect(escalationSentence("🔴 UNANSWERED — 45 MIN\nWhitney Moore\n\"Is anyone coming today?\"", "Whitney Moore"))
-      .toBe("Whitney has been waiting 45 minutes for a reply: “Is anyone coming today?”. Can someone answer?");
-    expect(escalationSentence("🔴 UNANSWERED — 12 MIN\nUnknown", null)).toBe("A customer has been waiting 12 minutes for a reply. Can someone answer?");
+      .toBe("Whitney has been waiting 45 minutes for a reply: “Is anyone coming today?”. Can someone jump in? 🙏");
+    expect(escalationSentence("🔴 UNANSWERED — 12 MIN\nUnknown", null)).toBe("A customer has been waiting 12 minutes for a reply. Can someone jump in? 🙏");
   });
 
   it("escalationIntro uses it for the AI's escalations (no separate detail line)", () => {
     expect(escalationIntro({ name: "Whitney Moore", by: "AI", reason: "Customer is cancelling all service", sameAsCard: false }))
-      .toEqual({ fromAi: true, line: "Whitney is cancelling all service. I need a manager to decide.", detail: null });
+      .toEqual({ fromAi: true, line: "Whitney is cancelling all service. I need a manager to decide on this one.", detail: null });
     // A person's escalation and the card-above case are unchanged.
     expect(escalationIntro({ name: "Whitney Moore", by: "Rizalina", reason: "Refund question", sameAsCard: false }))
       .toEqual({ fromAi: false, line: "Sending Whitney's conversation to management.", detail: "Refund question" });
     expect(escalationIntro({ name: "Whitney Moore", by: "AI", reason: "x", sameAsCard: true }).line)
-      .toBe("I flagged Whitney's conversation for a manager. Resolve it here when it's handled and I'll send it back to its board.");
+      .toBe("I flagged Whitney's conversation for a manager. Once it's sorted, hit Resolve and I'll send it back to its board.");
   });
 });
 
@@ -150,17 +150,18 @@ describe("markup: buttons and scoping", () => {
   const strip = read("client/src/baseboard/BoardRouteStrip.tsx");
   const page = read("client/src/pages/CommandChatExactLive.tsx");
   const css = read("client/src/baseboard/baseboard-board.css");
-  it("'Needs a manager' card shows the customer, the next cleaning, Open conversation and Resolve", () => {
+  it("'Needs a manager' card shows the customer, the next cleaning, their latest text, Text / Call / Customer profile and Resolve", () => {
     expect(strip).toContain("trpc.leadflowJobs.customerProfile.useQuery");
     expect(strip).toContain("<dt>Customer</dt>");
     expect(strip).toContain("<dt>Next cleaning</dt>");
-    expect(strip).toMatch(/Open conversation<\/button>/);
+    expect(strip).toContain('{latest.fromCustomer ? "They said" : "Our last text"}');
+    expect(strip).toContain("<BoardCustomerButtons phone={phone} name={customer} onText={onOpenConversation} />");
     expect(strip).toContain("Resolve");
   });
-  it("confirmation reply card shows the reply and both buttons; the old Command Chat card is untouched", () => {
+  it("confirmation reply card shows the reply and Text / Call / Customer profile (no Confirmation Calls link); the old Command Chat card is untouched", () => {
     expect(page).toContain("<dt>Reply</dt>");
-    expect(page).toContain("Open Confirmation Calls ↗");
-    expect(page).toMatch(/openConversation\(phone, name\)}>Open conversation<\/button>/);
+    expect(page).not.toContain("Open Confirmation Calls ↗");
+    expect(page).toContain("<BoardCustomerButtons phone={phone} name={name} onText={openConversation} />");
     expect(page).toContain('<a className="ccc-live-confirmation-action" href="/admin/confirmation-calls">Open Confirmation Calls <ChevronRight /></a>');
   });
   it("the conversation opener is only given on the boards", () => {

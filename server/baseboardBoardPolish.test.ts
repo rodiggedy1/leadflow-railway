@@ -37,7 +37,7 @@ describe("new-booking notices on the boards", () => {
 
   it("other escalations: the AI says what is happening (owner, 2026-12-18); a person's reads as before", () => {
     expect(escalationIntro({ name: "Sheila Grant", by: "Ops Bot", reason: "Existing customer is unhappy.", sameAsCard: false }))
-      .toEqual({ fromAi: true, line: "Sheila is unhappy. I need a manager to decide.", detail: null });
+      .toEqual({ fromAi: true, line: "Sheila is unhappy. I need a manager to decide on this one.", detail: null });
     expect(escalationIntro({ name: "Sheila Grant", by: "Rizalina", reason: "Refund question", sameAsCard: false }))
       .toEqual({ fromAi: false, line: "Sending Sheila's conversation to management.", detail: "Refund question" });
   });
@@ -46,7 +46,7 @@ describe("new-booking notices on the boards", () => {
     expect(systemIntro({ quickAction: "unanswered_alarm", body: alarm, metadata: null, from: "Ops Bot" }))
       .toEqual({ persona: "maya", line: NEW_BOOKING_LINE, keepBody: true });
     expect(systemIntro({ quickAction: "unanswered_alarm", body: "🔴 UNANSWERED — 45 MIN\nSheila Grant\n\"Hello?\"", metadata: null, from: "Ops Bot" })?.line)
-      .toBe("Sheila has been waiting 45 minutes for a reply and nobody has answered yet. Can someone pick this up?");
+      .toBe("Sheila has been waiting 45 minutes for a reply and nobody has gotten back to them yet. Can someone jump on this? 🙏");
   });
 
   const escalated = { board: "command", key: "phone:+15555550100", escalation: { by: "Ops Bot", reason: alarm, atMs: 1 }, unsorted: false };

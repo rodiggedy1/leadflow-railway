@@ -33,7 +33,7 @@ describe("Maya's line for a change the AI made", () => {
       .toBe("I moved Sheila's regular cleanings to start Sat, Dec 19, 10 AM.");
     expect(aiActionLine(record({ type: "cancel_visit", expected: { cancelled: true } }), "Sheila")).toBe("I cancelled Sheila's cleaning tomorrow.");
     expect(aiActionLine(record({ type: "cancel_visit", expected: { cancelled: true }, previous: { date: "2026-12-19", time: "09:00" } }), "Sheila")).toBe("I cancelled Sheila's cleaning on Sat, Dec 19.");
-    expect(aiActionLine(record({ type: "book_again", expected: { date: "2026-12-22", arrivalWindow: null, time: "09:00" } }), "Sheila")).toBe("I booked Sheila's next cleaning for Tue, Dec 22, 9 AM.");
+    expect(aiActionLine(record({ type: "book_again", expected: { date: "2026-12-22", arrivalWindow: null, time: "09:00" } }), "Sheila")).toBe("All set! I booked Sheila's next cleaning for Tue, Dec 22, 9 AM.");
     const change = (kind: string, extra: any = {}) => ({ kind, scope: "visit", wholeBooking: false, changedJobIds: [2], instructions: null, team: null,
       original: { teamId: null, teamName: null, notesSha: "x" }, continuation: null, protectedJobIds: [], protectedFingerprint: "x", ...extra });
     expect(aiActionLine(record({ type: "skip_visit", change: change("skip_visit") }), "Sheila")).toBe("I skipped Sheila's cleaning tomorrow.");
@@ -62,14 +62,14 @@ describe("line and label together", () => {
     expect(taskIntro({ ...base, record: r, instinct: "handled", done: false, completedBy: null })).toMatchObject({ line: "I scheduled Sheila's appointment for tomorrow, 1 PM–3 PM.", chip: "Handled by Instinct" });
   });
   it("staff did it themselves: their name, and Confirmed by instead of Done ·", () => {
-    expect(taskIntro(base)).toEqual({ line: "Rizalina finished Sheila's request.", chip: "Confirmed by Rizalina", attention: false });
-    expect(taskIntro({ ...base, record: record({ type: "reschedule_visit", source: "staff" }) }).line).toBe("Rizalina finished Sheila's request.");
+    expect(taskIntro(base)).toEqual({ line: "Rizalina wrapped up Sheila's request ✅", chip: "Confirmed by Rizalina", attention: false });
+    expect(taskIntro({ ...base, record: record({ type: "reschedule_visit", source: "staff" }) }).line).toBe("Rizalina wrapped up Sheila's request ✅");
   });
   it("open tasks keep their wording", () => {
-    expect(taskIntro({ ...base, done: false, completedBy: null, owner: "Ana" })).toEqual({ line: "Ana is on Sheila's request.", chip: "Claimed by Ana", attention: false });
-    expect(taskIntro({ ...base, done: false, completedBy: null })).toEqual({ line: "New request from Sheila Nelson. It needs someone on the team.", chip: "Needs staff", attention: true });
-    expect(taskIntro({ ...base, done: false, completedBy: null, instinct: "partial", record: record({ type: "reschedule_visit", by: AI }) }).line).toBe("I handled part of Sheila's request. The rest needs someone on the team.");
-    expect(taskIntro({ ...base, done: false, completedBy: null, handledWithoutChange: true })).toMatchObject({ line: "I handled Sheila's request.", chip: "Handled by Instinct" });
+    expect(taskIntro({ ...base, done: false, completedBy: null, owner: "Ana" })).toEqual({ line: "Ana is on Sheila's request 👍", chip: "Claimed by Ana", attention: false });
+    expect(taskIntro({ ...base, done: false, completedBy: null })).toEqual({ line: "Sheila Nelson sent in a new request and it needs someone on the team. Who can take it?", chip: "Needs staff", attention: true });
+    expect(taskIntro({ ...base, done: false, completedBy: null, instinct: "partial", record: record({ type: "reschedule_visit", by: AI }) }).line).toBe("I took care of part of Sheila's request, but the rest needs someone on the team. Can someone finish it up?");
+    expect(taskIntro({ ...base, done: false, completedBy: null, handledWithoutChange: true })).toMatchObject({ line: "I took care of Sheila's request 👍", chip: "Handled by Instinct" });
   });
 });
 

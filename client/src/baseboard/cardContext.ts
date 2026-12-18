@@ -91,3 +91,68 @@ export const BOOKING_LINK_TITLE = "Follow up on cleaning booking link";
 export function bookingLinkVia(task: { items: ReadonlyArray<{ title: string }> }, isCall: boolean): "call" | "text" | null {
   return task.items.some((item) => item.title === BOOKING_LINK_ITEM) ? (isCall ? "call" : "text") : null;
 }
+
+/**
+ * Owner, 2026-12-18: on the boards every teammate's @mention is blue, with the whole name ("@Rohan Gilkes"), in everyone's
+ * messages including your own. Longest names first so a full name wins over a first name. Display only.
+ */
+export function displayMentionPattern(names: Iterable<string>): RegExp | null {
+  const unique = Array.from(new Set(Array.from(names).map((name) => name.trim()).filter((name) => name.length > 1)));
+  if (!unique.length) return null;
+  const alternatives = unique.sort((a, b) => b.length - a.length).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  return new RegExp(`@(${alternatives})(?![A-Za-z0-9])`, "i");
+}
+
+const ET_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+/** The Eastern date of a moment, "2026-12-18". */
+export function easternDay(ts: number): string {
+  return ET_DAY.format(new Date(ts));
+}
+
+/** Board date dividers (owner, 2026-12-18): "Today", "Yesterday", "Wed, Dec 16" (with the year when it isn't this year). */
+export function boardDayLabel(ts: number, now: number): string {
+  const day = easternDay(ts);
+  const today = easternDay(now);
+  if (day === today) return "Today";
+  const yesterday = new Date(`${today}T12:00:00Z`);
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  if (day === yesterday.toISOString().slice(0, 10)) return "Yesterday";
+  const sameYear = day.slice(0, 4) === today.slice(0, 4);
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }).format(new Date(`${day}T12:00:00Z`));
+}
+
+/** "this morning" / "this afternoon" / "this evening" for today; "yesterday" / "on Wed, Dec 16" otherwise (Eastern). */
+function whenPhrase(ts: number, now: number): string {
+  const label = boardDayLabel(ts, now);
+  if (label === "Yesterday") return "yesterday";
+  if (label !== "Today") return `on ${label}`;
+  const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(ts)));
+  return hour < 12 ? "this morning" : hour < 17 ? "this afternoon" : "this evening";
+}
+
+const HUNG_UP = /hung up|hang up|ended (?:immediately|quickly|abruptly|right away)|no details|intent (?:was )?not (?:stated|clear)|did not state|didn't state|no information|without (?:saying|stating)|silen(?:t|ce)|no response from the caller/i;
+
+/**
+ * What Maya says above a call she answered (owner, 2026-12-18: "put the context of the call ... sounds like a robot").
+ * Built only from what the call record already says: the summary, the outcome and the length.
+ */
+export function callIntroLine(input: { name: string | null; summary: string | null; outcome: string | null; durationSeconds: number | null; ts: number; now: number }): string {
+  const first = firstNameOf(input.name) && !/^unknown/i.test(input.name ?? "") ? firstNameOf(input.name)! : null;
+  const who = first ?? "Someone";
+  const when = whenPhrase(input.ts, input.now);
+  const summary = (input.summary ?? "").toLowerCase();
+  const outcome = (input.outcome ?? "").toLowerCase();
+  const short = input.durationSeconds !== null && input.durationSeconds > 0 && input.durationSeconds < 20;
+  if (/voicemail|voice mail/.test(summary)) return `${who} left a voicemail ${when}. Here's what they said 👇`;
+  if (outcome === "booked") return `🎉 ${who} called ${when} and I got them booked! Here's how it went 👇`;
+  if (/\bcancel|stop (?:the )?service|refund/.test(summary)) return `Heads up, ${who} called ${when} to cancel. Details below.`;
+  if (outcome === "callback_requested") return `${who} wants a call back. Can someone give ${first ?? "them"} a ring? Details below.`;
+  if (outcome === "quote_given") return `${who} called ${when} for a quote, and I gave them pricing. Here's how it went 👇`;
+  if (outcome === "transferred") return `${who} called ${when} and I passed them over to the team. Details below.`;
+  if (outcome === "faq_answered") return `${who} called ${when} with a question, and I answered it. Here's the rundown 👇`;
+  if (HUNG_UP.test(summary) || short) return `${who} called ${when} but hung up before telling me what they needed. Might be worth a quick text to check in.`;
+  if (/call ?back|callback/.test(summary)) return `${who} wants a call back. Can someone give ${first ?? "them"} a ring? Details below.`;
+  if (/quote|estimate|pric/.test(summary)) return `${who} called ${when} asking about pricing. Here's how it went 👇`;
+  if (/book|reserve|schedul|appointment/.test(summary)) return `${who} called ${when} about booking a cleaning. Here's how it went 👇`;
+  return `I took a call from ${who} ${when}. Here's the rundown 👇`;
+}

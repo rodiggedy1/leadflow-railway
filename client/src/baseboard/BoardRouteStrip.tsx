@@ -6,9 +6,10 @@ import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "./BoardDelivered";
 import { SORTABLE_BOARD_KEYS, boardLabel, escalationIntro, newBookingNotice, unsortedIntro, type RouteControl, type SortableBoardKey } from "./boardFeed";
-import { displayPhone, emailFromKey, phoneFromKey, visitLine, type ProfileVisit } from "./cardContext";
+import { BoardCustomerButtons } from "./BoardCustomerButtons";
+import { boardDayLabel, displayPhone, emailFromKey, phoneFromKey, visitLine, type ProfileVisit } from "./cardContext";
 
-export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = false, photoFor, at, onOpenConversation }: {
+export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = false, photoFor, at, onOpenConversation, latest = null }: {
   control: NonNullable<RouteControl>; onNotice: (message: string) => void;
   /** Who the conversation is with, when known. */ name?: string | null;
   /** The escalation reason is the card right above, so it isn't repeated. */ sameAsCard?: boolean;
@@ -16,6 +17,8 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
   /** When the conversation's newest item arrived (time shown on the "not sorted" card). */ at?: number;
   /** Opens the text conversation on the board (owner, 2026-12-18: "should be able to resolve it there"). */
   onOpenConversation?: (phone: string, name: string | null) => void;
+  /** The newest text in the conversation (owner, 2026-12-18: "give the full context in the escalation"). */
+  latest?: { text: string; fromCustomer: boolean; ts: number | null } | null;
 }) {
   const utils = trpc.useUtils();
   const done = () => { void utils.opsChat.boardRouting.invalidate(); void utils.opsChat.boardUnreadCounts.invalidate(); };
@@ -46,11 +49,11 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
               <dt>Customer</dt><dd>{[customer, displayPhone(phone) ?? email].filter(Boolean).join(" · ") || "Not on file"}</dd>
               {upcoming && <><dt>Next cleaning</dt><dd>{visitLine(upcoming, Date.now())}{upcoming.address ? <small>{upcoming.address}</small> : null}</dd></>}
               {phone && profile.isSuccess && !upcoming && <><dt>Next cleaning</dt><dd>None booked</dd></>}
+              {latest && <><dt>{latest.fromCustomer ? "They said" : "Our last text"}</dt><dd><q>{latest.text}</q>{latest.ts ? <small>{boardDayLabel(latest.ts, Date.now())} · {feedTime(latest.ts)}</small> : null}</dd></>}
             </dl>
             <div className="bb-feed-foot">
-              <span className="bb-feed-muted">Resolving sends it back to its board.</span>
-              {phone && onOpenConversation && <button type="button" className="bb-feed-button" onClick={() => onOpenConversation(phone, customer)}>Open conversation</button>}
-              <button type="button" className="cct-primary" disabled={busy} onClick={() => resolve.mutate({ key: control.key })}>{busy ? "Saving…" : "Resolve"}</button>
+              {phone && <BoardCustomerButtons phone={phone} name={customer} onText={onOpenConversation} />}
+              <button type="button" className="cct-primary" disabled={busy} title="Resolving sends it back to its board." onClick={() => resolve.mutate({ key: control.key })}>{busy ? "Saving…" : "Resolve"}</button>
             </div>
           </div>
         </BoardDelivered>
