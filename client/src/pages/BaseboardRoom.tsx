@@ -1,5 +1,6 @@
 // Baseboard boards (owner, 2026-12-18): "build out the boards, for now put three of the ai that we are using as the top
-// pictures for each of the other boards. after you build them I will give you the rules for these boards".
+// pictures for each of the other boards. after you build them I will give you the rules for these boards"; then "a
+// different team of three bots for each board" (see BOARD_TEAMS in baseboard/boardRoom.ts).
 // One team chat room per board (Announcements, Same day operations, Sales, Renewals, Payments, Schedule, Outbound Sales,
 // Office) at /admin/boards/<key>, in the light Baseboard look. Messages use the existing ops chat send and list, the
 // same ones Command Chat uses, in the board's own channel. The AI does not post or act here until the owner sets rules.
@@ -8,14 +9,16 @@ import { trpc } from "@/lib/trpc";
 import { BbShell } from "@/baseboard/BbShell";
 import { BOARD_PERSONAS, feedTime } from "@/baseboard/BoardDelivered";
 import { COMMAND_CHAT_HREF } from "@/baseboard/shellModel";
-import { ROOM_AI, boardRoom, newestMessageId, roomInitials, roomPlaceholder, roomRows, type RoomMessage } from "@/baseboard/boardRoom";
+import { BOARD_TEAMS, boardRoom, boardTeam, newestMessageId, roomInitials, roomPlaceholder, roomRows, type RoomMessage } from "@/baseboard/boardRoom";
 import "@/baseboard/baseboard-board.css";
 import "@/baseboard/baseboard-room.css";
 
-const AI_PHOTOS: Record<string, string> = Object.fromEntries(Object.values(BOARD_PERSONAS).map((persona) => [persona.name.toLowerCase(), persona.photo]));
+// Every AI teammate's picture by name, for their messages on any board.
+const AI_PHOTOS: Record<string, string> = Object.fromEntries([...Object.values(BOARD_PERSONAS), ...Object.values(BOARD_TEAMS).flat()].map((bot) => [bot.name.toLowerCase(), bot.photo]));
 
 export default function BaseboardRoom({ params }: { params: { key?: string } }) {
   const room = boardRoom(params.key);
+  const team = boardTeam(room?.key);
   const utils = trpc.useUtils();
   const me = trpc.agents.me.useQuery(undefined, { retry: false, staleTime: 5 * 60_000 });
   const myName = (me.data as { name?: string } | null | undefined)?.name ?? "";
@@ -88,15 +91,15 @@ export default function BaseboardRoom({ params }: { params: { key?: string } }) 
           <>
             <header className="bb-board-head">
               <div className="bb-roomfaces" aria-label="AI on this board">
-                {ROOM_AI.map((key) => (
-                  <span key={key} className="bb-roomface" title={BOARD_PERSONAS[key].name}>
-                    <img src={BOARD_PERSONAS[key].photo} alt={BOARD_PERSONAS[key].name} />
+                {team.map((member) => (
+                  <span key={member.name} className="bb-roomface" title={`${member.name} · ${member.role}`}>
+                    <img src={member.photo} alt={member.name} />
                   </span>
                 ))}
               </div>
               <div className="bb-board-pill">
                 <strong>{room.label}</strong>
-                <small>{ROOM_AI.map((key) => BOARD_PERSONAS[key].name).join(" · ")}</small>
+                <small>{team.map((member) => member.name).join(" · ")}</small>
               </div>
             </header>
             <div className="bb-board-convo">

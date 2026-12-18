@@ -8,6 +8,7 @@ import { BbIcon } from "./BbIcon";
 import { easternIsoDate } from "./metricsToday";
 import { UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtility";
 import { PORTRAITS } from "./homeBriefing";
+import { boardTeam } from "./boardRoom";
 import { TaskPopupLookContext } from "@/components/taskPopupLook";
 import {
   AGENT_WORKSPACE_HREF, BB_BOARDS, BB_MENU_ITEMS, BB_SIDEBAR_ITEMS, COMMAND_CHAT_HREF, HOME_HREF, SETTINGS_HREF, WORKSPACE_NAME,
@@ -173,7 +174,8 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
               const unread = badge(unreadByBoard[board.key]);
               return (
                 <a key={board.key} href={board.href} className={`bb-room${unread ? " has-unread" : ""}${board.key === activeBoard ? " is-active" : ""}`} aria-current={board.key === activeBoard ? "page" : undefined}>
-                  <span className="bb-stack" aria-hidden="true">{board.faces.map((face) => <img key={face} src={PORTRAITS[face]} alt="" />)}</span>
+                  {/* The eight boards show two of their own AI team (owner, 2026-12-18); Command Chat keeps its faces. */}
+                  <span className="bb-stack" aria-hidden="true">{(boardTeam(board.key).length ? boardTeam(board.key).slice(0, 2).map((member) => member.photo) : board.faces.map((face) => PORTRAITS[face])).map((photo, index) => <img key={index} src={photo} alt="" />)}</span>
                   <span className="bb-room-name">{board.label}</span>
                   {unread ? <span className="bb-room-unread">{unread}</span> : null}
                 </a>
