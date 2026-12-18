@@ -1,4 +1,4 @@
-# Agent lines use the salesperson's AI call, unrequested limits removed, board scrolling fixed (2026-12-18)
+# Agent lines use the salesperson's AI call, unrequested limits removed, board scrolling and loading speed (2026-12-18)
 
 Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the usual owner steps, expecting `main` at
 942565a2.
@@ -43,6 +43,18 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
   - While cards, lines and photos load, the view holds that spot until you scroll, click or type.
   - If you are at the bottom, it stays at the bottom as late lines and photos come in.
   - The old Command Chat page keeps its own first scroll, unchanged.
+- **Board loading speed (owner: "can we do all 3?").** New boards only; the old Command Chat page is unchanged.
+  1. **No waiting when switching boards.** Cards already loaded in this browser tab show at once. Only the very first
+     load still waits (up to 1.5 seconds) for the live connection, so nothing new is missed; the reload when it
+     connects is unchanged.
+  2. **No waiting on the sorting.** A board draws straight away using the sorting this browser last saw for each card
+     (`client/src/baseboard/boardRouteMemory.ts`); the fresh answer from the server replaces it about a second later.
+     A card never sorted before waits for the fresh answer, as today. The "New messages" line and the "new below"
+     count wait for the fresh answer so they stay correct.
+  3. **Newest cards first.** A board draws its newest 50 cards, and 50 more each time you scroll near the top. Each
+     card asks for its own line and details, so fewer cards drawn means far fewer requests at load. The view stays
+     still when older cards are added. Jumping to an older message (search, pins) draws it first.
+  - No server or database changes: the same requests as before, fewer of them at load.
 - **Skills** (instructions for Claude, no effect on the app):
   - `.claude/skills/release-restrictions`: list every restriction, assumption and blocker before each release;
     unrequested restrictions are recommended, never built in;
@@ -60,8 +72,9 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
 | Ids, links, tokens, phone numbers and emails in a card's details are not sent to the AI; links in messages become "[link]" | `boardAgentLines.ts` `HIDDEN_KEY`, `cardFacts`, `noteFacts` | NOT asked: kept from the card release as a recommendation (keeps secrets and contact details out of the AI and out of the line). Owner to decide |
 | The board feed's scrollbar is thin and light (6px) | `client/src/baseboard/baseboard-board.css` | Owner asked 2026-12-18 |
 | The spot you left a board at is remembered only in that browser tab, until it is reloaded | `boardScroll.ts` `savedSpots` | Owner chose my proposal 2026-12-18 (nothing saved to the server) |
-| If where you stopped reading hasn't loaded after 2 seconds, the board opens at the bottom, then moves to the "New messages" line when it arrives (unless you already scrolled) | `boardScroll.ts` `READ_POSITION_WAIT_MS` | Part of the proposal: so the board never waits blank |
 | "Near the bottom" means within 250px, the same as the rest of the page | `boardScroll.ts` `NEAR_BOTTOM_PX` | Same value the page already used |
+| A board first draws its newest 50 cards, then 50 more each time you scroll within 400px of the top | `boardScroll.ts` `BOARD_FIRST_DRAW`, `BOARD_DRAW_MORE`, `BOARD_DRAW_MORE_AT_PX` | Owner asked for newest-first loading; the numbers are my choice (recommendation, easy to change) |
+| The browser remembers the sorting of the newest 1,500 cards (board name only) | `boardRouteMemory.ts` `REMEMBERED_ROUTES` | Part of step 2; the number is my choice. Phone numbers, emails, escalation names and reasons are NOT kept (recommendation, not asked) |
 
 ### Assumptions
 - **The salesperson's call works for lines on production.** It works there for the salesperson, with the same key and
@@ -72,6 +85,14 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
 - **Memory grows until the next restart.** Lines are kept in the server's memory with no cap. Every deploy clears them.
 - **Board scrolling** was checked in a real browser on a small test page with invented cards that load late; not on
   the real boards with real data. Safari draws its own scrollbar style (thin and light, but its own look).
+- **Board opening order:** the board opens at once (at the bottom or your earlier spot) and moves to the "New messages"
+  line when where you stopped reading arrives, a moment later, unless you already scrolled, clicked or typed.
+- **Remembered sorting can be a second out of date:** if a conversation was moved to another board since this browser
+  last looked, its card can show on the old board for about a second until the fresh answer arrives. Escalate/resolve
+  buttons appear with the fresh answer.
+- **Speed was not measured on real data.** The changes were checked in a real browser on test pages with invented cards
+  (200 cards, newest 50 first, older added on scroll without the view jumping, also with the browser's own
+  scroll-holding turned off as on Safari). Not measured on the real boards.
 - **Many lines at once.** A board with many new cards sends that many AI requests at once. If the AI service turns
   some away, those lines retry after 1 minute.
 
@@ -88,7 +109,8 @@ The board-sorting AI (`server/boardRouting.ts`, `BOARD_SORT_MODEL`) makes its ow
 rules put them. Recommend moving it onto the same salesperson call, separately.
 
 ## Checks
-- **Related tests:** 120 of 120 pass, offline (8 new for where a board opens and the thin scrollbar). They check:
+- **Related tests:** 127 of 127 pass, offline (15 new for where a board opens, the thin scrollbar and the three speed
+  changes). They check:
   - the line goes through the salesperson's call (its model, room and effort);
   - nothing the AI reads is cut short, and the board and router send the full status;
   - the conversation starts at the message that created the card;

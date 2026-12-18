@@ -6,7 +6,7 @@
 // While cards, lines and photos are still loading, the view is held on that spot until you scroll, click or type.
 // After that, if you are at the bottom, it stays at the bottom as late lines and photos come in.
 // Display only: nothing is saved to the server; the remembered spot is forgotten when the tab is reloaded.
-import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
+import { useEffect, useRef, type MutableRefObject, type RefObject } from "react";
 
 export type SavedBoardSpot = { atBottom: boolean; messageId: number | null; offset: number };
 export type BoardOpenSpot = "unread" | "saved" | "bottom";
@@ -16,8 +16,11 @@ const MESSAGE_ID_PREFIX = "ccc-command-message-";
 const UNREAD_LINE_ID = "ccc-live-unread-divider";
 /** Space left above the "New messages" line so it is not glued to the top edge. */
 export const UNREAD_LINE_MARGIN_PX = 12;
-/** If the board's read position never arrives, open at the bottom after this long (it still moves to the line if it comes). */
-const READ_POSITION_WAIT_MS = 2_000;
+/** Load speed (owner, 2026-12-18): a board first draws only its newest cards, and older ones as you scroll up. */
+export const BOARD_FIRST_DRAW = 50;
+export const BOARD_DRAW_MORE = 50;
+/** Older cards are added when you scroll within this distance of the top. */
+export const BOARD_DRAW_MORE_AT_PX = 400;
 
 const savedSpots = new Map<string, SavedBoardSpot>();
 
@@ -37,6 +40,22 @@ export function boardScrollTopFor(spot: BoardOpenSpot, geometry: { scrollHeight:
   if (spot === "bottom" || geometry.elementTop === null) return bottom;
   const top = spot === "unread" ? geometry.elementTop - UNREAD_LINE_MARGIN_PX : geometry.elementTop - geometry.savedOffset;
   return Math.min(bottom, Math.max(0, top));
+}
+
+/** Where drawing starts, as an index into the board's items (oldest first).
+ *  - First time: the newest `firstDraw` items.
+ *  - After that it stays on the same oldest card (`oldestDrawn`), so new cards arriving never remove cards above you.
+ *  - It always reaches back far enough for the items that must be on screen (the "New messages" line, the card you left
+ *    off at, a message you jump to). */
+export function boardDrawStart(input: { keys: readonly string[]; oldestDrawn: string | null; firstDraw: number; mustShow: ReadonlyArray<string | null | undefined> }) {
+  const anchored = input.oldestDrawn === null ? -1 : input.keys.indexOf(input.oldestDrawn);
+  let start = anchored >= 0 ? anchored : Math.max(0, input.keys.length - input.firstDraw);
+  for (const key of input.mustShow) {
+    if (!key) continue;
+    const index = input.keys.indexOf(key);
+    if (index >= 0 && index < start) start = index;
+  }
+  return start;
 }
 
 export function isNearBottom(stream: { scrollHeight: number; scrollTop: number; clientHeight: number }) {
@@ -66,22 +85,14 @@ export function useBoardOpenPosition(options: {
   streamRef: RefObject<HTMLDivElement | null>;
   nearBottomRef: MutableRefObject<boolean>;
   feedReady: boolean;
-  unreadDecided: boolean;
   unreadAnchorId: number | null;
   onOpened: (spot: BoardOpenSpot) => void;
 }) {
-  const { enabled, boardKey, streamRef, nearBottomRef, feedReady, unreadDecided, unreadAnchorId, onOpened } = options;
+  const { enabled, boardKey, streamRef, nearBottomRef, feedReady, unreadAnchorId, onOpened } = options;
   const target = useRef<{ spot: BoardOpenSpot; saved: SavedBoardSpot | undefined } | null>(null);
   const settling = useRef(true);
   const openedRef = useRef(onOpened);
   openedRef.current = onOpened;
-  const [waitedForReadPosition, setWaitedForReadPosition] = useState(false);
-  const waiting = enabled && feedReady && !unreadDecided && !waitedForReadPosition;
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = window.setTimeout(() => setWaitedForReadPosition(true), READ_POSITION_WAIT_MS);
-    return () => window.clearTimeout(timer);
-  }, [waiting]);
 
   const place = useRef(() => {});
   place.current = () => {
@@ -98,19 +109,18 @@ export function useBoardOpenPosition(options: {
     nearBottomRef.current = isNearBottom(stream);
   };
 
-  // Choose the spot once the cards are in and we know where you stopped reading (or stopped waiting for it).
+  // Choose the spot as soon as the cards are drawn (never waiting on a blank board).
   useEffect(() => {
     if (!enabled || !boardKey || !feedReady) return;
-    if (!unreadDecided && !waitedForReadPosition) return;
     const hasUnreadLine = unreadAnchorId !== null;
-    // Placed at the bottom while waiting, and the line turns up before you touched anything: move to the line.
+    // Where you stopped reading arrives a moment after the cards: if you haven't touched anything yet, move to the line.
     if (target.current && !(settling.current && hasUnreadLine && target.current.spot !== "unread")) return;
     const saved = savedBoardSpot(boardKey);
     const spot = chooseBoardOpenSpot({ hasUnreadLine, saved });
     target.current = { spot, saved };
     const frame = requestAnimationFrame(() => { place.current(); openedRef.current(spot); });
     return () => cancelAnimationFrame(frame);
-  }, [boardKey, enabled, feedReady, unreadAnchorId, unreadDecided, waitedForReadPosition]);
+  }, [boardKey, enabled, feedReady, unreadAnchorId]);
 
   // Hold the spot while things load; afterwards keep a bottom-reader at the bottom as late lines and photos arrive.
   useEffect(() => {

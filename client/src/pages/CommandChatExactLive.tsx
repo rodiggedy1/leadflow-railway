@@ -1,4 +1,4 @@
-import { Fragment, FormEvent, createContext, memo, type ReactNode, type UIEvent, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, FormEvent, createContext, memo, type ReactNode, type UIEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import CommandChatEmailDetail from "./CommandChatEmailDetail";
 import {
@@ -62,7 +62,8 @@ import { useTabLeader } from "@/hooks/useTabLeader";
 import { IssueEngineOverlay } from "@/components/IssueEngineOverlay";
 import AllThreadsPanel from "@/components/AllThreadsPanel";
 import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEditor, CommandChatSlackProvider, DirectMessageList, DirectMessagePanel, TeamChatSearchPanel, channelDesktopAlerts, chatMessageFlags, directMessageDesktopAlerts, firstLine, isMyChatName, useDesktopAlerts, useUnreadTabTitle, type ChatPresence, type TeamChatSearchResult } from "@/components/CommandChatSlack";
-import { useBoardOpenPosition } from "@/baseboard/boardScroll";
+import { BOARD_DRAW_MORE, BOARD_DRAW_MORE_AT_PX, BOARD_FIRST_DRAW, boardDrawStart, savedBoardSpot, useBoardOpenPosition } from "@/baseboard/boardScroll";
+import { rememberBoardRoutes, rememberedBoardRoutes } from "@/baseboard/boardRouteMemory";
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
@@ -1146,7 +1147,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // separately and starts once the channel feed has loaded. Polling and real-time updates are unchanged.
   const ownRequest = { trpc: { context: { batch: "none" } } } as const;
   const background = { trpc: { context: { batch: "background" } } } as const;
-  const { data: channelMessages = [], isLoading: feedFetching } = trpc.opsChat.listChannelMessages.useQuery(
+  const { data: channelMessages = [], isLoading: feedFetching, isSuccess: feedInMemory } = trpc.opsChat.listChannelMessages.useQuery(
     { channel },
     { enabled: isAuthenticated && feedStreamGate !== "waiting", refetchInterval: 30_000, refetchIntervalInBackground: false, ...ownRequest },
   );
@@ -1157,7 +1158,9 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   );
   const roomMessages = roomChannel ? (roomMessagesQuery.data ?? []) as ChannelMessage[] : EMPTY_CHANNEL_MESSAGES;
   // Waiting for the stream counts as loading, so the feed shows its spinner rather than an empty channel.
-  const messagesLoading = feedFetching || (isAuthenticated && feedStreamGate === "waiting") || (Boolean(roomChannel) && roomMessagesQuery.isLoading);
+  // Load speed, boards only (owner, 2026-12-18): cards already loaded in this tab show at once; only a first load waits for the stream
+  // (the reload when the stream connects still catches anything new).
+  const messagesLoading = feedFetching || (isAuthenticated && feedStreamGate === "waiting" && !(layout === "board" && feedInMemory)) || (Boolean(roomChannel) && roomMessagesQuery.isLoading);
   const backgroundReady = isAuthenticated && !messagesLoading && feedStreamGate !== "waiting";
   const { data: profile } = trpc.opsChat.getMyProfile.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
   const { data: photosData } = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
@@ -1462,8 +1465,14 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     enabled: isAuthenticated && Boolean(boardKey) && !messagesLoading && routeItemCount > 0,
     placeholderData: (previous) => previous, refetchInterval: 30_000, refetchIntervalInBackground: false, retry: 1, ...ownRequest,
   });
-  const feedRoutes = boardKey ? (boardRoutingQuery.data?.refs ?? null) as FeedRoutes | null : null;
+  // Load speed (owner, 2026-12-18): draw at once with the sorting this browser last saw; the fresh answer replaces it.
+  const freshRoutes = boardKey ? (boardRoutingQuery.data?.refs ?? null) as FeedRoutes | null : null;
+  const rememberedRoutes = useMemo(() => boardKey ? rememberedBoardRoutes() : null, [boardKey]);
+  useEffect(() => { if (freshRoutes) rememberBoardRoutes(freshRoutes); }, [freshRoutes]);
+  const feedRoutes = boardKey ? freshRoutes ?? rememberedRoutes : null;
   const routingFailed = boardRoutingQuery.isError && !boardRoutingQuery.data;
+  /** The fresh sorting is in (or not needed): the "New messages" line and "new below" count wait for it. */
+  const routesFresh = !boardKey || routeItemCount === 0 || Boolean(freshRoutes) || routingFailed;
   const routingPending = Boolean(boardKey) && routeItemCount > 0 && !feedRoutes && !routingFailed;
   const feedLoading = messagesLoading || routingPending;
   const visibleRootMessages = useMemo(
@@ -1627,14 +1636,26 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     setThreadFocusId(focusId);
     setThreadId(parentId);
   }, []);
+  // Boards draw their newest cards first: a message that is loaded but not drawn yet is drawn, then shown.
+  const revealBoardMessageRef = useRef<((messageId: number) => boolean) | null>(null);
   const focusCommandMessage = useCallback((messageId: number) => {
+    const show = (element: HTMLElement) => {
+      scrollWithinList(messageStreamRef.current, element, "center");
+      element.classList.remove("ccc-live-flash");
+      void element.offsetWidth;
+      element.classList.add("ccc-live-flash");
+      window.setTimeout(() => element.classList.remove("ccc-live-flash"), 2400);
+    };
     const element = document.getElementById(`ccc-command-message-${messageId}`);
-    if (!element) { openThreadAt(messageId, null); return; } // older messages open with their context in the side panel
-    scrollWithinList(messageStreamRef.current, element, "center");
-    element.classList.remove("ccc-live-flash");
-    void element.offsetWidth;
-    element.classList.add("ccc-live-flash");
-    window.setTimeout(() => element.classList.remove("ccc-live-flash"), 2400);
+    if (element) { show(element); return; }
+    if (revealBoardMessageRef.current?.(messageId)) {
+      window.setTimeout(() => {
+        const drawn = document.getElementById(`ccc-command-message-${messageId}`);
+        if (drawn) show(drawn); else openThreadAt(messageId, null);
+      }, 60);
+      return;
+    }
+    openThreadAt(messageId, null); // older messages open with their context in the side panel
   }, [openThreadAt]);
   const openSearchResult = useCallback((result: TeamChatSearchResult) => {
     setTeamSearchOpen(false);
@@ -1654,7 +1675,6 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const [unreadAnchorId, setUnreadAnchorId] = useState<number | null>(null);
   const [jumpUnreadOpen, setJumpUnreadOpen] = useState(false);
   const unreadAnchorSetRef = useRef(false);
-  const [unreadDecided, setUnreadDecided] = useState(false);
   // Boards (owner, 2026-12-18): each department board gets the same "New messages" line and notice, from where you stopped
   // reading that board (the position its sidebar number already uses). Read only.
   const { data: boardReadPosition } = trpc.opsChat.boardReadState.useQuery({ channel: (roomChannel ?? "sales") as BoardRoomChannel },
@@ -1662,13 +1682,12 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const readPosition = roomChannel ? boardReadPosition : commandReadState;
   // Where you stopped reading is fixed once, when the channel first loads, so the line doesn't move while you read.
   useEffect(() => {
-    if (unreadAnchorSetRef.current || !readPosition || !chatIdentity || feedLoading) return;
+    if (unreadAnchorSetRef.current || !readPosition || !chatIdentity || feedLoading || !routesFresh) return;
     unreadAnchorSetRef.current = true;
     const anchor = firstUnreadMessageId(visibleRootMessages.filter((message) => message.id > 0).map((message) => ({ id: message.id, mine: isMyChatName(message.from, chatIdentity) })), readPosition.lastReadMessageId);
     setUnreadAnchorId(anchor);
     setJumpUnreadOpen(anchor !== null);
-    setUnreadDecided(true);
-  }, [chatIdentity, feedLoading, readPosition, visibleRootMessages]);
+  }, [chatIdentity, feedLoading, readPosition, routesFresh, visibleRootMessages]);
   const unreadSinceCount = useMemo(() => unreadAnchorId === null ? 0 : visibleRootMessages.filter((message) => message.id >= unreadAnchorId && !isMyChatName(message.from, chatIdentity)).length, [chatIdentity, unreadAnchorId, visibleRootMessages]);
   const jumpToUnread = useCallback(() => {
     setJumpUnreadOpen(false);
@@ -1747,7 +1766,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // Boards: anything new that lands below while you're scrolled up (AI cards too) → "2 new messages ↓" until you look.
   const boardLatestSeenRef = useRef<number | null>(null);
   useEffect(() => {
-    if (layout !== "board" || feedLoading || !chatIdentity) return;
+    if (layout !== "board" || feedLoading || !chatIdentity || !routesFresh) return;
     const real = visibleRootMessages.filter((message) => message.id > 0);
     const latest = real.reduce((highest, message) => Math.max(highest, message.id), 0);
     const previous = boardLatestSeenRef.current;
@@ -1755,7 +1774,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     if (previous === null || latest <= previous) return;
     const added = real.filter((message) => message.id > previous && !isMyChatName(message.from, chatIdentity)).length;
     if (added && !centerFeedNearBottomRef.current) setBoardNewBelow((count) => count + added);
-  }, [chatIdentity, feedLoading, layout, visibleRootMessages]);
+  }, [chatIdentity, feedLoading, layout, routesFresh, visibleRootMessages]);
   const showBoardNewBelow = useCallback(() => {
     setBoardNewBelow(0);
     const stream = messageStreamRef.current;
@@ -2075,8 +2094,50 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     setReplyTarget((current) => !messageId || current?.id === messageId ? null : current);
   }, []);
 
+  // Load speed (owner, 2026-12-18): a board draws its newest cards first and older ones as you scroll up.
+  const [boardOldestDrawn, setBoardOldestDrawn] = useState<string | null>(null);
+  const boardTimelineKeys = useMemo(() => commandTimeline.map((entry) => entry.id), [commandTimeline]);
+  const boardEntryKeyFor = useCallback((messageId: number | null | undefined) => {
+    if (messageId === null || messageId === undefined) return null;
+    return commandTimeline.find((entry) => entry.kind === "internal" && entry.message.id === messageId)?.id ?? null;
+  }, [commandTimeline]);
+  const boardDrawFrom = layout !== "board" ? 0 : boardDrawStart({
+    keys: boardTimelineKeys, oldestDrawn: boardOldestDrawn, firstDraw: BOARD_FIRST_DRAW,
+    mustShow: [boardEntryKeyFor(unreadAnchorId), boardEntryKeyFor(boardKey ? savedBoardSpot(boardKey)?.messageId : null)],
+  });
+  const drawnTimeline = useMemo(() => boardDrawFrom > 0 ? commandTimeline.slice(boardDrawFrom) : commandTimeline, [boardDrawFrom, commandTimeline]);
+  // Keep drawing from the same oldest card once the board has settled, so new cards never push cards off the top.
+  useEffect(() => {
+    if (layout !== "board" || feedLoading || !routesFresh || boardOldestDrawn !== null) return;
+    const first = commandTimeline[boardDrawFrom];
+    if (first) setBoardOldestDrawn(first.id);
+  }, [boardDrawFrom, boardOldestDrawn, commandTimeline, feedLoading, layout, routesFresh]);
+  const olderDrawPendingRef = useRef<{ height: number; top: number } | null>(null);
+  const showOlderBoardCards = useCallback((reachBack = BOARD_DRAW_MORE, toKey?: string) => {
+    const stream = messageStreamRef.current;
+    if (!stream || boardDrawFrom <= 0 || olderDrawPendingRef.current) return false;
+    const target = toKey ? Math.min(boardTimelineKeys.indexOf(toKey), boardDrawFrom) : Math.max(0, boardDrawFrom - reachBack);
+    if (target < 0 || target >= boardDrawFrom) return false;
+    olderDrawPendingRef.current = { height: stream.scrollHeight, top: stream.scrollTop };
+    setBoardOldestDrawn(boardTimelineKeys[target]);
+    return true;
+  }, [boardDrawFrom, boardTimelineKeys]);
+  // Older cards added above: keep the cards you were looking at where they were (unless the browser already did).
+  useLayoutEffect(() => {
+    const pending = olderDrawPendingRef.current;
+    const stream = messageStreamRef.current;
+    olderDrawPendingRef.current = null;
+    if (!pending || !stream) return;
+    if (Math.abs(stream.scrollTop - pending.top) < 2) stream.scrollTop = pending.top + (stream.scrollHeight - pending.height);
+  }, [boardDrawFrom]);
+  revealBoardMessageRef.current = (messageId) => {
+    const key = boardEntryKeyFor(messageId);
+    return key ? showOlderBoardCards(0, key) : false;
+  };
+
   const trackCommandFeedScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     const stream = event.currentTarget;
+    if (layout === "board" && stream.scrollTop < BOARD_DRAW_MORE_AT_PX) showOlderBoardCards();
     const nearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 250;
     centerFeedNearBottomRef.current = nearBottom;
     if (nearBottom) setBoardNewBelow((count) => count ? 0 : count);
@@ -2084,7 +2145,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       if (incomingCommandMessageTimer.current) clearTimeout(incomingCommandMessageTimer.current);
       setIncomingCommandMessage(null);
     }
-  }, [incomingCommandMessage]);
+  }, [incomingCommandMessage, layout, showOlderBoardCards]);
 
   useEffect(() => () => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
@@ -2263,7 +2324,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // Boards open at the "New messages" line, else where you left off (this tab), else the newest card; held steady while loading.
   useBoardOpenPosition({
     enabled: layout === "board", boardKey, streamRef: messageStreamRef, nearBottomRef: centerFeedNearBottomRef,
-    feedReady: !feedLoading, unreadDecided, unreadAnchorId,
+    feedReady: !feedLoading, unreadAnchorId,
     onOpened: (spot) => { centerFeedInitialScrollDone.current = true; if (spot === "unread") setJumpUnreadOpen(false); },
   });
 
@@ -2344,7 +2405,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const conversationStream = <>
               {jumpUnreadOpen && unreadSinceCount > 0 && <JumpToUnread count={unreadSinceCount} onJump={jumpToUnread} onDismiss={() => setJumpUnreadOpen(false)} label={layout === "board" ? awayLabel(unreadSinceCount) : undefined} />}
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
-                <BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CoveredConfirmations.Provider value={coveredConfirmationIds}><CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></CoveredConfirmations.Provider></BoardConversationOpener.Provider>
+                <BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CoveredConfirmations.Provider value={coveredConfirmationIds}><CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={drawnTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></CoveredConfirmations.Provider></BoardConversationOpener.Provider>
               </div>
               {layout === "board" && boardNewBelow > 0 && <button type="button" className="ccc-live-new-command-message bb-board-new-below" onClick={showBoardNewBelow}><ChevronDown />{boardNewBelow === 1 ? "1 new message" : `${boardNewBelow} new messages`}</button>}
               {layout !== "board" && incomingCommandMessage && <button type="button" className="ccc-live-new-command-message" onClick={dismissIncomingCommandMessage}><ChevronDown />New message from {incomingCommandMessage.from}</button>}
