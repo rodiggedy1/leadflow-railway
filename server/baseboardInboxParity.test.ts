@@ -16,7 +16,7 @@ const PAGE = INBOX + HOOK + MODEL;
 
 /** Each "Kept"/"Added" row of PARITY.md and the code that proves it is still on the page. */
 const CHECKLIST: Array<[string, string[]]> = [
-  ["Conversation list, refreshed every 5 seconds, plus live updates", ["trpc.leads.listCsInbox.useQuery(", "refetchInterval: 5_000", "useOpsStream({ onLeadUpdate"]],
+  ["Conversation list with live updates (newest 50 first, Load more, search over every conversation, opens instantly from a saved copy, 30-second backup refresh)", ["trpc.leads.listCsInbox.useQuery(", "refetchInterval: 30_000", "useOpsStream({ onLeadUpdate", "Load more conversations", "...(serverSearch ? { search: serverSearch } : {})", "readInboxCache", "writeInboxCache"]],
   ["Customer names looked up from phone numbers", ["utils.leadflowJobs.smsResolveNames.fetch"]],
   ["Search and filters, including Resolved", ["matchesSearch(conversation, search)", "matchesFilter(conversation, filter"]],
   ["\"Last agent\" on each row", ["trpc.leads.getCsInboxLastAgents.useQuery("]],

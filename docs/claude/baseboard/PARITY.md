@@ -83,7 +83,7 @@ numbers instead (Needs you now, Active leads, Coming up, Booked).
 
 | Function | Status |
 |---|---|
-| Conversation list, refreshed every 5 seconds, plus live updates | Kept |
+| Conversation list with live updates (newest 50 first, Load more, search over every conversation, opens instantly from a saved copy, 30-second backup refresh) | Kept |
 | Customer names looked up from phone numbers | Kept |
 | Search and filters, including Resolved | Kept |
 | "Last agent" on each row | Kept |
