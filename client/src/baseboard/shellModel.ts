@@ -3,7 +3,7 @@
 // reachable through the workspace menu (see allPagesMenu).
 import type { BbIconName } from "./BbIcon";
 
-export type BbNavKey = "home" | "metrics" | "inbox" | "leads" | "calls" | "emails" | "schedule" | "bookings" | "invoices" | "payroll";
+export type BbNavKey = "home" | "metrics" | "inbox" | "tasks" | "leads" | "customers" | "calls" | "emails" | "schedule" | "bookings" | "invoices" | "payroll";
 
 /** The new Baseboard Home page (BaseboardHome.tsx). The sidebar Home item and the Baseboard logo both open it. */
 export const HOME_HREF = "/admin/home";
@@ -14,7 +14,10 @@ export const BB_NAV_ITEMS: readonly BbNavItem[] = [
   { key: "home", label: "Home", href: HOME_HREF, glyph: "⌂" },
   { key: "metrics", label: "Metrics", href: "/admin/metrics", glyph: "▥" },
   { key: "inbox", label: "Inbox", href: "/admin/sms", icon: "inbox" },
+  // Tasks and Customers in the left menu (owner, 2026-12-18: "put back the task link in left nav", "put back customers").
+  { key: "tasks", label: "Tasks", href: "/admin/tasks", icon: "tasks" },
   { key: "leads", label: "Leads", href: "/admin/leads-board", icon: "leads" },
+  { key: "customers", label: "Customers", href: "/admin/customers", icon: "customers" },
   { key: "calls", label: "Calls", href: "/admin/calls-board", icon: "calls" },
   { key: "emails", label: "Emails", href: "/admin/emails-board", icon: "emails" },
   { key: "schedule", label: "Schedule", href: "/admin/schedule-board", icon: "schedule" },

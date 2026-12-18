@@ -103,8 +103,11 @@ describe("Routes, links and styles", () => {
     expect(app).toContain('"/admin/customer-profile"');
   });
 
-  it("the utility bar's buttons open Customers, Tasks, Search and Notifications", () => {
-    expect(shell).toContain("<a className=\"bb-iconbtn\" href={CUSTOMERS_HREF} title=\"Customers\"");
+  it("the utility bar's buttons open Tasks, Search and Notifications; Tasks and Customers are also in the left menu", () => {
+    expect(shell).not.toContain('title="Customers"');
+    const nav = read("client/src/baseboard/shellModel.ts");
+    expect(nav).toContain('{ key: "tasks", label: "Tasks", href: "/admin/tasks", icon: "tasks" }');
+    expect(nav).toContain('{ key: "customers", label: "Customers", href: "/admin/customers", icon: "customers" }');
     expect(shell).toContain("<UtilityTasksLink />");
     expect(shell).toContain("<UtilitySearch />");
     expect(shell).toContain("<UtilityNotifications myName={myName} />");

@@ -17,16 +17,16 @@
 .bb-root .bb-board button { font: inherit; cursor: pointer; }
 .bb-root .bb-board [hidden] { display: none !important; }
 
-/* Header: big team faces, the #board pill, tools (prototype room head). */
+/* Header: big team faces (76px photos in a white frame, as in the prototype), the #board pill, tools (prototype room head). */
 .bb-root .bb-board-head { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 14px 28px 8px; }
 .bb-root .bb-board-faces { display: flex; align-items: center; min-width: 0; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-presence.ccc-live-header-presence { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; align-items: center; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent { position: relative; display: block; width: 64px; height: 64px; margin: 0 !important; border: 0; border-radius: 18px; background: transparent; z-index: auto !important; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-trigger { display: block; width: 64px; height: 64px; padding: 3px; border: 1px solid #e5e5e1; border-radius: 18px; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent { position: relative; display: block; width: 84px; height: 84px; margin: 0 !important; border: 0; border-radius: 25px; background: transparent; z-index: auto !important; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-trigger { display: block; width: 84px; height: 84px; padding: 3px; border: 1px solid #e9e9e6; border-radius: 25px; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.035); }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-trigger[aria-expanded="true"] { border-color: #315a49; box-shadow: 0 0 0 2px rgba(49, 90, 73, 0.18); }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-presence-portrait { width: 100% !important; height: 100% !important; border: 0 !important; border-radius: 14px !important; font-size: 18px !important; background: #eeefed; color: #315a49; object-fit: cover; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-presence-portrait img { width: 100%; height: 100%; border-radius: 14px; object-fit: cover; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent > i { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border: 2px solid #fafaf9; border-radius: 50%; background: #b9b9b3; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-presence-portrait { width: 100% !important; height: 100% !important; border: 0 !important; border-radius: 21px !important; font-size: 22px !important; background: #eeefed; color: #315a49; object-fit: cover; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-presence-portrait img { width: 100%; height: 100%; border-radius: 21px; object-fit: cover; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent > i { position: absolute; right: 3px; bottom: 3px; width: 13px; height: 13px; border: 2px solid #fafaf9; border-radius: 50%; background: #b9b9b3; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-online > i,
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-on-call > i { background: #3f9b6e; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-away > i { background: #d9a440; }
@@ -379,10 +379,9 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-reference-header-metrics > .ccc-header-metric-mentions { display: none; }
 /* Team members without a photo ("a picture of an R with nothing in there") are left out of the faces row. */
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-faces .ccc-live-presence-agent:not(:has(img)) { display: none; }
-/* Conversation / Tasks centred, like the prototype; Jump to unread and service alerts stay at the right. */
-.bb-root .bb-board-tabs { position: relative; justify-content: center; border-bottom: 0; }
-.bb-root .bb-board-tabs > button { height: 34px; padding: 0 14px; font-size: 14px; }
-.bb-root .bb-board-tabs-end { position: absolute; top: 50%; right: 14px; transform: translateY(-50%); margin-left: 0; }
+/* "Conversation" as a subdued label on the left, in the tabs' original look (owner, 2026-12-18). */
+.bb-root .bb-board-tabs > .bb-board-tab { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 8px; color: #777777; font-size: 13px; }
+.bb-root .bb-board-tabs > .bb-board-tab.is-active { background: #efefec; color: #242522; font-weight: 600; }
 /* Top bar: Issues, AI Calls and team availability as plain Baseboard icons; the availability list in light colours. */
 .bb-root .bb-board-utility { display: flex; align-items: center; gap: 6px; }
 .bb-root .bb-board-utility .bb-board-issues svg { width: 20px; height: 20px; }
@@ -405,3 +404,28 @@
 .bb-root .bb-board-utility .ccc-team-availability-panel blockquote { border-left-color: #e5e5e1; background: #f7f7f5; color: #3a3b38; }
 .bb-root .bb-board-utility .ccc-team-availability-panel ol li.is-done { color: #2f7a55; }
 .bb-root .bb-board-utility .ccc-team-availability-panel ol li.is-open { color: #9a6326; }
+/* Task cards in the feed (owner, 2026-12-18: "a bunch of these cards have bad design"): the cards wear the task popup's
+   light look (data-cct-look="light" from BbShell). The outer wrapper of the finished-task bar and of the Instinct cards
+   stays invisible, so each shows as one clean white card instead of a dark bar inside a white box. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .cct-card.cct-card-slim,
+.bb-root .bb-board.ccc-live.ccc-widget-app .cct-card.cct-card-instinct:not(.cct-card-open) { padding: 0; border: 0; background: transparent; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .cct-card.cct-card-slim .cct-slim { max-width: 620px; padding: 10px 14px; border-radius: 12px; }
+/* Call cards in the feed: the prototype's plain call card (owner, 2026-12-18: "i prefer this clean cards from the design
+   prototype"). Icon, caller and number, outcome chip; one line with Madison, call type, time and length; the summary;
+   a plain audio player; "View transcript". */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-card { box-sizing: border-box; display: grid; gap: 12px; width: min(100%, 620px); max-width: 620px; margin: 6px auto 6px 54px !important; padding: 16px; border: 1px solid #dededb; border-radius: 13px; background: #ffffff; color: #292a28; font-size: 13px; line-height: 1.5; align-self: flex-start; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-card p { margin: 0; color: #292a28; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-card audio { width: 100%; height: 36px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-card details { border-top: 1px solid #eeeeee; padding-top: 10px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-card summary { cursor: pointer; font-weight: 550; color: #292a28; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-head { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-head strong { color: #242522; font-size: 16px; font-weight: 650; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-icon { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; background: #f1f1ee; color: #292a28; font-size: 21px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-muted { color: #777777; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-outcome { margin-left: auto; padding: 4px 7px; border-radius: 6px; background: #edf0eb; color: #46634e; font-size: 11px; white-space: nowrap; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-outcome.bb-call-attention { background: #f6eee4; color: #946126; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; color: #777777; font-size: 12px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-meta img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-note { color: #888888; font-size: 11px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-line { display: grid; grid-template-columns: 65px 1fr; gap: 8px; padding: 9px 0; border-bottom: 1px solid #f1f1ef; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-line strong { font-size: 12px; }

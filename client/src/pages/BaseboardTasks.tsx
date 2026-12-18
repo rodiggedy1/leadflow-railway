@@ -138,7 +138,7 @@ export default function BaseboardTasks() {
   const me = trpc.agents.me.useQuery(undefined, { retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: false });
   const agent = me.data as { id: number; name: string } | null | undefined;
   return (
-    <BbShell active={null}>
+    <BbShell active="tasks">
       {me.isLoading ? <p className="bb-taskempty">Loading…</p>
         : !agent ? <p className="bb-taskempty">Please sign in on <a href={COMMAND_CHAT_HREF}>Command Chat</a> to see tasks.</p>
         : <ClaudeCustomerTasksProvider callerId={String(agent.id)} onOpenConversation={openTaskConversation}><TasksBody /></ClaudeCustomerTasksProvider>}

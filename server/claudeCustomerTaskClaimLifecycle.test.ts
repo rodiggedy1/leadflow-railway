@@ -71,6 +71,8 @@ function load(react: typeof React, trpc: unknown): Ui {
       if (id === "@shared/claudeCustomerTasks") return contract;
       if (id === "@/components/ui/dialog") return { Dialog: dialog, DialogContent: div, DialogDescription: div, DialogTitle: div };
       if (id.endsWith(".css")) return {};
+      // Light look for Baseboard pages: the default (dark) look returns no extra attribute.
+      if (id === "./taskPopupLook") return { useTaskPopupLook: () => ({}) };
       throw new Error(`Unexpected lifecycle UI import: ${id}`);
     },
   }, { timeout: 1500 });

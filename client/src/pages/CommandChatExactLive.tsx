@@ -71,6 +71,9 @@ import { InstinctPauseBar } from "@/components/InstinctPauseBar";
 import { CompactPaymentRecoveryCard } from "@/components/PaymentRecoveryCard";
 import { CompactLaunch27ChangeCard } from "@/components/Launch27ChangeCard";
 import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, leadCardTone, newestFirst, readLeadTabAlertMemory, unlistedLeadId, updateLeadTabAlerts, withoutLostLeads, writeLeadTabAlertMemory, type LeadBoardEntry, type LeadLostUndo, type LeadTabAlertMemory, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
+import { useTaskPopupLook } from "@/components/taskPopupLook";
+import { transcriptLines } from "@/baseboard/callTranscript";
+import mayaPortrait from "@/assets/baseboard-home/maya.jpg";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -2121,9 +2124,10 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
   </span>}
 </span>}<span className="ccc-header-metric-money"><CircleDollarSign /><b>${todayRevenue.toLocaleString()}</b> Today</span><button type="button" className="ccc-header-metric-control ccc-header-metric-issues" onClick={() => openIssueEngine()}><AlertTriangle /><b>{openIssues.length}</b> Issues</button><button type="button" className="ccc-header-metric-control ccc-header-metric-mentions" disabled={!metrics.mentions} aria-label="Open next unread mention" onClick={focusNextMention}><Bell /><b>{metrics.mentions}</b></button></div>;
   const headerTools = <><button type="button" className={`ccc-header-tool-button ${teamSearchOpen ? "is-on" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search team chat" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>{desktopAlerts.supported && <button type="button" className={`ccc-header-tool-button ${desktopAlerts.enabled ? "is-on" : ""}`} aria-pressed={desktopAlerts.enabled} aria-label={desktopAlerts.enabled ? "Turn desktop alerts off" : "Turn desktop alerts on"} title={desktopAlerts.enabled ? "Desktop alerts are on" : "Desktop alerts are off"} onClick={() => void desktopAlerts.toggle()}>{desktopAlerts.enabled ? <BellRing /> : <BellOff />}</button>}<a className="ccc-header-call-link" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><TeamAvailabilityButton /></>;
-  // Baseboard board top bar (owner, 2026-12-18: "put phone and calendar icon in top . put issues in top"): Issues, AI Calls
-  // and team availability sit in the page's top bar, and its search icon opens this board's message search (one search).
-  const boardUtility = <span className="bb-board-utility"><button type="button" className="bb-iconbtn bb-board-issues" aria-label={`Issues, ${openIssues.length} open`} title="Issues" onClick={() => openIssueEngine()}><AlertTriangle />{openIssues.length > 0 && <span className="bb-count-bubble">{openIssues.length > 99 ? "99+" : openIssues.length}</span>}</button><a className="bb-iconbtn" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><TeamAvailabilityButton /></span>;
+  // Baseboard board top bar (owner, 2026-12-18: "top icons should just be notifications, search, phone, team availability,
+  // and tasks"): AI Calls and team availability sit in the page's top bar, and its search icon opens this board's message
+  // search (one search).
+  const boardUtility = <span className="bb-board-utility"><a className="bb-iconbtn" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><TeamAvailabilityButton /></span>;
   const boardSearch = <button type="button" className={`bb-iconbtn${teamSearchOpen ? " is-active" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>;
   const presenceFaces = <div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div>;
   const conversationTop = <>
@@ -2225,7 +2229,7 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
       {showNewMessage && <LiveNewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void utils.commandCenter.listCommandChatInbox.invalidate(); }} />}
     </>;
   if (layout === "board") return <CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
-    headerMetrics={headerMetrics} utilityExtras={boardUtility} utilitySearch={boardSearch} presenceFaces={presenceFaces} serviceAlerts={<ServiceAlertPanel alerts={serviceAlerts} />} people={headerAgentPresence}
+    headerMetrics={headerMetrics} utilityExtras={boardUtility} utilitySearch={boardSearch} presenceFaces={presenceFaces} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
     unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} />;
 
@@ -2464,11 +2468,34 @@ function IncomingCallHandoffCard({ handoff, evidence, timestamp }: { handoff: In
   const transcript = preloadedTranscript || transcriptQuery.data?.transcript?.trim() || null;
   const transcriptPending = !transcript && Boolean(evidence?.hasTranscript) && transcriptQuery.isLoading;
   const detailText = evidence?.summary?.trim() || evidence?.endedReason?.trim() || null;
+  const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
   const togglePlayback = () => {
     if (!audioRef.current) return;
     if (audioRef.current.paused) void audioRef.current.play();
     else audioRef.current.pause();
   };
+  if (boardLook) {
+    // Baseboard board (owner, 2026-12-18): the prototype's plain call card. Same data and functions as below: caller,
+    // number, outcome, call type, date, time, length, the summary, the recording and the transcript (loaded on opening).
+    const duration = formatCallDuration(handoff.durationSeconds);
+    return <article className="bb-call-card" aria-label={`AI-handled inbound call from ${handoff.callerName}`}>
+      <div className="bb-call-head">
+        <span className="bb-call-icon" aria-hidden="true">↙</span>
+        <div><strong>{handoff.callerName}</strong><div className="bb-call-muted">{handoff.callerPhone ? formatPhoneDisplay(handoff.callerPhone) : "No number"}</div></div>
+        <span className={`bb-call-outcome${cue === "Callback" ? " bb-call-attention" : ""}`}>{outcomeLabel(handoff.outcome)}</span>
+      </div>
+      <div className="bb-call-meta"><img src={mayaPortrait} alt="" />Maya · AI employee · Inbound · {cue} · {dateLabel(timestamp)} · {formatTime(timestamp)} · {duration}</div>
+      {detailText ? <p>{detailText}</p> : null}
+      {recordingUrl ? <audio controls preload="none" src={recordingUrl} aria-label={`Call recording for ${handoff.callerName}`} /> : null}
+      <div className="bb-call-note">{recordingUrl ? `Recording available · ${duration}` : "No recording stored"}</div>
+      {transcript || evidence?.hasTranscript ? <details onToggle={(event) => setDetailsOpen((event.currentTarget as HTMLDetailsElement).open)}>
+        <summary>View transcript</summary>
+        {transcript ? transcriptLines(transcript).map((line, index) => <div className="bb-call-line" key={index}>{line.who ? <strong>{line.who}</strong> : null}<span>{line.text}</span></div>)
+          : transcriptPending ? <p className="bb-call-muted">Loading transcript…</p>
+          : detailsOpen ? <p className="bb-call-muted">No transcript stored.</p> : null}
+      </details> : <div className="bb-call-note">No transcript stored</div>}
+    </article>;
+  }
   return <article className="ccc-voice-handoff" aria-label={`AI-handled inbound call from ${handoff.callerName}`}>
     <header><div className="ccc-voice-handoff-identity"><img src={customerPortraitFor(handoff.callerName)} alt={`Caller portrait illustration for ${handoff.callerName}`} /><span><strong>{handoff.callerName}</strong><small><AudioLines />AI-handled inbound call{handoff.callerPhone && <>{" · "}{handoff.callerPhone}</>}</small></span></div><b>{outcomeLabel(handoff.outcome)}</b></header>
     <div className="ccc-voice-handoff-player"><button type="button" aria-label={playLabel} disabled={!recordingUrl} onClick={togglePlayback}><Play fill="currentColor" /></button><span className="ccc-voice-handoff-waveform" aria-hidden="true">{VOICE_HANDOFF_BARS.map((height, index) => <i key={index} className={index < 11 ? "is-blue" : index < 30 ? "is-olive" : index < 41 ? "is-amber" : "is-silver"} style={{ height: `${height}%` }} />)}</span><time>{formatCallDuration(handoff.durationSeconds)}</time></div>

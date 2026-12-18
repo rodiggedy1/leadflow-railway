@@ -397,3 +397,6 @@
 [data-cct-look="light"] .cct-popup-actions button:disabled, [data-cct-look="light"] .cct-popup-actions button.cct-primary:disabled { border-color: #e5e5e1; background: transparent; color: #a3a8a1; }
 [data-cct-look="light"] .cct-confirm-body .cct-primary { border-color: #292a28; background: #292a28; color: #ffffff; }
 .cct-task-popup[data-cct-look="light"] > .cct-card, .cct-task-popup[data-cct-look="light"] > .cct-card.cct-card-instinct, .cct-task-popup[data-cct-look="light"] > .cct-card.cct-card-instinct.cct-card-open { border-color: transparent; background: transparent; }
+/* ── hand-tuned: finished-task bar ("Done by …") as a plain white row on Baseboard boards (owner, 2026-12-18) ── */
+[data-cct-look="light"] .cct-slim { border: 1px solid #e5e5e1; background: #ffffff; }
+[data-cct-look="light"] .cct-slim .cct-open { color: #315a49; }
