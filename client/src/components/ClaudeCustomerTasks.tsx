@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import DOMPurify from "dompurify";
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardList, Clock3, History, Info, Loader2, MessageCircle, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardList, Clock3, History, Info, Loader2, Mail, MessageCircle, MessageSquare, Phone, RefreshCw } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -8,6 +8,7 @@ import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCu
 import "./claude-customer-tasks.css";
 import "./task-popup-light.css";
 import { useTaskPopupLook } from "./taskPopupLook";
+import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
 import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
 import { InstinctStepsList, InstinctWorkCard, SlimDoneCard, instinctHandledAt, instinctSlim } from "./InstinctCompletion";
 import { PopupCallout, PopupFooterSlot, PopupMessage, PopupRequest } from "./TaskPopupLayout";
@@ -366,6 +367,18 @@ export function TaskCompletionConfirm({ task, note, pending, error, allowed, onN
 export const TASK_COMPLETION_CONFIRMATION = "I confirm that this issue is fully resolved, all required actions are complete, and the customer has been responded to where applicable.";
 
 /** Same compact card in the queue and stream, always supplied a canonical backend record. */
+/** Board feed: a short plain-text excerpt of what the customer sent (email HTML reduced to its text). */
+function boardExcerpt(task: CustomerTask) {
+  const source = task.sourceText?.trim() || task.items[0]?.evidenceQuote?.trim() || "";
+  if (!source) return "";
+  let text = source;
+  if ("email" in task && task.email.bodyFormat === "html") {
+    text = typeof DOMParser !== "undefined" ? new DOMParser().parseFromString(source, "text/html").body.textContent ?? "" : source.replace(/<[^>]*>/g, " ");
+  }
+  text = text.replace(/\s+/g, " ").trim();
+  return text.length > 220 ? `${text.slice(0, 217).trimEnd()}…` : text;
+}
+
 export function TaskCard({ task, callerId, pending = false, actions, onOpenConversation, placement = "queue", now = Date.now(), defaultExpanded = false }: {
   task: CustomerTask; callerId: string; pending?: boolean; actions: CustomerTaskActions;
   onOpenConversation?: (task: CustomerTask) => void; placement?: "queue" | "stream"; now?: number; defaultExpanded?: boolean;
@@ -458,8 +471,39 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   })}</ul>;
   const conversationLink = "call" in task ? <CustomerTaskCallEvidence task={task} /> : <button type="button" className="cct-conversation-link" disabled={!canOpenConversation}
     onClick={() => { if (canOpenConversation && onOpenConversation) onOpenConversation(task); }}>Open full conversation</button>;
-  return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}${slim ? " cct-card-slim" : ""}`} {...look} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
-    {compactInstinct ? <InstinctCompactCard task={task} state={instinct!} placement={placement} now={now} onReview={open} />
+  // Baseboard board feed (owner, 2026-12-18): the task arrives as a message from Maya with a clean card underneath. Display
+  // only: the same Claim / Take over / Mark done buttons, the same popup (Open task) and the same conversation link.
+  const boardFeed = Boolean(look["data-cct-look"]) && placement === "stream" && !inline;
+  const first = name.split(/\s+/)[0] || name;
+  const instinctDone = Boolean(instinct && instinct.tone !== "failed") || handledAt !== null;
+  const boardLine = instinct && instinct.tone === "partial" ? `I handled part of ${first}'s request. The rest needs someone on the team.`
+    : instinctDone ? `I handled ${first}'s request.`
+    : done ? `${task.completedBy?.name || "Staff"} finished ${first}'s request.`
+    : task.owner ? `${task.owner.name} is on ${first}'s request.`
+    : `New request from ${name}. It needs someone on the team.`;
+  const boardCard = boardFeed ? <BoardDelivered name={BOARD_PERSONAS.maya.name} photo={BOARD_PERSONAS.maya.photo} time={feedTime(task.receivedAt)} line={boardLine}>
+    <div className={`bb-feed-card bb-feed-task${done || instinctDone ? " is-done" : ""}`}>
+      <div className="bb-feed-task-head">
+        <span className="bb-feed-icon" aria-hidden="true">{call ? <Phone /> : "email" in task ? <Mail /> : <MessageSquare />}</span>
+        <div className="bb-feed-task-title"><strong>{task.title}</strong>
+          <small>{name}{contact ? ` · ${displayContact(contact)}` : ""} · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></small></div>
+      </div>
+      {boardExcerpt(task) && <p className="bb-feed-excerpt">{boardExcerpt(task)}</p>}
+      <div className="bb-feed-chips">
+        <span className={`bb-feed-chip${!done && !instinctDone && !task.owner ? " is-attention" : ""}`}>{instinctDone ? "Handled by Instinct" : done ? `Done · ${task.completedBy?.name || "Staff"}` : task.owner ? `Claimed by ${task.owner.name}` : "Needs staff"}</span>
+        <span className="bb-feed-chip">{channel}</span>
+        {status && <span className={`bb-feed-chip${status.tone === "warning" ? " is-attention" : ""}`}>{status.text}</span>}
+      </div>
+      <div className="bb-feed-foot">
+        {taskButtons()}
+        <button type="button" className="bb-feed-button" aria-haspopup="dialog" aria-label={`Task details: ${task.title}`} onClick={open}>Open task ↗</button>
+        {canOpenConversation && <button type="button" className="bb-feed-link" onClick={() => { if (onOpenConversation) onOpenConversation(task); }}>View conversation →</button>}
+      </div>
+    </div>
+  </BoardDelivered> : null;
+  return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}${slim ? " cct-card-slim" : ""}${boardFeed ? " bb-task-delivered" : ""}`} {...look} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
+    {boardCard ? boardCard
+      : compactInstinct ? <InstinctCompactCard task={task} state={instinct!} placement={placement} now={now} onReview={open} />
       : compactWork ? <InstinctWorkCard task={task} at={handledAt!} placement={placement} now={now} onReview={open} />
       : slimDone ? <SlimDoneCard title={task.title} onOpen={open} meta={<>{name} · {channel} · <span className="cct-slim-by">Done by {task.completedBy?.name || "Staff"}</span> · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></>} />
       : inline && expanded ? <>

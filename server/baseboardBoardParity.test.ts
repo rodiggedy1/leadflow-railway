@@ -23,6 +23,7 @@ const CHECKLIST: Array<[string, Array<[string, string]>]> = [
   ["Message feed with every card type (team messages, call cards, payment declined, Launch27 changes, customer reply confirmations, system alerts, Claude customer tasks, booking announcements, team SMS items)", [[CHAT, "<CommandTimelineFeed messagesLoading={messagesLoading}"], [CHAT, "<IncomingCallHandoffCard"], [CHAT, "<LivePaymentRecoveryCard"], [CHAT, "<CompactPaymentRecoveryCard"], [CHAT, "Launch27ChangeCard"], [CHAT, "<ConfirmationReplyCard"], [CHAT, "<SystemAlertCard"], [CHAT, "<ClaudeCustomerTaskStreamCard"], [CHAT, "\"announce_booking\""], [CHAT, "<TeamSmsFeedMessage"], [LAYOUT, "{props.conversationStream}"]]],
   ["Call cards on the board in the prototype's plain style: caller, number, outcome, call type, date, time, length, summary, the recording (plain player) and \"View transcript\" (loaded when opened). Command Chat keeps its own call card", [[CHAT, "<article className=\"bb-call-card\""], [CHAT, "<summary>View transcript</summary>"], [CHAT, "return <article className=\"ccc-voice-handoff\""]]],
   ["Task cards on the board in the light look: finished-task rows (\"Done by …\") and Instinct cards as single white cards, each still opening the task popup", [[read("client/src/components/ClaudeCustomerTasks.tsx"), "{...look} data-task-id={task.id}"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "<SlimDoneCard title={task.title} onOpen={open}"]]],
+  ['Every card in the board feed arrives as a message (photo, name, time, one line) with one clean card underneath: Maya delivers calls and customer tasks, Mabel declined payments, Felix Launch27 changes and notices; customers (confirmation replies) and team members (team texts) appear as themselves. Every button stays: Claim, Take over, Mark done, Open task, View conversation, Retry, Card link, Move/Cancel visit, Got it, Open Confirmation Calls, recording and transcript. Command Chat keeps its own cards', [[CHAT, "BoardDelivered"], [CHAT, "wrap(BOARD_PERSONAS.mabel"], [CHAT, "<LivePaymentRecoveryCard message={message} />);"], [CHAT, "wrap(BOARD_PERSONAS.felix, `${who} ${what} in Launch27.`, <LiveLaunch27ChangeCard message={message} />);"], [CHAT, "<BoardConfirmationReply alert={confirmationReply}"], [CHAT, "<a className=\"bb-feed-button\" href=\"/admin/confirmation-calls\">Open Confirmation Calls ↗</a>"], [CHAT, "wrap(BOARD_PERSONAS.maya, `I answered a call from ${first}.`, <IncomingCallHandoffCard"], [CHAT, "View conversation and reply →</button>"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "<BoardDelivered name={BOARD_PERSONAS.maya.name}"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "{taskButtons()}\n        <button type=\"button\" className=\"bb-feed-button\" aria-haspopup=\"dialog\""], [read("client/src/components/ClaudeCustomerTasks.tsx"), "{canOpenConversation && <button type=\"button\" className=\"bb-feed-link\""]]],
   ["On each message: react, reply with quote, start or open a thread, pin, edit and delete", [[CHAT, "<ReactionPicker"], [CHAT, "<PinMessageButton"], [CHAT, "<ChatMessageChangeTools"], [CHAT, "onThread={() => onOpenThread(entry.message.id)}"], [CHAT, "onReply={() => onReply(entry.message)}"], [CHAT, "onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction}"]]],
   ["Thread pane: read and reply in a thread, react, edit and delete replies", [[CHAT, "<ThreadPanel thread={threadDetail}"], [CHAT, "onSend={submitThreadReply}"], [CHAT, "<ChatMessageChangeTools message={changeable} scope=\"channel\""], [LAYOUT, "{props.sidePanel}"]]],
   ["Private message pane (opens from search results and desktop alerts)", [[CHAT, "const sidePanel = dmOpenKey ? <DirectMessagePanel"], [CHAT, "if (result.dmWithKey) { setLeftRailTab(\"direct\"); openDirectMessage(result.dmWithKey, result.id); }"], [CHAT, "onClick: () => { setLeftRailTab(\"direct\"); openDirectMessage(person.key); }"]]],
@@ -103,10 +104,38 @@ describe("Baseboard #mib-command board — no lost functions (PARITY.md)", () =>
     expect(board).toContain("onToggle={(event) => setDetailsOpen(");
     expect(card).toContain("enabled: detailsOpen && !preloadedTranscript && Boolean(evidence?.hasTranscript && handoff.vapiCallId)");
     const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
-    expect(tasks).toContain('${slim ? " cct-card-slim" : ""}`} {...look} data-task-id={task.id}');
+    expect(tasks).toContain('${slim ? " cct-card-slim" : ""}${boardFeed ? " bb-task-delivered" : ""}`} {...look} data-task-id={task.id}');
     const css = read("client/src/baseboard/baseboard-board.css");
     expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .cct-card.cct-card-slim,");
     expect(read("client/src/components/task-popup-light.css")).toContain('[data-cct-look="light"] .cct-slim { border: 1px solid #e5e5e1; background: #ffffff; }');
+  });
+
+  it("delivered feed (owner, 2026-12-18): board only, same cards and buttons inside, Command Chat unchanged", () => {
+    const start = CHAT.indexOf("  if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {\n    const at = feedTime(message.ts);");
+    const end = CHAT.indexOf("  if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return", start);
+    expect(start).toBeGreaterThan(0);
+    const live = CHAT.slice(start, end);
+    // Each automated card is wrapped, never replaced: the same component with the same props as Command Chat.
+    for (const card of ["<LivePaymentRecoveryCard message={message} />", "<LiveLaunch27ChangeCard message={message} />", "<IncomingCallHandoffCard handoff={resolvedCallHandoff}"]) {
+      expect(live).toContain(card);
+      expect(CHAT.slice(end)).toContain(card);
+    }
+    // Command Chat's own feed after the board block is unchanged.
+    expect(CHAT).toContain("if (confirmationReply) return <ConfirmationReplyCard alert={confirmationReply} timestamp={message.ts} />;");
+    expect(CHAT).toContain("if (systemAlert) return <SystemAlertCard alert={systemAlert} timestamp={message.ts} />;");
+    expect(CHAT).toContain('return <article className="ccc-group-message ccc-group-message-team ccc-group-message-left ccc-live-team-sms-message">');
+    // The task card switches only on the board look, in the feed, outside the popup; the popup and confirmation stay.
+    const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
+    expect(tasks).toContain('const boardFeed = Boolean(look["data-cct-look"]) && placement === "stream" && !inline;');
+    expect(tasks).toContain("{boardCard ? boardCard\n      : compactInstinct ?");
+    expect(tasks).toContain("{!inline && <Dialog open={popupOpen} onOpenChange={setPopupOpen}>");
+    expect(tasks).toContain("<Dialog open={confirmOpen} onOpenChange={(open) => { if (!busy) setConfirmOpen(open); }}>");
+    const delivered = read("client/src/baseboard/BoardDelivered.tsx");
+    for (const persona of ['maya: { name: "Maya", photo: maya }', 'felix: { name: "Felix", photo: felix }', 'mabel: { name: "Mabel", photo: mabel }']) expect(delivered).toContain(persona);
+    expect(delivered).not.toMatch(/trpc\.|useMutation|useQuery|fetch\(/);
+    const css = read("client/src/baseboard/baseboard-board.css");
+    expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered {");
+    expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .cct-card.bb-task-delivered {");
   });
 
   it("the board layout adds no lookups or actions of its own", () => {

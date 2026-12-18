@@ -149,6 +149,7 @@ function harness(api: any = {}, initialContext?: unknown, input = source) {
     if (id.endsWith(".css")) return {};
     // Light look for Baseboard pages: the default (dark) look returns no extra attribute.
     if (id === "./taskPopupLook") return { useTaskPopupLook: () => ({}) };
+    if (id === "@/baseboard/BoardDelivered") return { BoardDelivered: () => null, BOARD_PERSONAS: { maya: {}, felix: {}, mabel: {} }, feedTime: () => "" };
     throw new Error(`Forbidden offline UI import: ${id}`);
   } });
   const render = (name: string, props: Record<string, unknown>, instance = name): Element => {
