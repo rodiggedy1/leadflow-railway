@@ -388,7 +388,7 @@ function boardExcerpt(task: CustomerTask) {
 /** The agent's line on a board card (owner, 2026-12-18: "the agents are always AI"): written by a small AI from the task
  * and the conversation (read only on the server). No line until it's ready; never a line written in code. */
 function BoardAgentLine({ taskId, status, agent }: { taskId: number; status: string; agent: string }) {
-  const agentLine = trpc.opsChat.boardAgentLine.useQuery({ taskId, status: status.slice(0, 500), agent }, {
+  const agentLine = trpc.opsChat.boardAgentLine.useQuery({ taskId, status, agent }, {
     retry: false, refetchOnWindowFocus: false, staleTime: 60_000,
     refetchInterval: (query) => (query.state.data?.pending ? 6_000 : false),
   });

@@ -152,7 +152,7 @@ describe("what the AI is given and what is accepted back", () => {
     expect(facts).toContain("- Move the 1pm: still open");
     expect(facts).toContain("Task: nobody has taken it yet");
     expect(facts).toContain("Our AI already replied: Thanks Krystle, I'll let Jane know.");
-    expect(facts).toContain("Recent conversation (oldest first):\nThem: Running late\nUs: Thanks!");
+    expect(facts).toContain("The conversation since this request (oldest first):\nThem: Running late\nUs: Thanks!");
     expect(facts).not.toContain("2025550148");
     expect(taskFacts(task({ reply: { text: "Draft", status: "prepared", providerMessageId: null } }), { status: STATUS, isCleaner: false, conversation: [] }))
       .toContain("Our AI's reply has not been sent.");
@@ -162,9 +162,41 @@ describe("what the AI is given and what is accepted back", () => {
     expect(readLineAnswer({ line: "Krystle's late — Jane knows." })).toBe("Krystle's late , Jane knows.");
     expect(readLineAnswer({ line: "x".repeat(400) })!.length).toBe(400);
     expect(LINE_INSTRUCTIONS).not.toMatch(/under \d+ characters/);
-    expect(readLineAnswer({ line: "ok" })).toBeNull();
+    // Owner, 2026-12-18: no minimum length; only an empty answer is refused.
+    expect(readLineAnswer({ line: "On it." })).toBe("On it.");
+    expect(readLineAnswer({ line: "   " })).toBeNull();
     expect(readLineAnswer({ text: "Krystle's late" })).toBeNull();
     expect(readLineAnswer(null)).toBeNull();
+  });
+
+  it("reads everything about the card in full: no character limits on what the AI is given (owner, 2026-12-18)", () => {
+    const long = "word ".repeat(2000).trim();
+    const call = taskFacts(task({ sourceText: long, title: long, reply: { text: long, status: "sent", providerMessageId: "x" } }),
+      { status: long, isCleaner: false, conversation: [`Them: ${long}`] });
+    expect(call.split(long).length - 1).toBe(5);
+    expect(read("server/boardAgentLines.ts")).not.toMatch(/\.slice\(0, (7000|2500|12)\)|slice\(-8\)/);
+    const router = read("server/opsChatRouter.ts");
+    for (const name of ["boardAgentLine", "boardCardLine", "boardNoteLine"]) {
+      const input = router.match(new RegExp(`${name}: opsChatProcedure\\s*\\.input\\(z\\.object\\(\\{([^}]*)\\}`))![1];
+      expect(input).not.toContain(".max(");
+    }
+    expect(read("client/src/baseboard/BoardCard.tsx")).not.toMatch(/status\.slice\(0,/);
+    expect(read("client/src/components/ClaudeCustomerTasks.tsx")).not.toMatch(/status: status\.slice\(0,/);
+  });
+
+  it("the conversation: the message that created the card and everything after it, nothing older (owner-agreed 2026-12-18)", async () => {
+    create.mockResolvedValue(answer("Krystle's running late, Jane knows."));
+    const t = task();
+    const db = fakeDb(t, { history: [
+      { role: "user", content: "Old question from last month", ts: t.receivedAt - 30 * 24 * 60 * 60_000 },
+      { role: "user", content: "Running about 15 min late to the 10am, sorry!", ts: t.receivedAt },
+      { role: "assistant", content: "Thanks Krystle, I'll let Jane know.", ts: t.receivedAt + 60_000 },
+      { role: "user", content: "Actually make it 30 minutes", ts: t.receivedAt + 3 * 60 * 60_000 },
+    ] });
+    await boardAgentLine(db, { taskId: 41, status: STATUS }); await settleBoardAgentLinesForTests();
+    const facts = create.mock.calls[0][0].messages[0].content as string;
+    expect(facts).not.toContain("Old question from last month");
+    expect(facts).toContain("Them: Running about 15 min late to the 10am, sorry!\nUs: Thanks Krystle, I'll let Jane know.\nThem: Actually make it 30 minutes");
   });
 
   it("the card state key ignores nothing that changes what the line should say", () => {
@@ -194,7 +226,7 @@ describe("where it is wired (display only)", () => {
     expect(card).toContain("const boardCard = boardFeed ? <BoardDelivered name={announcer.name} photo={announcer.photo} time={feedTime(task.receivedAt)} line={boardLine}>");
   });
   it("the lookup is a read-only query and the old Command Chat page never uses it", () => {
-    expect(router).toMatch(/boardAgentLine: opsChatProcedure\n\s+\.input\(z\.object\(\{ taskId: z\.number\(\)\.int\(\)\.positive\(\), status: z\.string\(\)\.max\(500\), agent: [^\n]+\}\)\)\n\s+\.query\(/);
+    expect(router).toMatch(/boardAgentLine: opsChatProcedure\n\s+\.input\(z\.object\(\{ taskId: z\.number\(\)\.int\(\)\.positive\(\), status: z\.string\(\), agent: [^\n]+\}\)\)\n\s+\.query\(/);
     for (const page of ["client/src/pages/CommandChat.tsx", "client/src/pages/CommandChatExactLive.tsx"]) {
       try { expect(read(page)).not.toContain("boardAgentLine"); } catch (error: any) { if (error?.code !== "ENOENT") throw error; }
     }

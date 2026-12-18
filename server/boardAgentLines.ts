@@ -30,7 +30,8 @@ const inFlight = new Set<string>();
 const retryAfter = new Map<string, number>();
 
 const rowsOf = (result: any): any[] => (Array.isArray(result) && Array.isArray(result[0]) ? result[0] : Array.isArray(result) ? result : result?.rows ?? []);
-const clip = (value: string | null | undefined, length: number) => (value ? value.replace(/\s+/g, " ").trim().slice(0, length) : "");
+/** Owner, 2026-12-18: the agents see everything, nothing is cut short (no character limits on what the AI reads). */
+const plain = (value: string | null | undefined) => (value ? value.replace(/\s+/g, " ").trim() : "");
 const envelopeSchema = z.object({ taskId: z.number().int().positive(), task: customerTaskSchema }).passthrough();
 
 /** What the card currently shows decides whether the line must be written again: a claim, a finished step or a changed
@@ -106,7 +107,7 @@ export function readLineAnswer(value: unknown): string | null {
   const raw = (value as Record<string, unknown>).line;
   if (typeof raw !== "string") return null;
   const line = raw.replace(/[—–]/g, ",").replace(/\s+/g, " ").trim();
-  return line.length >= 8 ? line : null;
+  return line ? line : null;
 }
 
 const who = (actor: { name: string } | null | undefined) => (actor?.name ? actor.name.split(/\s+/)[0] : null);
@@ -114,23 +115,23 @@ const who = (actor: { name: string } | null | undefined) => (actor?.name ? actor
 /** The facts the AI gets: the task as stored, the latest conversation and the card's current status line. */
 export function taskFacts(task: CustomerTask, input: { status: string; isCleaner: boolean; conversation: string[] }): string {
   const channel = "email" in task ? "email" : "call" in task ? "phone call" : task.sessionId === null ? "no conversation (staff task)" : "text message";
-  const name = clip(task.customerName, 60) || "someone (name unknown)";
+  const name = plain(task.customerName) || "someone (name unknown)";
   const facts = [
     `From: ${name}${input.isCleaner ? " (one of our cleaners)" : ""}`,
     `Came in by: ${channel}`,
-    `Task title: ${clip(task.title, 160)}`,
+    `Task title: ${plain(task.title)}`,
     "Steps:",
-    ...task.items.map((item) => `- ${clip(item.title, 160)}: ${item.completedBy ? `done by ${who(item.completedBy)}` : "still open"}`),
-    `Task: ${task.status === "done" ? `finished by ${who(task.completedBy) ?? "someone"}${task.completionNote ? ` (note: ${clip(task.completionNote, 160)})` : ""}`
+    ...task.items.map((item) => `- ${plain(item.title)}: ${item.completedBy ? `done by ${who(item.completedBy)}` : "still open"}`),
+    `Task: ${task.status === "done" ? `finished by ${who(task.completedBy) ?? "someone"}${task.completionNote ? ` (note: ${plain(task.completionNote)})` : ""}`
       : task.status === "claimed" ? `${who(task.owner) ?? "someone"} is on it` : "nobody has taken it yet"}`,
   ];
-  if ("call" in task) facts.push("", `Call transcript (start):\n${clip(task.call.transcript, 1500)}`);
-  else facts.push("", `Their message: ${clip(task.sourceText, 800)}`);
-  if (!("call" in task) && task.reply.text && task.reply.status === "sent") facts.push(`Our AI already replied: ${clip(task.reply.text, 400)}`);
+  if ("call" in task) facts.push("", `Call transcript:\n${plain(task.call.transcript)}`);
+  else facts.push("", `Their message: ${plain(task.sourceText)}`);
+  if (!("call" in task) && task.reply.text && task.reply.status === "sent") facts.push(`Our AI already replied: ${plain(task.reply.text)}`);
   if (!("call" in task) && task.reply.text && task.reply.status !== "sent") facts.push("Our AI's reply has not been sent.");
-  if (input.conversation.length) facts.push("", "Recent conversation (oldest first):", ...input.conversation);
-  facts.push("", `What LeadFlow shows right now: ${clip(input.status, 500)}`);
-  return facts.join("\n").slice(0, 7000);
+  if (input.conversation.length) facts.push("", "The conversation since this request (oldest first):", ...input.conversation);
+  facts.push("", `What LeadFlow shows right now: ${plain(input.status)}`);
+  return facts.join("\n");
 }
 
 /** The line for one task card, or null while it is being written (the board shows no line meanwhile). */
@@ -166,7 +167,7 @@ export function noteKey(subject: string, agent: string, status: string): string 
 
 /** The facts for a card with no message: its kind and what the card shows right now. */
 export function noteFacts(subject: string, status: string): string {
-  return [`Card: ${clip(subject, 80)}`, "", `What LeadFlow shows right now: ${clip(status.replace(/https?:\/\/\S+/g, "[link]"), 1000)}`].join("\n");
+  return [`Card: ${plain(subject)}`, "", `What LeadFlow shows right now: ${plain(status.replace(/https?:\/\/\S+/g, "[link]"))}`].join("\n");
 }
 
 function queueLine(job: LineJob, db: any): { line: string | null; pending: boolean } {
@@ -196,15 +197,15 @@ export function cardKey(row: CardRow, agent: string, status: string): string {
 
 /** Never sent to the AI: ids, links, tokens and contact details (the line must not contain them anyway). */
 const HIDDEN_KEY = /(^|_)(id|ids|url|urls|link|token|key|secret|phone|email|paymentmethodid|vapicallid|sessionid)$|Id$|Url$|Phone$|Email$/i;
-function plainDetails(value: unknown, depth = 0): unknown {
-  if (depth > 4 || value === null || value === undefined) return value ?? null;
-  if (Array.isArray(value)) return value.slice(0, 12).map((item) => plainDetails(item, depth + 1));
+function plainDetails(value: unknown): unknown {
+  if (value === null || value === undefined) return null;
+  if (Array.isArray(value)) return value.map((item) => plainDetails(item));
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) if (!HIDDEN_KEY.test(key)) out[key] = plainDetails(item, depth + 1);
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) if (!HIDDEN_KEY.test(key)) out[key] = plainDetails(item);
     return out;
   }
-  return typeof value === "string" ? clip(value, 300) : value;
+  return typeof value === "string" ? plain(value) : value;
 }
 
 /** The facts for a card that is not a task: what kind of card, its message, its details and who has it. */
@@ -215,14 +216,14 @@ export function cardFacts(row: CardRow, status: string): string {
   const { boardCard: _skip, ...rest } = details;
   const facts = [
     `Card: ${row.quickAction ?? "alert"}`,
-    `The card's message: ${clip(row.body.replace(/https?:\/\/\S+/g, "[link]"), 900)}`,
-    `Details: ${JSON.stringify(plainDetails(rest)).slice(0, 2500)}`,
-    `On the board: ${board?.doneBy ? `marked done by ${board.doneBy.split(/\s+/)[0]}${board.note ? ` (note: ${clip(board.note, 160)})` : ""}`
+    `The card's message: ${plain(row.body.replace(/https?:\/\/\S+/g, "[link]"))}`,
+    `Details: ${JSON.stringify(plainDetails(rest))}`,
+    `On the board: ${board?.doneBy ? `marked done by ${board.doneBy.split(/\s+/)[0]}${board.note ? ` (note: ${plain(board.note)})` : ""}`
       : board?.claimedBy ? `${board.claimedBy.split(/\s+/)[0]} is on it` : "nobody has taken it yet"}`,
     "",
-    `What LeadFlow shows right now: ${clip(status, 500)}`,
+    `What LeadFlow shows right now: ${plain(status)}`,
   ];
-  return facts.join("\n").slice(0, 7000);
+  return facts.join("\n");
 }
 
 async function readTask(db: any, taskId: number): Promise<CustomerTask | null> {
@@ -248,19 +249,18 @@ async function recentConversation(db: any, task: CustomerTask): Promise<string[]
   let history: unknown = session?.messageHistory;
   if (typeof history === "string") { try { history = JSON.parse(history); } catch { history = []; } }
   if (!Array.isArray(history)) return [];
-  // Up to a few minutes after the request: what they asked and how we answered, not later conversations.
-  const until = task.receivedAt + 15 * 60_000;
+  // Owner-agreed 2026-12-18: the message that created the card and everything after it, in full (no count or length
+  // limit); older history is not re-read for every line.
   const messages: string[] = [];
   for (const message of history) {
     if (!message || typeof message !== "object") continue;
-    const ts = Number((message as any).ts ?? 0);
-    if (ts && ts > until) continue;
-    const content = clip(typeof (message as any).content === "string" ? (message as any).content : "", 300);
+    if (Number((message as any).ts ?? 0) < task.receivedAt) continue;
+    const content = plain(typeof (message as any).content === "string" ? (message as any).content : "");
     if (!content) continue;
     const role = (message as any).role === "user" || (message as any).role === "customer" ? "Them" : "Us";
     messages.push(`${role}: ${content}`);
   }
-  return messages.slice(-8);
+  return messages;
 }
 
 async function writeLine(db: any, job: LineJob): Promise<void> {

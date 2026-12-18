@@ -159,7 +159,7 @@ export function ClaimFoot({ claim, actions, confirm, doneLabel = "Done", canClai
  * always AI"). `status` is what the card shows right now, in plain words: it is what the AI reads, never what is shown.
  * No line until it is ready (owner, 2026-12-18: no "typing…", never a canned line). */
 export function AgentLine({ messageId, agent, status }: { messageId: number; agent: string; status: string }) {
-  const line = trpc.opsChat.boardCardLine.useQuery({ messageId, agent, status: status.slice(0, 500) }, {
+  const line = trpc.opsChat.boardCardLine.useQuery({ messageId, agent, status }, {
     retry: false, refetchOnWindowFocus: false, staleTime: 60_000,
     refetchInterval: (query) => (query.state.data?.pending ? 6_000 : false),
   });
@@ -169,7 +169,7 @@ export function AgentLine({ messageId, agent, status }: { messageId: number; age
 /** The agent's line on a card that has no message of its own (escalations, "which board", lead moments): written by the
  * agent's AI from what the card shows. `subject` is the kind of card ("Needs a manager", "Lead: replied"…). */
 export function AgentNoteLine({ subject, agent, status }: { subject: string; agent: string; status: string }) {
-  const line = trpc.opsChat.boardNoteLine.useQuery({ subject: subject.slice(0, 80), agent, status: status.slice(0, 1000) }, {
+  const line = trpc.opsChat.boardNoteLine.useQuery({ subject, agent, status }, {
     retry: false, refetchOnWindowFocus: false, staleTime: 60_000,
     refetchInterval: (query) => (query.state.data?.pending ? 6_000 : false),
   });

@@ -21,7 +21,17 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
   - no 3,000-line memory cap;
   - lines are never cut short (the 300-character cut and the "under 200 characters" instruction are gone; the AI is
     still asked for "one or two short sentences");
-  - no 30-second give-up of its own.
+  - no 30-second give-up of its own;
+  - no minimum answer length (only an empty answer is refused);
+  - nothing the AI reads is cut short: no character limits on names, titles, messages, transcripts, replies, card
+    details or status, no 12-item or depth limit on card details, no 7,000-character total;
+  - the board sends the card's full status (the 500 / 1,000 / 80 / 40-character caps in `server/opsChatRouter.ts`,
+    `BoardCard.tsx` and `ClaudeCustomerTasks.tsx` are gone).
+- **What the agent reads from the conversation (owner-agreed 2026-12-18):** the message that created the card and
+  everything after it, in full. Older history is not re-read for every line. It was "last 8 messages, 300 characters
+  each, up to 15 minutes after the request".
+  - Older history as a short summary is the next step. The customer memory feature that would provide it is on
+    staging only, not on production.
 - **Board scrollbar (`client/src/baseboard/baseboard-board.css`).** The black scrollbar inherited from the old dark
   Command Chat page is hidden on the boards. The feed still scrolls with the mouse wheel or trackpad. The old Command
   Chat page is unchanged.
@@ -37,12 +47,10 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
 |---|---|---|
 | A failed line is retried after 1 minute | `server/boardAgentLines.ts` `RETRY_MS` | Owner approved 2026-12-18 |
 | The AI settings (model, room, effort, refusal and cut-off handling) are the salesperson's | `server/instinct/claudeAgentClient.ts` `runMessagesApiDraft` | Owner: "reuse what we already have" |
-| An answer shorter than 8 characters is treated as a failure and retried | `boardAgentLines.ts` `readLineAnswer` | NOT asked: recommendation (it stops a blank or "ok" from showing as a line) |
-| What the AI reads is trimmed:<br>• name 60 characters<br>• titles and steps 160<br>• their message 800<br>• call transcript 1,500<br>• our reply 400<br>• status 500 (1,000 for cards with no message)<br>• card message 900<br>• each detail 300<br>• each past message 300<br>• last 8 messages<br>• messages up to 15 minutes after the request<br>• all facts 7,000 | `boardAgentLines.ts` `taskFacts`, `cardFacts`, `noteFacts`, `recentConversation` | NOT asked: recommendation (keeps each AI call small and fast) |
-| The status text the board sends is capped: 500 characters for task and card lines, 1,000 for note lines; agent name 40, subject 80 | `server/opsChatRouter.ts` `boardAgentLine`, `boardCardLine`, `boardNoteLine` | NOT asked: recommendation |
+| The conversation the agent reads starts at the message that created the card | `boardAgentLines.ts` `recentConversation` | Owner agreed 2026-12-18 |
+| An empty answer is refused and retried | `boardAgentLines.ts` `readLineAnswer` | Not a limit: there is no line to show |
+| Ids, links, tokens, phone numbers and emails in a card's details are not sent to the AI; links in messages become "[link]" | `boardAgentLines.ts` `HIDDEN_KEY`, `cardFacts`, `noteFacts` | NOT asked: kept from the card release as a recommendation (keeps secrets and contact details out of the AI and out of the line). Owner to decide |
 | The board feed's scrollbar is hidden | `client/src/baseboard/baseboard-board.css` | Owner asked 2026-12-18 |
-
-The three "NOT asked" rows are waiting for the owner's decision.
 
 ### Assumptions
 - **The salesperson's call works for lines on production.** It works there for the salesperson, with the same key and
@@ -67,8 +75,11 @@ The board-sorting AI (`server/boardRouting.ts`, `BOARD_SORT_MODEL`) makes its ow
 rules put them. Recommend moving it onto the same salesperson call, separately.
 
 ## Checks
-- **Related tests:** 110 of 110 pass, offline. They now check that the line goes through the salesperson's call (its
-  model, room and effort).
+- **Related tests:** 112 of 112 pass, offline. They check:
+  - the line goes through the salesperson's call (its model, room and effort);
+  - nothing the AI reads is cut short, and the board and router send the full status;
+  - the conversation starts at the message that created the card;
+  - a short answer like "On it." is accepted.
 - **Type check:** 581 errors, the same as the baseline.
 - **Build:** passes. The only warning is the old duplicate `customerNotes` warning.
 
