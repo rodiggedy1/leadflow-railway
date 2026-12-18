@@ -69,11 +69,13 @@ import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallN
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
 import { CompactPaymentRecoveryCard } from "@/components/PaymentRecoveryCard";
+import { parsePaymentRecoveryMeta } from "@/components/PaymentRecoveryCard";
 import { CompactLaunch27ChangeCard } from "@/components/Launch27ChangeCard";
+import { parseLaunch27ChangeMeta } from "@/components/Launch27ChangeCard";
 import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, leadCardTone, newestFirst, readLeadTabAlertMemory, unlistedLeadId, updateLeadTabAlerts, withoutLostLeads, writeLeadTabAlertMemory, type LeadBoardEntry, type LeadLostUndo, type LeadTabAlertMemory, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
 import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { transcriptLines } from "@/baseboard/callTranscript";
-import mayaPortrait from "@/assets/baseboard-home/maya.jpg";
+import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -2350,6 +2352,8 @@ function PhotoLightbox({ url, onClose }: { url: string; onClose: () => void }) {
 function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlert, reactions, onOpenPhoto, onThread, onReply, onReaction }: { message: ChannelMessage; callerName: string; photoUrl: string | null; photoMap: Record<string, string | null>; grouped?: boolean; voiceCallIdentityByVapiId: Map<string, VoiceCallerIdentity>; voiceCallEvidenceByVapiId: Map<string, VoiceCallEvidence>; mentionPattern: RegExp | null; superAlert: boolean; reactions: Record<string, { count: number; names: string[] }>; onOpenPhoto: (url: string) => void; onThread: () => void; onReply: () => void; onReaction: (emoji: string) => void }) {
   const [editing, setEditing] = useState(false);
   const { pinnedMessageIds } = useCommandChatExtras();
+  // Baseboard board (owner, 2026-12-18): automated cards arrive as messages from an AI employee (display only).
+  const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
   const mine = message.from === callerName;
   const team = message.role === "agent" && !mine;
   const system = message.role === "system";
@@ -2374,6 +2378,34 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     callerName: voiceCaller?.callerName || callHandoff.callerName,
     callerPhone: voiceCaller?.callerPhone || callHandoff.callerPhone,
   } : null;
+  if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {
+    const at = feedTime(message.ts);
+    const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode) => <div id={`ccc-command-message-${message.id}`}>
+      <BoardDelivered name={who.name} photo={who.photo} time={at} line={line}>{card}</BoardDelivered></div>;
+    // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
+    if (message.quickAction === "payment_recovery") {
+      const meta = parsePaymentRecoveryMeta(message.metadata);
+      const who = meta?.customerName || meta?.customerPhone || "A customer";
+      return wrap(BOARD_PERSONAS.mabel, `${who}'s payment was declined. I can retry the card or send a card link.`, <LivePaymentRecoveryCard message={message} />);
+    }
+    if (message.quickAction === "launch27_change") {
+      const meta = parseLaunch27ChangeMeta(message.metadata);
+      const who = meta?.customerName?.trim() || "A customer";
+      const what = meta?.kind === "new_booking" ? "booked a new cleaning" : meta?.kind === "cancelled" ? "cancelled a cleaning" : meta?.kind === "added" ? "added a cleaning" : "moved a cleaning";
+      return wrap(BOARD_PERSONAS.felix, `${who} ${what} in Launch27.`, <LiveLaunch27ChangeCard message={message} />);
+    }
+    if (confirmationReply) return <div id={`ccc-command-message-${message.id}`}><BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} /></div>;
+    if (resolvedCallHandoff) {
+      const first = resolvedCallHandoff.callerName.split(/\s+/)[0] || resolvedCallHandoff.callerName;
+      return wrap(BOARD_PERSONAS.maya, `I answered a call from ${first}.`, <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence ?? null} timestamp={message.ts} />);
+    }
+    const boardAlert = system ? systemAlertView(message.body) : null;
+    if (boardAlert) return wrap(BOARD_PERSONAS.felix, boardAlert.title, <div className={`bb-feed-card bb-feed-note is-${boardAlert.tone}`} role="note">
+      {boardAlert.lines.map((line, index) => <p key={index}>{renderMessageBody(line)}</p>)}
+      {boardAlert.quote && <blockquote title={boardAlert.quote}>{boardAlert.quote}</blockquote>}
+    </div>);
+    if (!boardAlert && system) return wrap(BOARD_PERSONAS.felix, renderMessageBody(message.body), null);
+  }
   if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return <div id={`ccc-command-message-${message.id}`}><ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} /></div>;
   // Payment declined card (owner-approved 2026-12-16): Retry and the card link, in this page's alert-card style.
   if (message.quickAction === "payment_recovery") return <div id={`ccc-command-message-${message.id}`}><LivePaymentRecoveryCard message={message} /></div>;
@@ -2484,7 +2516,7 @@ function IncomingCallHandoffCard({ handoff, evidence, timestamp }: { handoff: In
         <div><strong>{handoff.callerName}</strong><div className="bb-call-muted">{handoff.callerPhone ? formatPhoneDisplay(handoff.callerPhone) : "No number"}</div></div>
         <span className={`bb-call-outcome${cue === "Callback" ? " bb-call-attention" : ""}`}>{outcomeLabel(handoff.outcome)}</span>
       </div>
-      <div className="bb-call-meta"><img src={mayaPortrait} alt="" />Maya · AI employee · Inbound · {cue} · {dateLabel(timestamp)} · {formatTime(timestamp)} · {duration}</div>
+      <div className="bb-call-meta">Inbound · {cue} · {dateLabel(timestamp)} · {formatTime(timestamp)} · {duration}</div>
       {detailText ? <p>{detailText}</p> : null}
       {recordingUrl ? <audio controls preload="none" src={recordingUrl} aria-label={`Call recording for ${handoff.callerName}`} /> : null}
       <div className="bb-call-note">{recordingUrl ? `Recording available · ${duration}` : "No recording stored"}</div>
@@ -2569,6 +2601,23 @@ function ConfirmationReplyCard({ alert, timestamp }: { alert: ConfirmationReplyA
   </article>;
 }
 
+// Baseboard board (owner, 2026-12-18): a customer's reply to a confirmation shows as the customer's message with a clean card
+// (same data and link as ConfirmationReplyCard).
+function BoardConfirmationReply({ alert, timestamp }: { alert: ConfirmationReplyAlert; timestamp: number }) {
+  const isCancellation = alert.intent === "cancellation";
+  const attachmentHost = alert.replyUrl ? (() => {
+    try { return new URL(alert.replyUrl).hostname.replace(/^www\./, ""); } catch { return "external attachment"; }
+  })() : null;
+  return <BoardDelivered name={alert.customerName} photo={customerPortraitFor(alert.customerName)} time={feedTime(timestamp)}
+    line={alert.replyUrl ? `Sent a link · ${attachmentHost}` : alert.replyText}>
+    <div className="bb-feed-card">
+      <div className="bb-feed-title-row"><strong>Confirmation reply</strong><span className={`bb-feed-chip${isCancellation ? " is-attention" : ""}`}>{isCancellation ? "Cancellation request" : "Needs clarification"}</span></div>
+      {alert.serviceDate && <p className="bb-feed-muted">Service date · {alert.serviceDate}</p>}
+      <div className="bb-feed-foot"><span className="bb-feed-muted">Confirmation call reply</span><a className="bb-feed-button" href="/admin/confirmation-calls">Open Confirmation Calls ↗</a></div>
+    </div>
+  </BoardDelivered>;
+}
+
 function ThreadPanel({ thread, callerName, draft, pending, photoMap, onDraft, onSend, onClose }: { thread: { parent: { id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null; metadata?: string | null } | null; replies: Array<{ id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null; metadata?: string | null }> } | undefined; callerName: string; draft: string; pending: boolean; photoMap: Record<string, string | null>; onDraft: (value: string) => void; onSend: () => void; onClose: () => void }) {
   // Command Chat part 2 (owner-approved 2026-12-12): photos and files, @mention suggestions, "Typing…" and reactions in threads.
   const extras = useCommandChatExtras();
@@ -2621,6 +2670,10 @@ function EmailInboxRow({ thread, onOpen }: { thread: EmailInboxThread; onOpen: (
 
 function TeamSmsFeedMessage({ event, onOpen }: { event: TeamSmsStreamEvent; onOpen: () => void }) {
   const { name, body, ts: timestamp } = event;
+  const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
+  if (boardLook) return <BoardDelivered name={name} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team">
+    <button type="button" className="bb-feed-link" onClick={onOpen} aria-label={`Open and reply to ${name}`}><MessageSquare />View conversation and reply →</button>
+  </BoardDelivered>;
   return <article className="ccc-group-message ccc-group-message-team ccc-group-message-left ccc-live-team-sms-message"><span className="ccc-group-avatar ccc-group-avatar-team"><Users /></span><div><div className="ccc-message-meta"><strong>{name}</strong><time>{formatTime(timestamp)}</time></div><button type="button" className="ccc-live-team-sms-card" onClick={onOpen} aria-label={`Open and reply to ${name}`}><p>{renderMessageBody(body)}</p><span className="ccc-live-team-reply-hint"><MessageSquare />Reply</span></button><div className="ccc-live-team-sms-reactions" aria-label="Team message reactions"><span><Heart fill="currentColor" /> <b>3</b></span><span><Users /></span></div></div></article>;
 }
 

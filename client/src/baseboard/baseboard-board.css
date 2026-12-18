@@ -429,3 +429,55 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-note { color: #888888; font-size: 11px; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-line { display: grid; grid-template-columns: 65px 1fr; gap: 8px; padding: 9px 0; border-bottom: 1px solid #f1f1ef; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-call-line strong { font-size: 12px; }
+
+/* ---- Board feed (owner, 2026-12-18): every card arrives as a message from an AI employee, a customer or a team member
+   (photo, name, time, one line) with one clean card underneath. Display only. ---- */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered { box-sizing: border-box; display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 12px; width: 100%; max-width: 760px; margin: 0; padding: 0; align-self: flex-start; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-avatar { position: relative; display: grid; place-items: center; width: 42px; height: 42px; overflow: hidden; border-radius: 12px; background: #e9ece6; color: #315a49; font-size: 14px; font-weight: 650; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-avatar img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-body { display: grid; gap: 6px; min-width: 0; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-meta { display: flex; align-items: baseline; gap: 8px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-meta strong { color: #242522; font-size: 15px; font-weight: 650; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-meta time { color: #8a8a85; font-size: 12px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-line { margin: 0; color: #292a28; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-team .bb-delivered-avatar { background: #e8eef5; color: #3b5574; }
+/* Cards inside a message sit under its line (no indent of their own). */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .bb-call-card,
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .ccc-live-system-card { box-sizing: border-box; width: 100%; max-width: 620px; margin: 4px 0 0 !important; border-color: #dededb; border-radius: 13px; box-shadow: none; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .ccc-live-system-card.is-urgent { border-color: #dededb; box-shadow: none; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .ccc-live-system-card header time { display: none; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .ccc-live-system-card .ccc-live-payrec-x { margin-left: auto; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .ccc-live-system-card button.is-primary { border-color: #3f403d; background: #3f403d; color: #ffffff; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .cct-card.bb-task-delivered { width: 100%; max-width: 760px; margin: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; }
+/* The clean card */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-card { box-sizing: border-box; display: grid; gap: 10px; width: 100%; max-width: 620px; margin-top: 4px; padding: 16px; border: 1px solid #dededb; border-radius: 13px; background: #ffffff; color: #292a28; font-size: 13px; line-height: 1.5; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-card p { margin: 0; color: #444541; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-title-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-title-row strong { color: #242522; font-size: 15px; font-weight: 650; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-chip { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 6px; background: #edf0eb; color: #46634e; font-size: 11px; font-weight: 550; white-space: nowrap; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-chip.is-attention { background: #f6eee4; color: #946126; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-title-row .bb-feed-chip { margin-left: auto; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-card .bb-feed-muted { color: #777777; font-size: 12px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid #f0f0ed; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-foot > .bb-feed-muted { margin-right: auto; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered a.bb-feed-button,
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered button.bb-feed-button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 13px; border: 1px solid #deded9; border-radius: 9px; background: #ffffff; color: #292a28; font-size: 13px; font-weight: 550; text-decoration: none; cursor: pointer; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered a.bb-feed-button:hover,
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered button.bb-feed-button:hover { background: #f6f6f3; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered button.bb-feed-link { display: inline-flex; align-items: center; gap: 7px; min-height: 0; padding: 0; border: 0; background: transparent; color: #315a49; font-size: 13px; font-weight: 550; cursor: pointer; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered button.bb-feed-link svg { width: 15px; height: 15px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-note.is-urgent { border-color: #ecd2d2; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-note blockquote { margin: 0; padding-left: 10px; border-left: 3px solid #e2e2dd; color: #6f706b; }
+/* Task cards (prototype email card): icon square, title, who, excerpt, chips, buttons */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-task-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-icon { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; background: #f1f1ee; color: #292a28; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-icon svg { width: 19px; height: 19px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-task.is-done .bb-feed-icon { background: #edf3ee; color: #315a49; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-task-title { display: grid; min-width: 0; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-task-title strong { overflow: hidden; color: #242522; font-size: 15px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-task-title small,
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-task-title time { color: #777777; font-size: 12px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-card .bb-feed-excerpt { color: #444541; font-size: 13.5px; overflow-wrap: anywhere; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .bb-feed-foot .cct-primary { min-height: 34px; padding: 0 14px; border: 1px solid #3f403d; border-radius: 9px; background: #3f403d; color: #ffffff; font-size: 13px; font-weight: 600; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .bb-feed-foot button:not(.cct-primary):not(.bb-feed-link):not(.bb-feed-button) { min-height: 34px; padding: 0 13px; border: 1px solid #deded9; border-radius: 9px; background: #ffffff; color: #292a28; font-size: 13px; font-weight: 550; }

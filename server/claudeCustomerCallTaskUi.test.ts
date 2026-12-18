@@ -130,6 +130,7 @@ function harness(api: unknown = {}, initialContext?: unknown, input = source) {
       if (id === "./ClaudeBookingChangePanel") return { ClaudeBookingChangePanel: () => null, useBookingChange: () => ({ data: null }), bookingChangeStatus: () => null, bookingChangeHistory: () => [], useManualBookingChange: () => null, manualBookingStatus: () => null, ManualBookingNotice: () => null };
       // Light look for Baseboard pages: the default (dark) look returns no extra attribute.
       if (id === "./taskPopupLook") return { useTaskPopupLook: () => ({}) };
+      if (id === "@/baseboard/BoardDelivered") return { BoardDelivered: () => null, BOARD_PERSONAS: { maya: {}, felix: {}, mabel: {} }, feedTime: () => "" };
       throw new Error(`Forbidden offline UI import: ${id}`);
     } }, { timeout: 1500 });
   const ui = module.exports;
