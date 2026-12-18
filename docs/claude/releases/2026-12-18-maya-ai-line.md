@@ -1,6 +1,7 @@
 # Maya's line written by an AI (2026-12-18)
 
-Branch `claude/instinct-team-note`, built on top of `claude/board-fixes-3` (c4768209). Releasing this branch also releases board fixes 3.
+Branch `claude/instinct-team-note`: one commit on top of `main` c4768209 (board fixes 3, already released). Release it with
+the usual owner steps in docs/claude/RELEASE_PROCESS.md, expecting `main` at c4768209.
 
 ## What staff will see
 On the Baseboard boards, the sentence above each task card is now written by a small AI, the way a teammate would say it in a
@@ -21,8 +22,9 @@ every text message are unchanged.
 
 ## Checks
 - New tests: server/boardAgentLines.test.ts (12). Updated source check: server/baseboardTaskIntro.test.ts.
-- Full offline suite vs baseline, type check (581, unchanged) and build: see the report in the session.
+- Full offline suite: 102 failing files, all on the baseline list, none new; 13,111 tests passed. Type check: 581 (unchanged).
+  Build: OK.
 
 ## Rollback
-- Code: redeploy the previous release (or revert this commit). Cards go back to today's line.
+- Code: redeploy c4768209 (the current release), or revert this commit. Cards go back to today's line.
 - Database: nothing to undo (nothing is written).
