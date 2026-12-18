@@ -583,3 +583,17 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board > button { width: 28px; height: 28px; border-radius: 999px; background: transparent; color: #8a8a85; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board > button:hover { background: #ecedf1; color: #242522; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board > button:focus-visible { outline: 2px solid #1f6fd6; outline-offset: 2px; }
+/* Owner, 2026-12-18 ("we need full context on the card"): who, phone, which cleaning and the reply, as label / value rows. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-facts { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 6px 12px; margin: 2px 0 12px; font-size: 13.5px; line-height: 1.45; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-facts dt { color: #8a8a85; font-weight: 500; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-facts dd { min-width: 0; margin: 0; color: #292a28; overflow-wrap: anywhere; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-facts dd small { display: block; color: #777772; font-size: 12.5px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-facts dd q { color: #292a28; font-style: italic; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-foot .bb-feed-muted:first-child { margin-right: auto; }
+/* Owner, 2026-12-18 ("improve the look of super alerts"): a clean white card with a red edge, readable paragraphs and bold
+   "Name:" labels, instead of a pink block around every line. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-super-alert-message .bb-super-alert-body { max-width: 760px; margin-top: 6px; padding: 12px 16px; border: 1px solid #f0dcd9; border-left: 4px solid #d64545; border-radius: 12px; background: #ffffff; box-shadow: 0 1px 2px rgba(20, 20, 18, 0.04); }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-super-alert-message .bb-super-alert-body p { margin: 0 0 10px; padding: 0; border: 0; border-radius: 0; background: transparent; color: #2b2b29; font-size: 14.5px; line-height: 1.6; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-super-alert-message .bb-super-alert-body p:last-child { margin-bottom: 0; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-super-alert-message .bb-super-alert-body strong { color: #1f1f1d; font-weight: 650; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-meta em.ccc-live-super-alert-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: #fdecec; color: #c03535; font-size: 11.5px; font-style: normal; font-weight: 650; letter-spacing: 0.02em; }

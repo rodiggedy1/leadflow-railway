@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { taskIntro } from "@/baseboard/taskIntro";
+import { BOOKING_LINK_TITLE, bookingLinkVia } from "@/baseboard/cardContext";
+import { boardTeam } from "@/baseboard/boardRoom";
 import DOMPurify from "dompurify";
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardList, Clock3, History, Info, Loader2, Mail, MessageCircle, MessageSquare, Phone, RefreshCw } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -478,10 +480,14 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const first = name.split(/\s+/)[0] || name;
   const instinctDone = Boolean(instinct && instinct.tone !== "failed") || handledAt !== null;
   // Who did the work (owner, 2026-12-18): the AI's own change is told in the first person, with who approved/confirmed it.
+  // Owner, 2026-12-18: a booking the AI made is announced by the Sales board's AI lead, with the payment follow-up.
+  const bookingLink = bookingLinkVia(task, Boolean(call));
   const intro = taskIntro({ first, name, done, completedBy: task.completedBy?.name ?? null, owner: task.owner?.name ?? null, record: manual ? null : record,
-    instinct: instinct && instinct.tone !== "failed" ? instinct.tone : null, handledWithoutChange: handledAt !== null });
+    instinct: instinct && instinct.tone !== "failed" ? instinct.tone : null, handledWithoutChange: handledAt !== null, bookingLink });
   const boardLine = intro.line;
-  const boardCard = boardFeed ? <BoardDelivered name={BOARD_PERSONAS.maya.name} photo={BOARD_PERSONAS.maya.photo} time={feedTime(task.receivedAt)} line={boardLine}>
+  const announcer = bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya;
+  const boardTitle = bookingLink && task.title === BOOKING_LINK_TITLE ? "New booking · follow up on the payment" : task.title;
+  const boardCard = boardFeed ? <BoardDelivered name={announcer.name} photo={announcer.photo} time={feedTime(task.receivedAt)} line={boardLine}>
     <div className={`bb-feed-card bb-feed-task${"email" in task ? " bb-feed-email" : ""}${done || instinctDone ? " is-done" : ""}`}>
       {"email" in task ? <>
       {/* Email requests (owner, 2026-12-18): the prototype's email card (Outbound Sales "Send email"): mail tile and
@@ -499,7 +505,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       </> : <>
       <div className="bb-feed-task-head">
         <span className="bb-feed-icon" aria-hidden="true">{call ? <Phone /> : "email" in task ? <Mail /> : <MessageSquare />}</span>
-        <div className="bb-feed-task-title"><strong>{task.title}</strong>
+        <div className="bb-feed-task-title"><strong>{boardTitle}</strong>
           <small>{name}{contact ? ` · ${displayContact(contact)}` : ""} · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></small></div>
       </div>
       {boardExcerpt(task) && <p className="bb-feed-excerpt">{boardExcerpt(task)}</p>}
@@ -507,6 +513,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       <div className="bb-feed-chips">
         <span className={`bb-feed-chip${intro.attention ? " is-attention" : ""}`}>{intro.chip}</span>
         {!("email" in task) && <span className="bb-feed-chip">{channel}</span>}
+        {bookingLink && <span className="bb-feed-chip">Card link sent</span>}
         {status && <span className={`bb-feed-chip${status.tone === "warning" ? " is-attention" : ""}`}>{status.text}</span>}
       </div>
       <div className="bb-feed-foot">
