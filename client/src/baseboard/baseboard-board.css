@@ -501,3 +501,20 @@
   .bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-email { padding: 16px; }
   .bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-email-rows { grid-template-columns: 64px minmax(0, 1fr); }
 }
+
+/* Team messages on the board (owner, 2026-12-18: "it looks jumbled, maybe needs more space or better hierarchy").
+   Look only: each message is its own row (soft highlight on hover, time in the left gutter for follow-ups), more space
+   between people than between one person's messages, a readable line length, and no stray "·" before the role. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message { position: relative; box-sizing: border-box; margin: 0 -12px !important; padding: 7px 12px; border-radius: 12px; max-width: calc(min(100%, 980px) + 24px); transition: background-color 0.12s; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message:not(.is-grouped) { margin-top: 12px !important; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message.is-grouped { margin-top: -6px !important; padding-top: 5px; padding-bottom: 5px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message:hover { background: #f2f2ef; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-meta em::before { content: none; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-meta { align-items: baseline; margin-bottom: 4px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message .ccc-live-grouped-meta { top: 10px !important; left: 4px !important; width: 58px; white-space: nowrap; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message .ccc-live-grouped-meta time { font-size: 10px !important; letter-spacing: -0.1px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message p { max-width: 760px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message .ccc-live-quoted-reply { display: flex; gap: 6px; max-width: min(100%, 640px); margin: 0 0 6px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message .ccc-live-quoted-reply b::before { content: "↩ "; color: #8a8a85; font-weight: 400; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message p mark.ccc-live-mention { padding: 0 3px; background: #edf4f0; font-weight: 600; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message .ccc-live-hover-tools { top: -16px !important; right: 12px !important; }
