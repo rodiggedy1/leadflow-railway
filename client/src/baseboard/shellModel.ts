@@ -26,6 +26,14 @@ export const BB_NAV_ITEMS: readonly BbNavItem[] = [
   { key: "payroll", label: "Payroll", href: "/admin/payroll-board", icon: "payroll" },
 ] as const;
 
+/**
+ * Pages reached from the workspace dropdown instead of the sidebar list (owner, 2026-12-18: "put some of the left nav
+ * links behind the dropdown so the list isn't so long"). Same links, same pages; only where they are shown changes.
+ */
+export const BB_MENU_NAV_KEYS: readonly BbNavKey[] = ["customers", "invoices", "payroll"];
+export const BB_SIDEBAR_ITEMS = BB_NAV_ITEMS.filter((item) => !BB_MENU_NAV_KEYS.includes(item.key));
+export const BB_MENU_ITEMS = BB_NAV_ITEMS.filter((item) => BB_MENU_NAV_KEYS.includes(item.key));
+
 /** Command Chat channels shown as Baseboard "Boards" (same keys and names as Command Chat). */
 export const BB_BOARDS = [
   // `faces`: the two team pictures stacked beside each board, as in the prototype (look only).

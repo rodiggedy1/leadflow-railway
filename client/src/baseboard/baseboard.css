@@ -75,12 +75,16 @@
 .bb-root .bb-nav-label { overflow: hidden; text-overflow: ellipsis; }
 .bb-root .bb-nav-count { margin-left: auto; font-size: 12px; color: var(--bb-label); }
 
-.bb-root .bb-workspace-wrap { position: relative; margin: 0 0 10px; }
-.bb-root .bb-workspace { display: flex; align-items: center; gap: 13px; width: 100%; padding: 9px 12px; border-radius: 9px; }
-.bb-root .bb-workspace:hover { background: var(--bb-nav-hover); }
-.bb-root .bb-workspace-initial { display: grid; place-items: center; width: 32px; height: 30px; border-radius: 6px; background: var(--bb-green-dark); color: #fff; font-weight: 600; flex: 0 0 auto; }
-.bb-root .bb-workspace-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bb-root .bb-workspace-caret { margin-left: auto; }
+.bb-root .bb-workspace-wrap { position: relative; margin: 0 0 12px; }
+.bb-root .bb-workspace { display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 10px; border: 1px solid #e5e5e1; border-radius: 12px; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, .04); text-align: left; transition: border-color .12s ease, box-shadow .12s ease; }
+.bb-root .bb-workspace:hover, .bb-root .bb-workspace.is-open { border-color: #d6d6d0; box-shadow: 0 2px 8px rgba(0, 0, 0, .06); }
+.bb-root .bb-workspace.is-active { border-color: #c9dbd0; background: #f6faf7; }
+.bb-root .bb-workspace-initial { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--bb-green-dark); color: #fff; font-size: 15px; font-weight: 650; flex: 0 0 auto; }
+.bb-root .bb-workspace-text { display: grid; min-width: 0; line-height: 1.2; }
+.bb-root .bb-workspace-name { overflow: hidden; color: var(--bb-text); font-size: 15px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-workspace-text small { overflow: hidden; color: #81877f; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-workspace.is-active .bb-workspace-text small { color: #315a49; font-weight: 600; }
+.bb-root .bb-workspace .bb-chevrons { width: 16px; height: 16px; margin-left: auto; color: #8a8a85; flex: 0 0 auto; }
 
 .bb-root .bb-section { display: flex; justify-content: space-between; align-items: center; padding: 22px 12px 10px; font-size: 14px; color: var(--bb-label); }
 .bb-root .bb-section-add { padding: 1px 6px; border-radius: 6px; color: var(--bb-label); }
@@ -119,7 +123,16 @@
 .bb-root .bb-menu a, .bb-root .bb-menu button { display: block; width: 100%; padding: 7px 10px; border-radius: 8px; font-size: 14px; color: var(--bb-text); }
 .bb-root .bb-menu a:hover, .bb-root .bb-menu button:hover { background: var(--bb-hover); }
 .bb-root .bb-menu hr { border: 0; border-top: 1px solid var(--bb-divider); margin: 6px 4px; }
-.bb-root .bb-menu-workspace { left: 0; top: calc(100% + 4px); width: 100%; }
+.bb-root .bb-menu-workspace { left: 0; top: calc(100% + 6px); width: 100%; min-width: 0; padding: 6px; border-radius: 14px; box-shadow: 0 12px 32px rgba(0, 0, 0, .10); }
+.bb-root .bb-wsmenu-label { padding: 8px 10px 4px; color: #8a8a85; font-size: 11px; font-weight: 650; letter-spacing: .6px; text-transform: uppercase; }
+.bb-root .bb-menu .bb-wsmenu-item { display: flex; align-items: center; gap: 11px; min-height: 36px; padding: 7px 10px; border-radius: 9px; color: var(--bb-text); font-size: 14.5px; text-align: left; }
+.bb-root .bb-menu .bb-wsmenu-item svg { width: 18px; height: 18px; flex: 0 0 18px; color: #5d605a; }
+.bb-root .bb-menu .bb-wsmenu-item.is-active { background: #eef4f0; color: #245040; font-weight: 600; }
+.bb-root .bb-menu .bb-wsmenu-item.is-active svg { color: #315a49; }
+.bb-root .bb-wsmenu-glyph { width: 18px; flex: 0 0 18px; color: #5d605a; text-align: center; }
+.bb-root .bb-wsmenu-caret { margin-left: auto; color: #8a8a85; }
+.bb-root .bb-wsmenu-all { margin: 2px 0 4px; padding: 2px 0 4px 8px; border-left: 2px solid #efefec; }
+.bb-root .bb-wsmenu-all a { padding: 6px 10px; font-size: 13.5px; color: #4a4b48; }
 .bb-root .bb-menu-owner { left: 0; bottom: calc(100% + 6px); width: 100%; }
 
 .bb-root .bb-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; height: 100%; position: relative; }

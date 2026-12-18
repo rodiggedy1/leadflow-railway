@@ -162,7 +162,9 @@ describe("Baseboard Metrics page", async () => {
     // The old bell never loaded anything (its query was switched off); the prototype Notifications button replaces it.
     expect(html).toContain('aria-label="Notifications');
     expect(html).toContain('href="/admin/tasks"');
-    expect(html).toContain('href="/admin/customers"');
+    // Customers, Invoices and Payroll moved into the workspace dropdown (owner, 2026-12-18); see baseboardUtility.test.ts.
+    expect(html).not.toContain('href="/admin/customers" class="bb-nav');
+    expect(html).toContain('class="bb-workspace"');
   });
 
   it("keeps every destination of the old Metrics top menu reachable", async () => {
