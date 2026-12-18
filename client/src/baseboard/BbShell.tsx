@@ -9,6 +9,7 @@ import { easternIsoDate } from "./metricsToday";
 import { UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtility";
 import { CUSTOMERS_HREF } from "./utilityModel";
 import { PORTRAITS } from "./homeBriefing";
+import { TaskPopupLookContext } from "@/components/taskPopupLook";
 import {
   AGENT_WORKSPACE_HREF, BB_BOARDS, BB_NAV_ITEMS, COMMAND_CHAT_HREF, HOME_HREF, SETTINGS_HREF, WORKSPACE_NAME,
   allPagesMenu, badge, initials, isOnline, sortDirectMessages, type BbNavKey,
@@ -85,7 +86,13 @@ function OwnerMenu({ name }: { name: string }) {
 
 /** `aside` is an optional full-height pane to the right of the page (the Inbox conversation view). */
 /** `activeBoard` highlights a board in the sidebar (the MIB Command board page); `active` is null there. */
-export function BbShell({ active, activeBoard, children, aside }: { active: BbNavKey | null; activeBoard?: string; children: ReactNode; aside?: ReactNode }) {
+export function BbShell({ active, activeBoard, children, aside, utilityExtras, utilitySearch }: {
+  active: BbNavKey | null; activeBoard?: string; children: ReactNode; aside?: ReactNode;
+  /** Extra top-bar icons for one page (the MIB Command board's Issues, AI Calls and team availability). */
+  utilityExtras?: ReactNode;
+  /** A page's own search icon in place of the customer search (the board searches its messages). */
+  utilitySearch?: ReactNode;
+}) {
   const [narrow, setNarrow] = useState(readNarrow);
   const [boardsOpen, setBoardsOpen] = useState(true);
   const toggleNarrow = () => setNarrow((value) => {
@@ -115,7 +122,9 @@ export function BbShell({ active, activeBoard, children, aside }: { active: BbNa
   const people = sortDirectMessages(((dms.data ?? []) as Array<{ agentId: number; name: string; photoUrl: string | null; unread: number; lastMessage: { ts: number } | null }>));
   const myName = (me.data as { name?: string } | null | undefined)?.name ?? "";
 
+  // Task popups opened from any Baseboard page use the light look (owner, 2026-12-18: "Restyle task popup").
   return (
+    <TaskPopupLookContext.Provider value="light">
     <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${aside ? " bb-has-aside" : ""}`}>
       <aside className="bb-sidebar" aria-label="Main navigation">
         <div className="bb-brand">
@@ -179,14 +188,16 @@ export function BbShell({ active, activeBoard, children, aside }: { active: BbNa
         <header className="bb-utility">
           {/* Prototype utility bar (owner, 2026-12-18): Customers page, Tasks page with the real open-task count,
               the Search side panel and the Notifications popover. */}
+          {utilityExtras}
           <a className="bb-iconbtn" href={CUSTOMERS_HREF} title="Customers" aria-label="Customers"><BbIcon name="customers" /></a>
           <UtilityTasksLink />
-          <UtilitySearch />
+          {utilitySearch ?? <UtilitySearch />}
           <UtilityNotifications myName={myName} />
         </header>
         <div className="bb-feed">{children}</div>
       </div>
       {aside}
     </div>
+    </TaskPopupLookContext.Provider>
   );
 }

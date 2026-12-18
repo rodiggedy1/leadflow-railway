@@ -21,7 +21,8 @@ type Props = {
   chatExtras: ComponentProps<typeof CommandChatExtrasProvider>["value"];
   people: readonly BoardPerson[];
   headerMetrics: ReactNode;
-  headerTools: ReactNode;
+  utilityExtras: ReactNode;
+  utilitySearch: ReactNode;
   presenceFaces: ReactNode;
   serviceAlerts: ReactNode;
   conversationTop: ReactNode;
@@ -80,7 +81,9 @@ function BoardBody(props: Props) {
 
   return (
     <>
-      <BbShell active={null} activeBoard="command" aside={props.sidePanel ? (
+      {/* Owner, 2026-12-18 ("let's fix the header"): Issues, AI Calls and team availability are in the top bar, whose
+          search icon opens this board's message search; the numbers row and the desktop-alerts switch are not shown. */}
+      <BbShell active={null} activeBoard="command" utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch} aside={props.sidePanel ? (
         <aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread or private message">
           <div className="ccc-command-panel ccc-right-panel ccc-right-panel-thread-open">{props.sidePanel}</div>
         </aside>
@@ -95,8 +98,8 @@ function BoardBody(props: Props) {
               <strong>#{BOARD_NAME}</strong>
               <small>{boardPeopleLabel(props.people)}</small>
             </div>
-            <div className="bb-board-tools ccc-reference-chat-actions">{props.headerTools}</div>
           </header>
+          {/* Only a person's performance (opened by clicking a face) shows here; the other numbers are hidden in CSS. */}
           <div className="bb-board-metrics ccc-reference-chat-header">{props.headerMetrics}</div>
           <nav className="bb-board-tabs" aria-label="Board views">
             <button type="button" className={tab === "conversation" ? "is-active" : ""} aria-pressed={tab === "conversation"} onClick={() => setTab("conversation")}>Conversation</button>

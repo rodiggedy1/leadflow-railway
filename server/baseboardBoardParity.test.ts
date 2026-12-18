@@ -14,7 +14,7 @@ const PARITY = read("docs/claude/baseboard/PARITY.md");
 const BOARD_SECTION = PARITY.slice(PARITY.indexOf("## MIB Command board ("), PARITY.indexOf("## Leads ("));
 
 // The shared pieces: built once in CommandChatExactLive, used by both the full page and the board.
-const PIECES = ["headerMetrics", "headerTools", "presenceFaces", "conversationTop", "conversationStream", "quickActions", "commandComposer", "sidePanel", "overlays"] as const;
+const PIECES = ["headerMetrics", "presenceFaces", "conversationTop", "conversationStream", "quickActions", "commandComposer", "sidePanel", "overlays"] as const;
 const BOARD_RETURN = CHAT.slice(CHAT.indexOf("if (layout === \"board\") return <CommandBoardLayout"), CHAT.indexOf("/>;", CHAT.indexOf("if (layout === \"board\") return <CommandBoardLayout")));
 const FULL_RETURN = CHAT.slice(CHAT.indexOf("/>;", CHAT.indexOf("if (layout === \"board\") return <CommandBoardLayout")));
 
@@ -26,9 +26,9 @@ const CHECKLIST: Array<[string, Array<[string, string]>]> = [
   ["Private message pane (opens from search results and desktop alerts)", [[CHAT, "const sidePanel = dmOpenKey ? <DirectMessagePanel"], [CHAT, "if (result.dmWithKey) { setLeftRailTab(\"direct\"); openDirectMessage(result.dmWithKey, result.id); }"], [CHAT, "onClick: () => { setLeftRailTab(\"direct\"); openDirectMessage(person.key); }"]]],
   ["Typing box: mentions, photos and files, reply-to quote, send", [[CHAT, "<CommandComposer"], [CHAT, "mentionNames={mentionNames}"], [CHAT, "onClearReplyTarget={clearQuotedReply}"], [LAYOUT, "{props.commandComposer}"]]],
   ["Quick actions: away status, start new SMS, open issue, set reminder, pin a note, announce booking, broadcast", [[CHAT, "<AwayStatusControl status="], [CHAT, "<Plus />Start new SMS</button>"], [CHAT, "<AlertTriangle />Open issue</button>"], [CHAT, "<CalendarClock />Set reminder</button>"], [CHAT, "<Pin />Pin a note</button>"], [CHAT, "<Sparkles />Announce booking</button>"], [CHAT, "<Megaphone />Broadcast</button>"], [LAYOUT, "<QuickActionMenu>{props.quickActions}</QuickActionMenu>"]]],
-  ["Header numbers: threads (opens all threads), bookings today with the list, revenue today, issues, next unread mention", [[CHAT, "aria-label=\"Open all unread command threads\" onClick={() => setAllThreadsOpen(true)}"], [CHAT, "<b>{todayBookingCount}</b> Booked"], [CHAT, "<b>${todayRevenue.toLocaleString()}</b> Today"], [CHAT, "onClick={() => openIssueEngine()}><AlertTriangle /><b>{openIssues.length}</b> Issues"], [CHAT, "aria-label=\"Open next unread mention\" onClick={focusNextMention}"], [LAYOUT, "{props.headerMetrics}"]]],
+  ["Issues with the open count (opens the issue engine), in the top bar", [[CHAT, "title=\"Issues\" onClick={() => openIssueEngine()}><AlertTriangle />{openIssues.length > 0 && <span className=\"bb-count-bubble\">"], [CHAT, "utilityExtras={boardUtility}"], [LAYOUT, "utilityExtras={props.utilityExtras}"]]],
   ["Team faces with presence, and each person's performance (today, this week, this month)", [[CHAT, "aria-label={`View ${agent.name} performance`}"], [CHAT, "aria-label=\"Performance date range\""], [CHAT, "ccc-live-presence-${agent.presence}"], [LAYOUT, "{props.presenceFaces}"]]],
-  ["Tools: search team chat, desktop alerts on or off, AI Calls, team availability", [[CHAT, "aria-label=\"Search team chat\""], [CHAT, "onClick={() => void desktopAlerts.toggle()}"], [CHAT, "href=\"/admin/ai-calls\""], [CHAT, "<TeamAvailabilityButton />"], [LAYOUT, "{props.headerTools}"]]],
+  ["Top bar: search team chat (the page's one search icon), AI Calls, team availability", [[CHAT, "const boardSearch = <button type=\"button\" className={`bb-iconbtn${teamSearchOpen ? \" is-active\" : \"\"}`} aria-label=\"Search team chat\""], [CHAT, "onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>;"], [CHAT, "<a className=\"bb-iconbtn\" href=\"/admin/ai-calls\""], [CHAT, "<PhoneCall /></a><TeamAvailabilityButton /></span>;"], [CHAT, "utilitySearch={boardSearch}"], [LAYOUT, "utilitySearch={props.utilitySearch}"]]],
   ["Pinned notes bar and search results", [[CHAT, "<PinsBar pins={commandPins as ChatPin[]}"], [CHAT, "<TeamChatSearchPanel onClose={() => setTeamSearchOpen(false)} onOpenResult={openSearchResult}"], [LAYOUT, "{props.conversationTop}"]]],
   ["Unread line, jump to unread, new-message button, who is typing, seen by", [[CHAT, "<UnreadDivider />"], [CHAT, "<JumpToUnread count={unreadSinceCount} onJump={jumpToUnread}"], [CHAT, "New message from {incomingCommandMessage.from}"], [CHAT, "<TypingLine typers={commandTypers} />"], [CHAT, "<SeenByLine names={seenBy.names} />"], [CHAT, "onJumpToUnread={jumpToUnread}"], [LAYOUT, "onClick={props.onJumpToUnread}>Jump to unread ↓</button>"]]],
   ["Pop-ups: SMS conversation, lead details, email, all threads, photo viewer, super alert, lead booking amount, issue / reminder / pin / booking forms, issue engine, Madison, notices", [[CHAT, "<SmsConversationDrawer conversation={selectedSmsConversation}"], [CHAT, "<LeadDetailPanel lead={selectedLeadDetail}"], [CHAT, "<ExactEmailWorkspaceOverlay threadId={selectedEmailThreadId}"], [CHAT, "<AllThreadsPanel"], [CHAT, "<PhotoLightbox url={lightboxUrl}"], [CHAT, "<SuperAlertOverlay alert={activeSuperAlert}"], [CHAT, "<LeadBookingAmountModal"], [CHAT, "<ActionModal kind={modal}"], [CHAT, "<IssueEngineOverlay"], [CHAT, "<AiConcierge"], [CHAT, "<LiveNewMessageModal"], [LAYOUT, "{props.overlays}"]]],
@@ -70,6 +70,19 @@ describe("Baseboard #mib-command board — no lost functions (PARITY.md)", () =>
     expect(LAYOUT).toContain("<CommandChatExtrasProvider value={props.chatExtras}>");
     // The board comes after Command Chat's own sign-in checks, so it has the same access.
     expect(CHAT.indexOf("if (!agentMe) return <LoginGate")).toBeLessThan(CHAT.indexOf("if (layout === \"board\") return"));
+  });
+
+  it("header clean-up (owner, 2026-12-18): one search, no numbers row or alerts switch, Command Chat unchanged", () => {
+    expect(LAYOUT).not.toContain("headerTools");
+    expect(BOARD_RETURN).not.toContain("headerTools");
+    expect(FULL_RETURN).toContain("{headerTools}{presenceFaces}");
+    const shell = read("client/src/baseboard/BbShell.tsx");
+    expect(shell).toContain("{utilitySearch ?? <UtilitySearch />}");
+    expect(shell).toContain("{utilityExtras}");
+    const css = read("client/src/baseboard/baseboard-board.css");
+    for (const hidden of ["ccc-header-metric-threads", "[aria-label$=\"bookings today\"]", "ccc-header-metric-money", "ccc-header-metric-issues", "ccc-header-metric-mentions"]) expect(css).toContain(`.ccc-reference-header-metrics > ${hidden.startsWith("[") ? hidden : "." + hidden}`);
+    expect(css).toContain(".bb-board-faces .ccc-live-presence-agent:not(:has(img)) { display: none; }");
+    expect(css).toMatch(/\.bb-root \.bb-board-tabs \{ position: relative; justify-content: center;/);
   });
 
   it("the board layout adds no lookups or actions of its own", () => {

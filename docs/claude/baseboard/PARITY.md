@@ -43,15 +43,23 @@ Command Chat's right-hand panel, or is new on the board.
 | Private message pane (opens from search results and desktop alerts) | Kept |
 | Typing box: mentions, photos and files, reply-to quote, send | Kept |
 | Quick actions: away status, start new SMS, open issue, set reminder, pin a note, announce booking, broadcast | Kept |
-| Header numbers: threads (opens all threads), bookings today with the list, revenue today, issues, next unread mention | Kept |
+| Issues with the open count (opens the issue engine), in the top bar | Kept |
 | Team faces with presence, and each person's performance (today, this week, this month) | Kept |
-| Tools: search team chat, desktop alerts on or off, AI Calls, team availability | Kept |
+| Top bar: search team chat (the page's one search icon), AI Calls, team availability | Kept |
 | Pinned notes bar and search results | Kept |
 | Unread line, jump to unread, new-message button, who is typing, seen by | Kept |
 | Pop-ups: SMS conversation, lead details, email, all threads, photo viewer, super alert, lead booking amount, issue / reminder / pin / booking forms, issue engine, Madison, notices | Kept |
 | Service alerts | Added |
 | Claude customer tasks (Open, Mine, Done, claim, details, open conversation) in a Tasks tab with the open count | Added |
 | Board pill: #mib-command with how many people and how many are online | Added |
+
+### Taken off the board at the owner's request (2026-12-18: "let's fix the header ... I want it cleaner")
+
+Still on Command Chat, unchanged. On the board the numbers row is hidden (Threads count with the all-threads list,
+bookings today with its list, revenue today, next unread mention; mentions are in the bell), as is the desktop-alerts
+on/off switch (alerts keep their setting from Command Chat). Issues, AI Calls and team availability moved to the top
+bar, whose search icon opens the board's message search instead of the customer search. Team members without a
+photo are not shown in the faces row (the people count still includes them). Conversation / Tasks are centred.
 
 ### Not on the board (still on Command Chat and the other Baseboard pages)
 
@@ -496,8 +504,11 @@ booking-change lookup (`claudeCustomerTasks.bookingActionVersions`). Every actio
 | Approvals tab: tasks with a booking change waiting for staff | Added |
 | Date and type (SMS / Phone call / AI call / Email) filters, and the four counts | Added |
 
-### Not yet
-- The task popup still uses the task card's existing dark look (the same popup as Command Chat and the MIB Command board).
+### Look of the task popup (owner, 2026-12-18: "Restyle task popup")
+On every Baseboard page (this page, the MIB Command board and the others) the task popup and its confirm dialogs
+(Mark done, full call, the booking editor and Book again inside it) use the light Baseboard colours. It is the same
+popup with the same buttons; only colours change (`client/src/components/task-popup-light.css`, generated from the
+popup's own CSS files). Command Chat's popup keeps its dark look. Test: `server/baseboardTaskPopupLight.test.ts`.
 
 ## Customers (`/admin/customers`)
 
