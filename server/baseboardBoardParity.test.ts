@@ -160,4 +160,18 @@ describe("Baseboard #mib-command board — no lost functions (PARITY.md)", () =>
     expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-email-body {");
     expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-email .bb-feed-foot { justify-content: flex-end;");
   });
+
+  it("team messages on the board have clear rows and spacing (owner, 2026-12-18: \"looks jumbled\"), board only", () => {
+    const css = read("client/src/baseboard/baseboard-board.css");
+    const P = ".bb-root .bb-board.ccc-live.ccc-widget-app ";
+    expect(css).toContain(`${P}.ccc-group-message:hover { background: #f2f2ef; }`);
+    expect(css).toContain(`${P}.ccc-message-meta em::before { content: none; }`);
+    expect(css).toContain(`${P}.ccc-group-message .ccc-live-grouped-meta { top: 10px !important; left: 4px !important;`);
+    expect(css).toContain(`${P}.ccc-group-message p { max-width: 760px; }`);
+    // The old left: -54px put follow-up times off the screen; the new rule comes later and wins.
+    expect(css.lastIndexOf("left: 4px !important")).toBeGreaterThan(css.lastIndexOf("left: -54px !important"));
+    // Every new rule is scoped to the board, so Command Chat keeps its look.
+    const block = css.slice(css.indexOf("/* Team messages on the board (owner, 2026-12-18"));
+    for (const line of block.split("\n").filter((row) => row.startsWith("."))) expect(line.startsWith(P), line).toBe(true);
+  });
 });
