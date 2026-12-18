@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { BOARD_ROOM_KEYS, COUNTED_BOARD_CHANNELS, FIRST_VISIT_WINDOW_MS, UNREAD_COUNT_LIMIT, boardUnreadCounts, isBoardRoomKey, unreadStarts } from "./boardRooms";
 import { BB_BOARDS } from "../client/src/baseboard/shellModel";
-import { ROOM_AI, boardRoom, newestMessageId, roomDayLabel, roomRows, type RoomMessage } from "../client/src/baseboard/boardRoom";
+import { BOARD_TEAMS, boardTeam, boardRoom, newestMessageId, roomDayLabel, roomRows, type RoomMessage } from "../client/src/baseboard/boardRoom";
 
 (globalThis as any).React = React;
 
@@ -144,12 +144,36 @@ describe("board page", async () => {
   const html = renderToStaticMarkup(React.createElement(BaseboardRoom, { params: { key: "sales" } }));
   const text = html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
-  it("has the board's name and the three AI pictures at the top", () => {
-    expect([...ROOM_AI]).toEqual(["maya", "felix", "mabel"]);
+  it("has the board's name and its own three AI teammates at the top", () => {
     expect(html).toContain('aria-label="Sales board"');
-    expect(html).toMatch(/<div class="bb-board-pill"><strong>Sales<\/strong><small>Maya · Felix · Mabel<\/small><\/div>/);
+    expect(html).toMatch(/<div class="bb-board-pill"><strong>Sales<\/strong><small>Rafael · Scarlett · Bloom<\/small><\/div>/);
     expect((html.match(/class="bb-roomface"/g) ?? []).length).toBe(3);
-    for (const name of ["Maya", "Felix", "Mabel"]) expect(html).toContain(`alt="${name}"`);
+    for (const name of ["Rafael", "Scarlett", "Bloom"]) expect(html).toContain(`alt="${name}"`);
+    expect(html).toContain('title="Rafael · Sales lead"');
+  });
+
+  it("every board has its own team of three; Same day operations keeps Maya, Felix and Mabel", () => {
+    const keys = BB_BOARDS.filter((board) => board.key !== "command").map((board) => board.key);
+    expect(Object.keys(BOARD_TEAMS).sort()).toEqual([...keys].sort());
+    expect(boardTeam("same-day-operations").map((member) => member.name)).toEqual(["Maya", "Felix", "Mabel"]);
+    expect(boardTeam("payments").map((member) => member.role)).toContain("Accountant");
+    expect(boardTeam("command")).toEqual([]);
+    const teams = keys.map((key) => boardTeam(key).map((member) => member.name).sort().join(","));
+    expect(new Set(teams).size).toBe(keys.length);
+    for (const key of keys) {
+      const team = boardTeam(key);
+      expect(team, key).toHaveLength(3);
+      expect(new Set(team.map((member) => member.name)).size, key).toBe(3);
+      for (const member of team) expect(member.photo, `${key} ${member.name}`).toBeTruthy();
+      if (key !== "same-day-operations") for (const name of ["Maya", "Felix", "Mabel"]) expect(team.map((member) => member.name), key).not.toContain(name);
+    }
+    // The same person always has the same picture.
+    const photoByName = new Map<string, string>();
+    for (const member of Object.values(BOARD_TEAMS).flat()) {
+      expect(photoByName.get(member.name) ?? member.photo, member.name).toBe(member.photo);
+      photoByName.set(member.name, member.photo);
+    }
+    expect(photoByName.size).toBe(19);
   });
 
   it("shows the board's messages from its own channel, with photos where known", () => {
