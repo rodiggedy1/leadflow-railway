@@ -6,6 +6,8 @@ import { proxyRecordingUrl } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import "./claude-customer-tasks.css";
+import "./task-popup-light.css";
+import { useTaskPopupLook } from "./taskPopupLook";
 import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
 import { InstinctStepsList, InstinctWorkCard, SlimDoneCard, instinctHandledAt, instinctSlim } from "./InstinctCompletion";
 import { PopupCallout, PopupFooterSlot, PopupMessage, PopupRequest } from "./TaskPopupLayout";
@@ -172,6 +174,7 @@ export function customerSmsTaskMessageAnchors(messages: readonly SmsTaskSourceMe
 /** Reuse the shared authenticated list and task card; opening a task is read-only. */
 export function ClaudeSmsConversationTasks({ sessionId, children }: { sessionId: number; children: (afterMessage: (sourceMessageId: string) => ReactNode) => ReactNode }) {
   const context = useCustomerTasks();
+  const look = useTaskPopupLook();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const tasks = customerSmsConversationTasks(context.tasks, sessionId);
@@ -193,7 +196,7 @@ export function ClaudeSmsConversationTasks({ sessionId, children }: { sessionId:
   return <>
     {children(afterMessage)}
     <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) setSelectedId(null); }}>
-      <DialogContent className="cct-task-popup cct-related-task-dialog" onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor} onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus({ preventScroll: true }); }}><DialogTitle className="sr-only">Task details</DialogTitle><DialogDescription className="sr-only">Existing task from this SMS conversation</DialogDescription>
+      <DialogContent className="cct-task-popup cct-related-task-dialog" {...look} onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor} onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus({ preventScroll: true }); }}><DialogTitle className="sr-only">Task details</DialogTitle><DialogDescription className="sr-only">Existing task from this SMS conversation</DialogDescription>
         <TaskContext.Provider value={{ ...context, onOpenConversation: () => setSelectedId(null) }}>
           {selected && <ClaudeCustomerTaskStreamCard taskId={selected.id} defaultExpanded />}
         </TaskContext.Provider>
@@ -323,9 +326,10 @@ export function CustomerTaskCallTranscript({ task }: { task: Extract<CustomerTas
 }
 export function CustomerTaskCallEvidence({ task }: { task: Extract<CustomerTask, { call: unknown }> }) {
   const [open, setOpen] = useState(false);
+  const look = useTaskPopupLook();
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><button type="button" className="cct-conversation-link">Open full call</button></DialogTrigger>
-    <DialogContent className="cct-confirm-dialog">
+    <DialogContent className="cct-confirm-dialog" {...look}>
       <DialogTitle>{task.call.provider === "openphone" ? "Full staff call" : "Full AI call"}</DialogTitle>
       <DialogDescription>{task.customerName || (task.call.provider === "openphone" ? "Caller" : "Customer")}{task.customerPhone && ` · ${task.customerPhone}`}</DialogDescription>
       <div className="cct-confirm-body">
@@ -366,6 +370,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   task: CustomerTask; callerId: string; pending?: boolean; actions: CustomerTaskActions;
   onOpenConversation?: (task: CustomerTask) => void; placement?: "queue" | "stream"; now?: number; defaultExpanded?: boolean;
 }) {
+  const look = useTaskPopupLook();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [expanded, setExpanded] = useState(defaultExpanded);
   // Task popup (owner-approved, 2026-12-07): a card in the list or the chat opens the whole task in a popup; inside the popup
@@ -510,7 +515,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
         <MessageCircle aria-hidden="true" />Open conversation</button>}
       <div className="cct-popup-actions"><span className="cct-popup-slot" ref={setFooterSlot} />{taskButtons(true)}</div></footer>}
     <Dialog open={confirmOpen} onOpenChange={(open) => { if (!busy) setConfirmOpen(open); }}>
-      <DialogContent className="cct-confirm-dialog"><DialogTitle><AlertTriangle aria-hidden="true" className="cct-confirm-icon" />Confirm task completion</DialogTitle>
+      <DialogContent className="cct-confirm-dialog" {...look}><DialogTitle><AlertTriangle aria-hidden="true" className="cct-confirm-icon" />Confirm task completion</DialogTitle>
         <DialogDescription className="sr-only">Staff confirmation only</DialogDescription>
         <TaskCompletionConfirm task={task} note={note} pending={busy} error={error} allowed={canComplete}
           onNote={setNote} onCancel={() => setConfirmOpen(false)} onConfirm={() => {
@@ -520,7 +525,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       </DialogContent>
     </Dialog>
     {!inline && <Dialog open={popupOpen} onOpenChange={setPopupOpen}>
-      <DialogContent className="cct-task-popup" onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor}>
+      <DialogContent className="cct-task-popup" {...look} onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor}>
         <DialogTitle className="sr-only">Task: {task.title}</DialogTitle>
         <DialogDescription className="sr-only">{name} · {channel}</DialogDescription>
         {popupOpen && <TaskCard task={task} callerId={callerId} pending={pending} actions={actions} placement={placement} now={now} defaultExpanded
@@ -534,9 +539,10 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
  *  the same Claim / Take over / Mark done buttons, booking change panel and conversation link. */
 export function CustomerTaskPopup({ task, open, onOpenChange }: { task: CustomerTask; open: boolean; onOpenChange: (open: boolean) => void }) {
   const context = useCustomerTasks();
+  const look = useTaskPopupLook();
   const name = task.customerName || ("call" in task && task.call.provider === "openphone" ? "Caller" : "Customer");
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent className="cct-task-popup" onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor}>
+    <DialogContent className="cct-task-popup" {...look} onOpenAutoFocus={focusPopup} onEscapeKeyDown={keepPopupForEditor}>
       <DialogTitle className="sr-only">Task: {task.title}</DialogTitle>
       <DialogDescription className="sr-only">{name}</DialogDescription>
       {open && <TaskCard task={task} callerId={context.callerId} pending={context.pendingIds.has(task.id)} actions={context.actions} defaultExpanded
