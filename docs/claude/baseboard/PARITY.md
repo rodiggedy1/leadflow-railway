@@ -394,12 +394,17 @@ In this section "Kept" means: on the old invoice workspace and still on the new 
 | New invoice: create the invoice page (customer pays one date or all dates through Stripe) | Kept |
 | New invoice: open customer page, copy invoice link and download PDF | Kept |
 | New invoice: send the invoice to the verified billing email, with confirmation | Kept |
-| Invoice templates page | Kept |
 | Group invoice popup: find the client by name, then choose the dates as a separate step | Added |
 | Date shortcuts: this month, last month, last 3 months | Added |
 | Number cards: outstanding, overdue, paid and under review | Added |
 | Status tabs and instant search box | Added |
 | Saved invoice: download PDF | Added |
+
+### Removed at the owner's request (2026-12-18)
+
+- The "Invoice templates" button. The templates page itself is unchanged at `/admin/invoices`.
+- The footer line "Numbers above cover the invoices shown." with its "Classic invoice builder" link. The classic
+  builder is unchanged at `/admin/invoices/collect` and stays in the workspace menu ("Invoices").
 
 ### Not built
 

@@ -5,10 +5,13 @@ import type { BbIconName } from "./BbIcon";
 
 export type BbNavKey = "home" | "metrics" | "inbox" | "leads" | "calls" | "emails" | "schedule" | "bookings" | "invoices" | "payroll";
 
+/** The new Baseboard Home page (BaseboardHome.tsx). The sidebar Home item and the Baseboard logo both open it. */
+export const HOME_HREF = "/admin/home";
+
 export type BbNavItem = { key: BbNavKey; label: string; href: string; icon?: BbIconName; glyph?: string };
 
 export const BB_NAV_ITEMS: readonly BbNavItem[] = [
-  { key: "home", label: "Home", href: "/admin/home", glyph: "⌂" },
+  { key: "home", label: "Home", href: HOME_HREF, glyph: "⌂" },
   { key: "metrics", label: "Metrics", href: "/admin/metrics", glyph: "▥" },
   { key: "inbox", label: "Inbox", href: "/admin/sms", icon: "inbox" },
   { key: "leads", label: "Leads", href: "/admin/leads-board", icon: "leads" },

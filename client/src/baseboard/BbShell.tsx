@@ -8,7 +8,7 @@ import { NAV_ENTRIES } from "@/components/AdminHeader";
 import { BbIcon } from "./BbIcon";
 import { BASEBOARD_SAMPLE_FIGURES, easternIsoDate } from "./metricsToday";
 import {
-  AGENT_WORKSPACE_HREF, BB_BOARDS, BB_NAV_ITEMS, COMMAND_CHAT_HREF, SETTINGS_HREF, WORKSPACE_NAME,
+  AGENT_WORKSPACE_HREF, BB_BOARDS, BB_NAV_ITEMS, COMMAND_CHAT_HREF, HOME_HREF, SETTINGS_HREF, WORKSPACE_NAME,
   allPagesMenu, badge, initials, isOnline, sortDirectMessages, type BbNavKey,
 } from "./shellModel";
 import "./baseboard.css";
@@ -142,7 +142,7 @@ export function BbShell({ active, children, aside }: { active: BbNavKey; childre
     <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${aside ? " bb-has-aside" : ""}`}>
       <aside className="bb-sidebar" aria-label="Main navigation">
         <div className="bb-brand">
-          <span className="bb-brand-logo" aria-hidden="true">✣</span> Baseboard
+          <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">✣</span> Baseboard</a>
           <button type="button" className="bb-brand-toggle" onClick={toggleNarrow} aria-label={narrow ? "Widen sidebar" : "Narrow sidebar"} title={narrow ? "Widen sidebar" : "Narrow sidebar"}>◫</button>
         </div>
         <WorkspaceSwitcher />

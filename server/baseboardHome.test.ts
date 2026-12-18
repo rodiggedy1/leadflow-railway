@@ -14,7 +14,13 @@ describe("Baseboard Home", () => {
   it("has its own address and the Baseboard menu's Home link points to it", () => {
     expect(app).toContain('const BaseboardHome = lazy(() => import("./pages/BaseboardHome"));');
     expect(app).toContain('<Route path={"/admin/home"} component={BaseboardHome} />');
-    expect(shell).toContain('{ key: "home", label: "Home", href: "/admin/home", glyph: "⌂" }');
+    expect(shell).toContain('export const HOME_HREF = "/admin/home";');
+    expect(shell).toContain('{ key: "home", label: "Home", href: HOME_HREF, glyph: "⌂" }');
+  });
+
+  it("the Baseboard logo at the top of the sidebar also opens Home", () => {
+    const bbShell = read("client/src/baseboard/BbShell.tsx");
+    expect(bbShell).toContain('<a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home">');
   });
 
   it("leaves the old operations dashboard where it was", () => {
