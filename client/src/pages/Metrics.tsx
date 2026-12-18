@@ -63,7 +63,6 @@ function TodayBriefing({ part }: { part: "intro" | "today" }) {
         date={`${easternLongDate(now)} · Daily briefing`}
         title={`${greetingFor(now)}${name ? `, ${name}` : ""}.`}
         brief={opsLoading ? <BbSkeleton width={420} /> : opsError ? "Today's schedule could not be loaded. Here's how the business is doing and what needs your attention." : `Your team has ${plural(metrics?.jobsToday ?? 0, "cleaning")} on the schedule today. Here's how the business is doing and what needs your attention.`}
-        action={<BbButton href={COMMAND_CHAT_HREF}>♧ Morning meeting</BbButton>}
       />
   );
 

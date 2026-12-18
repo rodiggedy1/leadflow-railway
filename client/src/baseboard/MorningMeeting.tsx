@@ -1,0 +1,100 @@
+// Morning meeting screen (owner, 2026-12-18), copied from the Baseboard v33.2 prototype's board call.
+// Simulated, like the prototype: sample lines only, no microphone, no recording, no server calls, nothing saved.
+// "Go to thread" opens Command chat (the prototype opens the board's thread; LeadFlow keeps its threads there).
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { COMMAND_CHAT_HREF } from "./shellModel";
+import { PORTRAITS } from "./homeBriefing";
+import { MEETING_TEAM, askTheTeam, callClock, meetingLabel, openingLines, type MeetingLine } from "./morningMeeting";
+
+export type MeetingSession = { start: number; lines: MeetingLine[]; muted: boolean; captions: boolean; minimized: boolean };
+
+export function startMeeting(now = Date.now()): MeetingSession {
+  return { start: now, lines: openingLines(), muted: false, captions: true, minimized: false };
+}
+
+export function MorningMeeting({ session, onChange, onEnd }: {
+  session: MeetingSession;
+  onChange: (next: MeetingSession) => void;
+  onEnd: () => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  const [typed, setTyped] = useState("");
+  const body = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => { if (body.current) body.current.scrollTop = body.current.scrollHeight; }, [session.lines, session.captions, session.minimized]);
+
+  if (session.minimized) {
+    return (
+      <div className="bb-callmini" role="region" aria-label="Morning meeting minimized">
+        <span>● &nbsp; Board call</span>
+        <button type="button" onClick={() => onChange({ ...session, minimized: false })}>Return to call</button>
+        <button type="button" className="bb-endmini" onClick={onEnd}>End</button>
+      </div>
+    );
+  }
+
+  const say = (event: FormEvent) => {
+    event.preventDefault();
+    onChange({ ...session, lines: askTheTeam(session.lines, typed) });
+    setTyped("");
+  };
+
+  return (
+    <section className="bb-callview" aria-label="Board call">
+      <div className="bb-calltop">
+        <div className="bb-calllabel">
+          <h1>Morning meeting</h1>
+          <div>{meetingLabel(session.start)}</div>
+        </div>
+        <button type="button" onClick={() => { window.location.href = COMMAND_CHAT_HREF; }}>▢ &nbsp; Go to thread</button>
+        <button type="button" onClick={() => onChange({ ...session, minimized: true })}>▣ &nbsp; Minimize</button>
+        <button type="button" className="bb-endcall" onClick={onEnd}>☎ &nbsp; End</button>
+      </div>
+      <div className="bb-calllayout">
+        <div className="bb-callstage">
+          <div className="bb-calltiles">
+            {MEETING_TEAM.map((member) => (
+              <div key={member.key} className="bb-calltile">
+                <img src={PORTRAITS[member.key]} alt={member.name} />
+                <span className="bb-callstatus">Standing by</span>
+                <div className="bb-calltilefoot">
+                  <div><strong>{member.name}</strong><small>{member.role}</small></div>
+                  <span className="bb-callwave">·······</span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="bb-callbottom">
+            <strong>You</strong>
+            <span className="bb-callwave">····················</span>
+            <span className="bb-calltimer">{callClock(session.start, now)}</span>
+            <button type="button" aria-pressed={session.muted} onClick={() => onChange({ ...session, muted: !session.muted })}>
+              ♩ &nbsp; {session.muted ? "Mic off" : "Mic on"}
+            </button>
+          </div>
+        </div>
+        <div className="bb-transcript">
+          <div className="bb-transcripthead">
+            Transcript
+            <button type="button" className="bb-captiontoggle" onClick={() => onChange({ ...session, captions: !session.captions })}>
+              ▤ &nbsp; Captions {session.captions ? "on" : "off"}
+            </button>
+          </div>
+          <div className="bb-transcriptbody" ref={body}>
+            {session.captions
+              ? session.lines.map((line, index) => <div key={index} className="bb-transcriptline"><strong>{line.who}</strong><span>{line.text}</span></div>)
+              : <p className="bb-muted">Captions are off.</p>}
+          </div>
+          <form className="bb-callprompt" onSubmit={say}>
+            <input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Ask the team…" aria-label="Simulated call message" />
+            <button type="submit" aria-label="Send">↑</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  );
+}

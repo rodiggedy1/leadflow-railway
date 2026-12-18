@@ -664,3 +664,49 @@
 @media (prefers-reduced-motion: reduce) {
   .bb-root .bb-leads-tabs button.bb-leads-flash { animation: none; background: rgba(232, 145, 64, 0.25); }
 }
+
+/* Morning meeting (owner, 2026-12-18): the prototype's board-call screen, opened from Home. Sizes and colours copied
+   from Baseboard v33.2 (.callview, .calltop, .calltile, .transcript, .callmini). */
+.bb-root .bb-callview { position: fixed; inset: 0; z-index: 40; background: var(--bb-page); display: flex; flex-direction: column; color: var(--bb-text); }
+.bb-root .bb-calltop { display: flex; align-items: center; gap: 10px; padding: 22px 24px; min-height: 78px; }
+.bb-root .bb-calllabel { flex: 1; min-width: 0; color: var(--bb-label); font-size: 14px; }
+.bb-root .bb-calllabel h1 { font-size: 25px; font-weight: 600; letter-spacing: -0.7px; color: var(--bb-text); margin: 0 0 5px; }
+.bb-root .bb-calltop button, .bb-root .bb-callbottom button, .bb-root .bb-captiontoggle { border: 1px solid rgb(230, 230, 227); border-radius: 12px; padding: 12px 16px; background: var(--bb-page); color: var(--bb-text); cursor: pointer; white-space: nowrap; }
+.bb-root .bb-calltop .bb-endcall { background: var(--bb-danger); color: white; border-color: var(--bb-danger); }
+.bb-root .bb-calllayout { display: flex; flex: 1; min-height: 0; padding: 24px 0 20px; }
+.bb-root .bb-callstage { flex: 1.9; min-width: 0; display: flex; flex-direction: column; padding: 0 30px; }
+.bb-root .bb-calltiles { flex: 1; display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; align-content: center; overflow: auto; }
+.bb-root .bb-calltile { width: calc((100% - 36px) / 3); max-width: 310px; border: 1px solid rgb(233, 233, 230); border-radius: 17px; overflow: hidden; background: white; position: relative; }
+.bb-root .bb-calltile img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; object-position: center; }
+.bb-root .bb-callstatus { position: absolute; right: 9px; top: 9px; background: white; border-radius: 22px; padding: 7px 10px; font-size: 12px; color: var(--bb-text-2); }
+.bb-root .bb-calltilefoot { padding: 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bb-root .bb-calltilefoot strong { font-size: 17px; }
+.bb-root .bb-calltilefoot small { display: block; color: var(--bb-label); margin-top: 4px; }
+.bb-root .bb-callbottom { display: flex; align-items: center; gap: 18px; padding: 16px 0 0; }
+.bb-root .bb-calltimer { margin-left: auto; color: var(--bb-label); font-variant-numeric: tabular-nums; }
+.bb-root .bb-callwave { letter-spacing: 2px; color: var(--bb-faint); overflow: hidden; white-space: nowrap; }
+.bb-root .bb-transcript { flex: 1; min-width: 0; border-left: 1px solid rgb(232, 232, 229); display: flex; flex-direction: column; padding: 8px 24px; }
+.bb-root .bb-transcripthead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 550; }
+.bb-root .bb-captiontoggle { font-size: 14px; color: var(--bb-label); padding: 8px; }
+.bb-root .bb-transcriptbody { flex: 1; overflow: auto; padding: 24px 0; }
+.bb-root .bb-transcriptline { display: grid; grid-template-columns: 90px 1fr; gap: 18px; margin-bottom: 30px; font-size: clamp(16px, 1.65vw, 25px); line-height: 1.6; }
+.bb-root .bb-transcriptline strong { font-weight: 550; }
+.bb-root .bb-transcriptline span { overflow-wrap: anywhere; }
+.bb-root .bb-callprompt { display: flex; gap: 8px; border: 1px solid rgb(229, 229, 226); border-radius: 25px; padding: 9px 12px; background: white; }
+.bb-root .bb-callprompt input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; color: inherit; }
+.bb-root .bb-callprompt button { border: 0; background: transparent; cursor: pointer; font-size: 16px; color: var(--bb-text); }
+.bb-root .bb-callmini { position: fixed; bottom: 22px; right: 24px; z-index: 25; display: flex; align-items: center; gap: 14px; background: white; border: 1px solid rgb(221, 221, 221); border-radius: 18px; padding: 12px 16px; box-shadow: 0 5px 24px rgba(0, 0, 0, 0.07); }
+.bb-root .bb-callmini button { border: 1px solid rgb(230, 230, 227); background: white; border-radius: 8px; padding: 8px; cursor: pointer; }
+.bb-root .bb-callmini .bb-endmini { color: var(--bb-danger); }
+@media (max-width: 800px) {
+  .bb-root .bb-calllayout { flex-direction: column; padding-top: 8px; }
+  .bb-root .bb-callstage { padding: 0 16px; flex: none; }
+  .bb-root .bb-transcript { flex: 1; min-height: 160px; border-left: 0; border-top: 1px solid rgb(221, 221, 221); padding: 12px 16px; }
+  .bb-root .bb-calltop { padding: 10px; flex-wrap: wrap; }
+  .bb-root .bb-calllabel { flex-basis: 100%; }
+  .bb-root .bb-calltile { max-width: 145px; }
+  .bb-root .bb-calltilefoot { padding: 8px; }
+  .bb-root .bb-callstatus { font-size: 10px; }
+  .bb-root .bb-transcriptline { grid-template-columns: 65px 1fr; gap: 10px; }
+  .bb-root .bb-callbottom { padding: 8px 0; }
+}

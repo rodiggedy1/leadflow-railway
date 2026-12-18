@@ -9,6 +9,7 @@ import {
   BRIEFINGS, HUMAN_TEAM, INITIALLY_HEARD, NAMES, PORTRAITS, PRESENCE_LABEL,
   allUpdateKeys, unreadUpdateKeys, updateSeconds, updateText,
 } from "@/baseboard/homeBriefing";
+import { MorningMeeting, startMeeting, type MeetingSession } from "@/baseboard/MorningMeeting";
 
 const METRICS_HREF = "/admin/metrics";
 const WAVE = [5, 10, 14, 7, 12, 5];
@@ -116,6 +117,8 @@ function VoicePill({ who, voice }: { who: string; voice: ReturnType<typeof useBr
 
 function BriefingPage() {
   const voice = useBriefingVoice();
+  const [meeting, setMeeting] = useState<MeetingSession | null>(null);
+  const openMeeting = () => setMeeting((current) => (current ? { ...current, minimized: false } : startMeeting()));
   const briefing = BRIEFINGS[voice.briefingIndex];
   const unread = unreadUpdateKeys(voice.heard).length;
   const online = HUMAN_TEAM.filter((person) => person.presence === "online").length;
@@ -128,7 +131,7 @@ function BriefingPage() {
           <h1>Good morning, Rohan.</h1>
           <div className="bb-homebrief">Here’s what your AI team wants you to know today.</div>
         </div>
-        <button type="button" className="bb-homecall" onClick={() => go(COMMAND_CHAT_HREF)}>♧ Morning meeting</button>
+        <button type="button" className="bb-homecall" onClick={openMeeting}>♧ Morning meeting</button>
       </div>
 
       <div className="bb-briefheading">
@@ -188,6 +191,7 @@ function BriefingPage() {
           </button>
         ))}
       </section>
+      {meeting ? <MorningMeeting session={meeting} onChange={setMeeting} onEnd={() => setMeeting(null)} /> : null}
     </section>
   );
 }
