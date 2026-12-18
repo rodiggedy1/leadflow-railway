@@ -37,19 +37,19 @@ export const BB_MENU_ITEMS = BB_NAV_ITEMS.filter((item) => BB_MENU_NAV_KEYS.incl
 /**
  * The sidebar's "Boards" list (owner, 2026-12-18: "Change the boards to this list", in this order, with Marketing then changed to Payments;
  * "mib command will be called command chat"). Command Chat is the old mib-command board: same page, same chat room ("command").
- * The other eight are names in the list for now: they have no chat room of their own yet, so they open Command Chat.
+ * The other eight are team chat rooms (owner, 2026-12-18: "build out the boards"), each at /admin/boards/<key>.
  */
 export const BB_BOARDS = [
   // `faces`: the two team pictures stacked beside each board, as in the prototype (look only).
   { key: "command", label: "Command Chat", glyph: "✦", faces: ["maya", "felix"], href: "/admin/boards/mib-command" },
-  { key: "announcements", label: "Announcements", glyph: "#", faces: ["bloom", "maya"], href: "/admin/command-chat" },
-  { key: "same-day-operations", label: "Same day operations", glyph: "#", faces: ["felix", "dana"], href: "/admin/command-chat" },
-  { key: "sales", label: "Sales", glyph: "#", faces: ["maya", "priya"], href: "/admin/command-chat" },
-  { key: "renewals", label: "Renewals", glyph: "#", faces: ["mabel", "bloom"], href: "/admin/command-chat" },
-  { key: "payments", label: "Payments", glyph: "#", faces: ["mabel", "sprig"], href: "/admin/command-chat" },
-  { key: "schedule", label: "Schedule", glyph: "#", faces: ["felix", "marco"], href: "/admin/command-chat" },
-  { key: "outbound-sales", label: "Outbound Sales", glyph: "#", faces: ["bronwen", "priya"], href: "/admin/command-chat" },
-  { key: "office", label: "Office", glyph: "#", faces: ["dana", "marco"], href: "/admin/command-chat" },
+  { key: "announcements", label: "Announcements", glyph: "#", faces: ["bloom", "maya"], href: "/admin/boards/announcements" },
+  { key: "same-day-operations", label: "Same day operations", glyph: "#", faces: ["felix", "dana"], href: "/admin/boards/same-day-operations" },
+  { key: "sales", label: "Sales", glyph: "#", faces: ["maya", "priya"], href: "/admin/boards/sales" },
+  { key: "renewals", label: "Renewals", glyph: "#", faces: ["mabel", "bloom"], href: "/admin/boards/renewals" },
+  { key: "payments", label: "Payments", glyph: "#", faces: ["mabel", "sprig"], href: "/admin/boards/payments" },
+  { key: "schedule", label: "Schedule", glyph: "#", faces: ["felix", "marco"], href: "/admin/boards/schedule" },
+  { key: "outbound-sales", label: "Outbound Sales", glyph: "#", faces: ["bronwen", "priya"], href: "/admin/boards/outbound-sales" },
+  { key: "office", label: "Office", glyph: "#", faces: ["dana", "marco"], href: "/admin/boards/office" },
 ] as const;
 
 export const COMMAND_CHAT_HREF = "/admin/command-chat";

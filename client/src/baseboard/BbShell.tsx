@@ -126,7 +126,8 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
   const overview = trpc.leadflowJobs.dashboardOverview.useQuery({ date: easternIsoDate() }, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   const emails = trpc.gmail.getUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 60_000 });
   const missed = trpc.missedCalls.getPendingCount.useQuery(undefined, { ...QUIET, staleTime: 55_000, refetchInterval: 60_000 });
-  const boardUnread = trpc.opsChat.getUnreadCounts.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
+  // New messages per board for the signed-in person (owner, 2026-12-18: "put the numbers next to the boards").
+  const boardUnread = trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...QUIET, staleTime: 20_000, refetchInterval: 30_000 });
   const dms = trpc.opsChat.directMessageInbox.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   const statuses = trpc.opsChat.getAgentStatusList.useQuery(undefined, { ...QUIET, staleTime: 60_000, refetchInterval: 60_000 });
 
