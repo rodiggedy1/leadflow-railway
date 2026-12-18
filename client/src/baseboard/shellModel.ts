@@ -34,15 +34,22 @@ export const BB_MENU_NAV_KEYS: readonly BbNavKey[] = ["customers", "invoices", "
 export const BB_SIDEBAR_ITEMS = BB_NAV_ITEMS.filter((item) => !BB_MENU_NAV_KEYS.includes(item.key));
 export const BB_MENU_ITEMS = BB_NAV_ITEMS.filter((item) => BB_MENU_NAV_KEYS.includes(item.key));
 
-/** Command Chat channels shown as Baseboard "Boards" (same keys and names as Command Chat). */
+/**
+ * The sidebar's "Boards" list (owner, 2026-12-18: "Change the boards to this list", in this order, with Marketing then changed to Payments;
+ * "mib command will be called command chat"). Command Chat is the old mib-command board: same page, same chat room ("command").
+ * The other eight are names in the list for now: they have no chat room of their own yet, so they open Command Chat.
+ */
 export const BB_BOARDS = [
   // `faces`: the two team pictures stacked beside each board, as in the prototype (look only).
-  // `href`: mib-command opens the Baseboard board page (owner, 2026-12-18); the others still open Command Chat.
-  { key: "command", label: "mib-command", glyph: "✦", faces: ["maya", "felix"], href: "/admin/boards/mib-command" },
-  { key: "urgent", label: "urgent", glyph: "!", faces: ["bloom", "maya"], href: "/admin/command-chat" },
-  { key: "dispatch", label: "dispatch-today", glyph: "#", faces: ["felix", "dana"], href: "/admin/command-chat" },
-  { key: "general", label: "general", glyph: "#", faces: ["maya", "bloom"], href: "/admin/command-chat" },
-  { key: "cleaners", label: "team-updates", glyph: "#", faces: ["marco", "priya"], href: "/admin/command-chat" },
+  { key: "command", label: "Command Chat", glyph: "✦", faces: ["maya", "felix"], href: "/admin/boards/mib-command" },
+  { key: "announcements", label: "Announcements", glyph: "#", faces: ["bloom", "maya"], href: "/admin/command-chat" },
+  { key: "same-day-operations", label: "Same day operations", glyph: "#", faces: ["felix", "dana"], href: "/admin/command-chat" },
+  { key: "sales", label: "Sales", glyph: "#", faces: ["maya", "priya"], href: "/admin/command-chat" },
+  { key: "renewals", label: "Renewals", glyph: "#", faces: ["mabel", "bloom"], href: "/admin/command-chat" },
+  { key: "payments", label: "Payments", glyph: "#", faces: ["mabel", "sprig"], href: "/admin/command-chat" },
+  { key: "schedule", label: "Schedule", glyph: "#", faces: ["felix", "marco"], href: "/admin/command-chat" },
+  { key: "outbound-sales", label: "Outbound Sales", glyph: "#", faces: ["bronwen", "priya"], href: "/admin/command-chat" },
+  { key: "office", label: "Office", glyph: "#", faces: ["dana", "marco"], href: "/admin/command-chat" },
 ] as const;
 
 export const COMMAND_CHAT_HREF = "/admin/command-chat";

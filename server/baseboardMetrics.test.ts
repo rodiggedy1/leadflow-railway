@@ -157,7 +157,8 @@ describe("Baseboard Metrics page", async () => {
   it("shows real sidebar counts and Command Chat boards and direct messages", () => {
     expect(html).toMatch(/href="\/admin\/sms" class="bb-nav"[^>]*>.*?<span class="bb-nav-count">6<\/span>/);
     expect(html).toMatch(/href="\/admin\/emails-board" class="bb-nav"[^>]*>.*?<span class="bb-nav-count">2<\/span>/);
-    expect(text).toContain("urgent");
+    expect(text).toContain("Command Chat");
+    expect(text).toContain("Same day operations");
     expect(text).toContain("Invented Person");
     // The old bell never loaded anything (its query was switched off); the prototype Notifications button replaces it.
     expect(html).toContain('aria-label="Notifications');

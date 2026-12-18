@@ -93,7 +93,7 @@ function BoardBody(props: Props) {
               {props.presenceFaces}
             </div>
             <div className="bb-board-pill">
-              <strong>#{BOARD_NAME}</strong>
+              <strong>{BOARD_NAME}</strong>
               <small>{boardPeopleLabel(props.people)}</small>
             </div>
           </header>

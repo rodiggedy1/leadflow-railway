@@ -25,12 +25,20 @@ describe("Baseboard #mib-command board", () => {
     expect(APP).toMatch(/path=\{?"\/admin\/command-chat"/);
   });
 
-  it("the sidebar's mib-command board opens the board; the other boards still open Command Chat", () => {
+  it("the sidebar's Command Chat board (was mib-command) opens the board; the other boards still open Command Chat", () => {
     expect(BB_BOARDS.find((board) => board.key === "command")?.href).toBe(COMMAND_BOARD_HREF);
     for (const board of BB_BOARDS.filter((item) => item.key !== "command")) expect(board.href, board.key).toBe("/admin/command-chat");
     expect(BB_BOARDS.find((board) => board.key === "command")?.label).toBe(BOARD_NAME);
+    expect(BOARD_NAME).toBe("Command Chat");
     expect(SHELL).toContain("href={board.href}");
     expect(SHELL).toContain("aria-current={board.key === activeBoard ? \"page\" : undefined}");
+  });
+
+  it("boards list is the owner's list, in order (owner, 2026-12-18; Marketing then changed to Payments)", () => {
+    expect(BB_BOARDS.map((board) => board.label)).toEqual([
+      "Command Chat", "Announcements", "Same day operations", "Sales", "Renewals", "Payments", "Schedule", "Outbound Sales", "Office",
+    ]);
+    expect(new Set(BB_BOARDS.map((board) => board.key)).size).toBe(BB_BOARDS.length);
   });
 
   it("the people line counts everyone and who is here (online or on a call)", () => {

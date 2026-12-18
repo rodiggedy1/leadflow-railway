@@ -47,7 +47,7 @@ describe("Notifications rules", () => {
     expect(filterNotices(notices, "unread")).toHaveLength(3);
     expect(filterNotices(notices, "mentions").map((notice) => notice.key)).toEqual(["mention-11", "mention-9"]);
     expect(notices[0]).toMatchObject({ title: "Message from Jordan Lee", where: "Direct message" });
-    expect(notices[1]).toMatchObject({ title: "Avery Stone replied in a thread", where: "#mib-command" });
+    expect(notices[1]).toMatchObject({ title: "Avery Stone replied in a thread", where: "Command Chat" });
   });
 });
 

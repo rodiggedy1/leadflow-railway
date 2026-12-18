@@ -1,5 +1,5 @@
 // Baseboard #mib-command board: pure helpers (no React), shared by the page, the sidebar and the tests.
-export const BOARD_NAME = "mib-command";
+export const BOARD_NAME = "Command Chat"; // was "mib-command" (owner, 2026-12-18: "mib command will be called command chat")
 /** The Baseboard page for the MIB Command board (CommandChatExactLive with layout="board"). */
 export const COMMAND_BOARD_HREF = "/admin/boards/mib-command";
 
