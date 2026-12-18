@@ -68,6 +68,9 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-day-divider::after { background: #e5e5e1; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-day-divider span { padding: 3px 14px; border: 1px solid #e5e5e1; border-radius: 999px; background: #ffffff; color: #555651; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; gap: 18px; padding: 16px 30px 18px; background: transparent; }
+/* No black scrollbar on the boards (owner, 2026-12-18): the old dark page's bar is hidden here; the feed still scrolls. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { scrollbar-width: none; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar { display: none; }
 
 /* Composer: "+" actions menu and the rounded message bar (prototype composer). */
 .bb-root .bb-board-composer { position: relative; display: flex; align-items: flex-end; gap: 10px; margin: 6px 30px 18px; padding: 10px 12px; border: 1px solid #e5e5e1; border-radius: 26px; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04); }

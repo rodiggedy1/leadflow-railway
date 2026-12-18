@@ -114,7 +114,8 @@ describe("saving a press inside the card's own message", () => {
 });
 
 describe("the agents write every board card's line (owner: they are AI agents)", () => {
-  const answer = (line: string) => ({ content: [{ type: "text", text: JSON.stringify({ line }) }] });
+  const answer = (line: string) => ({ id: "msg_invented", model: "claude-sonnet-5-5", stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+    content: [{ type: "text", text: JSON.stringify({ line }) }] });
   const row = { id: 9, authorRole: "system", quickAction: "payment_recovery", body: "Card declined for Dana Example https://pay.example.com/x",
     metadata: JSON.stringify({ customerName: "Dana Example", customerPhone: "+12025550161", stripePaymentMethodId: "pm_invented", amountCents: 24500, boardCard: { claimedBy: "Jo Example", v: 1 } }), createdAt: NOW };
   const db = { execute: async () => [[row]] };
@@ -137,7 +138,7 @@ describe("the agents write every board card's line (owner: they are AI agents)",
     expect(await boardCardLine(db, { messageId: 9, agent: "Mabel", status: "Waiting for a new card" })).toEqual({ line: "Dana's card got declined 😕 Jo's on it.", pending: false });
     expect(create).toHaveBeenCalledTimes(1);
     const request = create.mock.calls[0][0];
-    expect(request.system).toBe(agentInstructions("Mabel"));
+    expect(request.system[0].text).toBe(agentInstructions("Mabel"));
     const facts: string = request.messages[0].content;
     expect(facts).toContain("Card: payment_recovery");
     expect(facts).toContain("On the board: Jo is on it");
@@ -157,7 +158,7 @@ describe("the agents write every board card's line (owner: they are AI agents)",
     expect(await boardNoteLine({ subject: "Which board?", agent: "Felix", status: "Priya asked about renewing and her balance." })).toEqual({ line: null, pending: true });
     await settleBoardAgentLinesForTests();
     expect((await boardNoteLine({ subject: "Which board?", agent: "Felix", status: "Priya asked about renewing and her balance." })).line).toContain("Which board");
-    expect(create.mock.calls[0][0].system).toBe(agentInstructions("Felix"));
+    expect(create.mock.calls[0][0].system[0].text).toBe(agentInstructions("Felix"));
     expect(noteFacts("Lead: Replied", "See https://example.com/lead/1")).toBe("Card: Lead: Replied\n\nWhat LeadFlow shows right now: See [link]");
     expect(cardFacts({ id: 1, quickAction: null, body: "Sync check", metadata: null, createdAt: NOW }, "s")).toContain("nobody has taken it yet");
   });

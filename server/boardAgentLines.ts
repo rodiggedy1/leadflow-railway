@@ -14,23 +14,14 @@
  * for every card it posts (payments, Launch27, lockouts, calls, alerts, leads), each in its own voice (AGENT_PERSONAS,
  * with the owner-approved mockup lines as examples). Same model, limits, cache and read-only rules as Maya's line.
  */
-import Anthropic from "@anthropic-ai/sdk";
+import { runInitialLeadDraftOn } from "./instinct/claudeAgentClient";
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { CLAUDE_CUSTOMER_TASK_ACTION, customerTaskSchema, type CustomerTask } from "../shared/claudeCustomerTasks";
 
-export const BOARD_AGENT_LINE_MODEL = "claude-haiku-5-5";
-const CONCURRENCY = 4;
 /** A line the AI could not write is tried again a minute later; the board keeps waiting for it (owner: no limits). */
 const RETRY_MS = 60_000;
-const MAX_CACHED = 3000;
-export const MAX_LINE_LENGTH = 300;
-/** Fix 2026-12-18: this model thinks before it answers and the thinking counts toward max_tokens. With 200 the thinking
- * used up the room and no line came back (every card stayed empty on production). Room for thinking plus the line, and
- * low effort so it thinks briefly. */
-export const BOARD_AGENT_LINE_MAX_TOKENS = 1024;
-export const BOARD_AGENT_LINE_EFFORT = "low";
 
 type LineJob = { key: string; kind: "task" | "card" | "note"; id: number; status: string; agent: string; subject?: string };
 const lines = new Map<string, string>();
@@ -65,7 +56,7 @@ export const LINE_INSTRUCTIONS = [
   "If everything is handled, just say so; do not invent work.",
   "Only say something was done if the facts mark it done or sent. \"What LeadFlow shows right now\" is the current state and always wins.",
   "Never invent names, times, prices, addresses or promises. Use first names only. No phone numbers, emails, IDs or links.",
-  "One or two short sentences, under 200 characters. Casual and clear. No greetings, no sign-off, no em dashes, no hashtags, at most one emoji.",
+  "One or two short sentences. Casual and clear. No greetings, no sign-off, no em dashes, no hashtags, at most one emoji.",
   "Do not repeat the task title word for word and do not quote the customer's whole message.",
 ].join("\n");
 
@@ -114,7 +105,7 @@ export function readLineAnswer(value: unknown): string | null {
   if (!value || typeof value !== "object") return null;
   const raw = (value as Record<string, unknown>).line;
   if (typeof raw !== "string") return null;
-  const line = clip(raw.replace(/[—–]/g, ","), MAX_LINE_LENGTH);
+  const line = raw.replace(/[—–]/g, ",").replace(/\s+/g, " ").trim();
   return line.length >= 8 ? line : null;
 }
 
@@ -291,30 +282,30 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
     if (!row || cardKey(row, job.agent, job.status) !== job.key) return;
     facts = cardFacts(row, job.status);
   }
-  const sdk = new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0, timeout: 30_000 });
-  const message = await sdk.messages.create({
-    model: BOARD_AGENT_LINE_MODEL,
-    max_tokens: BOARD_AGENT_LINE_MAX_TOKENS,
-    system: agentInstructions(job.agent),
-    output_config: { effort: BOARD_AGENT_LINE_EFFORT, format: { type: "json_schema", schema: LINE_SCHEMA as unknown as Record<string, unknown> } },
-    messages: [{ role: "user", content: facts }],
-  } as any);
-  const block = (message.content as Array<{ type: string; text?: string }>).find((part) => part.type === "text");
+  // Fix 2026-12-18 (owner: "reuse what we already have"): no line ever came back on production from this file's own call
+  // (claude-haiku-5-5), while the salesperson AI works there. The line is now written by the salesperson's own call,
+  // unchanged (server/instinct/claudeAgentClient.ts: same model, settings, answer format and error handling).
+  const result = await runInitialLeadDraftOn("messages_api", {
+    systemPrompt: agentInstructions(job.agent),
+    userPrompt: facts,
+    outputSchema: LINE_SCHEMA as unknown as Record<string, unknown>,
+  });
   let parsed: unknown = null;
-  try { parsed = JSON.parse(block?.text ?? ""); } catch { parsed = null; }
+  try { parsed = JSON.parse(result.finalSmsText); } catch { parsed = null; }
   const line = readLineAnswer(parsed);
   if (!line) throw new Error("BOARD_AGENT_LINE_UNREADABLE");
-  if (lines.size >= MAX_CACHED) lines.delete(lines.keys().next().value as string);
   lines.set(job.key, line);
+  retryAfter.delete(job.key);
 }
 
 async function drain(db: any): Promise<void> {
-  while (inFlight.size < CONCURRENCY && pending.size) {
+  // Every waiting line is written straight away (owner, 2026-12-18: no limits).
+  while (pending.size) {
     const [key, job] = pending.entries().next().value as [string, LineJob];
     pending.delete(key);
     inFlight.add(key);
     void writeLine(db, job)
-      .catch(() => { if (retryAfter.size >= MAX_CACHED) retryAfter.clear(); retryAfter.set(key, Date.now() + RETRY_MS); console.warn("[board-agent-line] could not write a line; the card shows no line and tries again later"); })
+      .catch(() => { retryAfter.set(key, Date.now() + RETRY_MS); console.warn("[board-agent-line] could not write a line; the card shows no line and tries again later"); })
       .finally(() => { inFlight.delete(key); void drain(db); });
   }
 }

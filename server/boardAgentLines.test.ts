@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const create = vi.fn();
 vi.mock("@anthropic-ai/sdk", () => ({ default: class { messages = { create }; } }));
 
+import { MESSAGES_API_EFFORT, MESSAGES_API_MAX_TOKENS, SESSION_MODEL_ID } from "./instinct/claudeAgentClient";
 import {
-  BOARD_AGENT_LINE_MODEL, LINE_INSTRUCTIONS, LINE_SCHEMA, agentInstructions, boardAgentLine, lineKey, readLineAnswer,
+  LINE_INSTRUCTIONS, LINE_SCHEMA, agentInstructions, boardAgentLine, boardNoteLine, lineKey, readLineAnswer,
   resetBoardAgentLinesForTests, settleBoardAgentLinesForTests, taskFacts,
 } from "./boardAgentLines";
 
@@ -35,7 +36,8 @@ function fakeDb(stored: any, { cleaner = true, history = [] as any[] } = {}) {
   };
   return db;
 }
-const answer = (line: string) => ({ content: [{ type: "text", text: JSON.stringify({ line }) }] });
+const answer = (line: string) => ({ id: "msg_invented", model: "claude-sonnet-5-5", stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+  content: [{ type: "text", text: JSON.stringify({ line }) }] });
 const STATUS = "Krystle texted that the team is running about 15 minutes late for Jane's cleaning. Can someone let Jane know?";
 
 beforeEach(() => { resetBoardAgentLinesForTests(); create.mockReset(); vi.stubEnv("ANTHROPIC_API_KEY", "test-key-invented"); });
@@ -51,13 +53,14 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toMatchObject({ pending: false });
     expect(create).toHaveBeenCalledTimes(1);
     const request = create.mock.calls[0][0];
-    expect(request.model).toBe(BOARD_AGENT_LINE_MODEL);
-    expect(request.system).toBe(agentInstructions("Maya"));
-    expect(request.system.startsWith(LINE_INSTRUCTIONS)).toBe(true);
+    // Fix 2026-12-18 (owner: "reuse what we already have"): the line goes through the salesperson's own call, which works on
+    // production: same model, room, effort and answer format.
+    expect(request.model).toBe(SESSION_MODEL_ID);
+    expect(request.max_tokens).toBe(MESSAGES_API_MAX_TOKENS);
+    expect(request.output_config.effort).toBe(MESSAGES_API_EFFORT);
+    expect(request.system[0].text).toBe(agentInstructions("Maya"));
+    expect(request.system[0].text.startsWith(LINE_INSTRUCTIONS)).toBe(true);
     expect(request.output_config.format.schema).toEqual(LINE_SCHEMA);
-    // Fix 2026-12-18: room for the model's thinking plus the line, and brief thinking (200 tokens left no line at all).
-    expect(request.max_tokens).toBeGreaterThanOrEqual(1024);
-    expect(request.output_config.effort).toBe("low");
     expect(request.messages[0].content).toContain("From: Krystle Example (one of our cleaners)");
     expect(request.messages[0].content).toContain(`What LeadFlow shows right now: ${STATUS}`);
   });
@@ -72,6 +75,17 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     await settleBoardAgentLinesForTests();
     expect((await boardAgentLine(db, { taskId: 41, status: STATUS })).line).toBe("Sam's on it now.");
     expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it("every waiting line is written at once: no limit on how many at a time (owner, 2026-12-18)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    create.mockImplementation(async () => { await gate; return answer("Felix has this one covered for now."); });
+    for (let i = 0; i < 8; i += 1) await boardNoteLine({ subject: "Which board?", agent: "Felix", status: `card ${i}` });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(create).toHaveBeenCalledTimes(8);
+    release();
+    await settleBoardAgentLinesForTests();
   });
 
   it("a line the AI could not write keeps the card waiting and is tried again a minute later (no daily cap)", async () => {
@@ -144,9 +158,10 @@ describe("what the AI is given and what is accepted back", () => {
       .toContain("Our AI's reply has not been sent.");
   });
 
-  it("the answer is one short line: dashes swapped, long answers cut, empty or wrong answers refused", () => {
+  it("the answer: dashes swapped, never cut short (owner: no limits), empty or wrong answers refused", () => {
     expect(readLineAnswer({ line: "Krystle's late — Jane knows." })).toBe("Krystle's late , Jane knows.");
-    expect(readLineAnswer({ line: "x".repeat(400) })!.length).toBe(300);
+    expect(readLineAnswer({ line: "x".repeat(400) })!.length).toBe(400);
+    expect(LINE_INSTRUCTIONS).not.toMatch(/under \d+ characters/);
     expect(readLineAnswer({ line: "ok" })).toBeNull();
     expect(readLineAnswer({ text: "Krystle's late" })).toBeNull();
     expect(readLineAnswer(null)).toBeNull();
