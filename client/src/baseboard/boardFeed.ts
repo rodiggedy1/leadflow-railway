@@ -128,6 +128,28 @@ export function escalatedByAi(by: string | null | undefined): boolean {
 
 export type EscalationIntro = { fromAi: boolean; line: string; detail: string | null };
 
+const CUSTOMER_SUBJECT = /^(?:the\s+|an?\s+)?(?:(?:existing|new|current|returning|recurring|regular)\s+)?(?:customer|client|caller|lead)\b/i;
+
+/**
+ * What is happening, in the AI's words (owner, 2026-12-18), from the note the AI wrote when it raised the conversation:
+ * "Customer is cancelling all service…" becomes "Sheila is cancelling all service… I need a manager to decide."
+ * An unanswered-text alarm reads "Michael has been waiting 25 minutes for a reply: “…”. Can someone answer?".
+ */
+export function escalationSentence(reason: string, name: string | null | undefined): string {
+  const first = firstNameOf(name);
+  const raw = reason.trim();
+  const waiting = raw.match(/UNANSWERED\s*[—–-]\s*(\d+)\s*MIN/i);
+  if (waiting) {
+    const preview = raw.match(/"([^"\n]+)"/)?.[1]?.trim();
+    return `${first ?? "A customer"} has been waiting ${waiting[1]} minutes for a reply${preview ? `: “${preview}”` : ""}. Can someone answer?`;
+  }
+  let text = raw.replace(/\s+/g, " ");
+  if (CUSTOMER_SUBJECT.test(text)) text = first ? text.replace(CUSTOMER_SUBJECT, first) : text.replace(CUSTOMER_SUBJECT, (found) => `The ${found.replace(/^(?:the|an?)\s+/i, "").toLowerCase()}`);
+  text = text.charAt(0).toUpperCase() + text.slice(1);
+  if (!/[.!?]$/.test(text)) text += ".";
+  return `${text} ${/manag/i.test(text) ? "Can a manager take this?" : "I need a manager to decide."}`;
+}
+
 // New-booking notices (owner, 2026-12-18): our own "New booking: …" text to the office line goes unanswered, so the
 // unanswered-text alarm raises it. On the boards Maya celebrates it and asks for a check, and it also shows on Sales.
 // Display only: the alarm, the text and the booking are unchanged.
@@ -157,7 +179,8 @@ export function escalationIntro(input: { name: string | null; by: string | null;
     : { fromAi: true, line: NEW_BOOKING_LINE, detail: booking };
   if (escalatedByAi(input.by)) {
     if (input.sameAsCard || !reason) return { fromAi: true, line: `I flagged ${whose} for a manager. Resolve it here when it's handled and I'll send it back to its board.`, detail: null };
-    return { fromAi: true, line: `I need a manager on ${whose}.`, detail: reason };
+    // Owner, 2026-12-18: "the ai should never just say that, say what is happening" — the AI's own note, with the name.
+    return { fromAi: true, line: escalationSentence(reason, input.name), detail: null };
   }
   return { fromAi: false, line: `Sending ${whose} to management.`, detail: reason };
 }

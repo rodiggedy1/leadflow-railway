@@ -468,7 +468,7 @@ describe("board page filter (client)", () => {
   // Owner, 2026-12-18: escalations and unsorted conversations arrive as full cards introduced by an AI teammate.
   it("words escalations like an employee: AI in the first person, a person's escalation as theirs", () => {
     expect(escalationIntro({ name: "Sheila Grant", by: "AI", reason: "Existing customer is unhappy after missed visit.", sameAsCard: false }))
-      .toEqual({ fromAi: true, line: "I need a manager on Sheila's conversation.", detail: "Existing customer is unhappy after missed visit." });
+      .toEqual({ fromAi: true, line: "Sheila is unhappy after missed visit. I need a manager to decide.", detail: null });
     expect(escalationIntro({ name: "Sheila Grant", by: "Ops Bot", reason: "UNANSWERED — text", sameAsCard: true }))
       .toEqual({ fromAi: true, line: "I flagged Sheila's conversation for a manager. Resolve it here when it's handled and I'll send it back to its board.", detail: null });
     expect(escalationIntro({ name: null, by: "Rizalina", reason: "Wants a refund", sameAsCard: false }))

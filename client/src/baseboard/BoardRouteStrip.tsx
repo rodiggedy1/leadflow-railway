@@ -6,13 +6,16 @@ import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "./BoardDelivered";
 import { SORTABLE_BOARD_KEYS, boardLabel, escalationIntro, newBookingNotice, unsortedIntro, type RouteControl, type SortableBoardKey } from "./boardFeed";
+import { displayPhone, emailFromKey, phoneFromKey, visitLine, type ProfileVisit } from "./cardContext";
 
-export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = false, photoFor, at }: {
+export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = false, photoFor, at, onOpenConversation }: {
   control: NonNullable<RouteControl>; onNotice: (message: string) => void;
   /** Who the conversation is with, when known. */ name?: string | null;
   /** The escalation reason is the card right above, so it isn't repeated. */ sameAsCard?: boolean;
   /** A team member's photo by name. */ photoFor?: (name: string) => string | null;
   /** When the conversation's newest item arrived (time shown on the "not sorted" card). */ at?: number;
+  /** Opens the text conversation on the board (owner, 2026-12-18: "should be able to resolve it there"). */
+  onOpenConversation?: (phone: string, name: string | null) => void;
 }) {
   const utils = trpc.useUtils();
   const done = () => { void utils.opsChat.boardRouting.invalidate(); void utils.opsChat.boardUnreadCounts.invalidate(); };
@@ -23,9 +26,15 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
   const [reason, setReason] = useState("");
   const [target, setTarget] = useState<SortableBoardKey | "">("");
   const busy = escalate.isPending || resolve.isPending;
+  // Who this is and their next cleaning (owner, 2026-12-18: "doesn't even give customer name, phone number, nothing").
+  const phone = control.kind === "resolve" ? phoneFromKey(control.key) : null;
+  const email = control.kind === "resolve" ? emailFromKey(control.key) : null;
+  const profile = trpc.leadflowJobs.customerProfile.useQuery({ phone: phone ?? "" }, { enabled: Boolean(phone), staleTime: 60_000, refetchOnWindowFocus: false });
 
   if (control.kind === "resolve") {
-    const intro = escalationIntro({ name, by: control.by, reason: control.reason, sameAsCard });
+    const customer = name || profile.data?.name || null;
+    const intro = escalationIntro({ name: customer, by: control.by, reason: control.reason, sameAsCard });
+    const upcoming = (profile.data?.upcoming ?? null) as ProfileVisit | null;
     const who = intro.fromAi ? BOARD_PERSONAS.maya : { name: control.by || "Team", photo: photoFor?.(control.by || "") ?? null };
     return (
       <div className="bb-route-card" role="group" aria-label="Escalation">
@@ -33,8 +42,14 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
           <div className="bb-feed-card bb-route-escalation">
             <div className="bb-feed-title-row"><strong>{newBookingNotice(control.reason) ? "New booking" : "Needs a manager"}</strong><span className="bb-feed-chip is-attention">{intro.fromAi ? "Escalated by AI" : `Escalated by ${who.name}`}</span></div>
             {intro.detail && <p>{intro.detail}</p>}
+            <dl className="bb-feed-facts">
+              <dt>Customer</dt><dd>{[customer, displayPhone(phone) ?? email].filter(Boolean).join(" · ") || "Not on file"}</dd>
+              {upcoming && <><dt>Next cleaning</dt><dd>{visitLine(upcoming, Date.now())}{upcoming.address ? <small>{upcoming.address}</small> : null}</dd></>}
+              {phone && profile.isSuccess && !upcoming && <><dt>Next cleaning</dt><dd>None booked</dd></>}
+            </dl>
             <div className="bb-feed-foot">
               <span className="bb-feed-muted">Resolving sends it back to its board.</span>
+              {phone && onOpenConversation && <button type="button" className="bb-feed-button" onClick={() => onOpenConversation(phone, customer)}>Open conversation</button>}
               <button type="button" className="cct-primary" disabled={busy} onClick={() => resolve.mutate({ key: control.key })}>{busy ? "Saving…" : "Resolve"}</button>
             </div>
           </div>

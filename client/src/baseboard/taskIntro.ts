@@ -67,6 +67,8 @@ export type TaskIntroInput = {
   instinct: "handled" | "partial" | null;
   /** Instinct handled it without a booking change (cleaner texts, YES confirmations). */
   handledWithoutChange: boolean;
+  /** The AI booked the job (on a call or by text) and texted the card link; this task is the payment follow-up. */
+  bookingLink?: "call" | "text" | null;
 };
 
 /** Maya's line above the card and the status label on it. */
@@ -75,6 +77,13 @@ export function taskIntro(input: TaskIntroInput): { line: string; chip: string; 
   const staff = completedBy || "Staff";
   const action = aiActionLine(record, first);
   const approver = approvedBy(record);
+  // Owner, 2026-12-18: a booking the AI made is announced and celebrated, with the payment follow-up it needs.
+  if (input.bookingLink && !action) {
+    const how = input.bookingLink === "call" ? "on a phone call" : "over text";
+    if (done) return { line: `✅ ${staff} followed up on the payment for ${first}'s new booking.`, chip: `Confirmed by ${staff}`, attention: false };
+    if (owner) return { line: `🎉 I booked ${first} ${how} and texted the card link. ${owner} is following up on the payment.`, chip: `Claimed by ${owner}`, attention: false };
+    return { line: `🎉 New booking! I booked ${first} ${how} and texted the card link. Can someone follow up to make sure the payment goes through?`, chip: "Payment follow-up", attention: true };
+  }
   if (input.instinct === "partial") return { line: `I handled part of ${first}'s request. The rest needs someone on the team.`, chip: done ? `Confirmed by ${staff}` : "Handled by Instinct", attention: false };
   if (action && approver) return { line: action, chip: `Approved by ${approver}`, attention: false };
   if (action) return { line: action, chip: done ? `Confirmed by ${staff}` : "Handled by Instinct", attention: false };

@@ -1,4 +1,4 @@
-import { Fragment, FormEvent, memo, type ReactNode, type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, FormEvent, createContext, memo, type ReactNode, type UIEvent, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import CommandChatEmailDetail from "./CommandChatEmailDetail";
 import {
@@ -81,6 +81,7 @@ import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
 import { systemIntro } from "@/baseboard/systemIntro";
+import { confirmationIntro, displayPhone, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -188,6 +189,8 @@ type ConfirmationReplyAlert = {
   serviceDate: string | null;
   replyText: string;
   replyUrl: string | null;
+  /** The customer's phone (from the alert's metadata), for the board card's details and conversation button. */
+  phone?: string | null;
 };
 
 type IncomingCallHandoff = {
@@ -586,7 +589,8 @@ function confirmationReplyFromMessage(message: ChannelMessage): ConfirmationRepl
   const dateMatch = subject.match(/\s+\((\d{4}-\d{2}-\d{2})\)\s*$/);
   const customerName = (dateMatch ? subject.slice(0, dateMatch.index) : subject).trim() || "Customer";
   const replyText = message.body.split("\n").find((line) => line.trim().startsWith(">"))?.replace(/^\s*>\s*/, "").replace(/^"|"$/g, "").trim() || "No reply text recorded.";
-  return { intent, customerName, serviceDate: dateMatch?.[1] ?? null, replyText, replyUrl: /^https?:\/\/\S+$/i.test(replyText) ? replyText : null };
+  return { intent, customerName, serviceDate: dateMatch?.[1] ?? null, replyText, replyUrl: /^https?:\/\/\S+$/i.test(replyText) ? replyText : null,
+    phone: typeof metadata.fromPhone === "string" && metadata.fromPhone.trim() ? metadata.fromPhone.trim() : null };
 }
 
 function callHandoffFromMessage(message: ChannelMessage): IncomingCallHandoff | null {
@@ -1519,6 +1523,19 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setNotice(""), 3000);
   }, []);
+  // Baseboard cards (owner, 2026-12-18: "should be able to resolve it there"): open the customer's text conversation on the
+  // board from a card, the same drawer the SMS list and lead cards open.
+  const openSmsByPhone = useCallback((phone: string, name: string | null) => {
+    const digits = normalizedLeadPhone(phone);
+    const inboxConversation = digits ? smsInbox.find((conversation) => normalizedLeadPhone(conversation.leadPhone) === digits) : undefined;
+    setSelectedLeadCardPhone(phone);
+    setSelectedLeadCardSnapshot(null);
+    setSelectedLeadCardDraft(null);
+    setSelectedLeadDetail(null);
+    setSelectedEmailThreadId(null);
+    setSelectedSmsConversation(inboxConversation ?? { id: 0, leadName: name || phone, leadPhone: phone, leadSource: null, lastMessageText: null, lastMsgTs: null,
+      lastMessageTs: null, lastSenderRole: null, hasUnanswered: false, aiSummary: null, personType: "customer", lastInboundPhoneNumberId: null, receivedAt: Date.now(), calledAt: null });
+  }, [smsInbox]);
   // Board routing: Resolve / choose a board (Command Chat) or Send to Command Chat (other boards), under each
   // conversation's newest item on a Baseboard board.
   const renderRoute = useCallback((entry: CommandTimelineEntry) => {
@@ -1529,8 +1546,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     // Who the conversation is with, and whether an escalation's reason is the card right above (not repeated).
     const name = entry.kind === "team-sms" ? entry.event.name : nameFromMetadata(entry.message.metadata);
     const sameAsCard = control.kind === "resolve" && entry.kind === "internal" && Boolean(control.reason) && entry.message.body.trim().startsWith(control.reason!.trim().slice(0, 80));
-    return <BoardRouteStrip control={control} onNotice={showNotice} name={name} sameAsCard={sameAsCard} at={entry.ts} photoFor={(person) => photoMap[person] ?? null} />;
-  }, [boardKey, feedRoutes, photoMap, routeControlIds, showNotice]);
+    return <BoardRouteStrip control={control} onNotice={showNotice} name={name} sameAsCard={sameAsCard} at={entry.ts} photoFor={(person) => photoMap[person] ?? null} onOpenConversation={openSmsByPhone} />;
+  }, [boardKey, feedRoutes, openSmsByPhone, photoMap, routeControlIds, showNotice]);
   // Leads Phase A: a short notice when a lead texts back or calls in and nobody has answered (once per moment, not on page load).
   const seenLeadMoments = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -2238,7 +2255,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const conversationStream = <>
               {jumpUnreadOpen && unreadSinceCount > 0 && <JumpToUnread count={unreadSinceCount} onJump={jumpToUnread} onDismiss={() => setJumpUnreadOpen(false)} />}
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
-                <CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} />
+                <BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></BoardConversationOpener.Provider>
               </div>
               {incomingCommandMessage && <button type="button" className="ccc-live-new-command-message" onClick={dismissIncomingCommandMessage}><ChevronDown />New message from {incomingCommandMessage.from}</button>}
               <TypingLine typers={commandTypers} />
@@ -2540,7 +2557,8 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     ? <div className="ccc-message-meta ccc-live-grouped-meta"><time>{formatTime(message.ts)}</time></div>
     : <div className="ccc-message-meta"><strong>{message.from}</strong><em>{team ? "Team" : mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge"><Zap />Super Alert</em>}{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>}
     {message.replyToBody && <button type="button" className="ccc-live-quoted-reply" onClick={onThread} title={`Replying to ${message.replyToAuthor ?? "a message"}: ${message.replyToBody}`}><b>{message.replyToAuthor}</b><span>{message.replyToBody}</span></button>}
-    {editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} /> : <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}{grouped && (pinned || chatMessageFlags(message.metadata).editedAt) && <div className="ccc-live-grouped-notes">{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<ChatEditedMark metadata={message.metadata} /></div>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}
+    {editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} /> : boardLook && superAlert ? <BoardSuperAlertBody body={message.body} mentionPattern={mentionPattern} />
+      : <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}{grouped && (pinned || chatMessageFlags(message.metadata).editedAt) && <div className="ccc-live-grouped-notes">{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<ChatEditedMark metadata={message.metadata} /></div>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}
     {reactionEntries.length > 0 && <div className="ccc-live-reaction-strip">{reactionEntries.map(([emoji, value]) => <button type="button" key={emoji} className={value.names.includes(callerName) ? "is-mine" : undefined} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}</div>}
     {message.replyCount > 0 && <ThreadSummaryButton count={message.replyCount} lastReplyAt={message.lastReplyAt} authors={message.replyAuthors ?? []} photoMap={photoMap} onOpen={onThread} />}
     {/* Command Chat polish (owner-approved 2026-12-12): the actions float beside the message on hover (always shown on touch screens). */}
@@ -2716,19 +2734,43 @@ function ConfirmationReplyCard({ alert, timestamp }: { alert: ConfirmationReplyA
   </article>;
 }
 
-// Baseboard board (owner, 2026-12-18): a customer's reply to a confirmation shows as the customer's message with a clean card
-// (same data and link as ConfirmationReplyCard).
+// Baseboard board (owner, 2026-12-18: "improve the look of super alerts … formatting isn't great"): the alert's text in
+// clean paragraphs, one line per point, with "Name: …" labels in bold. Same words; the old page keeps its look.
+function BoardSuperAlertBody({ body, mentionPattern }: { body: string; mentionPattern: RegExp | null }) {
+  return <div className="bb-super-alert-body">{superAlertParagraphs(body).map((paragraph, index) => <p key={index}>{paragraph.map((line, row) =>
+    <Fragment key={row}>{row > 0 && <br />}{line.label && <strong>{line.label}: </strong>}{renderMessageBody(line.text, mentionPattern)}</Fragment>)}</p>)}</div>;
+}
+
+/** Baseboard board cards open a customer's text conversation on the board (null on the old page). */
+const BoardConversationOpener = createContext<((phone: string, name: string | null) => void) | null>(null);
+
+// Baseboard board (owner, 2026-12-18: "these are employees we need full context on the card and in the conversation from
+// the ai agent"): Felix explains the customer's reply to a confirmation, and the card shows who, which cleaning (time,
+// team, address), the exact reply and the buttons to open the conversation or Confirmation Calls. Same data and link as
+// ConfirmationReplyCard, plus the customer profile lookup the SMS pages already use.
 function BoardConfirmationReply({ alert, timestamp }: { alert: ConfirmationReplyAlert; timestamp: number }) {
   const isCancellation = alert.intent === "cancellation";
+  const openConversation = useContext(BoardConversationOpener);
+  const phone = alert.phone ?? null;
+  const profile = trpc.leadflowJobs.customerProfile.useQuery({ phone: phone ?? "" }, { enabled: Boolean(phone), staleTime: 60_000, refetchOnWindowFocus: false });
   const attachmentHost = alert.replyUrl ? (() => {
     try { return new URL(alert.replyUrl).hostname.replace(/^www\./, ""); } catch { return "external attachment"; }
   })() : null;
-  return <BoardDelivered person name={alert.customerName} photo={customerPortraitFor(alert.customerName)} time={feedTime(timestamp)}
-    line={alert.replyUrl ? `Sent a link · ${attachmentHost}` : alert.replyText}>
+  const name = alert.customerName !== "Customer" ? alert.customerName : profile.data?.name || alert.customerName;
+  const history = (profile.data?.history ?? []) as ProfileVisit[];
+  const visit = (alert.serviceDate ? history.find((record) => record.date === alert.serviceDate) : null) ?? null;
+  const line = confirmationIntro({ name, intent: alert.intent, replyText: alert.replyText, serviceDate: alert.serviceDate, isLink: Boolean(alert.replyUrl), now: timestamp });
+  return <BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(timestamp)} line={line}>
     <div className="bb-feed-card">
       <div className="bb-feed-title-row"><strong>Confirmation reply</strong><span className={`bb-feed-chip${isCancellation ? " is-attention" : ""}`}>{isCancellation ? "Cancellation request" : "Needs clarification"}</span></div>
-      {alert.serviceDate && <p className="bb-feed-muted">Service date · {alert.serviceDate}</p>}
-      <div className="bb-feed-foot"><span className="bb-feed-muted">Confirmation call reply</span><a className="bb-feed-button" href="/admin/confirmation-calls">Open Confirmation Calls ↗</a></div>
+      <dl className="bb-feed-facts">
+        <dt>Customer</dt><dd>{[name, displayPhone(phone)].filter(Boolean).join(" · ")}</dd>
+        {(visit || alert.serviceDate) && <><dt>Cleaning</dt><dd>{visit ? visitLine(visit, timestamp) : visitDay(alert.serviceDate!, timestamp)}{visit?.address ? <small>{visit.address}</small> : null}</dd></>}
+        <dt>Reply</dt><dd>{alert.replyUrl ? <>Sent a link · {attachmentHost}</> : <q>{alert.replyText}</q>}</dd>
+      </dl>
+      <div className="bb-feed-foot"><span className="bb-feed-muted">Reply to a confirmation text</span>
+        {phone && openConversation && <button type="button" className="bb-feed-button" onClick={() => openConversation(phone, name)}>Open conversation</button>}
+        <a className="bb-feed-button" href="/admin/confirmation-calls">Open Confirmation Calls ↗</a></div>
     </div>
   </BoardDelivered>;
 }

@@ -35,9 +35,9 @@ describe("new-booking notices on the boards", () => {
     expect(NEW_BOOKING_CHECK_LINE).not.toContain("Congrats");
   });
 
-  it("other escalations read exactly as before", () => {
+  it("other escalations: the AI says what is happening (owner, 2026-12-18); a person's reads as before", () => {
     expect(escalationIntro({ name: "Sheila Grant", by: "Ops Bot", reason: "Existing customer is unhappy.", sameAsCard: false }))
-      .toEqual({ fromAi: true, line: "I need a manager on Sheila's conversation.", detail: "Existing customer is unhappy." });
+      .toEqual({ fromAi: true, line: "Sheila is unhappy. I need a manager to decide.", detail: null });
     expect(escalationIntro({ name: "Sheila Grant", by: "Rizalina", reason: "Refund question", sameAsCard: false }))
       .toEqual({ fromAi: false, line: "Sending Sheila's conversation to management.", detail: "Refund question" });
   });
@@ -95,7 +95,8 @@ describe("round photos for people, rounded squares for AI", () => {
 
   it("customers, team members and staff are marked as people; AI teammates are not", () => {
     expect(delivered).toContain('className={`bb-delivered${person ? " is-person" : ""}');
-    expect(live).toContain("<BoardDelivered person name={alert.customerName}");
+    // Owner, 2026-12-18 (card context): Felix now explains a confirmation reply, so that card is an AI card.
+    expect(live).toContain("<BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(timestamp)} line={line}>");
     expect(live).toContain('<BoardDelivered person name={name} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team">');
     expect(live).toContain('return wrap(who, intro.line, card, intro.persona === "person");');
     expect(strip).toContain("person={!intro.fromAi}");
