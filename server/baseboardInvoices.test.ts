@@ -73,6 +73,14 @@ describe("Baseboard Invoices page", () => {
     expect(APP.match(/location === "\/admin\/invoices\/collect" \|\| location === "\/admin\/invoices-board"\) return null;/g)).toHaveLength(2);
   });
 
+  it("has no Invoice templates button and no footer note (owner, 2026-12-18)", () => {
+    const page = read("client/src/pages/BaseboardInvoices.tsx");
+    expect(page).not.toContain("Invoice templates");
+    expect(page).not.toContain("Numbers above cover the invoices shown.");
+    expect(page).not.toContain("Classic invoice builder");
+    expect(CSS).not.toContain("bb-inv-foot-note");
+  });
+
   it("the sidebar's Invoices link opens the new page", () => {
     expect(BB_NAV_ITEMS.find((item) => item.key === "invoices")?.href).toBe("/admin/invoices-board");
   });

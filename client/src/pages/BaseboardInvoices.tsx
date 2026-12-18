@@ -9,7 +9,6 @@
 // The prototype's Void / Save draft / Send reminder buttons were demo-only and are not built (see PARITY.md).
 // Checklist: docs/claude/baseboard/PARITY.md; server/baseboardInvoicesParity.test.ts fails if a function goes missing.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "wouter";
 import { ArrowRight, Check, Copy, Download, ExternalLink, FileText, Loader2, LockKeyhole, Plus, RefreshCw, Search, X } from "lucide-react";
 import { BbShell } from "@/baseboard/BbShell";
 import {
@@ -417,7 +416,6 @@ function GroupInvoiceDialog({ onClose, onIssued }: { onClose: () => void; onIssu
 
 // ── The page (prototype .ivpage) ────────────────────────────────────────────────────────────────────────────────────
 export default function BaseboardInvoices() {
-  const [, navigate] = useLocation();
   const [rows, setRows] = useState<InvoiceExistingSummary[]>([]);
   const [matchedSearch, setMatchedSearch] = useState<string | null>(null);
   const [beforeId, setBeforeId] = useState<number | null>(null);
@@ -471,7 +469,6 @@ export default function BaseboardInvoices() {
             <p>Track invoices, collect payments and follow up with customers.</p>
           </div>
           <div className="bb-inv-actions">
-            <button type="button" className="bb-inv-button" onClick={() => navigate("/admin/invoices")}><FileText size={14} />Invoice templates</button>
             <button type="button" className="bb-inv-primary" onClick={() => setGroupOpen(true)}><Plus size={15} />Group invoice</button>
           </div>
         </header>
@@ -519,7 +516,6 @@ export default function BaseboardInvoices() {
           </table>
         </div>
         {beforeId && <button type="button" className="bb-inv-button bb-inv-more" disabled={loading} onClick={() => void find(matchedSearch ?? "", true, beforeId)}>{loading ? "Loading…" : "Load more invoices"}</button>}
-        <p className="bb-inv-foot-note">Numbers above cover the invoices shown. <a href="/admin/invoices/collect">Classic invoice builder</a></p>
       </section>
       {openId !== null && <SavedInvoiceDialog id={openId} onClose={closeSaved} onChanged={updateRow} />}
       {groupOpen && <GroupInvoiceDialog onClose={closeGroup} onIssued={afterIssue} />}
