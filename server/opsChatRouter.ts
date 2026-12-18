@@ -365,6 +365,14 @@ export const opsChatRouter = router({
       const { db, identity } = await slackChatContext(ctx);
       return slackChat.markChannelRead(db, identity, { lastMessageId: input.lastMessageId }, input.channel);
     })),
+  // Owner, 2026-12-18: where you stopped reading a board, for its "new since you were away" notice. Read only.
+  boardReadState: opsChatProcedure
+    .input(z.object({ channel: z.enum(boardRooms.BOARD_ROOM_KEYS) }))
+    .query(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      const { lastReadMessageId } = await slackChat.channelReadState(db, identity, input.channel);
+      return { lastReadMessageId };
+    })),
   // Board routing (owner-approved 2026-12-18): which board each Command Chat card is on; escalate to and resolve in
   // Command Chat. Reads saved choices at once; never sends or changes a message.
   boardRouting: opsChatProcedure

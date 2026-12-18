@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { taskIntro } from "@/baseboard/taskIntro";
+import { handledWorkLine } from "@/baseboard/boardHandled";
 import { BOOKING_LINK_TITLE, bookingLinkVia } from "@/baseboard/cardContext";
 import { boardTeam } from "@/baseboard/boardRoom";
 import DOMPurify from "dompurify";
@@ -483,7 +484,8 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   // Owner, 2026-12-18: a booking the AI made is announced by the Sales board's AI lead, with the payment follow-up.
   const bookingLink = bookingLinkVia(task, Boolean(call));
   const intro = taskIntro({ first, name, done, completedBy: task.completedBy?.name ?? null, owner: task.owner?.name ?? null, record: manual ? null : record,
-    instinct: instinct && instinct.tone !== "failed" ? instinct.tone : null, handledWithoutChange: handledAt !== null, bookingLink });
+    instinct: instinct && instinct.tone !== "failed" ? instinct.tone : null, handledWithoutChange: handledAt !== null, bookingLink,
+    handled: "email" in task ? null : handledWorkLine(task, name) });
   const boardLine = intro.line;
   const announcer = bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya;
   const boardTitle = bookingLink && task.title === BOOKING_LINK_TITLE ? "New booking · follow up on the payment" : task.title;

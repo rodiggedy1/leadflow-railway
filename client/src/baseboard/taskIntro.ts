@@ -69,6 +69,8 @@ export type TaskIntroInput = {
   handledWithoutChange: boolean;
   /** The AI booked the job (on a call or by text) and texted the card link; this task is the payment follow-up. */
   bookingLink?: "call" | "text" | null;
+  /** A cleaner's text or a customer's YES the AI handled: what happened, in Maya's words (boardHandled.ts). */
+  handled?: { line: string; needsStaff: boolean } | null;
 };
 
 /** Maya's line above the card and the status label on it. */
@@ -83,6 +85,11 @@ export function taskIntro(input: TaskIntroInput): { line: string; chip: string; 
     if (done) return { line: `✅ ${staff} followed up on the payment for ${first}'s new booking.`, chip: `Confirmed by ${staff}`, attention: false };
     if (owner) return { line: `🎉 I booked ${first} ${how} and texted the card link. ${owner} is following up on the payment.`, chip: `Claimed by ${owner}`, attention: false };
     return { line: `🎉 New booking! I booked ${first} ${how} and texted the card link. Can someone follow up to make sure the payment goes through?`, chip: "Payment follow-up", attention: true };
+  }
+  // Owner, 2026-12-18: say what the text was and what was already done ("... I already let Jane know 👍").
+  if (input.handled && !action) {
+    if (!input.handled.needsStaff) return { line: input.handled.line, chip: done ? `Confirmed by ${staff}` : "Handled by Instinct", attention: false };
+    if (!done && !owner) return { line: input.handled.line, chip: "Needs staff", attention: true };
   }
   if (input.instinct === "partial") return { line: `I took care of part of ${first}'s request, but the rest needs someone on the team. Can someone finish it up?`, chip: done ? `Confirmed by ${staff}` : "Handled by Instinct", attention: false };
   if (action && approver) return { line: action, chip: `Approved by ${approver}`, attention: false };
