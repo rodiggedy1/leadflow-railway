@@ -136,7 +136,7 @@
 .bb-root .bb-menu-owner { left: 0; bottom: calc(100% + 6px); width: 100%; }
 
 .bb-root .bb-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; height: 100%; position: relative; }
-.bb-root .bb-utility { flex: 0 0 48px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 20px; background: var(--bb-page); border-bottom: 1px solid var(--bb-header-line); }
+.bb-root .bb-utility { flex: 0 0 48px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 32px 0 20px; background: var(--bb-page); border-bottom: 1px solid var(--bb-header-line); }
 .bb-root .bb-iconbtn { position: relative; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; color: #555; }
 .bb-root .bb-iconbtn:hover { background: var(--bb-hover); }
 .bb-root .bb-iconbtn svg { width: 21px; height: 21px; }

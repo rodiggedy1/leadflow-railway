@@ -70,14 +70,22 @@ describe("wiring", () => {
   it("boards hide the browser scroll bar and draw the slim pill instead; the old page keeps its own bar", () => {
     expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { scrollbar-width: none; }");
     expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar { display: none; }");
-    expect(css).toContain(".bb-root .bb-scroll-pill { position: absolute; top: 0; right: 3px; width: 4px;");
-    expect(css).toContain(".bb-root .bb-scroll-track:hover .bb-scroll-pill, .bb-root .bb-scroll-pill.is-dragging { right: 2px; width: 8px; opacity: 0.55; }");
+    // Owner could not see the 4px pill at 22%: it is 6px at 40% at rest, darker while scrolling or hovered.
+    expect(css).toContain(".bb-root .bb-scroll-pill { position: absolute; top: 0; right: 4px; width: 6px; border-radius: 999px; background: #242522; opacity: 0.4;");
+    expect(css).toContain(".bb-root .bb-scroll-pill-root.is-scrolling .bb-scroll-pill { opacity: 0.6; }");
+    expect(css).toContain(".bb-root .bb-scroll-track:hover .bb-scroll-pill, .bb-root .bb-scroll-pill.is-dragging { right: 3px; width: 9px; opacity: 0.7; }");
     expect(css).toContain(".bb-root .bb-scroll-pill-root.is-scrolling .bb-scroll-day { opacity: 1;");
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
     expect(css).not.toContain("scrollbar-color: #d4d4cf");
     expect(page).toContain('{layout === "board" && <BoardScrollPill streamRef={messageStreamRef} />}');
     const oldCss = read("client/src/pages/command-chat-exact-live.css");
     expect(oldCss).not.toContain("bb-scroll-pill");
+  });
+
+  it("right edge has room: icon bar 32px, feed 44px (pill lane, Seen by and New messages sit inside)", () => {
+    expect(css).toContain("overflow-y: auto; gap: 18px; padding: 16px 44px 18px 30px; background: transparent; }");
+    const shellCss = read("client/src/baseboard/baseboard.css");
+    expect(shellCss).toContain("justify-content: flex-end; gap: 6px; padding: 0 32px 0 20px;");
   });
 });
 

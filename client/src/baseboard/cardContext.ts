@@ -30,6 +30,17 @@ export type ProfileVisit = { date: string; serviceName?: string | null; serviceD
 
 /** "10 AM" / "10:30 AM" from a stored service time ("2026-12-19T10:30:00", "2026-12-19 14:00"), else null. */
 export function visitClock(serviceDateTime: string | null | undefined): string | null {
+  // Owner, 2026-12-18: a 2:30 PM cleaning showed as "7:30 PM … tonight". Visits are saved as UTC instants ("…Z" or with an
+  // offset); show those in New York time, like the rest of the app. A plain local time ("2026-12-19 14:30") is read as is.
+  if (serviceDateTime && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(serviceDateTime.trim())) {
+    const instant = new Date(serviceDateTime.trim());
+    if (!Number.isNaN(instant.getTime())) {
+      const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(instant);
+      const part = (type: string) => parts.find(p => p.type === type)?.value ?? "";
+      const minute = part("minute");
+      return `${part("hour")}${minute === "00" ? "" : `:${minute}`} ${part("dayPeriod").toUpperCase()}`;
+    }
+  }
   const match = serviceDateTime?.match(/(?:T|\s)(\d{1,2}):(\d{2})/);
   if (!match) return null;
   const hour = Number(match[1]);

@@ -68,6 +68,11 @@ describe("customer and cleaning details on the cards", () => {
     expect(visitClock("2026-12-19 14:30")).toBe("2:30 PM");
     expect(visitClock("2026-12-19T00:15:00")).toBe("12:15 AM");
     expect(visitClock(null)).toBeNull();
+    // Saved UTC instants show New York time (owner: a 2:30 PM cleaning showed as "7:30 PM … tonight").
+    expect(visitClock("2026-12-18T19:30:00.000Z")).toBe("2:30 PM");
+    expect(visitClock("2026-12-18T14:00:00Z")).toBe("9 AM");
+    expect(visitClock("2026-07-10T13:15:00.000Z")).toBe("9:15 AM");
+    expect(visitClock("2026-12-18T14:30:00-05:00")).toBe("2:30 PM");
     expect(visitDay("2026-12-18", NOW)).toBe("Today, Fri, Dec 18");
     expect(visitDay("2026-12-19", NOW)).toBe("Tomorrow, Sat, Dec 19");
     expect(visitDay("2026-12-22", NOW)).toBe("Tue, Dec 22");
