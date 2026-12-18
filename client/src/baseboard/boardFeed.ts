@@ -43,6 +43,8 @@ export function routeRequest(messages: readonly { id: number }[], teamSessionIds
 export function boardShowsMessage(boardKey: string, message: FeedMessage, routes: FeedRoutes | null, roomIds: ReadonlySet<number>, routingFailed: boolean): boolean {
   if (message.id <= 0 || roomIds.has(message.id)) return true;
   const route = routes?.[`m:${message.id}`];
+  // A raised new-booking notice shows on Command Chat and on Sales (owner, 2026-12-18).
+  if (route && boardKey === NEW_BOOKING_BOARD && newBookingNotice(route.escalation?.reason)) return true;
   if (route) return route.board === boardKey;
   if (boardKey !== COMMAND_BOARD_KEY) return false;
   return routingFailed || !message.quickAction;
@@ -74,6 +76,8 @@ export function routeControl(boardKey: string, route: FeedRoute | null): RouteCo
     if (route.unsorted) return { kind: "sort", key: route.key };
     return null;
   }
+  // Already in Command Chat (a new-booking notice also shown on Sales): nothing to send.
+  if (route.escalation) return null;
   return { kind: "escalate", key: route.key };
 }
 
@@ -124,6 +128,20 @@ export function escalatedByAi(by: string | null | undefined): boolean {
 
 export type EscalationIntro = { fromAi: boolean; line: string; detail: string | null };
 
+// New-booking notices (owner, 2026-12-18): our own "New booking: …" text to the office line goes unanswered, so the
+// unanswered-text alarm raises it. On the boards Maya celebrates it and asks for a check, and it also shows on Sales.
+// Display only: the alarm, the text and the booking are unchanged.
+export const NEW_BOOKING_LINE = "Congrats, there was a new booking folks. Can we double check this looks good?";
+export const NEW_BOOKING_BOARD = "sales";
+export const NEW_BOOKING_CHECK_LINE = "Resolve it here once the booking is checked and I'll send it back to its board.";
+
+/** "… \"New booking: Brad · Deep Cleaning · …\"" → "New booking: Brad · Deep Cleaning · …"; anything else → null. */
+export function newBookingNotice(text: string | null | undefined): string | null {
+  const match = text?.match(/New booking:\s*([^"\n]+)/);
+  const rest = match?.[1]?.trim();
+  return rest ? `New booking: ${rest}` : null;
+}
+
 /**
  * How an escalation reads on Command Chat. The AI speaks in the first person; a person's escalation is shown as theirs.
  * `sameAsCard`: the reason is the card right above (an alarm or issue card), so it isn't repeated.
@@ -132,6 +150,11 @@ export function escalationIntro(input: { name: string | null; by: string | null;
   const first = firstNameOf(input.name);
   const whose = first ? `${first}'s conversation` : "this conversation";
   const reason = input.reason?.trim() || null;
+  const booking = newBookingNotice(reason);
+  // When the booking card is right above (it already says the congrats line), Maya doesn't repeat it.
+  if (booking) return input.sameAsCard
+    ? { fromAi: true, line: NEW_BOOKING_CHECK_LINE, detail: null }
+    : { fromAi: true, line: NEW_BOOKING_LINE, detail: booking };
   if (escalatedByAi(input.by)) {
     if (input.sameAsCard || !reason) return { fromAi: true, line: `I flagged ${whose} for a manager. Resolve it here when it's handled and I'll send it back to its board.`, detail: null };
     return { fromAi: true, line: `I need a manager on ${whose}.`, detail: reason };

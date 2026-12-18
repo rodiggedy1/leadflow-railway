@@ -274,8 +274,9 @@
 .bb-root .bb-board-side .ccc-live-thread-messages { scrollbar-color: #d6d6d0 transparent; }
 .bb-root .bb-board-side .ccc-live-thread-panel [role="status"],
 .bb-root .bb-board-side .ccc-live-thread-panel .ccc-live-card-empty { color: #777777; }
-.bb-root .bb-board-side .ccc-live-thread-entry .ccc-group-avatar { width: 32px; height: 32px; border: 0; border-radius: 10px; background: #eeefed; color: #315a49; font-size: 11px; }
+.bb-root .bb-board-side .ccc-live-thread-entry .ccc-group-avatar { width: 32px; height: 32px; border: 0; border-radius: 50%; background: #eeefed; color: #315a49; font-size: 11px; }
 .bb-root .bb-board-side .ccc-live-thread-entry strong { color: #242522; font-size: 13.5px; }
+.bb-root .bb-board-side .ccc-live-mention { padding: 0 1px; border-radius: 3px; background: transparent; color: #1f6fd6; font-weight: 600; }
 .bb-root .bb-board-side .ccc-live-thread-entry time { color: #8a8a85; font-size: 11.5px; }
 .bb-root .bb-board-side .ccc-live-thread-entry p,
 .bb-root .bb-board-side .ccc-live-thread-entry.is-mine p { border: 1px solid #ecece9; border-radius: 12px; background: #f6f6f3; color: #292a28; font-size: 14px; }
@@ -562,3 +563,23 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout .bb-feed-foot .bb-lockout-spacer { flex: 1; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout .bb-feed-foot .cct-primary { display: inline-flex; align-items: center; gap: 6px; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-staging { border-top-style: dashed; }
+
+/* Owner, 2026-12-18: in the conversation, people (staff, customers, teams) have round photos; AI teammates (Maya, Felix,
+   Mabel...) keep the rounded square. The board's header photos are not changed. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-avatar,
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered.is-person .bb-delivered-avatar { border-radius: 50%; }
+/* Owner, 2026-12-18: @mentions in messages are blue. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-mention,
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message p mark.ccc-live-mention { padding: 0 1px; border-radius: 3px; background: transparent; color: #1f6fd6; font-weight: 600; }
+/* Owner, 2026-12-18 ("the reply to treatment is weird ... a picture of krystle ... make it cool"): replying shows a light
+   card with the person's photo on its own line above the typing line. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-composer-body { flex-wrap: wrap; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board { order: -1; flex: 0 0 100%; display: grid; grid-template-columns: 34px minmax(0, 1fr) 28px; align-items: center; gap: 10px; margin: 0 0 4px; padding: 8px 8px 8px 10px; border: 1px solid #e5e5e1; border-left: 3px solid #1f6fd6; border-radius: 12px; background: #f7f8fb !important; color: #292a28; box-shadow: 0 1px 2px rgba(20, 20, 18, 0.04); }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board > .ccc-live-reply-photo { position: relative; display: grid; place-items: center; width: 34px; height: 34px; overflow: hidden; border-radius: 50%; background: #e8eef5; color: #3b5574; font-size: 12px; font-weight: 650; box-shadow: 0 0 0 2px #ffffff; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board > .ccc-live-reply-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board strong { color: #242522; font-size: 13px; font-weight: 650; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board strong small { margin-right: 2px; color: #8a8a85; font-size: 12px; font-weight: 500; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board p { margin: 2px 0 0; color: #6f706b; font-size: 12.5px; line-height: 1.4; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board > button { width: 28px; height: 28px; border-radius: 999px; background: transparent; color: #8a8a85; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board > button:hover { background: #ecedf1; color: #242522; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-composer .ccc-live-reply-preview.is-board > button:focus-visible { outline: 2px solid #1f6fd6; outline-offset: 2px; }

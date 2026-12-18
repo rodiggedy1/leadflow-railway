@@ -2,6 +2,7 @@
 // and finding resolution". Every automatic alert in the board feed is introduced by an AI teammate in the first person,
 // like a real employee would say it. Display only: the saved message, its buttons and what it triggers are unchanged.
 // Pure (no React) so it can be tested. The production Command Chat page does not use it.
+import { NEW_BOOKING_LINE, newBookingNotice } from "./boardFeed";
 
 /** Who introduces the alert: Maya (customers), Felix (operations and systems), Mabel (invoices and payments), or the
  *  team member who made it. */
@@ -45,6 +46,8 @@ export function systemIntro(message: AlertMessage): SystemIntro | null {
   switch (action) {
     // ── Customers (Maya) ──
     case "unanswered_alarm": {
+      // Our own "New booking: …" notice to the office line (owner, 2026-12-18).
+      if (newBookingNotice(body)) return { persona: "maya", line: NEW_BOOKING_LINE, keepBody: true };
       const name = text(m.leadName) ?? (lineOf(body, 1) || null);
       const head = lineOf(body, 0);
       const overdue = head.match(/OVERDUE\s*[—–-]\s*(.+)$/i)?.[1]?.trim();

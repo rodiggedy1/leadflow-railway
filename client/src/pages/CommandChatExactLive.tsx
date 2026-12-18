@@ -2481,8 +2481,8 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   } : null;
   if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {
     const at = feedTime(message.ts);
-    const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode) => <div id={`ccc-command-message-${message.id}`}>
-      <BoardDelivered name={who.name} photo={who.photo} time={at} line={line}>{card}</BoardDelivered></div>;
+    const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false) => <div id={`ccc-command-message-${message.id}`}>
+      <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>{card}</BoardDelivered></div>;
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
     if (message.quickAction === "payment_recovery") {
       const meta = parsePaymentRecoveryMeta(message.metadata);
@@ -2512,7 +2512,7 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
         {boardAlert.lines.map((line, index) => <p key={index}>{renderMessageBody(line)}</p>)}
         {boardAlert.quote && <blockquote title={boardAlert.quote}>{boardAlert.quote}</blockquote>}
       </div> : <div className="bb-feed-card bb-feed-note is-info" role="note"><p>{renderMessageBody(message.body)}</p></div>;
-      return wrap(who, intro.line, card);
+      return wrap(who, intro.line, card, intro.persona === "person");
     }
     if (boardAlert) return wrap(BOARD_PERSONAS.felix, boardAlert.title, <div className={`bb-feed-card bb-feed-note is-${boardAlert.tone}`} role="note">
       {boardAlert.lines.map((line, index) => <p key={index}>{renderMessageBody(line)}</p>)}
@@ -2723,7 +2723,7 @@ function BoardConfirmationReply({ alert, timestamp }: { alert: ConfirmationReply
   const attachmentHost = alert.replyUrl ? (() => {
     try { return new URL(alert.replyUrl).hostname.replace(/^www\./, ""); } catch { return "external attachment"; }
   })() : null;
-  return <BoardDelivered name={alert.customerName} photo={customerPortraitFor(alert.customerName)} time={feedTime(timestamp)}
+  return <BoardDelivered person name={alert.customerName} photo={customerPortraitFor(alert.customerName)} time={feedTime(timestamp)}
     line={alert.replyUrl ? `Sent a link · ${attachmentHost}` : alert.replyText}>
     <div className="bb-feed-card">
       <div className="bb-feed-title-row"><strong>Confirmation reply</strong><span className={`bb-feed-chip${isCancellation ? " is-attention" : ""}`}>{isCancellation ? "Cancellation request" : "Needs clarification"}</span></div>
@@ -2786,7 +2786,7 @@ function EmailInboxRow({ thread, onOpen }: { thread: EmailInboxThread; onOpen: (
 function TeamSmsFeedMessage({ event, onOpen }: { event: TeamSmsStreamEvent; onOpen: () => void }) {
   const { name, body, ts: timestamp } = event;
   const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
-  if (boardLook) return <BoardDelivered name={name} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team">
+  if (boardLook) return <BoardDelivered person name={name} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team">
     <button type="button" className="bb-feed-link" onClick={onOpen} aria-label={`Open and reply to ${name}`}><MessageSquare />View conversation and reply →</button>
   </BoardDelivered>;
   return <article className="ccc-group-message ccc-group-message-team ccc-group-message-left ccc-live-team-sms-message"><span className="ccc-group-avatar ccc-group-avatar-team"><Users /></span><div><div className="ccc-message-meta"><strong>{name}</strong><time>{formatTime(timestamp)}</time></div><button type="button" className="ccc-live-team-sms-card" onClick={onOpen} aria-label={`Open and reply to ${name}`}><p>{renderMessageBody(body)}</p><span className="ccc-live-team-reply-hint"><MessageSquare />Reply</span></button><div className="ccc-live-team-sms-reactions" aria-label="Team message reactions"><span><Heart fill="currentColor" /> <b>3</b></span><span><Users /></span></div></div></article>;
@@ -2930,6 +2930,7 @@ const CommandComposer = memo(function CommandComposer({
   onNotice: (message: string) => void;
 }) {
   const utils = trpc.useUtils();
+  const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
   const [draft, setDraft] = useState("");
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -3133,7 +3134,11 @@ const CommandComposer = memo(function CommandComposer({
   return <div className="ccc-composer">
     {mentionQuery !== null && mentionSuggestions.length > 0 && <div className="ccc-live-mention-picker" role="listbox" aria-label="Mention a team member">{mentionSuggestions.map((name, index) => <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? "active" : ""} key={name} onMouseDown={(event) => { event.preventDefault(); selectMention(name); }}><Avatar name={name} photoUrl={photoMap[name] ?? null} /><span>{name}</span><small>@{name}</small></button>)}</div>}
     <div className="ccc-live-composer-body">
-      {replyTarget && <div className="ccc-live-reply-preview"><span><MessageSquare /></span><div><strong>Replying to @{replyTarget.author}</strong><p>{replyTarget.body}</p></div><button type="button" onClick={cancelReply} aria-label="Cancel quoted reply"><X /></button></div>}
+      {replyTarget && (boardLook
+        // Baseboard boards (owner, 2026-12-18: "maybe it could be a picture of krystle ... make it cool"): a light card with
+        // the person's photo above the typing line. Same reply and cancel as before.
+        ? <div className="ccc-live-reply-preview is-board"><span className="ccc-live-reply-photo">{photoMap[replyTarget.author] ? <img src={photoMap[replyTarget.author]!} alt="" /> : initials(replyTarget.author)}</span><div><strong><small>Replying to</small> {replyTarget.author}</strong><p>{replyTarget.body}</p></div><button type="button" onClick={cancelReply} aria-label="Cancel quoted reply"><X /></button></div>
+        : <div className="ccc-live-reply-preview"><span><MessageSquare /></span><div><strong>Replying to @{replyTarget.author}</strong><p>{replyTarget.body}</p></div><button type="button" onClick={cancelReply} aria-label="Cancel quoted reply"><X /></button></div>)}
       {attachmentUrls.length > 0 && <div className="ccc-live-attachments">{attachmentUrls.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => setAttachmentUrls((urls) => urls.filter((item) => item !== url))} />)}</div>}
       <textarea ref={composerRef} value={draft} onChange={(event) => updateMentionQuery(event.target.value, event.target.selectionStart ?? event.target.value.length)} onKeyDown={(event) => { if (mentionQuery !== null && mentionSuggestions.length > 0) { if (event.key === "ArrowDown") { event.preventDefault(); setMentionIndex((index) => Math.min(index + 1, mentionSuggestions.length - 1)); return; } if (event.key === "ArrowUp") { event.preventDefault(); setMentionIndex((index) => Math.max(index - 1, 0)); return; } if (event.key === "Tab") { event.preventDefault(); selectMention(mentionSuggestions[mentionIndex]); return; } if (event.key === "Escape") { event.preventDefault(); setMentionQuery(null); return; } } if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); setMentionQuery(null); submitMessage(); } }} placeholder={recording ? "Recording voice note…" : placeholder} />
       <div className="ccc-composer-tools"><span><button type="button" aria-label="Attach photo or file" disabled={uploadPhoto.isPending || uploadFile.isPending} onClick={() => fileInputRef.current?.click()}>{uploadPhoto.isPending || uploadFile.isPending ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><button type="button" aria-label={recording ? "Stop voice recording" : "Record voice note"} disabled={transcribeVoice.isPending} onClick={() => void toggleRecording()}>{recording ? <span className="ccc-live-recording" /> : transcribeVoice.isPending ? <Loader2 className="animate-spin" /> : <Mic />}</button><button type="button" aria-label="Add check mark" onClick={() => setDraft((value) => `${value}${value ? " " : ""}✅`)}><Check /></button></span><button type="button" className="ccc-send" disabled={sendMessage.isPending || (!draft.trim() && !attachmentUrls.length)} onClick={submitMessage}>{sendMessage.isPending ? <Loader2 className="animate-spin" /> : <Send />}Send</button></div>

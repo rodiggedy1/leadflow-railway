@@ -20,10 +20,12 @@ export function feedTime(at: number) {
   return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-export function BoardDelivered({ name, photo = null, time, line, children, className = "" }: {
+export function BoardDelivered({ name, photo = null, time, line, children, className = "", person = false }: {
   name: string; photo?: string | null; time: string; line?: ReactNode; children?: ReactNode; className?: string;
+  /** A real person (staff, customer, team): round photo. AI teammates keep the rounded square (owner, 2026-12-18). */
+  person?: boolean;
 }) {
-  return <article className={`bb-delivered${className ? ` ${className}` : ""}`}>
+  return <article className={`bb-delivered${person ? " is-person" : ""}${className ? ` ${className}` : ""}`}>
     <span className="bb-delivered-avatar" aria-hidden="true">{initialsOf(name)}{photo ? <img src={photo} alt="" onError={(event) => { event.currentTarget.style.display = "none"; }} /> : null}</span>
     <div className="bb-delivered-body">
       <div className="bb-delivered-meta"><strong>{name}</strong><time>{time}</time></div>
