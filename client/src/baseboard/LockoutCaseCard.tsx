@@ -7,6 +7,9 @@ import { useState } from "react";
 import { DoorClosed, MessageSquare, Phone, PhoneCall, StickyNote } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
+import { useTaskPopupLook } from "@/components/taskPopupLook";
+// The old Command Chat page (dark look) has none of the board's card styles; this file styles the card there only.
+import "./lockout-classic.css";
 
 type Step = "customer_texted" | "needs_text" | "asked_team" | "offer_call" | "calling" | "after_call" | "office" | "closed";
 const STATUS: Record<Step, { label: string; attention?: boolean }> = {
@@ -41,9 +44,11 @@ export function LockoutCaseCard({ messageId }: { messageId: number }) {
   const close = trpc.lockoutCase.close.useMutation({ onSuccess: () => done(undefined), onError: fail });
   const staging = trpc.lockoutCase.stagingStep.useMutation({ onSuccess: () => done(undefined), onError: fail });
   const busy = text.isPending || call.isPending || decline.isPending || close.isPending || staging.isPending;
+  // Baseboard pages provide the light look; anywhere else (the old Command Chat page) the card gets its dark styles.
+  const base = `bb-feed-card bb-lockout${useTaskPopupLook()["data-cct-look"] ? "" : " bb-lockout-classic"}`;
 
-  if (card.isLoading) return <div className="bb-feed-card bb-lockout" aria-busy="true"><p className="bb-feed-muted">Loading the lockout…</p></div>;
-  if (!card.data) return <div className="bb-feed-card bb-lockout"><p className="bb-feed-muted">This lockout couldn't be loaded.</p></div>;
+  if (card.isLoading) return <div className={base} aria-busy="true"><p className="bb-feed-muted">Loading the lockout…</p></div>;
+  if (!card.data) return <div className={base}><p className="bb-feed-muted">This lockout couldn't be loaded.</p></div>;
   const { meta, calls, active, stagingTools } = card.data;
   const step = meta.step as Step;
   const customer = first(meta.customerName), team = first(meta.cleanerName);
@@ -68,7 +73,7 @@ export function LockoutCaseCard({ messageId }: { messageId: number }) {
         </>}</div></li> })),
   ].sort((a, b) => a.at - b.at);
 
-  return <div className={`bb-feed-card bb-lockout ${active ? "" : "is-closed"}`} data-lockout-step={step}>
+  return <div className={`${base}${active ? "" : " is-closed"}`} data-lockout-step={step}>
     <div className="bb-feed-task-head">
       <span className="bb-feed-icon"><DoorClosed /></span>
       <div className="bb-feed-task-title"><strong>{meta.cleanerName} can't get into {meta.customerName}'s</strong>

@@ -1,0 +1,38 @@
+/* Lockout card on the old Command Chat page (dark look). The Baseboard boards style the same card in baseboard-board.css;
+   these rules apply only with .bb-lockout-classic, which the card sets when it is NOT inside a Baseboard page. Colours
+   follow the old page's task cards (claude-customer-tasks.css). */
+.bb-lockout-classic { box-sizing: border-box; display: grid; gap: 10px; width: min(100%, 560px); margin-top: 4px; padding: 12px 14px; border: 1px solid #3f3850; border-radius: 10px; background: #25222d; color: #e6e3ee; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.bb-lockout-classic.is-closed { opacity: 0.8; }
+.bb-lockout-classic p { margin: 0; }
+.bb-lockout-classic .bb-feed-muted { color: #9d98aa; font-size: 12px; }
+.bb-lockout-classic .bb-feed-task-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bb-lockout-classic .bb-feed-icon { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 9px; background: #312d3a; color: #ddd0fb; }
+.bb-lockout-classic .bb-feed-icon svg { width: 17px; height: 17px; }
+.bb-lockout-classic .bb-feed-task-title { display: grid; min-width: 0; }
+.bb-lockout-classic .bb-feed-task-title strong { overflow: hidden; color: #f3f1f8; font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.bb-lockout-classic .bb-feed-task-title small, .bb-lockout-classic .bb-feed-task-title time { color: #9d98aa; font-size: 12px; }
+.bb-lockout-classic .bb-feed-chip { display: inline-flex; align-items: center; margin-left: auto; padding: 3px 8px; border-radius: 6px; background: #2e3f33; color: #bfe3cb; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.bb-lockout-classic .bb-feed-chip.is-attention { background: #4a3a22; color: #f0cf96; }
+.bb-lockout-classic .bb-lockout-outcome .bb-feed-chip { margin-left: 0; }
+.bb-lockout-classic .bb-lockout-quote { margin: 0; padding-left: 10px; border-left: 3px solid #4a4458; color: #b9b4c6; }
+.bb-lockout-classic .bb-lockout-timeline { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.bb-lockout-classic .bb-lockout-timeline li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 9px; align-items: start; }
+.bb-lockout-classic .bb-lockout-timeline li > svg { width: 15px; height: 15px; margin-top: 2px; color: #9d98aa; }
+.bb-lockout-classic .bb-lockout-timeline li > div { display: grid; gap: 5px; min-width: 0; }
+.bb-lockout-classic .bb-lockout-timeline b { color: #e6e3ee; font-size: 12.5px; font-weight: 600; }
+.bb-lockout-classic .bb-lockout-timeline blockquote { margin: 0; padding: 8px 11px; border-radius: 9px; background: #1d1b23; color: #e6e3ee; font-size: 13px; }
+.bb-lockout-classic .bb-lockout-timeline small { color: #9d98aa; font-size: 12px; }
+.bb-lockout-classic small.is-attention { color: #f0cf96; }
+.bb-lockout-classic .bb-lockout-outcome { display: flex; align-items: center; gap: 8px; }
+.bb-lockout-classic .bb-lockout-call audio { width: 100%; max-width: 340px; height: 32px; }
+.bb-lockout-classic .bb-lockout-call .bb-feed-link { justify-self: start; }
+.bb-lockout-classic .bb-lockout-transcript { max-height: 220px; margin: 0; padding: 9px 11px; overflow: auto; border-radius: 9px; background: #1d1b23; color: #e6e3ee; font: 12.5px/1.5 inherit; white-space: pre-wrap; }
+.bb-lockout-classic .bb-feed-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid #3a3446; }
+.bb-lockout-classic .bb-feed-foot > .bb-feed-muted { margin-right: auto; }
+.bb-lockout-classic .bb-lockout-spacer { flex: 1; }
+.bb-lockout-classic .cct-primary { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 13px; border: 1px solid #4f8a65; border-radius: 8px; background: #2e3f33; color: #d5eadb; font-size: 13px; font-weight: 600; cursor: pointer; }
+.bb-lockout-classic .cct-primary:hover:not(:disabled) { background: #36503f; }
+.bb-lockout-classic .bb-feed-foot button:not(.cct-primary):not(.bb-feed-link) { min-height: 32px; padding: 0 12px; border: 1px solid #4a4458; border-radius: 8px; background: transparent; color: #e6e3ee; font-size: 13px; cursor: pointer; }
+.bb-lockout-classic button.bb-feed-link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: #c4a8f7; font-size: 13px; font-weight: 550; cursor: pointer; }
+.bb-lockout-classic button.bb-feed-link:hover:not(:disabled) { color: #ddd0fb; }
+.bb-lockout-classic button:disabled { opacity: 0.55; cursor: default; }
