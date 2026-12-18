@@ -65,6 +65,7 @@ import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEdi
 import { BOARD_DRAW_MORE, BOARD_DRAW_MORE_AT_PX, BOARD_FIRST_DRAW, boardDrawStart, savedBoardSpot, useBoardOpenPosition } from "@/baseboard/boardScroll";
 import { rememberBoardRoutes, rememberedBoardRoutes } from "@/baseboard/boardRouteMemory";
 import { BoardScrollPill } from "@/baseboard/BoardScrollPill";
+import { forgetBoardFeeds, saveBoardFeed, savedBoardFeed } from "@/baseboard/boardFeedStore";
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
@@ -1051,7 +1052,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const boardKey = layout === "board" ? (board ?? COMMAND_BOARD_KEY) : null;
   const roomChannel = boardKey && boardKey !== COMMAND_BOARD_KEY ? boardKey : null;
   const utils = trpc.useUtils();
-  const { data: agentMe, isLoading: agentLoading, isError: agentError, refetch: refetchAgent } = trpc.agents.me.useQuery(undefined, {
+  const { data: agentMe, isLoading: agentLoading, isError: agentError, isSuccess: agentChecked, refetch: refetchAgent } = trpc.agents.me.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
     retry: 2,
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 4000),
@@ -1148,10 +1149,34 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // separately and starts once the channel feed has loaded. Polling and real-time updates are unchanged.
   const ownRequest = { trpc: { context: { batch: "none" } } } as const;
   const background = { trpc: { context: { batch: "background" } } } as const;
-  const { data: channelMessages = [], isLoading: feedFetching, isSuccess: feedInMemory } = trpc.opsChat.listChannelMessages.useQuery(
+  const feedQuery = trpc.opsChat.listChannelMessages.useQuery(
     { channel },
     { enabled: isAuthenticated && feedStreamGate !== "waiting", refetchInterval: 30_000, refetchIntervalInBackground: false, ...ownRequest },
-  );
+  );  // Saved board feed (owner, 2026-12-18, "Build speed plan"; same approach as Slack and WhatsApp Web): boards show the copy
+  // this browser saved last time at once, even after a reload, until the fresh feed arrives and replaces it. Boards
+  // only: the old Command Chat page never sees the saved copy. Sounds, pop-ups, the "New messages" line and the
+  // "new below" count wait for the fresh feed, so nothing already seen alerts again.
+  const savedFeedUser = layout === "board" && agentMe ? String(agentMe.id) : null;
+  const [savedFeed, setSavedFeed] = useState<ChannelMessage[] | null>(null);
+  useEffect(() => {
+    if (!savedFeedUser) return;
+    let current = true;
+    void savedBoardFeed(savedFeedUser, channel).then((messages) => { if (current && messages) setSavedFeed(messages as ChannelMessage[]); });
+    return () => { current = false; };
+  }, [channel, savedFeedUser]);
+  const feedIsSavedCopy = layout === "board" && !feedQuery.data && Boolean(savedFeed);
+  const channelMessages = feedQuery.data ?? (feedIsSavedCopy ? savedFeed! : []);
+  const feedFetching = feedQuery.isLoading && !feedIsSavedCopy;
+  const feedInMemory = feedQuery.isSuccess || feedIsSavedCopy;
+  useEffect(() => {
+    if (!savedFeedUser || !feedQuery.data) return;
+    const fresh = feedQuery.data;
+    const timer = setTimeout(() => { void saveBoardFeed(savedFeedUser, channel, fresh); }, 1_000);
+    return () => clearTimeout(timer);
+  }, [channel, feedQuery.data, savedFeedUser]);
+  // Signed out (the sign-in check answered "nobody"): remove the saved copy from this browser.
+  useEffect(() => { if (agentChecked && !agentMe) void forgetBoardFeeds(); }, [agentChecked, agentMe]);
+
   // A department board's own team chat (its channel), shown with the cards routed to it.
   const roomMessagesQuery = trpc.opsChat.listChannelMessages.useQuery(
     { channel: roomChannel ?? "command" },
@@ -1472,8 +1497,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   useEffect(() => { if (freshRoutes) rememberBoardRoutes(freshRoutes); }, [freshRoutes]);
   const feedRoutes = boardKey ? freshRoutes ?? rememberedRoutes : null;
   const routingFailed = boardRoutingQuery.isError && !boardRoutingQuery.data;
-  /** The fresh sorting is in (or not needed): the "New messages" line and "new below" count wait for it. */
-  const routesFresh = !boardKey || routeItemCount === 0 || Boolean(freshRoutes) || routingFailed;
+  /** The fresh feed and fresh sorting are in (or not needed): the "New messages" line and "new below" count wait for them. */
+  const routesFresh = !feedIsSavedCopy && (!boardKey || routeItemCount === 0 || Boolean(freshRoutes) || routingFailed);
   const routingPending = Boolean(boardKey) && routeItemCount > 0 && !feedRoutes && !routingFailed;
   const feedLoading = messagesLoading || routingPending;
   const visibleRootMessages = useMemo(
@@ -2221,6 +2246,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       lastSeenCommandMsgIdRef.current = undefined;
       return;
     }
+    if (feedIsSavedCopy) return;
     const realMessages = (channelMessages as ChannelMessage[]).filter((message) => message.id > 0);
     if (!realMessages.length) return;
     const currentMaxId = Math.max(...realMessages.map((message) => message.id));
@@ -2252,7 +2278,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       }
       lastSeenCommandMsgIdRef.current = currentMaxId;
     }
-  }, [channelMessages, effectiveMentionNames, isAuthenticated, isNotifLeader, notifMuted, playSound, showIncomingCommandMessage]);
+  }, [channelMessages, effectiveMentionNames, feedIsSavedCopy, isAuthenticated, isNotifLeader, notifMuted, playSound, showIncomingCommandMessage]);
 
   // Desktop pop-ups (owner-approved 2026-12-12): only in the leader tab, only when switched on, never for what
   // was already there when the page opened, and only while Command Chat is in the background.
@@ -2263,6 +2289,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const desktopAlertsOn = desktopAlerts.enabled && isNotifLeader;
   useEffect(() => {
     if (!isAuthenticated) { alertChannelSinceRef.current = undefined; return; }
+    if (feedIsSavedCopy) return;
     const realMessages = (channelMessages as ChannelMessage[]).filter((message) => message.id > 0);
     if (!realMessages.length) return;
     const maxId = Math.max(...realMessages.map((message) => message.id));
@@ -2276,7 +2303,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       else if (kind === "mention") notifyDesktop({ title: `${message.from} mentioned you`, body: firstLine(message.body), tag: `cmd-message-${message.id}`, onClick: () => parentId ? openThreadAt(parentId, message.id) : focusCommandMessage(message.id) });
       else if (parentId) notifyDesktop({ title: `${message.from} replied in a thread`, body: firstLine(message.body), tag: `cmd-message-${message.id}`, onClick: () => openThreadAt(parentId, message.id) });
     }
-  }, [channelMessages, chatIdentity, desktopAlertsOn, effectiveMentionNames, focusCommandMessage, isAuthenticated, mentionPattern, notifyDesktop, openThreadAt]);
+  }, [channelMessages, chatIdentity, desktopAlertsOn, effectiveMentionNames, feedIsSavedCopy, focusCommandMessage, isAuthenticated, mentionPattern, notifyDesktop, openThreadAt]);
   useEffect(() => {
     if (!directInboxData) return;
     const { next, alerts } = directMessageDesktopAlerts(alertDmSeenRef.current, directInboxData);

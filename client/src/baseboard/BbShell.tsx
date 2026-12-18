@@ -14,6 +14,7 @@ import {
   AGENT_WORKSPACE_HREF, BB_BOARDS, BB_MENU_ITEMS, BB_SIDEBAR_ITEMS, COMMAND_CHAT_HREF, HOME_HREF, SETTINGS_HREF, WORKSPACE_NAME,
   allPagesMenu, badge, initials, isOnline, sortDirectMessages, type BbNavKey,
 } from "./shellModel";
+import { forgetBoardFeeds } from "./boardFeedStore";
 import "./baseboard.css";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
@@ -85,7 +86,8 @@ function WorkspaceSwitcher({ active }: { active: BbNavKey | null }) {
 function OwnerMenu({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
   const ref = useOutsideClose(open, () => setOpen(false));
-  const logout = trpc.agents.logout.useMutation({ onSettled: () => { window.location.href = AGENT_WORKSPACE_HREF; } });
+  // Signing out also removes the saved board feed from this browser (boardFeedStore.ts); it never holds up signing out.
+  const logout = trpc.agents.logout.useMutation({ onSettled: () => { void forgetBoardFeeds().finally(() => { window.location.href = AGENT_WORKSPACE_HREF; }); } });
   return (
     <div className="bb-owner" ref={ref}>
       <button type="button" className="bb-footbtn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>

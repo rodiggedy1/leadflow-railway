@@ -59,6 +59,16 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
      card asks for its own line and details, so fewer cards drawn means far fewer requests at load. The view stays
      still when older cards are added. Jumping to an older message (search, pins) draws it first.
   - No server or database changes: the same requests as before, fewer of them at load.
+- **Saved board feed (owner: "Build speed plan"; `client/src/baseboard/boardFeedStore.ts`, wired in
+  `CommandChatExactLive.tsx`).** The same approach as Slack and WhatsApp Web. The boards keep a copy of the feed in the
+  browser's own storage (IndexedDB). Opening a board, even after a reload or in a new tab, shows that copy at once with
+  no spinner and no 1.5-second wait. The fresh feed from the server replaces it as soon as it arrives (same request,
+  same 1.5-second wait for the live connection, but now in the background).
+  - Sounds, desktop pop-ups, the "New messages" line and the "new below" count wait for the fresh feed, so nothing
+    already in the saved copy alerts again.
+  - One copy, for the person signed in on that browser; saving it removes anyone else's.
+  - Removed on sign-out (boards menu and agent workspace) and whenever the page finds you are signed out.
+  - Boards only; the old Command Chat page never reads it. No server or database changes.
 - **Skills** (instructions for Claude, no effect on the app):
   - `.claude/skills/release-restrictions`: list every restriction, assumption and blocker before each release;
     unrequested restrictions are recommended, never built in;
@@ -78,6 +88,8 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
 | The spot you left a board at is remembered only in that browser tab, until it is reloaded | `boardScroll.ts` `savedSpots` | Owner chose my proposal 2026-12-18 (nothing saved to the server) |
 | "Near the bottom" means within 250px, the same as the rest of the page | `boardScroll.ts` `NEAR_BOTTOM_PX` | Same value the page already used |
 | A board first draws its newest 50 cards, then 50 more each time you scroll within 400px of the top | `boardScroll.ts` `BOARD_FIRST_DRAW`, `BOARD_DRAW_MORE`, `BOARD_DRAW_MORE_AT_PX` | Owner asked for newest-first loading; the numbers are my choice (recommendation, easy to change) |
+| The saved feed is removed on sign-out and kept for the signed-in person only | `boardFeedStore.ts` `forgetBoardFeeds`, `saveBoardFeed` | My recommendation; owner chose "Build speed plan" after I flagged it |
+| The saved copy is updated 1 second after the feed last changed; sign-out waits at most 1 second for it to be removed | `CommandChatExactLive.tsx`, `boardFeedStore.ts` `FORGET_WAIT_MS` | My choice (so saving never slows the page and signing out never hangs); easy to change |
 | The browser remembers the sorting of the newest 1,500 cards (board name only) | `boardRouteMemory.ts` `REMEMBERED_ROUTES` | Part of step 2; the number is my choice. Phone numbers, emails, escalation names and reasons are NOT kept (recommendation, not asked) |
 
 ### Assumptions
@@ -98,6 +110,13 @@ Branch `claude/release-skills`, on top of `main` 942565a2. Release it with the u
 - **Speed was not measured on real data.** The changes were checked in a real browser on test pages with invented cards
   (200 cards, newest 50 first, older added on scroll without the view jumping, also with the browser's own
   scroll-holding turned off as on Safari). Not measured on the real boards.
+- **Saved feed on staff computers:** customer names and message text stay in each staff member's browser until they
+  sign out. Owner chose this after I flagged it.
+- **Saved copy can be out of date for a moment:** after a reload, cards that changed, closed or were deleted since the
+  copy was saved show for about 1.5 to 2 seconds until the fresh feed replaces them. Agent lines on cards are not saved;
+  they load as before.
+- **Saved feed was checked in a real browser** (save, reload, read back 500 invented messages, a second person's
+  sign-in removing the first copy, sign-out clearing it) and by tests; not end-to-end on the real boards.
 - **Many lines at once.** A board with many new cards sends that many AI requests at once. If the AI service turns
   some away, those lines retry after 1 minute.
 
@@ -109,13 +128,18 @@ The card shows the agent's name and time with no line, and tries again a minute 
 "typing…".
 
 ### Not in this release (recommendation)
+- **Download only what's new** (speed plan step 3): today every refresh downloads the newest 500 messages. The server
+  could send only messages newer than the ones the browser already has. Needs a server change; separately.
+- **Save agent lines too:** after a reload, each card asks for its line again. They could be saved with the feed.
+
 The board-sorting AI (`server/boardRouting.ts`, `BOARD_SORT_MODEL`) makes its own call with the same
 `claude-haiku-5-5` model. It most likely fails on production the same way, in which case conversations stay where the
 rules put them. Recommend moving it onto the same salesperson call, separately.
 
 ## Checks
-- **Related tests:** 131 of 131 pass, offline (19 for where a board opens, the scroll pill and date bubble, and the
-  three speed changes). They check:
+- **Related tests:** 138 of 138 pass, offline (19 for where a board opens, the scroll pill and date bubble, and the
+  three speed changes; 7 for the saved board feed). Tests of the page and sign-out files: same 121 old failures before
+  and after this change, nothing new. They check:
   - the line goes through the salesperson's call (its model, room and effort);
   - nothing the AI reads is cut short, and the board and router send the full status;
   - the conversation starts at the message that created the card;
@@ -124,6 +148,8 @@ rules put them. Recommend moving it onto the same salesperson call, separately.
 - **Build:** passes. The only warning is the old duplicate `customerNotes` warning.
 
 ## Rollback
-- **Scroll pill and date bubble only:** redeploy 1444be05 in Railway (the speed release, live before this one).
+- **Saved board feed only:** redeploy 8d7eff2d in Railway. Copies already saved in browsers are then simply unused
+  (nothing reads them); staff can remove them by clearing the site's data in their browser.
+- **Saved board feed and scroll pill:** redeploy 1444be05 in Railway (the speed release).
 - **Code, everything in this document:** redeploy 942565a2 in Railway.
 - **Database:** nothing to undo; nothing is written.
