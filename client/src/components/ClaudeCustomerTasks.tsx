@@ -138,6 +138,12 @@ function useCustomerTasks() {
   return value;
 }
 
+/** Number of open tasks (the queue's "Open" count), for the Baseboard board's "Tasks · N" tab. */
+export function useOpenCustomerTaskCount(): number {
+  const context = useCustomerTasks();
+  return customerTaskQueues(context.tasks, context.callerId).open.length;
+}
+
 /** Exact persisted SMS session only: no phone/name matching or call/email tasks. */
 export function customerSmsConversationTasks(tasks: readonly CustomerTask[], sessionId: number): CustomerTask[] {
   if (!Number.isSafeInteger(sessionId) || sessionId <= 0) return [];

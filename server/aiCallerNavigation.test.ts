@@ -6,7 +6,10 @@ const read = (relative: string) => fs.readFileSync(path.join(root, relative), "u
 describe("caller navigation", () => {
   it("places an accessible compact call link in the actual Command Chat header, in the same tab", () => {
     const source = read("client/src/pages/CommandChatExactLive.tsx");
-    const actions = source.slice(source.indexOf('<div className="ccc-reference-chat-actions">'));
+    // The header tools and faces are built once (headerTools / presenceFaces) and shown in the header's actions area
+    // (shared with the Baseboard #mib-command board, 2026-12-18).
+    expect(source).toContain('<div className="ccc-reference-chat-actions">{headerTools}{presenceFaces}</div>');
+    const actions = source.slice(source.indexOf("const headerTools = "));
     const link = actions.match(/<a className="ccc-header-call-link"[^>]*>[\s\S]*?<\/a>/)?.[0];
     expect(link).toContain('href="/admin/ai-calls"');
     expect(link).toContain('aria-label="Open AI Calls"');
