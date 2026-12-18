@@ -80,3 +80,22 @@ export function clientMatchDetail(match: InvoiceClientMatch, formatDay: (value: 
     match.lastServiceDate ? `Last cleaning ${formatDay(match.lastServiceDate)}` : "",
     match.serviceCount ? `${match.serviceCount} cleaning${match.serviceCount === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
 }
+
+/**
+ * Short invoice number for the list (prototype "INV-1042"). Saved numbers are "INV-" plus a long ID; the list shows the
+ * first 8 characters of the ID in capitals. The full number stays in the popup, the row's tooltip and every search.
+ */
+export function shortInvoiceNumber(number: string): string {
+  const match = /^INV-([0-9a-f]{8})-[0-9a-f-]+$/i.exec(number.trim());
+  return match ? `INV-${match[1].toUpperCase()}` : number;
+}
+
+/** Same shape as the server's InvoiceBoardDetail (/admin/board/details). */
+export type InvoiceBoardDetail = { id: number; issuedOn: string; service: string | null; serviceCount: number };
+
+/** The line under the customer's name: the service ("Recurring cleaning"), or how many services when they differ. */
+export function customerSubtitle(detail: InvoiceBoardDetail | undefined): string {
+  if (!detail) return "";
+  if (detail.service) return detail.service;
+  return detail.serviceCount > 0 ? `${detail.serviceCount} service${detail.serviceCount === 1 ? "" : "s"}` : "";
+}
