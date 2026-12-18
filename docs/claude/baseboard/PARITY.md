@@ -22,7 +22,7 @@ Status words:
 ## MIB Command board (`/admin/boards/mib-command`)
 
 **Replaces:** the middle of Command Chat (`/admin/command-chat`, `CommandChatExactLive.tsx`): the #mib-command channel.
-The sidebar's **mib-command** board opens this page. Command Chat itself is unchanged and still works.
+The sidebar's **Command Chat** board (renamed from mib-command by the owner, 2026-12-18) opens this page. Command Chat itself is unchanged and still works.
 **How:** the board is Command Chat itself, shown in the Baseboard board layout (`CommandChatExactLive` with
 `layout="board"`). The header numbers, tools, team faces, pins, search, the message feed with every card, the quick
 actions, the typing box, threads, private messages and every pop-up are the same pieces of code Command Chat renders,
@@ -52,7 +52,7 @@ Command Chat's right-hand panel, or is new on the board.
 | Unread line, jump to unread, new-message button, who is typing, seen by | Kept |
 | Pop-ups: SMS conversation, lead details, email, all threads, photo viewer, super alert, lead booking amount, issue / reminder / pin / booking forms, issue engine, Madison, notices | Kept |
 | Claude customer tasks: task cards in the feed open the light task popup; the task list is the Tasks page (left menu and top bar, with the open count) | Kept |
-| Board pill: #mib-command with how many people and how many are online | Added |
+| Board pill: Command Chat (was #mib-command) with how many people and how many are online | Added |
 
 ### Taken off the board at the owner's request (2026-12-18: "let's fix the header ... I want it cleaner")
 

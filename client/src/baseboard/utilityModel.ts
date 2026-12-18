@@ -5,7 +5,7 @@ import type { CustomerTask } from "@shared/claudeCustomerTasks";
 export const TASKS_HREF = "/admin/tasks";
 export const CUSTOMERS_HREF = "/admin/customers";
 export const BOARD_HREF = "/admin/boards/mib-command";
-export const BOARD_ROOM = "#mib-command";
+export const BOARD_ROOM = "Command Chat"; // was "#mib-command" (renamed by the owner, 2026-12-18)
 
 // ── Time ────────────────────────────────────────────────────────────────────────
 /** "9:18 AM" today, "Dec 16" before today (prototype notification and task rows). */

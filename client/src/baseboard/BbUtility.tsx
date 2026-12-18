@@ -74,7 +74,7 @@ function readSeen(key: string): number {
   try { return Number.parseInt(window.localStorage.getItem(key) ?? "0", 10) || 0; } catch { return 0; }
 }
 
-/** Notifications (prototype popover): mentions of you in #mib-command, thread replies and private messages. */
+/** Notifications (prototype popover): mentions of you in Command Chat, thread replies and private messages. */
 export function UtilityNotifications({ myName }: { myName: string }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<NoticeFilter>("all");
