@@ -65,12 +65,12 @@ export function routeFor(routes: FeedRoutes | null, item: { kind: "message"; id:
  * The controls under a conversation's newest item on this board: Command Chat resolves escalations and sorts what the
  * AI wasn't sure about; every other board can send a conversation to Command Chat. Items without a person have none.
  */
-export type RouteControl = { kind: "resolve"; key: string; by: string | null; reason: string | null } | { kind: "sort"; key: string } | { kind: "escalate"; key: string } | null;
+export type RouteControl = { kind: "resolve"; key: string; by: string | null; reason: string | null; at: number } | { kind: "sort"; key: string } | { kind: "escalate"; key: string } | null;
 
 export function routeControl(boardKey: string, route: FeedRoute | null): RouteControl {
   if (!route?.key) return null;
   if (boardKey === COMMAND_BOARD_KEY) {
-    if (route.escalation) return { kind: "resolve", key: route.key, by: route.escalation.by, reason: route.escalation.reason };
+    if (route.escalation) return { kind: "resolve", key: route.key, by: route.escalation.by, reason: route.escalation.reason, at: route.escalation.atMs };
     if (route.unsorted) return { kind: "sort", key: route.key };
     return null;
   }
@@ -82,4 +82,77 @@ export function newestOfEachConversation(entries: readonly { id: string; route: 
   const newest = new Map<string, string>();
   for (const entry of entries) if (entry.route?.key) newest.set(entry.route.key, entry.id);
   return new Set(newest.values());
+}
+
+// ── AI employee wording for routing cards (owner, 2026-12-18: "get rid of this card and build a regular card introduced
+// by ai ... make the actions showing the ai operating like a real employee"). Display only; nothing is sent or saved.
+
+const NAME_FIELDS = ["customerName", "leadName", "callerName", "contactName", "cleanerName", "fromName", "senderName", "name"] as const;
+
+/** Who a feed card is about, from its saved details (one or two levels deep), or null. */
+export function nameFromMetadata(metadata: string | null | undefined): string | null {
+  if (!metadata) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(metadata); } catch { return null; }
+  const levels: Array<Record<string, unknown>> = [];
+  const visit = (value: unknown, depth: number) => {
+    if (!value || typeof value !== "object" || Array.isArray(value) || depth > 2) return;
+    levels.push(value as Record<string, unknown>);
+    for (const child of Object.values(value as Record<string, unknown>)) visit(child, depth + 1);
+  };
+  visit(parsed, 0);
+  for (const field of NAME_FIELDS) {
+    for (const record of levels) {
+      const value = record[field];
+      if (typeof value === "string" && value.trim() && !/^[+\d\s().-]+$/.test(value.trim()) && !value.includes("@")) return value.trim().slice(0, 60);
+    }
+  }
+  return null;
+}
+
+/** "Sheila Grant" → "Sheila"; null → null. */
+export function firstNameOf(name: string | null | undefined): string | null {
+  const first = name?.trim().split(/\s+/)[0];
+  return first ? first : null;
+}
+
+/** Escalations made by the AI or an automatic alert (not by a person on the team). */
+export function escalatedByAi(by: string | null | undefined): boolean {
+  const who = by?.trim() ?? "";
+  return !who || /^(ai|instinct|claude|leadflow|system)$/i.test(who) || /\b(bot|ai|monitor|alarm|engine|alert)s?\b/i.test(who);
+}
+
+export type EscalationIntro = { fromAi: boolean; line: string; detail: string | null };
+
+/**
+ * How an escalation reads on Command Chat. The AI speaks in the first person; a person's escalation is shown as theirs.
+ * `sameAsCard`: the reason is the card right above (an alarm or issue card), so it isn't repeated.
+ */
+export function escalationIntro(input: { name: string | null; by: string | null; reason: string | null; sameAsCard: boolean }): EscalationIntro {
+  const first = firstNameOf(input.name);
+  const whose = first ? `${first}'s conversation` : "this conversation";
+  const reason = input.reason?.trim() || null;
+  if (escalatedByAi(input.by)) {
+    if (input.sameAsCard || !reason) return { fromAi: true, line: `I flagged ${whose} for a manager. Resolve it here when it's handled and I'll send it back to its board.`, detail: null };
+    return { fromAi: true, line: `I need a manager on ${whose}.`, detail: reason };
+  }
+  return { fromAi: false, line: `Sending ${whose} to management.`, detail: reason };
+}
+
+/** How a conversation the AI couldn't place reads on Command Chat. */
+export function unsortedIntro(name: string | null): string {
+  const first = firstNameOf(name);
+  return `I couldn't tell which board ${first ? `${first}'s conversation` : "this conversation"} belongs to. Pick one and I'll keep it there.`;
+}
+
+/** The Sales board's AI lead introduces a lead that needs someone now (Leads "Act now"), in the first person. */
+export function leadMomentLine(reason: string | null | undefined, name: string | null | undefined, followUpReason?: string | null): string | null {
+  const first = firstNameOf(name) ?? "A lead";
+  switch (reason) {
+    case "replied": return `${first} texted back and is waiting on us. Can someone pick this up?`;
+    case "missed_call": return `${first} called and nobody picked up. They need a call back.`;
+    case "follow_up_due": return `It's time to follow up with ${first}${followUpReason?.trim() ? `: ${followUpReason.trim()}` : "."}`;
+    case "callback_due": return `${first}'s callback is due now. Can someone call them?`;
+    default: return null;
+  }
 }

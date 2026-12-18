@@ -535,3 +535,9 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-input { flex: 1 1 220px; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid #dcdcd7; border-radius: 8px; background: #ffffff; color: #242522; font-size: 13px; outline: 0; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-input:focus { border-color: #315a49; }
 @media (max-width: 720px) { .bb-root .bb-board.ccc-live.ccc-widget-app .bb-route { margin-left: 0; } }
+/* Escalations and unsorted conversations arrive as full cards from an AI teammate (owner, 2026-12-18). */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-card { margin: 4px 0 12px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-escalation { border-color: #f0d9b5; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-sort .bb-feed-foot { padding-top: 0; border-top: 0; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-card .bb-feed-foot .cct-primary:disabled { border-color: #c9c9c4; background: #c9c9c4; cursor: default; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-card .bb-route-select { height: 34px; border-radius: 9px; font-size: 13px; }

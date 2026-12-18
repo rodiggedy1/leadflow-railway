@@ -29,7 +29,7 @@ import {
 } from "./boardRouting";
 import { boardUnreadCounts } from "./boardRooms";
 import {
-  SORTABLE_BOARD_KEYS, boardLabel, boardShowsMessage, boardShowsTeamEvent, newestOfEachConversation, routeControl, routeRequest, type FeedRoutes,
+  SORTABLE_BOARD_KEYS, boardLabel, boardShowsMessage, escalatedByAi, escalationIntro, firstNameOf, nameFromMetadata, unsortedIntro, boardShowsTeamEvent, newestOfEachConversation, routeControl, routeRequest, type FeedRoutes,
 } from "../client/src/baseboard/boardFeed";
 
 const root = resolve(import.meta.dirname, "..");
@@ -446,7 +446,7 @@ describe("board page filter (client)", () => {
   });
 
   it("gives one set of controls per conversation, under its newest item", () => {
-    expect(routeControl("command", routes["m:2"]!)).toEqual({ kind: "resolve", key: "phone:+15555550102", by: "AI", reason: "Wants a manager" });
+    expect(routeControl("command", routes["m:2"]!)).toEqual({ kind: "resolve", key: "phone:+15555550102", by: "AI", reason: "Wants a manager", at: NOW });
     expect(routeControl("command", routes["m:3"]!)).toEqual({ kind: "sort", key: "phone:+15555550103" });
     expect(routeControl("command", routes["m:4"]!)).toBeNull();
     expect(routeControl("sales", routes["m:1"]!)).toEqual({ kind: "escalate", key: "phone:+15555550101" });
@@ -463,5 +463,28 @@ describe("board page filter (client)", () => {
     const many = routeRequest(Array.from({ length: 700 }, (_, index) => ({ id: index + 1 })), []);
     expect(many.messageIds).toHaveLength(600);
     expect(many.messageIds[0]).toBe(101);
+  });
+
+  // Owner, 2026-12-18: escalations and unsorted conversations arrive as full cards introduced by an AI teammate.
+  it("words escalations like an employee: AI in the first person, a person's escalation as theirs", () => {
+    expect(escalationIntro({ name: "Sheila Grant", by: "AI", reason: "Existing customer is unhappy after missed visit.", sameAsCard: false }))
+      .toEqual({ fromAi: true, line: "I need a manager on Sheila's conversation.", detail: "Existing customer is unhappy after missed visit." });
+    expect(escalationIntro({ name: "Sheila Grant", by: "Ops Bot", reason: "UNANSWERED — text", sameAsCard: true }))
+      .toEqual({ fromAi: true, line: "I flagged Sheila's conversation for a manager. Resolve it here when it's handled and I'll send it back to its board.", detail: null });
+    expect(escalationIntro({ name: null, by: "Rizalina", reason: "Wants a refund", sameAsCard: false }))
+      .toEqual({ fromAi: false, line: "Sending this conversation to management.", detail: "Wants a refund" });
+    expect(unsortedIntro("Dana Lee")).toBe("I couldn't tell which board Dana's conversation belongs to. Pick one and I'll keep it there.");
+    expect(unsortedIntro(null)).toBe("I couldn't tell which board this conversation belongs to. Pick one and I'll keep it there.");
+  });
+
+  it("tells AI escalations from a person's, and reads who a card is about", () => {
+    for (const by of [null, "", "AI", "Ops Bot", "Instinct", "Escalation Engine", "Unanswered alarm"]) expect(escalatedByAi(by)).toBe(true);
+    for (const by of ["Rizalina", "Kai Moore", "Aiden"]) expect(escalatedByAi(by)).toBe(false);
+    expect(nameFromMetadata(JSON.stringify({ customerName: "Sheila Grant", customerPhone: "+15555550102" }))).toBe("Sheila Grant");
+    expect(nameFromMetadata(JSON.stringify({ task: { leadName: "Dana Lee" } }))).toBe("Dana Lee");
+    expect(nameFromMetadata(JSON.stringify({ customerName: "+1 555 555 0102" }))).toBeNull();
+    expect(nameFromMetadata("not json")).toBeNull();
+    expect(firstNameOf("  Sheila   Grant ")).toBe("Sheila");
+    expect(firstNameOf(null)).toBeNull();
   });
 });
