@@ -89,7 +89,7 @@ describe("Command Chat page load order", () => {
     expect(onConnected).toContain("void utils.claudeCustomerTasks.invalidate();");
     expect(onConnected.indexOf("listChannelMessages.invalidate")).toBeLessThan(onConnected.indexOf("setFeedStreamGate"));
     // Waiting counts as loading: the spinner shows, not an empty channel.
-    expect(page).toContain('const messagesLoading = feedFetching || (isAuthenticated && feedStreamGate === "waiting");');
+    expect(page).toContain('const messagesLoading = feedFetching || (isAuthenticated && feedStreamGate === "waiting") || (Boolean(roomChannel) && roomMessagesQuery.isLoading);');
   });
   it("sends the feed, both inboxes and Thumbtack leads on their own; secondary queries start after the feed", () => {
     for (const q of ["listChannelMessages", "listCommandChatInbox", "listEmailInboxThreads", "thumbtackLead.listNative"]) {

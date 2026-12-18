@@ -10,8 +10,10 @@ import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import { CommandChatSlackProvider } from "@/components/CommandChatSlack";
 import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
+import { boardRoom, boardTeam } from "./boardRoom";
 import "./baseboard-leads-text.css";
 import "./baseboard-board.css";
+import "./baseboard-room.css";
 
 type Props = {
   callerId: string;
@@ -32,6 +34,8 @@ type Props = {
   overlays: ReactNode;
   unreadCount: number;
   onJumpToUnread: () => void;
+  /** Board routing (owner-approved 2026-12-18): "command", or one of the eight department boards (same page, its own cards). */
+  boardKey?: string;
 };
 
 export function CommandBoardLayout(props: Props) {
@@ -75,28 +79,46 @@ function QuickActionMenu({ children }: { children: ReactNode }) {
 }
 
 function BoardBody(props: Props) {
-
+  // A department board shows its three AI teammates and its name; Command Chat shows the people here now.
+  const room = props.boardKey && props.boardKey !== "command" ? boardRoom(props.boardKey) : null;
+  const team = room ? boardTeam(room.key) : [];
   return (
     <>
       {/* Owner, 2026-12-18 ("let's fix the header"): AI Calls and team availability are in the top bar, whose search icon
           opens this board's message search; the numbers row, desktop-alerts switch, Alerts button and Tasks tab are not
           shown (tasks are on the Tasks page, in the left menu and the top bar). */}
-      <BbShell active={null} activeBoard="command" utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch} aside={props.sidePanel ? (
+      <BbShell active={null} activeBoard={room?.key ?? "command"} utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch} aside={props.sidePanel ? (
         <aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread or private message">
           <div className="ccc-command-panel ccc-right-panel ccc-right-panel-thread-open">{props.sidePanel}</div>
         </aside>
       ) : undefined}>
-        <section className="bb-board ccc-widget-app ccc-live" aria-label="MIB Command board">
-          <header className="bb-board-head">
-            <div className="bb-board-faces" aria-label="Team on this board">
-              {/* Same faces as Command Chat: click one for that person's performance. */}
-              {props.presenceFaces}
-            </div>
-            <div className="bb-board-pill">
-              <strong>{BOARD_NAME}</strong>
-              <small>{boardPeopleLabel(props.people)}</small>
-            </div>
-          </header>
+        <section className={`bb-board ccc-widget-app ccc-live${room ? " bb-roomboard" : ""}`} aria-label={room ? `${room.label} board` : "MIB Command board"}>
+          {room ? (
+            <header className="bb-board-head">
+              <div className="bb-roomfaces" aria-label="AI on this board">
+                {team.map((member) => (
+                  <span key={member.name} className="bb-roomface" title={`${member.name} · ${member.role}`}>
+                    <img src={member.photo} alt={member.name} />
+                  </span>
+                ))}
+              </div>
+              <div className="bb-board-pill">
+                <strong>{room.label}</strong>
+                <small>{team.map((member) => member.name).join(" · ")}</small>
+              </div>
+            </header>
+          ) : (
+            <header className="bb-board-head">
+              <div className="bb-board-faces" aria-label="Team on this board">
+                {/* Same faces as Command Chat: click one for that person's performance. */}
+                {props.presenceFaces}
+              </div>
+              <div className="bb-board-pill">
+                <strong>{BOARD_NAME}</strong>
+                <small>{boardPeopleLabel(props.people)}</small>
+              </div>
+            </header>
+          )}
           {/* Only a person's performance (opened by clicking a face) shows here; the other numbers are hidden in CSS. */}
           <div className="bb-board-metrics ccc-reference-chat-header">{props.headerMetrics}</div>
           {/* "Conversation" label on the left, subdued (owner, 2026-12-18); Jump to unread at the right when needed. */}

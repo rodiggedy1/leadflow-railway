@@ -58,6 +58,7 @@ import { markReactivationContactBooked } from "./campaignRouter";
 import { getAgentFromRequest } from "./_core/agentAuth";
 import * as slackChat from "./commandChatSlack";
 import * as boardRooms from "./boardRooms";
+import * as boardRouting from "./boardRouting";
 
 const MAX_MANUAL_BOOKING_DOLLARS = Math.floor(Number.MAX_SAFE_INTEGER / 100);
 import { invokeLLM } from "./_core/llm";
@@ -363,6 +364,30 @@ export const opsChatRouter = router({
     .mutation(({ ctx, input }) => slackChatAction(async () => {
       const { db, identity } = await slackChatContext(ctx);
       return slackChat.markChannelRead(db, identity, { lastMessageId: input.lastMessageId }, input.channel);
+    })),
+  // Board routing (owner-approved 2026-12-18): which board each Command Chat card is on; escalate to and resolve in
+  // Command Chat. Reads saved choices at once; never sends or changes a message.
+  boardRouting: opsChatProcedure
+    .input(z.object({
+      messageIds: z.array(z.number().int().positive()).max(600),
+      teamSessionIds: z.array(z.number().int().positive()).max(300),
+    }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      return boardRouting.routeFeed(db, input);
+    }),
+  escalateConversation: opsChatProcedure
+    .input(z.object({ key: z.string().regex(boardRouting.CONVERSATION_KEY_PATTERN).max(191), reason: z.string().trim().min(1).max(255) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return boardRouting.escalateConversation(db, input.key, identity.name, input.reason);
+    })),
+  resolveConversation: opsChatProcedure
+    .input(z.object({ key: z.string().regex(boardRouting.CONVERSATION_KEY_PATTERN).max(191), board: z.enum(boardRouting.SORTABLE_BOARDS).optional() }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return boardRouting.resolveConversation(db, input.key, identity.name, input.board ?? null);
     })),
   directMessageSeen: opsChatProcedure
     .input(z.object({ withKey: z.string().min(1).max(320) }))

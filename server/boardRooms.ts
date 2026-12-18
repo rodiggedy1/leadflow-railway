@@ -8,9 +8,10 @@
  *
  * The AI does not act in these rooms yet: the owner gives the rules for each board next.
  */
-import { and, eq, gt, gte, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { opsChatMessages, opsChatReads } from "../drizzle/schema";
 import { COMMAND_CHANNEL, channelReaderId, type ChatIdentity } from "./commandChatSlack";
+import { routeFeed } from "./boardRouting";
 
 /** The eight boards, in the owner's order. Keys are the chat channel names (and the page address /admin/boards/<key>). */
 export const BOARD_ROOM_KEYS = [
@@ -56,9 +57,18 @@ export function unreadStarts(
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
 
+/** How many recent Command Chat cards are sorted onto boards for the numbers (the feed shows about this many). */
+export const ROUTED_COUNT_WINDOW = 600;
+
+function isAfterStart(start: UnreadStart, id: number, createdAt: Date): boolean {
+  return "afterId" in start ? id > start.afterId : createdAt.getTime() >= start.since.getTime();
+}
+
 /**
  * New messages per board for the signed-in person: main messages (not thread replies) written by someone else,
- * after the last one they saw. Read-only.
+ * after the last one they saw. Board routing (owner-approved 2026-12-18): Command Chat's cards count on the board
+ * each conversation is routed to (server/boardRouting.ts), next to that board's own chat. If routing can't be read,
+ * the numbers fall back to counting each channel on its own, as before.
  */
 export async function boardUnreadCounts(db: Db, identity: ChatIdentity, now = Date.now()): Promise<Record<string, number>> {
   const reads: Array<{ channel: string | null; lastReadMessageId: number }> = await db
@@ -85,5 +95,38 @@ export async function boardUnreadCounts(db: Db, identity: ChatIdentity, now = Da
       .limit(UNREAD_COUNT_LIMIT + 1);
     return [channel, rows.length] as const;
   }));
-  return Object.fromEntries(counts);
+  const result: Record<string, number> = Object.fromEntries(counts);
+  try {
+    const afterIds = Object.values(starts).flatMap((start) => "afterId" in start ? [start.afterId] : []);
+    const sinces = Object.values(starts).flatMap((start) => "since" in start ? [start.since.getTime()] : []);
+    const cards: Array<{ id: number; createdAt: Date | string }> = await db
+      .select({ id: opsChatMessages.id, createdAt: opsChatMessages.createdAt })
+      .from(opsChatMessages)
+      .where(and(
+        eq(opsChatMessages.channel, COMMAND_CHANNEL),
+        isNull(opsChatMessages.threadParentId),
+        or(
+          afterIds.length ? gt(opsChatMessages.id, Math.min(...afterIds)) : undefined,
+          sinces.length ? gte(opsChatMessages.createdAt, new Date(Math.min(...sinces))) : undefined,
+        ),
+        myNames.length ? notInArray(sql`LOWER(${opsChatMessages.authorName})`, myNames) : undefined,
+      ))
+      .orderBy(desc(opsChatMessages.id))
+      .limit(ROUTED_COUNT_WINDOW);
+    const { refs } = await routeFeed(db, { messageIds: cards.map((card) => Number(card.id)), teamSessionIds: [] }, now);
+    const routed: Record<string, number> = { [COMMAND_CHANNEL]: 0 };
+    for (const card of cards) {
+      const board = refs[`m:${Number(card.id)}`]?.board ?? COMMAND_CHANNEL;
+      const start = starts[board];
+      if (!start || !isAfterStart(start, Number(card.id), card.createdAt instanceof Date ? card.createdAt : new Date(card.createdAt))) continue;
+      routed[board] = (routed[board] ?? 0) + 1;
+    }
+    result[COMMAND_CHANNEL] = 0;
+    for (const [board, count] of Object.entries(routed)) {
+      if (board in result) result[board] = Math.min(UNREAD_COUNT_LIMIT + 1, result[board]! + count);
+    }
+  } catch (error) {
+    console.warn("[boardRooms] routed board numbers unavailable; counting each channel on its own:", error instanceof Error ? error.message : error);
+  }
+  return result;
 }

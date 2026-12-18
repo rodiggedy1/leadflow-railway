@@ -65,6 +65,9 @@ import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEdi
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
+import { BoardRouteStrip } from "@/baseboard/BoardRouteStrip";
+import { roomPlaceholder } from "@/baseboard/boardRoom";
+import { COMMAND_BOARD_KEY, boardLabel, boardShowsMessage, boardShowsTeamEvent, newestOfEachConversation, routeControl, routeFor, routeRequest, type FeedRoutes } from "@/baseboard/boardFeed";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
@@ -116,6 +119,7 @@ export type ChannelMessage = {
   lastReplyAt?: number | null;
   replyAuthors?: string[];
 };
+const EMPTY_CHANNEL_MESSAGES: ChannelMessage[] = [];
 
 type QuoteReplyTarget = {
   id: number;
@@ -1024,7 +1028,11 @@ function LoginGate({ onSuccess }: { onSuccess: () => void }) {
   );
 }
 
-export default function CommandChatExactLive({ layout = "full" }: { layout?: "full" | "board" } = {}) {
+export default function CommandChatExactLive({ layout = "full", board }: { layout?: "full" | "board"; board?: string } = {}) {
+  // Board routing (owner-approved 2026-12-18): on Baseboard each board shows only its own conversations (Command Chat:
+  // management, exceptions and escalations). `board` is used only with layout="board"; the production page shows everything.
+  const boardKey = layout === "board" ? (board ?? COMMAND_BOARD_KEY) : null;
+  const roomChannel = boardKey && boardKey !== COMMAND_BOARD_KEY ? boardKey : null;
   const utils = trpc.useUtils();
   const { data: agentMe, isLoading: agentLoading, isError: agentError, refetch: refetchAgent } = trpc.agents.me.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
@@ -1125,8 +1133,14 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
     { channel },
     { enabled: isAuthenticated && feedStreamGate !== "waiting", refetchInterval: 30_000, refetchIntervalInBackground: false, ...ownRequest },
   );
+  // A department board's own team chat (its channel), shown with the cards routed to it.
+  const roomMessagesQuery = trpc.opsChat.listChannelMessages.useQuery(
+    { channel: roomChannel ?? "command" },
+    { enabled: isAuthenticated && Boolean(roomChannel), refetchInterval: 8_000, refetchIntervalInBackground: false, ...ownRequest },
+  );
+  const roomMessages = roomChannel ? (roomMessagesQuery.data ?? []) as ChannelMessage[] : EMPTY_CHANNEL_MESSAGES;
   // Waiting for the stream counts as loading, so the feed shows its spinner rather than an empty channel.
-  const messagesLoading = feedFetching || (isAuthenticated && feedStreamGate === "waiting");
+  const messagesLoading = feedFetching || (isAuthenticated && feedStreamGate === "waiting") || (Boolean(roomChannel) && roomMessagesQuery.isLoading);
   const backgroundReady = isAuthenticated && !messagesLoading && feedStreamGate !== "waiting";
   const { data: profile } = trpc.opsChat.getMyProfile.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
   const { data: photosData } = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
@@ -1338,15 +1352,17 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
     { enabled: isAuthenticated && selectedAgentPerformanceId !== null && selectedAgentPerformanceId > 0 && Boolean(selectedAgentPerformanceName), staleTime: 30_000, refetchInterval: 60_000 },
   );
   const rootMessages = useMemo(() => (channelMessages as ChannelMessage[]).filter((message) => !message.threadParentId), [channelMessages]);
+  const roomRootMessages = useMemo(() => roomMessages.filter((message) => !message.threadParentId), [roomMessages]);
+  const roomMessageIds = useMemo(() => new Set(roomRootMessages.map((message) => message.id)), [roomRootMessages]);
   const pendingRootMessages = useMemo(
-    () => pendingOutgoingMessages.filter((pending) => !rootMessages.some((persisted) => (
+    () => pendingOutgoingMessages.filter((pending) => ![...rootMessages, ...roomRootMessages].some((persisted) => (
       persisted.from === pending.from
       && persisted.role === pending.role
       && persisted.body === pending.body
       && persisted.mediaUrl === pending.mediaUrl
       && Math.abs(persisted.ts - pending.ts) < 15_000
     ))),
-    [pendingOutgoingMessages, rootMessages],
+    [pendingOutgoingMessages, rootMessages, roomRootMessages],
   );
   const rawCommandLeads = useMemo(() => {
     const parsedLeads = rootMessages.map(leadFromCommandMessage).filter((lead): lead is CommandLead => lead !== null);
@@ -1414,17 +1430,45 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
     () => rootMessages.filter(isServiceAlert).sort((left, right) => right.ts - left.ts),
     [rootMessages],
   );
+  const unroutedVisibleRootMessages = useMemo(
+    () => [...rootMessages, ...roomRootMessages, ...pendingRootMessages].filter((message) => !isHiddenCommandNotification(message) && !isServiceAlert(message)),
+    [pendingRootMessages, rootMessages, roomRootMessages],
+  );
+  // Board routing: ask the server which board each card and cleaner conversation is on. Saved answers come back at once
+  // (the AI sorts anything new afterwards, never holding the page); the previous answer stays on screen while it refreshes.
+  const routeInput = useMemo(
+    () => routeRequest(rootMessages.filter((message) => !isHiddenCommandNotification(message) && !isServiceAlert(message)), (teamSmsEvents as TeamSmsStreamEvent[]).map((event) => event.sessionId)),
+    [rootMessages, teamSmsEvents],
+  );
+  const routeItemCount = routeInput.messageIds.length + routeInput.teamSessionIds.length;
+  const boardRoutingQuery = trpc.opsChat.boardRouting.useQuery(routeInput, {
+    enabled: isAuthenticated && Boolean(boardKey) && !messagesLoading && routeItemCount > 0,
+    placeholderData: (previous) => previous, refetchInterval: 30_000, refetchIntervalInBackground: false, retry: 1, ...ownRequest,
+  });
+  const feedRoutes = boardKey ? (boardRoutingQuery.data?.refs ?? null) as FeedRoutes | null : null;
+  const routingFailed = boardRoutingQuery.isError && !boardRoutingQuery.data;
+  const routingPending = Boolean(boardKey) && routeItemCount > 0 && !feedRoutes && !routingFailed;
+  const feedLoading = messagesLoading || routingPending;
   const visibleRootMessages = useMemo(
-    () => [...rootMessages, ...pendingRootMessages].filter((message) => !isHiddenCommandNotification(message) && !isServiceAlert(message)),
-    [pendingRootMessages, rootMessages],
+    () => boardKey ? unroutedVisibleRootMessages.filter((message) => boardShowsMessage(boardKey, message, feedRoutes, roomMessageIds, routingFailed)) : unroutedVisibleRootMessages,
+    [boardKey, feedRoutes, roomMessageIds, routingFailed, unroutedVisibleRootMessages],
+  );
+  const visibleTeamSmsEvents = useMemo(
+    () => boardKey ? (teamSmsEvents as TeamSmsStreamEvent[]).filter((event) => boardShowsTeamEvent(boardKey, event.sessionId, feedRoutes, routingFailed)) : teamSmsEvents as TeamSmsStreamEvent[],
+    [boardKey, feedRoutes, routingFailed, teamSmsEvents],
   );
   const commandTimeline = useMemo<CommandTimelineEntry[]>(
     () => [
       ...visibleRootMessages.map((message) => ({ kind: "internal" as const, id: `channel-${message.id}`, ts: message.ts, message })),
-      ...(teamSmsEvents as TeamSmsStreamEvent[]).map((event) => ({ kind: "team-sms" as const, id: `team-sms-${event.id}`, ts: event.ts, event })),
+      ...visibleTeamSmsEvents.map((event) => ({ kind: "team-sms" as const, id: `team-sms-${event.id}`, ts: event.ts, event })),
     ].sort((left, right) => left.ts - right.ts || left.id.localeCompare(right.id)),
-    [teamSmsEvents, visibleRootMessages],
+    [visibleTeamSmsEvents, visibleRootMessages],
   );
+  // One set of routing controls per conversation, under its newest item on this board.
+  const routeControlIds = useMemo(() => boardKey ? newestOfEachConversation(commandTimeline.map((entry) => ({
+    id: entry.id,
+    route: entry.kind === "internal" ? routeFor(feedRoutes, { kind: "message", id: entry.message.id }) : routeFor(feedRoutes, { kind: "team", sessionId: entry.event.sessionId }),
+  }))) : null, [boardKey, commandTimeline, feedRoutes]);
   const latestTimelineTimestamp = commandTimeline.at(-1)?.ts ?? 0;
   const effectiveMentionNames = useMemo(() => new Set([callerName, profile?.name].filter((name): name is string => Boolean(name))), [callerName, profile?.name]);
   const mentionPattern = useMemo(() => {
@@ -1459,6 +1503,14 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setNotice(""), 3000);
   }, []);
+  // Board routing: Resolve / choose a board (Command Chat) or Send to Command Chat (other boards), under each
+  // conversation's newest item on a Baseboard board.
+  const renderRoute = useCallback((entry: CommandTimelineEntry) => {
+    if (!boardKey || !routeControlIds?.has(entry.id)) return null;
+    const route = entry.kind === "internal" ? routeFor(feedRoutes, { kind: "message", id: entry.message.id }) : routeFor(feedRoutes, { kind: "team", sessionId: entry.event.sessionId });
+    const control = routeControl(boardKey, route);
+    return control ? <BoardRouteStrip control={control} onNotice={showNotice} /> : null;
+  }, [boardKey, feedRoutes, routeControlIds, showNotice]);
   // Leads Phase A: a short notice when a lead texts back or calls in and nobody has answered (once per moment, not on page load).
   const seenLeadMoments = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -1535,12 +1587,13 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
   const unreadAnchorSetRef = useRef(false);
   // Where you stopped reading is fixed once, when the channel first loads, so the line doesn't move while you read.
   useEffect(() => {
-    if (unreadAnchorSetRef.current || !commandReadState || !chatIdentity || messagesLoading) return;
+    // Department boards keep their own read position (the sidebar number); the "New messages" line is Command Chat's.
+    if (roomChannel || unreadAnchorSetRef.current || !commandReadState || !chatIdentity || feedLoading) return;
     unreadAnchorSetRef.current = true;
     const anchor = firstUnreadMessageId(visibleRootMessages.filter((message) => message.id > 0).map((message) => ({ id: message.id, mine: isMyChatName(message.from, chatIdentity) })), commandReadState.lastReadMessageId);
     setUnreadAnchorId(anchor);
     setJumpUnreadOpen(anchor !== null);
-  }, [chatIdentity, commandReadState, messagesLoading, visibleRootMessages]);
+  }, [chatIdentity, commandReadState, feedLoading, roomChannel, visibleRootMessages]);
   const unreadSinceCount = useMemo(() => unreadAnchorId === null ? 0 : visibleRootMessages.filter((message) => message.id >= unreadAnchorId && !isMyChatName(message.from, chatIdentity)).length, [chatIdentity, unreadAnchorId, visibleRootMessages]);
   const jumpToUnread = useCallback(() => {
     setJumpUnreadOpen(false);
@@ -1559,15 +1612,21 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
     return () => stream.removeEventListener("scroll", hideWhenSeen);
   }, [jumpUnreadOpen]);
   // Your read position moves forward only while the channel is on screen and scrolled to the newest message.
-  const latestRootId = useMemo(() => rootMessages.reduce((highest, message) => Math.max(highest, message.id), 0), [rootMessages]);
+  // On a department board, the newest item shown there (its own chat and the cards routed to it) moves that board's position.
+  const latestRootId = useMemo(() => (roomChannel ? visibleRootMessages : rootMessages).reduce((highest, message) => Math.max(highest, message.id), 0), [roomChannel, rootMessages, visibleRootMessages]);
   const markedCommandReadRef = useRef(0);
   const markCommandReadAsync = markCommandRead.mutateAsync;
+  const markBoardRead = trpc.opsChat.markBoardRead.useMutation({ onSuccess: () => { void utils.opsChat.boardUnreadCounts.invalidate(); } });
+  const markBoardReadAsync = markBoardRead.mutateAsync;
   const markCommandReadIfSeen = useCallback(() => {
     if (!chatIdentity || !latestRootId || latestRootId <= markedCommandReadRef.current) return;
     if (document.visibilityState !== "visible" || !document.hasFocus() || !centerFeedNearBottomRef.current) return;
     markedCommandReadRef.current = latestRootId;
-    void markCommandReadAsync({ lastMessageId: latestRootId }).catch(() => { markedCommandReadRef.current = 0; });
-  }, [chatIdentity, latestRootId, markCommandReadAsync]);
+    const saved = roomChannel
+      ? markBoardReadAsync({ channel: roomChannel as Parameters<typeof markBoardReadAsync>[0]["channel"], lastMessageId: latestRootId })
+      : markCommandReadAsync({ lastMessageId: latestRootId });
+    void saved.catch(() => { markedCommandReadRef.current = 0; });
+  }, [chatIdentity, latestRootId, markBoardReadAsync, markCommandReadAsync, roomChannel]);
   useEffect(() => {
     if (!backgroundReady) return;
     const soon = window.setTimeout(markCommandReadIfSeen, 1_500);
@@ -1583,14 +1642,14 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
   }, [backgroundReady, markCommandReadIfSeen]);
   // "Seen by" under your newest channel message (when it is one of the last ten).
   const commandSeenBy = useMemo(() => {
-    if (!chatIdentity || !commandReadState) return null;
+    if (roomChannel || !chatIdentity || !commandReadState) return null;
     const recent = visibleRootMessages.filter((message) => message.id > 0).slice(-10);
     const mine = [...recent].reverse().find((message) => isMyChatName(message.from, chatIdentity));
     if (!mine) return null;
     const names = commandReadState.readers.filter((reader) => reader.lastReadMessageId >= mine.id).map((reader) => reader.name);
     return names.length ? { messageId: mine.id, names } : null;
-  }, [chatIdentity, commandReadState, visibleRootMessages]);
-  const commandTypers = useTypers("command", backgroundReady);
+  }, [chatIdentity, commandReadState, roomChannel, visibleRootMessages]);
+  const commandTypers = useTypers(roomChannel ?? "command", backgroundReady);
   // Threads: opening one marks it read; "Seen by" under your newest reply; photos and files in replies.
   const [threadMedia, setThreadMedia] = useState<string[]>([]);
   const markThreadRead = trpc.opsChat.markRead.useMutation();
@@ -2139,7 +2198,7 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
   const conversationStream = <>
               {jumpUnreadOpen && unreadSinceCount > 0 && <JumpToUnread count={unreadSinceCount} onJump={jumpToUnread} onDismiss={() => setJumpUnreadOpen(false)} />}
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
-                <CommandTimelineFeed messagesLoading={messagesLoading} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} />
+                <CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} />
               </div>
               {incomingCommandMessage && <button type="button" className="ccc-live-new-command-message" onClick={dismissIncomingCommandMessage}><ChevronDown />New message from {incomingCommandMessage.from}</button>}
               <TypingLine typers={commandTypers} />
@@ -2147,6 +2206,8 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
   const quickActions = <div className="ccc-quick-actions"><AwayStatusControl status={(agentMe?.awayStatus ?? null) as AwayStatus} pending={setAwayStatusMutation.isPending} onSetStatus={setAwayStatus} /><button type="button" onClick={() => setShowNewMessage(true)}><Plus />Start new SMS</button><button type="button" onClick={() => setModal("issue")}><AlertTriangle />Open issue</button><button type="button" onClick={() => setModal("reminder")}><CalendarClock />Set reminder</button><button type="button" onClick={() => setModal("pin")}><Pin />Pin a note</button><button type="button" onClick={() => setModal("booking")}><Sparkles />Announce booking</button><button type="button" onClick={() => showNotice("Use the dedicated SMS workspace for customer broadcasts.")}><Megaphone />Broadcast</button></div>;
   const commandComposer = (
               <CommandComposer
+                channelKey={roomChannel ?? "command"}
+                {...(roomChannel ? { placeholder: roomPlaceholder(boardLabel(roomChannel)) } : {})}
                 authorName={profile?.name || callerName}
                 mentionNames={mentionNames}
                 photoMap={photoMap}
@@ -2233,7 +2294,7 @@ export default function CommandChatExactLive({ layout = "full" }: { layout?: "fu
   if (layout === "board") return <CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
     headerMetrics={headerMetrics} utilityExtras={boardUtility} utilitySearch={boardSearch} presenceFaces={presenceFaces} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
-    unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} />;
+    unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} />;
 
   return (
     <ClaudeCustomerTasksProvider callerId={String(agentMe.id)} onOpenConversation={openSmsDrawerFromTask}>
@@ -2686,8 +2747,10 @@ function isPlainChatMessage(message: ChannelMessage) {
     && !callHandoffFromMessage(message);
 }
 
-const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
+const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, renderRoute, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
   messagesLoading: boolean;
+  /** Baseboard boards only: routing controls under a conversation's newest item. */
+  renderRoute?: (entry: CommandTimelineEntry) => ReactNode;
   unreadAnchorId: number | null;
   seenBy: { messageId: number; names: string[] } | null;
   timeline: CommandTimelineEntry[];
@@ -2718,7 +2781,7 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
     if (!isPlainChatMessage(previous.message) || !isPlainChatMessage(entry.message)) continue;
     if (groupsWithPrevious(previous.message, entry.message)) groupedIds.add(entry.message.id);
   }
-  return <>{timeline.map((entry) => entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}</Fragment> : <TeamSmsFeedMessage key={entry.id} event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />)}</>;
+  return <>{timeline.map((entry) => entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}{renderRoute?.(entry)}</Fragment> : <Fragment key={entry.id}><TeamSmsFeedMessage event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />{renderRoute?.(entry)}</Fragment>)}</>;
 });
 
 
@@ -2787,6 +2850,8 @@ function AwayStatusControl({
 }
 
 const CommandComposer = memo(function CommandComposer({
+  channelKey = "command",
+  placeholder = "Message the command channel…",
   authorName,
   mentionNames,
   photoMap,
@@ -2796,6 +2861,9 @@ const CommandComposer = memo(function CommandComposer({
   onOutgoingFailure,
   onNotice,
 }: {
+  /** The chat this typing box posts to: Command Chat, or a Baseboard department board's own chat. */
+  channelKey?: string;
+  placeholder?: string;
   authorName: string;
   mentionNames: string[];
   photoMap: Record<string, string | null>;
@@ -2826,7 +2894,7 @@ const CommandComposer = memo(function CommandComposer({
   const uploadPhoto = trpc.opsChat.uploadOpsPhoto.useMutation({ onError: () => onNotice("Photo upload failed. Please try again.") });
   // Command Chat part 2 (owner-approved 2026-12-12): files next to photos, and "Typing…" for the others.
   const uploadFile = trpc.opsChat.uploadChatFile.useMutation({ onError: (error) => onNotice(error.message || "File upload failed. Please try again.") });
-  const typing = useTypingSender("command");
+  const typing = useTypingSender(channelKey);
   const typingTyped = typing.typed;
   const typingStop = typing.stop;
   const transcribeVoice = trpc.opsChat.transcribeVoiceNote.useMutation({
@@ -2930,7 +2998,7 @@ const CommandComposer = memo(function CommandComposer({
     setDraft("");
     setAttachmentUrls([]);
     sendMessage.mutate({
-      channel: "command",
+      channel: channelKey,
       body: localMessage.body,
       authorName,
       authorRole: "office",
@@ -2941,7 +3009,7 @@ const CommandComposer = memo(function CommandComposer({
     }, {
       onSuccess: () => {
         if (sentReplyTarget) onClearReplyTarget(sentReplyTarget.id);
-        void utils.opsChat.listChannelMessages.invalidate({ channel: "command" });
+        void utils.opsChat.listChannelMessages.invalidate({ channel: channelKey });
         void utils.opsChat.getChannelCounts.invalidate();
       },
       onError: () => {
@@ -2950,7 +3018,7 @@ const CommandComposer = memo(function CommandComposer({
         setAttachmentUrls((current) => current.length ? current : sentAttachments);
       },
     });
-  }, [attachmentUrls, authorName, draft, onClearReplyTarget, onOptimisticMessage, onOutgoingFailure, replyTarget, sendMessage, typingStop, utils]);
+  }, [attachmentUrls, authorName, channelKey, draft, onClearReplyTarget, onOptimisticMessage, onOutgoingFailure, replyTarget, sendMessage, typingStop, utils]);
 
   const stageImage = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
     const image = event.target.files?.[0];
@@ -3011,7 +3079,7 @@ const CommandComposer = memo(function CommandComposer({
     <div className="ccc-live-composer-body">
       {replyTarget && <div className="ccc-live-reply-preview"><span><MessageSquare /></span><div><strong>Replying to @{replyTarget.author}</strong><p>{replyTarget.body}</p></div><button type="button" onClick={cancelReply} aria-label="Cancel quoted reply"><X /></button></div>}
       {attachmentUrls.length > 0 && <div className="ccc-live-attachments">{attachmentUrls.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => setAttachmentUrls((urls) => urls.filter((item) => item !== url))} />)}</div>}
-      <textarea ref={composerRef} value={draft} onChange={(event) => updateMentionQuery(event.target.value, event.target.selectionStart ?? event.target.value.length)} onKeyDown={(event) => { if (mentionQuery !== null && mentionSuggestions.length > 0) { if (event.key === "ArrowDown") { event.preventDefault(); setMentionIndex((index) => Math.min(index + 1, mentionSuggestions.length - 1)); return; } if (event.key === "ArrowUp") { event.preventDefault(); setMentionIndex((index) => Math.max(index - 1, 0)); return; } if (event.key === "Tab") { event.preventDefault(); selectMention(mentionSuggestions[mentionIndex]); return; } if (event.key === "Escape") { event.preventDefault(); setMentionQuery(null); return; } } if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); setMentionQuery(null); submitMessage(); } }} placeholder={recording ? "Recording voice note…" : "Message the command channel…"} />
+      <textarea ref={composerRef} value={draft} onChange={(event) => updateMentionQuery(event.target.value, event.target.selectionStart ?? event.target.value.length)} onKeyDown={(event) => { if (mentionQuery !== null && mentionSuggestions.length > 0) { if (event.key === "ArrowDown") { event.preventDefault(); setMentionIndex((index) => Math.min(index + 1, mentionSuggestions.length - 1)); return; } if (event.key === "ArrowUp") { event.preventDefault(); setMentionIndex((index) => Math.max(index - 1, 0)); return; } if (event.key === "Tab") { event.preventDefault(); selectMention(mentionSuggestions[mentionIndex]); return; } if (event.key === "Escape") { event.preventDefault(); setMentionQuery(null); return; } } if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); setMentionQuery(null); submitMessage(); } }} placeholder={recording ? "Recording voice note…" : placeholder} />
       <div className="ccc-composer-tools"><span><button type="button" aria-label="Attach photo or file" disabled={uploadPhoto.isPending || uploadFile.isPending} onClick={() => fileInputRef.current?.click()}>{uploadPhoto.isPending || uploadFile.isPending ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><button type="button" aria-label={recording ? "Stop voice recording" : "Record voice note"} disabled={transcribeVoice.isPending} onClick={() => void toggleRecording()}>{recording ? <span className="ccc-live-recording" /> : transcribeVoice.isPending ? <Loader2 className="animate-spin" /> : <Mic />}</button><button type="button" aria-label="Add check mark" onClick={() => setDraft((value) => `${value}${value ? " " : ""}✅`)}><Check /></button></span><button type="button" className="ccc-send" disabled={sendMessage.isPending || (!draft.trim() && !attachmentUrls.length)} onClick={submitMessage}>{sendMessage.isPending ? <Loader2 className="animate-spin" /> : <Send />}Send</button></div>
     </div>
     <input ref={fileInputRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => void stageImage(event)} />

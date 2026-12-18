@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "table": "conversation_boards",
+  "columns": [
+    { "name": "id", "columnType": "bigint", "nullable": false, "autoIncrement": true },
+    { "name": "conversationKey", "columnType": "varchar(191)", "nullable": false },
+    { "name": "board", "columnType": "varchar(32)", "nullable": false },
+    { "name": "decidedBy", "columnType": "varchar(16)", "nullable": false },
+    { "name": "reason", "columnType": "varchar(255)", "nullable": true },
+    { "name": "lastItemAtMs", "columnType": "bigint unsigned", "nullable": false },
+    { "name": "escalatedAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "escalatedBy", "columnType": "varchar(64)", "nullable": true },
+    { "name": "escalationReason", "columnType": "varchar(255)", "nullable": true },
+    { "name": "resolvedAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "resolvedBy", "columnType": "varchar(64)", "nullable": true },
+    { "name": "createdAtMs", "columnType": "bigint unsigned", "nullable": false },
+    { "name": "updatedAtMs", "columnType": "bigint unsigned", "nullable": false }
+  ],
+  "indexes": [
+    { "name": "PRIMARY", "columns": ["id"], "unique": true },
+    { "name": "uq_cb_conversation", "columns": ["conversationKey"], "unique": true },
+    { "name": "idx_cb_board", "columns": ["board", "updatedAtMs"], "unique": false },
+    { "name": "idx_cb_escalated", "columns": ["escalatedAtMs"], "unique": false }
+  ]
+}

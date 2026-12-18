@@ -212,7 +212,7 @@ describe("\"New messages\" and \"Jump to unread\"", () => {
     expect(html(React.createElement(extras.JumpToUnread, { count: 4, onJump: vi.fn(), onDismiss: vi.fn() }))).toContain("4 new messages · Jump to unread");
   });
   it("fixes the line once, moves your read position only while you can see the newest message, and clears it when you send", () => {
-    expect(page).toContain("if (unreadAnchorSetRef.current || !commandReadState || !chatIdentity || messagesLoading) return;");
+    expect(page).toContain("if (roomChannel || unreadAnchorSetRef.current || !commandReadState || !chatIdentity || feedLoading) return;");
     expect(page).toContain('if (document.visibilityState !== "visible" || !document.hasFocus() || !centerFeedNearBottomRef.current) return;');
     expect(page).toContain("{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message}");
     const addPending = page.slice(page.indexOf("const addPendingOutgoingMessage = useCallback"), page.indexOf("const restoreFailedOutgoingMessage"));

@@ -68,7 +68,7 @@ describe("board list and server", () => {
     expect(Object.keys(starts)).toEqual([...COUNTED_BOARD_CHANNELS]);
   });
 
-  it("returns a number for every board, reading only, and stops counting just past 99", async () => {
+  it("returns a number for every board and stops counting just past 99 (falls back to per-channel numbers if routing can't be read)", async () => {
     const limits: number[] = [];
     let selects = 0;
     let call = 0;
@@ -103,7 +103,7 @@ describe("board list and server", () => {
     // Unchanged: Command Chat's own read marker and the old per-channel counts.
     expect(router).toContain("return slackChat.markChannelRead(db, identity, input);");
     expect(router).toContain('const channels = ["urgent", "dispatch", "general", "cleaners"] as const;');
-    // Counts only main messages written by someone else; never writes.
+    // Counts only main messages written by someone else; writes nothing itself (routing saves first boards, see boardRouting.test.ts).
     expect(source).toContain("isNull(opsChatMessages.threadParentId)");
     expect(source).toContain("notInArray(sql`LOWER(${opsChatMessages.authorName})`, myNames)");
     expect(source).not.toMatch(/\.(insert|update|delete)\(/);
@@ -141,15 +141,22 @@ describe("board page helpers", () => {
 
 describe("board page", async () => {
   const { default: BaseboardRoom } = await import("../client/src/pages/BaseboardRoom");
-  const html = renderToStaticMarkup(React.createElement(BaseboardRoom, { params: { key: "sales" } }));
-  const text = html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+  const page = read("client/src/pages/BaseboardRoom.tsx");
+  const layout = read("client/src/baseboard/CommandBoardLayout.tsx");
+  const chat = read("client/src/pages/CommandChatExactLive.tsx");
+
+  it("each board is the Command Chat board page with its own key (board routing, owner-approved 2026-12-18)", () => {
+    expect(page).toContain('return <CommandChatExactLive key={room.key} layout="board" board={room.key} />;');
+    expect(chat).toContain('const boardKey = layout === "board" ? (board ?? COMMAND_BOARD_KEY) : null;');
+  });
 
   it("has the board's name and its own three AI teammates at the top", () => {
-    expect(html).toContain('aria-label="Sales board"');
-    expect(html).toMatch(/<div class="bb-board-pill"><strong>Sales<\/strong><small>Rafael · Scarlett · Bloom<\/small><\/div>/);
-    expect((html.match(/class="bb-roomface"/g) ?? []).length).toBe(3);
-    for (const name of ["Rafael", "Scarlett", "Bloom"]) expect(html).toContain(`alt="${name}"`);
-    expect(html).toContain('title="Rafael · Sales lead"');
+    expect(layout).toContain('aria-label={room ? `${room.label} board` : "MIB Command board"}');
+    expect(layout).toContain('<span key={member.name} className="bb-roomface" title={`${member.name} · ${member.role}`}>');
+    expect(layout).toContain('<img src={member.photo} alt={member.name} />');
+    expect(layout).toContain('<strong>{room.label}</strong>');
+    expect(layout).toContain('<small>{team.map((member) => member.name).join(" · ")}</small>');
+    expect(layout).toContain('activeBoard={room?.key ?? "command"}');
   });
 
   it("every board has its own team of three; Same day operations keeps Maya, Felix and Mabel", () => {
@@ -176,28 +183,18 @@ describe("board page", async () => {
     expect(photoByName.size).toBe(19);
   });
 
-  it("shows the board's messages from its own channel, with photos where known", () => {
-    expect(calls.find((call) => call.name === "opsChat.listChannelMessages")?.input).toEqual({ channel: "sales" });
-    expect(text).toContain("Yesterday's note");
-    expect(text).toContain("Right after");
-    expect(text).toContain("Invented AI note");
-    expect(text).not.toContain("A reply in a thread");
-    expect(html).toContain('src="https://example.com/avery.jpg"');
-    expect(html).toContain('class="bb-roommsg is-grouped"');
+  it("shows the board's own team chat next to its cards, and types and sends into the board's own channel", () => {
+    expect(chat).toContain('{ channel: roomChannel ?? "command" },\n    { enabled: isAuthenticated && Boolean(roomChannel), refetchInterval: 8_000');
+    expect(chat).toContain('channelKey={roomChannel ?? "command"}');
+    expect(chat).toContain("{...(roomChannel ? { placeholder: roomPlaceholder(boardLabel(roomChannel)) } : {})}");
+    expect(chat).toContain("channel: channelKey,\n      body: localMessage.body,");
+    expect(chat).toContain("const typing = useTypingSender(channelKey);");
+    expect(chat).toContain('const commandTypers = useTypers(roomChannel ?? "command", backgroundReady);');
   });
 
-  it("is highlighted in the sidebar with its new-message number, and has a typing box", () => {
-    expect(html).toMatch(/href="\/admin\/boards\/sales" class="bb-room has-unread is-active" aria-current="page">.*?<span class="bb-room-unread">2<\/span>/);
-    expect(html).toMatch(/href="\/admin\/boards\/payments" class="bb-room has-unread">.*?<span class="bb-room-unread">7<\/span>/);
-    expect(html).toContain('placeholder="Message Sales"');
-    expect(html).toContain('class="bb-roomsend"');
-  });
-
-  it("sends with the existing send, marks the board read, and nothing else", () => {
-    const page = read("client/src/pages/BaseboardRoom.tsx");
-    expect(page).toContain('send.mutate({ channel: room.key, body, authorName: myName || "MIB Team", authorRole: "office" })');
-    expect(page).toContain('event.key === "Enter" && !event.shiftKey');
-    expect(new Set(mutations)).toEqual(new Set(["agents.logout", "opsChat.markAllActiveThreadsRead", "opsChat.markBoardRead", "opsChat.sendMessage"]));
+  it("marks the board read (its sidebar number) instead of Command Chat's position", () => {
+    expect(chat).toContain("markBoardReadAsync({ channel: roomChannel as Parameters<typeof markBoardReadAsync>[0][\"channel\"], lastMessageId: latestRootId })");
+    expect(chat).toContain(": markCommandReadAsync({ lastMessageId: latestRootId });");
   });
 
   it("an unknown board says so instead of breaking", () => {
