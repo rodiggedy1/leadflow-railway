@@ -518,3 +518,20 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message .ccc-live-quoted-reply b::before { content: "↩ "; color: #8a8a85; font-weight: 400; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message p mark.ccc-live-mention { padding: 0 3px; background: #edf4f0; font-weight: 600; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message .ccc-live-hover-tools { top: -16px !important; right: 12px !important; }
+
+/* Board routing (owner-approved 2026-12-18): the small line under a conversation's newest card. Command Chat:
+   "Escalated by … · Resolve" or "Not sorted yet" with a board to choose; other boards: "Send to Command Chat". */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 10px 54px; color: #6b6b66; font-size: 13px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-text { min-width: 0; overflow-wrap: anywhere; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-text b { color: #3a3b37; font-weight: 600; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route.is-escalated { padding: 6px 10px; border: 1px solid #f0d9b5; border-radius: 10px; background: #fdf7ec; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route.is-escalated .bb-route-text b { color: #8a5a12; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route.is-unsorted { padding: 6px 10px; border: 1px solid #e5e5e1; border-radius: 10px; background: #f7f7f4; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-btn { height: 28px; padding: 0 12px; border: 1px solid #315a49; border-radius: 999px; background: #315a49; color: #ffffff; font-size: 12px; font-weight: 600; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-btn:disabled { border-color: #c9d3ce; background: #c9d3ce; cursor: default; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-link { border: 0; padding: 0; background: none; color: #315a49; font-size: 12px; font-weight: 600; cursor: pointer; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-link:hover { text-decoration: underline; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-select { height: 28px; padding: 0 8px; border: 1px solid #dcdcd7; border-radius: 8px; background: #ffffff; color: #242522; font-size: 12px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-input { flex: 1 1 220px; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid #dcdcd7; border-radius: 8px; background: #ffffff; color: #242522; font-size: 13px; outline: 0; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-route-input:focus { border-color: #315a49; }
+@media (max-width: 720px) { .bb-root .bb-board.ccc-live.ccc-widget-app .bb-route { margin-left: 0; } }
