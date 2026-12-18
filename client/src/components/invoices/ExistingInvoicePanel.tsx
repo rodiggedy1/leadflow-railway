@@ -4,12 +4,12 @@ import "./existing-invoice-panel.css";
 
 export type ExistingInvoiceRequest = <T>(path: string, method?: string, body?: unknown, signal?: AbortSignal) => Promise<T>;
 const money = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
-const day = (value: string) => {
+export const day = (value: string) => {
   const date = new Date(`${value}T12:00:00Z`);
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
     ? date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "Date needs review";
 };
-const statusLabel = (status: PayableInvoice["status"]) => ({ open: "Open invoice", partially_paid: "Partially paid", paid: "Paid", void: "Voided", payment_review: "Payment under review" }[status] || "Needs review");
+export const statusLabel = (status: PayableInvoice["status"]) => ({ open: "Open invoice", partially_paid: "Partially paid", paid: "Paid", void: "Voided", payment_review: "Payment under review" }[status] || "Needs review");
 
 /** Only the server's opaque customer path on the current configured origin. */
 export function existingInvoicePublicUrl(value: string, origin: string): string | null {
@@ -29,8 +29,8 @@ export function existingInvoiceAmounts(invoice: PayableInvoice) {
     return { amountCents, paidCents, balanceCents };
   } catch { return null; }
 }
-const editable = (invoice: PayableInvoice) => (invoice.status === "open" || invoice.status === "partially_paid") && !invoice.activeAttemptId;
-const eligibleLine = (row: PayableInvoice["lines"][number]) => Number.isSafeInteger(row.id) && row.id > 0 && row.paidCents === 0 && row.amountCents > 0;
+export const editable = (invoice: PayableInvoice) => (invoice.status === "open" || invoice.status === "partially_paid") && !invoice.activeAttemptId;
+export const eligibleLine = (row: PayableInvoice["lines"][number]) => Number.isSafeInteger(row.id) && row.id > 0 && row.paidCents === 0 && row.amountCents > 0;
 
 export default function ExistingInvoicePanel({ request, onCreateNew }: { request: ExistingInvoiceRequest; onCreateNew: () => void }) {
   const [search, setSearch] = useState("");

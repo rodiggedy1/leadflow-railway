@@ -11,7 +11,7 @@ const PAGE = read("client/src/pages/BaseboardPayroll.tsx");
 const OLD = read("client/src/pages/PayrollSummaryExactLive.tsx");
 const RULES = read("client/src/baseboard/payrollBoard.ts");
 const PARITY = read("docs/claude/baseboard/PARITY.md");
-const PAYROLL_SECTION = PARITY.slice(PARITY.indexOf("## Payroll ("));
+const PAYROLL_SECTION = PARITY.slice(PARITY.indexOf("## Payroll ("), PARITY.indexOf("## Invoices ("));
 
 // Lines that must be word-for-word the same on both pages, so both run the same code.
 const SAME = {

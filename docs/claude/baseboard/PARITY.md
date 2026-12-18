@@ -356,3 +356,54 @@ The prototype's "Approve reviewed payroll", "Approve payout", "Save adjustment" 
 Needs review / Approved / Paid tabs were demo-only: LeadFlow has no payroll approval or payment records behind them, and
 building them would need new database tables. Payroll adjustments stay where they are made today (the final-payout
 ledger), and this page shows them.
+
+## Invoices (`/admin/invoices-board`)
+
+**Replaces:** the invoice workspace the sidebar used to open (`/admin/invoices/collect`, `InvoiceCollection.tsx` and
+`components/invoices/ExistingInvoicePanel.tsx`). The sidebar's Invoices link now opens this page. The old workspace and
+the invoice templates page (`/admin/invoices`) are unchanged and still work; both are linked from the new page.
+**Data:** the same payable-invoice API (`/api/payable-invoices/admin/*`) with the same request bodies. The list and the
+invoice popup use the saved-invoice calls (`existing/search`, `existing/:id`, `existing/:id/mark-paid`). The
+**Group invoice** popup is the old "One invoice. Every service date." builder (`lookup`, `mark-paid`, `issue`,
+`:id/send`), so it creates the same customer page where the customer pays one date, several dates or all of them in one
+Stripe checkout. The saved-invoice helpers are imported from `ExistingInvoicePanel.tsx`. The builder's money, date and
+request helpers are word-for-word copies in `baseboard/invoiceApi.ts`, because `InvoiceCollection.tsx` is frozen by its own
+tests (`payableInvoiceExistingUi.test.ts`); the parity test fails if a copy stops matching the original.
+**New on the server (read-only):** `POST /admin/clients/search` finds clients by name in LeadFlow jobs and bookings and
+returns each client's phone and email, which then go through the unchanged `lookup` step. Admin login and the same-site
+check apply, as for every other invoice action. No database changes.
+**Tests:**
+- `server/baseboardInvoicesParity.test.ts`
+- `server/baseboardInvoices.test.ts`: route, sidebar link, status/tab/number-card rules, date shortcuts, the name search
+  (grouping, read-only SQL, admin and same-site checks), styles kept inside Baseboard.
+
+In this section "Kept" means: on the old invoice workspace and still on the new page. "Added" means new on this page.
+
+| Function | Status |
+|---|---|
+| Find saved invoices by invoice number, client name, phone or email (blank shows recent) | Kept |
+| Load more invoices | Kept |
+| Open a saved invoice: lines, service period, due date, totals and status | Kept |
+| Saved invoice: mark fully unpaid lines as already paid, with confirmation | Kept |
+| Saved invoice: read-only notes for paid, void, under review or checkout in progress | Kept |
+| Saved invoice: refresh, open customer page and copy invoice link | Kept |
+| New invoice: find the client's bookings by phone or email and a from–to service-date period | Kept |
+| New invoice: review service dates (paid, unpaid and needs-review reasons) | Kept |
+| New invoice: mark services already paid before invoicing, with confirmation | Kept |
+| New invoice: totals, payment due date and the secure-payments check | Kept |
+| New invoice: create the invoice page (customer pays one date or all dates through Stripe) | Kept |
+| New invoice: open customer page, copy invoice link and download PDF | Kept |
+| New invoice: send the invoice to the verified billing email, with confirmation | Kept |
+| Invoice templates page | Kept |
+| Group invoice popup: find the client by name, then choose the dates as a separate step | Added |
+| Date shortcuts: this month, last month, last 3 months | Added |
+| Number cards: outstanding, overdue, paid and under review | Added |
+| Status tabs and instant search box | Added |
+| Saved invoice: download PDF | Added |
+
+### Not built
+
+The prototype's "Save draft", "Void", "Mark paid" (for a whole invoice) and "Send reminder" buttons were demo-only.
+LeadFlow invoices have no draft or void step and no reminder email, and adding them would change customer
+communications or need new database fields, so they are not built. Paid lines are recorded with the existing
+"already paid" step above.

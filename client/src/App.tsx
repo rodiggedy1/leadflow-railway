@@ -72,6 +72,8 @@ const BaseboardBookings = lazy(() => import("./pages/BaseboardBookings"));
 // Baseboard Payroll (owner, 2026-12-17): the prototype's Payroll page with the live Payroll Summary's functions.
 // /admin/payroll-summary-live and /admin/payroll-summary are unchanged.
 const BaseboardPayroll = lazy(() => import("./pages/BaseboardPayroll"));
+// Baseboard Invoices (owner, 2026-12-17): prototype design + Group invoice popup; /admin/invoices/collect and /admin/invoices are unchanged.
+const BaseboardInvoices = lazy(() => import("./pages/BaseboardInvoices"));
 const LeadNurturing = lazy(() => import("./pages/LeadNurturing"));
 const EmailInbox = lazy(() => import("./pages/EmailInbox"));
 const SenderPoliciesPage = lazy(() => import("./pages/SenderPoliciesPage"));
@@ -341,6 +343,7 @@ function Router() {
         <Route path={"/admin/schedule-board"} component={BaseboardSchedule} />
         <Route path={"/admin/bookings-board"} component={BaseboardBookings} />
         <Route path={"/admin/payroll-board"} component={BaseboardPayroll} />
+        <Route path={"/admin/invoices-board"} component={AdminBaseboardInvoicesRoute} />
         <Route path={"/admin/lead-nurturing"} component={LeadNurturing} />
         <Route path={"/admin/inbox"} component={EmailInbox} />
         <Route path={"/admin/inbox/sender-policies"} component={SenderPoliciesPage} />
@@ -371,6 +374,11 @@ function Router() {
   );
 }
 
+// A named route component, so the page (and an open Group invoice popup) is not re-created when the app re-renders.
+function AdminBaseboardInvoicesRoute() {
+  return <AdminPageGuard pageId="invoices"><BaseboardInvoices /></AdminPageGuard>;
+}
+
 function isDayBoardExactLiveRoute(location: string) {
   const isCommandChatWorkspace = location === "/admin/command-chat";
   const isOperationsDashboardWorkspace = location === "/admin/dashboard" || location === "/admin/team-leaderboard";
@@ -388,7 +396,7 @@ function PollingInstrumentation() {
 function DayBoardSafePollingInstrumentation() {
   const [location] = useLocation();
   if (location === "/team-leaderboard") return null;
-  if (location.startsWith("/invoice/") || location === "/admin/invoices/collect") return null;
+  if (location.startsWith("/invoice/") || location === "/admin/invoices/collect" || location === "/admin/invoices-board") return null;
   if (location === "/admin/customer-intelligence") return null;
   if (isDayBoardExactLiveRoute(location)) return null;
   return <PollingInstrumentation />;
@@ -397,7 +405,7 @@ function DayBoardSafePollingInstrumentation() {
 function DayBoardSafeRuntimeWatchers() {
   const [location] = useLocation();
   if (location === "/team-leaderboard") return null;
-  if (location.startsWith("/invoice/") || location === "/admin/invoices/collect") return null;
+  if (location.startsWith("/invoice/") || location === "/admin/invoices/collect" || location === "/admin/invoices-board") return null;
   if (location === "/admin/customer-intelligence") return null;
   if (isDayBoardExactLiveRoute(location)) return null;
   return <LeadAssignmentWatcher />;
