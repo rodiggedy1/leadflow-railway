@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BbShell } from "./BbShell";
-import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, useOpenCustomerTaskCount } from "@/components/ClaudeCustomerTasks";
+import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import { CommandChatSlackProvider } from "@/components/CommandChatSlack";
 import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
@@ -24,7 +24,6 @@ type Props = {
   utilityExtras: ReactNode;
   utilitySearch: ReactNode;
   presenceFaces: ReactNode;
-  serviceAlerts: ReactNode;
   conversationTop: ReactNode;
   conversationStream: ReactNode;
   quickActions: ReactNode;
@@ -76,13 +75,12 @@ function QuickActionMenu({ children }: { children: ReactNode }) {
 }
 
 function BoardBody(props: Props) {
-  const [tab, setTab] = useState<"conversation" | "tasks">("conversation");
-  const openTasks = useOpenCustomerTaskCount();
 
   return (
     <>
-      {/* Owner, 2026-12-18 ("let's fix the header"): Issues, AI Calls and team availability are in the top bar, whose
-          search icon opens this board's message search; the numbers row and the desktop-alerts switch are not shown. */}
+      {/* Owner, 2026-12-18 ("let's fix the header"): AI Calls and team availability are in the top bar, whose search icon
+          opens this board's message search; the numbers row, desktop-alerts switch, Alerts button and Tasks tab are not
+          shown (tasks are on the Tasks page, in the left menu and the top bar). */}
       <BbShell active={null} activeBoard="command" utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch} aside={props.sidePanel ? (
         <aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread or private message">
           <div className="ccc-command-panel ccc-right-panel ccc-right-panel-thread-open">{props.sidePanel}</div>
@@ -101,16 +99,12 @@ function BoardBody(props: Props) {
           </header>
           {/* Only a person's performance (opened by clicking a face) shows here; the other numbers are hidden in CSS. */}
           <div className="bb-board-metrics ccc-reference-chat-header">{props.headerMetrics}</div>
-          <nav className="bb-board-tabs" aria-label="Board views">
-            <button type="button" className={tab === "conversation" ? "is-active" : ""} aria-pressed={tab === "conversation"} onClick={() => setTab("conversation")}>Conversation</button>
-            <button type="button" className={tab === "tasks" ? "is-active" : ""} aria-pressed={tab === "tasks"} onClick={() => setTab("tasks")}>Tasks · {openTasks}</button>
-            <span className="bb-board-tabs-end">
-              {props.serviceAlerts}
-              {tab === "conversation" && props.unreadCount > 0 ? <button type="button" className="bb-board-jump" onClick={props.onJumpToUnread}>Jump to unread ↓</button> : null}
-            </span>
-          </nav>
-          {/* Both views stay mounted so switching tabs never loses the feed position, a draft or a task in progress. */}
-          <div className="bb-board-convo ccc-center-panel" hidden={tab !== "conversation"}>
+          {/* "Conversation" label on the left, subdued (owner, 2026-12-18); Jump to unread at the right when needed. */}
+          <div className="bb-board-tabs">
+            <span className="bb-board-tab is-active">Conversation</span>
+            {props.unreadCount > 0 ? <span className="bb-board-tabs-end"><button type="button" className="bb-board-jump" onClick={props.onJumpToUnread}>Jump to unread ↓</button></span> : null}
+          </div>
+          <div className="bb-board-convo ccc-center-panel">
             {props.conversationTop}
             <div className="ccc-day-divider bb-board-day"><span>Today</span></div>
             {props.conversationStream}
@@ -118,9 +112,6 @@ function BoardBody(props: Props) {
               <QuickActionMenu>{props.quickActions}</QuickActionMenu>
               {props.commandComposer}
             </div>
-          </div>
-          <div className="bb-board-tasks" hidden={tab !== "tasks"}>
-            <ClaudeCustomerTasksQueue />
           </div>
         </section>
       </BbShell>

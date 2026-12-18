@@ -66,6 +66,8 @@ function load(react = React, trpc: unknown = {}): Ui {
       if (id === "@shared/claudeCustomerTasks") return contract;
       if (id === "@/components/ui/dialog") return { Dialog: dialog, DialogContent: div, DialogDescription: div, DialogTitle: div };
       if (id.endsWith(".css")) return {};
+      // Light look for Baseboard pages: the default (dark) look returns no extra attribute.
+      if (id === "./taskPopupLook") return { useTaskPopupLook: () => ({}) };
       // Phase 1 booking-change panel: rendered and tested separately (claudeBookingChangePanelUi.test.ts).
       if (id === "./ClaudeBookingChangePanel") return { ClaudeBookingChangePanel: () => null, useBookingChange: () => ({ data: null }), bookingChangeStatus: () => null, bookingChangeHistory: () => [], useManualBookingChange: () => null, manualBookingStatus: () => null, ManualBookingNotice: () => null };
       throw new Error(`Unexpected customer task UI import: ${id}`);

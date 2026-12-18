@@ -7,7 +7,6 @@ import { NAV_ENTRIES } from "@/components/AdminHeader";
 import { BbIcon } from "./BbIcon";
 import { easternIsoDate } from "./metricsToday";
 import { UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtility";
-import { CUSTOMERS_HREF } from "./utilityModel";
 import { PORTRAITS } from "./homeBriefing";
 import { TaskPopupLookContext } from "@/components/taskPopupLook";
 import {
@@ -188,8 +187,9 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
         <header className="bb-utility">
           {/* Prototype utility bar (owner, 2026-12-18): Customers page, Tasks page with the real open-task count,
               the Search side panel and the Notifications popover. */}
+          {/* Owner, 2026-12-18: "top icons should just be notifications, search, phone, team availability, and tasks";
+              Customers and Tasks are also in the left menu. */}
           {utilityExtras}
-          <a className="bb-iconbtn" href={CUSTOMERS_HREF} title="Customers" aria-label="Customers"><BbIcon name="customers" /></a>
           <UtilityTasksLink />
           {utilitySearch ?? <UtilitySearch />}
           <UtilityNotifications myName={myName} />

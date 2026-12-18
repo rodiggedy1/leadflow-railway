@@ -38,28 +38,31 @@ Command Chat's right-hand panel, or is new on the board.
 | Function | Status |
 |---|---|
 | Message feed with every card type (team messages, call cards, payment declined, Launch27 changes, customer reply confirmations, system alerts, Claude customer tasks, booking announcements, team SMS items) | Kept |
+| Call cards on the board in the prototype's plain style: caller, number, outcome, call type, date, time, length, summary, the recording (plain player) and "View transcript" (loaded when opened). Command Chat keeps its own call card | Kept |
+| Task cards on the board in the light look: finished-task rows ("Done by …") and Instinct cards as single white cards, each still opening the task popup | Kept |
 | On each message: react, reply with quote, start or open a thread, pin, edit and delete | Kept |
 | Thread pane: read and reply in a thread, react, edit and delete replies | Kept |
 | Private message pane (opens from search results and desktop alerts) | Kept |
 | Typing box: mentions, photos and files, reply-to quote, send | Kept |
 | Quick actions: away status, start new SMS, open issue, set reminder, pin a note, announce booking, broadcast | Kept |
-| Issues with the open count (opens the issue engine), in the top bar | Kept |
 | Team faces with presence, and each person's performance (today, this week, this month) | Kept |
 | Top bar: search team chat (the page's one search icon), AI Calls, team availability | Kept |
 | Pinned notes bar and search results | Kept |
 | Unread line, jump to unread, new-message button, who is typing, seen by | Kept |
 | Pop-ups: SMS conversation, lead details, email, all threads, photo viewer, super alert, lead booking amount, issue / reminder / pin / booking forms, issue engine, Madison, notices | Kept |
-| Service alerts | Added |
-| Claude customer tasks (Open, Mine, Done, claim, details, open conversation) in a Tasks tab with the open count | Added |
+| Claude customer tasks: task cards in the feed open the light task popup; the task list is the Tasks page (left menu and top bar, with the open count) | Kept |
 | Board pill: #mib-command with how many people and how many are online | Added |
 
 ### Taken off the board at the owner's request (2026-12-18: "let's fix the header ... I want it cleaner")
 
 Still on Command Chat, unchanged. On the board the numbers row is hidden (Threads count with the all-threads list,
-bookings today with its list, revenue today, next unread mention; mentions are in the bell), as is the desktop-alerts
-on/off switch (alerts keep their setting from Command Chat). Issues, AI Calls and team availability moved to the top
-bar, whose search icon opens the board's message search instead of the customer search. Team members without a
-photo are not shown in the faces row (the people count still includes them). Conversation / Tasks are centred.
+bookings today with its list, revenue today, Issues with the issue engine, next unread mention; mentions are in the
+bell), as are the desktop-alerts on/off switch (alerts keep their setting from Command Chat), the Alerts (service
+alerts) button and the Tasks tab (owner, 2026-12-18: "remove the brown alerts button", "remove the tasks from the
+boards", "remove issues icon"). New issues can still be opened from the board's "+" menu. AI Calls and team
+availability moved to the top bar, whose search icon opens the board's message search instead of the customer
+search. Team members without a photo are not shown in the faces row (the people count still includes them).
+"Conversation" stays as a subdued label on the left.
 
 ### Not on the board (still on Command Chat and the other Baseboard pages)
 

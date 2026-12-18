@@ -21,19 +21,19 @@ const FULL_RETURN = CHAT.slice(CHAT.indexOf("/>;", CHAT.indexOf("if (layout === 
 /** Each "Kept" or "Added" row of the board section of PARITY.md and the code that proves it reaches the board. */
 const CHECKLIST: Array<[string, Array<[string, string]>]> = [
   ["Message feed with every card type (team messages, call cards, payment declined, Launch27 changes, customer reply confirmations, system alerts, Claude customer tasks, booking announcements, team SMS items)", [[CHAT, "<CommandTimelineFeed messagesLoading={messagesLoading}"], [CHAT, "<IncomingCallHandoffCard"], [CHAT, "<LivePaymentRecoveryCard"], [CHAT, "<CompactPaymentRecoveryCard"], [CHAT, "Launch27ChangeCard"], [CHAT, "<ConfirmationReplyCard"], [CHAT, "<SystemAlertCard"], [CHAT, "<ClaudeCustomerTaskStreamCard"], [CHAT, "\"announce_booking\""], [CHAT, "<TeamSmsFeedMessage"], [LAYOUT, "{props.conversationStream}"]]],
+  ["Call cards on the board in the prototype's plain style: caller, number, outcome, call type, date, time, length, summary, the recording (plain player) and \"View transcript\" (loaded when opened). Command Chat keeps its own call card", [[CHAT, "<article className=\"bb-call-card\""], [CHAT, "<summary>View transcript</summary>"], [CHAT, "return <article className=\"ccc-voice-handoff\""]]],
+  ["Task cards on the board in the light look: finished-task rows (\"Done by …\") and Instinct cards as single white cards, each still opening the task popup", [[read("client/src/components/ClaudeCustomerTasks.tsx"), "{...look} data-task-id={task.id}"], [read("client/src/components/ClaudeCustomerTasks.tsx"), "<SlimDoneCard title={task.title} onOpen={open}"]]],
   ["On each message: react, reply with quote, start or open a thread, pin, edit and delete", [[CHAT, "<ReactionPicker"], [CHAT, "<PinMessageButton"], [CHAT, "<ChatMessageChangeTools"], [CHAT, "onThread={() => onOpenThread(entry.message.id)}"], [CHAT, "onReply={() => onReply(entry.message)}"], [CHAT, "onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction}"]]],
   ["Thread pane: read and reply in a thread, react, edit and delete replies", [[CHAT, "<ThreadPanel thread={threadDetail}"], [CHAT, "onSend={submitThreadReply}"], [CHAT, "<ChatMessageChangeTools message={changeable} scope=\"channel\""], [LAYOUT, "{props.sidePanel}"]]],
   ["Private message pane (opens from search results and desktop alerts)", [[CHAT, "const sidePanel = dmOpenKey ? <DirectMessagePanel"], [CHAT, "if (result.dmWithKey) { setLeftRailTab(\"direct\"); openDirectMessage(result.dmWithKey, result.id); }"], [CHAT, "onClick: () => { setLeftRailTab(\"direct\"); openDirectMessage(person.key); }"]]],
   ["Typing box: mentions, photos and files, reply-to quote, send", [[CHAT, "<CommandComposer"], [CHAT, "mentionNames={mentionNames}"], [CHAT, "onClearReplyTarget={clearQuotedReply}"], [LAYOUT, "{props.commandComposer}"]]],
   ["Quick actions: away status, start new SMS, open issue, set reminder, pin a note, announce booking, broadcast", [[CHAT, "<AwayStatusControl status="], [CHAT, "<Plus />Start new SMS</button>"], [CHAT, "<AlertTriangle />Open issue</button>"], [CHAT, "<CalendarClock />Set reminder</button>"], [CHAT, "<Pin />Pin a note</button>"], [CHAT, "<Sparkles />Announce booking</button>"], [CHAT, "<Megaphone />Broadcast</button>"], [LAYOUT, "<QuickActionMenu>{props.quickActions}</QuickActionMenu>"]]],
-  ["Issues with the open count (opens the issue engine), in the top bar", [[CHAT, "title=\"Issues\" onClick={() => openIssueEngine()}><AlertTriangle />{openIssues.length > 0 && <span className=\"bb-count-bubble\">"], [CHAT, "utilityExtras={boardUtility}"], [LAYOUT, "utilityExtras={props.utilityExtras}"]]],
   ["Team faces with presence, and each person's performance (today, this week, this month)", [[CHAT, "aria-label={`View ${agent.name} performance`}"], [CHAT, "aria-label=\"Performance date range\""], [CHAT, "ccc-live-presence-${agent.presence}"], [LAYOUT, "{props.presenceFaces}"]]],
   ["Top bar: search team chat (the page's one search icon), AI Calls, team availability", [[CHAT, "const boardSearch = <button type=\"button\" className={`bb-iconbtn${teamSearchOpen ? \" is-active\" : \"\"}`} aria-label=\"Search team chat\""], [CHAT, "onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>;"], [CHAT, "<a className=\"bb-iconbtn\" href=\"/admin/ai-calls\""], [CHAT, "<PhoneCall /></a><TeamAvailabilityButton /></span>;"], [CHAT, "utilitySearch={boardSearch}"], [LAYOUT, "utilitySearch={props.utilitySearch}"]]],
   ["Pinned notes bar and search results", [[CHAT, "<PinsBar pins={commandPins as ChatPin[]}"], [CHAT, "<TeamChatSearchPanel onClose={() => setTeamSearchOpen(false)} onOpenResult={openSearchResult}"], [LAYOUT, "{props.conversationTop}"]]],
   ["Unread line, jump to unread, new-message button, who is typing, seen by", [[CHAT, "<UnreadDivider />"], [CHAT, "<JumpToUnread count={unreadSinceCount} onJump={jumpToUnread}"], [CHAT, "New message from {incomingCommandMessage.from}"], [CHAT, "<TypingLine typers={commandTypers} />"], [CHAT, "<SeenByLine names={seenBy.names} />"], [CHAT, "onJumpToUnread={jumpToUnread}"], [LAYOUT, "onClick={props.onJumpToUnread}>Jump to unread ↓</button>"]]],
   ["Pop-ups: SMS conversation, lead details, email, all threads, photo viewer, super alert, lead booking amount, issue / reminder / pin / booking forms, issue engine, Madison, notices", [[CHAT, "<SmsConversationDrawer conversation={selectedSmsConversation}"], [CHAT, "<LeadDetailPanel lead={selectedLeadDetail}"], [CHAT, "<ExactEmailWorkspaceOverlay threadId={selectedEmailThreadId}"], [CHAT, "<AllThreadsPanel"], [CHAT, "<PhotoLightbox url={lightboxUrl}"], [CHAT, "<SuperAlertOverlay alert={activeSuperAlert}"], [CHAT, "<LeadBookingAmountModal"], [CHAT, "<ActionModal kind={modal}"], [CHAT, "<IssueEngineOverlay"], [CHAT, "<AiConcierge"], [CHAT, "<LiveNewMessageModal"], [LAYOUT, "{props.overlays}"]]],
-  ["Service alerts", [[CHAT, "serviceAlerts={<ServiceAlertPanel alerts={serviceAlerts} />}"], [LAYOUT, "{props.serviceAlerts}"]]],
-  ["Claude customer tasks (Open, Mine, Done, claim, details, open conversation) in a Tasks tab with the open count", [[CHAT, "openTask={openSmsDrawerFromTask}"], [LAYOUT, "<ClaudeCustomerTasksProvider callerId={props.callerId} onOpenConversation={props.openTask}>"], [LAYOUT, "<ClaudeCustomerTasksQueue />"], [LAYOUT, "Tasks · {openTasks}"]]],
+  ["Claude customer tasks: task cards in the feed open the light task popup; the task list is the Tasks page (left menu and top bar, with the open count)", [[CHAT, "openTask={openSmsDrawerFromTask}"], [CHAT, "<ClaudeCustomerTaskStreamCard"], [LAYOUT, "<ClaudeCustomerTasksProvider callerId={props.callerId} onOpenConversation={props.openTask}>"], [read("client/src/baseboard/shellModel.ts"), '{ key: "tasks", label: "Tasks", href: "/admin/tasks", icon: "tasks" }'], [read("client/src/baseboard/BbShell.tsx"), "<UtilityTasksLink />"]]],
   ["Board pill: #mib-command with how many people and how many are online", [[LAYOUT, "<strong>#{BOARD_NAME}</strong>"], [LAYOUT, "boardPeopleLabel(props.people)"], [CHAT, "people={headerAgentPresence}"]]],
 ];
 
@@ -82,7 +82,31 @@ describe("Baseboard #mib-command board — no lost functions (PARITY.md)", () =>
     const css = read("client/src/baseboard/baseboard-board.css");
     for (const hidden of ["ccc-header-metric-threads", "[aria-label$=\"bookings today\"]", "ccc-header-metric-money", "ccc-header-metric-issues", "ccc-header-metric-mentions"]) expect(css).toContain(`.ccc-reference-header-metrics > ${hidden.startsWith("[") ? hidden : "." + hidden}`);
     expect(css).toContain(".bb-board-faces .ccc-live-presence-agent:not(:has(img)) { display: none; }");
-    expect(css).toMatch(/\.bb-root \.bb-board-tabs \{ position: relative; justify-content: center;/);
+    // Faces at the prototype size: 76px photo + 3px white frame + 1px border = 84px.
+    expect(css).toMatch(/\.ccc-live-presence-trigger \{ display: block; width: 84px; height: 84px; padding: 3px;/);
+    expect(LAYOUT).toContain('<span className="bb-board-tab is-active">Conversation</span>');
+    expect(LAYOUT).not.toMatch(/ClaudeCustomerTasksQueue|serviceAlerts|Tasks · /);
+    expect(CHAT).not.toContain("bb-board-issues");
+  });
+
+  it("cards in the feed (owner, 2026-12-18): prototype call card on the board with every call-card function; light task cards", () => {
+    const card = CHAT.slice(CHAT.indexOf("function IncomingCallHandoffCard("), CHAT.indexOf("function renderMentionBody("));
+    const board = card.slice(card.indexOf("if (boardLook) {"), card.indexOf('return <article className="ccc-voice-handoff"'));
+    // Board only: the card switches on the Baseboard look, so Command Chat keeps its own call card unchanged.
+    expect(card).toContain('const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);');
+    expect(card).toContain('return <article className="ccc-voice-handoff"');
+    for (const piece of ["{handoff.callerName}", "formatPhoneDisplay(handoff.callerPhone)", "{outcomeLabel(handoff.outcome)}", "{cue}", "{dateLabel(timestamp)} · {formatTime(timestamp)} · {duration}",
+      "{detailText ? <p>{detailText}</p> : null}", "<audio controls preload=\"none\" src={recordingUrl}", "<summary>View transcript</summary>", "transcriptLines(transcript)", "Loading transcript…"]) {
+      expect(board, `board call card keeps ${piece}`).toContain(piece);
+    }
+    // The transcript still loads only when it is opened, through the same lookup.
+    expect(board).toContain("onToggle={(event) => setDetailsOpen(");
+    expect(card).toContain("enabled: detailsOpen && !preloadedTranscript && Boolean(evidence?.hasTranscript && handoff.vapiCallId)");
+    const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
+    expect(tasks).toContain('${slim ? " cct-card-slim" : ""}`} {...look} data-task-id={task.id}');
+    const css = read("client/src/baseboard/baseboard-board.css");
+    expect(css).toContain(".bb-root .bb-board.ccc-live.ccc-widget-app .cct-card.cct-card-slim,");
+    expect(read("client/src/components/task-popup-light.css")).toContain('[data-cct-look="light"] .cct-slim { border: 1px solid #e5e5e1; background: #ffffff; }');
   });
 
   it("the board layout adds no lookups or actions of its own", () => {

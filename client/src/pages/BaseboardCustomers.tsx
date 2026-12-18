@@ -260,5 +260,5 @@ export default function BaseboardCustomers() {
   const params = useMemo(() => new URLSearchParams(search), [search]);
   const sessionId = Number(params.get("sessionId"));
   const detail = (Number.isSafeInteger(sessionId) && sessionId > 0) || normalizedPhone(params.get("phone")).length === 10;
-  return <BbShell active={null}>{detail ? <CustomerProfile key={search} params={params} /> : <CustomerList />}</BbShell>;
+  return <BbShell active="customers">{detail ? <CustomerProfile key={search} params={params} /> : <CustomerList />}</BbShell>;
 }

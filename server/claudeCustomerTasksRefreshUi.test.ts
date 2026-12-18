@@ -58,6 +58,8 @@ function load(react: typeof React, trpc: unknown): Ui {
       if (id.endsWith(".css")) return {};
       // Phase 1 booking-change panel: rendered and tested separately (claudeBookingChangePanelUi.test.ts).
       if (id === "./ClaudeBookingChangePanel") return { ClaudeBookingChangePanel: () => null, useBookingChange: () => ({ data: null }), bookingChangeStatus: () => null, bookingChangeHistory: () => [], useManualBookingChange: () => null, manualBookingStatus: () => null, ManualBookingNotice: () => null };
+      // Light look for Baseboard pages: the default (dark) look returns no extra attribute.
+      if (id === "./taskPopupLook") return { useTaskPopupLook: () => ({}) };
       throw new Error(`Unexpected UI import: ${id}`);
     },
   }, { timeout: 1500 });

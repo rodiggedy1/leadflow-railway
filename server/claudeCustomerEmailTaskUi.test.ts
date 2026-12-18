@@ -147,6 +147,8 @@ function harness(api: any = {}, initialContext?: unknown, input = source) {
       if (id === "@shared/claudeCustomerTasks") return contract;
     if (id === "@/components/ui/dialog") return { Dialog: dialog, DialogContent: div, DialogDescription: div, DialogTitle: div };
     if (id.endsWith(".css")) return {};
+    // Light look for Baseboard pages: the default (dark) look returns no extra attribute.
+    if (id === "./taskPopupLook") return { useTaskPopupLook: () => ({}) };
     throw new Error(`Forbidden offline UI import: ${id}`);
   } });
   const render = (name: string, props: Record<string, unknown>, instance = name): Element => {
