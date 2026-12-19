@@ -152,7 +152,12 @@ async function markCallFailed(db: Db, callLogId: number): Promise<void> {
 export type AiCallInput = {
   leadflowJobId: number | null; jobDate: string; personName: string; phone: string; scenario: string; script: string;
   scriptMode: "literal" | "instructions"; audience: "customer" | "cleaner"; language: "en" | "es";
+  /** The longest the call may run. Left out: 180 seconds, as before. The board teammates' calls pass
+   * AGENT_CALL_LONGEST_SECONDS (owner, 2026-12-19: "remove the 3 minute maximum restriction", then "ok put 20 minute"). */
+  maxDurationSeconds?: number;
 };
+/** The longest a board teammate's call may run: 20 minutes (owner, 2026-12-19). */
+export const AGENT_CALL_LONGEST_SECONDS = 20 * 60;
 export async function placeAiCall(db: Db, input: AiCallInput, callerName: string): Promise<{ callLogId: number; vapiCallId: string | null; fieldMgmtCallId: number | null }> {
   const normalizedPhone = input.audience === "customer" && input.leadflowJobId === null
     ? normalizeDialPhone(input.phone)
@@ -220,7 +225,7 @@ export async function placeAiCall(db: Db, input: AiCallInput, callerName: string
         model: { provider: "openai", model: "gpt-4o-mini", messages: [{ role: "system", content: systemPrompt }] },
         voice: { provider: "11labs", voiceId: isSpanish ? VOICE_ID_ES : VOICE_ID_EN, stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true },
         transcriber: { provider: "deepgram", model: "nova-2", language: isSpanish ? "es" : "en-US" },
-        maxDurationSeconds: 180,
+        maxDurationSeconds: input.maxDurationSeconds ?? 180,
         endCallFunctionEnabled: true,
         silenceTimeoutSeconds: 30,
         voicemailDetection: { provider: "twilio", voicemailDetectionTypes: ["machine_end_beep", "machine_end_silence"], enabled: true, machineDetectionTimeout: 8 },
@@ -259,6 +264,72 @@ export async function placeAiCall(db: Db, input: AiCallInput, callerName: string
     }
   }
   return { callLogId, vapiCallId, fieldMgmtCallId };
+}
+
+/** Where an AI Caller call stands (its result once it has ended). Shared by the AI Caller page's polling (pollCall)
+ * and the board teammates' calls (server/maya/calls.ts); moved here unchanged from pollCall. */
+export async function checkAiCall(input: { vapiCallId: string }) {
+  try {
+    const db = await getDb();
+    if (db) {
+      const [call] = await db.select().from(fieldMgmtCalls)
+        .where(eq(fieldMgmtCalls.vapiCallId, input.vapiCallId)).limit(1);
+      if (call && (call.endedReason !== null || call.durationSeconds > 0)) {
+        const status = call.outcome === "answered" ? "completed" as const
+          : call.outcome === "voicemail" ? "voicemail" as const
+          : call.outcome === "no_answer" ? "no_answer" as const
+          : call.outcome === "failed" ? "failed" as const
+          : "completed" as const;
+        return {
+          status,
+          endedReason: call.endedReason ?? null,
+          summary: call.summary ?? null,
+          transcript: call.transcript ?? null,
+          durationSeconds: call.durationSeconds ?? null,
+          recordingUrl: call.recordingUrl ?? null,
+        };
+      }
+    }
+  } catch (error) {
+    console.error("[LeadflowCallMatrix] Field call lookup failed:", error);
+  }
+
+  const call = await vapiGet(`/call/${input.vapiCallId}`);
+  if (!call) return { status: "queued" as const, endedReason: null, summary: null, durationSeconds: null, transcript: null, recordingUrl: null };
+  const vapiStatus = call.status as string | undefined;
+  const endedReason = call.endedReason as string | undefined ?? null;
+  const artifact = call.artifact as Record<string, unknown> | undefined;
+  const summary = artifact?.summary as string | undefined ?? null;
+  const transcript = artifact?.transcript as string | undefined ?? null;
+  const recordingUrl = artifact?.recordingUrl as string | undefined ?? null;
+  const durationSeconds = call.endedAt && call.startedAt
+    ? Math.round((new Date(call.endedAt as string).getTime() - new Date(call.startedAt as string).getTime()) / 1000)
+    : null;
+  let status: "queued" | "ringing" | "in_progress" | "completed" | "voicemail" | "no_answer" | "failed" = "queued";
+  if (vapiStatus === "ringing") status = "ringing";
+  else if (vapiStatus === "in-progress") status = "in_progress";
+  else if (vapiStatus === "ended") {
+    if (endedReason === "customer-ended-call" || endedReason === "assistant-ended-call" || endedReason === "exceeded-max-duration") status = "completed";
+    else if (endedReason?.includes("voicemail") || endedReason === "machine_end_beep" || endedReason === "machine_end_silence") status = "voicemail";
+    else if (endedReason === "no-answer" || endedReason === "silence-timed-out" || endedReason === "customer-did-not-answer") status = "no_answer";
+    else if (endedReason === "twilio-failed-to-connect-call" || endedReason === "customer-did-not-give-microphone-permission") status = "failed";
+    else if (durationSeconds && durationSeconds > 5) status = "completed";
+    else status = "no_answer";
+  }
+  if (vapiStatus === "ended") {
+    const db = await getDb();
+    if (db) {
+      await db.update(fieldMgmtCalls).set({
+        outcome: status === "completed" ? "answered" : status,
+        durationSeconds: durationSeconds ?? 0,
+        transcript,
+        summary,
+        endedReason,
+        recordingUrl,
+      }).where(eq(fieldMgmtCalls.vapiCallId, input.vapiCallId));
+    }
+  }
+  return { status, endedReason, summary, transcript, durationSeconds, recordingUrl };
 }
 
 export const leadflowCallMatrixRouter = router({
@@ -429,69 +500,7 @@ export const leadflowCallMatrixRouter = router({
 
   pollCall: agentProcedure
     .input(z.object({ vapiCallId: z.string().min(1) }))
-    .query(async ({ input }) => {
-      try {
-        const db = await getDb();
-        if (db) {
-          const [call] = await db.select().from(fieldMgmtCalls)
-            .where(eq(fieldMgmtCalls.vapiCallId, input.vapiCallId)).limit(1);
-          if (call && (call.endedReason !== null || call.durationSeconds > 0)) {
-            const status = call.outcome === "answered" ? "completed" as const
-              : call.outcome === "voicemail" ? "voicemail" as const
-              : call.outcome === "no_answer" ? "no_answer" as const
-              : call.outcome === "failed" ? "failed" as const
-              : "completed" as const;
-            return {
-              status,
-              endedReason: call.endedReason ?? null,
-              summary: call.summary ?? null,
-              transcript: call.transcript ?? null,
-              durationSeconds: call.durationSeconds ?? null,
-              recordingUrl: call.recordingUrl ?? null,
-            };
-          }
-        }
-      } catch (error) {
-        console.error("[LeadflowCallMatrix] Field call lookup failed:", error);
-      }
-
-      const call = await vapiGet(`/call/${input.vapiCallId}`);
-      if (!call) return { status: "queued" as const, endedReason: null, summary: null, durationSeconds: null, transcript: null, recordingUrl: null };
-      const vapiStatus = call.status as string | undefined;
-      const endedReason = call.endedReason as string | undefined ?? null;
-      const artifact = call.artifact as Record<string, unknown> | undefined;
-      const summary = artifact?.summary as string | undefined ?? null;
-      const transcript = artifact?.transcript as string | undefined ?? null;
-      const recordingUrl = artifact?.recordingUrl as string | undefined ?? null;
-      const durationSeconds = call.endedAt && call.startedAt
-        ? Math.round((new Date(call.endedAt as string).getTime() - new Date(call.startedAt as string).getTime()) / 1000)
-        : null;
-      let status: "queued" | "ringing" | "in_progress" | "completed" | "voicemail" | "no_answer" | "failed" = "queued";
-      if (vapiStatus === "ringing") status = "ringing";
-      else if (vapiStatus === "in-progress") status = "in_progress";
-      else if (vapiStatus === "ended") {
-        if (endedReason === "customer-ended-call" || endedReason === "assistant-ended-call" || endedReason === "exceeded-max-duration") status = "completed";
-        else if (endedReason?.includes("voicemail") || endedReason === "machine_end_beep" || endedReason === "machine_end_silence") status = "voicemail";
-        else if (endedReason === "no-answer" || endedReason === "silence-timed-out" || endedReason === "customer-did-not-answer") status = "no_answer";
-        else if (endedReason === "twilio-failed-to-connect-call" || endedReason === "customer-did-not-give-microphone-permission") status = "failed";
-        else if (durationSeconds && durationSeconds > 5) status = "completed";
-        else status = "no_answer";
-      }
-      if (vapiStatus === "ended") {
-        const db = await getDb();
-        if (db) {
-          await db.update(fieldMgmtCalls).set({
-            outcome: status === "completed" ? "answered" : status,
-            durationSeconds: durationSeconds ?? 0,
-            transcript,
-            summary,
-            endedReason,
-            recordingUrl,
-          }).where(eq(fieldMgmtCalls.vapiCallId, input.vapiCallId));
-        }
-      }
-      return { status, endedReason, summary, transcript, durationSeconds, recordingUrl };
-    }),
+    .query(({ input }) => checkAiCall(input)),
 
   getCallHistory: agentProcedure
     .input(z.object({ limit: z.number().int().min(1).max(100).default(50) }))

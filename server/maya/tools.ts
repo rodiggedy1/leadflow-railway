@@ -11,9 +11,12 @@
  * - a new booking: the salesperson's booking (booking + payment link) and its "You're booked" text;
  * - the booking payment link text, the Get ETA, tasks (create, claim, tick an item, mark done) and office notes.
  * No card charges or refunds (owner-approved recommendation 4): there is no tool for them.
+ * - calls (owner-approved 2026-12-19, "not just maya, any agent"): a cleaner's number from the cleaner profiles, and a call
+ *   with the AI Caller the AI Calls page uses; the teammate comes back with the result (./calls).
  */
 import type Anthropic from "@anthropic-ai/sdk";
-import type { ChatRow, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
+import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
+import type { startAgentCall } from "./calls";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -66,6 +69,17 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "complete_task_item", description: "Tick one item of a task as done.", input_schema: { type: "object", properties: { taskId: integer("Task id."), itemId: string("Item id, for example item-1.") }, required: ["taskId", "itemId"] } },
     { name: "complete_task", description: "Mark a task done (claims it first if nobody has).", input_schema: { type: "object", properties: { taskId: integer("Task id."), note: string("What was done.") }, required: ["taskId"] } },
     { name: "add_note", description: "Add an office note to a LeadFlow booking.", input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id."), text: string("The note.") }, required: ["bookingId", "text"] } },
+    { name: "find_team_member", description: "Find a cleaner by name: their full name, phone number and language (the cleaner profiles).",
+      input_schema: { type: "object", properties: { name: string("The name, or part of it.") }, required: ["name"] } },
+    { name: "call_person", description: "Call a person (customer, cleaner or team) with the AI caller, only when the person in the chat asked you to. Say what the call should tell them. The call runs in the background: when it ends you post what happened here, with the recording and transcript, tagging the person who asked. So after starting it, just say you're calling.",
+      input_schema: { type: "object", properties: {
+        phone: string("Their phone number (any format; +country code for numbers outside the US)."),
+        personName: string("Their name."),
+        about: string("A few words on what the call is about, for example \"the team running late today\"."),
+        instructions: string("What the caller should tell them or ask, in full."),
+        who: { type: "string", enum: ["customer", "cleaner"], description: "customer, or cleaner (a cleaner or a team)." },
+        language: { type: "string", enum: ["en", "es"], description: "The call's language (en unless they speak Spanish)." },
+      }, required: ["phone", "personName", "about", "instructions", "who"] } },
   ];
 }
 
@@ -76,7 +90,12 @@ const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const positive = (value: unknown) => { const n = Number(value); return Number.isSafeInteger(n) && n > 0 ? n : null; };
 
 /** `teammate`: who uses the tools (Maya unless given): their name is on tasks, notes, texts and booking records. */
-export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "name" | "channel" | "place"> };
+export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "name" | "channel" | "place">;
+  /** How a call's message back is posted (the live chat update and phone notification); without it there is no call tool. */
+  post?: MayaPostDeps;
+  /** Tests only: the call's own dependencies (no real call). */
+  calls?: Partial<Parameters<typeof startAgentCall>[4]>;
+};
 
 /** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
  * board teammate's carries their name, so two teammates answering one message never share a source id). */
@@ -319,6 +338,32 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         await db.transaction(async (tx: Db) => addOfficeNote(tx, { bookingId, text: note, actor: { ...ACTOR } }));
         return done(name, { saved: true }, `Added a note to booking ${bookingId}: "${note.slice(0, 120)}"`);
       }
+      case "find_team_member": {
+        const query = text(input.name);
+        if (!query) return { output: { error: "Say which name to look for." } };
+        const [{ cleanerProfiles }, { and, eq, like }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+        const rows = await db.select({ name: cleanerProfiles.name, phone: cleanerProfiles.phone, language: cleanerProfiles.language })
+          .from(cleanerProfiles).where(and(eq(cleanerProfiles.isActive, 1), like(cleanerProfiles.name, `%${query.replace(/[%_\\]/g, "")}%`))).limit(10);
+        return { output: { cleaners: rows, total: rows.length } };
+      }
+      case "call_person": {
+        const phone = text(input.phone);
+        const personName = text(input.personName);
+        const about = text(input.about);
+        const instructions = text(input.instructions);
+        if (!phone || !personName) return fail(name, "Give their phone number and name.");
+        if (!about || instructions.length < 10) return fail(name, "Say what the call is about and what to tell them.");
+        if (!deps.post) return fail(name, "Calls can't be made from here.");
+        const { startAgentCall } = await import("./calls");
+        const { MAYA_TEAMMATE } = await import("./chat");
+        const teammate: Teammate = deps.teammate ? { role: "", ...deps.teammate } : MAYA_TEAMMATE;
+        const started = await startAgentCall(db, message, teammate, {
+          phone, personName, about: about.slice(0, 200), instructions: instructions.slice(0, 1000),
+          audience: input.who === "cleaner" ? "cleaner" : "customer", language: input.language === "es" ? "es" : "en",
+        }, { post: deps.post, nowMs: now, byName: ACTOR.name, ...deps.calls });
+        return done(name, { calling: true, ...(started.pretend ? { note: "Staging: a pretend call (nobody is dialled)." } : {}) },
+          `Calling ${personName}${started.pretend ? " (staging pretend call)" : ""}`);
+      }
       default:
         return { output: { error: `Unknown tool ${name}.` } };
     }
@@ -328,7 +373,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     try { return await run(name, input); }
     catch (error) {
       const why = errorOf(error);
-      const acts = !["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks"].includes(name);
+      const acts = !["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member"].includes(name);
       return acts ? fail(name, why) : { output: { error: why } };
     }
   };

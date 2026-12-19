@@ -43,7 +43,7 @@ export async function answerCommandMessage(messageId: number): Promise<void> {
       },
       model: SALES_AGENT_MODEL,
       system: (teammate) => mayaSystemPrompt(teammate),
-      tools: (message, teammate) => createMayaTools(db, message, { teammate }),
+      tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push } }),
       broadcast: (event, data) => broadcastOpsUpdate(event as never, data as never),
       push: (input) => sendPushToAll(input as never),
     };

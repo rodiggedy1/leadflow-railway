@@ -1,0 +1,7 @@
+/* A teammate's call result under their message (owner-approved 2026-12-19). Every rule is scoped to .bb-agent-call, so
+   nothing else on the page changes. The look follows the lockout card's call entries (board-card.css). */
+.bb-agent-call { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; max-width: 520px; }
+.bb-agent-call audio { width: 100%; max-width: 420px; height: 40px; }
+.bb-agent-call-toggle { font-size: 14px; color: #858582; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.bb-agent-call-transcript { white-space: pre-wrap; font: inherit; font-size: 14px; color: #55554f; margin: 0; max-height: 320px; overflow: auto;
+  background: #f6f6f5; border: 1px solid #e4e4e1; border-radius: 12px; padding: 12px 14px; width: 100%; box-sizing: border-box; }
