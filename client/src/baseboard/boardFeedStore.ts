@@ -72,8 +72,15 @@ export function savedBoardFeed(userId: string, channel: string): Promise<unknown
   return latest.then((records) => pickSavedFeed(records, userId, channel)).catch(() => null);
 }
 
-export function saveBoardFeed(userId: string, channel: string, messages: readonly unknown[]): Promise<void> {
-  const record: SavedBoardFeedRecord = { key: savedFeedKey(userId, channel), userId, channel, savedAt: Date.now(), messages: messagesToSave(messages) };
+// Team texts open instantly too (owner-approved 2026-12-19): Command Chat keeps the team text list and the team texts
+// in the same saved copy, under these two names, and shows them at once until the fresh ones arrive.
+export const SAVED_TEAM_CONVERSATIONS = "__team-conversations";
+export const SAVED_TEAM_TEXTS = "__team-texts";
+/** Team conversations and team texts are saved as they are (their ids are not chat message ids). */
+export const keepAllRows = (rows: readonly unknown[]): unknown[] => rows.filter((row) => row !== null && typeof row === "object");
+
+export function saveBoardFeed(userId: string, channel: string, messages: readonly unknown[], keep: (rows: readonly unknown[]) => unknown[] = messagesToSave): Promise<void> {
+  const record: SavedBoardFeedRecord = { key: savedFeedKey(userId, channel), userId, channel, savedAt: Date.now(), messages: keep(messages) };
   if (record.messages.length === 0) return Promise.resolve();
   latest = (latest ?? Promise.resolve([])).then((records) => [...records.filter((item) => item.userId === userId && item.key !== record.key), record]).catch(() => [record]);
   return openDb().then((db) => new Promise<void>((resolve) => {

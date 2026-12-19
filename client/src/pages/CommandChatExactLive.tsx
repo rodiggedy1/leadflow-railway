@@ -65,7 +65,7 @@ import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEdi
 import { BOARD_DRAW_MORE, BOARD_DRAW_MORE_AT_PX, BOARD_FIRST_DRAW, boardDrawStart, savedBoardSpot, useBoardOpenPosition } from "@/baseboard/boardScroll";
 import { rememberBoardRoutes, rememberedBoardRoutes } from "@/baseboard/boardRouteMemory";
 import { BoardScrollPill } from "@/baseboard/BoardScrollPill";
-import { forgetBoardFeeds, saveBoardFeed, savedBoardFeed } from "@/baseboard/boardFeedStore";
+import { SAVED_TEAM_CONVERSATIONS, SAVED_TEAM_TEXTS, forgetBoardFeeds, keepAllRows, saveBoardFeed, savedBoardFeed } from "@/baseboard/boardFeedStore";
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
@@ -1217,7 +1217,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const { data: pendingSuperAlerts = [], isFetched: pendingSuperAlertsFetched } = trpc.opsChat.getPendingSuperAlerts.useQuery(undefined, { enabled: isAuthenticated, staleTime: 0, refetchInterval: 3_000, refetchIntervalInBackground: false });
   const { data: superAlertMessageIds = [] } = trpc.opsChat.getSuperAlertMessageIds.useQuery({ channel }, { enabled: backgroundReady, staleTime: 0, refetchInterval: 60_000, ...background });
   const { data: threadDetail } = trpc.opsChat.getThreadReplies.useQuery({ parentId: threadId ?? 0 }, { enabled: isAuthenticated && threadId !== null });
-  const { data: smsInboxRows = [], isLoading: smsInboxLoading } = trpc.commandCenter.listCommandChatInbox.useQuery(
+  const { data: smsInboxData, isLoading: smsInboxLoading } = trpc.commandCenter.listCommandChatInbox.useQuery(
     undefined,
     { enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest },
   );
@@ -1225,9 +1225,9 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     undefined,
     { enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest },
   );
-  const smsInbox = useMemo(() => (smsInboxRows as unknown as SmsInboxConversation[])
+  const smsInbox = useMemo(() => ((smsInboxData ?? []) as unknown as SmsInboxConversation[])
     .filter((conversation) => Boolean(conversation.leadPhone))
-    .sort((left, right) => smsInboxTimestamp(right) - smsInboxTimestamp(left)), [smsInboxRows]);
+    .sort((left, right) => smsInboxTimestamp(right) - smsInboxTimestamp(left)), [smsInboxData]);
   const visibleSmsInbox = useMemo(() => {
     const query = smsSearch.trim().toLowerCase();
     if (!query) return smsInbox;
@@ -1252,21 +1252,59 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       thread.snippet,
     ].some((value) => value?.toLowerCase().includes(query)));
   }, [emailInbox, smsSearch]);
+  // Team texts open instantly (owner-approved 2026-12-19, the same treatment as the board feed): boards show the team
+  // conversations and team texts this browser saved last time at once, until the fresh ones arrive and replace them.
+  // Team texts set off no sounds, pop-ups, "New messages" line or new-below count, so the saved copy can't alert again.
+  // The old Command Chat page is unchanged.
+  const [savedTeamConversations, setSavedTeamConversations] = useState<SmsInboxConversation[] | null>(null);
+  const [savedTeamTexts, setSavedTeamTexts] = useState<TeamSmsStreamEvent[] | null>(null);
+  useEffect(() => {
+    if (!savedFeedUser) return;
+    let current = true;
+    void savedBoardFeed(savedFeedUser, SAVED_TEAM_CONVERSATIONS).then((rows) => { if (current && rows) setSavedTeamConversations(rows as SmsInboxConversation[]); });
+    void savedBoardFeed(savedFeedUser, SAVED_TEAM_TEXTS).then((rows) => { if (current && rows) setSavedTeamTexts(rows as TeamSmsStreamEvent[]); });
+    return () => { current = false; };
+  }, [savedFeedUser]);
+  const freshTeamConversations = useMemo(
+    () => smsInboxData ? smsInbox.filter((conversation) => conversation.personType === "team") : null,
+    [smsInbox, smsInboxData],
+  );
+  const teamConversationList = useMemo(
+    () => freshTeamConversations ?? (layout === "board" ? savedTeamConversations : null) ?? [],
+    [freshTeamConversations, layout, savedTeamConversations],
+  );
+  // Sorted, so the same team conversations always make the same request (the server sorts the texts by time).
   const leftTeamSmsSessionIds = useMemo(
-    () => smsInbox.filter((conversation) => conversation.personType === "team").map((conversation) => conversation.id),
-    [smsInbox],
+    () => teamConversationList.map((conversation) => conversation.id).sort((left, right) => left - right),
+    [teamConversationList],
   );
   const teamSmsConversations = useMemo(
-    () => new Map(smsInbox.filter((conversation) => conversation.personType === "team").map((conversation) => [conversation.id, conversation])),
-    [smsInbox],
+    () => new Map(teamConversationList.map((conversation) => [conversation.id, conversation])),
+    [teamConversationList],
   );
   // Tasks panel (owner-approved 2026-12-19): team text numbers → team name, so a cleaning team's task shows its portrait and Team tag.
-  const teamPhones = useMemo(() => new Map(smsInbox.filter((conversation) => conversation.personType === "team" && phoneKey(conversation.leadPhone))
-    .map((conversation) => [phoneKey(conversation.leadPhone), smsConversationName(conversation)] as const)), [smsInbox]);
-  const { data: teamSmsEvents = [] } = trpc.commandCenter.listInboundTeamSmsEvents.useQuery(
+  const teamPhones = useMemo(() => new Map(teamConversationList.filter((conversation) => phoneKey(conversation.leadPhone))
+    .map((conversation) => [phoneKey(conversation.leadPhone), smsConversationName(conversation)] as const)), [teamConversationList]);
+  // Boards ask for team texts at once, on their own (not behind the feed and the slower requests), and keep the
+  // previous texts on screen while a newer list of team conversations is read. The old page waits as before.
+  const teamSmsQuery = trpc.commandCenter.listInboundTeamSmsEvents.useQuery(
     { sessionIds: leftTeamSmsSessionIds },
-    { enabled: backgroundReady && leftTeamSmsSessionIds.length > 0, staleTime: 15_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...background },
+    { enabled: (layout === "board" ? isAuthenticated : backgroundReady) && leftTeamSmsSessionIds.length > 0, staleTime: 15_000, refetchOnWindowFocus: false, refetchInterval: 15_000,
+      ...(layout === "board" ? { placeholderData: (previous: TeamSmsStreamEvent[] | undefined) => previous, ...ownRequest } : background) },
   );
+  const teamSmsEvents = teamSmsQuery.data ?? (layout === "board" ? savedTeamTexts : null) ?? [];
+  useEffect(() => {
+    if (!savedFeedUser || !freshTeamConversations) return;
+    const fresh = freshTeamConversations;
+    const timer = setTimeout(() => { void saveBoardFeed(savedFeedUser, SAVED_TEAM_CONVERSATIONS, fresh, keepAllRows); }, 1_000);
+    return () => clearTimeout(timer);
+  }, [freshTeamConversations, savedFeedUser]);
+  useEffect(() => {
+    if (!savedFeedUser || !teamSmsQuery.data || teamSmsQuery.isPlaceholderData) return;
+    const fresh = teamSmsQuery.data;
+    const timer = setTimeout(() => { void saveBoardFeed(savedFeedUser, SAVED_TEAM_TEXTS, fresh, keepAllRows); }, 1_000);
+    return () => clearTimeout(timer);
+  }, [savedFeedUser, teamSmsQuery.data, teamSmsQuery.isPlaceholderData]);
   // Transcripts are loaded on demand when a call card's details are opened.
   const { data: inboundVoiceCallHistory } = trpc.voice.listCalls.useQuery(
     { limit: 50, offset: 0, omitTranscripts: true },
