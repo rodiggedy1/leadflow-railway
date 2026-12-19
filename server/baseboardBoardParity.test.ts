@@ -98,6 +98,17 @@ describe("Baseboard #mib-command board — no lost functions (PARITY.md)", () =>
     expect(LAYOUT).toContain('props.unreadCount > 0 ? <span className="bb-board-tabs-end bb-board-jump-float">');
     expect(css).toContain(".bb-root .bb-board-head { padding-bottom: 4px; }");
     expect(css).toContain(".bb-root .bb-board-jump-float { position: absolute;");
+    // The thin line under the header stays (owner: "put back the line ... just don't extend it down again").
+    expect(css).toContain(".bb-root .bb-board-convo { border-top: 1px solid #ecece9; }");
+    // Message bar on wide screens: one centered row like the SMS drawer's box (75% wide, at most 1100px); phones keep the old bar.
+    const slim = css.slice(css.indexOf("/* Message bar (owner, 2026-12-19"));
+    expect(slim).toMatch(/^[^]*?@media \(min-width: 701px\) \{/);
+    expect(slim).toContain("width: min(1100px, 75%, calc(100% - 176px))");
+    expect(slim).toContain("border: 1px solid #e5e5e1; border-radius: 26px;");
+    expect(slim).toContain("textarea { flex: 1 1 0;");
+    // Every button stays: "+" menu, attach, voice, check mark, Send.
+    for (const kept of ['aria-label="Attach photo or file"', 'aria-label={recording ? "Stop voice recording" : "Record voice note"}', 'aria-label="Add check mark"', 'className="ccc-send"']) expect(CHAT).toContain(kept);
+    expect(LAYOUT).toContain("<QuickActionMenu>{props.quickActions}</QuickActionMenu>");
     expect(LAYOUT).not.toMatch(/ClaudeCustomerTasksQueue|serviceAlerts|Tasks · /);
     expect(CHAT).not.toContain("bb-board-issues");
   });
