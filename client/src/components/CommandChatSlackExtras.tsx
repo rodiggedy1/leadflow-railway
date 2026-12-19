@@ -47,10 +47,11 @@ export function ChatMessageLink({ url, plain }: { url: string; plain: ReactNode 
 
 export type ChatFormatPiece = { kind: "text" | "bold" | "italic" | "strike" | "code"; text: string };
 
-const FORMAT_KIND: Record<string, ChatFormatPiece["kind"]> = { "*": "bold", _: "italic", "~": "strike", "`": "code" };
+const FORMAT_KIND: Record<string, ChatFormatPiece["kind"]> = { "**": "bold", "*": "bold", _: "italic", "~": "strike", "`": "code" };
 // A marker only counts at a word edge, so names like file_name_v2 or 2*3*4 stay as typed.
+// **bold** (two stars, as the AI agents write it) is bold too (owner-approved 2026-12-19: the stars showed in their messages).
 // (No look-behind: older Safari versions cannot read it.)
-const FORMAT_PATTERN = /(^|[^\w*_~`])([*_~`])(?=\S)([^\n]*?\S)\2(?![\w*_~`])/g;
+const FORMAT_PATTERN = /(^|[^\w*_~`])(\*\*|[*_~`])(?=\S)([^\n]*?\S)\2(?![\w*_~`])/g;
 
 /** Splits text into plain and formatted pieces. Lines that start with "- " become bullets ("• "). */
 export function chatFormatPieces(text: string): ChatFormatPiece[] {

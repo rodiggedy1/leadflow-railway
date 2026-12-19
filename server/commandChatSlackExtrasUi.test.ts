@@ -40,6 +40,15 @@ describe("simple formatting", () => {
       expect(extras.chatFormatPieces(plain)).toEqual([{ kind: "text", text: plain }]);
     }
   });
+  it("reads **two stars** as bold too, as the AI agents write it (owner, 2026-12-19: the stars showed)", () => {
+    expect(extras.chatFormatPieces("• **Call:** Rohan said yes\n• **Text:** I texted Riz")).toEqual([
+      { kind: "text", text: "• " }, { kind: "bold", text: "Call:" }, { kind: "text", text: " Rohan said yes\n• " }, { kind: "bold", text: "Text:" }, { kind: "text", text: " I texted Riz" },
+    ]);
+    expect(extras.chatFormatPieces("**Done** and *checked*")).toEqual([
+      { kind: "bold", text: "Done" }, { kind: "text", text: " and " }, { kind: "bold", text: "checked" },
+    ]);
+    for (const plain of ["2**3**4", "x ** 2"]) expect(extras.chatFormatPieces(plain)).toEqual([{ kind: "text", text: plain }]);
+  });
   it("turns lines that start with \"- \" into bullets and keeps every other line as typed", () => {
     expect(extras.chatFormatPieces("Today:\n- kitchen\n  - oven\n-5 degrees")).toEqual([{ kind: "text", text: "Today:\n• kitchen\n  • oven\n-5 degrees" }]);
   });
