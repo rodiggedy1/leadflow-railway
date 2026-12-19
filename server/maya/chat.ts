@@ -17,7 +17,7 @@
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import { and, asc, eq, gt, isNull } from "drizzle-orm";
-import { opsChatMessages } from "../../drizzle/schema";
+import { agents, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 
 export const MAYA_NAME = "Maya";
@@ -293,10 +293,53 @@ async function newerMainMessages(db: Db, message: ChatRow): Promise<number> {
   return rows.length;
 }
 
+/** AI teammates' first names (Maya and every board's three): an "@Maya" is never turned into a person's tag. */
+const AI_TEAMMATE_NAMES = new Set([MAYA_NAME, ...Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))].map((name) => name.toLowerCase()));
+
+/**
+ * Real tags (owner, 2026-12-19: "it has to be a real tag", blue, with the notification, in everything the teammates post):
+ * the chat's tag is @ and the person's full name, as the @ suggestions write it. A teammate's "@Rohan" becomes
+ * "@Rohan Gilkes" when exactly one person on the team has that first name; anything else is left as written.
+ */
+export function realTags(body: string, people: readonly string[]): string {
+  const byFirst = new Map<string, Set<string>>();
+  for (const raw of people) {
+    const name = (raw ?? "").trim().replace(/\s+/g, " ");
+    if (!name.includes(" ")) continue;
+    const first = name.split(" ")[0].toLowerCase();
+    if (AI_TEAMMATE_NAMES.has(first)) continue;
+    const names = byFirst.get(first) ?? new Set<string>();
+    names.add(name);
+    byFirst.set(first, names);
+  }
+  if (!byFirst.size) return body;
+  return body.replace(/(^|[^\w@])@([A-Za-z][A-Za-z'-]*)(?![A-Za-z0-9])/g, (whole: string, before: string, first: string, offset: number) => {
+    const names = byFirst.get(first.toLowerCase());
+    if (!names || names.size !== 1) return whole;
+    const [full] = Array.from(names);
+    const rest = full.slice(full.indexOf(" ")).toLowerCase();
+    if (body.slice(offset + whole.length, offset + whole.length + rest.length).toLowerCase() === rest) return whole;
+    return `${before}@${full}`;
+  });
+}
+
+/** The people who can be tagged: the active team (the chat's own list) and the person who asked. */
+async function taggablePeople(db: Db, message: ChatRow): Promise<string[]> {
+  const people = [message.authorName];
+  try {
+    const rows = await db.select({ name: agents.name }).from(agents).where(eq(agents.isActive, 1));
+    if (Array.isArray(rows)) people.push(...rows.map((row: { name: string | null }) => row.name ?? ""));
+  } catch (error) {
+    console.warn("[Maya] team names for tags unavailable:", error instanceof Error ? error.message : error);
+  }
+  return people;
+}
+
 /** Posts as Maya (or the board's teammate), like a person's message: same table, same live update and the same phone
  * notification, in the chat the message was written in. */
 export async function postMayaMessage(db: Db, message: ChatRow, body: string, deps: MayaPostDeps, metadata: Record<string, unknown> | null, teammate: Teammate = MAYA_TEAMMATE,
   options: { quote?: boolean } = {}): Promise<number> {
+  body = realTags(body, await taggablePeople(db, message));
   // options.quote false: a plain message (no quote of the request), still in the request's thread (owner, 2026-12-19, for
   // the message after a call: "just be their regular message format").
   const placement = options.quote === false ? { threadParentId: message.threadParentId ?? null, quote: false }

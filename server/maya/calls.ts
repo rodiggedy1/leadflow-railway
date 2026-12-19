@@ -34,7 +34,8 @@ function duration(seconds: number | null): string | null {
 
 /** What the teammate says when the call is over (or when its result never came back). */
 export function callFollowUpText(input: { requester: string; personName: string; result: AgentCallCheck | null }): string {
-  const at = `@${firstName(input.requester)}`;
+  // A real tag: @ and their full name, as the chat's @ suggestions write it (owner, 2026-12-19).
+  const at = `@${input.requester.trim()}`;
   const who = input.personName;
   const result = input.result;
   if (!result) return `${at} I called ${who}, but the call's result never came back. If it shows up, it'll be on the AI Calls page.`;

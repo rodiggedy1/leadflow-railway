@@ -40,17 +40,17 @@ describe("what the teammate says when the call is over", () => {
   const base = { requester: "Robin Vale", personName: "Casey Lark" };
   it("@s the person who asked (first name) and gives the call's summary and length when they picked up", () => {
     expect(callFollowUpText({ ...base, result: ended("completed", { durationSeconds: 72, summary: "Casey said no problem and thanked us." }) }))
-      .toBe("@Robin I called Casey Lark (1:12). Casey said no problem and thanked us.");
-    expect(callFollowUpText({ ...base, result: ended("completed") })).toBe("@Robin I called Casey Lark. They picked up; the recording and transcript are below.");
+      .toBe("@Robin Vale I called Casey Lark (1:12). Casey said no problem and thanked us.");
+    expect(callFollowUpText({ ...base, result: ended("completed") })).toBe("@Robin Vale I called Casey Lark. They picked up; the recording and transcript are below.");
   });
   it("says voicemail, no answer or that the call didn't go through", () => {
-    expect(callFollowUpText({ ...base, result: ended("voicemail") })).toBe("@Robin I called Casey Lark and got their voicemail, so I left a message.");
-    expect(callFollowUpText({ ...base, result: ended("no_answer") })).toBe("@Robin I called Casey Lark but nobody picked up.");
+    expect(callFollowUpText({ ...base, result: ended("voicemail") })).toBe("@Robin Vale I called Casey Lark and got their voicemail, so I left a message.");
+    expect(callFollowUpText({ ...base, result: ended("no_answer") })).toBe("@Robin Vale I called Casey Lark but nobody picked up.");
     expect(callFollowUpText({ ...base, result: ended("failed", { endedReason: "twilio-failed-to-connect-call" }) }))
-      .toBe("@Robin I tried to call Casey Lark but the call didn't go through (twilio-failed-to-connect-call).");
+      .toBe("@Robin Vale I tried to call Casey Lark but the call didn't go through (twilio-failed-to-connect-call).");
   });
   it("says so when the result never came back", () => {
-    expect(callFollowUpText({ ...base, result: null })).toBe("@Robin I called Casey Lark, but the call's result never came back. If it shows up, it'll be on the AI Calls page.");
+    expect(callFollowUpText({ ...base, result: null })).toBe("@Robin Vale I called Casey Lark, but the call's result never came back. If it shows up, it'll be on the AI Calls page.");
   });
 });
 
@@ -65,7 +65,7 @@ describe("waiting for the call to end", () => {
     expect(outcome).toBe("posted");
     expect(check).toHaveBeenCalledTimes(3);
     expect(postFn).toHaveBeenCalledTimes(1);
-    expect(postFn).toHaveBeenCalledWith("@Robin I called Casey Lark (0:40). All good.", { agentCall: {
+    expect(postFn).toHaveBeenCalledWith("@Robin Vale I called Casey Lark (0:40). All good.", { agentCall: {
       vapiCallId: "call-invented-1", personName: "Casey Lark", phone: "+15555550142", outcome: "completed", summary: "All good.",
       transcript: "AI: Hi Casey\nUser: Thanks", recordingUrl: "https://recordings.invalid/1.wav", durationSeconds: 40 } });
   });
@@ -103,7 +103,7 @@ describe("starting the call", () => {
     await done;
     vi.useRealTimers();
     expect(fakes.inserted).toHaveLength(1);
-    expect(fakes.inserted[0]).toMatchObject({ channel: "operations", authorName: "Felix", authorRole: "agent", body: "@Robin I called Casey Lark. Casey is fine with it." });
+    expect(fakes.inserted[0]).toMatchObject({ channel: "operations", authorName: "Felix", authorRole: "agent", body: "@Robin Vale I called Casey Lark. Casey is fine with it." });
     expect(JSON.parse(String(fakes.inserted[0].metadata)).agentCall).toMatchObject({ vapiCallId: "call-invented-2", outcome: "completed" });
     // Their regular message, not a quote of the request, even though the chat has moved on (owner, 2026-12-19).
     expect(fakes.inserted[0].replyToId).toBeUndefined();
@@ -175,7 +175,7 @@ describe("the call_person and find_team_member tools (every teammate has them)",
     warn.mockRestore();
     expect(fakes.inserted).toHaveLength(1);
     expect(fakes.inserted[0]).toMatchObject({ channel: "operations", authorName: "Felix", authorRole: "agent",
-      body: "@Robin I tried to call Casey Lark but the call didn't go through (VAPI call failed: invented)." });
+      body: "@Robin Vale I tried to call Casey Lark but the call didn't go through (VAPI call failed: invented)." });
     expect(fakes.inserted[0].replyToId).toBeUndefined();
     expect(JSON.parse(String(fakes.inserted[0].metadata)).agentCall).toMatchObject({ outcome: "failed", personName: "Casey Lark" });
   });
