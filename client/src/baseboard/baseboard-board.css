@@ -504,6 +504,13 @@
   .bb-root .bb-board.ccc-live.ccc-widget-app .bb-feed-email-rows { grid-template-columns: 64px minmax(0, 1fr); }
 }
 
+/* Compact header (owner, 2026-12-19: "there is too much space under the pictures and it's taking up scroll page for the
+   boards"): no Conversation row or line, less space under the faces; Jump to unread floats over the conversation. */
+.bb-root .bb-board-head { padding-bottom: 4px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-board-metrics { padding: 0 28px 4px; }
+.bb-root .bb-board-jump-float { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 12; margin: 0; }
+.bb-root .bb-board-jump-float .bb-board-jump { border-radius: 999px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); }
+
 /* Team messages on the board (owner, 2026-12-18: "it looks jumbled, maybe needs more space or better hierarchy").
    Look only: each message is its own row (soft highlight on hover, time in the left gutter for follow-ups), more space
    between people than between one person's messages, a readable line length, and no stray "·" before the role. */

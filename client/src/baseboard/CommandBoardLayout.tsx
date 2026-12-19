@@ -144,12 +144,11 @@ function BoardBody(props: Props) {
           )}
           {/* Only a person's performance (opened by clicking a face) shows here; the other numbers are hidden in CSS. */}
           <div className="bb-board-metrics ccc-reference-chat-header">{props.headerMetrics}</div>
-          {/* "Conversation" label on the left, subdued (owner, 2026-12-18); Jump to unread at the right when needed. */}
-          <div className="bb-board-tabs">
-            <span className="bb-board-tab is-active">Conversation</span>
-            {props.unreadCount > 0 ? <span className="bb-board-tabs-end"><button type="button" className="bb-board-jump" onClick={props.onJumpToUnread}>Jump to unread ↓</button></span> : null}
-          </div>
+          {/* No "Conversation" row or line under the header (owner, 2026-12-19: "we really don't need that line and
+              conversation we can use up more of that space for scroll"). Jump to unread floats over the top of the
+              conversation, only when there is something unread. */}
           <div className="bb-board-convo ccc-center-panel">
+            {props.unreadCount > 0 ? <span className="bb-board-tabs-end bb-board-jump-float"><button type="button" className="bb-board-jump" onClick={props.onJumpToUnread}>Jump to unread ↓</button></span> : null}
             {props.conversationTop}
             {props.conversationStream}
             <div className="bb-board-composer">

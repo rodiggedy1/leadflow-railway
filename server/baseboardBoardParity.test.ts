@@ -93,7 +93,11 @@ describe("Baseboard #mib-command board — no lost functions (PARITY.md)", () =>
     expect(css).toContain(".bb-board-faces .ccc-live-presence-agent:not(:has(img)) { display: none; }");
     // Faces at the prototype size: 76px photo + 3px white frame + 1px border = 84px.
     expect(css).toMatch(/\.ccc-live-presence-trigger \{ display: block; width: 84px; height: 84px; padding: 3px;/);
-    expect(LAYOUT).toContain('<span className="bb-board-tab is-active">Conversation</span>');
+    // Owner 2026-12-19: no "Conversation" row/line under the header; Jump to unread floats only when needed.
+    expect(LAYOUT).not.toContain('<span className="bb-board-tab is-active">Conversation</span>');
+    expect(LAYOUT).toContain('props.unreadCount > 0 ? <span className="bb-board-tabs-end bb-board-jump-float">');
+    expect(css).toContain(".bb-root .bb-board-head { padding-bottom: 4px; }");
+    expect(css).toContain(".bb-root .bb-board-jump-float { position: absolute;");
     expect(LAYOUT).not.toMatch(/ClaudeCustomerTasksQueue|serviceAlerts|Tasks · /);
     expect(CHAT).not.toContain("bb-board-issues");
   });
