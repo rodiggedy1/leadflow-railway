@@ -50,7 +50,10 @@ import { setupGmailWatch, alertInvalidGrant } from "./gmailService";
 import { opsReminders, opsChatMessages, agents, jobAlerts, gmailState, conversationSessions, madisonSmsDrafts } from "../drizzle/schema";
 import { and, eq, isNull, lte, lt, gte, isNotNull, desc, sql, ne, inArray, or } from "drizzle-orm";
 
-async function recordHeartbeat(jobName: string, resultSummary: string, didWork: boolean): Promise<void> {
+/** "Cron failed: <job>" cards on Command Chat. Off (owner, 2026-12-19); set to true to bring them back. */
+export const CRON_ERROR_CARDS_ON = false;
+
+export async function recordHeartbeat(jobName: string, resultSummary: string, didWork: boolean): Promise<void> {
   try {
     const db = await getDb();
     if (!db) return;
@@ -62,7 +65,9 @@ async function recordHeartbeat(jobName: string, resultSummary: string, didWork: 
     });
     // If this is an error, post a red card to Command Chat so it's never silent.
     // Deduplicate within 30 minutes per job so repeated failures don't spam.
-    if (resultSummary.startsWith("error:")) {
+    // Turned off (owner, 2026-12-19: "I just don't want these stupid cards showing all the time"): the failure is still
+    // saved in cron_heartbeats and in the server log; no card and no owner notification.
+    if (CRON_ERROR_CARDS_ON && resultSummary.startsWith("error:")) {
       try {
         const THIRTY_MIN_MS = 30 * 60 * 1000;
         const recentCutoff = new Date(Date.now() - THIRTY_MIN_MS);

@@ -58,6 +58,16 @@ run("unanswered alarm turned off (real local TiDB)", { timeout: 60_000 }, () => 
     expect(await rows("SELECT id FROM ops_chat_messages WHERE quickAction = 'unanswered_alarm' AND cardStatus = 'active' AND sessionId IN (?, ?)", [notice.id, customer.id])).toEqual([]);
   });
 
+  it("a failed scheduled job is still recorded, but no 'Cron failed' card is posted (owner, 2026-12-19)", async () => {
+    const { recordHeartbeat, CRON_ERROR_CARDS_ON } = await import("./internalCron");
+    expect(CRON_ERROR_CARDS_ON).toBe(false);
+    const before = (await rows("SELECT COUNT(*) AS n FROM ops_chat_messages WHERE quickAction = 'cron_error'"))[0].n;
+    await recordHeartbeat("field-mgmt-test", "error: Failed query: select `id` from `cleaner_jobs`", false);
+    await recordHeartbeat("field-mgmt-test", "error: Failed query: select `id` from `cleaner_jobs`", false);
+    expect((await rows("SELECT COUNT(*) AS n FROM ops_chat_messages WHERE quickAction = 'cron_error'"))[0].n).toBe(before);
+    expect(await rows("SELECT resultSummary FROM cron_heartbeats WHERE jobName = 'field-mgmt-test'")).toHaveLength(2);
+  });
+
   it("the same line in any format is ignored; other numbers are not", async () => {
     const { alarmIgnoresPhone } = await import("./internalCron");
     for (const phone of ["+17259009272", "17259009272", "7259009272", "(725) 900-9272"]) expect(alarmIgnoresPhone(phone)).toBe(true);
