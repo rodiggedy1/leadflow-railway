@@ -192,20 +192,18 @@ export async function openTaskForConversation(tx: Tx, sessionId: number | null |
 export async function addToOpenTask(tx: Tx, task: CustomerTask, work: { key: string; sourceMessageId: string; text: string;
   items: Array<{ title: string; done?: boolean }>; itemPrefix?: string }, now: number = Date.now()): Promise<number> {
   const { LEADFLOW_AI_ACTOR } = await import("../../shared/claudeBookingActions");
-  const { TASK_FOLLOW_UPS_MAX } = await import("../../shared/claudeCustomerTasks");
+  const { addedStepId } = await import("../../shared/claudeCustomerTasks");
   const { saveTask } = createClaudeCustomerTaskPersistence();
-  const prefix = `${work.itemPrefix ?? "added"}-${hash(work.key).slice(0, 10)}-`;
+  const kind = work.itemPrefix ?? "added", keyHash = hash(work.key).slice(0, 10), prefix = `${kind}-${keyHash}-`;
   if (task.items.some(item => item.id.startsWith(prefix))) return task.id;
   const text = work.text.trim() || task.sourceText;
   work.items.forEach((item, index) => {
     const done = Boolean(item.done);
-    task.items.push({ id: `${prefix}${index + 1}`, title: item.title, evidenceQuote: text,
-      completedBy: done ? { ...LEADFLOW_AI_ACTOR } : null, completedAt: done ? now : null });
-    if (done) task.activity.push({ action: "item_completed", actor: { ...LEADFLOW_AI_ACTOR }, at: now, note: `${prefix}${index + 1}` });
+    const id = addedStepId(kind, keyHash, now, index + 1);
+    // The step quotes the later text; that is how the card keeps it (see taskLaterMessages). No new stored fields.
+    task.items.push({ id, title: item.title, evidenceQuote: text, completedBy: done ? { ...LEADFLOW_AI_ACTOR } : null, completedAt: done ? now : null });
+    if (done) task.activity.push({ action: "item_completed", actor: { ...LEADFLOW_AI_ACTOR }, at: now, note: id });
   });
-  if (work.sourceMessageId !== task.sourceMessageId && !task.followUps?.some(entry => entry.sourceMessageId === work.sourceMessageId)) {
-    task.followUps = [...(task.followUps ?? []), { sourceMessageId: work.sourceMessageId, text, at: now }].slice(-TASK_FOLLOW_UPS_MAX);
-  }
   await saveTask(tx, task);
   // Back to the bottom of the board, where new things appear.
   await tx.execute(sql`UPDATE ops_chat_messages SET createdAt = ${new Date(now)} WHERE id = ${task.id} AND quickAction = ${action}`);

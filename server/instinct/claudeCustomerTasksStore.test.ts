@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { getTableName } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it, vi } from "vitest";
-import { CLAUDE_CUSTOMER_REPLY_CAPABILITY as capability, CLAUDE_CUSTOMER_TASK_ACTION as action } from "../../shared/claudeCustomerTasks";
+import { CLAUDE_CUSTOMER_REPLY_CAPABILITY as capability, CLAUDE_CUSTOMER_TASK_ACTION as action, taskLaterMessages } from "../../shared/claudeCustomerTasks";
 import { createClaudeCustomerTasksStore, type CustomerSmsBinding } from "./claudeCustomerTasksStore";
 import { createClaudeCustomerSmsService } from "./claudeCustomerSms";
 import { createClaudeCustomerSmsGenerator } from "./claudeCustomerSmsGeneration";
@@ -728,7 +728,10 @@ describe("one task per person — later texts join the open task", () => {
     expect(task.id).toBe(first.id); expect(task.title).toBe(first.title); expect(task.sourceText).toBe(first.sourceText);
     expect(task.items).toHaveLength(3);
     expect(task.items[2]).toMatchObject({ title: "Leave the parking pass out", evidenceQuote: b2.inboundText, completedBy: null });
-    expect(task.followUps).toEqual([{ sourceMessageId: "inbound-2", text: b2.inboundText, at: expect.any(Number) }]);
+    expect(taskLaterMessages(task)).toEqual([{ text: b2.inboundText, at: expect.any(Number) }]);
+    // Same stored shape as before this change: no new fields on the task or its steps, so older code still reads the card.
+    expect(Object.keys(task).sort()).toEqual(Object.keys(first).sort());
+    for (const item of task.items) expect(Object.keys(item).sort()).toEqual(["completedAt", "completedBy", "evidenceQuote", "id", "title"]);
     expect(h.state().cards[0].createdAt).toBeInstanceOf(Date);
     // The later text's reply has no task of its own, so the open task's reply record is untouched.
     expect(task.reply).toEqual(first.reply);
@@ -741,7 +744,7 @@ describe("one task per person — later texts join the open task", () => {
     card.metadata = JSON.stringify({ taskId: done.id, task: done });
     const c2 = (await h.store.claim(laterText(h, "inbound-2", "Also please leave the parking pass out")))!;
     expect(await h.store.prepare(c2, later)).toBe(true);
-    expect(h.state().cards).toHaveLength(2); expect(JSON.parse(h.state().cards[0].metadata).task.followUps).toBeUndefined();
+    expect(h.state().cards).toHaveLength(2); expect(JSON.parse(h.state().cards[0].metadata).task.items).toHaveLength(2);
   });
   it("a task with a booking change never receives other work", async () => {
     const h = port(); await h.prepared(); const first = h.task();
@@ -749,7 +752,7 @@ describe("one task per person — later texts join the open task", () => {
     const c2 = (await h.store.claim(laterText(h, "inbound-2", "Also please leave the parking pass out")))!;
     expect(await h.store.prepare(c2, later)).toBe(true);
     expect(h.state().cards.filter((row: any) => row.quickAction === action)).toHaveLength(2);
-    expect(JSON.parse(h.state().cards[0].metadata).task.followUps).toBeUndefined();
+    expect(JSON.parse(h.state().cards[0].metadata).task.items).toHaveLength(2);
   });
   it("another person's open task is never used", async () => {
     const h = port(); await h.prepared(); h.state().cards[0].sessionId = 8;

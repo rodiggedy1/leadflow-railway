@@ -8,7 +8,7 @@ import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardLi
 import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { CLAUDE_CUSTOMER_TASK_ACTION, latestTaskText, type CustomerTask } from "@shared/claudeCustomerTasks";
+import { CLAUDE_CUSTOMER_TASK_ACTION, latestTaskText, taskLaterMessages, type CustomerTask } from "@shared/claudeCustomerTasks";
 import "./claude-customer-tasks.css";
 import "./task-popup-light.css";
 import { useTaskPopupLook } from "./taskPopupLook";
@@ -582,7 +582,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
         {task.sourceText?.trim() && <PopupMessage label={call ? call.provider === "openphone" ? "Call evidence" : "Caller evidence" : "email" in task ? "Customer email" : "Customer message"}>{"email" in task && task.email.bodyFormat === "html"
           ? <div className="cct-verbatim" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(task.sourceText, { USE_PROFILES: { html: true }, FORBID_ATTR: ["style", "color", "bgcolor"] }) }} />
           : call ? <span className="cct-verbatim">{task.sourceText}</span> : `“${task.sourceText.trim()}”`}</PopupMessage>}
-        {task.followUps?.map((entry) => <PopupMessage key={entry.sourceMessageId} label={`Later message · ${new Date(entry.at).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`}>{`“${entry.text.trim()}”`}</PopupMessage>)}
+        {taskLaterMessages(task).map((entry) => <PopupMessage key={`${entry.at}-${entry.text}`} label={`Later message · ${new Date(entry.at).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`}>{`“${entry.text.trim()}”`}</PopupMessage>)}
         <PopupCallout tone={handledAt !== null ? "instinct" : done ? "done" : "todo"}
           title={handledAt !== null ? "Completed by Instinct" : done ? `Completed by ${task.completedBy?.name || "staff"}` : "Needs staff · not handled by Instinct"}
           lines={done && task.completionNote ? [task.completionNote] : []}>{checklist}</PopupCallout>

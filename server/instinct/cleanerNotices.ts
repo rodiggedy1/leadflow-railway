@@ -329,7 +329,7 @@ export interface TeamAvailabilityNote { taskId: number; at: number; from: string
 
 /** The team-availability records of the last 14 days (newest first), for the Command Chat icon. Read-only. */
 export async function listTeamAvailabilityNotes(db: Db, nowMs = Date.now()): Promise<TeamAvailabilityNote[]> {
-  const { CLAUDE_CUSTOMER_TASK_ACTION } = await import("../../shared/claudeCustomerTasks");
+  const { CLAUDE_CUSTOMER_TASK_ACTION, ADDED_STEP_ID } = await import("../../shared/claudeCustomerTasks");
   const found = rows(await db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}
     AND (body LIKE ${`${TEAM_AVAILABILITY_TASK_TITLE}%`} OR metadata LIKE ${`%"id":"${AVAILABILITY_ITEM_PREFIX}-%`})
     AND createdAt >= ${new Date(nowMs - 14 * 86_400_000)} ORDER BY id DESC LIMIT 40`));
@@ -354,8 +354,7 @@ export async function listTeamAvailabilityNotes(db: Db, nowMs = Date.now()): Pro
       }
       for (const items of Array.from(byText.values())) {
         const first = items[0];
-        const followUp = (Array.isArray(task.followUps) ? task.followUps : []).find((entry: any) => entry?.text === first.evidenceQuote);
-        notes.push({ taskId: Number(row.id), at: Number(followUp?.at) || Number(first.completedAt) || Number(task.receivedAt) || 0, from,
+        notes.push({ taskId: Number(row.id), at: Number(ADDED_STEP_ID.exec(String(first.id))?.[3]) || Number(first.completedAt) || Number(task.receivedAt) || 0, from,
           said: String(first.evidenceQuote ?? ""), items: items.map((item: any) => ({ title: String(item?.title ?? ""), done: Boolean(item?.completedBy) })),
           needsStaff: task.status !== "done" && items.some((item: any) => !item?.completedBy) });
       }

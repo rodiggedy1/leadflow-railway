@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { getTableName } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it, vi } from "vitest";
-import { CLAUDE_CUSTOMER_TASK_ACTION as action, customerTaskSchema, latestTaskText } from "../../shared/claudeCustomerTasks";
+import { CLAUDE_CUSTOMER_TASK_ACTION as action, customerTaskSchema, latestTaskText, taskLaterMessages } from "../../shared/claudeCustomerTasks";
 import { createInstinctTask, type EtaTaskSource } from "./etaRequest";
 import { listTeamAvailabilityNotes, AVAILABILITY_ITEM_PREFIX, TEAM_AVAILABILITY_TASK_TITLE } from "./cleanerNotices";
 
@@ -72,7 +72,11 @@ describe("Instinct's other cards join the person's open task", () => {
     expect(task.items[2].id.startsWith("handled-")).toBe(true);
     expect(task.items[2].completedBy).toEqual({ id: "leadflow-ai", name: "LeadFlow AI" });
     // The first text is already the card's own message; only the later "Thanks!" is added as a later message.
-    expect(task.followUps).toEqual([{ sourceMessageId: "in-2", text: "Thanks!", at: 4_000 }]);
+    expect(taskLaterMessages(task)).toEqual([{ text: "Thanks!", at: 4_000 }]);
+    expect(task.items[2].id).toMatch(/^handled-[0-9a-f]{10}-4000-1$/);
+    // Same stored shape as before this change (older code reads it): no new fields anywhere.
+    expect(Object.keys(task)).not.toContain("followUps");
+    for (const item of task.items) expect(Object.keys(item).sort()).toEqual(["completedAt", "completedBy", "evidenceQuote", "id", "title"]);
     expect(latestTaskText(task)).toBe("Thanks!");
     expect(h.state.cards[0].createdAt).toEqual(new Date(4_000));
     expect(() => customerTaskSchema.parse(task)).not.toThrow();
@@ -81,7 +85,7 @@ describe("Instinct's other cards join the person's open task", () => {
     const h = fakeDb();
     const id = await createInstinctTask(h.db, source("in-1", "Running late"), { title: "Tell the customer", items: [{ title: "Tell the customer" }] }, "k-1");
     for (let n = 0; n < 2; n++) await createInstinctTask(h.db, source("in-2", "Ok thanks"), { title: "Answered", items: [{ title: "Answered", done: true }] }, "k-2", Date.now, merge("handled"));
-    expect(h.task(id!).items).toHaveLength(2); expect(h.task(id!).followUps).toHaveLength(1);
+    expect(h.task(id!).items).toHaveLength(2); expect(taskLaterMessages(h.task(id!))).toHaveLength(1);
   });
   it("a done task, a different person, or no open task: a new card as before", async () => {
     const h = fakeDb();
@@ -128,10 +132,13 @@ describe("Instinct's other cards join the person's open task", () => {
 });
 
 describe("shared task shape", () => {
-  it("latestTaskText shows the newest text, or the original when there is none", () => {
-    expect(latestTaskText({ sourceText: "First" })).toBe("First");
-    expect(latestTaskText({ sourceText: "First", followUps: [] })).toBe("First");
-    expect(latestTaskText({ sourceText: "First", followUps: [{ text: "Second" }, { text: "Third" }] })).toBe("Third");
+  it("later texts come from the added steps: one per text, oldest first, never the text that started the task", () => {
+    const step = (id: string, quote: string) => ({ id, evidenceQuote: quote });
+    const task = { sourceText: "First", items: [step("item-1", "First"), step("availability-0123456789-5000-1", "First"),
+      step("handled-abcdefabcd-9000-1", "Third"), step("added-1111111111-7000-1", "Second"), step("added-1111111111-7000-2", "Second")] };
+    expect(taskLaterMessages(task)).toEqual([{ text: "Second", at: 7000 }, { text: "Third", at: 9000 }]);
+    expect(latestTaskText(task)).toBe("Third");
+    expect(latestTaskText({ sourceText: "First", items: [step("item-1", "First"), step("item-2", "Other words")] })).toBe("First");
   });
 });
 

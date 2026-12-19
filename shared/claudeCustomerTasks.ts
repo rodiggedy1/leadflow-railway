@@ -12,8 +12,6 @@ export const isLaunch27ChangeTask = (task: { sourceMessageId?: unknown; [key: st
 export const PAYMENT_RECOVERY_TASK_SOURCE_PREFIX = "payment-recovery:" as const;
 export const isPaymentRecoveryTask = (task: { sourceMessageId?: unknown; [key: string]: unknown } | null | undefined) =>
   typeof task?.sourceMessageId === "string" && task.sourceMessageId.startsWith(PAYMENT_RECOVERY_TASK_SOURCE_PREFIX);
-/** The most later texts one task keeps (the oldest are dropped first). */
-export const TASK_FOLLOW_UPS_MAX = 30;
 export const taskActorSchema = z.object({ id: z.string().min(1), name: z.string().min(1) }).strict();
 export type TaskActor = z.infer<typeof taskActorSchema>;
 export const proposedCustomerTaskSchema = z.object({
@@ -38,9 +36,6 @@ export const customerSmsTaskSchema = z.object({
   completedBy: taskActorSchema.nullable(), completionNote: z.string().nullable(),
   reply: z.object({ text: z.string().min(1), status: z.enum(["prepared", "sent", "uncertain", "suppressed"]), providerMessageId: z.string().nullable() }).strict(),
   activity: z.array(z.object({ action: z.enum(["created", "claimed", "item_completed", "completed"]), actor: taskActorSchema.nullable(), at: z.number().finite(), note: z.string().nullable() }).strict()),
-  /** One task per person (owner, 2026-12-19: "it was the same issue and it created 3 separate posts from maya and 3
-   * separate tasks"): the person's later texts whose work was added to this open task instead of a new card, oldest first. */
-  followUps: z.array(z.object({ sourceMessageId: z.string().min(1), text: z.string().min(1), at: z.number().finite() }).strict()).max(TASK_FOLLOW_UPS_MAX).optional(),
 }).strict();
 export const customerEmailTaskSchema = customerSmsTaskSchema.extend({
   sessionId: z.null(), customerPhone: z.null(), receivingPhoneNumberId: z.null(), receivingPhoneNumber: z.null(),
@@ -76,7 +71,25 @@ export const customerTaskSchema = z.union([customerSmsTaskSchema, customerEmailT
 export type CustomerTask = z.infer<typeof customerTaskSchema>;
 export type ProposedCustomerTask = z.infer<typeof proposedCustomerTaskSchema>;
 
-/** The newest text on a task: its latest follow-up, else the text that started it. */
-export function latestTaskText(task: { sourceText: string; followUps?: Array<{ text: string }> }): string {
-  return task.followUps?.length ? task.followUps[task.followUps.length - 1].text : task.sourceText;
+/** One task per person (owner, 2026-12-19: "it was the same issue and it created 3 separate posts from maya and 3 separate
+ * tasks"). Steps added to a person's open task from a later text get the id `<kind>-<10 hex>-<time ms>-<n>` and quote that
+ * text. The later texts live inside the ordinary checklist, so the stored task keeps exactly the shape above and older code
+ * reads it unchanged (rolling back needs no database step). */
+export const ADDED_STEP_ID = /^([a-z]+)-([0-9a-f]{10})-(\d{1,16})-\d+$/;
+export const addedStepId = (kind: string, keyHash: string, at: number, n: number) => `${kind}-${keyHash.slice(0, 10)}-${Math.max(0, Math.round(at))}-${n}`;
+/** The person's later texts on a task (from its added steps), oldest first; the text that started the task is not repeated. */
+export function taskLaterMessages(task: { sourceText: string; items: Array<{ id: string; evidenceQuote: string }> }): Array<{ text: string; at: number }> {
+  const byText = new Map<string, number>();
+  for (const item of task.items) {
+    const match = ADDED_STEP_ID.exec(item.id), text = item.evidenceQuote.trim();
+    if (!match || !text || text === task.sourceText.trim()) continue;
+    const at = Number(match[3]);
+    if (!byText.has(text) || at < byText.get(text)!) byText.set(text, at);
+  }
+  return Array.from(byText, ([text, at]) => ({ text, at })).sort((a, b) => a.at - b.at);
+}
+/** The newest text on a task: its latest later text, else the text that started it. */
+export function latestTaskText(task: { sourceText: string; items: Array<{ id: string; evidenceQuote: string }> }): string {
+  const later = taskLaterMessages(task);
+  return later.length ? later[later.length - 1].text : task.sourceText;
 }
