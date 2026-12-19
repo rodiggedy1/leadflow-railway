@@ -19,7 +19,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { and, asc, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { agents, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
-import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan } from "./plans";
+import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan, type AgentPlan } from "./plans";
 
 export const MAYA_NAME = "Maya";
 /** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
@@ -395,7 +395,9 @@ export type MayaDeps = MayaPostDeps & {
  * first and then call"). */
 export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply?: () => Promise<void>;
   /** The steps of a plan the teammate wrote this turn (./plans): posted under their reply, to be OK'd. */
-  planProposal?: () => string[] | null };
+  planProposal?: () => string[] | null;
+  /** The plan the teammate finished this turn: its checklist, all ticked, goes under their reply. */
+  finishedPlan?: () => AgentPlan | null };
 
 /**
  * Plans (owner-approved 2026-12-19, ./plans): the person who asked answers the plan (their OK, or an answer the teammate
@@ -435,10 +437,12 @@ async function conversationFor(db: Db, message: ChatRow, teammate: Teammate): Pr
 }
 
 /** Posts the teammate's reply; with a plan written this turn, the reply carries the checklist (and replaces their older
- * plan still in progress here). */
+ * plan still in progress here). With a plan finished this turn, the reply shows that plan's checklist, all ticked (owner,
+ * 2026-12-19: "the after ui should just be the before ui with the boxes with green checks"). */
 async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: string, deps: MayaPostDeps, actions: MayaActionRecord[], proposal: string[] | null,
-  options: { quote?: boolean } = {}): Promise<void> {
+  options: { quote?: boolean } = {}, finished: AgentPlan | null = null): Promise<void> {
   const metadata: Record<string, unknown> = actions.length ? { mayaActions: actions } : {};
+  if (finished && !proposal) metadata.agentPlanDone = { steps: finished.steps };
   if (!proposal) { await postMayaMessage(db, message, text, deps, Object.keys(metadata).length ? metadata : null, teammate, options); return; }
   const older = await activePlanFor(db, { channel: teammate.channel, threadParentId: message.threadParentId ?? null }, teammate.name).catch(() => null);
   if (older) await savePlan(db, older.row, { ...older.plan, state: "replaced" }, deps.broadcast).catch(() => undefined);
@@ -492,7 +496,7 @@ async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: Maya
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }
-  await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null);
+  await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, {}, tools.finishedPlan?.() ?? null);
   await after();
   console.info(`${who} answered message ${message.id} in ${Date.now() - startedAt} ms (${result.steps} AI calls, ${result.actions.length} actions, ${result.usage.inputTokens} in / ${result.usage.outputTokens} out tokens)`);
   return "answered";
@@ -522,7 +526,7 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
       await after();
       return "failed";
     }
-    await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false });
+    await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false }, tools.finishedPlan?.() ?? null);
     await after();
     return "answered";
   } catch (error) {

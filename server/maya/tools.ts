@@ -27,7 +27,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
 import type { startAgentCall } from "./calls";
 import { matchTeams, personNamed, reminderOwnerKey, reminderTime, reminderWhen } from "./remindersAndTeams";
-import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type PlanStepStatus } from "./plans";
+import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type AgentPlan, type PlanStepStatus } from "./plans";
 import { dutyKey, loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -151,7 +151,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -169,6 +169,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const request = `${message.authorName} in ${place}: ${message.body}`.slice(0, 2000);
   /** A plan written this turn (posted with the reply; nothing else is done until the OK). */
   let proposed: string[] | null = null;
+  /** The plan this turn finished (every step ticked): shown, all ticked, under the teammate's reply (owner, 2026-12-19). */
+  let finished: AgentPlan | null = null;
   const teammateName = deps.teammate?.name ?? MAYA_ACTOR.name;
   const planPlace = { channel: deps.teammate?.channel ?? "command", threadParentId: message.threadParentId ?? null };
   const broadcast = (event: string, data: Record<string, unknown>) => { try { deps.post?.broadcast(event, data); } catch { /* refresh only */ } };
@@ -514,7 +516,10 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!ticked.ok) return { output: { error: ticked.error } };
         await savePlan(db, active.row, ticked.plan, broadcast);
         const step = ticked.plan.steps[Number(input.step) - 1]!;
-        return { output: { ticked: true, plan: ticked.plan.steps.map((current, index) => `${index + 1}. ${current.status}: ${current.text}`), finished: ticked.plan.state === "finished" },
+        const allTicked = ticked.plan.state === "finished";
+        finished = allTicked ? ticked.plan : null;
+        return { output: { ticked: true, plan: ticked.plan.steps.map((current, index) => `${index + 1}. ${current.status}: ${current.text}`), finished: allTicked,
+          ...(allTicked ? { next: `Every step is ticked. Your plan's checklist, all ticked, is shown under your reply, so don't list the steps again: tell ${message.authorName} it's done, plus anything they still need to know or decide.` } : {}) },
           action: { tool: name, ok: true, summary: `Step ${input.step} ${step.status}: ${step.text}` } };
       }
       case "my_duties": {
@@ -557,5 +562,5 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     }
   };
   const afterReply = async () => { for (const call of queuedCalls.splice(0)) await call(); };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed };
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished };
 }

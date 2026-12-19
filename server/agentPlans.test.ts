@@ -14,7 +14,7 @@ import { afterCallNote, cleanSteps, newPlan, planBody, planFromMetadata, planIsA
 import { watchAgentCall, type AgentCallCheck } from "./maya/calls";
 import { createMayaTools } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
-import { agentPlanFromMetadata } from "../client/src/baseboard/AgentPlanSteps";
+import { agentPlanDoneFromMetadata, agentPlanFromMetadata } from "../client/src/baseboard/AgentPlanSteps";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, path), "utf8");
 const STEPS = ["Call Casey Lark: Team Alba is outside", "Text Team Alba what Casey says", "Remind Rohan at 4 to check it's done"];
@@ -74,10 +74,22 @@ describe("the page shows the list", () => {
     expect(agentPlanFromMetadata(null)).toBeNull();
     expect(agentPlanFromMetadata("{")).toBeNull();
   });
+  it("the \"all done\" message shows the same list, every box ticked; any other message shows none", () => {
+    const steps = STEPS.map((text) => ({ text, status: "done" }));
+    expect(agentPlanDoneFromMetadata(JSON.stringify({ mayaActions: [], agentPlanDone: { steps } }))).toEqual({ intro: "", state: "finished",
+      steps: STEPS.map((text) => ({ text, status: "done", note: null })) });
+    expect(agentPlanDoneFromMetadata(JSON.stringify({ mayaActions: [] }))).toBeNull();
+    expect(agentPlanDoneFromMetadata(JSON.stringify({ agentPlanDone: { steps: [] } }))).toBeNull();
+    expect(agentPlanDoneFromMetadata(null)).toBeNull();
+    expect(agentPlanDoneFromMetadata("{")).toBeNull();
+  });
   it("under the teammate's words in the board's chat (no card)", () => {
     const page = read("../client/src/pages/CommandChatExactLive.tsx");
     expect(page).toContain("const agentPlan = agentPlanFromMetadata(message.metadata) ?? agentMorningFromMetadata(message.metadata);");
     expect(page).toContain("<AgentPlanSteps plan={agentPlan} />");
+    // The "all done" message: the teammate's words, then the same list with every box ticked (owner, 2026-12-19).
+    expect(page).toContain("const planDone = agentPlan ? null : agentPlanDoneFromMetadata(message.metadata);");
+    expect(page).toContain("<p>{renderMessageBody(message.body, mentionPattern)}</p><AgentPlanSteps plan={planDone} />");
     const css = read("../client/src/baseboard/agent-plan.css");
     for (const rule of css.split("}").map((r) => r.trim()).filter((r) => r && !r.startsWith("/*"))) expect(rule.startsWith(".bb-agent-plan")).toBe(true);
   });

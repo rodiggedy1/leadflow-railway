@@ -31,6 +31,18 @@ export function agentPlanFromMetadata(metadata: string | null | undefined): Agen
   } catch { return null; }
 }
 
+/** The checklist under a teammate's "all done" message: the same list as their plan, every box ticked (owner,
+ * 2026-12-19: "the after ui should just be the before ui with the boxes with green checks"; server/maya/chat.ts). */
+export function agentPlanDoneFromMetadata(metadata: string | null | undefined): AgentPlanView | null {
+  if (!metadata) return null;
+  try {
+    const done = (JSON.parse(metadata) as { agentPlanDone?: unknown }).agentPlanDone;
+    if (!done || typeof done !== "object") return null;
+    const view = agentPlanFromMetadata(JSON.stringify({ agentPlan: { ...done, intro: "", state: "finished" } }));
+    return view;
+  } catch { return null; }
+}
+
 /** A teammate's morning update (owner-approved 2026-12-19, server/maya/morning.ts) shown the same plain way: its line,
  * then ✅ for each check that's fine and ⚠️ for each that needs attention. Null for every other message. */
 export function agentMorningFromMetadata(metadata: string | null | undefined): AgentPlanView | null {

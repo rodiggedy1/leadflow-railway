@@ -152,6 +152,13 @@ run("agent plans on a real local TiDB", () => {
     expect(all[4].body).toMatch(/^@Rohan Gilkes I called Casey Lark/);
     expect(all[5].body).toBe("All done @Rohan Gilkes 🙌 Texted Team Alba and set your reminder for 4:00 PM.");
     expect(all[5].replyToId).toBeNull();
+    // Owner, 2026-12-19: "the after ui should just be the before ui with the boxes with green checks": the "all done"
+    // message carries the plan's list, every box ticked; she was told it's shown, so she doesn't list the steps again.
+    expect(JSON.parse(all[5].metadata).agentPlanDone).toEqual({ steps: plan!.steps });
+    expect(plan!.steps.map((s) => s.status)).toEqual(["done", "done", "done"]);
+    expect(JSON.stringify(aiCalls.at(-1).messages)).toContain("so don't list the steps again");
+    // The call result and "on it" messages carry no list.
+    expect(JSON.parse(all[4].metadata).agentPlanDone).toBeUndefined();
     expect(script).toHaveLength(0);
   }, 30_000);
 
