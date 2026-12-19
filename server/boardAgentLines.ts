@@ -19,11 +19,14 @@ import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { CLAUDE_CUSTOMER_TASK_ACTION, customerTaskSchema, type CustomerTask } from "../shared/claudeCustomerTasks";
+import { conversationAround, customerPicture, historyMessages, messageLine, phoneInDetails } from "./boardCustomerPicture";
 
 /** A line the AI could not write is tried again a minute later; the board keeps waiting for it (owner: no limits). */
 const RETRY_MS = 60_000;
 
-type LineJob = { key: string; kind: "task" | "card" | "note"; id: number; status: string; agent: string; subject?: string };
+type LineJob = { key: string; kind: "task" | "card" | "note"; id: number; status: string; agent: string; subject?: string;
+  /** Note cards only: whose conversation it is and when the card was posted (owner-approved 2026-12-18: the customer picture). */
+  phone?: string | null; since?: number | null };
 const lines = new Map<string, string>();
 const pending = new Map<string, LineJob>();
 const inFlight = new Set<string>();
@@ -155,10 +158,11 @@ export async function boardCardLine(db: any, input: { messageId: number; status:
 
 /** Card redesign (owner-approved 2026-12-18): the line for a board card that has no message of its own (a conversation sent
  * up to a manager, one waiting for a board, a lead that needs someone). Everything the agent knows is what the card shows. */
-export async function boardNoteLine(input: { subject: string; status: string; agent: string }): Promise<{ line: string | null; pending: boolean }> {
+export async function boardNoteLine(input: { subject: string; status: string; agent: string; phone?: string | null; since?: number | null }, db: any = null): Promise<{ line: string | null; pending: boolean }> {
   if (!process.env.ANTHROPIC_API_KEY?.trim()) return { line: null, pending: false };
-  const key = noteKey(input.subject, input.agent, input.status);
-  return queueLine({ key, kind: "note", id: 0, status: input.status, agent: input.agent, subject: input.subject }, null);
+  const phone = input.phone?.replace(/\D/g, "").slice(-10) || null;
+  const key = noteKey(input.subject, input.agent, phone ? `${input.status}|${phone}` : input.status);
+  return queueLine({ key, kind: "note", id: 0, status: input.status, agent: input.agent, subject: input.subject, phone, since: input.since ?? null }, db);
 }
 
 export function noteKey(subject: string, agent: string, status: string): string {
@@ -248,20 +252,16 @@ async function recentConversation(db: any, task: CustomerTask): Promise<string[]
   const [session] = rowsOf(await db.execute(sql`SELECT messageHistory FROM conversation_sessions WHERE id = ${task.sessionId} LIMIT 1`));
   let history: unknown = session?.messageHistory;
   if (typeof history === "string") { try { history = JSON.parse(history); } catch { history = []; } }
-  if (!Array.isArray(history)) return [];
   // Owner-agreed 2026-12-18: the message that created the card and everything after it, in full (no count or length
-  // limit); older history is not re-read for every line.
-  const messages: string[] = [];
-  for (const message of history) {
-    if (!message || typeof message !== "object") continue;
-    if (Number((message as any).ts ?? 0) < task.receivedAt) continue;
-    const content = plain(typeof (message as any).content === "string" ? (message as any).content : "");
-    if (!content) continue;
-    const role = (message as any).role === "user" || (message as any).role === "customer" ? "Them" : "Us";
-    messages.push(`${role}: ${content}`);
-  }
-  return messages;
+  // limit); older history is not re-read for every line. Each message carries its time (the customer picture, 2026-12-18).
+  return historyMessages(history).filter((message) => (message.ts ?? 0) >= task.receivedAt).map(messageLine);
 }
+
+const msOf = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === "") return null;
+  const ms = value instanceof Date ? value.getTime() : typeof value === "number" ? value : new Date(String(value)).getTime();
+  return Number.isFinite(ms) ? ms : null;
+};
 
 async function writeLine(db: any, job: LineJob): Promise<void> {
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
@@ -275,12 +275,21 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
       recentConversation(db, task),
     ]);
     facts = taskFacts(task, { status: job.status, isCleaner, conversation });
+    // The customer picture (owner-approved 2026-12-18): the clock, their cleanings with live status, Instinct's customer card.
+    const phone = "customerPhone" in task && !isCleaner ? task.customerPhone : null;
+    facts = [facts, "", ...(await customerPicture(db, phone, { postedAt: task.receivedAt }))].join("\n");
   } else if (job.kind === "note") {
     facts = noteFacts(job.subject ?? "", job.status);
+    const [conversation, picture] = await Promise.all([conversationAround(db, job.phone ?? null, job.since ?? null),
+      customerPicture(db, job.phone ?? null, { postedAt: job.since ?? null })]);
+    facts = [facts, ...(conversation.length ? ["", "The conversation around this card (oldest first):", ...conversation] : []), "", ...picture].join("\n");
   } else {
     const row = await readCard(db, job.id);
     if (!row || cardKey(row, job.agent, job.status) !== job.key) return;
     facts = cardFacts(row, job.status);
+    let details: unknown = null;
+    try { details = row.metadata ? JSON.parse(row.metadata) : null; } catch { details = null; }
+    facts = [facts, "", ...(await customerPicture(db, phoneInDetails(details), { postedAt: msOf(row.createdAt) }))].join("\n");
   }
   // Fix 2026-12-18 (owner: "reuse what we already have"): no line ever came back on production from this file's own call
   // (claude-haiku-5-5), while the salesperson AI works there. The line is now written by the salesperson's own call,

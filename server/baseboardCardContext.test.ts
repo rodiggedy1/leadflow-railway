@@ -161,7 +161,9 @@ describe("markup: buttons and scoping", () => {
     expect(strip).toContain("trpc.leadflowJobs.customerProfile.useQuery");
     // Card redesign (owner-approved 2026-12-18): same facts and buttons in the shared card frame.
     expect(strip).toContain('<CardRows rows={[["Customer", contact]]} />');
-    expect(strip).toContain('label: "Next cleaning"');
+    // "Next cleaning", or "Today's cleaning" once today's visit has started or finished (owner-approved 2026-12-18).
+    expect(strip).toContain("label: slot.label");
+    expect(strip).toContain("const slot = upcoming ? visitSlotLabel(upcoming, Date.now()) : null;");
     expect(strip).toContain('{latest.fromCustomer ? `${first ?? "They"} said` : "Our last text"}');
     expect(strip).toContain("<CardLink onClick={() => onOpenConversation(phone, customer)}>Open the conversation</CardLink>");
     expect(strip).toContain("<CardLink href={customerProfileHref(phone)}>Customer profile</CardLink>");

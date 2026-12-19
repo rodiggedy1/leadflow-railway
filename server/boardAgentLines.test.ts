@@ -196,7 +196,8 @@ describe("what the AI is given and what is accepted back", () => {
     await boardAgentLine(db, { taskId: 41, status: STATUS }); await settleBoardAgentLinesForTests();
     const facts = create.mock.calls[0][0].messages[0].content as string;
     expect(facts).not.toContain("Old question from last month");
-    expect(facts).toContain("Them: Running about 15 min late to the 10am, sorry!\nUs: Thanks Krystle, I'll let Jane know.\nThem: Actually make it 30 minutes");
+    // Each message carries its time (the customer picture, owner-approved 2026-12-18).
+    expect(facts).toMatch(/Them \([^)]+\): Running about 15 min late to the 10am, sorry!\nUs \([^)]+\): Thanks Krystle, I'll let Jane know\.\nThem \([^)]+\): Actually make it 30 minutes/);
   });
 
   it("the card state key ignores nothing that changes what the line should say", () => {

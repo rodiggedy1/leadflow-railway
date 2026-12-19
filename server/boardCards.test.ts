@@ -183,7 +183,7 @@ describe("board-only wiring (the old Command Chat page keeps its look and its ×
     expect(page).toContain("<AgentLine messageId={messageId} agent=\"Felix\" status={status} />");
     expect(page).not.toContain("card was declined 😕 I can retry it");
     expect(page).not.toContain("FYI, ${who} just ${what} in Launch27.");
-    expect(route).toContain('<AgentNoteLine subject="Which board?" agent="Felix" status={status} />');
+    expect(route).toContain('<AgentNoteLine subject="Which board?" agent="Felix" status={status} phone={phone} since={at ?? null} />');
     expect(route).not.toContain("line={unsortedIntro(name)}");
   });
 

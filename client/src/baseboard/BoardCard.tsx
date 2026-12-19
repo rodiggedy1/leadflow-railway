@@ -168,8 +168,10 @@ export function AgentLine({ messageId, agent, status }: { messageId: number; age
 
 /** The agent's line on a card that has no message of its own (escalations, "which board", lead moments): written by the
  * agent's AI from what the card shows. `subject` is the kind of card ("Needs a manager", "Lead: replied"…). */
-export function AgentNoteLine({ subject, agent, status }: { subject: string; agent: string; status: string }) {
-  const line = trpc.opsChat.boardNoteLine.useQuery({ subject, agent, status }, {
+export function AgentNoteLine({ subject, agent, status, phone = null, since = null }: { subject: string; agent: string; status: string;
+  /** Whose conversation it is and when the card was posted: the agent also gets the clock, the customer's cleanings and the
+   * conversation around the card (owner-approved 2026-12-18). */ phone?: string | null; since?: number | null }) {
+  const line = trpc.opsChat.boardNoteLine.useQuery({ subject, agent, status, phone, since }, {
     retry: false, refetchOnWindowFocus: false, staleTime: 60_000,
     refetchInterval: (query) => (query.state.data?.pending ? 6_000 : false),
   });

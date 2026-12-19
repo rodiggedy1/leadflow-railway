@@ -208,16 +208,17 @@ export function projectTodayArrival(input: { nowMs: number; visits: PortalVisitR
 const teamProfile = alias(cleanerProfiles, "team_profile");
 
 /** Read today's records for this phone and project them. Null arrival = no cleaning today. */
-export async function readTodayArrivalStatus(db: Db, phone: string, nowMs = Date.now()): Promise<TodayArrivalResult> {
+export async function readTodayArrivalStatus(db: Db, phone: string, nowMs = Date.now(), options: { readOnly?: boolean } = {}): Promise<TodayArrivalResult> {
   const digits = extractUSDigits(typeof phone === "string" ? phone : "");
   if (!digits) return { arrival: null, askTarget: null };
   const today = easternDate(nowMs);
   let [visits, jobs] = await readToday(db, digits, today);
   // A LeadFlow appointment today that is not on the field jobs list yet is put on it now (the same automatic check that
   // runs every 5 minutes; it sends nothing), so the team can be asked without anyone touching the booking.
+  // readOnly (the board agents' customer picture, 2026-12-18): skip this; the 5-minute check still does it.
   const missing = visits.filter(v => v.nativeBookingId !== null && !CANCELLED.has(String(v.bookingStatus ?? "").toLowerCase()) && !v.missingFromSourceAt
     && !jobs.some(j => j.bookingId === -v.id));
-  if (missing.length) {
+  if (missing.length && !options.readOnly) {
     await (await import("../nativeOperationsRefresh")).reconcileNativeFieldJobs([today], "Instinct reading today's cleaning");
     [visits, jobs] = await readToday(db, digits, today);
   }

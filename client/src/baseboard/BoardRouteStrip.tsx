@@ -9,7 +9,7 @@ import { AgentNoteLine, BoardCard, CardButton, CardLink, CardPanel, CardRows, Ca
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "./BoardDelivered";
 import { SORTABLE_BOARD_KEYS, boardLabel, escalationIntro, newBookingNotice, unsortedIntro, type RouteControl, type SortableBoardKey } from "./boardFeed";
 import { customerProfileHref, telHref } from "./BoardCustomerButtons";
-import { boardDayLabel, displayPhone, emailFromKey, phoneFromKey, visitClock, visitDay, visitLine, type ProfileVisit } from "./cardContext";
+import { boardDayLabel, displayPhone, emailFromKey, phoneFromKey, visitClock, visitDay, visitLine, visitSlotLabel, type ProfileVisit } from "./cardContext";
 
 export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = false, photoFor, at, onOpenConversation, latest = null }: {
   control: NonNullable<RouteControl>; onNotice: (message: string) => void;
@@ -57,13 +57,15 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
     const upcoming = (profile.data?.upcoming ?? null) as ProfileVisit | null;
     const who = intro.fromAi ? BOARD_PERSONAS.maya : { name: control.by || "Team", photo: photoFor?.(control.by || "") ?? null };
     const title = newBookingNotice(control.reason) ? "New booking" : "Needs a manager";
+    // Today's visit that has started or finished reads "Today's cleaning · Finished", not "Next cleaning" (owner, 2026-12-18).
+    const slot = upcoming ? visitSlotLabel(upcoming, Date.now()) : null;
     const status = [intro.line, intro.detail, `Customer: ${customer ?? "not on file"}.`,
-      upcoming ? `Next cleaning: ${visitLine(upcoming, Date.now())}.` : phone && profile.isSuccess ? "No cleaning booked." : null,
+      upcoming && slot ? `${slot.label}: ${[visitLine(upcoming, Date.now()), slot.state].filter(Boolean).join(" · ")}.` : phone && profile.isSuccess ? "No cleaning booked." : null,
       latest ? `${latest.fromCustomer ? "Their" : "Our"} last text: "${latest.text.slice(0, 300)}"` : null].filter(Boolean).join(" ");
     return (
       <div className="bb-route-card" role="group" aria-label="Escalation">
         <BoardDelivered name={who.name} photo={who.photo} time={feedTime(control.at)} person={!intro.fromAi}
-          line={intro.fromAi ? <AgentNoteLine subject={title} agent={who.name} status={status} /> : intro.line}>
+          line={intro.fromAi ? <AgentNoteLine subject={title} agent={who.name} status={status} phone={phone} since={control.at} /> : intro.line}>
           <BoardCard icon={<AlertTriangle aria-hidden="true" />} title={title} label={title} tagTone="warn"
             tag={intro.fromAi ? `Flagged by ${who.name}` : `Sent up by ${firstName(who.name) || who.name}`}>
             <CardRows rows={[["Customer", contact]]} />
@@ -71,8 +73,8 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
               {intro.detail && <><div className="bcd-label">{intro.fromAi ? "Why I flagged it" : "Why"}</div><p className="bcd-why">{intro.detail}</p></>}
               {intro.detail && said ? <div className="bcd-split" /> : null}
               {said}
-              {upcoming ? <CardSlot visit slot={{ label: "Next cleaning", day: visitDay(upcoming.date, Date.now()),
-                time: [visitClock(upcoming.serviceDateTime), upcoming.address?.trim() || null].filter(Boolean).join(" · ") || undefined,
+              {upcoming && slot ? <CardSlot visit slot={{ label: slot.label, day: visitDay(upcoming.date, Date.now()),
+                time: [visitClock(upcoming.serviceDateTime), slot.state, upcoming.address?.trim() || null].filter(Boolean).join(" · ") || undefined,
                 team: [upcoming.serviceName?.trim() || null, upcoming.teamName?.trim() || null].filter(Boolean).join(" · ") || undefined }} />
                 : phone && profile.isSuccess ? <CardRows facts rows={[["Next cleaning", "None booked"]]} /> : null}
               {links}
@@ -91,7 +93,7 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
     return (
       <div className="bb-route-card" role="group" aria-label="Not sorted yet">
         <BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(at ?? Date.now())}
-          line={<AgentNoteLine subject="Which board?" agent="Felix" status={status} />}>
+          line={<AgentNoteLine subject="Which board?" agent="Felix" status={status} phone={phone} since={at ?? null} />}>
           <BoardCard icon={<Hash aria-hidden="true" />} title="Which board?" label="Which board?" tag="Not sorted">
             <CardRows rows={[["From", contact]]} />
             {(said || links) && <CardPanel>{said}{links}</CardPanel>}

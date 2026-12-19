@@ -407,8 +407,8 @@ export const opsChatRouter = router({
   // Card redesign (owner-approved 2026-12-18): the line on a board card that has no message of its own (escalations, cards
   // waiting for a board, lead moments), written by AI from what the card shows (read only).
   boardNoteLine: opsChatProcedure
-    .input(z.object({ subject: z.string().trim().min(1), status: z.string(), agent: z.string().trim().min(1) }))
-    .query(async ({ input }) => boardNoteLine(input)),
+    .input(z.object({ subject: z.string().trim().min(1), status: z.string(), agent: z.string().trim().min(1), phone: z.string().trim().nullish(), since: z.number().positive().nullish() }))
+    .query(async ({ input }) => boardNoteLine(input, await getDb())),
   // Card redesign (owner-approved 2026-12-18): Claim / Take over / Mark done on board cards. Saved inside the card's own
   // message (metadata.boardCard) under the signed-in person's chat name. Never deletes a card, never changes cardStatus,
   // never sends anything.
