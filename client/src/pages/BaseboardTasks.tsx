@@ -9,8 +9,8 @@ import { ClaudeCustomerTasksProvider, CustomerTaskPopup, customerTaskIsMine, use
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import { COMMAND_CHAT_HREF } from "@/baseboard/shellModel";
 import {
-  BOARD_ROOM, TASK_CHANNEL_LABEL, TASK_FILTERS, TASK_STATUS_LABEL, customerHref, displayPhone, easternDay,
-  initialsOf, matchesTaskFilter, shortWhen, taskChannel, taskRowStatus, taskStats, type TaskChannel, type TaskFilter, type TaskRowStatus,
+  BOARD_ROOM, TASK_CHANNEL_LABEL, TASK_FILTERS, TASK_STATUS_LABEL, displayPhone, easternDay,
+  initialsOf, matchesTaskFilter, shortWhen, taskChannel, taskConversationHref, taskRowStatus, taskStats, type TaskChannel, type TaskFilter, type TaskRowStatus,
 } from "@/baseboard/utilityModel";
 import "@/baseboard/baseboard-pages.css";
 
@@ -18,9 +18,8 @@ type Row = { task: CustomerTask; status: TaskRowStatus; channel: TaskChannel; na
 
 /** "Open full conversation" from a task: texts open the customer's page on its Communication tab; emails open Emails. */
 function openTaskConversation(task: CustomerTask) {
-  if ("call" in task) return;
-  if ("email" in task) { window.location.href = "/admin/emails-board"; return; }
-  if (task.customerPhone) window.location.href = customerHref(task.customerPhone, task.customerName || "Customer", "messages");
+  const href = taskConversationHref(task);
+  if (href) window.location.href = href;
 }
 
 function TaskRowButton({ row, onOpen }: { row: Row; onOpen: () => void }) {

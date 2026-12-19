@@ -761,3 +761,26 @@
 }
 /* Faster Inbox (2026-12-18): "Load more conversations" under the list. */
 .bb-root .bb-inbox-more { display: block; margin: 12px auto 18px; }
+/* Top bar on every page (owner, 2026-12-19: "the header on command chat is the same throughout the site"): AI Calls and
+   team availability as plain Baseboard icons; the availability list in light colours. Moved here from baseboard-board.css. */
+.bb-root .bb-board-utility { display: flex; align-items: center; gap: 6px; }
+.bb-root .bb-board-utility .bb-board-issues svg { width: 20px; height: 20px; }
+.bb-root .bb-board-utility .ccc-team-availability-button { width: 34px; height: 34px; border: 0; border-radius: 8px; background: transparent; color: #555555; }
+.bb-root .bb-board-utility .ccc-team-availability-button:hover { border: 0; background: var(--bb-hover); color: #292a28; }
+.bb-root .bb-board-utility .ccc-team-availability-button svg { width: 20px; height: 20px; }
+.bb-root .bb-board-utility .ccc-team-availability-button b { background: var(--bb-green-dark); }
+.bb-root .bb-board-utility .ccc-team-availability-button.is-new { border: 1px solid #b9c8ba; color: #315a49; }
+.bb-root .bb-board-utility .ccc-team-availability-button.is-new.needs-staff { border-color: #ecd9b8; color: #9a6326; }
+.bb-root .bb-board-utility .ccc-team-availability-button.is-new.needs-staff b { background: #c48a3c; }
+.bb-root .bb-board-utility .ccc-team-availability-panel { border: 1px solid #e5e5e1; border-radius: 14px; background: #ffffff; color: #292a28; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.12); }
+.bb-root .bb-board-utility .ccc-team-availability-panel header { border-bottom: 1px solid #ecece9; background: #ffffff; }
+.bb-root .bb-board-utility .ccc-team-availability-panel header small,
+.bb-root .bb-board-utility .ccc-team-availability-panel header button,
+.bb-root .bb-board-utility .ccc-team-availability-meta time,
+.bb-root .bb-board-utility .ccc-team-availability-empty { color: #777777; }
+.bb-root .bb-board-utility .ccc-team-availability-panel > ul > li { border-bottom: 1px solid #f0f0ed; }
+.bb-root .bb-board-utility .ccc-team-availability-panel > ul > li.needs-staff { border-left-color: #c48a3c; }
+.bb-root .bb-board-utility .ccc-team-availability-meta em { background: #fbf3e6; color: #9a6326; }
+.bb-root .bb-board-utility .ccc-team-availability-panel blockquote { border-left-color: #e5e5e1; background: #f7f7f5; color: #3a3b38; }
+.bb-root .bb-board-utility .ccc-team-availability-panel ol li.is-done { color: #2f7a55; }
+.bb-root .bb-board-utility .ccc-team-availability-panel ol li.is-open { color: #9a6326; }

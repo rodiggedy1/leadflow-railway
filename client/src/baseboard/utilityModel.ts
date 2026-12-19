@@ -3,6 +3,7 @@
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
 
 export const TASKS_HREF = "/admin/tasks";
+export const AI_CALLS_HREF = "/admin/ai-calls";
 export const CUSTOMERS_HREF = "/admin/customers";
 export const BOARD_HREF = "/admin/boards/mib-command";
 export const BOARD_ROOM = "Command Chat"; // was "#mib-command" (renamed by the owner, 2026-12-18)
@@ -140,4 +141,12 @@ export function customerHref(phone: string, name: string, tab?: string): string 
   const params = new URLSearchParams({ phone, name });
   if (tab) params.set("tab", tab);
   return `${CUSTOMERS_HREF}?${params.toString()}`;
+}
+
+/** "Open conversation" from a task away from Command Chat (Tasks page, tasks panel on any page): texts open the customer's
+ *  page on its messages tab, emails open the Emails board, calls have no conversation to open. */
+export function taskConversationHref(task: CustomerTask): string | null {
+  if ("call" in task) return null;
+  if ("email" in task) return "/admin/emails-board";
+  return task.customerPhone ? customerHref(task.customerPhone, task.customerName || "Customer", "messages") : null;
 }

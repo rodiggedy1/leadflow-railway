@@ -2477,7 +2477,6 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // Baseboard board top bar (owner, 2026-12-18: "top icons should just be notifications, search, phone, team availability,
   // and tasks"): AI Calls and team availability sit in the page's top bar, and its search icon opens this board's message
   // search (one search).
-  const boardUtility = <span className="bb-board-utility"><a className="bb-iconbtn" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><TeamAvailabilityButton /></span>;
   const boardSearch = <button type="button" className={`bb-iconbtn${teamSearchOpen ? " is-active" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>;
   // Command Chat on the board (owner-approved demo, 2026-12-19): Maya first, in the same tile as the team, with a small spark
   // where staff have their presence dot, and a thin line before the team.
@@ -2587,7 +2586,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       {showNewMessage && <LiveNewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void utils.commandCenter.listCommandChatInbox.invalidate(); }} />}
     </>;
   if (layout === "board") return <BoardPeople.Provider value={boardPeople}><CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
-    headerMetrics={headerMetrics} utilityExtras={boardUtility} utilitySearch={boardSearch} presenceFaces={presenceFaces} people={headerAgentPresence}
+    headerMetrics={headerMetrics} utilitySearch={boardSearch} presenceFaces={presenceFaces} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
     unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} teamPhones={teamPhones} /></BoardPeople.Provider>;
 

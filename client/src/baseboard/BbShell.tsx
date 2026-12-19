@@ -1,12 +1,16 @@
 // Baseboard shell: left sidebar, top utility bar and scrolling content area (prototype v33.2).
 // Read-only: every count comes from an existing query; nothing here changes data except "Sign out" (the existing
 // agents.logout endpoint) and the Notifications "Mark all read" (your own read markers; see BbUtility.tsx).
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { trpc } from "@/lib/trpc";
 import { NAV_ENTRIES } from "@/components/AdminHeader";
 import { BbIcon } from "./BbIcon";
 import { easternIsoDate } from "./metricsToday";
-import { UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtility";
+import { UtilityCallsAndAvailability, UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtility";
+import { BoardTasksPanel } from "./BoardTasksPanel";
+import { taskConversationHref } from "./utilityModel";
+import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
+import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import { PORTRAITS } from "./homeBriefing";
 import { boardTeam } from "./boardRoom";
 import { TaskPopupLookContext } from "@/components/taskPopupLook";
@@ -107,14 +111,22 @@ function OwnerMenu({ name }: { name: string }) {
   );
 }
 
+const NO_TEAMS: ReadonlyMap<string, string> = new Map();
+
+/** A task's "open conversation" from the tasks panel on a page other than Command Chat: go to that customer's messages
+ *  (or the Emails page), the same place the Tasks page sends you. */
+function openTaskConversation(task: CustomerTask) {
+  const href = taskConversationHref(task);
+  if (href) window.location.href = href;
+}
+
 /** `aside` is an optional full-height pane to the right of the page (the Inbox conversation view). */
 /** `activeBoard` highlights a board in the sidebar (the MIB Command board page); `active` is null there. */
-export function BbShell({ active, activeBoard, children, aside, utilityExtras, utilitySearch, onOpenTasks, tasksOpen = false }: {
+export function BbShell({ active, activeBoard, children, aside, utilitySearch, onOpenTasks, tasksOpen }: {
   active: BbNavKey | null; activeBoard?: string; children: ReactNode; aside?: ReactNode;
-  /** Command Chat only (owner-approved 2026-12-19): the top-bar Tasks icon opens the tasks panel instead of the Tasks page. */
+  /** The boards run their own tasks panel (it shares the board's task list and team tags). Every other page leaves these
+   *  out and the shell opens the same panel itself (owner, 2026-12-19: "click on tasks from any page"). */
   onOpenTasks?: () => void; tasksOpen?: boolean;
-  /** Extra top-bar icons for one page (the MIB Command board's Issues, AI Calls and team availability). */
-  utilityExtras?: ReactNode;
   /** A page's own search icon in place of the customer search (the board searches its messages). */
   utilitySearch?: ReactNode;
 }) {
@@ -125,6 +137,19 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
     try { window.localStorage.setItem(NARROW_KEY, next ? "1" : "0"); } catch { /* per-viewer convenience only */ }
     return next;
   });
+
+  // Tasks panel beside the page, on every page (owner, 2026-12-19). One right-hand pane at a time: while it is open it
+  // takes the place of the page's own pane (the Inbox conversation); closing it brings that back.
+  const [ownTasksOpen, setOwnTasksOpen] = useState(false);
+  const closeOwnTasks = useCallback(() => setOwnTasksOpen(false), []);
+  const toggleOwnTasks = useCallback(() => setOwnTasksOpen((value) => !value), []);
+  const pageRunsTasks = Boolean(onOpenTasks);
+  const tasksActive = pageRunsTasks ? Boolean(tasksOpen) : ownTasksOpen;
+  const shownAside = !pageRunsTasks && ownTasksOpen ? (
+    <ClaudeCustomerTasksProvider callerId="" onOpenConversation={openTaskConversation}>
+      <BoardTasksPanel onClose={closeOwnTasks} teams={NO_TEAMS} />
+    </ClaudeCustomerTasksProvider>
+  ) : aside;
 
   const me = trpc.agents.me.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
   const inbox = trpc.leads.getUnansweredCsCount.useQuery(undefined, { ...QUIET, staleTime: 60_000, refetchInterval: 60_000 });
@@ -151,7 +176,7 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
   // Task popups opened from any Baseboard page use the light look (owner, 2026-12-18: "Restyle task popup").
   return (
     <TaskPopupLookContext.Provider value="light">
-    <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${aside ? " bb-has-aside" : ""}`}>
+    <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${shownAside ? " bb-has-aside" : ""}`}>
       <aside className="bb-sidebar" aria-label="Main navigation">
         <div className="bb-brand">
           <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">✣</span> Baseboard</a>
@@ -216,15 +241,16 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
           {/* Prototype utility bar (owner, 2026-12-18): Customers page, Tasks page with the real open-task count,
               the Search side panel and the Notifications popover. */}
           {/* Owner, 2026-12-18: "top icons should just be notifications, search, phone, team availability, and tasks";
-              Customers and Tasks are also in the left menu. */}
-          {utilityExtras}
-          <UtilityTasksLink onOpen={onOpenTasks} active={tasksOpen} />
+              Customers and Tasks are also in the left menu. Owner, 2026-12-19: the same top bar on every page, as on
+              Command Chat: AI Calls, team availability, the Tasks button (opens the tasks panel), search, notifications. */}
+          <UtilityCallsAndAvailability />
+          <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
           {utilitySearch ?? <UtilitySearch />}
           <UtilityNotifications myName={myName} />
         </header>
         <div className="bb-feed">{children}</div>
       </div>
-      {aside}
+      {shownAside}
     </div>
     </TaskPopupLookContext.Provider>
   );

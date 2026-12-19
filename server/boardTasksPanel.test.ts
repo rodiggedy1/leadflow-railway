@@ -90,17 +90,18 @@ describe("tasks panel model", () => {
 });
 
 describe("tasks panel wiring", () => {
-  it("Command Chat only: the top-bar Tasks button (no edge tab, no second icon) opens the panel; other pages keep the Tasks page link", () => {
-    expect(LAYOUT).toContain("const tasksAllowed = !room;");
+  it("every page (owner, 2026-12-19): the top-bar Tasks button (no edge tab, no second icon) opens the panel", () => {
+    expect(LAYOUT).not.toContain("tasksAllowed");
     expect(LAYOUT).not.toContain("BoardTasksTab");
     expect(PANEL).not.toContain("bb-tp-edge");
-    expect(UTILITY).toContain('? <button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`}');
+    expect(UTILITY).toContain('<button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`}');
     expect(UTILITY).toContain('<BbIcon name="tasks" /><span>Tasks</span>{open ? <b>{open > 99 ? "99+" : open}</b> : null}');
-    // One tasks control on Command Chat: the shell renders a single UtilityTasksLink, which is either the button or the icon.
+    // One tasks control: the shell renders a single UtilityTasksLink, always the button. The boards (Command Chat and the
+    // eight department boards) run the panel themselves; every other page lets the shell open it.
     expect(SHELL.match(/<UtilityTasksLink/g)).toHaveLength(1);
-    expect(LAYOUT).toContain("onOpenTasks={tasksAllowed ? toggleTasks : undefined} tasksOpen={tasksOpen}");
-    expect(SHELL).toContain("<UtilityTasksLink onOpen={onOpenTasks} active={tasksOpen} />");
-    expect(UTILITY).toContain(': <a className="bb-iconbtn" href={TASKS_HREF} title="Tasks and approvals" aria-label={label}>{content}</a>;');
+    expect(LAYOUT).toContain("onOpenTasks={toggleTasks} tasksOpen={tasksOpen}");
+    expect(SHELL).toContain("<UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />");
+    expect(UTILITY).not.toContain('href={TASKS_HREF}');
     expect(read("client/src/baseboard/shellModel.ts")).toContain('{ key: "tasks", label: "Tasks", href: "/admin/tasks", icon: "tasks" }');
   });
 

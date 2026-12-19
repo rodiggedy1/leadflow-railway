@@ -2,11 +2,13 @@
 // popover and the live task count. Read-only except "Mark all read", which uses the same two read markers Command
 // Chat already uses (the mention marker in this browser, and opsChat.markAllActiveThreadsRead for threads).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { PhoneCall } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { TeamAvailabilityButton } from "@/pages/CommandChatTeamAvailability";
 import { BbIcon } from "./BbIcon";
 import { BB_BOARDS, COMMAND_CHAT_HREF } from "./shellModel";
 import {
-  TASKS_HREF, buildNotices, customerHref, displayPhone, filterNotices, initialsOf, mentionSeenKey, shortWhen,
+  AI_CALLS_HREF, buildNotices, customerHref, displayPhone, filterNotices, initialsOf, mentionSeenKey, shortWhen,
   type NoticeFilter,
 } from "./utilityModel";
 
@@ -59,19 +61,29 @@ export function UtilitySearch() {
   );
 }
 
-/** The tasks icon with the real number of open tasks (the Command Chat task list's "Open" count). On Command Chat it is a
- *  "Tasks" button that opens the tasks panel beside the board (owner, 2026-12-19: demo option 6, in place of the icon);
- *  every other page keeps the icon linking to the Tasks page. */
-export function UtilityTasksLink({ onOpen, active = false }: { onOpen?: () => void; active?: boolean } = {}) {
+/** The "Tasks" button with the real number of open tasks (the Command Chat task list's "Open" count). It opens the tasks
+ *  panel beside the page, on every page (owner, 2026-12-19: "click on tasks from any page and get the task bar opening");
+ *  the Tasks page stays in the left menu. */
+export function UtilityTasksLink({ onOpen, active = false }: { onOpen: () => void; active?: boolean }) {
   const list = trpc.claudeCustomerTasks.list.useQuery({}, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   const open = (list.data ?? []).filter((task) => task.status !== "done").length;
   const label = `Tasks and approvals${open ? `, ${open} open` : ""}`;
-  const content = <><BbIcon name="tasks" />{open ? <span className="bb-count-bubble">{open > 99 ? "99+" : open}</span> : null}</>;
-  return onOpen
-    ? <button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`} title="Tasks and approvals" aria-label={label} aria-expanded={active} onClick={onOpen}>
-        <BbIcon name="tasks" /><span>Tasks</span>{open ? <b>{open > 99 ? "99+" : open}</b> : null}
-      </button>
-    : <a className="bb-iconbtn" href={TASKS_HREF} title="Tasks and approvals" aria-label={label}>{content}</a>;
+  return (
+    <button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`} title="Tasks and approvals" aria-label={label} aria-expanded={active} onClick={onOpen}>
+      <BbIcon name="tasks" /><span>Tasks</span>{open ? <b>{open > 99 ? "99+" : open}</b> : null}
+    </button>
+  );
+}
+
+/** AI Calls and team availability, first in the top bar on every page (owner, 2026-12-19: "the header on command chat is
+ *  the same throughout the site"). The same link and the same team availability button Command Chat showed. */
+export function UtilityCallsAndAvailability() {
+  return (
+    <span className="bb-board-utility">
+      <a className="bb-iconbtn" href={AI_CALLS_HREF} aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a>
+      <TeamAvailabilityButton />
+    </span>
+  );
 }
 
 function readSeen(key: string): number {

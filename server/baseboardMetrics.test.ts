@@ -149,6 +149,8 @@ describe("Baseboard Metrics page", async () => {
       "opsChat.searchCustomers", "bookings.todayStats", "metrics.getOverview", "metrics.getAiAlerts",
       // Utility bar (owner, 2026-12-18): open-task count and the Notifications popover (all existing read-only queries).
       "claudeCustomerTasks.list", "opsChat.getMyProfile", "opsChat.listChannelMessages", "opsChat.listActiveThreads", "opsChat.getAllAgentPhotoMap",
+      // Same top bar on every page (owner, 2026-12-19): the team availability icon's existing read-only list.
+      "opsChat.teamAvailabilityNotes",
     ]));
     // Only Sign out and Notifications' "Mark all read" (the caller's own thread read markers) are prepared; both run only when clicked.
     expect(new Set(mutations)).toEqual(new Set(["agents.logout", "opsChat.markAllActiveThreadsRead"]));

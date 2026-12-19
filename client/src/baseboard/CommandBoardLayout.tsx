@@ -24,7 +24,6 @@ type Props = {
   chatExtras: ComponentProps<typeof CommandChatExtrasProvider>["value"];
   people: readonly BoardPerson[];
   headerMetrics: ReactNode;
-  utilityExtras: ReactNode;
   utilitySearch: ReactNode;
   presenceFaces: ReactNode;
   conversationTop: ReactNode;
@@ -87,11 +86,10 @@ function BoardBody(props: Props) {
   // A department board shows its three AI teammates and its name; Command Chat shows the people here now.
   const room = props.boardKey && props.boardKey !== "command" ? boardRoom(props.boardKey) : null;
   const team = room ? boardTeam(room.key) : [];
-  // Tasks panel (owner-approved 2026-12-19): Command Chat only. One right-hand pane at a time: tasks while open, else the
-  // thread / private message. Opening a thread or private message closes tasks; the top-bar Tasks button brings them back.
-  const tasksAllowed = !room;
-  const [tasksOpenState, setTasksOpen] = useState(false);
-  const tasksOpen = tasksAllowed && tasksOpenState;
+  // Tasks panel (owner-approved 2026-12-19; every board since "click on tasks from any page", 2026-12-19). One right-hand
+  // pane at a time: tasks while open, else the thread / private message. Opening a thread or private message closes
+  // tasks; the top-bar Tasks button brings them back.
+  const [tasksOpen, setTasksOpen] = useState(false);
   const hasSidePanel = Boolean(props.sidePanel);
   const hadSidePanel = useRef(hasSidePanel);
   useEffect(() => {
@@ -103,11 +101,12 @@ function BoardBody(props: Props) {
   const teams = props.teamPhones ?? NO_TEAMS;
   return (
     <>
-      {/* Owner, 2026-12-18 ("let's fix the header"): AI Calls and team availability are in the top bar, whose search icon
+      {/* Owner, 2026-12-18 ("let's fix the header"): AI Calls and team availability are in the top bar (every page's, since
+          2026-12-19), whose search icon
           opens this board's message search; the numbers row, desktop-alerts switch, Alerts button and Tasks tab are not
           shown. Tasks open in the panel beside the board (top-bar Tasks button); the Tasks page stays in the left menu. */}
-      <BbShell active={null} activeBoard={room?.key ?? "command"} utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch}
-        onOpenTasks={tasksAllowed ? toggleTasks : undefined} tasksOpen={tasksOpen} aside={tasksOpen ? (
+      <BbShell active={null} activeBoard={room?.key ?? "command"} utilitySearch={props.utilitySearch}
+        onOpenTasks={toggleTasks} tasksOpen={tasksOpen} aside={tasksOpen ? (
         <BoardTasksPanel onClose={closeTasks} teams={teams} />
       ) : props.sidePanel ? (
         <aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread or private message">
