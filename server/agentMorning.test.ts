@@ -50,6 +50,12 @@ describe("duties", () => {
 
 describe("once a day", () => {
   const ran: RunState = { date: "2026-12-19", trigger: "schedule", startedAt: NOW, finishedAt: NOW + 60_000, results: {} };
+  it("Refresh any time, even before 7:00, never stops that day's 7:00 AM run", () => {
+    const refreshed: RunState = { ...ran, trigger: "refresh" };
+    expect(mayStart(refreshed, "schedule", "2026-12-19", NOW)).toEqual({ ok: true });
+    expect(mayStart({ ...refreshed, scheduledOn: "2026-12-19" }, "schedule", "2026-12-19", NOW)).toEqual({ ok: false, reason: "Today's check already ran." });
+    expect(mayStart({ ...refreshed, scheduledOn: "2026-12-18" }, "schedule", "2026-12-19", NOW)).toEqual({ ok: true });
+  });
   it("the 7:00 AM job runs once per New York day; Refresh runs whenever nothing is running", () => {
     expect(MORNING_CRON).toBe("0 0 7 * * *");
     expect(mayStart(null, "schedule", "2026-12-19", NOW)).toEqual({ ok: true });
@@ -104,7 +110,14 @@ describe("the report", () => {
 });
 
 describe("the voice (ElevenLabs)", () => {
-  it("Maya uses the AI phone calls' voice; every teammate has one", () => {
+  it("every AI teammate has their own voice: no two share one", async () => {
+    const { BOARD_TEAM_ROSTER } = await import("../shared/boardTeams");
+    const names = [...new Set(["Maya", ...Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))])];
+    expect(names.filter((name) => !AGENT_VOICES[name])).toEqual([]);
+    const voices = names.map(voiceFor);
+    expect(new Set(voices).size).toBe(names.length);
+  });
+  it("Maya uses the AI phone calls' voice", () => {
     expect(voiceFor("Maya")).toBe("9FuMHon7Kyk1AGgnR8C2");
     expect(voiceFor("Nobody")).toBe(AGENT_VOICES.Sofia);
     expect(mp3Seconds(160_000)).toBe(10);

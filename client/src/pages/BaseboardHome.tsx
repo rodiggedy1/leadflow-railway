@@ -243,7 +243,7 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
         <div className="bb-voicequeue">
           <small>{unread ? `${unread} new update${unread === 1 && live ? "" : "s"}` : "All caught up"}</small>
           <button type="button" onClick={voice.playAll}>{voice.queueRunning ? "■ Stop all" : "▷ Play all"}</button>
-          {live ? <button type="button" onClick={onRefresh} disabled={refreshing || live.running}>{refreshing || live.running ? "Checking…" : "↻ Refresh"}</button> : null}
+          {live ? <button type="button" title="Run everyone’s morning check now (doesn’t affect the 7:00 AM check)" onClick={onRefresh} disabled={refreshing || live.running}>{refreshing || live.running ? "Checking…" : "↻ Refresh"}</button> : null}
         </div>
       </div>
       {showSampleNote ? (

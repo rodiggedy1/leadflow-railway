@@ -46,7 +46,8 @@ export type MorningReport = {
   audioUrl: string | null; seconds: number | null; at: number;
 };
 export type RunResult = { ok: boolean; reason?: string; messageId?: number };
-export type RunState = { date: string; trigger: "schedule" | "refresh"; startedAt: number; finishedAt: number | null; results: Record<string, RunResult> };
+/** scheduledOn: the New York date the 7:00 AM run last ran, so a Refresh (any time) never stops that day's 7:00 AM run. */
+export type RunState = { date: string; trigger: "schedule" | "refresh"; startedAt: number; finishedAt: number | null; results: Record<string, RunResult>; scheduledOn?: string | null };
 
 // ── Dates ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -165,11 +166,16 @@ export function runIsGoing(state: RunState | null, nowMs: number): boolean {
   return Boolean(state && state.finishedAt == null && nowMs - state.startedAt < RUN_STALE_MS);
 }
 
-/** Whether a run may start: the scheduled one once a day (not if today's already ran or is running), Refresh any time
+/** The day the 7:00 AM run last ran (older saved runs: the run's own day when it was the scheduled one). */
+export function lastScheduledDate(state: RunState | null): string | null {
+  return state?.scheduledOn ?? (state?.trigger === "schedule" ? state.date : null);
+}
+
+/** Whether a run may start: the 7:00 AM one once a day (a Refresh earlier that day doesn't count), Refresh any time
  * nothing is running. */
 export function mayStart(state: RunState | null, trigger: RunState["trigger"], date: string, nowMs: number): { ok: true } | { ok: false; reason: string } {
   if (runIsGoing(state, nowMs)) return { ok: false, reason: "The team is already checking." };
-  if (trigger === "schedule" && state?.date === date) return { ok: false, reason: "Today's check already ran." };
+  if (trigger === "schedule" && lastScheduledDate(state) === date) return { ok: false, reason: "Today's check already ran." };
   return { ok: true };
 }
 
@@ -183,9 +189,10 @@ export async function claimRun(db: Db, trigger: RunState["trigger"], nowMs: numb
   await ensureRow(db, RUN_SETTING, "null", "AI teammates' last morning update (internal)", "When the morning update last ran and how each teammate's check went. Not edited by hand.");
   const old = await readSetting(db, RUN_SETTING);
   const date = easternDate(nowMs);
-  const allowed = mayStart(parseRunState(old), trigger, date, nowMs);
+  const previous = parseRunState(old);
+  const allowed = mayStart(previous, trigger, date, nowMs);
   if (!allowed.ok) return allowed;
-  const state: RunState = { date, trigger, startedAt: nowMs, finishedAt: null, results: {} };
+  const state: RunState = { date, trigger, startedAt: nowMs, finishedAt: null, results: {}, scheduledOn: trigger === "schedule" ? date : lastScheduledDate(previous) };
   const result = await db.update(appSettings).set({ value: JSON.stringify(state) }).where(and(eq(appSettings.key, RUN_SETTING), eq(appSettings.value, old ?? "null")));
   return affected(result) === 1 ? { ok: true, state } : { ok: false, reason: "The team is already checking." };
 }
@@ -265,15 +272,19 @@ export function morningRequest(agent: DutyAgent, nowMs: number): string {
   ].join("\n");
 }
 
-/** ElevenLabs voices (premade voices every account has) per teammate; Maya's is the AI phone calls' English voice. */
+/** Each teammate's own ElevenLabs voice (owner, 2026-12-19: "i want each person to have their own voice"): no two share
+ * one, each matched to the person in their photo. Maya's is the AI phone calls' English voice; the rest are ElevenLabs'
+ * premade voices (every account has them). The same person on two boards (Sofia, Scarlett, ...) keeps one voice. */
 export const AGENT_VOICES: Record<string, string> = {
   Maya: "9FuMHon7Kyk1AGgnR8C2",
-  Felix: "iP95p4xoKVk53GoZ742B", Mabel: "XrExE9yKIg1WjnnlVkGX", Bloom: "TX3LPaxmHKxFdv7VOQHJ",
-  Vivian: "XB0fDUnXU5powFXDhCwa", Desmond: "JBFqnCBsd6RMkjVDRZzb", Leela: "pFZP5JQG7iQjIQuC4Bku",
-  Rafael: "nPczCjzI2devNBz1zQrb", Scarlett: "cgSgspJ2msm6clMCkdW9", Marcus: "onwK4e9ZLuTAKqWW03F9",
-  Diego: "bIHbv24MWmeRgasZH58o", Zuri: "Xb7hH8MSUJpSbSDYk0k2", Elena: "FGY2WhTYpPnrIDTdsKH5",
-  Arjun: "cjVigY5qzO86Huf0OWal", Sofia: "EXAVITQu4vr4xnSDxMaL", Grant: "CwhRBWXzGAHq8TQ4Fs17",
-  Kai: "N2lVS1w4EtoT3dr4eOWO", Amara: "9BWtsMINqrJLrRacOk9x", Nia: "EXAVITQu4vr4xnSDxMaL",
+  // Women
+  Mabel: "XrExE9yKIg1WjnnlVkGX", Vivian: "XB0fDUnXU5powFXDhCwa", Leela: "pFZP5JQG7iQjIQuC4Bku", Scarlett: "cgSgspJ2msm6clMCkdW9",
+  Zuri: "Xb7hH8MSUJpSbSDYk0k2", Elena: "FGY2WhTYpPnrIDTdsKH5", Sofia: "EXAVITQu4vr4xnSDxMaL", Amara: "9BWtsMINqrJLrRacOk9x",
+  Nia: "SAz9YHcvj6GT2YYXdXww",
+  // Men
+  Felix: "iP95p4xoKVk53GoZ742B", Bloom: "TX3LPaxmHKxFdv7VOQHJ", Desmond: "JBFqnCBsd6RMkjVDRZzb", Rafael: "cjVigY5qzO86Huf0OWal",
+  Marcus: "nPczCjzI2devNBz1zQrb", Diego: "bIHbv24MWmeRgasZH58o", Arjun: "onwK4e9ZLuTAKqWW03F9", Grant: "CwhRBWXzGAHq8TQ4Fs17",
+  Kai: "N2lVS1w4EtoT3dr4eOWO",
 };
 export function voiceFor(name: string): string {
   return AGENT_VOICES[name] ?? AGENT_VOICES.Sofia!;

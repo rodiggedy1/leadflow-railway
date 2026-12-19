@@ -170,8 +170,16 @@ run("morning update on a real local TiDB", () => {
     expect(tomorrow.agents.every((agent) => agent.report === null && agent.result === null)).toBe(true);
   });
 
-  it("the 7:00 AM job runs once a day: not again today; two servers at once start it only once", async () => {
+  it("a Refresh doesn't stop the 7:00 AM run; that runs once a day; two servers at once start it only once", async () => {
+    // Today's Refresh already ran; the 7:00 AM run still may.
+    const seven = await claimRun(db, "schedule", NOW + 60 * 60_000);
+    expect(seven.ok && seven.state).toMatchObject({ trigger: "schedule", scheduledOn: "2026-12-19" });
+    const finished = JSON.parse((await setting("agentMorningLastRun"))!);
+    await pool.query("UPDATE app_settings SET value = ? WHERE `key` = 'agentMorningLastRun'", [JSON.stringify({ ...finished, finishedAt: NOW + 61 * 60_000 })]);
     expect(await startMorningUpdates(db, deps, "schedule")).toEqual({ started: false, reason: "Today's check already ran." });
+    // A later Refresh keeps the record that 7:00 AM ran today.
+    const again = await claimRun(db, "refresh", NOW + 2 * 60 * 60_000);
+    expect(again.ok && again.state).toMatchObject({ trigger: "refresh", scheduledOn: "2026-12-19" });
     const tomorrow = NOW + 24 * 3_600_000;
     const both = await Promise.all([claimRun(db, "schedule", tomorrow), claimRun(db, "schedule", tomorrow)]);
     expect(both.filter((claim) => claim.ok)).toHaveLength(1);
