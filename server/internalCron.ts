@@ -46,6 +46,7 @@ import { runScheduleConfirmSend, runScheduleConfirmNudge } from "./scheduleConfi
 import { postOpsSummary } from "./opsSummaryEngine";
 import { runEscalationCalls } from "./escalationEngine";
 import { runMessageIntegrityCheck } from "./messageIntegrityEngine";
+import { isWatchdogMorningWarmup } from "./cronWatchdogWindow";
 import { setupGmailWatch, alertInvalidGrant } from "./gmailService";
 import { opsReminders, opsChatMessages, agents, jobAlerts, gmailState, conversationSessions, madisonSmsDrafts } from "../drizzle/schema";
 import { and, eq, isNull, lte, lt, gte, isNotNull, desc, sql, ne, inArray, or } from "drizzle-orm";
@@ -916,6 +917,8 @@ export function startInternalCron(): void {
     }
 
     cron.schedule("0 */5 6-22 * * *", async () => {
+      // Skip 6:00 and 6:05 AM ET: the last run is still last night's, which is normal.
+      if (isWatchdogMorningWarmup()) return;
       try {
         const db = await getDb();
         if (!db) return;
