@@ -131,7 +131,7 @@ describe("the agents write every board card's line (owner: they are AI agents)",
     }
   });
 
-  it("Mabel's line: asked once, as Mabel, from the card's facts without links, phone numbers or ids", async () => {
+  it("Mabel's line: asked once, as Mabel, from the card's facts, phone numbers, ids and links included", async () => {
     create.mockResolvedValue(answer("Dana's card got declined 😕 Jo's on it."));
     expect(await boardCardLine(db, { messageId: 9, agent: "Mabel", status: "Waiting for a new card" })).toEqual({ line: null, pending: true });
     await settleBoardAgentLinesForTests();

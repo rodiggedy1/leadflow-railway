@@ -619,3 +619,27 @@
 /* "N new messages since you were away · Show" and "N new messages ↓" (owner, 2026-12-18). */
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-jump-unread > button:first-child { background: #171717; border-color: #171717; color: #ffffff; font-size: 12.5px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12); }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-jump-unread > button:last-child { background: #ffffff; border-color: #e0e0dc; color: #555651; }
+
+/* Tag list on the boards (owner-approved demo, 2026-12-19): a light card that matches the board, readable names, AI team
+   first with their job on the right, a soft green selected row, and a small key hint. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-mention-picker.bb-mention-picker { display: block; width: min(330px, calc(100vw - 32px)); max-width: none; min-width: 0; max-height: min(420px, 60vh); overflow-y: auto; padding: 6px; border: 1px solid #e5e5e1; border-radius: 14px; background: #ffffff; box-shadow: 0 14px 34px rgba(36, 37, 34, 0.13), 0 2px 6px rgba(36, 37, 34, 0.06); }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker .bb-mention-group { padding: 8px 10px 4px; color: #9a9a95; font-size: 10.5px; font-weight: 650; letter-spacing: 0.45px; text-transform: uppercase; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker > button { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 0; padding: 7px 10px; border: 0; border-radius: 10px; background: transparent; color: #242522; text-align: left; box-shadow: none; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker > button:hover { background: #f6f6f3; color: #242522; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker > button.active { background: #f5f8f5; color: #242522; box-shadow: inset 0 0 0 1px #dce7dc; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker > button > span:not(.bb-mention-avatar) { overflow: hidden; color: #242522; font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker > button small { color: #777777; font-size: 12px; white-space: nowrap; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker > button.active small { color: #315a49; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker .bb-mention-avatar { position: relative; display: grid; place-items: center; width: 32px; height: 32px; overflow: visible; border: 0; border-radius: 50%; background: #eeefed; color: #315a49; font-size: 11px; font-weight: 650; object-fit: cover; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker .bb-mention-avatar.is-ai { padding: 2px; background: linear-gradient(140deg, #8b6cf0, #5fb3c9); }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker .bb-mention-avatar.is-ai img { width: 28px; height: 28px; border: 1.5px solid #ffffff; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker .bb-mention-avatar.is-ai i { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15); }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker .bb-mention-avatar.is-ai i svg { width: 8px; height: 8px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker .bb-mention-keys { display: flex; gap: 12px; margin: 6px 4px 0; padding: 8px 6px 3px; border-top: 1px solid #efefeb; color: #9a9a95; font-size: 11px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-mention-picker kbd { padding: 0 4px; border: 1px solid #e5e5e1; border-bottom-width: 2px; border-radius: 5px; background: #ffffff; color: #6f6f6a; font: inherit; font-size: 10.5px; }
+
+/* Maya at the top of Command Chat (owner-approved demo, 2026-12-19): the same tile as the team, no ring; a small spark where
+   staff have their presence dot, and a thin line before the team. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent.bb-ai-face > i.bb-ai-face-spark { right: -3px; bottom: -3px; display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent.bb-ai-face > i.bb-ai-face-spark svg { width: 12px; height: 12px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-ai-face-divider { display: block; width: 1px; height: 46px; margin: 0 4px; background: #e5e5e1; }

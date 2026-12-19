@@ -81,6 +81,7 @@ import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, Lea
 import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
+import { AiSpark, COMMAND_AI_TEAM, mentionOptions, type AiTeammate } from "@/baseboard/aiTeammates";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
 import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
 import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardStatus } from "@/baseboard/BoardSystemCards";
@@ -1387,6 +1388,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     return agents.agents.map((agent) => ({ ...agent, presence: commandPresenceStatus(agent, now) }));
   }, [agents.agents]);
   const [selectedAgentPerformanceId, setSelectedAgentPerformanceId] = useState<number | null>(null);
+  // Clicking Maya at the top of Command Chat puts "@Maya " in the typing box (owner-approved demo, 2026-12-19).
+  const [aiMentionRequest, setAiMentionRequest] = useState<{ name: string; at: number } | null>(null);
   const [agentPerformanceRange, setAgentPerformanceRange] = useState<"today" | "week" | "month">("week");
   const agentPerformanceDropdownRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -1552,7 +1555,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   }, [effectiveMentionNames]);
   // Boards (owner, 2026-12-18): every teammate's @mention is blue, with the full name, in everyone's messages.
   // Display only: mention alerts and the mentions list still use mentionPattern above.
-  const displayPattern = useMemo(() => boardKey ? displayMentionPattern([...mentionNames, ...Array.from(effectiveMentionNames)]) ?? mentionPattern : mentionPattern, [boardKey, effectiveMentionNames, mentionNames, mentionPattern]);
+  // @Maya is blue too on Command Chat, where she can be tagged (owner, 2026-12-19).
+  const displayPattern = useMemo(() => boardKey ? displayMentionPattern([...mentionNames, ...Array.from(effectiveMentionNames), ...(boardKey === COMMAND_BOARD_KEY ? COMMAND_AI_TEAM.map((member) => member.name) : [])]) ?? mentionPattern : mentionPattern, [boardKey, effectiveMentionNames, mentionNames, mentionPattern]);
   const mentionStorageKey = useMemo(() => `cmd_lastSeenMsgId_${callerName}`, [callerName]);
   const mentionMessages = useMemo(
     () => mentionPattern ? visibleRootMessages.filter((message) => !effectiveMentionNames.has(message.from) && mentionPattern.test(message.body)) : [],
@@ -2426,7 +2430,10 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // search (one search).
   const boardUtility = <span className="bb-board-utility"><a className="bb-iconbtn" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><TeamAvailabilityButton /></span>;
   const boardSearch = <button type="button" className={`bb-iconbtn${teamSearchOpen ? " is-active" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>;
-  const presenceFaces = <div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div>;
+  // Command Chat on the board (owner-approved demo, 2026-12-19): Maya first, in the same tile as the team, with a small spark
+  // where staff have their presence dot, and a thin line before the team.
+  const commandAiTeam = boardKey === COMMAND_BOARD_KEY && !roomChannel ? COMMAND_AI_TEAM : NO_AI_TEAM;
+  const presenceFaces = <div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{commandAiTeam.map((member) => <span className="ccc-live-presence-agent bb-ai-face" key={`ai-${member.name}`} title={`${member.name} · ${member.role}`}><button type="button" className="ccc-live-presence-trigger" aria-label={`Ask ${member.name}`} onClick={() => setAiMentionRequest({ name: member.name, at: Date.now() })}><img src={member.photo} alt={member.name} className="ccc-presence-portrait" /></button><i className="bb-ai-face-spark" aria-hidden="true"><AiSpark /></i></span>)}{commandAiTeam.length > 0 && <span className="bb-ai-face-divider" aria-hidden="true" />}{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div>;
   const conversationTop = <>
               {teamSearchOpen && <TeamChatSearchPanel onClose={() => setTeamSearchOpen(false)} onOpenResult={openSearchResult} {...(layout === "board" ? { title: "Search", subtitle: "Find a message" } : {})} />}
               {commandPins.length > 0 ? <PinsBar pins={commandPins as ChatPin[]} removingId={removeCommandPin.isPending ? removeCommandPin.variables?.pinId ?? null : null} onJump={focusCommandMessage} onRemove={(pinId) => removeCommandPin.mutate({ pinId })} /> : activePin && <div className="ccc-pin"><Pin /><div><strong>Pinned by {activePin.authorName}</strong><span>{activePin.body}</span></div><button type="button" aria-label="Remove pinned note" disabled={dismissPin.isPending} onClick={() => dismissPin.mutate({ channel })}><X /></button></div>}
@@ -2448,6 +2455,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
                 {...(roomChannel ? { placeholder: roomPlaceholder(boardLabel(roomChannel)) } : {})}
                 authorName={profile?.name || callerName}
                 mentionNames={mentionNames}
+                aiTeam={commandAiTeam}
+                mentionRequest={aiMentionRequest}
                 photoMap={photoMap}
                 replyTarget={replyTarget}
                 onClearReplyTarget={clearQuotedReply}
@@ -3217,11 +3226,15 @@ function AwayStatusControl({
   </div>;
 }
 
+const NO_AI_TEAM: readonly AiTeammate[] = [];
+
 const CommandComposer = memo(function CommandComposer({
   channelKey = "command",
   placeholder = "Message the command channel…",
   authorName,
   mentionNames,
+  aiTeam = [],
+  mentionRequest = null,
   photoMap,
   replyTarget,
   onClearReplyTarget,
@@ -3234,6 +3247,10 @@ const CommandComposer = memo(function CommandComposer({
   placeholder?: string;
   authorName: string;
   mentionNames: string[];
+  /** AI teammates that can be tagged here, listed first (owner, 2026-12-19: Maya on Command Chat). */
+  aiTeam?: readonly AiTeammate[];
+  /** Clicking an AI teammate's face at the top puts "@Name " in this box. */
+  mentionRequest?: { name: string; at: number } | null;
   photoMap: Record<string, string | null>;
   replyTarget: QuoteReplyTarget | null;
   onClearReplyTarget: (messageId?: number) => void;
@@ -3256,10 +3273,12 @@ const CommandComposer = memo(function CommandComposer({
   const streamRef = useRef<MediaStream | null>(null);
   const previousReplyTargetIdRef = useRef<number | null>(null);
   const autoReplyMentionRef = useRef<{ replyId: number; prefix: string } | null>(null);
-  const mentionSuggestions = useMemo(
-    () => mentionQuery === null ? [] : mentionNames.filter((name) => name.toLowerCase().startsWith(mentionQuery.toLowerCase())),
-    [mentionNames, mentionQuery],
+  // AI teammates first, then the team (owner-approved demo, 2026-12-19). Without AI teammates the list is as before.
+  const mentionGroups = useMemo(
+    () => mentionQuery === null ? { ai: [], team: [], all: [] } : mentionOptions(mentionQuery, mentionNames, aiTeam),
+    [aiTeam, mentionNames, mentionQuery],
   );
+  const mentionSuggestions = mentionGroups.all;
   const uploadPhoto = trpc.opsChat.uploadOpsPhoto.useMutation({ onError: () => onNotice("Photo upload failed. Please try again.") });
   // Command Chat part 2 (owner-approved 2026-12-12): files next to photos, and "Typing…" for the others.
   const uploadFile = trpc.opsChat.uploadChatFile.useMutation({ onError: (error) => onNotice(error.message || "File upload failed. Please try again.") });
@@ -3308,6 +3327,19 @@ const CommandComposer = memo(function CommandComposer({
     autoReplyMentionRef.current = null;
     onClearReplyTarget(target?.id);
   }, [onClearReplyTarget, replyTarget]);
+
+  useEffect(() => {
+    if (!mentionRequest) return;
+    const prefix = `@${mentionRequest.name} `;
+    setDraft((value) => value.startsWith(prefix) ? value : `${prefix}${value}`);
+    setMentionQuery(null);
+    requestAnimationFrame(() => {
+      const box = composerRef.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+    });
+  }, [mentionRequest]);
 
   const selectMention = useCallback((name: string) => {
     const selectionEnd = composerRef.current?.selectionStart ?? draft.length;
@@ -3444,7 +3476,17 @@ const CommandComposer = memo(function CommandComposer({
   }, [onNotice, recording, transcribeVoice]);
 
   return <div className="ccc-composer">
-    {mentionQuery !== null && mentionSuggestions.length > 0 && <div className="ccc-live-mention-picker" role="listbox" aria-label="Mention a team member">{mentionSuggestions.map((name, index) => <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? "active" : ""} key={name} onMouseDown={(event) => { event.preventDefault(); selectMention(name); }}><Avatar name={name} photoUrl={photoMap[name] ?? null} /><span>{name}</span><small>@{name}</small></button>)}</div>}
+    {mentionQuery !== null && mentionSuggestions.length > 0 && (boardLook
+      // Baseboard boards (owner-approved demo, 2026-12-19): a light card that matches the board, AI team first with their
+      // job on the right, then the team; the selected row is soft green.
+      ? <div className="ccc-live-mention-picker bb-mention-picker" role="listbox" aria-label="Tag someone">
+        {mentionGroups.ai.length > 0 && <div className="bb-mention-group">AI team</div>}
+        {mentionGroups.ai.map((member, index) => <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? "active" : ""} key={`ai-${member.name}`} onMouseDown={(event) => { event.preventDefault(); selectMention(member.name); }}><span className="bb-mention-avatar is-ai"><img src={member.photo} alt="" /><i><AiSpark /></i></span><span>{member.name}</span><small>{member.role}</small></button>)}
+        {mentionGroups.team.length > 0 && <div className="bb-mention-group">Team</div>}
+        {mentionGroups.team.map((name, teamIndex) => { const index = mentionGroups.ai.length + teamIndex; return <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? "active" : ""} key={name} onMouseDown={(event) => { event.preventDefault(); selectMention(name); }}><Avatar name={name} photoUrl={photoMap[name] ?? null} className="bb-mention-avatar" /><span>{name}</span><small>@{name}</small></button>; })}
+        <div className="bb-mention-keys" aria-hidden="true"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> tag</span><span><kbd>Esc</kbd> close</span></div>
+      </div>
+      : <div className="ccc-live-mention-picker" role="listbox" aria-label="Mention a team member">{mentionSuggestions.map((name, index) => <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? "active" : ""} key={name} onMouseDown={(event) => { event.preventDefault(); selectMention(name); }}><Avatar name={name} photoUrl={photoMap[name] ?? null} /><span>{name}</span><small>@{name}</small></button>)}</div>)}
     <div className="ccc-live-composer-body">
       {replyTarget && (boardLook
         // Baseboard boards (owner, 2026-12-18: "maybe it could be a picture of krystle ... make it cool"): a light card with
@@ -3452,7 +3494,7 @@ const CommandComposer = memo(function CommandComposer({
         ? <div className="ccc-live-reply-preview is-board"><span className="ccc-live-reply-photo">{photoMap[replyTarget.author] ? <img src={photoMap[replyTarget.author]!} alt="" /> : initials(replyTarget.author)}</span><div><strong><small>Replying to</small> {replyTarget.author}</strong><p>{replyTarget.body}</p></div><button type="button" onClick={cancelReply} aria-label="Cancel quoted reply"><X /></button></div>
         : <div className="ccc-live-reply-preview"><span><MessageSquare /></span><div><strong>Replying to @{replyTarget.author}</strong><p>{replyTarget.body}</p></div><button type="button" onClick={cancelReply} aria-label="Cancel quoted reply"><X /></button></div>)}
       {attachmentUrls.length > 0 && <div className="ccc-live-attachments">{attachmentUrls.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => setAttachmentUrls((urls) => urls.filter((item) => item !== url))} />)}</div>}
-      <textarea ref={composerRef} value={draft} onChange={(event) => updateMentionQuery(event.target.value, event.target.selectionStart ?? event.target.value.length)} onKeyDown={(event) => { if (mentionQuery !== null && mentionSuggestions.length > 0) { if (event.key === "ArrowDown") { event.preventDefault(); setMentionIndex((index) => Math.min(index + 1, mentionSuggestions.length - 1)); return; } if (event.key === "ArrowUp") { event.preventDefault(); setMentionIndex((index) => Math.max(index - 1, 0)); return; } if (event.key === "Tab") { event.preventDefault(); selectMention(mentionSuggestions[mentionIndex]); return; } if (event.key === "Escape") { event.preventDefault(); setMentionQuery(null); return; } } if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); setMentionQuery(null); submitMessage(); } }} placeholder={recording ? "Recording voice note…" : placeholder} />
+      <textarea ref={composerRef} value={draft} onChange={(event) => updateMentionQuery(event.target.value, event.target.selectionStart ?? event.target.value.length)} onKeyDown={(event) => { if (mentionQuery !== null && mentionSuggestions.length > 0) { if (event.key === "ArrowDown") { event.preventDefault(); setMentionIndex((index) => Math.min(index + 1, mentionSuggestions.length - 1)); return; } if (event.key === "ArrowUp") { event.preventDefault(); setMentionIndex((index) => Math.max(index - 1, 0)); return; } if (event.key === "Tab" || (boardLook && event.key === "Enter" && !event.shiftKey)) { event.preventDefault(); selectMention(mentionSuggestions[mentionIndex]); return; } if (event.key === "Escape") { event.preventDefault(); setMentionQuery(null); return; } } if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); setMentionQuery(null); submitMessage(); } }} placeholder={recording ? "Recording voice note…" : placeholder} />
       <div className="ccc-composer-tools"><span><button type="button" aria-label="Attach photo or file" disabled={uploadPhoto.isPending || uploadFile.isPending} onClick={() => fileInputRef.current?.click()}>{uploadPhoto.isPending || uploadFile.isPending ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><button type="button" aria-label={recording ? "Stop voice recording" : "Record voice note"} disabled={transcribeVoice.isPending} onClick={() => void toggleRecording()}>{recording ? <span className="ccc-live-recording" /> : transcribeVoice.isPending ? <Loader2 className="animate-spin" /> : <Mic />}</button><button type="button" aria-label="Add check mark" onClick={() => setDraft((value) => `${value}${value ? " " : ""}✅`)}><Check /></button></span><button type="button" className="ccc-send" disabled={sendMessage.isPending || (!draft.trim() && !attachmentUrls.length)} onClick={submitMessage}>{sendMessage.isPending ? <Loader2 className="animate-spin" /> : <Send />}Send</button></div>
     </div>
     <input ref={fileInputRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => void stageImage(event)} />
