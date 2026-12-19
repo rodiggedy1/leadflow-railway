@@ -3,6 +3,7 @@
 // like a real employee would say it. Display only: the saved message, its buttons and what it triggers are unchanged.
 // Pure (no React) so it can be tested. The production Command Chat page does not use it.
 import { NEW_BOOKING_LINE, newBookingNotice } from "./boardFeed";
+import { BOARD_TEAM_ROSTER } from "@shared/boardTeams";
 
 /** Who introduces the alert: Maya (customers), Felix (operations and systems), Mabel (invoices and payments), or the
  *  team member who made it. */
@@ -167,4 +168,16 @@ export function systemIntro(message: AlertMessage): SystemIntro | null {
     return { persona: "felix", line: `${team ?? "A cleaner"} replied to a rating alert.`, keepBody: true };
   }
   return null;
+}
+
+const AI_TEAMMATE_NAMES = new Set(["Maya", ...Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))]);
+
+/** A reminder a board teammate set (owner-approved 2026-12-19): posted by that teammate with their face, saying the
+ *  reminder (it already tags the person it is for). Null for a reminder a person set (Felix keeps introducing those). */
+export function teammateReminder(message: Pick<AlertMessage, "quickAction" | "body" | "metadata">): { name: string; line: string } | null {
+  if (message.quickAction !== "reminder") return null;
+  const m = meta(message.metadata);
+  const setBy = text(m.setBy);
+  if (!setBy || !AI_TEAMMATE_NAMES.has(setBy)) return null;
+  return { name: setBy, line: `⏰ ${text(m.reminderBody) ?? plain(message.body)}` };
 }

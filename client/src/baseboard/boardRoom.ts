@@ -39,6 +39,11 @@ export const BOARD_TEAMS: Record<string, readonly [RoomBot, RoomBot, RoomBot]> =
   Object.entries(BOARD_TEAM_ROSTER).map(([key, { team }]) => [key, team.map((member) => ({ ...member, photo: PHOTOS[member.name] })) as unknown as readonly [RoomBot, RoomBot, RoomBot]]),
 );
 
+/** An AI teammate's picture by first name (any board), or null for a person. */
+export function teammatePhoto(name: string | null | undefined): string | null {
+  return (name && PHOTOS[name.trim()]) || null;
+}
+
 /** A board's three AI teammates (Command Chat has its own people). */
 export function boardTeam(key: string | undefined): readonly RoomBot[] {
   return (key && BOARD_TEAMS[key]) || [];

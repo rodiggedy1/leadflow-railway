@@ -71,7 +71,7 @@ import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
 import { phoneKey } from "@/baseboard/boardTasksModel";
 import { BoardRouteStrip } from "@/baseboard/BoardRouteStrip";
-import { BOARD_TEAMS, boardTeam, roomPlaceholder } from "@/baseboard/boardRoom";
+import { BOARD_TEAMS, boardTeam, roomPlaceholder, teammatePhoto } from "@/baseboard/boardRoom";
 import { COMMAND_BOARD_KEY, boardLabel, boardShowsMessage, boardShowsTeamEvent, nameFromMetadata, leadMomentLine, newestOfEachConversation, routeControl, routeFor, routeRequest, type FeedRoutes } from "@/baseboard/boardFeed";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
@@ -87,7 +87,7 @@ import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
 import { AgentCallResult, agentCallFromMetadata } from "@/baseboard/AgentCallResult";
 import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
 import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardStatus } from "@/baseboard/BoardSystemCards";
-import { systemIntro } from "@/baseboard/systemIntro";
+import { systemIntro, teammateReminder } from "@/baseboard/systemIntro";
 import { AWAY_MS, awayLabel, coveredByTask, taskRefFromMessage } from "@/baseboard/boardHandled";
 import { customerProfileHref, telHref } from "@/baseboard/BoardCustomerButtons";
 import { boardDayLabel, callIntroLine, confirmationIntro, displayMentionPattern, displayPhone, visitClock, easternDay, phoneFromKey, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
@@ -2762,6 +2762,9 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     const boardAlert = system ? systemAlertView(message.body) : null;
     // Owner, 2026-12-18: every automatic alert is introduced by an AI teammate in the first person (display only).
     const intro = system ? systemIntro(message) : null;
+    // A reminder a board teammate set is posted by that teammate (owner-approved 2026-12-19).
+    const aiReminder = system ? teammateReminder(message) : null;
+    if (aiReminder) return wrap({ name: aiReminder.name, photo: teammatePhoto(aiReminder.name) }, renderMessageBody(aiReminder.line, mentionPattern), null);
     // Card redesign (owner-approved 2026-12-18): alerts that need someone get the shared frame (title, Urgent tag, the
     // alert's own words in the grey box, a quoted text in the white box) and Claim / Mark done. FYIs stay one line. The
     // agent's line is written by the agent's AI from the alert (never a fixed line).

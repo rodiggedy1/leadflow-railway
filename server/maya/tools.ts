@@ -13,10 +13,15 @@
  * No card charges or refunds (owner-approved recommendation 4): there is no tool for them.
  * - calls (owner-approved 2026-12-19, "not just maya, any agent"): a cleaner's number from the cleaner profiles, and a call
  *   with the AI Caller the AI Calls page uses; the teammate comes back with the result (./calls).
+ * - reminders and team texts (owner-approved 2026-12-19): a reminder is an ordinary ops_reminders row (the every-minute
+ *   job posts it, the board popup shows it to the person); a team is found by name among the active teams ("Alba" = "Team
+ *   Alba") with the phone and language Settings → Team phones uses, and texted the way staff text a team from Command
+ *   Chat (customer service line, added to the team's text conversation). Only when someone in the chat asked.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
 import type { startAgentCall } from "./calls";
+import { matchTeams, personNamed, reminderOwnerKey, reminderTime, reminderWhen } from "./remindersAndTeams";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -80,6 +85,21 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         who: { type: "string", enum: ["customer", "cleaner"], description: "customer, or cleaner (a cleaner or a team)." },
         language: { type: "string", enum: ["en", "es"], description: "The call's language (en unless they speak Spanish)." },
       }, required: ["phone", "personName", "about", "instructions", "who"] } },
+    { name: "set_reminder", description: "Set a reminder for someone on the team, when they ask you to remind them (or someone else) of something. At that time it pops up on their screen with your name and photo, and you post it here tagging them. Give either inMinutes or at. Times are New York time; the time of each message is shown in the chat.",
+      input_schema: { type: "object", properties: {
+        text: string("What to remind them, written to them, for example \"Call Casey Lark back about Tuesday's charge\"."),
+        at: string("When, as \"YYYY-MM-DD HH:MM\" (24-hour, New York time)."),
+        inMinutes: integer("Or: how many minutes from now."),
+        forPerson: string("Who it is for, by name, if not the person who asked you."),
+      }, required: ["text"] } },
+    { name: "find_team", description: "Find a cleaning team by name. People often say just the name (\"Alba\" means \"Team Alba\"). Returns each matching active team with its phone and language. Leave name empty to list every team. To find the team on a customer's cleaning, use upcoming_visits (or schedule_for_day) instead: each cleaning shows its team.",
+      input_schema: { type: "object", properties: { name: string("The team's name, or part of it (with or without \"Team\").") } } },
+    { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation.",
+      input_schema: { type: "object", properties: {
+        team: string("The team's name."),
+        phone: string("Or: a cleaner's phone (from find_team_member)."),
+        text: string("The text."),
+      }, required: ["text"] } },
   ];
 }
 
@@ -157,6 +177,33 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
 
   async function tasksStore() {
     return (await import("../instinct/claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db);
+  }
+
+  /** Everyone on the team (active staff logins), for whom a reminder is for. */
+  async function activePeople(): Promise<string[]> {
+    const [{ agents }, { eq }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+    const rows = await db.select({ name: agents.name }).from(agents).where(eq(agents.isActive, 1));
+    return [message.authorName, ...(Array.isArray(rows) ? rows.map((row: { name: string | null }) => row.name ?? "") : [])];
+  }
+
+  /** The active teams (Settings → Team phones) with each team's language from its cleaner profile. */
+  async function teamsWithLanguage(): Promise<Array<{ teamName: string; phone: string | null; language: string }>> {
+    const [{ listTeamPhones }, { cleanerProfiles }, { and, eq, inArray }] = await Promise.all([import("../teamPhones"), import("../../drizzle/schema"), import("drizzle-orm")]);
+    const teams = await listTeamPhones(db);
+    const phones = teams.map((team) => team.phone).filter((phone): phone is string => Boolean(phone));
+    const profiles = phones.length ? await db.select({ phone: cleanerProfiles.phone, language: cleanerProfiles.language }).from(cleanerProfiles)
+      .where(and(inArray(cleanerProfiles.phone, phones), eq(cleanerProfiles.isActive, 1))) : [];
+    const language = new Map<string, string>((Array.isArray(profiles) ? profiles : []).map((row: { phone: string | null; language: string | null }) => [row.phone ?? "", row.language || "en"]));
+    return teams.map((team) => ({ teamName: team.teamName, phone: team.phone, language: (team.phone && language.get(team.phone)) || "en" }));
+  }
+
+  /** The active cleaner profile (a team or a cleaner) with this phone: its name, or null. */
+  async function cleanerByPhone(phone: string): Promise<string | null> {
+    const [{ cleanerProfiles }, { and, eq, sql }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+    const digits = phone.replace(/\D/g, "").slice(-10);
+    const rows = await db.select({ name: cleanerProfiles.name }).from(cleanerProfiles)
+      .where(and(eq(cleanerProfiles.isActive, 1), sql`RIGHT(REGEXP_REPLACE(${cleanerProfiles.phone}, '[^0-9]', ''), 10) = ${digits}`)).limit(1);
+    return Array.isArray(rows) && rows[0]?.name ? String(rows[0].name) : null;
   }
 
   const taskSummary = (task: Record<string, any>) => ({ id: task.id, title: task.title, status: task.status, customerName: task.customerName ?? null,
@@ -366,6 +413,55 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return done(name, { calling: true, startsAfterYourReply: true, ...(pretend ? { note: "Staging: a pretend call (nobody is dialled)." } : {}) },
           `Calling ${personName}${pretend ? " (staging pretend call)" : ""}`);
       }
+      case "set_reminder": {
+        const body = text(input.text);
+        if (!body) return fail(name, "Say what to remind them.");
+        const when = reminderTime({ at: input.at, inMinutes: input.inMinutes }, now());
+        if (!when.ok) return fail(name, when.error);
+        const wanted = text(input.forPerson);
+        let person = message.authorName.trim();
+        if (wanted) {
+          const found = personNamed(wanted, await activePeople());
+          if (!found) return fail(name, `I couldn't tell who "${wanted}" is on the team. Use their full name.`);
+          person = found;
+        }
+        const [{ opsReminders }] = await Promise.all([import("../../drizzle/schema")]);
+        const reminderBody = `@${person} ${body}`.slice(0, 1000);
+        await db.insert(opsReminders).values({ channel: deps.teammate?.channel ?? "command", body: reminderBody, authorName: ACTOR.name,
+          triggerAt: when.ms, callerId: reminderOwnerKey(person) });
+        return done(name, { set: true, for: person, at: reminderWhen(when.ms) }, `Reminder for ${person} at ${reminderWhen(when.ms)}: "${body.slice(0, 120)}"`);
+      }
+      case "find_team": {
+        const teams = matchTeams(await teamsWithLanguage(), text(input.name));
+        return { output: { teams, total: teams.length } };
+      }
+      case "text_team": {
+        const body = text(input.text);
+        if (!body) return fail(name, "The text is empty.");
+        if (body.length > 1600) return fail(name, "The text is too long (1600 characters at most).");
+        const wantedTeam = text(input.team);
+        let to: string | null = null;
+        let who = "";
+        if (wantedTeam) {
+          const teams = matchTeams(await teamsWithLanguage(), wantedTeam);
+          if (!teams.length) return fail(name, `No active team is called "${wantedTeam}".`);
+          if (teams.length > 1) return fail(name, `"${wantedTeam}" could be ${teams.map((team) => team.teamName).join(", ")}. Which one?`);
+          const team = teams[0]!;
+          if (!team.phone) return fail(name, `${team.teamName} has no phone saved (Settings → Team phones).`);
+          to = await phoneOf(team.phone);
+          who = team.teamName;
+        } else {
+          to = await phoneOf(input.phone);
+          if (!to) return fail(name, "Give the team's name, or a cleaner's phone from find_team_member.");
+          const cleaner = await cleanerByPhone(to);
+          if (!cleaner) return fail(name, "That number isn't a team or cleaner. For a customer use text_customer.");
+          who = cleaner;
+        }
+        if (!to) return fail(name, `${who}'s phone isn't a US number.`);
+        const sent = await sendText(to, body, who);
+        if (!sent.ok) return fail(name, sent.error);
+        return done(name, { sent: true, to: who }, `Texted ${who}: "${body.slice(0, 160)}"`);
+      }
       default:
         return { output: { error: `Unknown tool ${name}.` } };
     }
@@ -375,7 +471,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     try { return await run(name, input); }
     catch (error) {
       const why = errorOf(error);
-      const acts = !["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member"].includes(name);
+      const acts = !["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team"].includes(name);
       return acts ? fail(name, why) : { output: { error: why } };
     }
   };

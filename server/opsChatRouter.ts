@@ -56,6 +56,7 @@ import { ENV } from "./_core/env";
 import { broadcastOpsUpdate } from "./sseBroadcast";
 import { markReactivationContactBooked } from "./campaignRouter";
 import { getAgentFromRequest } from "./_core/agentAuth";
+import { reminderOwnerKey } from "./maya/remindersAndTeams";
 import * as slackChat from "./commandChatSlack";
 import * as boardRooms from "./boardRooms";
 import * as boardRouting from "./boardRouting";
@@ -2703,12 +2704,17 @@ export const opsChatRouter = router({
       const callerId = ctx.opsCaller.id;
       const now = Date.now();
       try {
+        // Reminders a board teammate set for this person by name (owner-approved 2026-12-19), whichever way they signed in.
+        const names = new Set([ctx.opsCaller.name]);
+        const agent = await getAgentFromRequest(ctx.req).catch(() => null);
+        if (agent?.agentName) names.add(agent.agentName);
+        const owners = [callerId, ...Array.from(names).filter((name) => name?.trim()).map(reminderOwnerKey)];
         const rows = await db
           .select()
           .from(opsReminders)
           .where(
             and(
-              eq(opsReminders.callerId, callerId),
+              inArray(opsReminders.callerId, owners),
               lte(opsReminders.triggerAt, now),
               isNull(opsReminders.dismissedAt),
               // not snoozed or snooze has expired

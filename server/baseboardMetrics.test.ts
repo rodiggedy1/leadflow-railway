@@ -151,9 +151,12 @@ describe("Baseboard Metrics page", async () => {
       "claudeCustomerTasks.list", "opsChat.getMyProfile", "opsChat.listChannelMessages", "opsChat.listActiveThreads", "opsChat.getAllAgentPhotoMap",
       // Same top bar on every page (owner, 2026-12-19): the team availability icon's existing read-only list.
       "opsChat.teamAvailabilityNotes",
+      // Reminder popup on every page (owner-approved 2026-12-19): the existing read-only list of the caller's due reminders.
+      "opsChat.getDueReminders",
     ]));
-    // Only Sign out and Notifications' "Mark all read" (the caller's own thread read markers) are prepared; both run only when clicked.
-    expect(new Set(mutations)).toEqual(new Set(["agents.logout", "opsChat.markAllActiveThreadsRead"]));
+    // Only Sign out, Notifications' "Mark all read" (the caller's own thread read markers) and the reminder popup's existing
+    // Snooze / Done are prepared; all run only when clicked.
+    expect(new Set(mutations)).toEqual(new Set(["agents.logout", "opsChat.markAllActiveThreadsRead", "opsChat.dismissReminder", "opsChat.snoozeReminder"]));
   });
 
   it("shows real sidebar counts and Command Chat boards and direct messages", () => {

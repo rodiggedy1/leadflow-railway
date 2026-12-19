@@ -19,6 +19,7 @@ import {
   allPagesMenu, badge, initials, isOnline, sortDirectMessages, type BbNavKey,
 } from "./shellModel";
 import { forgetBoardFeeds } from "./boardFeedStore";
+import { BoardReminderPopup } from "./BoardReminderPopup";
 import "./baseboard.css";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
@@ -251,6 +252,7 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
         <div className="bb-feed">{children}</div>
       </div>
       {shownAside}
+      <BoardReminderPopup />
     </div>
     </TaskPopupLookContext.Provider>
   );

@@ -42,11 +42,11 @@ beforeEach(() => {
 });
 
 describe("Maya's tools: what she can do", () => {
-  it("has exactly the approved tools: lookups, texts, booking changes, bookings, payment link, ETA, tasks, notes, calls; no charges or refunds", async () => {
+  it("has exactly the approved tools: lookups, texts, booking changes, bookings, payment link, ETA, tasks, notes, calls, reminders, team texts; no charges or refunds", async () => {
     const { definitions } = await tools();
     expect(definitions.map((tool) => tool.name)).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks",
       "text_customer", "change_booking", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item", "complete_task", "add_note",
-      "find_team_member", "call_person"]);
+      "find_team_member", "call_person", "set_reminder", "find_team", "text_team"]);
     expect(definitions.some((tool) => /charge|refund/i.test(tool.name))).toBe(false);
   });
   it("book_cleaning reuses the salesperson's booking fields, with the phone and without the customer-agreement check", async () => {
