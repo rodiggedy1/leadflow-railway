@@ -42,7 +42,8 @@ describe("same top bar on every Baseboard page", () => {
     expect(SHELL).toContain("{shownAside}");
     expect(SHELL).toContain('${shownAside ? " bb-has-aside" : ""}');
     // The team availability styles load on every page, not only on the boards.
-    expect(read("client/src/baseboard/baseboard.css")).toContain(".bb-root .bb-board-utility .ccc-team-availability-button {");
+    expect(read("client/src/baseboard/baseboard-utility.css")).toContain(".bb-root .bb-board-utility .ccc-team-availability-button {");
+    expect(UTILITY).toContain('import "./baseboard-utility.css";');
     expect(read("client/src/baseboard/baseboard-board.css")).not.toContain(".bb-board-utility");
   });
 });

@@ -7,6 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { TeamAvailabilityButton } from "@/pages/CommandChatTeamAvailability";
 import { BbIcon } from "./BbIcon";
 import { BB_BOARDS, COMMAND_CHAT_HREF } from "./shellModel";
+import "./baseboard-utility.css";
 import {
   AI_CALLS_HREF, buildNotices, customerHref, displayPhone, filterNotices, initialsOf, mentionSeenKey, shortWhen,
   type NoticeFilter,
