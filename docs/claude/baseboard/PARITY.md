@@ -51,7 +51,8 @@ Command Chat's right-hand panel, or is new on the board.
 | Pinned notes bar and search results | Kept |
 | Unread line, jump to unread, new-message button, who is typing, seen by | Kept |
 | Pop-ups: SMS conversation, lead details, email, all threads, photo viewer, super alert, lead booking amount, issue / reminder / pin / booking forms, issue engine, Madison, notices | Kept |
-| Claude customer tasks: task cards in the feed open the light task popup; the task list is the Tasks page (left menu and top bar, with the open count) | Kept |
+| Claude customer tasks: task cards in the feed open the light task popup; the task list is the Tasks page (left menu, with the open count on the top bar) | Kept |
+| Tasks panel beside the board (owner-approved 2026-12-19): green edge tab and the top-bar Tasks icon open Open / Mine / Done with the same Claim, Take over, Open text and Mark done (task popup) | Added |
 | Board pill: Command Chat (was #mib-command) with how many people and how many are online | Added |
 
 ### Taken off the board at the owner's request (2026-12-18: "let's fix the header ... I want it cleaner")

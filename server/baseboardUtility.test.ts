@@ -124,7 +124,8 @@ describe("Routes, links and styles", () => {
     const nav = read("client/src/baseboard/shellModel.ts");
     expect(nav).toContain('{ key: "tasks", label: "Tasks", href: "/admin/tasks", icon: "tasks" }');
     expect(nav).toContain('{ key: "customers", label: "Customers", href: "/admin/customers", icon: "customers" }');
-    expect(shell).toContain("<UtilityTasksLink />");
+    expect(shell).toContain("<UtilityTasksLink onOpen={onOpenTasks} active={tasksOpen} />");
+    expect(utility).toContain("onOpen\n    ? <button type=\"button\"");
     expect(shell).toContain("<UtilitySearch />");
     expect(shell).toContain("<UtilityNotifications myName={myName} />");
     expect(utility).toContain("href={TASKS_HREF}");

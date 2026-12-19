@@ -69,6 +69,7 @@ import { forgetBoardFeeds, saveBoardFeed, savedBoardFeed } from "@/baseboard/boa
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
+import { phoneKey } from "@/baseboard/boardTasksModel";
 import { BoardRouteStrip } from "@/baseboard/BoardRouteStrip";
 import { BOARD_TEAMS, boardTeam, roomPlaceholder } from "@/baseboard/boardRoom";
 import { COMMAND_BOARD_KEY, boardLabel, boardShowsMessage, boardShowsTeamEvent, nameFromMetadata, leadMomentLine, newestOfEachConversation, routeControl, routeFor, routeRequest, type FeedRoutes } from "@/baseboard/boardFeed";
@@ -1259,6 +1260,9 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     () => new Map(smsInbox.filter((conversation) => conversation.personType === "team").map((conversation) => [conversation.id, conversation])),
     [smsInbox],
   );
+  // Tasks panel (owner-approved 2026-12-19): team text numbers → team name, so a cleaning team's task shows its portrait and Team tag.
+  const teamPhones = useMemo(() => new Map(smsInbox.filter((conversation) => conversation.personType === "team" && phoneKey(conversation.leadPhone))
+    .map((conversation) => [phoneKey(conversation.leadPhone), smsConversationName(conversation)] as const)), [smsInbox]);
   const { data: teamSmsEvents = [] } = trpc.commandCenter.listInboundTeamSmsEvents.useQuery(
     { sessionIds: leftTeamSmsSessionIds },
     { enabled: backgroundReady && leftTeamSmsSessionIds.length > 0, staleTime: 15_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...background },
@@ -2547,7 +2551,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   if (layout === "board") return <BoardPeople.Provider value={boardPeople}><CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
     headerMetrics={headerMetrics} utilityExtras={boardUtility} utilitySearch={boardSearch} presenceFaces={presenceFaces} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
-    unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} /></BoardPeople.Provider>;
+    unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} teamPhones={teamPhones} /></BoardPeople.Provider>;
 
   return (
     <ClaudeCustomerTasksProvider callerId={String(agentMe.id)} onOpenConversation={openSmsDrawerFromTask}>

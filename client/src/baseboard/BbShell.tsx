@@ -109,8 +109,10 @@ function OwnerMenu({ name }: { name: string }) {
 
 /** `aside` is an optional full-height pane to the right of the page (the Inbox conversation view). */
 /** `activeBoard` highlights a board in the sidebar (the MIB Command board page); `active` is null there. */
-export function BbShell({ active, activeBoard, children, aside, utilityExtras, utilitySearch }: {
+export function BbShell({ active, activeBoard, children, aside, utilityExtras, utilitySearch, onOpenTasks, tasksOpen = false }: {
   active: BbNavKey | null; activeBoard?: string; children: ReactNode; aside?: ReactNode;
+  /** Command Chat only (owner-approved 2026-12-19): the top-bar Tasks icon opens the tasks panel instead of the Tasks page. */
+  onOpenTasks?: () => void; tasksOpen?: boolean;
   /** Extra top-bar icons for one page (the MIB Command board's Issues, AI Calls and team availability). */
   utilityExtras?: ReactNode;
   /** A page's own search icon in place of the customer search (the board searches its messages). */
@@ -216,7 +218,7 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
           {/* Owner, 2026-12-18: "top icons should just be notifications, search, phone, team availability, and tasks";
               Customers and Tasks are also in the left menu. */}
           {utilityExtras}
-          <UtilityTasksLink />
+          <UtilityTasksLink onOpen={onOpenTasks} active={tasksOpen} />
           {utilitySearch ?? <UtilitySearch />}
           <UtilityNotifications myName={myName} />
         </header>

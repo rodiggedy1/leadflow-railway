@@ -59,15 +59,16 @@ export function UtilitySearch() {
   );
 }
 
-/** The tasks icon with the real number of open tasks (the Command Chat task list's "Open" count). */
-export function UtilityTasksLink() {
+/** The tasks icon with the real number of open tasks (the Command Chat task list's "Open" count). On Command Chat
+ *  (owner-approved 2026-12-19) it opens the tasks panel beside the board; every other page links to the Tasks page. */
+export function UtilityTasksLink({ onOpen, active = false }: { onOpen?: () => void; active?: boolean } = {}) {
   const list = trpc.claudeCustomerTasks.list.useQuery({}, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   const open = (list.data ?? []).filter((task) => task.status !== "done").length;
-  return (
-    <a className="bb-iconbtn" href={TASKS_HREF} title="Tasks and approvals" aria-label={`Tasks and approvals${open ? `, ${open} open` : ""}`}>
-      <BbIcon name="tasks" />{open ? <span className="bb-count-bubble">{open > 99 ? "99+" : open}</span> : null}
-    </a>
-  );
+  const label = `Tasks and approvals${open ? `, ${open} open` : ""}`;
+  const content = <><BbIcon name="tasks" />{open ? <span className="bb-count-bubble">{open > 99 ? "99+" : open}</span> : null}</>;
+  return onOpen
+    ? <button type="button" className={`bb-iconbtn${active ? " is-active" : ""}`} title="Tasks and approvals" aria-label={label} aria-expanded={active} onClick={onOpen}>{content}</button>
+    : <a className="bb-iconbtn" href={TASKS_HREF} title="Tasks and approvals" aria-label={label}>{content}</a>;
 }
 
 function readSeen(key: string): number {

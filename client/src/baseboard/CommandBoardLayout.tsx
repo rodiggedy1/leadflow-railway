@@ -3,7 +3,7 @@
 // cards, quick actions, the typing box, threads, private messages and every pop-up) is the SAME element Command Chat
 // renders, passed in from CommandChatExactLive.tsx, so it saves and behaves exactly the same. Only the arrangement
 // and the look change. The checklist is in docs/claude/baseboard/PARITY.md (server/baseboardBoardParity.test.ts).
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BbShell } from "./BbShell";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
@@ -11,6 +11,7 @@ import { CommandChatSlackProvider } from "@/components/CommandChatSlack";
 import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
 import { boardRoom, boardTeam } from "./boardRoom";
+import { BoardTasksPanel, BoardTasksTab } from "./BoardTasksPanel";
 import "./baseboard-leads-text.css";
 import "./baseboard-board.css";
 import "./baseboard-room.css";
@@ -36,7 +37,11 @@ type Props = {
   onJumpToUnread: () => void;
   /** Board routing (owner-approved 2026-12-18): "command", or one of the eight department boards (same page, its own cards). */
   boardKey?: string;
+  /** Team text numbers (last ten digits → team name), so the tasks panel marks a cleaning team's task with its portrait and Team tag. */
+  teamPhones?: ReadonlyMap<string, string>;
 };
+
+const NO_TEAMS: ReadonlyMap<string, string> = new Map();
 
 export function CommandBoardLayout(props: Props) {
   return (
@@ -82,17 +87,35 @@ function BoardBody(props: Props) {
   // A department board shows its three AI teammates and its name; Command Chat shows the people here now.
   const room = props.boardKey && props.boardKey !== "command" ? boardRoom(props.boardKey) : null;
   const team = room ? boardTeam(room.key) : [];
+  // Tasks panel (owner-approved 2026-12-19): Command Chat only. One right-hand pane at a time: tasks while open, else the
+  // thread / private message. Opening a thread or private message closes tasks; the edge tab brings them back.
+  const tasksAllowed = !room;
+  const [tasksOpenState, setTasksOpen] = useState(false);
+  const tasksOpen = tasksAllowed && tasksOpenState;
+  const hasSidePanel = Boolean(props.sidePanel);
+  const hadSidePanel = useRef(hasSidePanel);
+  useEffect(() => {
+    if (hasSidePanel && !hadSidePanel.current) setTasksOpen(false);
+    hadSidePanel.current = hasSidePanel;
+  }, [hasSidePanel]);
+  const closeTasks = useCallback(() => setTasksOpen(false), []);
+  const toggleTasks = useCallback(() => setTasksOpen((value) => !value), []);
+  const teams = props.teamPhones ?? NO_TEAMS;
   return (
     <>
       {/* Owner, 2026-12-18 ("let's fix the header"): AI Calls and team availability are in the top bar, whose search icon
           opens this board's message search; the numbers row, desktop-alerts switch, Alerts button and Tasks tab are not
-          shown (tasks are on the Tasks page, in the left menu and the top bar). */}
-      <BbShell active={null} activeBoard={room?.key ?? "command"} utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch} aside={props.sidePanel ? (
+          shown. Tasks open in the panel beside the board (edge tab or top-bar icon); the Tasks page stays in the left menu. */}
+      <BbShell active={null} activeBoard={room?.key ?? "command"} utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch}
+        onOpenTasks={tasksAllowed ? toggleTasks : undefined} tasksOpen={tasksOpen} aside={tasksOpen ? (
+        <BoardTasksPanel onClose={closeTasks} teams={teams} />
+      ) : props.sidePanel ? (
         <aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread or private message">
           <div className="ccc-command-panel ccc-right-panel ccc-right-panel-thread-open">{props.sidePanel}</div>
         </aside>
       ) : undefined}>
-        <section className={`bb-board ccc-widget-app ccc-live${room ? " bb-roomboard" : ""}`} aria-label={room ? `${room.label} board` : "MIB Command board"}>
+        <section className={`bb-board ccc-widget-app ccc-live${room ? " bb-roomboard" : " bb-has-tasks-tab"}`} aria-label={room ? `${room.label} board` : "MIB Command board"}>
+          {tasksAllowed ? <BoardTasksTab open={tasksOpen} onToggle={toggleTasks} teams={teams} /> : null}
           {room ? (
             <header className="bb-board-head">
               <div className="bb-roomfaces" aria-label="AI on this board">
