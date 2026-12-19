@@ -145,3 +145,5 @@
   .bb-root.bb-leads-text.ccc-live .ccc-live-sms-messages { padding: 16px 12px 10px; }
   .bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer > footer { padding: 8px 10px 12px; }
 }
+/* Team portraits (owner-approved 2026-12-19): the portrait fills the team's round avatar in the drawer. */
+.bb-root.bb-leads-text.ccc-live .ccc-live-sms-drawer > header .ccc-live-sms-drawer-team img { width: 100%; height: 100%; flex-basis: auto; border: 0; }

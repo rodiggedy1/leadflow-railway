@@ -97,7 +97,8 @@ describe("round photos for people, rounded squares for AI", () => {
     expect(delivered).toContain('className={`bb-delivered${person ? " is-person" : ""}');
     // Owner, 2026-12-18 (card context): Felix now explains a confirmation reply, so that card is an AI card.
     expect(live).toContain('<BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(timestamp)} line={<AgentLine messageId={messageId} agent="Felix" status={status} />}>');
-    expect(live).toContain('<BoardDelivered person name={name} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team">');
+    // Team texts (owner-approved 2026-12-19): still a person (round photo), now with the team's portrait and look A.
+    expect(live).toContain('<BoardDelivered person name={name} photo={customerPortraitFor(name)} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team bb-team-text"');
     expect(live).toContain('const person = intro.persona === "person";');
     expect(live).toContain("return wrap(who, line, card, person);");
     expect(strip).toContain("person={!intro.fromAi}");

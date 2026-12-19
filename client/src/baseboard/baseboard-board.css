@@ -457,6 +457,14 @@
 /* No empty gap while an agent's line is still being written (2026-12-18). */
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-line:empty { display: none; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-team .bb-delivered-avatar { background: #e8eef5; color: #3b5574; }
+/* Team texts in Command Chat (owner-approved 2026-12-19, look A): a blue "Text" tag, the text in a light blue bubble, the
+   number it came from, then Reply. Office staff keep plain lines, so a team's text is easy to tell apart. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-team-text .bb-delivered-meta { flex-wrap: wrap; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-team-text-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid #cfe3ee; border-radius: 999px; background: #eaf3f8; color: #2f6f8f; font-size: 11.5px; font-weight: 650; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-team-text-tag svg { width: 12px; height: 12px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-team-text .bb-delivered-line { justify-self: start; max-width: 560px; padding: 9px 13px; border: 1px solid #cfe3ee; border-radius: 4px 16px 16px 16px; background: #eaf3f8; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-team-text-from { margin-top: -2px; color: #8a8a85; font-size: 12px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-team-text-reply svg { width: 15px; height: 15px; }
 /* Cards inside a message sit under its line (no indent of their own). */
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .bb-call-card,
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered .ccc-live-system-card { box-sizing: border-box; width: 100%; max-width: 620px; margin: 4px 0 0 !important; border-color: #dededb; border-radius: 13px; box-shadow: none; }

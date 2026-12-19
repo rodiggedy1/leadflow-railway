@@ -441,8 +441,12 @@ describe("board page filter (client)", () => {
     expect(boardShowsMessage("command", { id: 601, quickAction: "new_lead" }, null, none, true)).toBe(true);
     expect(boardShowsMessage("sales", { id: 601, quickAction: "new_lead" }, null, none, true)).toBe(false);
     expect(boardShowsTeamEvent("same-day-operations", 9, routes, false)).toBe(true);
-    expect(boardShowsTeamEvent("command", 9, routes, false)).toBe(false);
+    // Team texts in Command Chat (owner-approved 2026-12-19): Command Chat shows every team text; the others keep their rule.
+    expect(boardShowsTeamEvent("command", 9, routes, false)).toBe(true);
     expect(boardShowsTeamEvent("command", 10, null, true)).toBe(true);
+    expect(boardShowsTeamEvent("command", 11, null, false)).toBe(true);
+    expect(boardShowsTeamEvent("schedule", 9, routes, false)).toBe(false);
+    expect(boardShowsTeamEvent("schedule", 11, null, true)).toBe(false);
   });
 
   it("gives one set of controls per conversation, under its newest item", () => {

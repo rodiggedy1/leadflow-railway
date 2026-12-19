@@ -50,11 +50,12 @@ export function boardShowsMessage(boardKey: string, message: FeedMessage, routes
   return routingFailed || !message.quickAction;
 }
 
-/** Whether a board shows a cleaner's text conversation (same rules; Command Chat shows them all if routing fails). */
+/** Whether a board shows a cleaner's text conversation. Command Chat shows every team text (owner-approved 2026-12-19);
+ *  the other boards keep their own rule (Schedule, or Same Day Operations when the team works today). */
 export function boardShowsTeamEvent(boardKey: string, sessionId: number, routes: FeedRoutes | null, routingFailed: boolean): boolean {
+  if (boardKey === COMMAND_BOARD_KEY) return true;
   const route = routes?.[`s:${sessionId}`];
-  if (route) return route.board === boardKey;
-  return routingFailed && boardKey === COMMAND_BOARD_KEY;
+  return route ? route.board === boardKey : false;
 }
 
 /** The route for a timeline item, if any. */

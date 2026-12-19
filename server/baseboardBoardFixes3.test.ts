@@ -87,7 +87,8 @@ describe("No third copy of a confirmation reply when Maya's task covers it", () 
     expect(live).toContain("coveredByTask(tasks, { phone: reply.phone, ts: message.ts })");
     expect(live).toContain("<CoveredConfirmations.Provider value={coveredConfirmationIds}><CommandTimelineFeed");
     // Cleaner texts keep their own bubble (owner: keep both texts).
-    expect(live).toContain('if (boardLook) return <BoardDelivered person name={name} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team">');
+    // Team texts in Command Chat (owner-approved 2026-12-19): the bubble is now look A (portrait, Text tag, Reply).
+    expect(live).toContain('if (boardLook) return <BoardDelivered person name={name} photo={customerPortraitFor(name)} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team bb-team-text"');
   });
 });
 
