@@ -1,7 +1,28 @@
 /* A teammate's call result under their message (owner-approved 2026-12-19). Every rule is scoped to .bb-agent-call, so
-   nothing else on the page changes. The look follows the lockout card's call entries (board-card.css). */
-.bb-agent-call { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; max-width: 520px; }
-.bb-agent-call audio { width: 100%; max-width: 420px; height: 40px; }
-.bb-agent-call-toggle { font-size: 14px; color: #858582; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
-.bb-agent-call-transcript { white-space: pre-wrap; font: inherit; font-size: 14px; color: #55554f; margin: 0; max-height: 320px; overflow: auto;
-  background: #f6f6f5; border: 1px solid #e4e4e1; border-radius: 12px; padding: 12px 14px; width: 100%; box-sizing: border-box; }
+   nothing else on the page changes. Colours are the board's own (the message bar's gray outline, the Send button's green). */
+.bb-agent-call { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 10px; width: 100%; max-width: 520px; }
+.bb-agent-call .bb-agent-call-player { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; padding: 8px 14px 8px 8px;
+  background: #ffffff; border: 1px solid #e5e5e1; border-radius: 999px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04); }
+.bb-agent-call .bb-agent-call-play { flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; background: #315a49; color: #ffffff; }
+.bb-agent-call .bb-agent-call-play:hover { background: #284b3c; }
+.bb-agent-call .bb-agent-call-play:focus-visible { outline: 2px solid #315a49; outline-offset: 2px; }
+.bb-agent-call .bb-agent-call-play svg { width: 16px; height: 16px; fill: currentColor; }
+.bb-agent-call-seek { flex: 1 1 auto; min-width: 60px; height: 4px; margin: 0; cursor: pointer; -webkit-appearance: none; appearance: none; border-radius: 999px;
+  background: linear-gradient(to right, #315a49 0, #315a49 var(--bb-call-progress, 0%), #e5e5e1 var(--bb-call-progress, 0%), #e5e5e1 100%); }
+.bb-agent-call-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #315a49; border: 0; }
+.bb-agent-call-seek::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #315a49; border: 0; }
+.bb-agent-call-seek::-moz-range-track { background: transparent; }
+.bb-agent-call-time { flex: 0 0 auto; font-size: 13px; color: #858582; font-variant-numeric: tabular-nums; }
+.bb-agent-call .bb-agent-call-toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: #55554f; background: #f3f3f1; border: 0;
+  border-radius: 999px; padding: 6px 12px 6px 14px; cursor: pointer; }
+.bb-agent-call .bb-agent-call-toggle:hover { background: #ecece9; }
+.bb-agent-call .bb-agent-call-toggle svg { width: 15px; height: 15px; transition: transform 0.15s ease; }
+.bb-agent-call .bb-agent-call-toggle.is-open svg { transform: rotate(180deg); }
+.bb-agent-call-transcript { list-style: none; margin: 0; padding: 14px; width: 100%; box-sizing: border-box; max-height: 360px; overflow: auto;
+  display: flex; flex-direction: column; gap: 12px; background: #ffffff; border: 1px solid #e5e5e1; border-radius: 16px; }
+.bb-agent-call-transcript li { display: flex; flex-direction: column; gap: 3px; max-width: 88%; }
+.bb-agent-call-transcript li b { font-size: 12px; font-weight: 600; color: #858582; }
+.bb-agent-call-transcript li p { margin: 0; font-size: 14px; line-height: 1.45; color: #3a3a38; padding: 8px 12px; border-radius: 14px; background: #f3f3f1; }
+.bb-agent-call-transcript li.is-person { align-self: flex-end; align-items: flex-end; }
+.bb-agent-call-transcript li.is-person p { background: #e8efeb; color: #24372e; }

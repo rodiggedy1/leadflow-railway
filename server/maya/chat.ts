@@ -295,8 +295,12 @@ async function newerMainMessages(db: Db, message: ChatRow): Promise<number> {
 
 /** Posts as Maya (or the board's teammate), like a person's message: same table, same live update and the same phone
  * notification, in the chat the message was written in. */
-export async function postMayaMessage(db: Db, message: ChatRow, body: string, deps: MayaPostDeps, metadata: Record<string, unknown> | null, teammate: Teammate = MAYA_TEAMMATE): Promise<number> {
-  const placement = replyPlacement(message, message.threadParentId ? 0 : await newerMainMessages(db, message));
+export async function postMayaMessage(db: Db, message: ChatRow, body: string, deps: MayaPostDeps, metadata: Record<string, unknown> | null, teammate: Teammate = MAYA_TEAMMATE,
+  options: { quote?: boolean } = {}): Promise<number> {
+  // options.quote false: a plain message (no quote of the request), still in the request's thread (owner, 2026-12-19, for
+  // the message after a call: "just be their regular message format").
+  const placement = options.quote === false ? { threadParentId: message.threadParentId ?? null, quote: false }
+    : replyPlacement(message, message.threadParentId ? 0 : await newerMainMessages(db, message));
   const channel = teammate.channel;
   const [insert] = await db.insert(opsChatMessages).values({
     channel, authorName: teammate.name, authorRole: "agent", body,
@@ -341,8 +345,11 @@ export type MayaDeps = MayaPostDeps & {
   model: string;
   /** Builds the system prompt (the teammate's instructions + Instinct's reading rules + company knowledge). */
   system(teammate: Teammate): Promise<string>;
-  tools(message: ChatRow, teammate: Teammate): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner }>;
+  tools(message: ChatRow, teammate: Teammate): Promise<MayaTools>;
 };
+/** afterReply: work the tools left for after the teammate's reply is posted (a call: owner, 2026-12-19, "post the response
+ * first and then call"). */
+export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply?: () => Promise<void> };
 
 /** Runs after a Command Chat or board message is saved (in the background: sending a message never waits for the AI). Each
  * teammate it is for answers in turn (two tagged teammates answer one after the other, like two people would). */
@@ -380,11 +387,14 @@ async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: Maya
   let system: string;
   try { system = await deps.system(teammate); } catch (error) { return fail(`instructions unavailable: ${error instanceof Error ? error.message : String(error)}`); }
   const conversation = conversationTurns(await readMayaConversation(db, message), teammate);
-  let tools: { definitions: Anthropic.Tool[]; run: MayaToolRunner };
+  let tools: MayaTools;
   try { tools = await deps.tools(message, teammate); } catch (error) { return fail(`tools unavailable: ${error instanceof Error ? error.message : String(error)}`); }
   const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: tools.run });
-  if (!result.ok) return fail(result.reason, result.actions);
+  // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
+  const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
+  if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }
   await postMayaMessage(db, message, result.text, deps, result.actions.length ? { mayaActions: result.actions } : null, teammate);
+  await after();
   console.info(`${who} answered message ${message.id} in ${Date.now() - startedAt} ms (${result.steps} AI calls, ${result.actions.length} actions, ${result.usage.inputTokens} in / ${result.usage.outputTokens} out tokens)`);
   return "answered";
 }

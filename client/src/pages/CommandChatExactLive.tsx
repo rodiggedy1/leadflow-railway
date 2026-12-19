@@ -3212,6 +3212,8 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
     if (entry.message.id === unreadAnchorId || seenBy?.messageId === previous.message.id) continue;
     if (superAlertMessageIdSet.has(previous.message.id) || superAlertMessageIdSet.has(entry.message.id)) continue;
     if (!isPlainChatMessage(previous.message) || !isPlainChatMessage(entry.message)) continue;
+    // A teammate's call result always shows their name and picture (owner, 2026-12-19: "their regular message format with the picture").
+    if (agentCallFromMetadata(entry.message.metadata)) continue;
     if (groupsWithPrevious(previous.message, entry.message)) groupedIds.add(entry.message.id);
   }
   const now = Date.now();

@@ -101,6 +101,24 @@ export function pretendCheck(startedAt: number, personName: string, instructions
     transcript: `AI: Hi ${firstName(personName)}, this is Ava from Maids in Black. ${instructions}\nUser: Okay, thanks for letting me know.\nAI: You're welcome, have a good day!` };
 }
 
+/** The call after the teammate's reply is posted (owner, 2026-12-19: "post the response first and then call"). If it can't be
+ * placed, the teammate says so in the chat (the reply already said they're calling). */
+export async function placeQueuedAgentCall(db: Db, message: ChatRow, teammate: Teammate, input: AgentCallInput, deps: Parameters<typeof startAgentCall>[4]): Promise<boolean> {
+  try {
+    await startAgentCall(db, message, teammate, input, deps);
+    return true;
+  } catch (error) {
+    const why = error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300);
+    console.warn(`[Agent call] ${teammate.name} could not call ${input.personName}: ${why}`);
+    const result: AgentCallCheck = { status: "failed", endedReason: why, summary: null, transcript: null, durationSeconds: null, recordingUrl: null };
+    const chat = await import("./chat");
+    await chat.postMayaMessage(db, message, callFollowUpText({ requester: message.authorName, personName: input.personName, result }), deps.post,
+      { agentCall: agentCallMeta({ vapiCallId: "", personName: input.personName, phone: input.phone }, result) }, teammate, { quote: false })
+      .catch((postError) => console.error("[Agent call] failure message not saved:", postError instanceof Error ? postError.message : postError));
+    return false;
+  }
+}
+
 export type AgentCallInput = { phone: string; personName: string; about: string; instructions: string; audience: "customer" | "cleaner"; language: "en" | "es" };
 
 /** Starts the call and the wait for its result. Returns what the teammate tells the AI (the call is under way). */
@@ -131,7 +149,7 @@ export async function startAgentCall(db: Db, message: ChatRow, teammate: Teammat
     : async (callId: string) => await router.checkAiCall({ vapiCallId: callId }) as AgentCallCheck);
   const run = () => watchAgentCall({ vapiCallId: id, personName: input.personName, phone: input.phone, requester: message.authorName, pretend }, {
     check, now: deps.nowMs, forMs: (router.AGENT_CALL_LONGEST_SECONDS + 10 * 60) * 1000,
-    post: (body, metadata) => chat.postMayaMessage(db, message, body, deps.post, metadata, teammate),
+    post: (body, metadata) => chat.postMayaMessage(db, message, body, deps.post, metadata, teammate, { quote: false }),
   });
   (deps.watch ?? ((job) => { void job(); }))(run);
   return { vapiCallId: id, pretend };

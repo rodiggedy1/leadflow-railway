@@ -71,7 +71,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "add_note", description: "Add an office note to a LeadFlow booking.", input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id."), text: string("The note.") }, required: ["bookingId", "text"] } },
     { name: "find_team_member", description: "Find a cleaner by name: their full name, phone number and language (the cleaner profiles).",
       input_schema: { type: "object", properties: { name: string("The name, or part of it.") }, required: ["name"] } },
-    { name: "call_person", description: "Call a person (customer, cleaner or team) with the AI caller, only when the person in the chat asked you to. Say what the call should tell them. The call runs in the background: when it ends you post what happened here, with the recording and transcript, tagging the person who asked. So after starting it, just say you're calling.",
+    { name: "call_person", description: "Call a person (customer, cleaner or team) with the AI caller, only when the person in the chat asked you to. Say what the call should tell them. The call starts right after your reply is posted and runs in the background: when it ends you post what happened here, with the recording and transcript, tagging the person who asked. So just say you're calling.",
       input_schema: { type: "object", properties: {
         phone: string("Their phone number (any format; +country code for numbers outside the US)."),
         personName: string("Their name."),
@@ -106,7 +106,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void> }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -119,6 +119,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const booking = { ...prepare, type: "object", properties: { phone: phoneProp, ...properties }, required: ["phone", ...(prepare.required ?? []).filter((key) => key !== "customer_agreement")] };
   const definitions = mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price);
   let sequence = 0;
+  /** Calls wait until the teammate's reply is posted (owner, 2026-12-19: "post the response first and then call"). */
+  const queuedCalls: Array<() => Promise<unknown>> = [];
   const request = `${message.authorName} in ${place}: ${message.body}`.slice(0, 2000);
 
   async function phoneOf(raw: unknown): Promise<string | null> {
@@ -354,15 +356,15 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!phone || !personName) return fail(name, "Give their phone number and name.");
         if (!about || instructions.length < 10) return fail(name, "Say what the call is about and what to tell them.");
         if (!deps.post) return fail(name, "Calls can't be made from here.");
-        const { startAgentCall } = await import("./calls");
-        const { MAYA_TEAMMATE } = await import("./chat");
+        const post = deps.post;
+        const [{ placeQueuedAgentCall, pretendCallsOnly }, { MAYA_TEAMMATE }] = await Promise.all([import("./calls"), import("./chat")]);
         const teammate: Teammate = deps.teammate ? { role: "", ...deps.teammate } : MAYA_TEAMMATE;
-        const started = await startAgentCall(db, message, teammate, {
-          phone, personName, about: about.slice(0, 200), instructions: instructions.slice(0, 1000),
-          audience: input.who === "cleaner" ? "cleaner" : "customer", language: input.language === "es" ? "es" : "en",
-        }, { post: deps.post, nowMs: now, byName: ACTOR.name, ...deps.calls });
-        return done(name, { calling: true, ...(started.pretend ? { note: "Staging: a pretend call (nobody is dialled)." } : {}) },
-          `Calling ${personName}${started.pretend ? " (staging pretend call)" : ""}`);
+        const pretend = deps.calls?.pretend ?? await pretendCallsOnly();
+        const call = { phone, personName, about: about.slice(0, 200), instructions: instructions.slice(0, 1000),
+          audience: input.who === "cleaner" ? "cleaner" as const : "customer" as const, language: input.language === "es" ? "es" as const : "en" as const };
+        queuedCalls.push(() => placeQueuedAgentCall(db, message, teammate, call, { post, nowMs: now, byName: ACTOR.name, ...deps.calls, pretend }));
+        return done(name, { calling: true, startsAfterYourReply: true, ...(pretend ? { note: "Staging: a pretend call (nobody is dialled)." } : {}) },
+          `Calling ${personName}${pretend ? " (staging pretend call)" : ""}`);
       }
       default:
         return { output: { error: `Unknown tool ${name}.` } };
@@ -377,5 +379,6 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       return acts ? fail(name, why) : { output: { error: why } };
     }
   };
-  return { definitions, run: wrapped };
+  const afterReply = async () => { for (const call of queuedCalls.splice(0)) await call(); };
+  return { definitions, run: wrapped, afterReply };
 }

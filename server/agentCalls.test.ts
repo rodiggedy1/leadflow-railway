@@ -10,11 +10,11 @@ import { resolve } from "node:path";
 const fakes = vi.hoisted(() => ({ broadcast: vi.fn(), push: vi.fn(), inserted: [] as Record<string, unknown>[] }));
 vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
-import { agentCallMeta, callFollowUpText, pretendCheck, PRETEND_PREFIX, startAgentCall, watchAgentCall, type AgentCallCheck } from "./maya/calls";
+import { agentCallMeta, callFollowUpText, placeQueuedAgentCall, pretendCheck, PRETEND_PREFIX, startAgentCall, watchAgentCall, type AgentCallCheck } from "./maya/calls";
 import { createMayaTools } from "./maya/tools";
 import { MAYA_TEAMMATE, type ChatRow, type Teammate } from "./maya/chat";
 import { AGENT_CALL_LONGEST_SECONDS } from "./leadflowCallMatrixRouter";
-import { agentCallFromMetadata } from "../client/src/baseboard/AgentCallResult";
+import { agentCallFromMetadata, transcriptTurns } from "../client/src/baseboard/AgentCallResult";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, path), "utf8");
 const NOW = Date.parse("2026-12-19T15:00:00Z");
@@ -24,10 +24,11 @@ const felix: Teammate = { name: "Felix", role: "Operations", channel: "operation
 const ended = (status: AgentCallCheck["status"], extra: Partial<AgentCallCheck> = {}): AgentCallCheck =>
   ({ status, endedReason: null, summary: null, transcript: null, durationSeconds: null, recordingUrl: null, ...extra });
 
-/** Enough of the database for the teammate's message back (postMayaMessage): nothing newer in the chat, one insert. */
-function fakeDb() {
+/** Enough of the database for the teammate's message back (postMayaMessage): one insert. newer: the chat has moved on since
+ * the request (a normal reply would quote it). */
+function fakeDb(newer = false) {
   return {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }),
+    select: () => ({ from: () => ({ where: () => ({ limit: async () => newer ? [{ id: 120 }] : [] }) }) }),
     insert: () => ({ values: async (row: Record<string, unknown>) => { fakes.inserted.push(row); return [{ insertId: 900 + fakes.inserted.length }]; } }),
   };
 }
@@ -87,7 +88,7 @@ describe("starting the call", () => {
     expect(AGENT_CALL_LONGEST_SECONDS).toBe(20 * 60);
     const place = vi.fn(async () => ({ vapiCallId: "call-invented-2" }));
     let job: (() => Promise<unknown>) | null = null;
-    const db = fakeDb();
+    const db = fakeDb(true);
     const started = await startAgentCall(db, message, felix, { phone: "(555) 555-0142", personName: "Casey Lark", about: "the team running late",
       instructions: "Let Casey know the team is running about 30 minutes late today.", audience: "customer", language: "en" },
     { post, nowMs: () => NOW, byName: "Felix", place, pretend: false, check: async () => ended("completed", { summary: "Casey is fine with it." }), watch: (run) => { job = run; } });
@@ -104,6 +105,9 @@ describe("starting the call", () => {
     expect(fakes.inserted).toHaveLength(1);
     expect(fakes.inserted[0]).toMatchObject({ channel: "operations", authorName: "Felix", authorRole: "agent", body: "@Robin I called Casey Lark. Casey is fine with it." });
     expect(JSON.parse(String(fakes.inserted[0].metadata)).agentCall).toMatchObject({ vapiCallId: "call-invented-2", outcome: "completed" });
+    // Their regular message, not a quote of the request, even though the chat has moved on (owner, 2026-12-19).
+    expect(fakes.inserted[0].replyToId).toBeUndefined();
+    expect(fakes.inserted[0].threadParentId).toBeNull();
     expect(fakes.broadcast).toHaveBeenCalledWith("new_message", { channel: "operations", threadParentId: undefined });
   });
   it("staging: a pretend call, nobody is dialled; its invented result comes after 20 seconds, clearly marked", async () => {
@@ -130,15 +134,30 @@ describe("starting the call", () => {
 
 describe("the call_person and find_team_member tools (every teammate has them)", () => {
   const tools = (extra: Record<string, unknown> = {}) => createMayaTools(fakeDb(), message, { nowMs: () => NOW, teammate: felix, ...extra });
-  it("call_person starts the call and says it's calling; the teammate's name is the caller", async () => {
+  it("call_person: the teammate says it's calling, and the call starts only after their reply (afterReply); the teammate's name is the caller", async () => {
     const place = vi.fn(async () => ({ vapiCallId: "call-invented-3" }));
     const watch = vi.fn();
-    const { run } = await tools({ post, calls: { place, watch, pretend: false } });
+    const { run, afterReply } = await tools({ post, calls: { place, watch, pretend: false } });
     const result = await run("call_person", { phone: "+15555550142", personName: "Casey Lark", about: "the team running late",
       instructions: "Let Casey know the team is running late.", who: "cleaner", language: "es" });
-    expect(result).toEqual({ output: { calling: true }, action: { tool: "call_person", ok: true, summary: "Calling Casey Lark" } });
+    expect(result).toEqual({ output: { calling: true, startsAfterYourReply: true }, action: { tool: "call_person", ok: true, summary: "Calling Casey Lark" } });
+    expect(place).not.toHaveBeenCalled();
+    await afterReply();
+    expect(place).toHaveBeenCalledTimes(1);
     expect(place).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ audience: "cleaner", language: "es", scriptMode: "instructions", maxDurationSeconds: 1200 }), "Felix");
     expect(watch).toHaveBeenCalledTimes(1);
+    await afterReply(); // each call is placed once
+    expect(place).toHaveBeenCalledTimes(1);
+  });
+  it("two calls in one reply are placed one after the other, after the reply", async () => {
+    const place = vi.fn(async (_db: unknown, input: { personName: string }) => ({ vapiCallId: `call-${input.personName}` }));
+    const { run, afterReply } = await tools({ post, calls: { place, watch: vi.fn(), pretend: false } });
+    for (const personName of ["Casey Lark", "Jordan Pike"]) {
+      await run("call_person", { phone: "+15555550142", personName, about: "x", instructions: "Tell them hello there.", who: "customer" });
+    }
+    expect(place).not.toHaveBeenCalled();
+    await afterReply();
+    expect(place.mock.calls.map((call) => call[1].personName)).toEqual(["Casey Lark", "Jordan Pike"]);
   });
   it("call_person needs a number, a name and what to say", async () => {
     const place = vi.fn();
@@ -147,10 +166,27 @@ describe("the call_person and find_team_member tools (every teammate has them)",
     expect((await run("call_person", { phone: "+15555550142", personName: "Casey Lark", about: "", instructions: "hi", who: "customer" })).action?.ok).toBe(false);
     expect(place).not.toHaveBeenCalled();
   });
-  it("a failed call is reported as not done (never as calling)", async () => {
-    const { run } = await tools({ post, calls: { pretend: false, place: async () => { throw new Error("VAPI call failed: invented"); } } });
-    const result = await run("call_person", { phone: "+15555550142", personName: "Casey Lark", about: "x", instructions: "Tell them hello there.", who: "customer" });
-    expect(result.action).toEqual({ tool: "call_person", ok: false, summary: "VAPI call failed: invented" });
+  it("a call that can't be placed after the reply: the teammate says so in the chat (their regular message, @ the person who asked)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { run, afterReply } = await createMayaTools(fakeDb(true), message, { nowMs: () => NOW, teammate: felix, post,
+      calls: { pretend: false, place: async () => { throw new Error("VAPI call failed: invented"); } } });
+    await run("call_person", { phone: "+15555550142", personName: "Casey Lark", about: "x", instructions: "Tell them hello there.", who: "customer" });
+    await afterReply();
+    warn.mockRestore();
+    expect(fakes.inserted).toHaveLength(1);
+    expect(fakes.inserted[0]).toMatchObject({ channel: "operations", authorName: "Felix", authorRole: "agent",
+      body: "@Robin I tried to call Casey Lark but the call didn't go through (VAPI call failed: invented)." });
+    expect(fakes.inserted[0].replyToId).toBeUndefined();
+    expect(JSON.parse(String(fakes.inserted[0].metadata)).agentCall).toMatchObject({ outcome: "failed", personName: "Casey Lark" });
+  });
+  it("placeQueuedAgentCall says whether the call was placed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const input = { phone: "+15555550142", personName: "Casey Lark", about: "x", instructions: "Tell them hello there.", audience: "customer" as const, language: "en" as const };
+    expect(await placeQueuedAgentCall(fakeDb(), message, felix, input, { post, nowMs: () => NOW, byName: "Felix", pretend: false, watch: () => undefined,
+      place: async () => ({ vapiCallId: "call-invented-4" }) })).toBe(true);
+    expect(await placeQueuedAgentCall(fakeDb(), message, felix, input, { post, nowMs: () => NOW, byName: "Felix", pretend: false, watch: () => undefined,
+      place: async () => { throw new Error("invented"); } })).toBe(false);
+    warn.mockRestore();
   });
   it("Maya in Command Chat has the same tools as every board teammate", async () => {
     const mine = await createMayaTools(fakeDb(), { ...message, channel: "command" }, { nowMs: () => NOW, teammate: MAYA_TEAMMATE });
@@ -170,6 +206,14 @@ describe("the call_person and find_team_member tools (every teammate has them)",
 describe("live wiring and the AI Calls page", () => {
   it("live: the teammates' tools get the chat's live update and phone notification for the message back", () => {
     expect(read("maya/live.ts")).toContain("createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push } })");
+  });
+  it("the teammate's reply is posted first, then the call (also after a failure note)", () => {
+    const chat = read("maya/chat.ts");
+    const answer = chat.slice(chat.indexOf("async function answerAs("));
+    const reply = answer.indexOf("await postMayaMessage(db, message, result.text");
+    expect(reply).toBeGreaterThan(0);
+    expect(answer.indexOf("await after();", reply)).toBeGreaterThan(reply);
+    expect(answer).toContain("if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }");
   });
   it("the AI Calls page keeps its 3 minutes and its own check (moved into checkAiCall unchanged)", () => {
     const router = read("leadflowCallMatrixRouter.ts");
@@ -192,7 +236,19 @@ describe("the chat shows the recording and transcript", () => {
     expect(page).toContain("const agentCall = agentCallFromMetadata(message.metadata);");
     expect(page).toContain("{agentCall && <AgentCallResult call={agentCall} />}");
     const card = read("../client/src/baseboard/AgentCallResult.tsx");
-    expect(card).toContain("<audio controls preload=\"none\"");
+    expect(card).toContain("className=\"bb-agent-call-play\"");
+    expect(card).toContain("className=\"bb-agent-call-seek\"");
     expect(card).toContain("View transcript");
+  });
+  it("a call's result always shows the teammate's name and picture (never grouped under the message before)", () => {
+    expect(read("../client/src/pages/CommandChatExactLive.tsx")).toContain("if (agentCallFromMetadata(entry.message.metadata)) continue;");
+  });
+  it("the transcript reads as turns: Ava (the AI caller) and the person called, by first name", () => {
+    expect(transcriptTurns("AI: Hi Casey\nAI: It's Ava.\nUser: Thanks\n\nnoise line", "Casey Lark")).toEqual([
+      { who: "caller", label: "Ava (AI caller)", text: "Hi Casey It's Ava." },
+      { who: "person", label: "Casey", text: "Thanks" },
+      { who: "other", label: "", text: "noise line" },
+    ]);
+    expect(agentCallFromMetadata(JSON.stringify({ agentCall: { personName: "Casey Lark", durationSeconds: 72 } }))?.durationSeconds).toBe(72);
   });
 });
