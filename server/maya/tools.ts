@@ -17,11 +17,15 @@
  *   job posts it, the board popup shows it to the person); a team is found by name among the active teams ("Alba" = "Team
  *   Alba") with the phone and language Settings → Team phones uses, and texted the way staff text a team from Command
  *   Chat (customer service line, added to the team's text conversation). Only when someone in the chat asked.
+ * - plans for multi-step requests (owner-approved 2026-12-19, ./plans): the teammate writes the steps as a checklist and
+ *   asks for the OK (nothing else is done in that turn), then does them and ticks each one off; a call in a running plan
+ *   wakes the teammate with the result so they carry on.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
 import type { startAgentCall } from "./calls";
 import { matchTeams, personNamed, reminderOwnerKey, reminderTime, reminderWhen } from "./remindersAndTeams";
+import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type PlanStepStatus } from "./plans";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -100,6 +104,16 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         phone: string("Or: a cleaner's phone (from find_team_member)."),
         text: string("The text."),
       }, required: ["text"] } },
+    { name: "plan_steps", description: "When a request has two or more things to do (for example: call a customer, then text the team what they said, then set a reminder), FIRST write the steps with this tool, before doing any of them. Then do nothing else this turn: your reply tells the person who asked that this is your plan and asks them to OK it (the checklist is shown under your reply, so don't repeat the steps). When they OK it, do the steps in order and tick each one off with tick_step. If they change something, write the plan again. A one-step request needs no plan.",
+      input_schema: { type: "object", properties: {
+        steps: { type: "array", items: { type: "string" }, description: "The steps in order, one short line each, for example \"Call Casey Lark: Team Alba is outside\", \"Text Team Alba what Casey says\", \"Remind Rohan at 4 to check it's done\"." },
+      }, required: ["steps"] } },
+    { name: "tick_step", description: "Tick off a step of your plan (its checklist updates for everyone): done once it's done; failed or skipped with a short note why; waiting while a call you started is under way (when the call ends you're told how it went and carry on with the next steps). If a step needs an answer from the person who asked, ask them and wait.",
+      input_schema: { type: "object", properties: {
+        step: integer("The step number (1 is the first)."),
+        result: { type: "string", enum: ["done", "failed", "skipped", "waiting"], description: "What happened." },
+        note: string("Optional: a few words, for example \"Casey will be out in 5 minutes\"."),
+      }, required: ["step", "result"] } },
   ];
 }
 
@@ -115,6 +129,8 @@ export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "na
   post?: MayaPostDeps;
   /** Tests only: the call's own dependencies (no real call). */
   calls?: Partial<Parameters<typeof startAgentCall>[4]>;
+  /** Wakes the teammate after a call in a running plan, with what happened (./chat continueAfterCall). */
+  continueAfterCall?: (note: string) => Promise<void>;
 };
 
 /** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
@@ -126,7 +142,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void> }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -142,6 +158,11 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   /** Calls wait until the teammate's reply is posted (owner, 2026-12-19: "post the response first and then call"). */
   const queuedCalls: Array<() => Promise<unknown>> = [];
   const request = `${message.authorName} in ${place}: ${message.body}`.slice(0, 2000);
+  /** A plan written this turn (posted with the reply; nothing else is done until the OK). */
+  let proposed: string[] | null = null;
+  const teammateName = deps.teammate?.name ?? MAYA_ACTOR.name;
+  const planPlace = { channel: deps.teammate?.channel ?? "command", threadParentId: message.threadParentId ?? null };
+  const broadcast = (event: string, data: Record<string, unknown>) => { try { deps.post?.broadcast(event, data); } catch { /* refresh only */ } };
 
   async function phoneOf(raw: unknown): Promise<string | null> {
     const { normalizePhone } = await import("../utils/phone");
@@ -409,7 +430,15 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const pretend = deps.calls?.pretend ?? await pretendCallsOnly();
         const call = { phone, personName, about: about.slice(0, 200), instructions: instructions.slice(0, 1000),
           audience: input.who === "cleaner" ? "cleaner" as const : "customer" as const, language: input.language === "es" ? "es" as const : "en" as const };
-        queuedCalls.push(() => placeQueuedAgentCall(db, message, teammate, call, { post, nowMs: now, byName: ACTOR.name, ...deps.calls, pretend }));
+        // In a running plan, the teammate carries on with the next steps when the call ends (owner-approved 2026-12-19).
+        const inPlan = deps.continueAfterCall ? await activePlanFor(db, planPlace, teammateName).catch(() => null) : null;
+        const continueAfterCall = deps.continueAfterCall;
+        const then = inPlan && continueAfterCall ? async (result: import("./calls").AgentCallCheck | null) => {
+          const latest = await activePlanFor(db, planPlace, teammateName);
+          const outcome = !result ? "Its result never came back." : `Outcome: ${result.status}${result.endedReason && result.status === "failed" ? ` (${result.endedReason})` : ""}. ${result.summary?.trim() ?? ""}`.trim();
+          await continueAfterCall(afterCallNote({ personName, outcomeText: outcome, transcript: result?.transcript ?? null, plan: latest?.plan ?? null, requester: message.authorName }));
+        } : undefined;
+        queuedCalls.push(() => placeQueuedAgentCall(db, message, teammate, call, { post, nowMs: now, byName: ACTOR.name, ...deps.calls, pretend, ...(then ? { then } : {}) }));
         return done(name, { calling: true, startsAfterYourReply: true, ...(pretend ? { note: "Staging: a pretend call (nobody is dialled)." } : {}) },
           `Calling ${personName}${pretend ? " (staging pretend call)" : ""}`);
       }
@@ -462,19 +491,46 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!sent.ok) return fail(name, sent.error);
         return done(name, { sent: true, to: who }, `Texted ${who}: "${body.slice(0, 160)}"`);
       }
+      case "plan_steps": {
+        const steps = cleanSteps(input.steps);
+        if (!steps.ok) return { output: { error: steps.error } };
+        proposed = steps.steps;
+        return { output: { planned: true, steps: steps.steps.length,
+          next: `Don't do any step yet. In your reply, tell ${message.authorName} this is your plan and ask them to OK it. The checklist is shown under your reply, so don't list the steps again.` } };
+      }
+      case "tick_step": {
+        const active = await activePlanFor(db, planPlace, teammateName);
+        if (!active) return { output: { error: "You have no plan in progress here." } };
+        const ticked = tickPlan(active.plan, Number(input.step), text(input.result) as PlanStepStatus, text(input.note) || null);
+        if (!ticked.ok) return { output: { error: ticked.error } };
+        await savePlan(db, active.row, ticked.plan, broadcast);
+        const step = ticked.plan.steps[Number(input.step) - 1]!;
+        return { output: { ticked: true, plan: ticked.plan.steps.map((current, index) => `${index + 1}. ${current.status}: ${current.text}`), finished: ticked.plan.state === "finished" },
+          action: { tool: name, ok: true, summary: `Step ${input.step} ${step.status}: ${step.text}` } };
+      }
       default:
         return { output: { error: `Unknown tool ${name}.` } };
     }
   };
 
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team"];
+  const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
-    try { return await run(name, input); }
-    catch (error) {
+    const acts = !READ_ONLY.includes(name) && !PLAN_TOOLS.includes(name);
+    try {
+      // The owner's rule (2026-12-19): the plan is shown and OK'd before anything is done.
+      if (acts && proposed) return fail(name, "Wait for their OK first: your plan is shown to them with your reply, and nothing is done until they OK it.");
+      if (acts || name === "tick_step") {
+        // Acting on a plan that was awaiting the OK: the person OK'd it, so it is now running.
+        const active = await activePlanFor(db, planPlace, teammateName).catch(() => null);
+        if (active && active.plan.state === "awaiting_ok") await savePlan(db, active.row, { ...active.plan, state: "running" }, broadcast);
+      }
+      return await run(name, input);
+    } catch (error) {
       const why = errorOf(error);
-      const acts = !["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team"].includes(name);
       return acts ? fail(name, why) : { output: { error: why } };
     }
   };
   const afterReply = async () => { for (const call of queuedCalls.splice(0)) await call(); };
-  return { definitions, run: wrapped, afterReply };
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed };
 }

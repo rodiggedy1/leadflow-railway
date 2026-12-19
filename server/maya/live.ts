@@ -3,7 +3,7 @@
  * effort and token limit), Instinct's reading rules and company knowledge, the live chat update and phone notification.
  * Started in the background after a Command Chat message is saved; never throws.
  */
-import { answerAsMaya, MAYA_TEAMMATE, mayaSwitchOn, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
+import { answerAsMaya, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
 import { createMayaTools } from "./tools";
 
 /** Maya's instructions (or a board teammate's: Maya's with their own name, job, chat and voice), then how to read
@@ -43,7 +43,9 @@ export async function answerCommandMessage(messageId: number): Promise<void> {
       },
       model: SALES_AGENT_MODEL,
       system: (teammate) => mayaSystemPrompt(teammate),
-      tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push } }),
+      // A call in a running plan wakes the teammate when it ends (owner-approved 2026-12-19, ./plans).
+      tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push },
+        continueAfterCall: async (note) => { await continueAfterCall(db, message, teammate, deps, note); } }),
       broadcast: (event, data) => broadcastOpsUpdate(event as never, data as never),
       push: (input) => sendPushToAll(input as never),
     };

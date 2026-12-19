@@ -60,6 +60,8 @@ export type AgentCallWatchDeps = {
   everyMs?: number;
   /** How long to keep checking before saying the result never came back. */
   forMs: number;
+  /** A plan's next steps (owner-approved 2026-12-19, ./plans): run after the message back is posted. */
+  then?: (result: AgentCallCheck | null) => Promise<void>;
 };
 
 /** Waits for the call to end, then posts the message back. Never throws (a failed check is tried again next time). */
@@ -79,11 +81,18 @@ export async function watchAgentCall(call: { vapiCallId: string; personName: str
   }
   try {
     await deps.post(callFollowUpText({ requester: call.requester, personName: call.personName, result }), { agentCall: agentCallMeta(call, result) });
-    return result ? "posted" : "timed_out";
   } catch (error) {
     console.error(`[Agent call] message back for ${call.vapiCallId} not saved:`, error instanceof Error ? error.message : error);
     return "post_failed";
   }
+  await runThen(deps.then, result);
+  return result ? "posted" : "timed_out";
+}
+
+/** The plan's next steps after a call; never throws. */
+async function runThen(then: AgentCallWatchDeps["then"], result: AgentCallCheck | null): Promise<void> {
+  if (!then) return;
+  try { await then(result); } catch (error) { console.error("[Agent call] next plan steps stopped:", error instanceof Error ? error.message : error); }
 }
 
 /** Staging only (no Vapi key there): calls are pretend, so the flow can be seen without dialling anyone. */
@@ -116,6 +125,7 @@ export async function placeQueuedAgentCall(db: Db, message: ChatRow, teammate: T
     await chat.postMayaMessage(db, message, callFollowUpText({ requester: message.authorName, personName: input.personName, result }), deps.post,
       { agentCall: agentCallMeta({ vapiCallId: "", personName: input.personName, phone: input.phone }, result) }, teammate, { quote: false })
       .catch((postError) => console.error("[Agent call] failure message not saved:", postError instanceof Error ? postError.message : postError));
+    await runThen(deps.then, result);
     return false;
   }
 }
@@ -129,6 +139,8 @@ export async function startAgentCall(db: Db, message: ChatRow, teammate: Teammat
   check?: (vapiCallId: string) => Promise<AgentCallCheck>;
   pretend?: boolean;
   watch?: (run: () => Promise<unknown>) => void;
+  /** A plan's next steps after the call (./plans). */
+  then?: (result: AgentCallCheck | null) => Promise<void>;
 }): Promise<{ vapiCallId: string; pretend: boolean }> {
   const [router, { getEasternBusinessDate }, chat] = await Promise.all([import("../leadflowCallMatrixRouter"), import("../leadflowJobsService"), import("./chat")]);
   const pretend = deps.pretend ?? await pretendCallsOnly();
@@ -149,7 +161,7 @@ export async function startAgentCall(db: Db, message: ChatRow, teammate: Teammat
     ? async () => pretendCheck(startedAt, input.personName, input.instructions, deps.nowMs())
     : async (callId: string) => await router.checkAiCall({ vapiCallId: callId }) as AgentCallCheck);
   const run = () => watchAgentCall({ vapiCallId: id, personName: input.personName, phone: input.phone, requester: message.authorName, pretend }, {
-    check, now: deps.nowMs, forMs: (router.AGENT_CALL_LONGEST_SECONDS + 10 * 60) * 1000,
+    check, now: deps.nowMs, forMs: (router.AGENT_CALL_LONGEST_SECONDS + 10 * 60) * 1000, then: deps.then,
     post: (body, metadata) => chat.postMayaMessage(db, message, body, deps.post, metadata, teammate, { quote: false }),
   });
   (deps.watch ?? ((job) => { void job(); }))(run);

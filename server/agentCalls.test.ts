@@ -205,12 +205,14 @@ describe("the call_person and find_team_member tools (every teammate has them)",
 
 describe("live wiring and the AI Calls page", () => {
   it("live: the teammates' tools get the chat's live update and phone notification for the message back", () => {
-    expect(read("maya/live.ts")).toContain("createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push } })");
+    // Plans (owner-approved 2026-12-19) add the wake-up after a call; the live update and notification are unchanged.
+    expect(read("maya/live.ts")).toContain("createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push },");
   });
   it("the teammate's reply is posted first, then the call (also after a failure note)", () => {
     const chat = read("maya/chat.ts");
     const answer = chat.slice(chat.indexOf("async function answerAs("));
-    const reply = answer.indexOf("await postMayaMessage(db, message, result.text");
+    // Plans (owner-approved 2026-12-19): the reply is posted by postReply (with the checklist when a plan was written).
+    const reply = answer.indexOf("await postReply(db, message, teammate, result.text");
     expect(reply).toBeGreaterThan(0);
     expect(answer.indexOf("await after();", reply)).toBeGreaterThan(reply);
     expect(answer).toContain("if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }");

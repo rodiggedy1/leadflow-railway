@@ -16,9 +16,10 @@
  * When her AI fails: a small note under the message says so (never a made-up reply); the log has the reason.
  */
 import type Anthropic from "@anthropic-ai/sdk";
-import { and, asc, eq, gt, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { agents, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
+import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan } from "./plans";
 
 export const MAYA_NAME = "Maya";
 /** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
@@ -392,7 +393,58 @@ export type MayaDeps = MayaPostDeps & {
 };
 /** afterReply: work the tools left for after the teammate's reply is posted (a call: owner, 2026-12-19, "post the response
  * first and then call"). */
-export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply?: () => Promise<void> };
+export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply?: () => Promise<void>;
+  /** The steps of a plan the teammate wrote this turn (./plans): posted under their reply, to be OK'd. */
+  planProposal?: () => string[] | null };
+
+/**
+ * Plans (owner-approved 2026-12-19, ./plans): the person who asked answers the plan (their OK, or an answer the teammate
+ * asked for) with a plain message right after the teammate's, as people do; no tag or Reply needed. Main chat only (in a
+ * thread the thread rules already apply).
+ */
+async function planFollowUpTeammate(db: Db, message: ChatRow): Promise<Teammate | null> {
+  if (message.threadParentId || message.replyToId || message.dmThread || message.cleanerJobId != null) return null;
+  if (message.authorRole === "system" || message.authorRole === "agent" || message.quickAction === MAYA_FAILED_ACTION || !message.body.trim()) return null;
+  const channel = message.channel ?? COMMAND;
+  const candidates = channel === COMMAND ? [MAYA_TEAMMATE] : boardChatTeammates(channel);
+  if (!candidates.length) return null;
+  const rows = await db.select(SELECT).from(opsChatMessages)
+    .where(and(eq(opsChatMessages.channel, channel), isNull(opsChatMessages.threadParentId), isNull(opsChatMessages.dmThread), lt(opsChatMessages.id, message.id)))
+    .orderBy(desc(opsChatMessages.id)).limit(1);
+  const previous = (Array.isArray(rows) ? rows[0] : undefined) as ChatRow | undefined;
+  const teammate = candidates.find((mate) => isTeammateMessage(previous, mate.name));
+  if (!teammate) return null;
+  const active = await activePlanFor(db, { channel, threadParentId: null }, teammate.name);
+  return active && active.plan.requester === message.authorName ? teammate : null;
+}
+
+/** What the teammate reads: the message's thread or quote-reply chain and, when they have a plan in progress for the
+ * person who wrote it (main chat), the plan's own conversation and what was said since (their OK, updates, call results). */
+async function conversationFor(db: Db, message: ChatRow, teammate: Teammate): Promise<ChatRow[]> {
+  const base = await readMayaConversation(db, message);
+  if (message.threadParentId) return base;
+  const active = await activePlanFor(db, { channel: teammate.channel, threadParentId: null }, teammate.name).catch(() => null);
+  if (!active || (active.plan.requester !== message.authorName)) return base;
+  const planRow = await readRow(db, active.row.id);
+  if (!planRow) return base;
+  const before = await readMayaConversation(db, planRow);
+  const since = await messagesSincePlan<ChatRow>(db, SELECT, { ...active.row, requestId: active.plan.requestId }, [teammate.name, active.plan.requester]);
+  const byId = new Map<number, ChatRow>();
+  for (const row of [...before, ...since, ...base]) byId.set(row.id, row);
+  return Array.from(byId.values()).sort((a, b) => a.id - b.id);
+}
+
+/** Posts the teammate's reply; with a plan written this turn, the reply carries the checklist (and replaces their older
+ * plan still in progress here). */
+async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: string, deps: MayaPostDeps, actions: MayaActionRecord[], proposal: string[] | null,
+  options: { quote?: boolean } = {}): Promise<void> {
+  const metadata: Record<string, unknown> = actions.length ? { mayaActions: actions } : {};
+  if (!proposal) { await postMayaMessage(db, message, text, deps, Object.keys(metadata).length ? metadata : null, teammate, options); return; }
+  const older = await activePlanFor(db, { channel: teammate.channel, threadParentId: message.threadParentId ?? null }, teammate.name).catch(() => null);
+  if (older) await savePlan(db, older.row, { ...older.plan, state: "replaced" }, deps.broadcast).catch(() => undefined);
+  const plan = newPlan(realTags(text, await taggablePeople(db, message)), proposal, message.authorName, older?.plan.requestId ?? message.id);
+  await postMayaMessage(db, message, planBody(plan), deps, { ...metadata, agentPlan: plan }, teammate, options);
+}
 
 /** Runs after a Command Chat or board message is saved (in the background: sending a message never waits for the AI). Each
  * teammate it is for answers in turn (two tagged teammates answer one after the other, like two people would). */
@@ -407,7 +459,11 @@ export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): P
     const earlier = (await threadRows(db, message.threadParentId)).filter((row) => row.id < message.id);
     previousInThread = earlier[earlier.length - 1] ?? threadParent;
   }
-  const teammates = teammatesToAnswer(message, { repliedTo, threadParent, previousInThread });
+  let teammates = teammatesToAnswer(message, { repliedTo, threadParent, previousInThread });
+  if (!teammates.length) {
+    const planMate = await planFollowUpTeammate(db, message).catch(() => null);
+    if (planMate) teammates = [planMate];
+  }
   if (!teammates.length) return "skipped";
   if (!await deps.switchOn()) return "skipped";
   let outcome: "answered" | "failed" = "answered";
@@ -429,15 +485,48 @@ async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: Maya
   if (!client) return fail("no Claude key is set");
   let system: string;
   try { system = await deps.system(teammate); } catch (error) { return fail(`instructions unavailable: ${error instanceof Error ? error.message : String(error)}`); }
-  const conversation = conversationTurns(await readMayaConversation(db, message), teammate);
+  const conversation = conversationTurns(await conversationFor(db, message, teammate), teammate);
   let tools: MayaTools;
   try { tools = await deps.tools(message, teammate); } catch (error) { return fail(`tools unavailable: ${error instanceof Error ? error.message : String(error)}`); }
   const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: tools.run });
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }
-  await postMayaMessage(db, message, result.text, deps, result.actions.length ? { mayaActions: result.actions } : null, teammate);
+  await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null);
   await after();
   console.info(`${who} answered message ${message.id} in ${Date.now() - startedAt} ms (${result.steps} AI calls, ${result.actions.length} actions, ${result.usage.inputTokens} in / ${result.usage.outputTokens} out tokens)`);
   return "answered";
+}
+
+/**
+ * After a call in a running plan (owner-approved 2026-12-19, ./plans): the teammate is woken with how the call went and
+ * carries on with the next steps, then posts what they did (a plain message, like their call result). Never throws.
+ */
+export async function continueAfterCall(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps, note: string): Promise<"answered" | "failed" | "skipped"> {
+  const who = `[${teammate.name} plan]`;
+  try {
+    if (!await deps.switchOn()) return "skipped";
+    const client = deps.client();
+    if (!client) { console.warn(`${who} no Claude key is set; the plan stops after the call.`); return "failed"; }
+    const system = await deps.system(teammate);
+    const turns = conversationTurns(await conversationFor(db, message, teammate), teammate);
+    const last = turns[turns.length - 1];
+    if (last && last.role === "user") last.content = `${last.content as string}\n\n${note}`;
+    else turns.push({ role: "user", content: note });
+    const tools = await deps.tools(message, teammate);
+    const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation: turns, runTool: tools.run });
+    const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
+    if (!result.ok) {
+      console.warn(`${who} could not carry on after the call: ${result.reason}`);
+      await postMayaFailure(db, message, deps, teammate).catch(() => undefined);
+      await after();
+      return "failed";
+    }
+    await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false });
+    await after();
+    return "answered";
+  } catch (error) {
+    console.error(`${who} stopped:`, error instanceof Error ? error.message : error);
+    return "failed";
+  }
 }
