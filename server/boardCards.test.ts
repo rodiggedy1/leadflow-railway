@@ -144,7 +144,8 @@ describe("the agents write every board card's line (owner: they are AI agents)",
     expect(facts).toContain("Card: payment_recovery");
     expect(facts).toContain("On the board: Jo is on it");
     expect(facts).toContain("What LeadFlow shows right now: Waiting for a new card");
-    for (const hidden of ["2025550161", "pm_invented", "pay.example.com"]) expect(facts).not.toContain(hidden);
+    // Nothing is hidden (owner, 2026-12-19): phone numbers, ids and links all reach the agent.
+    for (const detail of ["2025550161", "pm_invented", "pay.example.com"]) expect(facts).toContain(detail);
   });
 
   it("no AI key: nothing is asked and the card shows no line", async () => {
@@ -160,7 +161,7 @@ describe("the agents write every board card's line (owner: they are AI agents)",
     await settleBoardAgentLinesForTests();
     expect((await boardNoteLine({ subject: "Which board?", agent: "Felix", status: "Priya asked about renewing and her balance." })).line).toContain("Which board");
     expect(create.mock.calls[0][0].system[0].text.startsWith(`${agentInstructions("Felix")}\n`)).toBe(true);
-    expect(noteFacts("Lead: Replied", "See https://example.com/lead/1")).toBe("Card: Lead: Replied\n\nWhat LeadFlow shows right now: See [link]");
+    expect(noteFacts("Lead: Replied", "See https://example.com/lead/1")).toBe("Card: Lead: Replied\n\nWhat LeadFlow shows right now: See https://example.com/lead/1");
     expect(cardFacts({ id: 1, quickAction: null, body: "Sync check", metadata: null, createdAt: NOW }, "s")).toContain("nobody has taken it yet");
   });
 

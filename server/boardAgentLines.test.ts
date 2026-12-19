@@ -306,8 +306,9 @@ describe("what the AI is given and what is accepted back", () => {
     expect(payload.originalConversation.at(-3)).toEqual({ turnIndex: 31, role: "user", content: "Running about 15 min late to the 10am, sorry!", ts: t.receivedAt });
     expect(payload.originalConversation.at(-2)).toMatchObject({ turnIndex: 32, role: "assistant", senderName: "Instinct" });
     expect(payload.originalConversation.at(-1)).toMatchObject({ turnIndex: 33, content: "Actually make it 30 minutes" });
-    expect(payload.contact).toEqual({ displayName: "Krystle Example" });
-    expect(facts).not.toContain("2025550148");
+    expect(payload.contact).toMatchObject({ displayName: "Krystle Example" });
+    // Nothing is hidden (owner, 2026-12-19: "at some point they will have to call or text a client").
+    expect(facts).toContain("2025550148");
     expect(facts).toContain("The conversation is with: Krystle Example.");
   });
 

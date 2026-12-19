@@ -83,13 +83,13 @@ describe("the agents get Instinct's context (all 12)", () => {
     expect(payload.unavailableRecords).toEqual([]);
     // 7. returning customer
     expect(payload.returningCustomer).toBe(true);
-    // 9. quote in progress and the salesperson's memory (never the booking-link token, never its raw turns)
+    // 9. quote in progress and the salesperson's memory (bookings in full, link token included; never its raw turns)
     expect(payload.smsBookingQuote).toEqual({ state: { revision: 2, sessionId: 12, link: null }, currentLocalDate: "2026-12-18", currentLocalTime: "13:15" });
     expect(payload.salesAgentMemory).toEqual({
       quotes: [{ label: "Standard, 2 bed", option: {}, firstCleaningCents: 18000 }],
-      actions: [{ kind: "booking_request", status: "recorded", summary: "Booked Dec 24", booking: { publicBookingNumber: "MIB-1005" } }],
+      actions: [{ kind: "booking_request", status: "recorded", summary: "Booked Dec 24", booking: { bookingId: 5, publicBookingNumber: "MIB-1005", token: "secret-token-invented" } }],
       details: [{ text: 1, field: "bedrooms", value: "2" }], customerFile: "Original request: 2 bed" });
-    expect(JSON.stringify(payload)).not.toContain("secret-token-invented");
+    expect(JSON.stringify(payload)).toContain("secret-token-invented");
     // 10. lead source, opted out, queue, paused
     expect(payload.conversationStatus).toEqual({ leadSource: "website", smsOptOut: 0, csQueue: "cs", instinctPaused: true });
     // the clock, as Instinct gets it
@@ -134,7 +134,8 @@ describe("the agents get Instinct's context (all 12)", () => {
       const facts = request.messages[0].content as string;
       expect(facts).toContain("The conversation is with: Dana Example.");
       expect(facts).toContain("\"senderName\":\"Rizalina Dunay\"");
-      expect(facts).not.toContain("2025550177");
+      // Nothing is hidden (owner, 2026-12-19): the customer's phone number is given to the agent.
+      expect(facts).toContain("2025550177");
       const system = request.system[0].text as string;
       expect(system.startsWith(`${agentInstructions("Maya")}\n`)).toBe(true);
       expect(system).toContain(AGENT_CONTEXT_INSTRUCTIONS);

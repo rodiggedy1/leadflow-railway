@@ -86,13 +86,13 @@ export const DEFAULT_CONTEXT_READERS: AgentContextReaders = {
 };
 
 /** What the salesperson remembers, for the agents: its verified prices, the bookings it made, the details it used and the
- * customer's file. Its turns are the conversation itself (already shown); the booking-link token is never shown. */
+ * customer's file. Its turns are the conversation itself (already shown). Bookings are given in full, link token included. */
 export function salesMemoryForAgent(memory: any): Record<string, unknown> {
   return {
     quotes: Array.isArray(memory?.quotes) ? memory.quotes.map((quote: any) => ({ label: quote.label, option: quote.option,
       firstCleaningCents: quote.firstCleaningCents, ...(quote.outdated ? { outdated: quote.outdated } : {}) })) : [],
     actions: Array.isArray(memory?.actions) ? memory.actions.map((action: any) => ({ kind: action.kind, status: action.status, summary: action.summary,
-      ...(action.booking ? { booking: { publicBookingNumber: action.booking.publicBookingNumber } } : {}) })) : [],
+      ...(action.booking ? { booking: action.booking } : {}) })) : [],
     details: Array.isArray(memory?.details) ? memory.details : [],
     ...(memory?.customerFile?.text ? { customerFile: memory.customerFile.text } : {}),
   };

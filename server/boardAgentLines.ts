@@ -184,7 +184,7 @@ export async function boardNoteLine(input: { subject: string; status: string; ag
 
 /** The facts for a card with no message: its kind and what the card shows right now. */
 export function noteFacts(subject: string, status: string): string {
-  return [`Card: ${plain(subject)}`, "", `What LeadFlow shows right now: ${plain(status.replace(/https?:\/\/\S+/g, "[link]"))}`].join("\n");
+  return [`Card: ${plain(subject)}`, "", `What LeadFlow shows right now: ${plain(status)}`].join("\n");
 }
 
 /** The card's saved line, if it has one: first from memory, then from board_agent_lines (so a release or restart never
@@ -241,14 +241,14 @@ async function readCard(db: any, messageId: number): Promise<CardRow | null> {
     metadata: row.metadata == null ? null : typeof row.metadata === "string" ? row.metadata : JSON.stringify(row.metadata), createdAt: row.createdAt };
 }
 
-/** Never sent to the AI: ids, links, tokens and contact details (the line must not contain them anyway). */
-const HIDDEN_KEY = /(^|_)(id|ids|url|urls|link|token|key|secret|phone|email|paymentmethodid|vapicallid|sessionid)$|Id$|Url$|Phone$|Email$/i;
+/** Every detail goes to the AI, phone numbers, emails, ids and links included (owner, 2026-12-19: "at some point they will
+ * have to call or text a client"). Only whitespace is tidied. */
 function plainDetails(value: unknown): unknown {
   if (value === null || value === undefined) return null;
   if (Array.isArray(value)) return value.map((item) => plainDetails(item));
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) if (!HIDDEN_KEY.test(key)) out[key] = plainDetails(item);
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = plainDetails(item);
     return out;
   }
   return typeof value === "string" ? plain(value) : value;
@@ -262,7 +262,7 @@ export function cardFacts(row: CardRow, status: string): string {
   const { boardCard: _skip, ...rest } = details;
   const facts = [
     `Card: ${row.quickAction ?? "alert"}`,
-    `The card's message: ${plain(row.body.replace(/https?:\/\/\S+/g, "[link]"))}`,
+    `The card's message: ${plain(row.body)}`,
     `Details: ${JSON.stringify(plainDetails(rest))}`,
     `On the board: ${board?.doneBy ? `marked done by ${board.doneBy.split(/\s+/)[0]}${board.note ? ` (note: ${plain(board.note)})` : ""}`
       : board?.claimedBy ? `${board.claimedBy.split(/\s+/)[0]} is on it` : "nobody has taken it yet"}`,
@@ -330,7 +330,7 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
   let context: AgentContext;
   try { context = await readAgentContext(db, { ...where, nowMs }); }
   catch { console.warn("[board-agent-line] Instinct's context unavailable; the line is written without it"); context = await readAgentContext(null, { nowMs }); }
-  // Same rule as every card's details: no ids, links, tokens, phone numbers or emails are given to the AI (HIDDEN_KEY).
+  // Whitespace only; nothing is hidden (phone numbers, emails, ids and links included).
   context = { ...context, payload: plainDetails(context.payload) as Record<string, unknown> };
   facts = [facts, "", ...contextFacts(context, { nowMs, postedAt })].join("\n");
   let knowledge: string | null = null;
