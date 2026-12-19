@@ -401,7 +401,8 @@ describe("Command Chat exact live shell", () => {
     expect(page).toContain('{leftRailTab === "email" ? <div className="ccc-conversation-list ccc-inbox-list ccc-live-sms-list" aria-label="Email conversations">');
     expect(page).toContain('{visibleSmsInbox.map((conversation) => <SmsInboxRow');
     expect(page).toContain('const leftTeamSmsSessionIds = useMemo(');
-    expect(page).toContain('() => smsInbox.filter((conversation) => conversation.personType === "team").map((conversation) => conversation.id)');
+    expect(page).toContain('() => smsInboxData ? smsInbox.filter((conversation) => conversation.personType === "team") : null,');
+    expect(page).toContain('() => teamConversationList.map((conversation) => conversation.id).sort((left, right) => left - right),');
     expect(page).toContain('trpc.commandCenter.listInboundTeamSmsEvents.useQuery');
     expect(page).toContain('{ sessionIds: leftTeamSmsSessionIds }');
     expect(page).toContain('const commandTimeline = useMemo<CommandTimelineEntry[]>(');

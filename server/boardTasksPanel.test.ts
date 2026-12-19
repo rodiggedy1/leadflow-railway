@@ -146,7 +146,7 @@ describe("tasks panel wiring", () => {
   });
 
   it("Command Chat passes the team text numbers", () => {
-    expect(CHAT).toContain('.map((conversation) => [phoneKey(conversation.leadPhone), smsConversationName(conversation)] as const)), [smsInbox]);');
+    expect(CHAT).toContain('.map((conversation) => [phoneKey(conversation.leadPhone), smsConversationName(conversation)] as const)), [teamConversationList]);');
     expect(CHAT).toContain("teamPhones={teamPhones}");
   });
 

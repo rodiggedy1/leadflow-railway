@@ -98,7 +98,7 @@ describe("Command Chat page load order", () => {
       expect(page.slice(at, at + 400), q).toContain("...ownRequest");
     }
     for (const q of ["getMyProfile", "getAllAgentPhotoMap", "listIssues", "getChannelPin", "getAgentStatusList", "listActiveThreads", "bookings.todayStats",
-      "getSuperAlertMessageIds", "listInboundTeamSmsEvents", "voice.listCalls", "getLeadSessionStatuses"]) {
+      "getSuperAlertMessageIds", "voice.listCalls", "getLeadSessionStatuses"]) {
       const at = page.indexOf(`${q}.useQuery`);
       expect(at, q).toBeGreaterThan(0);
       const call = page.slice(at, at + 420);
@@ -106,6 +106,9 @@ describe("Command Chat page load order", () => {
       expect(call, q).toContain("backgroundReady");
     }
     expect(page).toContain('const backgroundReady = isAuthenticated && !messagesLoading && feedStreamGate !== "waiting";');
+    // Team texts (owner-approved 2026-12-19): boards ask at once, on their own; the old page still waits in the background.
+    expect(page).toContain('{ enabled: (layout === "board" ? isAuthenticated : backgroundReady) && leftTeamSmsSessionIds.length > 0');
+    expect(page).toContain('...(layout === "board" ? { placeholderData: (previous: TeamSmsStreamEvent[] | undefined) => previous, ...ownRequest } : background) },');
     // Alerts are not delayed (shared with the app-wide alert watcher).
     expect(page).toContain("trpc.opsChat.getPendingSuperAlerts.useQuery(undefined, { enabled: isAuthenticated, staleTime: 0, refetchInterval: 3_000");
   });
