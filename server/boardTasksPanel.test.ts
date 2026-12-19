@@ -117,10 +117,23 @@ describe("tasks panel wiring", () => {
     expect(PANEL).toContain("<CustomerTaskPopup task={popupTask} open onOpenChange=");
     expect(PANEL).toContain("onClick={context.refresh}");
     expect(PANEL).toContain("const aiHandled = (task: CustomerTask) => instinctHandledAt(task) !== null;");
-    // Mark done and Looks good only open the popup, which keeps the existing confirmation.
-    expect(PANEL).not.toContain("actions.complete(");
     expect(PANEL).not.toContain("actions.completeItem(");
     expect(PANEL).not.toMatch(/trpc\./);
+  });
+
+  it("quick close (owner, 2026-12-19): Looks good closes in one click; Mark done shows only the small confirm box", () => {
+    // Unclaimed tasks are claimed to you first; a task the AI claimed is taken over; nothing else changes on the server.
+    expect(PANEL).toContain('if (task.status === "unclaimed") await context.actions.claim(task.id);');
+    expect(PANEL).toContain("else if (!mine && ownerId) await context.actions.claim(task.id, ownerId);");
+    expect(PANEL).toContain("await context.actions.complete(task.id, closeNote);");
+    // A teammate's task still needs Take over first: only unclaimed, your own, or an AI-handled task the AI claimed can close.
+    expect(PANEL).toContain('&& (task.status === "unclaimed" || mine || (handled && task.status === "claimed" && ownerId === LEADFLOW_AI_ACTOR.id));');
+    expect(PANEL).toContain('{handled && canClose ? <button type="button" className="is-primary" disabled={pending} title="Close this task" onClick={looksGood}>');
+    expect(PANEL).toContain('onClick={looksGood}');
+    expect(PANEL).toContain("const looksGood = () => { setError(\"\"); void close(\"\").catch(() => setError(failed)); };");
+    // Mark done: the existing completion box (tick box + optional note), in a small dialog, not the whole task.
+    expect(PANEL).toContain("<TaskCompletionConfirm task={task} note={note} pending={pending} error={closeError} allowed={canClose}");
+    expect(PANEL).toContain("void close(note.trim()).then(() => setConfirming(false), () => setCloseError(failed));");
   });
 
   it("faces: customer or team portrait on the left, staff photo or AI face on the right, dashed circle when unclaimed", () => {

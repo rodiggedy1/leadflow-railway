@@ -1,11 +1,16 @@
-// Tasks panel beside Command Chat (owner-approved 2026-12-19, demo "Tasks side panel", edge tab style #2): the green
-// edge tab on the right of the board and the panel it slides open. The tasks, their Open / Mine / Done lists and every
-// action are the existing Command Chat task queue: Claim and Take over call the same claim action, Open text the same
-// conversation opener, and Mark done / Looks good / approvals open the existing task popup with its confirmation.
+// Tasks panel beside Command Chat (owner-approved 2026-12-19, demo "Tasks side panel"), opened from the top-bar Tasks
+// button. The tasks, their Open / Mine / Done lists and every action are the existing Command Chat task queue: Claim and
+// Take over call the same claim action, Open text the same conversation opener, Open task the existing task popup.
+// Quick close (owner, 2026-12-19: "opening the task shouldn't be a requirement"): Looks good closes an AI-handled task in
+// one click; Mark done shows only the existing completion confirmation box. An unclaimed task is claimed to you first;
+// a task a teammate claimed still needs Take over first.
 import { useContext, useEffect, useMemo, useState } from "react";
-import { Check, Loader2, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Check, Loader2, RefreshCw, X } from "lucide-react";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
-import { CustomerTaskPopup, customerTaskQueues, useCustomerTasks, type CustomerTaskView } from "@/components/ClaudeCustomerTasks";
+import { CustomerTaskPopup, TaskCompletionConfirm, customerTaskQueues, useCustomerTasks, type CustomerTaskView } from "@/components/ClaudeCustomerTasks";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { useTaskPopupLook } from "@/components/taskPopupLook";
+import { LEADFLOW_AI_ACTOR } from "@shared/claudeBookingActions";
 import { instinctHandledAt } from "@/components/InstinctCompletion";
 import { BOARD_PERSONAS } from "./BoardDelivered";
 import { BoardPeople } from "./BoardCard";
@@ -74,6 +79,22 @@ function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
     setError("");
     void context.actions.claim(task.id, expectedOwnerId).catch(() => setError("Task update failed. The latest owner and status are being refreshed; retry after reviewing them."));
   };
+  // Quick close: unclaimed → claim to you, then close; yours → close; held by LeadFlow AI → take it over, then close.
+  // A teammate's task is not closable here (Take over first).
+  const look = useTaskPopupLook();
+  const [confirming, setConfirming] = useState(false);
+  const [note, setNote] = useState("");
+  const [closeError, setCloseError] = useState("");
+  const ownerId = task.owner?.id;
+  const canClose = task.status !== "done" && Boolean(context.callerId)
+    && (task.status === "unclaimed" || mine || (handled && task.status === "claimed" && ownerId === LEADFLOW_AI_ACTOR.id));
+  const close = async (closeNote: string) => {
+    if (task.status === "unclaimed") await context.actions.claim(task.id);
+    else if (!mine && ownerId) await context.actions.claim(task.id, ownerId);
+    await context.actions.complete(task.id, closeNote);
+  };
+  const failed = "Task update failed. The latest owner and status are being refreshed; retry after reviewing them.";
+  const looksGood = () => { setError(""); void close("").catch(() => setError(failed)); };
   const did = handled ? task.items.map((item) => item.title.trim()).filter(Boolean).join(" ") : "";
   return (
     <li className={`bb-tp-item${handled ? " is-ai" : ""}${expanded ? " is-open" : ""}`}>
@@ -94,15 +115,28 @@ function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
           <blockquote>{task.sourceText.length > 400 ? `${task.sourceText.slice(0, 400).trimEnd()}…` : task.sourceText}</blockquote>
           <div className="bb-tp-acts">
             {task.status === "unclaimed" && !handled ? <button type="button" className="is-primary" disabled={pending || !context.callerId} onClick={() => claim()}>{pending ? <><Loader2 aria-hidden="true" />Claiming…</> : "Claim"}</button> : null}
-            {task.status === "claimed" && !mine && task.owner && !handled ? <button type="button" className="is-primary" disabled={pending || !context.callerId} title={`Take over from ${task.owner.name}`} onClick={() => claim(task.owner!.id)}>{pending ? <><Loader2 aria-hidden="true" />Taking over…</> : "Take over"}</button> : null}
-            {handled && task.status !== "done" ? <button type="button" className="is-primary" onClick={onPopup}>Looks good</button> : null}
-            {mine && task.status === "claimed" && !handled ? <button type="button" className="is-primary" onClick={onPopup}>Mark done</button> : null}
+            {task.status === "claimed" && !mine && task.owner && !(handled && ownerId === LEADFLOW_AI_ACTOR.id) ? <button type="button" className="is-primary" disabled={pending || !context.callerId} title={`Take over from ${task.owner.name}`} onClick={() => claim(task.owner!.id)}>{pending ? <><Loader2 aria-hidden="true" />Taking over…</> : "Take over"}</button> : null}
+            {handled && canClose ? <button type="button" className="is-primary" disabled={pending} title="Close this task" onClick={looksGood}>{pending ? <><Loader2 aria-hidden="true" />Closing…</> : "Looks good"}</button> : null}
+            {!handled && canClose ? <button type="button" className={mine ? "is-primary" : undefined} disabled={pending} title="Confirm this task is complete and close it"
+              onClick={() => { setNote(""); setCloseError(""); setConfirming(true); }}>Mark done</button> : null}
             {canOpenText(task) && context.onOpenConversation ? <button type="button" onClick={() => context.onOpenConversation!(task)}>{"email" in task ? "Open email" : "Open text"}</button> : null}
             <button type="button" onClick={onPopup}>Open task</button>
           </div>
           {error ? <p className="bb-tp-error" role="alert">{error}</p> : null}
         </div>
       ) : null}
+      {/* Mark done: only the existing completion confirmation (tick box, optional note), not the whole task. */}
+      <Dialog open={confirming} onOpenChange={(open) => { if (!pending) setConfirming(open); }}>
+        <DialogContent className="cct-confirm-dialog" {...look}><DialogTitle><AlertTriangle aria-hidden="true" className="cct-confirm-icon" />Confirm task completion</DialogTitle>
+          <DialogDescription className="sr-only">Staff confirmation only</DialogDescription>
+          <TaskCompletionConfirm task={task} note={note} pending={pending} error={closeError} allowed={canClose}
+            onNote={setNote} onCancel={() => setConfirming(false)} onConfirm={() => {
+              if (!canClose || pending) return; // the box calls this only once its confirmation is ticked
+              setCloseError("");
+              void close(note.trim()).then(() => setConfirming(false), () => setCloseError(failed));
+            }} />
+        </DialogContent>
+      </Dialog>
     </li>
   );
 }
