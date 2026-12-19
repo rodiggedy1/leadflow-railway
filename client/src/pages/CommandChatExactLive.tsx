@@ -1522,7 +1522,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     return leadQueueLeads.flatMap((lead) => {
       const entry = leadBoard.get(String(lead.id));
       if (entry?.group !== "act_now" || entry.waitingSinceMs === null || !leadMomentLine(entry.actNowReason, lead.name)) return [];
-      return [{ kind: "lead-moment" as const, id: `lead-moment-${lead.id}-${entry.actNowReason}-${entry.waitingSinceMs}`, ts: entry.waitingSinceMs,
+      // Placed when the card shows up (owner, 2026-12-19), so it arrives at the bottom instead of back in time.
+      return [{ kind: "lead-moment" as const, id: `lead-moment-${lead.id}-${entry.actNowReason}-${entry.waitingSinceMs}`, ts: entry.cardAtMs ?? entry.waitingSinceMs,
         moment: { lead, reason: String(entry.actNowReason), followUpReason: entry.followUp?.reason ?? null } }];
     });
   }, [boardKey, leadBoard, leadQueueLeads]);

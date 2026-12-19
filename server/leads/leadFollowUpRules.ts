@@ -91,6 +91,11 @@ export interface LeadBoardState {
   followUp: LeadFollowUpFacts | null;
   /** When the current "Act now" reason started (for the waiting timer). */
   waitingSinceMs: number | null;
+  /**
+   * When this "Act now" card shows up on the board (owner, 2026-12-19): the moment it became due, never before the thing
+   * that made it due was known. The board places the card here, so it lands at the bottom when it appears, not back in time.
+   */
+  cardAtMs: number | null;
   label: string;
 }
 
@@ -293,9 +298,9 @@ export function leadBoardState(facts: LeadFacts, now = Date.now()): LeadBoardSta
   const openFollowUp = activeFollowUp(facts, now);
   const followUpWins = openFollowUp !== null && (callbackAtMs === null || !lastCallback || openFollowUp.setAtMs > lastCallback.startedAtMs);
   const base = { callCount, talked, callInProgress, lastCall, callbackAtMs, followUp: followUpWins ? openFollowUp : null };
-  const done = (doneReason: DoneReason, label: string): LeadBoardState => ({ ...base, followUp: null, group: "done", actNowReason: null, doneReason, nextCall: null, waitingSinceMs: null, label });
-  const actNow = (actNowReason: ActNowReason, label: string, waitingSinceMs: number, nextCall: LeadBoardState["nextCall"] = null): LeadBoardState => ({ ...base, group: "act_now", actNowReason, doneReason: null, nextCall, waitingSinceMs, label });
-  const followUp = (label: string, nextCall: LeadBoardState["nextCall"] = null): LeadBoardState => ({ ...base, group: "follow_up", actNowReason: null, doneReason: null, nextCall, waitingSinceMs: null, label });
+  const done = (doneReason: DoneReason, label: string): LeadBoardState => ({ ...base, followUp: null, group: "done", actNowReason: null, doneReason, nextCall: null, waitingSinceMs: null, cardAtMs: null, label });
+  const actNow = (actNowReason: ActNowReason, label: string, waitingSinceMs: number, nextCall: LeadBoardState["nextCall"] = null, cardAtMs = waitingSinceMs): LeadBoardState => ({ ...base, group: "act_now", actNowReason, doneReason: null, nextCall, waitingSinceMs, cardAtMs, label });
+  const followUp = (label: string, nextCall: LeadBoardState["nextCall"] = null): LeadBoardState => ({ ...base, group: "follow_up", actNowReason: null, doneReason: null, nextCall, waitingSinceMs: null, cardAtMs: null, label });
 
   if (facts.isBooked) return done("booked", "Booked");
   if (facts.optedOut) return done("opted_out", "Opted out of texts");
@@ -304,7 +309,8 @@ export function leadBoardState(facts: LeadFacts, now = Date.now()): LeadBoardSta
   const recent = ageMs < ACT_NOW_WINDOW_DAYS * DAY;
   // 1. The customer texted and nobody has answered yet.
   if (recent && facts.customerSpokeLast && facts.lastCustomerMessageAtMs !== null && now - facts.lastCustomerMessageAtMs >= REPLY_GRACE_MS) {
-    return actNow("replied", "Replied — needs you", facts.lastCustomerMessageAtMs);
+    // The card shows once Instinct's few minutes to answer are up.
+    return actNow("replied", "Replied — needs you", facts.lastCustomerMessageAtMs, null, facts.lastCustomerMessageAtMs + REPLY_GRACE_MS);
   }
   // 2. The lead called us and nobody picked up (after our latest call to them).
   const lastIncoming = [...attempts].reverse().find(attempt => attempt.direction === "incoming");
@@ -315,12 +321,13 @@ export function leadBoardState(facts: LeadFacts, now = Date.now()): LeadBoardSta
   // 3. A follow-up (from the conversation or set by staff), even after a talk or the end of the call plan.
   if (followUpWins && openFollowUp) {
     const why = openFollowUp.reason ? ` · ${openFollowUp.reason}` : "";
-    if (openFollowUp.dueAtMs <= now) return actNow("follow_up_due", `Follow-up due${why}`, openFollowUp.dueAtMs);
+    // A follow-up picked up after its due time shows when it was picked up.
+    if (openFollowUp.dueAtMs <= now) return actNow("follow_up_due", `Follow-up due${why}`, openFollowUp.dueAtMs, null, Math.max(openFollowUp.dueAtMs, openFollowUp.setAtMs));
     return followUp(`Follow-up ${formatDue(openFollowUp.dueAtMs, now)}${why}`);
   }
   // 4. A callback someone promised.
   if (callbackAtMs !== null) {
-    if (callbackAtMs <= now) return actNow("callback_due", "Callback due", callbackAtMs);
+    if (callbackAtMs <= now) return actNow("callback_due", "Callback due", callbackAtMs, null, Math.max(callbackAtMs, lastCallback?.startedAtMs ?? 0));
     return followUp(`Callback ${formatDue(callbackAtMs, now)}`);
   }
   if (callInProgress) return followUp("Call in progress");

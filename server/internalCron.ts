@@ -1425,6 +1425,26 @@ function alarmBody(leadName: string | null, preview: string | null, ageMs: numbe
   return `${label}\n${name}\n${msg}`;
 }
 
+/**
+ * Our own sending line (owner, 2026-12-19). Its texts to the office line are LeadFlow's automatic notices ("New booking: …"),
+ * which already show as cards the moment they happen, so they never raise an unanswered alarm 30 minutes later. The same
+ * line is already ignored by the AI drafts (madisonSmsAgent.ts) and Instinct (instinct/claudeCustomerSms.ts).
+ */
+const ALARM_IGNORED_LINES = new Set(["7259009272"]);
+
+/** Whether texts from this number never raise the unanswered alarm (our own automatic notices). */
+export function alarmIgnoresPhone(phone: string | null | undefined): boolean {
+  const digits = String(phone ?? "").replace(/\D/g, "");
+  return ALARM_IGNORED_LINES.has(digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits);
+}
+
+/**
+ * The unanswered-text alarm is turned off (owner, 2026-12-19: "turn off the unanswered text notification altogether").
+ * The job still runs on its schedule, but only to clear the alarms already showing: no new alarm cards, and no Madison
+ * card is raised or bumped for waiting. Set back to true to turn the alarm on again.
+ */
+export const UNANSWERED_ALARM_ON = false;
+
 export async function runUnansweredAlarmCron(): Promise<void> {
   const db = await getDb();
   if (!db) return;
@@ -1433,7 +1453,7 @@ export async function runUnansweredAlarmCron(): Promise<void> {
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
   // ── Step 1: Find sessions that need an alarm ──────────────────────────────
-  const unanswered = await db
+  const unansweredRows = !UNANSWERED_ALARM_ON ? [] : await db
     .select({
       id: conversationSessions.id,
       leadName: conversationSessions.leadName,
@@ -1450,6 +1470,8 @@ export async function runUnansweredAlarmCron(): Promise<void> {
         gte(conversationSessions.lastCustomerMessageTs, now - THIRTY_DAYS_MS),
       )
     );
+  // Our own automatic notices are not unanswered customers; an alarm already open for one is dismissed below.
+  const unanswered = unansweredRows.filter(s => !alarmIgnoresPhone(s.leadPhone));
 
   const unansweredSessionIds = new Set(unanswered.map(s => s.id));
 

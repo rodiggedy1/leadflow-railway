@@ -240,3 +240,29 @@ describe("scope (owner-approved Phase A)", () => {
     expect(columns).toEqual(post.columns.map((c: { name: string }) => c.name));
   });
 });
+
+describe("Sales board lead cards show up at the bottom, when they appear (owner, 2026-12-19)", () => {
+  it("texted back: the card's time is when Instinct's few minutes ran out, not the customer's text", () => {
+    const state = leadBoardState(facts({ customerSpokeLast: true, lastCustomerMessageAtMs: et(8, 14) }), et(8, 14, 6));
+    expect(state).toMatchObject({ actNowReason: "replied", waitingSinceMs: et(8, 14), cardAtMs: et(8, 14, 5) });
+  });
+  it("follow-up picked up after its due time shows when it was picked up; one set ahead shows when due", () => {
+    const late = leadBoardState(facts({ followUp: { dueAtMs: et(8, 12), setAtMs: et(8, 15), reason: "check with husband", byName: null } }), et(8, 15, 1));
+    expect(late).toMatchObject({ actNowReason: "follow_up_due", waitingSinceMs: et(8, 12), cardAtMs: et(8, 15) });
+    const ahead = leadBoardState(facts({ followUp: { dueAtMs: et(9, 12), setAtMs: et(8, 15), reason: null, byName: "Staff" } }), et(9, 12, 1));
+    expect(ahead).toMatchObject({ actNowReason: "follow_up_due", cardAtMs: et(9, 12) });
+  });
+  it("a callback promised for a time already passed shows when it was promised", () => {
+    const attempts = [call({ startedAtMs: et(8, 16), outcome: "answered", durationSec: 90, result: "callback", callbackAtMs: et(8, 15) })];
+    expect(leadBoardState(facts({ attempts }), et(8, 16, 5))).toMatchObject({ actNowReason: "callback_due", waitingSinceMs: et(8, 15), cardAtMs: et(8, 16) });
+  });
+  it("missed call and not-Act-now states", () => {
+    const missed = leadBoardState(facts({ attempts: [call({ startedAtMs: et(8, 11), direction: "incoming", outcome: "no_answer" })] }), et(8, 11, 2));
+    expect(missed).toMatchObject({ actNowReason: "missed_call", cardAtMs: et(8, 11) });
+    expect(leadBoardState(facts({ isBooked: true }), et(8, 11)).cardAtMs).toBeNull();
+  });
+  it("the board places the card at that time (older answers without it fall back to the waiting time)", () => {
+    const live = readFileSync(new URL("../../client/src/pages/CommandChatExactLive.tsx", import.meta.url), "utf8");
+    expect(live).toContain("ts: entry.cardAtMs ?? entry.waitingSinceMs,");
+  });
+});
