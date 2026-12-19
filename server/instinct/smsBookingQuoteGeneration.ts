@@ -147,8 +147,8 @@ function templateNeutralText(template: string): string {
 }
 
 /** Model-facing copy of one saved SMS turn: who, what, when, plus the turn index.
- * The saved conversation itself is never changed. */
-function modelSmsTurn(turn: any, turnIndex: number): Record<string, unknown> {
+ * The saved conversation itself is never changed. Also used by the board agents (server/boardAgentContext.ts). */
+export function modelSmsTurn(turn: any, turnIndex: number): Record<string, unknown> {
   const media = Array.isArray(turn?.media) ? turn.media.length : 0;
   return {
     turnIndex, role: turn?.role, content: turn?.content,

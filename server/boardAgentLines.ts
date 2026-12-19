@@ -14,6 +14,9 @@
  * only table this file writes, migration 0091) with the agent, the card and the card's own time. It is never written
  * again: not when the card is claimed, a step is done, the status changes, nor after a release or restart.
  *
+ * Instinct's context (owner, 2026-12-19, "give her instinct's everything" / "Build all 12"): every line is written with what
+ * Instinct reads before it answers the customer (server/boardAgentContext.ts), read by Instinct's own code, read only.
+ *
  * Card redesign (owner-approved 2026-12-18): every agent on the boards writes its own line (Felix, Mabel, Rafael, Madison…)
  * for every card it posts (payments, Launch27, lockouts, calls, alerts, leads), each in its own voice (AGENT_PERSONAS,
  * with the owner-approved mockup lines as examples). Same model, limits, cache and read-only rules as Maya's line.
@@ -23,7 +26,8 @@ import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { CLAUDE_CUSTOMER_TASK_ACTION, customerTaskSchema, type CustomerTask } from "../shared/claudeCustomerTasks";
-import { conversationAround, customerPicture, historyMessages, messageLine, phoneInDetails } from "./boardCustomerPicture";
+import { phoneInDetails } from "./boardCustomerPicture";
+import { agentSystemPrompt, contextFacts, instinctKnowledge, instinctReadingRules, readAgentContext, type AgentContext } from "./boardAgentContext";
 
 /** A line the AI could not write is tried again a minute later; the board keeps waiting for it (owner: no limits). */
 const RETRY_MS = 60_000;
@@ -285,16 +289,6 @@ async function isCleanerPhone(db: any, phone: string | null): Promise<boolean> {
   return rows.length > 0;
 }
 
-async function recentConversation(db: any, task: CustomerTask): Promise<string[]> {
-  if (task.sessionId === null) return [];
-  const [session] = rowsOf(await db.execute(sql`SELECT messageHistory FROM conversation_sessions WHERE id = ${task.sessionId} LIMIT 1`));
-  let history: unknown = session?.messageHistory;
-  if (typeof history === "string") { try { history = JSON.parse(history); } catch { history = []; } }
-  // Owner-agreed 2026-12-18: the message that created the card and everything after it, in full (no count or length
-  // limit); older history is not re-read for every line. Each message carries its time (the customer picture, 2026-12-18).
-  return historyMessages(history).filter((message) => (message.ts ?? 0) >= task.receivedAt).map(messageLine);
-}
-
 const msOf = (value: unknown): number | null => {
   if (value === null || value === undefined || value === "") return null;
   const ms = value instanceof Date ? value.getTime() : typeof value === "number" ? value : new Date(String(value)).getTime();
@@ -306,40 +300,51 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
   if (!apiKey) return;
   let facts: string;
   let postedAt: number | null;
+  let where: { sessionId?: number | null; phone?: string | null };
   if (job.kind === "task") {
     const task = await readTask(db, job.id);
     if (!task) return;
     postedAt = task.receivedAt;
-    const [isCleaner, conversation] = await Promise.all([
-      isCleanerPhone(db, "customerPhone" in task ? task.customerPhone : null),
-      recentConversation(db, task),
-    ]);
-    facts = taskFacts(task, { status: job.status, isCleaner, conversation });
-    // The customer picture (owner-approved 2026-12-18): the clock, their cleanings with live status, Instinct's customer card.
-    const phone = "customerPhone" in task && !isCleaner ? task.customerPhone : null;
-    facts = [facts, "", ...(await customerPicture(db, phone, { postedAt: task.receivedAt }))].join("\n");
+    const phone = "customerPhone" in task ? task.customerPhone : null;
+    const isCleaner = await isCleanerPhone(db, phone);
+    // The conversation comes with Instinct's context below (owner, 2026-12-19: "give her instinct's everything").
+    facts = taskFacts(task, { status: job.status, isCleaner, conversation: [] });
+    where = { sessionId: task.sessionId, phone };
   } else if (job.kind === "note") {
     postedAt = job.since ?? null;
     facts = noteFacts(job.subject ?? "", job.status);
-    const [conversation, picture] = await Promise.all([conversationAround(db, job.phone ?? null, job.since ?? null),
-      customerPicture(db, job.phone ?? null, { postedAt: job.since ?? null })]);
-    facts = [facts, ...(conversation.length ? ["", "The conversation around this card (oldest first):", ...conversation] : []), "", ...picture].join("\n");
+    where = { phone: job.phone ?? null };
   } else {
     const row = await readCard(db, job.id);
     if (!row) return;
     postedAt = msOf(row.createdAt);
     facts = cardFacts(row, job.status);
-    let details: unknown = null;
+    let details: any = null;
     try { details = row.metadata ? JSON.parse(row.metadata) : null; } catch { details = null; }
-    facts = [facts, "", ...(await customerPicture(db, phoneInDetails(details), { postedAt: msOf(row.createdAt) }))].join("\n");
+    const sessionId = Number(details?.sessionId);
+    where = { sessionId: Number.isSafeInteger(sessionId) && sessionId > 0 ? sessionId : null, phone: phoneInDetails(details) };
   }
+  // Instinct's context (owner, 2026-12-19, "Build all 12"): read by Instinct's own code, read only. A failed read leaves it
+  // out and never blocks the line.
+  const nowMs = Date.now();
+  let context: AgentContext;
+  try { context = await readAgentContext(db, { ...where, nowMs }); }
+  catch { console.warn("[board-agent-line] Instinct's context unavailable; the line is written without it"); context = await readAgentContext(null, { nowMs }); }
+  // Same rule as every card's details: no ids, links, tokens, phone numbers or emails are given to the AI (HIDDEN_KEY).
+  context = { ...context, payload: plainDetails(context.payload) as Record<string, unknown> };
+  facts = [facts, "", ...contextFacts(context, { nowMs, postedAt })].join("\n");
+  let knowledge: string | null = null;
+  try { knowledge = await instinctKnowledge(); } catch { console.warn("[board-agent-line] company knowledge unavailable; the line is written without it"); }
+  const systemPrompt = agentSystemPrompt(agentInstructions(job.agent), await instinctReadingRules(context.records), knowledge);
   // Fix 2026-12-18 (owner: "reuse what we already have"): no line ever came back on production from this file's own call
   // (claude-haiku-5-5), while the salesperson AI works there. The line is now written by the salesperson's own call,
   // unchanged (server/instinct/claudeAgentClient.ts: same model, settings, answer format and error handling).
   const result = await runInitialLeadDraftOn("messages_api", {
-    systemPrompt: agentInstructions(job.agent),
+    systemPrompt,
     userPrompt: facts,
     outputSchema: LINE_SCHEMA as unknown as Record<string, unknown>,
+    // The instructions now carry the company knowledge, as Instinct's do: cached for an hour, like Instinct's texts.
+    cacheTtl: "1h",
   });
   let parsed: unknown = null;
   try { parsed = JSON.parse(result.finalSmsText); } catch { parsed = null; }
@@ -365,5 +370,5 @@ async function drain(db: any): Promise<void> {
 export function resetBoardAgentLinesForTests() { lines.clear(); pending.clear(); inFlight.clear(); retryAfter.clear(); }
 /** Tests only: wait until nothing is being written. */
 export async function settleBoardAgentLinesForTests() {
-  for (let i = 0; i < 200 && (pending.size || inFlight.size); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  for (let i = 0; i < 2000 && (pending.size || inFlight.size); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
 }

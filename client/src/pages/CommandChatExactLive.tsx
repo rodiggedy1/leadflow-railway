@@ -1600,12 +1600,13 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     const route = entry.kind === "internal" ? routeFor(feedRoutes, { kind: "message", id: entry.message.id }) : routeFor(feedRoutes, { kind: "team", sessionId: entry.event.sessionId });
     const control = routeControl(boardKey, route);
     if (!control) return null;
-    // Who the conversation is with, and whether an escalation's reason is the card right above (not repeated).
-    const name = entry.kind === "team-sms" ? entry.event.name : nameFromMetadata(entry.message.metadata);
-    const sameAsCard = control.kind === "resolve" && entry.kind === "internal" && Boolean(control.reason) && entry.message.body.trim().startsWith(control.reason!.trim().slice(0, 80));
     // Owner, 2026-12-18: "give the full context in the escalation": the newest text in that conversation.
     const digits = control.kind === "resolve" ? normalizedLeadPhone(phoneFromKey(control.key)) : "";
     const inbox = digits ? smsInbox.find((conversation) => normalizedLeadPhone(conversation.leadPhone) === digits) : undefined;
+    // Who the conversation is with: its saved contact first (owner, 2026-12-19: never whoever posted last, e.g. our staff),
+    // and whether an escalation's reason is the card right above (not repeated).
+    const name = inbox?.leadName?.trim() || (entry.kind === "team-sms" ? entry.event.name : nameFromMetadata(entry.message.metadata));
+    const sameAsCard = control.kind === "resolve" && entry.kind === "internal" && Boolean(control.reason) && entry.message.body.trim().startsWith(control.reason!.trim().slice(0, 80));
     const latest = inbox?.lastMessageText?.trim() ? { text: inbox.lastMessageText.trim(), fromCustomer: inbox.lastSenderRole === "user", ts: inbox.lastMessageTs ?? inbox.lastMsgTs ?? null } : null;
     return <BoardRouteStrip control={control} onNotice={showNotice} name={name} sameAsCard={sameAsCard} at={entry.ts} photoFor={(person) => photoMap[person] ?? null} onOpenConversation={openSmsByPhone} latest={latest} />;
   }, [boardKey, feedRoutes, openSmsByPhone, photoMap, routeControlIds, showNotice, smsInbox]);

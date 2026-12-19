@@ -10,6 +10,9 @@
  *  - Instinct's customer card (bookings, how often, prices, payment, last cleaning),
  *  - for cards with no message of their own (escalations, "which board", lead moments): the conversation around the card.
  *
+ * Since 2026-12-19 (owner: "give her instinct's everything") the agent lines read Instinct's own context instead
+ * (server/boardAgentContext.ts); from this file they still use the clock wording (easternWhen) and phoneInDetails.
+ *
  * READ ONLY. Every read is a SELECT; today's arrival status is read with readOnly (no field-jobs top-up). A read that fails
  * is left out and never blocks the line. Nothing is written, sent or changed.
  */

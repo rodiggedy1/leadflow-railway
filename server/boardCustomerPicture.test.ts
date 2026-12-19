@@ -119,28 +119,31 @@ describe("the conversation around a card", () => {
 describe("Needs a manager card end to end (pretend database and AI)", () => {
   const answer = (line: string) => ({ id: "msg_invented", model: "claude-sonnet-5-5", stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
     content: [{ type: "text", text: JSON.stringify({ line }) }] });
-  beforeEach(() => { resetBoardAgentLinesForTests(); create.mockReset(); vi.stubEnv("ANTHROPIC_API_KEY", "test-key-invented"); });
+  beforeEach(async () => { await settleBoardAgentLinesForTests(); resetBoardAgentLinesForTests(); create.mockReset(); vi.stubEnv("ANTHROPIC_API_KEY", "test-key-invented"); });
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it("Maya gets Jen's own words, the clock and her cleanings, not just our last text", async () => {
+  it("Maya gets Jen's own words, the clock and her saved name through Instinct's context (owner, 2026-12-19)", async () => {
     create.mockResolvedValue(answer("Oof, Jen says this morning's team rushed out without checking the tub."));
     const messageHistory = JSON.stringify([
       { role: "user", content: "They rushed out and didn't check the tub", ts: Date.now() - 40 * MIN },
-      { role: "assistant", content: "I'm really sorry about that, Jen!", ts: Date.now() - 20 * MIN },
+      { role: "assistant", content: "I'm really sorry about that, Jen!", ts: Date.now() - 20 * MIN, senderName: "Instinct" },
     ]);
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
-    const chain = (rows: unknown) => { const c: any = {}; for (const m of ["from", "where", "orderBy", "leftJoin"]) c[m] = () => c; c.limit = async () => rows; return c; };
-    const db = { select: (fields: Record<string, unknown>) => chain("messageHistory" in fields ? [{ messageHistory }]
-      : [{ date: today, serviceDateTime: `${today}T14:00:00.000Z`, serviceName: "Standard Cleaning", teamName: "Team Example", bookingStatus: "confirmed", portalStatus: "completed" }]) };
-    const input = { subject: "Needs a manager", agent: "Maya", status: "Customer: Jen Example. Today's cleaning: Today · 9 AM · Finished.", phone: "+12025550199", since: Date.now() - 30 * MIN };
+    const flat = (q: any): string => Array.isArray(q?.queryChunks) ? q.queryChunks.map(flat).join("") : Array.isArray(q?.value) ? q.value.join("") : "?";
+    const db = { execute: async (query: any) => {
+      const text = flat(query);
+      if (text.includes("SELECT id FROM conversation_sessions")) return [[{ id: 9 }]];
+      if (text.includes("`leadName` FROM `conversation_sessions`")) return [[{ id: "9", leadPhone: "+12025550199", leadName: "Jen Example" }]];
+      if (text.includes("`messageHistory`, `lastInboundPhoneNumberId`")) return [[{ id: "9", leadPhone: "+12025550199", messageHistory, lastInboundPhoneNumberId: "PN1" }]];
+      return [[]];
+    } };
+    const input = { subject: "Needs a manager", agent: "Maya", status: "Today's cleaning: Today · 9 AM · Finished.", phone: "+12025550199", since: Date.now() - 30 * MIN };
     expect(await boardNoteLine(input, db)).toEqual({ line: null, pending: true });
     await settleBoardAgentLinesForTests();
     const facts = create.mock.calls[0][0].messages[0].content as string;
-    expect(facts).toContain("The conversation around this card (oldest first):");
-    expect(facts).toMatch(/Them \([^)]+\): They rushed out and didn't check the tub/);
+    expect(facts).toContain("They rushed out and didn't check the tub");
     expect(facts).toContain("Right now: ");
-    expect(facts).toContain("cleaner app: finished");
-    expect(facts).not.toContain("+12025550199");
+    expect(facts).toContain("This card was posted: ");
+    expect(facts).toContain("The conversation is with: Jen Example.");
     expect((await boardNoteLine(input, db)).line).toContain("rushed out");
   });
 });

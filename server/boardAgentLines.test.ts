@@ -24,16 +24,28 @@ const task = (extra: any = {}): any => ({ id: 41, version: 1, kind: "claude_cust
 type SavedRow = { cardKey: string; cardKind: string; agent: string; line: string; cardPostedAtMs: number | null; createdAtMs: number };
 /** A pretend database: answers the reads, keeps board_agent_lines like the real table (one row per cardKey, a second insert
  * for the same card is ignored) and records every statement it is given. `saved` can be shared to act as one database. */
-function fakeDb(stored: any, { cleaner = true, history = [] as any[], saved = new Map<string, SavedRow>(), failSave = false } = {}) {
+/** A statement's text (nested sql`` and sql.raw included), with "?" for each value, and its values. */
+function flatten(query: any): { text: string; params: unknown[] } {
+  const params: unknown[] = [];
+  const walk = (chunk: any): string => {
+    if (chunk && typeof chunk === "object" && Array.isArray(chunk.queryChunks)) return chunk.queryChunks.map(walk).join("");
+    if (chunk && typeof chunk === "object" && Array.isArray(chunk.value)) return chunk.value.join("");
+    params.push(chunk);
+    return "?";
+  };
+  return { text: walk(query), params };
+}
+function fakeDb(stored: any, { cleaner = true, history = [] as any[], saved = new Map<string, SavedRow>(), failSave = false, contactName = "Krystle Example" } = {}) {
   const statements: string[] = [];
   const db = {
     statements,
     saved,
     execute: async (query: any) => {
-      const chunks = query?.queryChunks ?? [];
-      const text = chunks.map((chunk: any) => (Array.isArray(chunk?.value) ? chunk.value.join("") : "")).join("?");
-      const params = chunks.filter((chunk: any) => !(chunk && typeof chunk === "object" && Array.isArray(chunk.value)));
+      const { text, params } = flatten(query);
       statements.push(text);
+      // Instinct's session reader (owner, 2026-12-19: the agents get Instinct's context): the saved contact and conversation.
+      if (text.includes("`leadName` FROM `conversation_sessions`")) return [stored ? [{ id: String(params[0]), leadPhone: stored.customerPhone, leadName: contactName }] : []];
+      if (text.includes("`messageHistory`, `lastInboundPhoneNumberId` FROM `conversation_sessions`")) return [[{ id: String(params[0]), leadPhone: stored?.customerPhone, messageHistory: JSON.stringify(history), lastInboundPhoneNumberId: "PN1" }]];
       if (text.includes("INSERT INTO board_agent_lines")) {
         if (failSave) throw new Error("table missing");
         const [cardKey, cardKind, agent, line, cardPostedAtMs, createdAtMs] = params;
@@ -53,7 +65,7 @@ const answer = (line: string) => ({ id: "msg_invented", model: "claude-sonnet-5-
   content: [{ type: "text", text: JSON.stringify({ line }) }] });
 const STATUS = "Krystle texted that the team is running about 15 minutes late for Jane's cleaning. Can someone let Jane know?";
 
-beforeEach(() => { resetBoardAgentLinesForTests(); create.mockReset(); vi.stubEnv("ANTHROPIC_API_KEY", "test-key-invented"); });
+beforeEach(async () => { await settleBoardAgentLinesForTests(); resetBoardAgentLinesForTests(); create.mockReset(); vi.stubEnv("ANTHROPIC_API_KEY", "test-key-invented"); });
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
@@ -71,7 +83,8 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(request.model).toBe(SESSION_MODEL_ID);
     expect(request.max_tokens).toBe(MESSAGES_API_MAX_TOKENS);
     expect(request.output_config.effort).toBe(MESSAGES_API_EFFORT);
-    expect(request.system[0].text).toBe(agentInstructions("Maya"));
+    // Its own instructions come first (highest priority), then Instinct's context rules and the company knowledge.
+    expect(request.system[0].text.startsWith(`${agentInstructions("Maya")}\n`)).toBe(true);
     expect(request.system[0].text.startsWith(LINE_INSTRUCTIONS)).toBe(true);
     expect(request.output_config.format.schema).toEqual(LINE_SCHEMA);
     expect(request.messages[0].content).toContain("From: Krystle Example (one of our cleaners)");
@@ -272,20 +285,30 @@ describe("what the AI is given and what is accepted back", () => {
     expect(read("client/src/components/ClaudeCustomerTasks.tsx")).not.toMatch(/status: status\.slice\(0,/);
   });
 
-  it("the conversation: the message that created the card and everything after it, nothing older (owner-agreed 2026-12-18)", async () => {
+  it("the conversation: Instinct's own window and shape, each message with its turnIndex, time and sender (owner, 2026-12-19)", async () => {
     create.mockResolvedValue(answer("Krystle's running late, Jane knows."));
     const t = task();
+    const older = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `Older message ${i}`, ts: t.receivedAt - (40 - i) * 60 * 60_000 }));
     const db = fakeDb(t, { history: [
       { role: "user", content: "Old question from last month", ts: t.receivedAt - 30 * 24 * 60 * 60_000 },
+      ...older,
       { role: "user", content: "Running about 15 min late to the 10am, sorry!", ts: t.receivedAt },
-      { role: "assistant", content: "Thanks Krystle, I'll let Jane know.", ts: t.receivedAt + 60_000 },
+      { role: "assistant", content: "Thanks Krystle, I'll let Jane know.", ts: t.receivedAt + 60_000, senderName: "Instinct" },
       { role: "user", content: "Actually make it 30 minutes", ts: t.receivedAt + 3 * 60 * 60_000 },
     ] });
     await boardAgentLine(db, { taskId: 41, status: STATUS }); await settleBoardAgentLinesForTests();
     const facts = create.mock.calls[0][0].messages[0].content as string;
+    const payload = JSON.parse(facts.split("\n").find((line) => line.startsWith("{"))!);
+    // 34 messages: Instinct shows the last 30 and says how many older ones are not shown.
+    expect(payload.earlierMessagesOmitted).toBe(4);
     expect(facts).not.toContain("Old question from last month");
-    // Each message carries its time (the customer picture, owner-approved 2026-12-18).
-    expect(facts).toMatch(/Them \([^)]+\): Running about 15 min late to the 10am, sorry!\nUs \([^)]+\): Thanks Krystle, I'll let Jane know\.\nThem \([^)]+\): Actually make it 30 minutes/);
+    expect(payload.originalConversation).toHaveLength(30);
+    expect(payload.originalConversation.at(-3)).toEqual({ turnIndex: 31, role: "user", content: "Running about 15 min late to the 10am, sorry!", ts: t.receivedAt });
+    expect(payload.originalConversation.at(-2)).toMatchObject({ turnIndex: 32, role: "assistant", senderName: "Instinct" });
+    expect(payload.originalConversation.at(-1)).toMatchObject({ turnIndex: 33, content: "Actually make it 30 minutes" });
+    expect(payload.contact).toEqual({ displayName: "Krystle Example" });
+    expect(facts).not.toContain("2025550148");
+    expect(facts).toContain("The conversation is with: Krystle Example.");
   });
 
   it("a line belongs to its card only, never to what the card shows", () => {

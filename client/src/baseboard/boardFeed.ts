@@ -91,9 +91,11 @@ export function newestOfEachConversation(entries: readonly { id: string; route: 
 // ── AI employee wording for routing cards (owner, 2026-12-18: "get rid of this card and build a regular card introduced
 // by ai ... make the actions showing the ai operating like a real employee"). Display only; nothing is sent or saved.
 
-const NAME_FIELDS = ["customerName", "leadName", "callerName", "contactName", "cleanerName", "fromName", "senderName", "name"] as const;
+// Owner, 2026-12-19 (Rizalina, support staff, was called the customer): only fields that name the customer. A sender
+// (senderName, fromName), a cleaner (cleanerName) or a bare "name" can be one of our staff, so they are never read here.
+const NAME_FIELDS = ["customerName", "leadName", "callerName", "contactName"] as const;
 
-/** Who a feed card is about, from its saved details (one or two levels deep), or null. */
+/** Who a feed card is about (the customer), from its saved details (one or two levels deep), or null. */
 export function nameFromMetadata(metadata: string | null | undefined): string | null {
   if (!metadata) return null;
   let parsed: unknown;

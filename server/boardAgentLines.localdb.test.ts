@@ -29,7 +29,7 @@ run("board_agent_lines on a real local TiDB", () => {
     await pool.query(ddl);
     await pool.query(ddl);
   });
-  beforeEach(() => { resetBoardAgentLinesForTests(); create.mockReset(); vi.stubEnv("ANTHROPIC_API_KEY", "test-key-invented"); });
+  beforeEach(async () => { await settleBoardAgentLinesForTests(); resetBoardAgentLinesForTests(); create.mockReset(); vi.stubEnv("ANTHROPIC_API_KEY", "test-key-invented"); });
   afterAll(async () => { vi.unstubAllEnvs(); await pool?.end(); });
 
   it("saves one line with its agent, card and time; after a restart it is read back, never written again", async () => {
