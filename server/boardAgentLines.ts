@@ -5,10 +5,14 @@
  * A small AI writes the one or two sentences that introduce each task card on the Baseboard boards, the way a teammate
  * would: what came in, what has already been done, and what is still needed from the team.
  *
- * READ ONLY. It reads the task and the conversation, asks the AI for one line and keeps the answer in memory. It never
- * writes to the database, never changes a task, never sends anything and never touches Instinct or task creation.
- * Lines are kept in memory only: after a restart each card's line is written again the first time it is shown. Until a
- * line is ready the board shows only the agent's name and time, never a canned line and never "typing…" (owner, 2026-12-18).
+ * It reads the task and the conversation and asks the AI for one line. It never changes a task, never sends anything and
+ * never touches Instinct or task creation. Until a line is ready the board shows only the agent's name and time, never a
+ * canned line and never "typing…" (owner, 2026-12-18).
+ *
+ * Written once (owner-approved 2026-12-19: "conversations preserve history, while cards reflect current reality"): each
+ * card's line is written the first time the card is shown, from what is known then, and saved in board_agent_lines (the
+ * only table this file writes, migration 0091) with the agent, the card and the card's own time. It is never written
+ * again: not when the card is claimed, a step is done, the status changes, nor after a release or restart.
  *
  * Card redesign (owner-approved 2026-12-18): every agent on the boards writes its own line (Felix, Mabel, Rafael, Madison…)
  * for every card it posts (payments, Launch27, lockouts, calls, alerts, leads), each in its own voice (AGENT_PERSONAS,
@@ -37,12 +41,12 @@ const rowsOf = (result: any): any[] => (Array.isArray(result) && Array.isArray(r
 const plain = (value: string | null | undefined) => (value ? value.replace(/\s+/g, " ").trim() : "");
 const envelopeSchema = z.object({ taskId: z.number().int().positive(), task: customerTaskSchema }).passthrough();
 
-/** What the card currently shows decides whether the line must be written again: a claim, a finished step or a changed
- * status line gives a new key; nothing else does. */
-export function lineKey(task: CustomerTask, status: string): string {
-  const state = [task.id, task.status, task.owner?.name ?? null, task.completedBy?.name ?? null, task.reply.status,
-    task.items.map((item) => [item.completedBy?.name ?? null]), status.trim()];
-  return createHash("sha256").update(JSON.stringify(state)).digest("hex").slice(0, 32);
+/** Which card a line belongs to: only the card itself, never what it shows (owner-approved 2026-12-19: a line is never
+ * rewritten when the card's facts, status, owner or completion change). Task and message cards are their message;
+ * cards with no message of their own are named by the board (escalation, "which board", lead moment). */
+export function cardLineKey(kind: "message" | "note", id: string | number): string {
+  const key = `${kind}:${String(id).trim()}`;
+  return key.length <= 255 ? key : `${kind}:sha256:${createHash("sha256").update(String(id)).digest("hex")}`;
 }
 
 export const LINE_SCHEMA = {
@@ -139,34 +143,39 @@ export function taskFacts(task: CustomerTask, input: { status: string; isCleaner
 
 /** The line for one task card, or null while it is being written (the board shows no line meanwhile). */
 export async function boardAgentLine(db: any, input: { taskId: number; status: string; agent?: string }): Promise<{ line: string | null; pending: boolean }> {
+  const key = cardLineKey("message", input.taskId);
+  const saved = await savedLine(db, key);
+  if (saved) return saved;
   if (!process.env.ANTHROPIC_API_KEY?.trim()) return { line: null, pending: false };
   const task = await readTask(db, input.taskId);
   if (!task) return { line: null, pending: false };
   const agent = input.agent?.trim() || "Maya";
-  return queueLine({ key: lineKey(task, `${agent}|${input.status}`), kind: "task", id: input.taskId, status: input.status, agent }, db);
+  return queueLine({ key, kind: "task", id: input.taskId, status: input.status, agent }, db);
 }
 
 /** Card redesign (owner-approved 2026-12-18): the line for any other board card (payments, Launch27, lockouts, calls,
  * alerts, leads), written by the agent who posts it. Task cards go to boardAgentLine. */
 export async function boardCardLine(db: any, input: { messageId: number; status: string; agent: string }): Promise<{ line: string | null; pending: boolean }> {
+  const key = cardLineKey("message", input.messageId);
+  const saved = await savedLine(db, key);
+  if (saved) return saved;
   if (!process.env.ANTHROPIC_API_KEY?.trim()) return { line: null, pending: false };
   const row = await readCard(db, input.messageId);
   if (!row) return { line: null, pending: false };
   if (row.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return boardAgentLine(db, { taskId: input.messageId, status: input.status, agent: input.agent });
-  return queueLine({ key: cardKey(row, input.agent, input.status), kind: "card", id: input.messageId, status: input.status, agent: input.agent }, db);
+  return queueLine({ key, kind: "card", id: input.messageId, status: input.status, agent: input.agent }, db);
 }
 
 /** Card redesign (owner-approved 2026-12-18): the line for a board card that has no message of its own (a conversation sent
  * up to a manager, one waiting for a board, a lead that needs someone). Everything the agent knows is what the card shows. */
-export async function boardNoteLine(input: { subject: string; status: string; agent: string; phone?: string | null; since?: number | null }, db: any = null): Promise<{ line: string | null; pending: boolean }> {
-  if (!process.env.ANTHROPIC_API_KEY?.trim()) return { line: null, pending: false };
+export async function boardNoteLine(input: { subject: string; status: string; agent: string; phone?: string | null; since?: number | null; cardId?: string | null }, db: any = null): Promise<{ line: string | null; pending: boolean }> {
   const phone = input.phone?.replace(/\D/g, "").slice(-10) || null;
-  const key = noteKey(input.subject, input.agent, phone ? `${input.status}|${phone}` : input.status);
+  // The board names the card (cardId); without one, the card is its kind, agent, customer and time, never what it shows.
+  const key = cardLineKey("note", input.cardId?.trim() || JSON.stringify([input.subject.trim(), input.agent, phone, input.since ?? null]));
+  const saved = await savedLine(db, key);
+  if (saved) return saved;
+  if (!process.env.ANTHROPIC_API_KEY?.trim()) return { line: null, pending: false };
   return queueLine({ key, kind: "note", id: 0, status: input.status, agent: input.agent, subject: input.subject, phone, since: input.since ?? null }, db);
-}
-
-export function noteKey(subject: string, agent: string, status: string): string {
-  return createHash("sha256").update(JSON.stringify(["note", subject.trim(), agent, status.trim()])).digest("hex").slice(0, 32);
 }
 
 /** The facts for a card with no message: its kind and what the card shows right now. */
@@ -174,9 +183,43 @@ export function noteFacts(subject: string, status: string): string {
   return [`Card: ${plain(subject)}`, "", `What LeadFlow shows right now: ${plain(status.replace(/https?:\/\/\S+/g, "[link]"))}`].join("\n");
 }
 
+/** The card's saved line, if it has one: first from memory, then from board_agent_lines (so a release or restart never
+ * writes it again). While the line is being written nothing is read. A failed read counts as no line yet. */
+async function savedLine(db: any, key: string): Promise<{ line: string; pending: false } | null> {
+  const known = lines.get(key);
+  if (known) return { line: known, pending: false };
+  if (!db || pending.has(key) || inFlight.has(key)) return null;
+  try {
+    const [row] = rowsOf(await db.execute(sql`SELECT line FROM board_agent_lines WHERE cardKey = ${key} LIMIT 1`));
+    const line = typeof row?.line === "string" && row.line.trim() ? row.line : null;
+    if (!line) return null;
+    lines.set(key, line);
+    return { line, pending: false };
+  } catch {
+    console.warn("[board-agent-line] could not read saved lines");
+    return null;
+  }
+}
+
+/** Saves a new line once. If the card already has a saved line (written elsewhere meanwhile), that one is kept and shown:
+ * one line per card, never a second. If saving fails the line is still shown from memory. */
+async function saveLine(db: any, job: LineJob, line: string, postedAt: number | null): Promise<string> {
+  if (!db) return line;
+  try {
+    await db.execute(sql`INSERT INTO board_agent_lines (cardKey, cardKind, agent, line, cardPostedAtMs, createdAtMs)
+      VALUES (${job.key}, ${job.kind}, ${job.agent}, ${line}, ${postedAt === null ? null : Math.max(0, Math.round(postedAt))}, ${Date.now()})
+      ON DUPLICATE KEY UPDATE id = id`);
+    const [row] = rowsOf(await db.execute(sql`SELECT line FROM board_agent_lines WHERE cardKey = ${job.key} LIMIT 1`));
+    return typeof row?.line === "string" && row.line.trim() ? row.line : line;
+  } catch {
+    console.warn("[board-agent-line] could not save a line; it is shown from memory");
+    return line;
+  }
+}
+
 function queueLine(job: LineJob, db: any): { line: string | null; pending: boolean } {
-  const saved = lines.get(job.key);
-  if (saved) return { line: saved, pending: false };
+  const known = lines.get(job.key);
+  if (known) return { line: known, pending: false };
   // Still waiting to try again: the board keeps checking (pending) until the line is written.
   if ((retryAfter.get(job.key) ?? 0) > Date.now()) return { line: null, pending: true };
   if (!inFlight.has(job.key) && !pending.has(job.key)) {
@@ -192,11 +235,6 @@ async function readCard(db: any, messageId: number): Promise<CardRow | null> {
   if (!row) return null;
   return { id: Number(row.id), quickAction: row.quickAction ?? null, body: String(row.body ?? ""),
     metadata: row.metadata == null ? null : typeof row.metadata === "string" ? row.metadata : JSON.stringify(row.metadata), createdAt: row.createdAt };
-}
-
-/** A card's line is written again when what it shows changes: its details, who has it, its status line. */
-export function cardKey(row: CardRow, agent: string, status: string): string {
-  return createHash("sha256").update(JSON.stringify(["card", row.id, agent, row.body, row.metadata, status.trim()])).digest("hex").slice(0, 32);
 }
 
 /** Never sent to the AI: ids, links, tokens and contact details (the line must not contain them anyway). */
@@ -267,9 +305,11 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
   if (!apiKey) return;
   let facts: string;
+  let postedAt: number | null;
   if (job.kind === "task") {
     const task = await readTask(db, job.id);
-    if (!task || lineKey(task, `${job.agent}|${job.status}`) !== job.key) return; // changed meanwhile: the next look asks again
+    if (!task) return;
+    postedAt = task.receivedAt;
     const [isCleaner, conversation] = await Promise.all([
       isCleanerPhone(db, "customerPhone" in task ? task.customerPhone : null),
       recentConversation(db, task),
@@ -279,13 +319,15 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
     const phone = "customerPhone" in task && !isCleaner ? task.customerPhone : null;
     facts = [facts, "", ...(await customerPicture(db, phone, { postedAt: task.receivedAt }))].join("\n");
   } else if (job.kind === "note") {
+    postedAt = job.since ?? null;
     facts = noteFacts(job.subject ?? "", job.status);
     const [conversation, picture] = await Promise.all([conversationAround(db, job.phone ?? null, job.since ?? null),
       customerPicture(db, job.phone ?? null, { postedAt: job.since ?? null })]);
     facts = [facts, ...(conversation.length ? ["", "The conversation around this card (oldest first):", ...conversation] : []), "", ...picture].join("\n");
   } else {
     const row = await readCard(db, job.id);
-    if (!row || cardKey(row, job.agent, job.status) !== job.key) return;
+    if (!row) return;
+    postedAt = msOf(row.createdAt);
     facts = cardFacts(row, job.status);
     let details: unknown = null;
     try { details = row.metadata ? JSON.parse(row.metadata) : null; } catch { details = null; }
@@ -303,7 +345,7 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
   try { parsed = JSON.parse(result.finalSmsText); } catch { parsed = null; }
   const line = readLineAnswer(parsed);
   if (!line) throw new Error("BOARD_AGENT_LINE_UNREADABLE");
-  lines.set(job.key, line);
+  lines.set(job.key, await saveLine(db, job, line, postedAt));
   retryAfter.delete(job.key);
 }
 

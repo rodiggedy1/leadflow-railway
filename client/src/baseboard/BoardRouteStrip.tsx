@@ -65,7 +65,7 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
     return (
       <div className="bb-route-card" role="group" aria-label="Escalation">
         <BoardDelivered name={who.name} photo={who.photo} time={feedTime(control.at)} person={!intro.fromAi}
-          line={intro.fromAi ? <AgentNoteLine subject={title} agent={who.name} status={status} phone={phone} since={control.at} /> : intro.line}>
+          line={intro.fromAi ? <AgentNoteLine subject={title} agent={who.name} status={status} phone={phone} since={control.at} cardId={`escalation:${control.key}:${control.at}`} /> : intro.line}>
           <BoardCard icon={<AlertTriangle aria-hidden="true" />} title={title} label={title} tagTone="warn"
             tag={intro.fromAi ? `Flagged by ${who.name}` : `Sent up by ${firstName(who.name) || who.name}`}>
             <CardRows rows={[["Customer", contact]]} />
@@ -93,7 +93,7 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
     return (
       <div className="bb-route-card" role="group" aria-label="Not sorted yet">
         <BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(at ?? Date.now())}
-          line={<AgentNoteLine subject="Which board?" agent="Felix" status={status} phone={phone} since={at ?? null} />}>
+          line={<AgentNoteLine subject="Which board?" agent="Felix" status={status} phone={phone} since={at ?? null} cardId={`sort:${control.key}`} />}>
           <BoardCard icon={<Hash aria-hidden="true" />} title="Which board?" label="Which board?" tag="Not sorted">
             <CardRows rows={[["From", contact]]} />
             {(said || links) && <CardPanel>{said}{links}</CardPanel>}

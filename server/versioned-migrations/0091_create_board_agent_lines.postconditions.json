@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "table": "board_agent_lines",
+  "columns": [
+    { "name": "id", "columnType": "bigint", "nullable": false, "autoIncrement": true },
+    { "name": "cardKey", "columnType": "varchar(255)", "nullable": false },
+    { "name": "cardKind", "columnType": "varchar(16)", "nullable": false },
+    { "name": "agent", "columnType": "varchar(64)", "nullable": false },
+    { "name": "line", "columnType": "text", "nullable": false },
+    { "name": "cardPostedAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "createdAtMs", "columnType": "bigint unsigned", "nullable": false }
+  ],
+  "indexes": [
+    { "name": "PRIMARY", "columns": ["id"], "unique": true },
+    { "name": "uq_bal_card", "columns": ["cardKey"], "unique": true }
+  ]
+}

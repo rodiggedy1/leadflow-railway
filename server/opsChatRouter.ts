@@ -387,8 +387,8 @@ export const opsChatRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
       return boardRouting.routeFeed(db, input);
     }),
-  // Maya's line (owner, 2026-12-18): a small AI writes the line above each board task card. Read only: it never writes to
-  // the database, changes a task or sends anything; null while the line is being written (the card keeps its usual line).
+  // Maya's line (owner, 2026-12-18): a small AI writes the line above each board task card. It never changes a task or sends
+  // anything; null while the line is being written. Written once and saved in board_agent_lines (owner-approved 2026-12-19).
   boardAgentLine: opsChatProcedure
     .input(z.object({ taskId: z.number().int().positive(), status: z.string(), agent: z.string().trim().min(1).optional() }))
     .query(async ({ input }) => {
@@ -396,7 +396,7 @@ export const opsChatRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
       return boardAgentLine(db, input);
     }),
-  // Card redesign (owner-approved 2026-12-18): every agent's line on every other board card, written by AI (read only).
+  // Card redesign (owner-approved 2026-12-18): every agent's line on every other board card, written by AI once and saved.
   boardCardLine: opsChatProcedure
     .input(z.object({ messageId: z.number().int().positive(), status: z.string(), agent: z.string().trim().min(1) }))
     .query(async ({ input }) => {
@@ -405,9 +405,9 @@ export const opsChatRouter = router({
       return boardCardLine(db, input);
     }),
   // Card redesign (owner-approved 2026-12-18): the line on a board card that has no message of its own (escalations, cards
-  // waiting for a board, lead moments), written by AI from what the card shows (read only).
+  // waiting for a board, lead moments), written by AI once and saved; cardId names the card (owner-approved 2026-12-19).
   boardNoteLine: opsChatProcedure
-    .input(z.object({ subject: z.string().trim().min(1), status: z.string(), agent: z.string().trim().min(1), phone: z.string().trim().nullish(), since: z.number().positive().nullish() }))
+    .input(z.object({ subject: z.string().trim().min(1), status: z.string(), agent: z.string().trim().min(1), phone: z.string().trim().nullish(), since: z.number().positive().nullish(), cardId: z.string().trim().nullish() }))
     .query(async ({ input }) => boardNoteLine(input, await getDb())),
   // Card redesign (owner-approved 2026-12-18): Claim / Take over / Mark done on board cards. Saved inside the card's own
   // message (metadata.boardCard) under the signed-in person's chat name. Never deletes a card, never changes cardStatus,

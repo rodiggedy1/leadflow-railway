@@ -2077,7 +2077,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     const status = [leadMomentLine(moment.reason, moment.lead.name, moment.followUpReason), `Lead: ${moment.lead.name} from ${moment.lead.sourceLabel || "a lead source"} (${chip}).`,
       leadFacts(moment.lead).map(([label, value]) => `${label}: ${value}`).join("; "),
       moment.lead.isBooked ? "They booked." : moment.lead.claimedBy ? `${cardFirstName(moment.lead.claimedBy)} has it.` : "Nobody has it yet."].filter(Boolean).join(" ");
-    return <BoardDelivered name={agent} photo={salesLead?.photo ?? null} time={feedTime(ts)} line={<AgentNoteLine subject={`Lead: ${chip}`} agent={agent} status={status} phone={moment.lead.phone || null} since={ts} />}>
+    return <BoardDelivered name={agent} photo={salesLead?.photo ?? null} time={feedTime(ts)} line={<AgentNoteLine subject={`Lead: ${chip}`} agent={agent} status={status} phone={moment.lead.phone || null} since={ts} cardId={`lead:${moment.lead.id}:${moment.reason}:${ts}`} />}>
       <BoardLeadMoment lead={moment.lead} chip={chip} callable={moment.reason === "missed_call" || moment.reason === "callback_due"}
         onTexts={() => openSmsDrawerFromLead(moment.lead)} onOpen={() => setSelectedLeadDetail(moment.lead)} onClaim={() => claimLeadFromQueue(moment.lead)} />
     </BoardDelivered>;

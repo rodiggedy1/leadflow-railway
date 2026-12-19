@@ -158,9 +158,9 @@ describe("the card label and the read-only rules", () => {
 
   it("the board passes whose conversation and when; the card shows the label", () => {
     const route = read("client/src/baseboard/BoardRouteStrip.tsx");
-    expect(route).toContain("<AgentNoteLine subject={title} agent={who.name} status={status} phone={phone} since={control.at} />");
+    expect(route).toContain("<AgentNoteLine subject={title} agent={who.name} status={status} phone={phone} since={control.at} cardId={`escalation:${control.key}:${control.at}`} />");
     expect(route).toContain("label: slot.label");
-    expect(read("client/src/pages/CommandChatExactLive.tsx")).toContain("phone={moment.lead.phone || null} since={ts} />");
+    expect(read("client/src/pages/CommandChatExactLive.tsx")).toContain("phone={moment.lead.phone || null} since={ts} cardId={`lead:${moment.lead.id}:${moment.reason}:${ts}`} />");
     expect(read("server/opsChatRouter.ts")).toContain("boardNoteLine(input, await getDb())");
   });
 

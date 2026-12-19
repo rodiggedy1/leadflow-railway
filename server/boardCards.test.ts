@@ -163,8 +163,10 @@ describe("the agents write every board card's line (owner: they are AI agents)",
     expect(cardFacts({ id: 1, quickAction: null, body: "Sync check", metadata: null, createdAt: NOW }, "s")).toContain("nobody has taken it yet");
   });
 
-  it("the line modules only ever read", () => {
-    expect(read("server/boardAgentLines.ts")).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/);
+  it("the line modules only read, except saving each new line once in board_agent_lines (owner-approved 2026-12-19)", () => {
+    const source = read("server/boardAgentLines.ts").replace("ON DUPLICATE KEY UPDATE id = id", "");
+    expect(source.match(/\bINSERT INTO (\w+)/g)).toEqual(["INSERT INTO board_agent_lines"]);
+    expect(source).not.toMatch(/\b(UPDATE|DELETE)\b/);
   });
 });
 
@@ -183,7 +185,7 @@ describe("board-only wiring (the old Command Chat page keeps its look and its ×
     expect(page).toContain("<AgentLine messageId={messageId} agent=\"Felix\" status={status} />");
     expect(page).not.toContain("card was declined 😕 I can retry it");
     expect(page).not.toContain("FYI, ${who} just ${what} in Launch27.");
-    expect(route).toContain('<AgentNoteLine subject="Which board?" agent="Felix" status={status} phone={phone} since={at ?? null} />');
+    expect(route).toContain('<AgentNoteLine subject="Which board?" agent="Felix" status={status} phone={phone} since={at ?? null} cardId={`sort:${control.key}`} />');
     expect(route).not.toContain("line={unsortedIntro(name)}");
   });
 

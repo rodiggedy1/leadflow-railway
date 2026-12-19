@@ -380,8 +380,8 @@ describe("migration 0090 and the server", () => {
     const manifest = JSON.parse(read("server/versioned-migrations/manifest.json"));
     const ids = manifest.migrations.map((m: { id: string }) => m.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.at(-1)).toBe("0090_create_conversation_boards");
-    const entry = manifest.migrations.at(-1);
+    expect(ids).toContain("0090_create_conversation_boards");
+    const entry = manifest.migrations.find((m: { id: string }) => m.id === "0090_create_conversation_boards");
     const sqlText = read(`server/versioned-migrations/${entry.sqlFile}`);
     expect(entry).toMatchObject({ mode: "create-table", replayMode: "verified-idempotent", sha256: createHash("sha256").update(sqlText).digest("hex") });
     expect(sqlText).toContain("CREATE TABLE IF NOT EXISTS `conversation_boards`");

@@ -389,7 +389,8 @@ function boardExcerpt(task: CustomerTask) {
  * and the conversation (read only on the server). No line until it's ready; never a line written in code. */
 function BoardAgentLine({ taskId, status, agent }: { taskId: number; status: string; agent: string }) {
   const agentLine = trpc.opsChat.boardAgentLine.useQuery({ taskId, status, agent }, {
-    retry: false, refetchOnWindowFocus: false, staleTime: 60_000,
+    // Written once (owner-approved 2026-12-19): when the card's status changes, the saved line stays on screen.
+    retry: false, refetchOnWindowFocus: false, staleTime: 60_000, placeholderData: (previous) => previous,
     refetchInterval: (query) => (query.state.data?.pending ? 6_000 : false),
   });
   return agentLine.data?.line ? <>{agentLine.data.line}</> : <NoLineYet />;

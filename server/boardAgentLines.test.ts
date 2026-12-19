@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +8,7 @@ vi.mock("@anthropic-ai/sdk", () => ({ default: class { messages = { create }; } 
 
 import { MESSAGES_API_EFFORT, MESSAGES_API_MAX_TOKENS, SESSION_MODEL_ID } from "./instinct/claudeAgentClient";
 import {
-  LINE_INSTRUCTIONS, LINE_SCHEMA, agentInstructions, boardAgentLine, boardNoteLine, lineKey, readLineAnswer,
+  LINE_INSTRUCTIONS, LINE_SCHEMA, agentInstructions, boardAgentLine, boardCardLine, boardNoteLine, cardLineKey, readLineAnswer,
   resetBoardAgentLinesForTests, settleBoardAgentLinesForTests, taskFacts,
 } from "./boardAgentLines";
 
@@ -20,15 +21,27 @@ const task = (extra: any = {}): any => ({ id: 41, version: 1, kind: "claude_cust
   status: "unclaimed", owner: null, claimedAt: null, completedAt: null, completedBy: null, completionNote: null,
   reply: { text: "Thanks Krystle, I'll let Jane know.", status: "sent", providerMessageId: "x" }, activity: [{ action: "created", actor: null, at: 1, note: null }], ...extra });
 
-/** A pretend database: answers the three reads and records every statement it is given. */
-function fakeDb(stored: any, { cleaner = true, history = [] as any[] } = {}) {
+type SavedRow = { cardKey: string; cardKind: string; agent: string; line: string; cardPostedAtMs: number | null; createdAtMs: number };
+/** A pretend database: answers the reads, keeps board_agent_lines like the real table (one row per cardKey, a second insert
+ * for the same card is ignored) and records every statement it is given. `saved` can be shared to act as one database. */
+function fakeDb(stored: any, { cleaner = true, history = [] as any[], saved = new Map<string, SavedRow>(), failSave = false } = {}) {
   const statements: string[] = [];
   const db = {
     statements,
+    saved,
     execute: async (query: any) => {
-      const text = (query?.queryChunks ?? []).map((chunk: any) => (Array.isArray(chunk?.value) ? chunk.value.join("") : "")).join("?");
+      const chunks = query?.queryChunks ?? [];
+      const text = chunks.map((chunk: any) => (Array.isArray(chunk?.value) ? chunk.value.join("") : "")).join("?");
+      const params = chunks.filter((chunk: any) => !(chunk && typeof chunk === "object" && Array.isArray(chunk.value)));
       statements.push(text);
-      if (text.includes("FROM ops_chat_messages")) return [stored ? [{ metadata: JSON.stringify({ taskId: stored.id, task: stored }) }] : []];
+      if (text.includes("INSERT INTO board_agent_lines")) {
+        if (failSave) throw new Error("table missing");
+        const [cardKey, cardKind, agent, line, cardPostedAtMs, createdAtMs] = params;
+        if (!saved.has(cardKey)) saved.set(cardKey, { cardKey, cardKind, agent, line, cardPostedAtMs, createdAtMs });
+        return [{ affectedRows: 1 }];
+      }
+      if (text.includes("FROM board_agent_lines")) { const row = saved.get(params[0]); return [row ? [{ line: row.line }] : []]; }
+      if (text.includes("FROM ops_chat_messages")) return [stored ? [{ id: stored.id, quickAction: "claude_customer_task", body: "", createdAt: new Date(stored.receivedAt), metadata: JSON.stringify({ taskId: stored.id, task: stored }) }] : []];
       if (text.includes("FROM cleaner_profiles")) return [cleaner ? [{ id: 3 }] : []];
       if (text.includes("FROM conversation_sessions")) return [[{ messageHistory: JSON.stringify(history) }]];
       return [[]];
@@ -65,15 +78,87 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(request.messages[0].content).toContain(`What LeadFlow shows right now: ${STATUS}`);
   });
 
-  it("writes the line again when the card changes (claimed, a step done, a new status line)", async () => {
-    create.mockResolvedValue(answer("First version of the line."));
-    let db = fakeDb(task());
+  it("never rewrites the line when the card changes: claimed, a step done, finished, a new status line (owner-approved 2026-12-19)", async () => {
+    create.mockResolvedValue(answer("Krystle's running late for Jane. Can someone let her know?"));
+    const db = fakeDb(task());
     await boardAgentLine(db, { taskId: 41, status: STATUS }); await settleBoardAgentLinesForTests();
-    create.mockResolvedValue(answer("Sam's on it now."));
-    db = fakeDb(task({ status: "claimed", owner: actor("2", "Sam Owner"), claimedAt: NOW }));
-    expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: null, pending: true });
+    create.mockResolvedValue(answer("A second line that must never appear."));
+    const changed = fakeDb(task({ status: "done", owner: actor("2", "Sam Owner"), completedBy: actor("2", "Sam Owner"), claimedAt: NOW, completedAt: NOW,
+      items: [{ id: "i1", title: "Let Jane know", evidenceQuote: "late", completedBy: actor("2", "Sam Owner"), completedAt: NOW }] }), { saved: db.saved });
+    for (const status of [STATUS, "Sam has it.", "Finished by Sam."]) {
+      expect(await boardAgentLine(changed, { taskId: 41, status, agent: "Maya" })).toEqual({ line: "Krystle's running late for Jane. Can someone let her know?", pending: false });
+    }
     await settleBoardAgentLinesForTests();
-    expect((await boardAgentLine(db, { taskId: 41, status: STATUS })).line).toBe("Sam's on it now.");
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(db.saved.size).toBe(1);
+  });
+
+  it("saves the line with its agent, card and the card's own time; a restart or release never writes it again", async () => {
+    create.mockResolvedValue(answer("Krystle's running late for Jane. Can someone let her know?"));
+    const db = fakeDb(task());
+    await boardAgentLine(db, { taskId: 41, status: STATUS, agent: "Maya" }); await settleBoardAgentLinesForTests();
+    expect([...db.saved.values()]).toEqual([{ cardKey: "message:41", cardKind: "task", agent: "Maya", line: "Krystle's running late for Jane. Can someone let her know?",
+      cardPostedAtMs: task().receivedAt, createdAtMs: expect.any(Number) }]);
+    resetBoardAgentLinesForTests(); // the server restarted: nothing in memory
+    expect(await boardAgentLine(db, { taskId: 41, status: "Finished by Sam." })).toEqual({ line: "Krystle's running late for Jane. Can someone let her know?", pending: false });
+    // The same card shown through the general card lookup gets the same saved line.
+    expect(await boardCardLine(db, { messageId: 41, status: "anything", agent: "Maya" })).toEqual({ line: "Krystle's running late for Jane. Can someone let her know?", pending: false });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("a saved line is shown even with no AI key (nothing is asked of the AI)", async () => {
+    const db = fakeDb(task());
+    db.saved.set("message:41", { cardKey: "message:41", cardKind: "task", agent: "Maya", line: "Saved earlier.", cardPostedAtMs: 1, createdAtMs: 2 });
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: "Saved earlier.", pending: false });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("no duplicates: many boards asking at once write one line and save one row", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    create.mockImplementation(async () => { await gate; return answer("One line only."); });
+    const db = fakeDb(task());
+    await Promise.all(Array.from({ length: 6 }, (_, i) => boardAgentLine(db, { taskId: 41, status: `${STATUS} ${i}` })));
+    await Promise.all(Array.from({ length: 6 }, () => boardCardLine(db, { messageId: 41, status: STATUS, agent: "Maya" })));
+    release();
+    await settleBoardAgentLinesForTests();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(db.saved.size).toBe(1);
+    expect(db.statements.filter((statement) => statement.includes("INSERT INTO board_agent_lines"))).toHaveLength(1);
+  });
+
+  it("if another server saved the card's line first, that line is kept and shown (never a second one)", async () => {
+    create.mockResolvedValue(answer("Our late answer."));
+    const db = fakeDb(task());
+    const first = boardAgentLine(db, { taskId: 41, status: STATUS });
+    await first;
+    db.saved.set("message:41", { cardKey: "message:41", cardKind: "task", agent: "Maya", line: "Saved first elsewhere.", cardPostedAtMs: 1, createdAtMs: 2 });
+    await settleBoardAgentLinesForTests();
+    expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: "Saved first elsewhere.", pending: false });
+    expect(db.saved.size).toBe(1);
+  });
+
+  it("if saving fails the line is still shown from memory (the card is never blocked)", async () => {
+    create.mockResolvedValue(answer("Shown anyway."));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = fakeDb(task(), { failSave: true });
+    await boardAgentLine(db, { taskId: 41, status: STATUS }); await settleBoardAgentLinesForTests();
+    expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: "Shown anyway.", pending: false });
+    warn.mockRestore();
+  });
+
+  it("cards with no message of their own are named by the board: one line per card, whatever they show later", async () => {
+    create.mockResolvedValue(answer("Dana asked for a manager about today's cleaning."));
+    const db = fakeDb(null);
+    const card = { subject: "Needs a manager", agent: "Maya", phone: "+13025550111", since: NOW - 60_000, cardId: "escalation:phone:+13025550111:1" };
+    await boardNoteLine({ ...card, status: "First look." }, db); await settleBoardAgentLinesForTests();
+    expect(await boardNoteLine({ ...card, status: "Today's cleaning: Finished." }, db)).toEqual({ line: "Dana asked for a manager about today's cleaning.", pending: false });
+    expect([...db.saved.values()][0]).toMatchObject({ cardKey: "note:escalation:phone:+13025550111:1", cardKind: "note", agent: "Maya", cardPostedAtMs: card.since });
+    // A new escalation is a new card with its own line.
+    create.mockResolvedValue(answer("Dana's back asking for a manager."));
+    await boardNoteLine({ ...card, cardId: "escalation:phone:+13025550111:2", status: "Again." }, db); await settleBoardAgentLinesForTests();
+    expect(db.saved.size).toBe(2);
     expect(create).toHaveBeenCalledTimes(2);
   });
 
@@ -81,7 +166,7 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     create.mockImplementation(async () => { await gate; return answer("Felix has this one covered for now."); });
-    for (let i = 0; i < 8; i += 1) await boardNoteLine({ subject: "Which board?", agent: "Felix", status: `card ${i}` });
+    for (let i = 0; i < 8; i += 1) await boardNoteLine({ subject: "Which board?", agent: "Felix", status: `card ${i}`, cardId: `sort:phone:+1302555010${i}` });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(create).toHaveBeenCalledTimes(8);
     release();
@@ -107,11 +192,12 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("with no AI key it does nothing and the card shows no line (never a fixed line)", async () => {
+  it("with no AI key and nothing saved, the card shows no line (never a fixed line) and only the saved line is looked up", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "");
     const db = fakeDb(task());
     expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: null, pending: false });
-    expect(db.statements).toEqual([]);
+    expect(db.statements).toHaveLength(1);
+    expect(db.statements[0]).toMatch(/^SELECT line FROM board_agent_lines WHERE cardKey = \?+ LIMIT 1$/);
     expect(create).not.toHaveBeenCalled();
   });
 
@@ -132,13 +218,15 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(await boardAgentLine(fakeDb(task({ receivedAt: NOW - 20 * 24 * 60 * 60_000 })), { taskId: 41, status: STATUS })).toEqual({ line: null, pending: true });
   });
 
-  it("only ever reads: no insert, update or delete is sent to the database", async () => {
+  it("the only write is the one saved line in board_agent_lines: tasks, messages and other tables are only read", async () => {
     create.mockResolvedValue(answer("All handled, Jane knows."));
     const db = fakeDb(task(), { history: [{ role: "user", content: "Running late", ts: NOW - 5 * 60_000 }] });
     await boardAgentLine(db, { taskId: 41, status: STATUS }); await settleBoardAgentLinesForTests();
     await boardAgentLine(db, { taskId: 41, status: STATUS });
-    expect(db.statements.length).toBeGreaterThan(0);
-    for (const statement of db.statements) expect(statement.trim()).toMatch(/^SELECT /);
+    const writes = db.statements.filter((statement) => !/^SELECT /.test(statement.trim()));
+    expect(writes).toHaveLength(1);
+    expect(writes[0].trim()).toMatch(/^INSERT INTO board_agent_lines \(cardKey, cardKind, agent, line, cardPostedAtMs, createdAtMs\)/);
+    expect(writes[0]).toContain("ON DUPLICATE KEY UPDATE id = id");
   });
 });
 
@@ -200,12 +288,13 @@ describe("what the AI is given and what is accepted back", () => {
     expect(facts).toMatch(/Them \([^)]+\): Running about 15 min late to the 10am, sorry!\nUs \([^)]+\): Thanks Krystle, I'll let Jane know\.\nThem \([^)]+\): Actually make it 30 minutes/);
   });
 
-  it("the card state key ignores nothing that changes what the line should say", () => {
-    const base = lineKey(task(), STATUS);
-    expect(lineKey(task(), STATUS)).toBe(base);
-    expect(lineKey(task(), `${STATUS} more`)).not.toBe(base);
-    expect(lineKey(task({ status: "done", owner: actor("2", "Sam"), completedBy: actor("2", "Sam") }), STATUS)).not.toBe(base);
-    expect(lineKey(task({ reply: { text: "x", status: "uncertain", providerMessageId: null } }), STATUS)).not.toBe(base);
+  it("a line belongs to its card only, never to what the card shows", () => {
+    expect(cardLineKey("message", 41)).toBe("message:41");
+    expect(cardLineKey("note", "lead:7:replied:123")).toBe("note:lead:7:replied:123");
+    const long = cardLineKey("note", "x".repeat(400));
+    expect(long.length).toBeLessThanOrEqual(255);
+    expect(long).toBe(cardLineKey("note", "x".repeat(400)));
+    expect(read("server/boardAgentLines.ts")).not.toMatch(/export function (lineKey|cardKey|noteKey)\b/);
   });
 
   it("instructions keep the AI honest: first person, only what is marked done, no invented facts", () => {
@@ -231,6 +320,34 @@ describe("where it is wired (display only)", () => {
     for (const page of ["client/src/pages/CommandChat.tsx", "client/src/pages/CommandChatExactLive.tsx"]) {
       try { expect(read(page)).not.toContain("boardAgentLine"); } catch (error: any) { if (error?.code !== "ENOENT") throw error; }
     }
-    expect(read("server/boardAgentLines.ts")).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/);
+    // Owner-approved 2026-12-19: the only write is saving a new line; a saved line is never updated or deleted.
+    const source = read("server/boardAgentLines.ts").replace("ON DUPLICATE KEY UPDATE id = id", "");
+    expect(source.match(/\bINSERT INTO (\w+)/g)).toEqual(["INSERT INTO board_agent_lines"]);
+    expect(source).not.toMatch(/\b(UPDATE|DELETE)\b/);
+  });
+});
+
+describe("migration 0091: the saved lines table (owner-approved 2026-12-19)", () => {
+  it("adds one new table and changes nothing else, registered last in the manifest with its checksum and postconditions", () => {
+    const manifest = JSON.parse(read("server/versioned-migrations/manifest.json"));
+    const ids = manifest.migrations.map((m: { id: string }) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.at(-1)).toBe("0091_create_board_agent_lines");
+    const entry = manifest.migrations.at(-1);
+    const sqlText = read(`server/versioned-migrations/${entry.sqlFile}`);
+    expect(entry).toMatchObject({ mode: "create-table", replayMode: "verified-idempotent", sha256: createHash("sha256").update(sqlText).digest("hex") });
+    expect(sqlText).toContain("CREATE TABLE IF NOT EXISTS `board_agent_lines`");
+    expect((sqlText.match(/CREATE TABLE/g) ?? []).length).toBe(1);
+    expect(sqlText).not.toMatch(/\b(DROP|ALTER|DELETE|UPDATE|INSERT)\b/i);
+    const post = JSON.parse(read(`server/versioned-migrations/${entry.postconditionsFile}`));
+    expect(post.table).toBe("board_agent_lines");
+    for (const column of post.columns) expect(sqlText, column.name).toContain(`${column.name} `);
+    expect(post.columns.map((column: { name: string }) => column.name)).toEqual(["id", "cardKey", "cardKind", "agent", "line", "cardPostedAtMs", "createdAtMs"]);
+    expect(post.indexes.map((index: { name: string }) => index.name)).toEqual(["PRIMARY", "uq_bal_card"]);
+  });
+
+  it("no new scheduled job: lines are written when a board shows the card", () => {
+    expect(read("server/internalCron.ts")).not.toContain("boardAgentLines");
+    expect(read("server/internalCron.ts")).not.toContain("board_agent_lines");
   });
 });
