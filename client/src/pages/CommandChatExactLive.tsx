@@ -2716,6 +2716,8 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   const mine = message.from === callerName;
   const team = message.role === "agent" && !mine;
   const system = message.role === "system";
+  // Every post by an AI agent shows their picture (owner, 2026-12-19; .claude/skills/agent-posts).
+  photoUrl = aiPostPhoto(message) ?? photoUrl;
   const media = mediaUrls(message.mediaUrl);
   const photos = media.filter((url) => !isChatFileUrl(url));
   const files = media.filter(isChatFileUrl);
@@ -2867,6 +2869,12 @@ function BoardAlertCard({ messageId, metadata, alert, body }: { messageId: numbe
     </CardPanel>
     <ClaimFoot claim={claim} />
   </BoardCard>;
+}
+
+/** A post by an AI teammate (Maya or a board teammate): their picture, else null (a person's own message; staff post as
+ * "agent" too). Owner, 2026-12-19: "any postings by agents has their picture" (.claude/skills/agent-posts). */
+function aiPostPhoto(message: { from: string; role?: string | null }): string | null {
+  return message.role === "agent" ? teammatePhoto(message.from) : null;
 }
 
 /** Card redesign (owner-approved 2026-12-18): an AI teammate's photo by name (Madison uses Maya's), else the staff photo. */
@@ -3132,7 +3140,7 @@ function ThreadPanel({ thread, callerName, draft, pending, photoMap, onDraft, on
     const url = await upload(file, extras.threadMedia);
     if (url) extras.setThreadMedia((current) => [...current, url]);
   };
-  return <section className="ccc-live-thread-panel" aria-label="Command thread"><header><div><MessageSquare /><span><strong>Thread</strong><small>Command discussion</small></span></div><button type="button" aria-label="Close command thread" onClick={onClose}><X /></button></header><div className="ccc-live-thread-messages">{!thread?.parent ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading thread…</div> : <><LiveThreadEntry entry={thread.parent} mine={thread.parent.from === callerName} photo={photoMap[thread.parent.from] ?? null} root />{thread.replies.map((entry) => <LiveThreadEntry entry={entry} key={entry.id} mine={entry.from === callerName} photo={photoMap[entry.from] ?? null} />)}</>}</div><TypingLine typers={typers} /><footer className="ccc-live-dm-composer ccc-live-thread-composer">{mention.suggestions.length > 0 && <div className="ccc-live-mention-picker ccc-live-thread-mention-picker" role="listbox" aria-label="Mention a team member">{mention.suggestions.map((name) => <button type="button" role="option" aria-selected={false} key={name} onMouseDown={(event) => { event.preventDefault(); pickMention(name); }}>@{name}</button>)}</div>}{extras.threadMedia.length > 0 && <div className="ccc-live-attachments">{extras.threadMedia.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => extras.setThreadMedia((current) => current.filter((item) => item !== url))} />)}</div>}<button type="button" className="ccc-live-dm-attach" aria-label="Attach photo or file" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><textarea ref={textareaRef} value={draft} onChange={(event) => { onDraft(event.target.value); setCaret(event.target.selectionStart ?? event.target.value.length); typing.typed(); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (mention.suggestions.length) pickMention(mention.suggestions[0]); else send(); } }} placeholder="Reply in thread…" /><button type="button" aria-label="Send thread reply" disabled={(!draft.trim() && !extras.threadMedia.length) || pending} onClick={send}>{pending ? <Loader2 className="animate-spin" /> : <Send />}</button><input ref={fileRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void attach(file); }} /></footer></section>;
+  return <section className="ccc-live-thread-panel" aria-label="Command thread"><header><div><MessageSquare /><span><strong>Thread</strong><small>Command discussion</small></span></div><button type="button" aria-label="Close command thread" onClick={onClose}><X /></button></header><div className="ccc-live-thread-messages">{!thread?.parent ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading thread…</div> : <><LiveThreadEntry entry={thread.parent} mine={thread.parent.from === callerName} photo={aiPostPhoto(thread.parent) ?? photoMap[thread.parent.from] ?? null} root />{thread.replies.map((entry) => <LiveThreadEntry entry={entry} key={entry.id} mine={entry.from === callerName} photo={aiPostPhoto(entry) ?? photoMap[entry.from] ?? null} />)}</>}</div><TypingLine typers={typers} /><footer className="ccc-live-dm-composer ccc-live-thread-composer">{mention.suggestions.length > 0 && <div className="ccc-live-mention-picker ccc-live-thread-mention-picker" role="listbox" aria-label="Mention a team member">{mention.suggestions.map((name) => <button type="button" role="option" aria-selected={false} key={name} onMouseDown={(event) => { event.preventDefault(); pickMention(name); }}>@{name}</button>)}</div>}{extras.threadMedia.length > 0 && <div className="ccc-live-attachments">{extras.threadMedia.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => extras.setThreadMedia((current) => current.filter((item) => item !== url))} />)}</div>}<button type="button" className="ccc-live-dm-attach" aria-label="Attach photo or file" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><textarea ref={textareaRef} value={draft} onChange={(event) => { onDraft(event.target.value); setCaret(event.target.selectionStart ?? event.target.value.length); typing.typed(); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (mention.suggestions.length) pickMention(mention.suggestions[0]); else send(); } }} placeholder="Reply in thread…" /><button type="button" aria-label="Send thread reply" disabled={(!draft.trim() && !extras.threadMedia.length) || pending} onClick={send}>{pending ? <Loader2 className="animate-spin" /> : <Send />}</button><input ref={fileRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void attach(file); }} /></footer></section>;
 }
 
 function SmsInboxRow({ conversation, onOpen }: { conversation: SmsInboxConversation; onOpen: () => void }) {
@@ -3222,6 +3230,8 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
     if (!isPlainChatMessage(previous.message) || !isPlainChatMessage(entry.message)) continue;
     // A teammate's call result always shows their name and picture (owner, 2026-12-19: "their regular message format with the picture").
     if (agentCallFromMetadata(entry.message.metadata)) continue;
+    // So does every other post by an AI agent (owner, 2026-12-19: "any postings by agents has their picture"; .claude/skills/agent-posts).
+    if (aiPostPhoto(entry.message)) continue;
     if (groupsWithPrevious(previous.message, entry.message)) groupedIds.add(entry.message.id);
   }
   const now = Date.now();
