@@ -24,7 +24,7 @@ vi.mock("./instinct/salesAgent/booking", () => ({ createSalesAgentBooker: (_db: 
 vi.mock("./bookingPaymentLink", () => ({ createPaymentLink: fakes.createLink, sendPaymentLink: fakes.sendLink }));
 vi.mock("./bookingNotesService", () => ({ addOfficeNote: fakes.note }));
 
-import { createMayaTools, MAYA_ACTOR } from "./maya/tools";
+import { createMayaTools, MAYA_ACTOR, teammateIdentity } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
 
 const message: ChatRow = { id: 77, channel: "command", cleanerJobId: null, dmThread: null, authorName: "Jo", authorRole: "office",
@@ -224,5 +224,52 @@ describe("Maya's texts show her name and picture in the customer conversation (o
   it("the conversation panel always has Maya's picture, on every board", () => {
     expect(live).toContain("const smsPhotoMap = useMemo(() => ({ ...photoMap, ...Object.fromEntries(COMMAND_AI_TEAM.map((member) => [member.name, member.photo])) }), [photoMap]);");
     expect(live).toMatch(/<SmsConversationDrawer [^>]*photoMap=\{smsPhotoMap\}/);
+  });
+});
+
+// Owner, 2026-12-19: "give each agent maya's skills as a baseline and us the ability to @ the agents that are showing on
+// that board". A board teammate uses the same tools; what they do carries their own name.
+describe("a board teammate's tools: the same as Maya's, under their own name", () => {
+  const sales: ChatRow = { ...message, id: 78, channel: "sales", body: "@Rafael move Dana Reyes's Friday cleaning to Monday please" };
+  const rafael = { name: "Rafael", channel: "sales", place: "the Sales board" };
+  const rafaelTools = () => createMayaTools(db, sales, { nowMs: () => Date.parse("2026-12-19T15:00:00Z"), teammate: rafael });
+
+  it("who they are on records: Maya stays Maya everywhere; others get their own name and source ids", () => {
+    expect(teammateIdentity()).toEqual({ actor: { ...MAYA_ACTOR }, sourcePrefix: "maya-chat:" });
+    expect(teammateIdentity({ name: "Maya", channel: "command" })).toEqual({ actor: { ...MAYA_ACTOR }, sourcePrefix: "maya-chat:" });
+    expect(teammateIdentity({ name: "Maya", channel: "same-day-operations" })).toEqual({ actor: { ...MAYA_ACTOR }, sourcePrefix: "maya-chat:" });
+    expect(teammateIdentity({ name: "Rafael", channel: "sales" })).toEqual({ actor: { id: "rafael-ai", name: "Rafael" }, sourcePrefix: "board-ai:rafael:" });
+  });
+  it("has exactly Maya's tools", async () => {
+    expect((await rafaelTools()).definitions.map((tool) => tool.name)).toEqual((await tools()).definitions.map((tool) => tool.name));
+  });
+  it("texts a customer as themself", async () => {
+    const { run } = await rafaelTools();
+    await run("text_customer", { phone: "(202) 555-0101", text: "Hi Dana!" });
+    expect(fakes.append).toHaveBeenCalledWith(expect.objectContaining({ recipientPhone: "+12025550101", senderName: "Rafael" }));
+  });
+  it("a booking change names the board and the teammate", async () => {
+    fakes.createTask.mockResolvedValue(900);
+    fakes.taskRow.mockResolvedValue({});
+    fakes.parseTask.mockReturnValue({ id: 900, reply: { status: "prepared" } });
+    fakes.attach.mockResolvedValue(true);
+    fakes.autopilot.mockResolvedValue("resolved");
+    fakes.view.mockResolvedValue({ record: { autopilot: { done: ["Moved."], remaining: [] } } });
+    const { run } = await rafaelTools();
+    await run("change_booking", { phone: "2025550101", title: "Move", bookingAction: { type: "reschedule_visit", visitDate: "2026-12-25", newDate: "2026-12-28", newTime: null, evidenceQuote: "x" } });
+    const [, identity] = fakes.createTask.mock.calls[0];
+    expect(identity.sourceText).toBe(`Jo in the Sales board: ${sales.body}`);
+    expect(identity.sourceMessageId).toBe("board-ai:rafael:78:booking:1");
+    expect(fakes.autopilot.mock.calls[0][2].senderName).toBe("Rafael");
+  });
+  it("tasks and notes are done as them", async () => {
+    const task = { id: 5, title: "t", status: "unclaimed", owner: null, items: [] };
+    fakes.store.get.mockResolvedValue(task);
+    fakes.store.completeTask.mockResolvedValue({ ...task, status: "done" });
+    const { run } = await rafaelTools();
+    await run("complete_task", { taskId: 5 });
+    expect(fakes.store.claimTask).toHaveBeenCalledWith(5, { id: "rafael-ai", name: "Rafael" });
+    await run("add_note", { bookingId: 44, text: "Gate code 1234" });
+    expect(fakes.note).toHaveBeenCalledWith(tx, { bookingId: 44, text: "Gate code 1234", actor: { id: "rafael-ai", name: "Rafael" } });
   });
 });

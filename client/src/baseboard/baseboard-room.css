@@ -4,6 +4,8 @@
 .bb-root .bb-roomfaces { display: flex; align-items: center; gap: 10px; }
 .bb-root .bb-roomface { display: block; width: 84px; height: 84px; padding: 3px; box-sizing: border-box; border: 1px solid #e9e9e6; border-radius: 25px; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.035); }
 .bb-root .bb-roomface img { display: block; width: 100%; height: 100%; border-radius: 21px; object-fit: cover; }
+/* Click a teammate to ask them (owner, 2026-12-19): the face is a plain button, same look. */
+.bb-root .bb-roomface > button { display: block; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: none; cursor: pointer; }
 
 .bb-root .bb-roomstream { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 14px 30px 18px; border-top: 1px solid #ecece9; margin-top: 8px; }
 .bb-root .bb-roomnote { margin: 24px auto; color: #777777; font-size: 14px; text-align: center; }

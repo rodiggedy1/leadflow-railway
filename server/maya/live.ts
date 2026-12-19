@@ -3,20 +3,21 @@
  * effort and token limit), Instinct's reading rules and company knowledge, the live chat update and phone notification.
  * Started in the background after a Command Chat message is saved; never throws.
  */
-import { answerAsMaya, MAYA_INSTRUCTIONS, mayaSwitchOn, type MayaDeps } from "./chat";
+import { answerAsMaya, MAYA_TEAMMATE, mayaSwitchOn, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
 import { createMayaTools } from "./tools";
 
-/** Maya's instructions: her own, then how to read Instinct's records and Instinct's rules, then the company knowledge. */
-export async function mayaSystemPrompt(): Promise<string> {
-  const [{ AGENT_CONTEXT_INSTRUCTIONS, instinctReadingRules, instinctKnowledge }, rules] = await Promise.all([
-    import("../boardAgentContext"), import("../instinct/smsBookingQuoteGeneration")]);
+/** Maya's instructions (or a board teammate's: Maya's with their own name, job, chat and voice), then how to read
+ * Instinct's records and Instinct's rules, then the company knowledge. */
+export async function mayaSystemPrompt(teammate: Teammate = MAYA_TEAMMATE): Promise<string> {
+  const [{ AGENT_CONTEXT_INSTRUCTIONS, instinctReadingRules, instinctKnowledge }, rules, { AGENT_PERSONAS }] = await Promise.all([
+    import("../boardAgentContext"), import("../instinct/smsBookingQuoteGeneration"), import("../boardAgentLines")]);
   const [readingRules, knowledge] = await Promise.all([instinctReadingRules(null), instinctKnowledge().catch(() => null)]);
   return [
-    MAYA_INSTRUCTIONS, "",
+    teammateInstructions(teammate, AGENT_PERSONAS[teammate.name] ?? null), "",
     "=== CUSTOMER RECORDS (read_customer) ===",
     AGENT_CONTEXT_INSTRUCTIONS,
     "", "=== HOW INSTINCT READS THESE RECORDS AND MAKES BOOKING CHANGES ===",
-    "Read a customer's records the same way Instinct does. Where these rules talk about the CURRENT incomingMessage, for you that is the team's request in Command Chat. Where they describe bookingAction, that is the format of your change_booking tool's bookingAction; replyText, task and the other answer fields are Instinct's, not yours: you act with your tools and answer the team in the chat.",
+    `Read a customer's records the same way Instinct does. Where these rules talk about the CURRENT incomingMessage, for you that is the team's request in ${teammate.place}. Where they describe bookingAction, that is the format of your change_booking tool's bookingAction; replyText, task and the other answer fields are Instinct's, not yours: you act with your tools and answer the team in the chat.`,
     readingRules,
     "", rules.SMS_BOOK_AGAIN_INSTRUCTIONS,
     ...(knowledge ? ["", "=== COMPANY KNOWLEDGE AND HOW INSTINCT WRITES TO CUSTOMERS ===",
@@ -25,7 +26,8 @@ export async function mayaSystemPrompt(): Promise<string> {
   ].join("\n");
 }
 
-/** Called after a Command Chat message is saved (opsChat.sendMessage). */
+/** Called after a Command Chat or board message is saved (opsChat.sendMessage): Maya in Command Chat, a board's AI
+ * teammates on their board. */
 export async function answerCommandMessage(messageId: number): Promise<void> {
   try {
     const [{ getDb }, { createSalesAgentClient, SALES_AGENT_MODEL }, { broadcastOpsUpdate }, { sendPushToAll }] = await Promise.all([
@@ -40,8 +42,8 @@ export async function answerCommandMessage(messageId: number): Promise<void> {
         return createSalesAgentClient(apiKey);
       },
       model: SALES_AGENT_MODEL,
-      system: mayaSystemPrompt,
-      tools: (message) => createMayaTools(db, message),
+      system: (teammate) => mayaSystemPrompt(teammate),
+      tools: (message, teammate) => createMayaTools(db, message, { teammate }),
       broadcast: (event, data) => broadcastOpsUpdate(event as never, data as never),
       push: (input) => sendPushToAll(input as never),
     };

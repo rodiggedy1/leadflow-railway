@@ -206,11 +206,11 @@ export function MayaSwitchLive() {
   const state = trpc.settings.mayaSwitch.useQuery(undefined, { retry: false });
   const save = trpc.settings.setMayaSwitch.useMutation({ onSettled: () => void utils.settings.mayaSwitch.invalidate() });
   const enabled = state.data?.enabled ?? true;
-  return <section className="settings-card" aria-label="Maya in Command Chat"><header><div><span>Automation</span><h2>Maya in Command Chat</h2>
-    <p>On: when anyone tags @Maya in Command Chat (or replies to her), Maya answers and does what was asked: looks things up, texts customers, changes or books cleanings, sends payment links, starts Get ETA, handles tasks and adds notes. She never charges cards or gives refunds. Off: tagging her does nothing.</p></div></header>
+  return <section className="settings-card" aria-label="Maya and the board teammates"><header><div><span>Automation</span><h2>Maya and the board teammates</h2>
+    <p>On: when anyone tags @Maya in Command Chat, or one of a board's AI teammates on that board (or replies to them), they answer and do what was asked: look things up, text customers, change or book cleanings, send payment links, start Get ETA, handle tasks and add notes. They never charge cards or give refunds. Off: tagging them does nothing.</p></div></header>
     <div className="settings-live-fields">{state.isLoading ? <Loader2 className="settings-live-loader animate-spin" />
       : state.isError ? <div className="settings-live-empty">Only admin staff can view or change this setting.</div>
-      : <article className="settings-live-field"><div><b>AI: Maya answers in Command Chat</b><p>On unless you turn it off. Takes effect from the next message.</p></div>
+      : <article className="settings-live-field"><div><b>AI: Maya and the board teammates answer in chat</b><p>On unless you turn it off. Takes effect from the next message.</p></div>
         <button type="button" className={`settings-toggle ${enabled ? "is-on" : ""}`} disabled={save.isPending} aria-pressed={enabled}
           onClick={() => save.mutate({ enabled: !enabled })}>{enabled ? <ToggleRight size={29} /> : <ToggleLeft size={29} />}<span>{enabled ? "Enabled" : "Disabled"}</span></button></article>}
       {save.error && <small role="alert">{save.error.message}</small>}</div>

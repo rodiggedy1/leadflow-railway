@@ -375,12 +375,13 @@ const DEFAULT_SETTINGS = [
     description: "On: texts from new customers (no LeadFlow or Launch27 booking, no customer account, not a team member) are answered by the new AI salesperson: prices, questions, booking and the payment link. Everyone else, and anyone the AI is paused for, stays with the existing AI. Off: the existing AI answers everyone, as before.",
     fieldType: "toggle",
   },
-  // Maya in Command Chat (owner-approved 2026-12-19): ON unless staff turn it off.
+  // Maya in Command Chat (owner-approved 2026-12-19), and each board's AI teammates on their board (2026-12-19): ON unless
+  // staff turn it off.
   {
     key: "mayaCommandChat",
     value: "true",
-    label: "AI: Maya answers in Command Chat",
-    description: "On: when anyone tags @Maya in Command Chat (or replies to her), Maya answers and does what was asked: looks things up, texts customers, changes or books cleanings, sends payment links, starts Get ETA, handles tasks and adds notes. She never charges cards or gives refunds. Off: tagging her does nothing.",
+    label: "AI: Maya and the board teammates answer in chat",
+    description: "On: when anyone tags @Maya in Command Chat, or one of a board's AI teammates on that board (or replies to them), they answer and do what was asked: look things up, text customers, change or book cleanings, send payment links, start Get ETA, handle tasks and add notes. They never charge cards or give refunds. Off: tagging them does nothing.",
     fieldType: "toggle",
   },
   // Rolling native recurring visits (owner-approved 2026-11-30): off until the owner turns it on.

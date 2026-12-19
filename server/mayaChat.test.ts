@@ -132,11 +132,12 @@ describe("Maya in Command Chat: wiring", () => {
     const send = router.slice(router.indexOf("sendMessage: opsChatProcedure"), router.indexOf("return { success: true, messageId: newMessageId"));
     expect(send).toContain('void import("./maya/live").then((maya) => maya.answerCommandMessage(newMessageId))');
     expect(send.indexOf("maya.answerCommandMessage")).toBeGreaterThan(send.indexOf("db.insert(opsChatMessages)"));
-    expect(send).toMatch(/input\.channel === "command" && !input\.cleanerJobId/);
+    expect(send).toContain('const aiChat = input.channel === "command" || (boardRooms.BOARD_ROOM_KEYS as readonly string[]).includes(input.channel ?? "");');
+    expect(send).toMatch(/if \(aiChat && !input\.cleanerJobId && input\.authorRole !== "system"/);
   });
   it("her replies are ordinary chat messages from Maya; the failure note is a system note", () => {
-    expect(chat).toContain('authorName: MAYA_NAME, authorRole: "agent", body');
-    expect(chat).toContain('authorName: MAYA_NAME, authorRole: "system", body: MAYA_FAILED_TEXT, quickAction: MAYA_FAILED_ACTION');
+    expect(chat).toContain('channel, authorName: teammate.name, authorRole: "agent", body');
+    expect(chat).toContain('channel: teammate.channel, authorName: teammate.name, authorRole: "system", body: failedText(teammate), quickAction: MAYA_FAILED_ACTION');
     expect(team).toContain('export const MAYA_FAILED_ACTION = "maya_failed";');
   });
   it("the board shows her photo on her messages and the failure note as a small grey note", () => {

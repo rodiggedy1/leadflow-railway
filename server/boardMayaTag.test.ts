@@ -42,8 +42,9 @@ describe("who can be tagged", () => {
 });
 
 describe("where Maya shows", () => {
-  it("only on the Command Chat board: not on department boards, not on the old Command Chat page", () => {
-    expect(page).toContain("const commandAiTeam = boardKey === COMMAND_BOARD_KEY && !roomChannel ? COMMAND_AI_TEAM : NO_AI_TEAM;");
+  // Owner, 2026-12-19: each board tags its own three AI teammates; Maya stays on Command Chat only.
+  it("Maya on the Command Chat board, each board's own teammates on that board, none on the old Command Chat page", () => {
+    expect(page).toContain("const commandAiTeam: readonly AiTeammate[] = roomChannel ? boardTeam(roomChannel) : boardKey === COMMAND_BOARD_KEY ? COMMAND_AI_TEAM : NO_AI_TEAM;");
     expect(page).toContain("aiTeam={commandAiTeam}");
   });
 
@@ -60,8 +61,8 @@ describe("where Maya shows", () => {
     expect(page).toContain("const prefix = `@${mentionRequest.name} `;");
   });
 
-  it("@Maya is shown blue in messages on Command Chat", () => {
-    expect(page).toContain("...(boardKey === COMMAND_BOARD_KEY ? COMMAND_AI_TEAM.map((member) => member.name) : [])");
+  it("@Maya (and on a board, its teammates) is shown blue in messages", () => {
+    expect(page).toContain("...commandAiTeam.map((member) => member.name)");
   });
 });
 

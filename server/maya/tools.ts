@@ -13,7 +13,7 @@
  * No card charges or refunds (owner-approved recommendation 4): there is no tool for them.
  */
 import type Anthropic from "@anthropic-ai/sdk";
-import type { ChatRow, MayaToolResult, MayaToolRunner } from "./chat";
+import type { ChatRow, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -75,11 +75,22 @@ const done = (tool: string, output: unknown, summary: string): MayaToolResult =>
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const positive = (value: unknown) => { const n = Number(value); return Number.isSafeInteger(n) && n > 0 ? n : null; };
 
-export type MayaToolDeps = { nowMs?: () => number };
+/** `teammate`: who uses the tools (Maya unless given): their name is on tasks, notes, texts and booking records. */
+export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "name" | "channel" | "place"> };
+
+/** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
+ * board teammate's carries their name, so two teammates answering one message never share a source id). */
+export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> | null): { actor: { id: string; name: string }; sourcePrefix: string } {
+  if (!teammate || teammate.name === MAYA_ACTOR.name) return { actor: { ...MAYA_ACTOR }, sourcePrefix: MAYA_SOURCE_PREFIX };
+  const slug = teammate.name.toLowerCase().replace(/[^a-z]/g, "");
+  return { actor: { id: `${slug}-ai`, name: teammate.name }, sourcePrefix: `board-ai:${slug}:` };
+}
 
 /** The tools for one Command Chat message: the definitions and the runner. */
 export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner }> {
   const now = deps.nowMs ?? Date.now;
+  const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
+  const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
   // The salesperson's own schemas for its price and booking tools (the booking without its customer-agreement check:
   // here the team asked for the booking).
   const { SALES_AGENT_TOOLS } = await import("../instinct/salesAgent/tools");
@@ -89,7 +100,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const booking = { ...prepare, type: "object", properties: { phone: phoneProp, ...properties }, required: ["phone", ...(prepare.required ?? []).filter((key) => key !== "customer_agreement")] };
   const definitions = mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price);
   let sequence = 0;
-  const request = `${message.authorName} in Command Chat: ${message.body}`.slice(0, 2000);
+  const request = `${message.authorName} in ${place}: ${message.body}`.slice(0, 2000);
 
   async function phoneOf(raw: unknown): Promise<string | null> {
     const { normalizePhone } = await import("../utils/phone");
@@ -102,7 +113,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       import("../instinct/callInstinctParity"), import("../_core/env"), import("../instinct/etaRequest")]);
     const session = await callerSession(db, phone, false);
     const at = now();
-    return { sessionId: session.id, providerMessageId: `${MAYA_SOURCE_PREFIX}${message.id}:${purpose}:${++sequence}`.slice(0, 120), fromPhone: phone,
+    return { sessionId: session.id, providerMessageId: `${sourcePrefix}${message.id}:${purpose}:${++sequence}`.slice(0, 120), fromPhone: phone,
       receivingPhoneNumberId: ENV.openPhoneCsNumberId, receivingPhoneNumber: CS_LINE_NUMBER, inboundText: request,
       createdAt: at, receivedAt: at, customerName: session.name, historyHash: "" };
   }
@@ -112,7 +123,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       import("../openphone"), import("../_core/env"), import("../sms/appendCsOutboundMessage")]);
     const result = await sendSms({ to: phone, content: body, fromNumberId: ENV.openPhoneCsNumberId || undefined });
     if (!result.success) return { ok: false, error: `The text was not sent (${result.error ?? "unknown error"}).` };
-    await appendCsOutboundMessage({ db, recipientPhone: phone, ...(name ? { recipientName: name } : {}), message: body, senderName: MAYA_ACTOR.name,
+    await appendCsOutboundMessage({ db, recipientPhone: phone, ...(name ? { recipientName: name } : {}), message: body, senderName: ACTOR.name,
       ...(result.messageId ? { openPhoneMessageId: result.messageId } : {}) });
     return { ok: true, messageId: result.messageId ?? null };
   }
@@ -120,7 +131,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   /** A text already sent by another existing sender, added to the conversation as Maya. */
   async function recordAsMaya(phone: string, body: string, messageId: string | null) {
     const { appendCsOutboundMessage } = await import("../sms/appendCsOutboundMessage");
-    await appendCsOutboundMessage({ db, recipientPhone: phone, message: body, senderName: MAYA_ACTOR.name, ...(messageId ? { openPhoneMessageId: messageId } : {}) });
+    await appendCsOutboundMessage({ db, recipientPhone: phone, message: body, senderName: ACTOR.name, ...(messageId ? { openPhoneMessageId: messageId } : {}) });
   }
 
   async function tasksStore() {
@@ -212,7 +223,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
         if (!attached) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
         // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
-        const outcome = await runBookingAutopilot(db, taskId, { readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: MAYA_ACTOR.name });
+        const outcome = await runBookingAutopilot(db, taskId, { readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: ACTOR.name });
         const view = await getBookingActionView(db, taskId).catch(() => null);
         const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
         const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [] };
@@ -256,7 +267,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const { startInstinctEtaRequest } = await import("../instinct/etaRequest");
         // The team asked for it, so a pause on Instinct for this customer doesn't stop it.
         const textCustomer = input.textCustomer === true;
-        const outcome = await startInstinctEtaRequest(db, await binding(phone, "eta"), { isPaused: async () => false, ...(textCustomer ? {} : { agentName: MAYA_ACTOR.name }) });
+        const outcome = await startInstinctEtaRequest(db, await binding(phone, "eta"), { isPaused: async () => false, ...(textCustomer ? {} : { agentName: ACTOR.name }) });
         const ok = ["asked", "asked_again", "already_asked", "not_needed"].includes(outcome);
         const meaning: Record<string, string> = { asked: textCustomer ? "The team was texted for their ETA; the customer gets it when they answer." : "The team was texted for their ETA; their answer goes on the Get ETA card (the customer isn't texted).", asked_again: "The team was asked again.",
           already_asked: "The team was already asked and we're waiting for them.", not_needed: "An update already came in; nothing to ask.",
@@ -278,14 +289,14 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       case "claim_task": {
         const id = positive(input.taskId);
         if (!id) return fail(name, "Give the task id.");
-        const task = await (await tasksStore()).claimTask(id, { ...MAYA_ACTOR });
+        const task = await (await tasksStore()).claimTask(id, { ...ACTOR });
         return done(name, { task: taskSummary(task as never) }, `Claimed task #${id}`);
       }
       case "complete_task_item": {
         const id = positive(input.taskId);
         const itemId = text(input.itemId);
         if (!id || !itemId) return fail(name, "Give the task id and the item id.");
-        const task = await (await tasksStore()).completeItem(id, itemId, { ...MAYA_ACTOR });
+        const task = await (await tasksStore()).completeItem(id, itemId, { ...ACTOR });
         return done(name, { task: taskSummary(task as never) }, `Ticked ${itemId} on task #${id}`);
       }
       case "complete_task": {
@@ -295,9 +306,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const current = await store.get(id);
         if (!current) return fail(name, `Task #${id} not found.`);
         if (current.status === "done") return done(name, { task: taskSummary(current as never) }, `Task #${id} was already done`);
-        if (current.owner && current.owner.id !== MAYA_ACTOR.id) return fail(name, `Task #${id} is claimed by ${current.owner.name}; only they can mark it done.`);
-        if (!current.owner) await store.claimTask(id, { ...MAYA_ACTOR });
-        const task = await store.completeTask(id, text(input.note) || undefined, { ...MAYA_ACTOR });
+        if (current.owner && current.owner.id !== ACTOR.id) return fail(name, `Task #${id} is claimed by ${current.owner.name}; only they can mark it done.`);
+        if (!current.owner) await store.claimTask(id, { ...ACTOR });
+        const task = await store.completeTask(id, text(input.note) || undefined, { ...ACTOR });
         return done(name, { task: taskSummary(task as never) }, `Marked task #${id} done`);
       }
       case "add_note": {
@@ -305,7 +316,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const note = text(input.text);
         if (!bookingId || !note) return fail(name, "Give the booking id and the note.");
         const { addOfficeNote } = await import("../bookingNotesService");
-        await db.transaction(async (tx: Db) => addOfficeNote(tx, { bookingId, text: note, actor: { ...MAYA_ACTOR } }));
+        await db.transaction(async (tx: Db) => addOfficeNote(tx, { bookingId, text: note, actor: { ...ACTOR } }));
         return done(name, { saved: true }, `Added a note to booking ${bookingId}: "${note.slice(0, 120)}"`);
       }
       default:

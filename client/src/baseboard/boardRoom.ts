@@ -2,6 +2,7 @@
 // board. you can keep maya felix and mabel for same day operations". Pure helpers (no React) shared by the board page,
 // the sidebar and the tests.
 import { BB_BOARDS } from "./shellModel";
+import { BOARD_TEAM_ROSTER } from "@shared/boardTeams";
 import maya from "@/assets/baseboard-home/maya.jpg";
 import felix from "@/assets/baseboard-home/felix.jpg";
 import mabel from "@/assets/baseboard-home/mabel.jpg";
@@ -24,22 +25,19 @@ import arjun from "@/assets/board-bots/arjun.jpg";
 import nia from "@/assets/board-bots/nia.jpg";
 
 export type RoomBot = { name: string; role: string; photo: string };
-const bot = (name: string, photo: string, role: string): RoomBot => ({ name, role, photo });
+
+const PHOTOS: Record<string, string> = { Vivian: vivian, Desmond: desmond, Leela: leela, Maya: maya, Felix: felix, Mabel: mabel,
+  Rafael: rafael, Scarlett: scarlett, Bloom: bloom, Marcus: marcus, Diego: diego, Zuri: zuri, Elena: elena, Arjun: arjun, Sofia: sofia,
+  Grant: grant, Kai: kai, Amara: amara, Nia: nia };
 
 /**
- * Each board's three AI teammates, shown at the top of the board and in the sidebar. There are 16 pictures for 21
+ * Each board's three AI teammates, shown at the top of the board and in the sidebar. The names and jobs are shared with
+ * the server (shared/boardTeams.ts), where each answers when tagged on their own board. There are 16 pictures for 21
  * places, so five appear on a second board with an extra role ("when you run out you can give them extra roles").
  */
-export const BOARD_TEAMS: Record<string, readonly [RoomBot, RoomBot, RoomBot]> = {
-  "announcements": [bot("Vivian", vivian, "Company updates"), bot("Desmond", desmond, "Operations news"), bot("Leela", leela, "Team news")],
-  "same-day-operations": [bot("Maya", maya, "Customer success"), bot("Felix", felix, "Operations"), bot("Mabel", mabel, "Invoicing")],
-  "sales": [bot("Rafael", rafael, "Sales lead"), bot("Scarlett", scarlett, "Marketing"), bot("Bloom", bloom, "New inquiries")],
-  "renewals": [bot("Marcus", marcus, "Customer success"), bot("Diego", diego, "Renewal offers"), bot("Zuri", zuri, "Win-back ideas")],
-  "payments": [bot("Elena", elena, "Finance lead"), bot("Arjun", arjun, "Accountant"), bot("Sofia", sofia, "Payment reports")],
-  "schedule": [bot("Grant", grant, "Scheduling lead"), bot("Kai", kai, "Route planning"), bot("Sofia", sofia, "Schedule numbers")],
-  "outbound-sales": [bot("Amara", amara, "Outbound lead"), bot("Scarlett", scarlett, "Campaigns"), bot("Diego", diego, "Call lists")],
-  "office": [bot("Nia", nia, "Office assistant"), bot("Leela", leela, "People and hiring"), bot("Desmond", desmond, "Office manager")],
-};
+export const BOARD_TEAMS: Record<string, readonly [RoomBot, RoomBot, RoomBot]> = Object.fromEntries(
+  Object.entries(BOARD_TEAM_ROSTER).map(([key, { team }]) => [key, team.map((member) => ({ ...member, photo: PHOTOS[member.name] })) as unknown as readonly [RoomBot, RoomBot, RoomBot]]),
+);
 
 /** A board's three AI teammates (Command Chat has its own people). */
 export function boardTeam(key: string | undefined): readonly RoomBot[] {

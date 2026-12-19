@@ -957,10 +957,13 @@ export const opsChatRouter = router({
         threadParentId: input.threadParentId,
       });
 
-      // Maya in Command Chat (owner-approved 2026-12-19): a tag, a quote-reply or a thread reply may be for her. She answers
-      // in the background (sending never waits for her); ./maya/chat decides whether the message is hers to answer.
-      if (input.channel === "command" && !input.cleanerJobId && input.authorRole !== "system"
-        && (/@maya\b/i.test(input.body) || input.replyToId || input.threadParentId)) {
+      // Maya in Command Chat (owner-approved 2026-12-19), and each board's AI teammates on their own board (owner,
+      // 2026-12-19: "give each agent maya's skills as a baseline and us the ability to @ the agents that are showing on
+      // that board"): a tag, a quote-reply or a thread reply may be for one of them. They answer in the background (sending
+      // never waits for them); ./maya/chat decides who, if anyone, answers.
+      const aiChat = input.channel === "command" || (boardRooms.BOARD_ROOM_KEYS as readonly string[]).includes(input.channel ?? "");
+      if (aiChat && !input.cleanerJobId && input.authorRole !== "system"
+        && (input.body.includes("@") || input.replyToId || input.threadParentId)) {
         void import("./maya/live").then((maya) => maya.answerCommandMessage(newMessageId))
           .catch((error) => console.error("[Maya] could not start:", error instanceof Error ? error.message : error));
       }

@@ -36,6 +36,8 @@ type Props = {
   onJumpToUnread: () => void;
   /** Board routing (owner-approved 2026-12-18): "command", or one of the eight department boards (same page, its own cards). */
   boardKey?: string;
+  /** Clicking one of a board's AI teammates starts a message to them ("@Name "), as Maya's face does on Command Chat. */
+  onAskTeammate?: (name: string) => void;
   /** Team text numbers (last ten digits → team name), so the tasks panel marks a cleaning team's task with its portrait and Team tag. */
   teamPhones?: ReadonlyMap<string, string>;
 };
@@ -119,7 +121,7 @@ function BoardBody(props: Props) {
               <div className="bb-roomfaces" aria-label="AI on this board">
                 {team.map((member) => (
                   <span key={member.name} className="bb-roomface" title={`${member.name} · ${member.role}`}>
-                    <img src={member.photo} alt={member.name} />
+                    <button type="button" aria-label={`Ask ${member.name}`} onClick={() => props.onAskTeammate?.(member.name)}><img src={member.photo} alt={member.name} /></button>
                   </span>
                 ))}
               </div>

@@ -1055,7 +1055,9 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // management, exceptions and escalations). `board` is used only with layout="board"; the production page shows everything.
   const boardKey = layout === "board" ? (board ?? COMMAND_BOARD_KEY) : null;
   const roomChannel = boardKey && boardKey !== COMMAND_BOARD_KEY ? boardKey : null;
-  const commandAiTeam = boardKey === COMMAND_BOARD_KEY && !roomChannel ? COMMAND_AI_TEAM : NO_AI_TEAM;
+  // AI teammates you can tag: Maya on Command Chat; on each board the three shown at its top (owner, 2026-12-19: "the
+  // ability to @ the agents that are showing on that board"). Their replies show their pictures.
+  const commandAiTeam: readonly AiTeammate[] = roomChannel ? boardTeam(roomChannel) : boardKey === COMMAND_BOARD_KEY ? COMMAND_AI_TEAM : NO_AI_TEAM;
   const utils = trpc.useUtils();
   const { data: agentMe, isLoading: agentLoading, isError: agentError, isSuccess: agentChecked, refetch: refetchAgent } = trpc.agents.me.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
@@ -1605,7 +1607,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // Boards (owner, 2026-12-18): every teammate's @mention is blue, with the full name, in everyone's messages.
   // Display only: mention alerts and the mentions list still use mentionPattern above.
   // @Maya is blue too on Command Chat, where she can be tagged (owner, 2026-12-19).
-  const displayPattern = useMemo(() => boardKey ? displayMentionPattern([...mentionNames, ...Array.from(effectiveMentionNames), ...(boardKey === COMMAND_BOARD_KEY ? COMMAND_AI_TEAM.map((member) => member.name) : [])]) ?? mentionPattern : mentionPattern, [boardKey, effectiveMentionNames, mentionNames, mentionPattern]);
+  const displayPattern = useMemo(() => boardKey ? displayMentionPattern([...mentionNames, ...Array.from(effectiveMentionNames), ...commandAiTeam.map((member) => member.name)]) ?? mentionPattern : mentionPattern, [boardKey, commandAiTeam, effectiveMentionNames, mentionNames, mentionPattern]);
   const mentionStorageKey = useMemo(() => `cmd_lastSeenMsgId_${callerName}`, [callerName]);
   const mentionMessages = useMemo(
     () => mentionPattern ? visibleRootMessages.filter((message) => !effectiveMentionNames.has(message.from) && mentionPattern.test(message.body)) : [],
@@ -2586,7 +2588,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       {showNewMessage && <LiveNewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void utils.commandCenter.listCommandChatInbox.invalidate(); }} />}
     </>;
   if (layout === "board") return <BoardPeople.Provider value={boardPeople}><CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
-    headerMetrics={headerMetrics} utilitySearch={boardSearch} presenceFaces={presenceFaces} people={headerAgentPresence}
+    headerMetrics={headerMetrics} utilitySearch={boardSearch} presenceFaces={presenceFaces} onAskTeammate={(name) => setAiMentionRequest({ name, at: Date.now() })} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
     unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} teamPhones={teamPhones} /></BoardPeople.Provider>;
 
