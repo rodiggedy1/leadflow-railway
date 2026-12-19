@@ -103,7 +103,15 @@ describe("Maya's tools: booking changes (Instinct's own path)", () => {
     expect(fakes.saveTask.mock.calls[0][1].reply).toEqual({ text: "No reply was sent for this message.", status: "suppressed", providerMessageId: null });
     const deps = fakes.autopilot.mock.calls[0][2];
     expect(await deps.readSetting("instinctAutopilotEnabled")).toBe("true");
+    expect(deps.textCustomer).toBe(false); // not asked to text the customer (owner, 2026-12-19)
     expect(result).toMatchObject({ output: { taskId: 900, outcome: "resolved", done: ["Moved Friday's cleaning to Monday."] }, action: { ok: true } });
+  });
+  it("texts the customer the confirmation only when the team told her to (textCustomer true)", async () => {
+    const { run } = await tools();
+    await run("change_booking", { phone: "2025550101", title: "Note", bookingAction: { type: "update_instructions" }, textCustomer: true });
+    await run("change_booking", { phone: "2025550101", title: "Note", bookingAction: { type: "update_instructions" }, textCustomer: "yes" });
+    expect(fakes.autopilot.mock.calls[0][2].textCustomer).toBe(true);
+    expect(fakes.autopilot.mock.calls[1][2].textCustomer).toBe(false); // anything but true: no text
   });
   it("a change LeadFlow can't use is left on the task card for staff (nothing is run)", async () => {
     fakes.attach.mockResolvedValue(false);
@@ -121,10 +129,18 @@ describe("Maya's tools: booking changes (Instinct's own path)", () => {
 });
 
 describe("Maya's tools: bookings, links, ETA, tasks and notes", () => {
-  it("books with the salesperson's booking and texts the You're booked confirmation as Maya", async () => {
+  it("books with the salesperson's booking and doesn't text the customer unless told to", async () => {
     fakes.booker.mockResolvedValue({ booked: true, booking: { bookingId: 44, publicBookingNumber: "MB-1044", paymentUrl: "https://x/add-payment/bp1_x", confirmationText: "You're booked!" } });
     const { run } = await tools();
     const result = await run("book_cleaning", { phone: "2025550101", date: "2026-12-30" });
+    expect(fakes.booker).toHaveBeenCalledWith({ date: "2026-12-30" }, []);
+    expect(fakes.sendSms).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ output: { booked: true, confirmationText: expect.stringContaining("not sent") }, action: { ok: true, summary: expect.stringContaining("not texted") } });
+  });
+  it("texts the You're booked confirmation as Maya when told to", async () => {
+    fakes.booker.mockResolvedValue({ booked: true, booking: { bookingId: 44, publicBookingNumber: "MB-1044", paymentUrl: "https://x/add-payment/bp1_x", confirmationText: "You're booked!" } });
+    const { run } = await tools();
+    const result = await run("book_cleaning", { phone: "2025550101", date: "2026-12-30", textCustomer: true });
     expect(fakes.booker).toHaveBeenCalledWith({ date: "2026-12-30" }, []);
     expect(await (fakes.bookerDeps[0] as { allowed: () => Promise<boolean> }).allowed()).toBe(true);
     expect(fakes.sendSms).toHaveBeenCalledWith(expect.objectContaining({ to: "+12025550101", content: "You're booked!" }));
@@ -148,7 +164,16 @@ describe("Maya's tools: bookings, links, ETA, tasks and notes", () => {
     const { run } = await tools();
     const result = await run("get_eta", { phone: "2025550101" });
     expect(await fakes.eta.mock.calls[0][2].isPaused()).toBe(false);
+    expect(fakes.eta.mock.calls[0][2].agentName).toBe("Maya"); // the answer goes to staff, not texted to the customer
     expect(result.action).toMatchObject({ ok: true });
+    await run("get_eta", { phone: "2025550101", textCustomer: true });
+    expect(fakes.eta.mock.calls[1][2].agentName).toBeUndefined(); // told to: the customer gets the answer, as with Instinct
+  });
+  it("every tool that can text a customer says it's only when the team told her to", async () => {
+    const { definitions } = await tools();
+    const byName = Object.fromEntries(definitions.map((tool) => [tool.name, tool]));
+    for (const name of ["change_booking", "book_cleaning", "get_eta"]) expect((byName[name].input_schema as { properties: Record<string, unknown> }).properties.textCustomer).toBeDefined();
+    for (const name of ["text_customer", "send_payment_link"]) expect(byName[name].description).toMatch(/only when the person in the chat told you/);
   });
   it("creates a task card through Instinct's task function", async () => {
     fakes.instinctTask.mockResolvedValue(901);

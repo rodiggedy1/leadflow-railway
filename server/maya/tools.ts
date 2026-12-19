@@ -25,6 +25,10 @@ export const MAYA_SOURCE_PREFIX = "maya-chat:";
 const MAX_LIST = 40;
 
 const phoneProp = { type: "string", description: "The customer's phone number (any format)." };
+/** Owner, 2026-12-19: Maya never texts a customer unless the team told her to. Off unless set to true. */
+const TEXT_CUSTOMER_PROP = { type: "boolean", description: "true ONLY when the person in the chat told you to text, tell or let the customer know. Otherwise leave it out: the customer is not texted." };
+const withTextCustomer = (schema: Anthropic.Tool["input_schema"]): Anthropic.Tool["input_schema"] =>
+  ({ ...schema, properties: { ...(schema.properties as Record<string, unknown> ?? {}), textCustomer: TEXT_CUSTOMER_PROP } }) as Anthropic.Tool["input_schema"];
 const string = (description: string) => ({ type: "string", description });
 const integer = (description: string) => ({ type: "integer", description });
 
@@ -41,20 +45,21 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "get_price", description: "The price of a cleaning (the salesperson's price tool).", input_schema: priceSchema },
     { name: "open_tasks", description: "Open customer tasks (not done yet): id, title, customer, who claimed it, and its items.",
       input_schema: { type: "object", properties: {} } },
-    { name: "text_customer", description: "Text a customer from the customer service line. The text is added to their conversation. Make sure you have the right person first.",
+    { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first.",
       input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name, if known."), text: string("The text, written the way Instinct texts customers.") }, required: ["phone", "text"] } },
-    { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it, tells the team and texts the customer the confirmation. A team reassignment is left on the task card for staff. The result says what was done and what is left.",
+    { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it and tells the team. The customer is texted the confirmation only with textCustomer true. A team reassignment is left on the task card for staff. The result says what was done and what is left.",
       input_schema: { type: "object", properties: {
         phone: phoneProp,
         title: string("Short task title, for example \"Reschedule Friday's cleaning to Monday\"."),
         bookingAction: { type: "object", description: "The change, in Instinct's bookingAction format (type, visitDate, newDate, newTime, scope, instructions, extras, teamName, shortGapConfirmed). evidenceQuote: the words from the team's request.", additionalProperties: true },
+        textCustomer: TEXT_CUSTOMER_PROP,
       }, required: ["phone", "title", "bookingAction"] } },
-    { name: "book_cleaning", description: "Book a new cleaning for a customer (the salesperson's booking: the booking, its payment link and the \"You're booked\" text to the customer). Only when the team asks you to book it and you have the details.",
-      input_schema: bookingSchema },
-    { name: "send_payment_link", description: "Text the customer the secure link to add or update the card for a LeadFlow booking.",
+    { name: "book_cleaning", description: "Book a new cleaning for a customer (the salesperson's booking: the booking and its payment link; the \"You're booked\" text goes to the customer only with textCustomer true). Only when the team asks you to book it and you have the details.",
+      input_schema: withTextCustomer(bookingSchema) },
+    { name: "send_payment_link", description: "Text the customer the secure link to add or update the card for a LeadFlow booking, only when the person in the chat told you to send it.",
       input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id (from upcoming_visits)."), text: string("Optional: your own text; it must contain {link} where the link goes.") }, required: ["bookingId"] } },
-    { name: "get_eta", description: "Ask today's team for their arrival time for this customer's cleaning (the Get ETA); the customer is texted the answer.",
-      input_schema: { type: "object", properties: { phone: phoneProp }, required: ["phone"] } },
+    { name: "get_eta", description: "Ask today's team for their arrival time for this customer's cleaning (the Get ETA). With textCustomer true the customer is texted the team's answer; otherwise the answer goes on the Get ETA card for staff.",
+      input_schema: { type: "object", properties: { phone: phoneProp, textCustomer: TEXT_CUSTOMER_PROP }, required: ["phone"] } },
     { name: "create_task", description: "Create a task card for a customer in Command Chat (for something a person has to do).",
       input_schema: { type: "object", properties: { phone: phoneProp, title: string("Task title."), items: { type: "array", items: { type: "string" }, description: "The steps (at least one)." } }, required: ["phone", "title", "items"] } },
     { name: "claim_task", description: "Claim a task (it becomes yours).", input_schema: { type: "object", properties: { taskId: integer("Task id.") }, required: ["taskId"] } },
@@ -201,7 +206,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
         if (!attached) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
         // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
-        const outcome = await runBookingAutopilot(db, taskId, { readSetting: async () => "true" });
+        const outcome = await runBookingAutopilot(db, taskId, { readSetting: async () => "true", textCustomer: input.textCustomer === true });
         const view = await getBookingActionView(db, taskId).catch(() => null);
         const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
         const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [] };
@@ -212,14 +217,15 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const phone = await phoneOf(input.phone);
         if (!phone) return fail(name, "That isn't a US phone number.");
         const { createSalesAgentBooker } = await import("../instinct/salesAgent/booking");
-        const { phone: _phone, ...raw } = input;
+        const { phone: _phone, textCustomer: _text, ...raw } = input;
         // The team asked for this booking, so the AI booking switch and pause don't stop it.
         const book = createSalesAgentBooker(db, phone, { allowed: async () => true, nowMs: now });
         const result = await book(raw as never, []);
         if (!result.booked) return fail(name, result.reason);
+        const base = { booked: true, bookingId: result.booking.bookingId, bookingNumber: result.booking.publicBookingNumber, paymentUrl: result.booking.paymentUrl };
+        if (input.textCustomer !== true) return done(name, { ...base, confirmationText: "not sent (not asked to text the customer)" }, `Booked #${result.booking.publicBookingNumber}; customer not texted`);
         const sent = await sendText(phone, result.booking.confirmationText, null);
-        const output = { booked: true, bookingId: result.booking.bookingId, bookingNumber: result.booking.publicBookingNumber, paymentUrl: result.booking.paymentUrl,
-          confirmationText: sent.ok ? "sent" : `not sent: ${sent.error}` };
+        const output = { ...base, confirmationText: sent.ok ? "sent" : `not sent: ${sent.error}` };
         return { output, action: { tool: name, ok: sent.ok, summary: `Booked #${result.booking.publicBookingNumber}${sent.ok ? "; You're booked text sent" : "; confirmation text NOT sent"}` } };
       }
       case "send_payment_link": {
@@ -237,9 +243,10 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!phone) return fail(name, "That isn't a US phone number.");
         const { startInstinctEtaRequest } = await import("../instinct/etaRequest");
         // The team asked for it, so a pause on Instinct for this customer doesn't stop it.
-        const outcome = await startInstinctEtaRequest(db, await binding(phone, "eta"), { isPaused: async () => false });
+        const textCustomer = input.textCustomer === true;
+        const outcome = await startInstinctEtaRequest(db, await binding(phone, "eta"), { isPaused: async () => false, ...(textCustomer ? {} : { agentName: MAYA_ACTOR.name }) });
         const ok = ["asked", "asked_again", "already_asked", "not_needed"].includes(outcome);
-        const meaning: Record<string, string> = { asked: "The team was texted for their ETA; the customer gets it when they answer.", asked_again: "The team was asked again.",
+        const meaning: Record<string, string> = { asked: textCustomer ? "The team was texted for their ETA; the customer gets it when they answer." : "The team was texted for their ETA; their answer goes on the Get ETA card (the customer isn't texted).", asked_again: "The team was asked again.",
           already_asked: "The team was already asked and we're waiting for them.", not_needed: "An update already came in; nothing to ask.",
           task: "It couldn't be asked automatically; a task card was made for staff.", failed_task: "Something went wrong; a task card was made for staff.", paused: "Paused." };
         return { output: { outcome, meaning: meaning[outcome] ?? outcome }, action: { tool: name, ok, summary: `Get ETA: ${outcome}` } };

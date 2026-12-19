@@ -134,6 +134,9 @@ export interface EtaRequestDeps {
   isPaused?: (db: Db, phone: string) => Promise<boolean>;
   /** The Get ETA card's title (default "Get ETA"; Madison's calls use CALL_ETA_TITLE). */
   missionTitle?: string;
+  /** Who asks (default Instinct: the cleaner's answer is texted to the customer). Any other name (Maya when the team didn't
+   * ask her to text the customer, owner 2026-12-19): the answer goes on the Get ETA card for staff, like a staff ask. */
+  agentName?: string;
 }
 export type EtaRequestOutcome = "asked" | "asked_again" | "already_asked" | "not_needed" | "paused" | "task" | "failed_task";
 const STILL_WAITING = ["active", "waiting", "needs_attention"];
@@ -164,7 +167,7 @@ export async function startInstinctEtaRequest(db: Db, binding: ClaudeCustomerSms
   const customerName = binding.customerName ?? askTarget.customerName;
   let created: { missionId: number; created: boolean };
   try {
-    created = await createMission({ sessionId: binding.sessionId, agentId: 0, agentName: INSTINCT_ETA_AGENT, title: deps.missionTitle ?? "Get ETA", emoji: "🚕", missionType: "GET_ETA",
+    created = await createMission({ sessionId: binding.sessionId, agentId: 0, agentName: deps.agentName ?? INSTINCT_ETA_AGENT, title: deps.missionTitle ?? "Get ETA", emoji: "🚕", missionType: "GET_ETA",
       jobId: askTarget.cleanerJobId, cleanerPhone: askTarget.cleanerPhone, cleanerName: askTarget.cleanerName ?? undefined, customerPhone: binding.fromPhone,
       customerName: customerName ?? undefined, activeDedupKey: etaMissionKey(askTarget.cleanerJobId), stages: buildInitialStages(askTarget.cleanerName, customerName) });
   } catch (error) {

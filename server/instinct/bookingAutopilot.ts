@@ -23,6 +23,9 @@ type Send = (input: { to: string; content: string; fromNumberId?: string }) => P
 export interface AutopilotDeps extends Partial<TeamNoticeDeps> {
   readSetting?(key: string): Promise<string>;
   sendSms?: Send;
+  /** false: no confirmation text to the customer (Maya, unless the team asked her to text them; owner 2026-12-19).
+   * Left out (Instinct): the confirmation is sent as before. */
+  textCustomer?: boolean;
 }
 export type AutopilotResult = "off" | Autopilot["outcome"];
 type SmsTask = Extract<CustomerTask, { sessionId: number }>;
@@ -143,6 +146,7 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // 5. Confirm with the customer (the existing confirmation steps; approved wording). Book again: the usual booking
   // confirmation text already goes to the customer when the booking is made (no second text).
   if (bookAgain) done.push("The customer gets the usual booking confirmation text.");
+  else if (deps.textCustomer === false) done.push("The customer was not texted (not asked to). The confirmation can still be sent from the card.");
   else {
     const confirmation = await confirmCustomer(db, taskId, current, task as CustomerTask & { customerPhone: string }, deps);
     if (confirmation.state === "sent") done.push(`Confirmation sent to the customer: “${confirmation.text}”`);
