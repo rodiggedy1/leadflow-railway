@@ -325,7 +325,7 @@ export function realTags(body: string, people: readonly string[]): string {
 }
 
 /** The people who can be tagged: the active team (the chat's own list) and the person who asked. */
-async function taggablePeople(db: Db, message: ChatRow): Promise<string[]> {
+export async function taggablePeople(db: Db, message: ChatRow): Promise<string[]> {
   const people = [message.authorName];
   try {
     const rows = await db.select({ name: agents.name }).from(agents).where(eq(agents.isActive, 1));

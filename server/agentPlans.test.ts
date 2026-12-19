@@ -76,7 +76,7 @@ describe("the page shows the list", () => {
   });
   it("under the teammate's words in the board's chat (no card)", () => {
     const page = read("../client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toContain("const agentPlan = agentPlanFromMetadata(message.metadata);");
+    expect(page).toContain("const agentPlan = agentPlanFromMetadata(message.metadata) ?? agentMorningFromMetadata(message.metadata);");
     expect(page).toContain("<AgentPlanSteps plan={agentPlan} />");
     const css = read("../client/src/baseboard/agent-plan.css");
     for (const rule of css.split("}").map((r) => r.trim()).filter((r) => r && !r.startsWith("/*"))) expect(rule.startsWith(".bb-agent-plan")).toBe(true);

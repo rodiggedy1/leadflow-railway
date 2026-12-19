@@ -1,0 +1,207 @@
+// Morning update (owner-approved 2026-12-19): duties, the once-a-day rule, the report, the ElevenLabs request and what
+// Home shows. Offline: no database, no AI, no ElevenLabs (a fake fetch). Invented names and jobs.
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import {
+  AGENT_VOICES, MORNING_CRON, MORNING_LOOKUPS, changeDutyList, cleanReport, dutyKey, easternDate, easternDayStart, elevenLabsSpeech,
+  mayStart, morningRequest, mp3Seconds, parseDuties, reportBody, voiceFor, type DutyAgent, type RunState,
+} from "./maya/morning";
+import { attentionItems, boardFor, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, morningAudioSrc, type MorningTodayView } from "../client/src/baseboard/morningUpdate";
+import { agentMorningFromMetadata } from "../client/src/baseboard/AgentPlanSteps";
+
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const NOW = Date.parse("2026-12-19T12:00:00Z"); // 7:00 AM in New York
+const MAYA = { name: "Maya", channel: "command", place: "Command Chat" };
+const FELIX = { name: "Felix", channel: "schedule", place: "the Schedule board" };
+
+describe("duties", () => {
+  it("adds, refuses repeats and blanks, removes by number, and drops a teammate whose list is empty", () => {
+    let agents: Record<string, DutyAgent> = {};
+    const add = (text: string, who = MAYA) => changeDutyList(agents, who, "Rohan", { action: "add", text }, NOW);
+    const first = add("Check every job tomorrow has a team");
+    expect(first.ok).toBe(true);
+    if (first.ok) agents = first.agents;
+    expect(agents["command:Maya"]).toMatchObject({ name: "Maya", role: "Customer care", forPerson: "Rohan", duties: [{ text: "Check every job tomorrow has a team", by: "Rohan", at: NOW }] });
+    expect(add("check EVERY job tomorrow has a team")).toEqual({ ok: false, error: "That's already on your list." });
+    expect(add("   ")).toEqual({ ok: false, error: "Say what to check every morning." });
+    const second = add("List unpaid invoices over 7 days");
+    if (second.ok) agents = second.agents;
+    expect(changeDutyList(agents, MAYA, "Rohan", { action: "remove", number: 3 }, NOW)).toEqual({ ok: false, error: "Pick a number from 1 to 2." });
+    const removed = changeDutyList(agents, MAYA, "Rohan", { action: "remove", number: 1 }, NOW);
+    expect(removed.ok && removed.agent.duties.map((duty) => duty.text)).toEqual(["List unpaid invoices over 7 days"]);
+    if (removed.ok) agents = removed.agents;
+    const last = changeDutyList(agents, MAYA, "Rohan", { action: "remove", number: 1 }, NOW);
+    expect(last.ok && last.agents["command:Maya"]).toBeUndefined();
+  });
+
+  it("keeps each board's teammate separate (same names can be on two boards)", () => {
+    expect(dutyKey(MAYA)).toBe("command:Maya");
+    expect(dutyKey(FELIX)).toBe("schedule:Felix");
+    const felix = changeDutyList({}, FELIX, "Jo", { action: "add", text: "Check today's teams are confirmed" }, NOW);
+    expect(felix.ok && felix.agent).toMatchObject({ channel: "schedule", forPerson: "Jo" });
+  });
+
+  it("reads a damaged setting as no duties rather than failing", () => {
+    expect(parseDuties("not json")).toEqual({});
+    expect(parseDuties(JSON.stringify({ agents: { x: { name: 1 }, y: { name: "Maya", channel: "command", duties: [{ text: "" }, { text: "Ok" }] } } })))
+      .toEqual({ y: { name: "Maya", channel: "command", role: "", place: "", forPerson: "", duties: [{ text: "Ok" }] } });
+  });
+});
+
+describe("once a day", () => {
+  const ran: RunState = { date: "2026-12-19", trigger: "schedule", startedAt: NOW, finishedAt: NOW + 60_000, results: {} };
+  it("the 7:00 AM job runs once per New York day; Refresh runs whenever nothing is running", () => {
+    expect(MORNING_CRON).toBe("0 0 7 * * *");
+    expect(mayStart(null, "schedule", "2026-12-19", NOW)).toEqual({ ok: true });
+    expect(mayStart(ran, "schedule", "2026-12-19", NOW + 3_600_000)).toEqual({ ok: false, reason: "Today's check already ran." });
+    expect(mayStart(ran, "schedule", "2026-12-20", NOW + 86_400_000)).toEqual({ ok: true });
+    expect(mayStart(ran, "refresh", "2026-12-19", NOW + 3_600_000)).toEqual({ ok: true });
+  });
+  it("nothing starts while a check is running; a run stuck for 20 minutes (a restart) no longer blocks", () => {
+    const going = { ...ran, finishedAt: null };
+    expect(mayStart(going, "refresh", "2026-12-19", NOW + 60_000)).toEqual({ ok: false, reason: "The team is already checking." });
+    expect(mayStart(going, "refresh", "2026-12-19", NOW + 21 * 60_000)).toEqual({ ok: true });
+  });
+  it("New York dates and day starts, through daylight saving", () => {
+    expect(easternDate(Date.parse("2026-12-20T04:59:00Z"))).toBe("2026-12-19");
+    expect(new Date(easternDayStart(NOW)).toISOString()).toBe("2026-12-19T05:00:00.000Z");
+    expect(new Date(easternDayStart(Date.parse("2026-07-04T16:00:00Z"))).toISOString()).toBe("2026-07-04T04:00:00.000Z");
+  });
+});
+
+describe("the report", () => {
+  const input = { status: "needs_attention", title: "2 jobs tomorrow have no team", intro: "Morning @Rohan ☀️ two things need you.",
+    spoken: "Morning Rohan. Two jobs tomorrow have no team yet.", checks: [{ text: "2 jobs tomorrow have no team", ok: false, note: "Casey Lark 10:00 AM" }, { text: "Every job today has a team", ok: true }] };
+  it("needs a status, the three lines and at least one check", () => {
+    expect(cleanReport({ ...input, status: "fine" })).toMatchObject({ ok: false });
+    expect(cleanReport({ ...input, spoken: "" })).toMatchObject({ ok: false });
+    expect(cleanReport({ ...input, checks: [] })).toMatchObject({ ok: false });
+    const clean = cleanReport(input);
+    expect(clean.ok && clean.report).toMatchObject({ status: "needs_attention", fixSteps: null, fixQuestion: "OK to go ahead?" });
+  });
+  it("a fix can be one step or several; steps become a plan that waits for the OK", () => {
+    const one = cleanReport({ ...input, fixSteps: ["Text Team Alba to take Casey Lark at 10"] });
+    expect(one.ok && one.report.fixSteps).toEqual(["Text Team Alba to take Casey Lark at 10"]);
+    const two = cleanReport({ ...input, fixSteps: ["Text Team Alba", "Remind Rohan at 4"], fixQuestion: "Want me to handle these?" });
+    expect(two.ok && two.report).toMatchObject({ fixSteps: ["Text Team Alba", "Remind Rohan at 4"], fixQuestion: "Want me to handle these?" });
+  });
+  it("the chat post lists each check with ✅ or ⚠️", () => {
+    expect(reportBody({ intro: "Morning!", checks: [{ text: "A", ok: true }, { text: "B", ok: false, note: "n" }] })).toBe("Morning!\n\n✅ A\n⚠️ B (n)");
+  });
+  it("the check only looks things up, and says so to the teammate", () => {
+    expect(MORNING_LOOKUPS).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team"]);
+    const agent: DutyAgent = { name: "Maya", channel: "command", role: "Customer care", place: "Command Chat", forPerson: "Rohan", duties: [{ text: "Check tomorrow's teams", by: "Rohan", at: NOW }] };
+    const request = morningRequest(agent, NOW);
+    expect(request).toContain("today is 2026-12-19, tomorrow is 2026-12-20");
+    expect(request).toContain("1. Check tomorrow's teams");
+    expect(request).toContain("Only look things up: don't change, book or send anything in this check.");
+  });
+  it("the board shows the update as a finished checklist", () => {
+    const steps = agentMorningFromMetadata(JSON.stringify({ agentMorning: { intro: "Morning", checks: [{ text: "A", ok: true }, { text: "B", ok: false }] } }));
+    expect(steps).toMatchObject({ intro: "Morning", state: "finished", steps: [{ text: "A", status: "done" }, { text: "B", status: "failed" }] });
+    expect(agentMorningFromMetadata(null)).toBeNull();
+  });
+});
+
+describe("the voice (ElevenLabs)", () => {
+  it("Maya uses the AI phone calls' voice; every teammate has one", () => {
+    expect(voiceFor("Maya")).toBe("9FuMHon7Kyk1AGgnR8C2");
+    expect(voiceFor("Nobody")).toBe(AGENT_VOICES.Sofia);
+    expect(mp3Seconds(160_000)).toBe(10);
+  });
+  it("needs the key; asks ElevenLabs for an mp3 with the calls' voice settings", async () => {
+    await expect(elevenLabsSpeech("Hi", "v1", { apiKey: "", fetch: vi.fn() as any })).rejects.toThrow("ELEVENLABS_API_KEY is not set");
+    const fetch = vi.fn(async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer, text: async () => "" }));
+    const audio = await elevenLabsSpeech("Morning Rohan.", "v1", { apiKey: "invented-key", fetch });
+    expect(audio.byteLength).toBe(3);
+    const [url, init] = fetch.mock.calls[0] as any;
+    expect(url).toBe("https://api.elevenlabs.io/v1/text-to-speech/v1?output_format=mp3_44100_128");
+    expect(init.headers["xi-api-key"]).toBe("invented-key");
+    expect(JSON.parse(init.body)).toEqual({ text: "Morning Rohan.", model_id: "eleven_multilingual_v2", voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0.3, use_speaker_boost: true } });
+  });
+  it("a refusal or an empty answer is an error (the update is still posted; Home uses the browser voice)", async () => {
+    const refused = vi.fn(async () => ({ ok: false, status: 401, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "bad key" }));
+    await expect(elevenLabsSpeech("Hi", "v1", { apiKey: "k", fetch: refused })).rejects.toThrow("ElevenLabs answered 401");
+    const empty = vi.fn(async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" }));
+    await expect(elevenLabsSpeech("Hi", "v1", { apiKey: "k", fetch: empty })).rejects.toThrow("ElevenLabs sent no audio");
+  });
+});
+
+describe("Home", () => {
+  const report = (over: Record<string, unknown> = {}) => ({ name: "Maya", role: "Customer care", channel: "command", status: "needs_attention" as const, title: "2 jobs tomorrow have no team",
+    intro: "Morning", spoken: "Morning Rohan. Two jobs tomorrow have no team.", checks: [{ text: "2 jobs tomorrow have no team", ok: false, note: "Casey Lark 10:00 AM" }, { text: "Today is covered", ok: true }],
+    audioUrl: "https://pub-invented.r2.dev/morning-updates/2026-12-19/maya.mp3", seconds: 9, at: NOW, ...over });
+  const today = (over: Partial<MorningTodayView> = {}): MorningTodayView => ({ date: "2026-12-19", time: "7:00 AM", running: false, ranAt: NOW, agents: [
+    { key: "command:Maya", name: "Maya", role: "Customer care", channel: "command", duties: ["Check tomorrow's teams", "Check today"], report: report(), result: { ok: true }, messageId: 5 },
+    { key: "schedule:Felix", name: "Felix", role: "Scheduling", channel: "schedule", duties: ["Check confirmations"], report: null, result: { ok: false, reason: "x" }, messageId: null },
+    { key: "payments:Mabel", name: "Mabel", role: "Payments", channel: "payments", duties: ["Unpaid invoices"], report: null, result: null, messageId: null },
+  ], ...over });
+
+  it("one card per teammate with duties: its update, or where its check stands", () => {
+    const cards = homeBriefings(today());
+    expect(cards.map((card) => [card.name, card.priority, card.urgent, card.href])).toEqual([
+      ["Maya", "Needs attention", true, "/admin/boards/mib-command"],
+      ["Felix", "Couldn't check", true, "/admin/boards/schedule"],
+      ["Mabel", "Not checked yet", false, "/admin/boards/payments"],
+    ]);
+    expect(cards[0]).toMatchObject({ title: "2 jobs tomorrow have no team", detail: "2 checked · 1 needs attention", seconds: 9, voiceKey: `command:Maya@${NOW}`,
+      audio: `/api/media-proxy?url=${encodeURIComponent("https://pub-invented.r2.dev/morning-updates/2026-12-19/maya.mp3")}` });
+    expect(cards[2]).toMatchObject({ title: "Checks at 7:00 AM", voiceKey: null, text: null });
+    expect(homeBriefings(today({ running: true }))[2].priority).toBe("Checking…");
+    expect(homeBriefings(today({ agents: [{ ...today().agents[0], report: report({ status: "on_track", checks: [{ text: "All good", ok: true }] }) }] }))[0])
+      .toMatchObject({ priority: "On track", urgent: false, detail: "1 checked · all fine" });
+  });
+
+  it("What needs your attention lists every ⚠️ and opens that teammate's board", () => {
+    expect(attentionItems(today())).toEqual([{ key: "command:Maya:0", name: "Maya", dept: "Customer care", text: "2 jobs tomorrow have no team", note: "Casey Lark 10:00 AM",
+      href: "/admin/boards/mib-command", portrait: expect.any(String) }]);
+  });
+
+  it("the Morning meeting plays the teammates who reported, after the prototype's opening question", () => {
+    const meeting = meetingFromBriefings(homeBriefings(today()));
+    expect(meeting.team.map((member) => member.name)).toEqual(["Maya"]);
+    expect(meeting.lines).toEqual([{ who: "You", text: "Hey team, how are things going today?" }, { who: "Maya", text: "Morning Rohan. Two jobs tomorrow have no team." }]);
+  });
+
+  it("clip links, lengths and boards", () => {
+    expect(morningAudioSrc(null)).toBeNull();
+    expect(morningAudioSrc("https://cdn.invented.example/a.mp3")).toBe("https://cdn.invented.example/a.mp3");
+    expect(clipSeconds("one two three", 0)).toBe(2);
+    expect(clipSeconds("x", 41)).toBe(41);
+    expect(clipLabel(9)).toBe("0:09");
+    expect(clipLabel(75)).toBe("1:15");
+    expect(boardFor("nope")).toEqual({ label: "Command Chat", href: "/admin/command-chat" });
+  });
+
+  const page = read("client/src/pages/BaseboardHome.tsx");
+  it("polls today's updates; Refresh runs the check now; with nobody on duty the sample briefing stays, with a note", () => {
+    expect(page).toContain("trpc.morningUpdate.today.useQuery(undefined, {\n    refetchInterval: (query) => (query.state.data?.running ? 10_000 : 60_000),");
+    expect(page).toContain("trpc.morningUpdate.refresh.useMutation(");
+    expect(page).toContain('{refreshing || live.running ? "Checking…" : "↻ Refresh"}');
+    expect(page).toContain("These are sample updates. Give an agent duties in chat");
+    expect(page).toContain('<BriefingPage key={live ? "live" : "sample"}');
+  });
+  it("plays the clip, and falls back to the browser's voice when there is none or it won't play", () => {
+    expect(page).toContain("const audio = player.current ?? (player.current = new Audio());");
+    expect(page).toContain("audio.onerror = () => { audio.onerror = null; speak(); };");
+    expect(page).toContain('void audio.play().catch(() => { if (mode.current === "audio") speak(); });');
+  });
+  it("the Human team section is unchanged (sample voices)", () => {
+    expect(page).toContain("{HUMAN_TEAM.map((person) => (");
+    expect(page).toContain("label={`${NAMES[person.key]} sample audio update`}");
+  });
+});
+
+describe("wiring", () => {
+  it("the 7:00 AM job, Home's two calls and the my_duties tool", () => {
+    const cron = read("server/internalCron.ts");
+    expect(cron).toContain('cron.schedule("0 0 7 * * *"');
+    expect(cron).toContain('startMorningUpdatesLive("schedule")');
+    expect(read("server/routers.ts")).toContain("morningUpdate: morningUpdateRouter,");
+    const router = read("server/morningUpdateRouter.ts");
+    expect(router.match(/opsChatProcedure\.(query|mutation)/g)).toEqual(["opsChatProcedure.query", "opsChatProcedure.mutation"]);
+    const live = read("server/maya/live.ts");
+    expect(live).toContain("if (!process.env.ELEVENLABS_API_KEY) return null;");
+    expect(live).toContain('storagePut(`morning-updates/');
+  });
+});

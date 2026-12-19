@@ -1,0 +1,470 @@
+/**
+ * The morning update (owner-approved 2026-12-19): "what if i want the agent to check in every morning with a morning update
+ * of things i need it to take responsibility for", "i want the morning update to be on the home page", "i want it to actual
+ * be an audio ... that gives an update of everything and actually speaks", "elevenlabs is fine we already use it".
+ *
+ * - Duties: the owner tells an AI teammate in its chat what it's responsible for (the my_duties tool). The lists are one
+ *   app_settings row (no table change), like the pay % history.
+ * - Every morning at 7:00 AM New York time (the scheduled job in server/internalCron.ts), or when someone presses Refresh
+ *   on Home, each teammate with duties checks them with its read-only lookups (nothing is changed or sent), writes its
+ *   update and posts it in its chat. When something needs fixing it lists the steps as a plan (./plans) that waits for
+ *   the person's OK, like any plan.
+ * - The voice: ElevenLabs text to speech (the same voices and settings the AI phone calls use through Vapi; here the app
+ *   asks ElevenLabs directly, with ELEVENLABS_API_KEY). The clip is stored like chat attachments (server/storage.ts).
+ *   Without the key, or if ElevenLabs fails, there is no clip and Home reads the update with the browser's voice.
+ * - Once a day: the last run is one app_settings row, claimed with a compare-and-set update, so a redeploy or a second
+ *   server around 7:00 never runs it twice.
+ */
+import type Anthropic from "@anthropic-ai/sdk";
+import { and, desc, eq, gte, like } from "drizzle-orm";
+import { appSettings, opsChatMessages } from "../../drizzle/schema";
+import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
+import { MAYA_TEAMMATE, postMayaMessage, realTags, runMayaTurn, taggablePeople, type ChatRow, type MayaClient, type MayaPostDeps, type MayaTools, type Teammate } from "./chat";
+import { activePlanFor, cleanSteps, newPlan, planBody, savePlan } from "./plans";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = any;
+
+/** When the scheduled check runs (New York time); the cron line in server/internalCron.ts says the same. */
+export const MORNING_TIME_LABEL = "7:00 AM";
+export const MORNING_CRON = "0 0 7 * * *";
+export const DUTIES_SETTING = "agentMorningDuties";
+export const RUN_SETTING = "agentMorningLastRun";
+/** A run that hasn't finished after this long is treated as stopped (a restart mid-run), so Refresh can start again. */
+const RUN_STALE_MS = 20 * 60_000;
+/** How many teammates check at the same time. */
+const AT_ONCE = 3;
+/** The lookups a teammate may use in the morning check (the same read-only tools as in its chat). */
+export const MORNING_LOOKUPS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team"];
+
+export type Duty = { text: string; by: string; at: number };
+export type DutyAgent = { name: string; channel: string; role: string; place: string; forPerson: string; duties: Duty[] };
+export type MorningCheck = { text: string; ok: boolean; note?: string };
+export type MorningReport = {
+  date: string; name: string; channel: string; role: string; forPerson: string;
+  status: "needs_attention" | "on_track"; title: string; intro: string; spoken: string; checks: MorningCheck[];
+  audioUrl: string | null; seconds: number | null; at: number;
+};
+export type RunResult = { ok: boolean; reason?: string; messageId?: number };
+export type RunState = { date: string; trigger: "schedule" | "refresh"; startedAt: number; finishedAt: number | null; results: Record<string, RunResult> };
+
+// ── Dates ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** YYYY-MM-DD in New York. */
+export function easternDate(ms: number): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(ms));
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/** The start of that New York day, as a time (midnight there; DST-safe within the hour). */
+export function easternDayStart(ms: number): number {
+  const date = easternDate(ms);
+  for (const offset of [5, 4]) {
+    const start = Date.parse(`${date}T0${offset}:00:00Z`);
+    if (easternDate(start) === date && easternDate(start - 60 * 60_000) !== date) return start;
+  }
+  return Date.parse(`${date}T05:00:00Z`);
+}
+
+function longDay(ms: number): string {
+  return new Date(ms).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric" });
+}
+
+// ── Duties ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export function dutyKey(teammate: Pick<Teammate, "name" | "channel">): string {
+  return `${teammate.channel}:${teammate.name}`;
+}
+
+/** The teammate's job (Maya's in Command Chat, else from its board). */
+export function teammateRole(teammate: Pick<Teammate, "name" | "channel">): string {
+  if (teammate.channel === MAYA_TEAMMATE.channel) return MAYA_TEAMMATE.role;
+  return BOARD_TEAM_ROSTER[teammate.channel]?.team.find((member) => member.name === teammate.name)?.role ?? "";
+}
+
+export function parseDuties(raw: string | null | undefined): Record<string, DutyAgent> {
+  try {
+    const value = JSON.parse(raw || "{}") as { agents?: Record<string, DutyAgent> };
+    const agents: Record<string, DutyAgent> = {};
+    for (const [key, agent] of Object.entries(value.agents ?? {})) {
+      if (!agent || typeof agent.name !== "string" || typeof agent.channel !== "string" || !Array.isArray(agent.duties)) continue;
+      const duties = agent.duties.filter((duty) => duty && typeof duty.text === "string" && duty.text.trim());
+      agents[key] = { name: agent.name, channel: agent.channel, role: String(agent.role ?? ""), place: String(agent.place ?? ""),
+        forPerson: String(agent.forPerson ?? ""), duties };
+    }
+    return agents;
+  } catch { return {}; }
+}
+
+export type DutyChange = { action: "add"; text: string } | { action: "remove"; number: number };
+
+/** The list after a change, or why it can't be made. `person` is who the updates are for (the person who changed it). */
+export function changeDutyList(agents: Record<string, DutyAgent>, teammate: Pick<Teammate, "name" | "channel" | "place">, person: string, change: DutyChange, nowMs: number):
+  { ok: true; agents: Record<string, DutyAgent>; agent: DutyAgent } | { ok: false; error: string } {
+  const key = dutyKey(teammate);
+  const current: DutyAgent = agents[key] ?? { name: teammate.name, channel: teammate.channel, role: teammateRole(teammate), place: teammate.place, forPerson: person, duties: [] };
+  let duties = current.duties.slice();
+  if (change.action === "add") {
+    const text = change.text.trim().replace(/\s+/g, " ");
+    if (!text) return { ok: false, error: "Say what to check every morning." };
+    if (duties.some((duty) => duty.text.toLowerCase() === text.toLowerCase())) return { ok: false, error: "That's already on your list." };
+    duties.push({ text, by: person, at: nowMs });
+  } else {
+    if (!Number.isSafeInteger(change.number) || change.number < 1 || change.number > duties.length) {
+      return { ok: false, error: duties.length ? `Pick a number from 1 to ${duties.length}.` : "Your list is empty." };
+    }
+    duties = duties.filter((_, index) => index !== change.number - 1);
+  }
+  const agent: DutyAgent = { ...current, role: current.role || teammateRole(teammate), place: teammate.place, forPerson: person, duties };
+  const next = { ...agents };
+  if (duties.length) next[key] = agent; else delete next[key];
+  return { ok: true, agents: next, agent };
+}
+
+async function ensureRow(db: Db, key: string, value: string, label: string, description: string): Promise<void> {
+  const { sql } = await import("drizzle-orm");
+  await db.insert(appSettings).values({ key, value, label, description, fieldType: "textarea" })
+    .onDuplicateKeyUpdate({ set: { key: sql`${appSettings.key}` } });
+}
+
+async function readSetting(db: Db, key: string): Promise<string | null> {
+  const rows = await db.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, key)).limit(1);
+  return Array.isArray(rows) && rows[0] ? String(rows[0].value ?? "") : null;
+}
+
+/** Every teammate with duties, in the order they were first given some. */
+export async function loadDuties(db: Db): Promise<DutyAgent[]> {
+  return Object.values(parseDuties(await readSetting(db, DUTIES_SETTING)));
+}
+
+/** Changes one teammate's list (in a transaction, so two changes at once don't lose one). */
+export async function saveDutyChange(db: Db, teammate: Pick<Teammate, "name" | "channel" | "place">, person: string, change: DutyChange, nowMs: number):
+  Promise<{ ok: true; agent: DutyAgent } | { ok: false; error: string }> {
+  await ensureRow(db, DUTIES_SETTING, "{}", "AI teammates' morning duties (internal)",
+    "What each AI teammate checks every morning, set by asking them in chat. Used by the morning update; not edited by hand.");
+  return await db.transaction(async (tx: Db) => {
+    const [row] = await tx.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, DUTIES_SETTING)).limit(1).for("update");
+    const changed = changeDutyList(parseDuties(row?.value), teammate, person, change, nowMs);
+    if (!changed.ok) return changed;
+    await tx.update(appSettings).set({ value: JSON.stringify({ agents: changed.agents }) }).where(eq(appSettings.key, DUTIES_SETTING));
+    return { ok: true as const, agent: changed.agent };
+  });
+}
+
+// ── The run (once a day) ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export function parseRunState(raw: string | null | undefined): RunState | null {
+  try {
+    const value = JSON.parse(raw || "null") as RunState | null;
+    return value && typeof value.date === "string" && typeof value.startedAt === "number" ? { ...value, results: value.results ?? {} } : null;
+  } catch { return null; }
+}
+
+export function runIsGoing(state: RunState | null, nowMs: number): boolean {
+  return Boolean(state && state.finishedAt == null && nowMs - state.startedAt < RUN_STALE_MS);
+}
+
+/** Whether a run may start: the scheduled one once a day (not if today's already ran or is running), Refresh any time
+ * nothing is running. */
+export function mayStart(state: RunState | null, trigger: RunState["trigger"], date: string, nowMs: number): { ok: true } | { ok: false; reason: string } {
+  if (runIsGoing(state, nowMs)) return { ok: false, reason: "The team is already checking." };
+  if (trigger === "schedule" && state?.date === date) return { ok: false, reason: "Today's check already ran." };
+  return { ok: true };
+}
+
+function affected(result: unknown): number {
+  const first = Array.isArray(result) ? result[0] : result;
+  return Number((first as { affectedRows?: number })?.affectedRows ?? (result as { rowsAffected?: number })?.rowsAffected ?? 0);
+}
+
+/** Claims the run (compare-and-set on the row's value): true for exactly one caller. */
+export async function claimRun(db: Db, trigger: RunState["trigger"], nowMs: number): Promise<{ ok: true; state: RunState } | { ok: false; reason: string }> {
+  await ensureRow(db, RUN_SETTING, "null", "AI teammates' last morning update (internal)", "When the morning update last ran and how each teammate's check went. Not edited by hand.");
+  const old = await readSetting(db, RUN_SETTING);
+  const date = easternDate(nowMs);
+  const allowed = mayStart(parseRunState(old), trigger, date, nowMs);
+  if (!allowed.ok) return allowed;
+  const state: RunState = { date, trigger, startedAt: nowMs, finishedAt: null, results: {} };
+  const result = await db.update(appSettings).set({ value: JSON.stringify(state) }).where(and(eq(appSettings.key, RUN_SETTING), eq(appSettings.value, old ?? "null")));
+  return affected(result) === 1 ? { ok: true, state } : { ok: false, reason: "The team is already checking." };
+}
+
+async function writeRunState(db: Db, state: RunState): Promise<void> {
+  await db.update(appSettings).set({ value: JSON.stringify(state) }).where(eq(appSettings.key, RUN_SETTING));
+}
+
+// ── One teammate's check ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export const MORNING_REPORT_TOOL: Anthropic.Tool = {
+  name: "morning_report",
+  description: "Send your morning update, once, after checking every duty. It is posted in your chat and played as audio on Home.",
+  input_schema: {
+    type: "object",
+    properties: {
+      status: { type: "string", enum: ["needs_attention", "on_track"], description: "needs_attention if anything needs a person or a fix; otherwise on_track." },
+      title: { type: "string", description: "A short headline for Home, at most 8 words, for example \"2 jobs tomorrow have no team\" or \"All clear today\"." },
+      intro: { type: "string", description: "One line for your chat post, in your voice, tagging the person (for example \"Morning @Rohan ☀️ two things need you today.\")." },
+      spoken: { type: "string", description: "What you say out loud on Home: 2 to 4 short sentences, first person, warm and natural, to the person by first name, with the specifics (names, times). No lists, emoji or abbreviations." },
+      checks: { type: "array", description: "One line per duty, in order.", items: { type: "object", properties: {
+        text: { type: "string", description: "What you found, for example \"Every job today has a team\" or \"2 jobs tomorrow have no team\"." },
+        ok: { type: "boolean", description: "true when it's fine, false when it needs attention." },
+        note: { type: "string", description: "Optional details, for example \"Casey Lark 10:00 AM · Dana Reyes 1:00 PM\"." },
+      }, required: ["text", "ok"] } },
+      fixSteps: { type: "array", items: { type: "string" }, description: "Only when something needs fixing and you can do it with your tools once they OK it: the steps, one short line each. Leave out otherwise." },
+      fixQuestion: { type: "string", description: "With fixSteps: one line asking for the OK, for example \"Want me to handle these two? OK to go ahead?\"." },
+    },
+    required: ["status", "title", "intro", "spoken", "checks"],
+  },
+};
+
+const clip = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
+
+export type CleanReport = { status: MorningReport["status"]; title: string; intro: string; spoken: string; checks: MorningCheck[]; fixSteps: string[] | null; fixQuestion: string };
+
+export function cleanReport(input: Record<string, unknown>): { ok: true; report: CleanReport } | { ok: false; error: string } {
+  const status = input.status === "needs_attention" ? "needs_attention" : input.status === "on_track" ? "on_track" : null;
+  if (!status) return { ok: false, error: "status must be needs_attention or on_track." };
+  const title = clip(input.title, 120);
+  const intro = clip(input.intro, 400);
+  const spoken = clip(input.spoken, 1500);
+  if (!title || !intro || !spoken) return { ok: false, error: "title, intro and spoken are all needed." };
+  const checks = (Array.isArray(input.checks) ? input.checks : []).flatMap((raw): MorningCheck[] => {
+    const check = raw as Record<string, unknown>;
+    const text = clip(check?.text, 300);
+    if (!text) return [];
+    const note = clip(check?.note, 300);
+    return [{ text, ok: check.ok !== false, ...(note ? { note } : {}) }];
+  });
+  if (!checks.length) return { ok: false, error: "Give one check line per duty." };
+  let fixSteps: string[] | null = null;
+  if (Array.isArray(input.fixSteps) && input.fixSteps.length) {
+    const steps = input.fixSteps.length === 1 ? { ok: true as const, steps: [clip(input.fixSteps[0], 300)].filter(Boolean) } : cleanSteps(input.fixSteps);
+    if (!steps.ok) return { ok: false, error: steps.error };
+    fixSteps = steps.steps.length ? steps.steps : null;
+  }
+  return { ok: true, report: { status, title, intro, spoken, checks, fixSteps, fixQuestion: clip(input.fixQuestion, 300) || "OK to go ahead?" } };
+}
+
+/** The chat post's text (the message body; the board shows the same list from the metadata). */
+export function reportBody(report: Pick<MorningReport, "intro" | "checks">): string {
+  return `${report.intro}\n\n${report.checks.map((check) => `${check.ok ? "✅" : "⚠️"} ${check.text}${check.note ? ` (${check.note})` : ""}`).join("\n")}`;
+}
+
+/** The request the teammate gets: today's date, its duties and how to answer. */
+export function morningRequest(agent: DutyAgent, nowMs: number): string {
+  const today = easternDate(nowMs);
+  const tomorrow = easternDate(nowMs + 24 * 60 * 60_000);
+  return [
+    `It's your morning check-in, ${longDay(nowMs)} (today is ${today}, tomorrow is ${tomorrow}, New York time). ${agent.forPerson} asked you to take responsibility for these and check them every morning:`,
+    ...agent.duties.map((duty, index) => `${index + 1}. ${duty.text}`),
+    "",
+    "Check each one now with your lookups. Only look things up: don't change, book or send anything in this check.",
+    `Then call morning_report once with what you found. It is posted in your chat for ${agent.forPerson} and spoken on Home. If something needs fixing and you can fix it with your tools, put the steps in fixSteps: they are shown as your plan and you do them once ${agent.forPerson} OKs it.`,
+    "If you can't check a duty with your lookups, say so in its check line (ok false) and what you'd need.",
+  ].join("\n");
+}
+
+/** ElevenLabs voices (premade voices every account has) per teammate; Maya's is the AI phone calls' English voice. */
+export const AGENT_VOICES: Record<string, string> = {
+  Maya: "9FuMHon7Kyk1AGgnR8C2",
+  Felix: "iP95p4xoKVk53GoZ742B", Mabel: "XrExE9yKIg1WjnnlVkGX", Bloom: "TX3LPaxmHKxFdv7VOQHJ",
+  Vivian: "XB0fDUnXU5powFXDhCwa", Desmond: "JBFqnCBsd6RMkjVDRZzb", Leela: "pFZP5JQG7iQjIQuC4Bku",
+  Rafael: "nPczCjzI2devNBz1zQrb", Scarlett: "cgSgspJ2msm6clMCkdW9", Marcus: "onwK4e9ZLuTAKqWW03F9",
+  Diego: "bIHbv24MWmeRgasZH58o", Zuri: "Xb7hH8MSUJpSbSDYk0k2", Elena: "FGY2WhTYpPnrIDTdsKH5",
+  Arjun: "cjVigY5qzO86Huf0OWal", Sofia: "EXAVITQu4vr4xnSDxMaL", Grant: "CwhRBWXzGAHq8TQ4Fs17",
+  Kai: "N2lVS1w4EtoT3dr4eOWO", Amara: "9BWtsMINqrJLrRacOk9x", Nia: "EXAVITQu4vr4xnSDxMaL",
+};
+export function voiceFor(name: string): string {
+  return AGENT_VOICES[name] ?? AGENT_VOICES.Sofia!;
+}
+
+/** The clip's length from its size (ElevenLabs mp3_44100_128 is 128 kbit/s). */
+export function mp3Seconds(bytes: number): number {
+  return Math.max(1, Math.round((bytes * 8) / 128_000));
+}
+
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) =>
+  Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer>; text(): Promise<string> }>;
+
+/** ElevenLabs text to speech, with the voice settings the AI phone calls use. Throws when it can't. */
+export async function elevenLabsSpeech(text: string, voiceId: string, options: { apiKey?: string; fetch?: FetchLike } = {}): Promise<Buffer> {
+  const apiKey = options.apiKey ?? process.env.ELEVENLABS_API_KEY;
+  if (!apiKey) throw new Error("ELEVENLABS_API_KEY is not set");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  try {
+    const response = await (options.fetch ?? (fetch as unknown as FetchLike))(
+      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
+        method: "POST",
+        headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
+        body: JSON.stringify({ text, model_id: "eleven_multilingual_v2",
+          voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0.3, use_speaker_boost: true } }),
+        signal: controller.signal,
+      });
+    if (!response.ok) throw new Error(`ElevenLabs answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 200)}`);
+    const audio = Buffer.from(await response.arrayBuffer());
+    if (!audio.byteLength) throw new Error("ElevenLabs sent no audio");
+    return audio;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export type MorningDeps = MayaPostDeps & {
+  switchOn(): Promise<boolean>;
+  client(): MayaClient | null;
+  model: string;
+  system(teammate: Teammate): Promise<string>;
+  tools(message: ChatRow, teammate: Teammate): Promise<MayaTools>;
+  /** The spoken clip, stored: its link and length, or null when there is none (no key, or it failed). */
+  speak(text: string, teammate: Teammate, date: string): Promise<{ url: string; seconds: number } | null>;
+  nowMs?: () => number;
+};
+
+const MORNING_SYSTEM = [
+  "=== THE MORNING CHECK-IN ===",
+  "This is your morning check-in, not a chat message: nobody is waiting in the chat. Check your duties with your lookups, then call morning_report once. Your chat reply text after that is not posted.",
+].join("\n");
+
+/** One teammate's check: the AI looks things up and sends morning_report; then the clip is made and the update (and any
+ * fix plan) is posted in its chat. */
+export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDeps, date: string): Promise<RunResult & { report?: MorningReport }> {
+  const now = deps.nowMs ?? Date.now;
+  const teammate: Teammate = { name: agent.name, role: agent.role || teammateRole(agent), channel: agent.channel,
+    place: agent.place || (agent.channel === MAYA_TEAMMATE.channel ? MAYA_TEAMMATE.place : `the ${BOARD_TEAM_ROSTER[agent.channel]?.label ?? agent.channel} board`) };
+  const who = `[${teammate.name} morning]`;
+  const client = deps.client();
+  if (!client) return { ok: false, reason: "no Claude key is set" };
+  const message: ChatRow = { id: 0, channel: teammate.channel, cleanerJobId: null, dmThread: null, authorName: agent.forPerson, authorRole: "office",
+    body: "Morning check-in", quickAction: null, replyToId: null, threadParentId: null, createdAt: new Date(now()) };
+  const [system, tools] = await Promise.all([deps.system(teammate), deps.tools(message, teammate)]);
+  let report: CleanReport | null = null;
+  const definitions = [...tools.definitions.filter((tool) => MORNING_LOOKUPS.includes(tool.name)), MORNING_REPORT_TOOL];
+  const result = await runMayaTurn({
+    client, model: deps.model, system: `${system}\n\n${MORNING_SYSTEM}`, tools: definitions,
+    conversation: [{ role: "user", content: morningRequest(agent, now()) }],
+    runTool: async (name, input) => {
+      if (name === MORNING_REPORT_TOOL.name) {
+        const cleaned = cleanReport(input);
+        if (!cleaned.ok) return { output: { error: cleaned.error } };
+        report = cleaned.report;
+        return { output: { sent: true, next: "Done. Reply with just OK." } };
+      }
+      if (!MORNING_LOOKUPS.includes(name)) return { output: { error: "Only lookups in the morning check." } };
+      return await tools.run(name, input);
+    },
+  });
+  const sent = report as CleanReport | null;
+  if (!sent) return { ok: false, reason: result.ok ? "it sent no morning report" : result.reason };
+  let audio: { url: string; seconds: number } | null = null;
+  try { audio = await deps.speak(sent.spoken, teammate, date); } catch (error) {
+    console.warn(`${who} no audio clip:`, error instanceof Error ? error.message : error);
+  }
+  const people = await taggablePeople(db, message);
+  const full: MorningReport = { date, name: teammate.name, channel: teammate.channel, role: teammate.role, forPerson: agent.forPerson,
+    status: sent.status, title: sent.title, intro: realTags(sent.intro, people), spoken: sent.spoken, checks: sent.checks,
+    audioUrl: audio?.url ?? null, seconds: audio?.seconds ?? null, at: now() };
+  const messageId = await postMayaMessage(db, message, reportBody(full), deps, { agentMorning: full }, teammate, { quote: false });
+  if (sent.fixSteps) {
+    const older = await activePlanFor(db, { channel: teammate.channel, threadParentId: null }, teammate.name).catch(() => null);
+    if (older) await savePlan(db, older.row, { ...older.plan, state: "replaced" }, deps.broadcast).catch(() => undefined);
+    const plan = newPlan(realTags(sent.fixQuestion, people), sent.fixSteps, agent.forPerson, messageId || undefined);
+    await postMayaMessage(db, message, planBody(plan), deps, { agentPlan: plan }, teammate, { quote: false });
+  }
+  return { ok: true, messageId, report: full };
+}
+
+export type MorningRunSummary = { checked: number; failed: number };
+
+/** Starts everyone's check (the 7:00 AM job or Refresh): answers as soon as the run is claimed (or why it can't start);
+ * `done` ends when every teammate has checked. Never throws. */
+export async function startMorningUpdates(db: Db, deps: MorningDeps, trigger: RunState["trigger"]):
+  Promise<{ started: false; reason: string } | { started: true; done: Promise<MorningRunSummary> }> {
+  const now = deps.nowMs ?? Date.now;
+  try {
+    if (!await deps.switchOn()) return { started: false, reason: "The AI teammates are switched off in Settings." };
+    const agents = await loadDuties(db);
+    if (!agents.length) return { started: false, reason: "No AI teammate has duties yet." };
+    const claim = await claimRun(db, trigger, now());
+    if (!claim.ok) return { started: false, reason: claim.reason };
+    const state = claim.state;
+    let saving = Promise.resolve();
+    const record = (key: string, result: RunResult) => {
+      state.results[key] = result;
+      saving = saving.then(() => writeRunState(db, state)).catch(() => undefined);
+    };
+    const queue = agents.slice();
+    const worker = async () => {
+      for (let agent = queue.shift(); agent; agent = queue.shift()) {
+        const key = dutyKey(agent);
+        try {
+          const result = await checkOneTeammate(db, agent, deps, state.date);
+          record(key, { ok: result.ok, ...(result.reason ? { reason: result.reason } : {}), ...(result.messageId ? { messageId: result.messageId } : {}) });
+          if (!result.ok) console.warn(`[Morning] ${agent.name} on #${agent.channel} could not check: ${result.reason}`);
+        } catch (error) {
+          const reason = error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300);
+          console.error(`[Morning] ${agent.name} on #${agent.channel} stopped:`, reason);
+          record(key, { ok: false, reason });
+        }
+      }
+    };
+    const done = (async (): Promise<MorningRunSummary> => {
+      await Promise.all(Array.from({ length: Math.min(AT_ONCE, agents.length) }, worker));
+      await saving;
+      state.finishedAt = now();
+      await writeRunState(db, state).catch((error) => console.error("[Morning] last run not saved:", error));
+      const results = Object.values(state.results);
+      return { checked: results.filter((result) => result.ok).length, failed: results.filter((result) => !result.ok).length };
+    })().catch((error) => {
+      console.error("[Morning] run stopped:", error instanceof Error ? error.message : error);
+      return { checked: 0, failed: agents.length };
+    });
+    return { started: true, done };
+  } catch (error) {
+    console.error("[Morning] run could not start:", error instanceof Error ? error.message : error);
+    return { started: false, reason: "The check couldn't start." };
+  }
+}
+
+// ── What Home shows ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type HomeAgent = { key: string; name: string; role: string; channel: string; forPerson: string; duties: string[];
+  report: MorningReport | null; result: RunResult | null; messageId: number | null };
+export type MorningToday = { date: string; time: string; running: boolean; ranAt: number | null; agents: HomeAgent[] };
+
+export function reportFromMetadata(metadata: string | null | undefined): MorningReport | null {
+  try {
+    const report = (JSON.parse(metadata || "null") as { agentMorning?: MorningReport } | null)?.agentMorning;
+    return report && typeof report.name === "string" && Array.isArray(report.checks) ? report : null;
+  } catch { return null; }
+}
+
+/** Today's updates (New York day) for everyone with duties, newest per teammate. */
+export async function morningToday(db: Db, nowMs: number): Promise<MorningToday> {
+  const date = easternDate(nowMs);
+  const [agents, stateRaw, rows] = await Promise.all([
+    loadDuties(db), readSetting(db, RUN_SETTING),
+    db.select({ id: opsChatMessages.id, metadata: opsChatMessages.metadata }).from(opsChatMessages)
+      .where(and(eq(opsChatMessages.authorRole, "agent"), gte(opsChatMessages.createdAt, new Date(easternDayStart(nowMs))), like(opsChatMessages.metadata, '%"agentMorning"%')))
+      .orderBy(desc(opsChatMessages.id)).limit(200),
+  ]);
+  const state = parseRunState(stateRaw);
+  const reports = new Map<string, { report: MorningReport; id: number }>();
+  for (const row of Array.isArray(rows) ? rows as Array<{ id: number; metadata: string | null }> : []) {
+    const report = reportFromMetadata(row.metadata);
+    if (!report || report.date !== date) continue;
+    const key = dutyKey(report);
+    if (!reports.has(key)) reports.set(key, { report, id: row.id });
+  }
+  const today = state?.date === date ? state : null;
+  return {
+    date, time: MORNING_TIME_LABEL, running: runIsGoing(state, nowMs), ranAt: today?.finishedAt ?? null,
+    agents: agents.map((agent) => {
+      const key = dutyKey(agent);
+      const found = reports.get(key);
+      return { key, name: agent.name, role: agent.role || teammateRole(agent), channel: agent.channel, forPerson: agent.forPerson,
+        duties: agent.duties.map((duty) => duty.text), report: found?.report ?? null, result: today?.results[key] ?? null, messageId: found?.id ?? null };
+    }),
+  };
+}

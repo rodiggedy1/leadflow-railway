@@ -5,6 +5,7 @@
  */
 import { answerAsMaya, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
 import { createMayaTools } from "./tools";
+import { elevenLabsSpeech, mp3Seconds, startMorningUpdates, voiceFor, type MorningDeps } from "./morning";
 
 /** Maya's instructions (or a board teammate's: Maya's with their own name, job, chat and voice), then how to read
  * Instinct's records and Instinct's rules, then the company knowledge. */
@@ -53,4 +54,37 @@ export async function answerCommandMessage(messageId: number): Promise<void> {
   } catch (error) {
     console.error(`[Maya] message ${messageId} stopped:`, error instanceof Error ? error.message : error);
   }
+}
+
+/**
+ * The morning update (owner-approved 2026-12-19, ./morning): the teammates with duties check them with the same AI call,
+ * instructions and lookups as in their chat, post in their chat, and the update is spoken with ElevenLabs and stored like
+ * chat attachments. Called by the 7:00 AM job and by Home's Refresh.
+ */
+export async function startMorningUpdatesLive(trigger: "schedule" | "refresh"): Promise<Awaited<ReturnType<typeof startMorningUpdates>>> {
+  const [{ getDb }, { createSalesAgentClient, SALES_AGENT_MODEL }, { broadcastOpsUpdate }, { sendPushToAll }] = await Promise.all([
+    import("../db"), import("../instinct/salesAgent/agent"), import("../sseBroadcast"), import("../webPush")]);
+  const db = await getDb();
+  if (!db) return { started: false, reason: "The database isn't available." };
+  const deps: MorningDeps = {
+    switchOn: () => mayaSwitchOn(),
+    client: () => {
+      const apiKey = process.env.ANTHROPIC_API_KEY;
+      return apiKey ? createSalesAgentClient(apiKey) : null;
+    },
+    model: SALES_AGENT_MODEL,
+    system: (teammate) => mayaSystemPrompt(teammate),
+    tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push } }),
+    speak: async (text, teammate, date) => {
+      if (!process.env.ELEVENLABS_API_KEY) return null;
+      const [{ storagePut }] = await Promise.all([import("../storage")]);
+      const audio = await elevenLabsSpeech(text, voiceFor(teammate.name));
+      const slug = `${teammate.channel}-${teammate.name}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const { url } = await storagePut(`morning-updates/${date}/${slug}-${Date.now()}.mp3`, audio, "audio/mpeg");
+      return { url, seconds: mp3Seconds(audio.byteLength) };
+    },
+    broadcast: (event, data) => broadcastOpsUpdate(event as never, data as never),
+    push: (input) => sendPushToAll(input as never),
+  };
+  return await startMorningUpdates(db, deps, trigger);
 }

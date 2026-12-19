@@ -1,0 +1,89 @@
+// Home's morning update (owner-approved 2026-12-19): the AI teammates with duties and today's updates
+// (server/maya/morning.ts, morningUpdate.today), turned into Home's cards, the stage and "What needs your attention".
+import { BB_BOARDS, COMMAND_CHAT_HREF } from "./shellModel";
+import { PORTRAITS } from "./homeBriefing";
+import { teammatePhoto } from "./boardRoom";
+
+export type MorningCheckView = { text: string; ok: boolean; note?: string };
+export type MorningReportView = {
+  name: string; role: string; channel: string; status: "needs_attention" | "on_track"; title: string; intro: string; spoken: string;
+  checks: MorningCheckView[]; audioUrl: string | null; seconds: number | null; at: number;
+};
+export type MorningAgentView = {
+  key: string; name: string; role: string; channel: string; duties: string[];
+  report: MorningReportView | null; result: { ok: boolean; reason?: string } | null; messageId: number | null;
+};
+export type MorningTodayView = { date: string; time: string; running: boolean; ranAt: number | null; agents: MorningAgentView[] };
+
+export type HomeBriefingView = {
+  key: string; name: string; dept: string; title: string; summary: string; detail: string; priority: string; urgent: boolean;
+  action: string; href: string; portrait: string | null; text: string | null; audio: string | null; seconds: number | null;
+  /** The update's id for the player and "heard" (a newer update from Refresh counts as new); null before the first check. */
+  voiceKey: string | null;
+};
+
+/** The teammate's chat: Maya's is Command Chat, the others' their board. */
+export function boardFor(channel: string): { label: string; href: string } {
+  const board = BB_BOARDS.find((item) => item.key === channel);
+  return board ? { label: board.label, href: board.href } : { label: "Command Chat", href: COMMAND_CHAT_HREF };
+}
+
+/** The stored clip's link, opened the way chat attachments are (Cloudflare dev links through the app's media proxy). */
+export function morningAudioSrc(url: string | null | undefined): string | null {
+  if (!url) return null;
+  return url.includes(".r2.dev/") ? `/api/media-proxy?url=${encodeURIComponent(url)}` : url;
+}
+
+export function portraitFor(name: string): string | null {
+  return PORTRAITS[name.toLowerCase()] ?? teammatePhoto(name) ?? null;
+}
+
+/** The pill's length: the clip's own, else worked out the prototype's way (about 2.4 words a second). */
+export function clipSeconds(text: string, seconds: number | null | undefined): number {
+  return seconds && seconds > 0 ? seconds : Math.ceil(text.split(/\s+/).length / 2.4);
+}
+
+/** One card per teammate with duties: their update, or where their check stands. */
+export function homeBriefings(today: MorningTodayView): HomeBriefingView[] {
+  return today.agents.map((agent) => {
+    const board = boardFor(agent.channel);
+    const report = agent.report;
+    const failed = !report && agent.result && !agent.result.ok;
+    const bad = report ? report.checks.filter((check) => !check.ok).length : 0;
+    const duties = agent.duties.length;
+    return {
+      key: agent.key, name: agent.name, dept: agent.role || board.label,
+      title: report ? report.title : today.running ? "Checking now…" : failed ? "Couldn't check this morning" : `Checks at ${today.time}`,
+      summary: report ? report.spoken : `I check ${duties === 1 ? "one thing" : `${duties} things`} every morning: ${agent.duties.join("; ")}.`,
+      detail: report ? `${report.checks.length} checked · ${bad ? `${bad} need${bad === 1 ? "s" : ""} attention` : "all fine"}` : failed ? "Press Refresh to try again." : `Every morning at ${today.time}.`,
+      priority: report ? (report.status === "needs_attention" ? "Needs attention" : "On track") : today.running ? "Checking…" : failed ? "Couldn't check" : "Not checked yet",
+      urgent: Boolean(report && report.status === "needs_attention") || Boolean(failed),
+      action: `Open ${board.label}`, href: board.href, portrait: portraitFor(agent.name),
+      text: report ? report.spoken : null, audio: report ? morningAudioSrc(report.audioUrl) : null, seconds: report?.seconds ?? null,
+      voiceKey: report ? `${agent.key}@${report.at}` : null,
+    };
+  });
+}
+
+/** Every ⚠️ in today's updates, in the teammates' order. */
+export function attentionItems(today: MorningTodayView): Array<{ key: string; name: string; dept: string; text: string; note: string | null; href: string; portrait: string | null }> {
+  return today.agents.flatMap((agent) => (agent.report?.checks ?? []).filter((check) => !check.ok).map((check, index) => ({
+    key: `${agent.key}:${index}`, name: agent.name, dept: agent.role || boardFor(agent.channel).label, text: check.text, note: check.note ?? null,
+    href: boardFor(agent.channel).href, portrait: portraitFor(agent.name),
+  })));
+}
+
+/** The Morning meeting with today's real updates: the teammates who reported, and the prototype's opening question
+ *  followed by each one's update, in the order Home plays them. */
+export function meetingFromBriefings(cards: HomeBriefingView[]): { team: Array<{ key: string; name: string; role: string; portrait: string | null }>; lines: Array<{ who: string; text: string }> } {
+  const spoke = cards.filter((card) => card.voiceKey && card.text);
+  return {
+    team: spoke.map((card) => ({ key: card.voiceKey!, name: card.name, role: card.dept, portrait: card.portrait })),
+    lines: [{ who: "You", text: "Hey team, how are things going today?" }, ...spoke.map((card) => ({ who: card.name, text: card.text! }))],
+  };
+}
+
+/** "0:12", "1:05" — the pill's length. */
+export function clipLabel(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}

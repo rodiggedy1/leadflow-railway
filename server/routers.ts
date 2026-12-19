@@ -49,6 +49,7 @@ import { schedulingRouter } from "./schedulingRouter";
 import { leadflowScheduleRouter } from "./leadflowScheduleRouter";
 import { leadflowScheduleCallsRouter } from "./leadflowScheduleCallsRouter";
 import { opsChatRouter } from "./opsChatRouter";
+import { morningUpdateRouter } from "./morningUpdateRouter";
 import { claudeCustomerTasksRouter } from "./claudeCustomerTasksRouter";
 import { instinctCustomerCardRouter } from "./instinctCustomerCardRouter";
 import { thumbtackLeadRouter } from "./thumbtackLeadRouter";
@@ -7650,6 +7651,8 @@ Return JSON with exactly these fields:
   leadflowSchedule: leadflowScheduleRouter,
   leadflowScheduleCalls: leadflowScheduleCallsRouter,
   opsChat: opsChatRouter,
+  // Home's morning update from the AI teammates (owner-approved 2026-12-19).
+  morningUpdate: morningUpdateRouter,
   claudeCustomerTasks: claudeCustomerTasksRouter,
   instinctCustomerCard: instinctCustomerCardRouter,
   madison: madisonRouter,

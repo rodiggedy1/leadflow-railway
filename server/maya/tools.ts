@@ -20,12 +20,15 @@
  * - plans for multi-step requests (owner-approved 2026-12-19, ./plans): the teammate writes the steps as a checklist and
  *   asks for the OK (nothing else is done in that turn), then does them and ticks each one off; a call in a running plan
  *   wakes the teammate with the result so they carry on.
+ * - morning duties (owner-approved 2026-12-19, ./morning): what the team makes the teammate responsible for, checked every
+ *   morning and reported in its chat and out loud on Home.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
 import type { startAgentCall } from "./calls";
 import { matchTeams, personNamed, reminderOwnerKey, reminderTime, reminderWhen } from "./remindersAndTeams";
 import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type PlanStepStatus } from "./plans";
+import { dutyKey, loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -114,6 +117,12 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         result: { type: "string", enum: ["done", "failed", "skipped", "waiting"], description: "What happened." },
         note: string("Optional: a few words, for example \"Casey will be out in 5 minutes\"."),
       }, required: ["step", "result"] } },
+    { name: "my_duties", description: `Your morning duties: what someone on the team made you responsible for. Every morning at ${MORNING_TIME_LABEL} (New York time) you check each one with your lookups, post your update here for them and say it out loud on Home; anything that needs fixing becomes a plan they OK. Use add when they give you something to take care of or check every morning (one duty per call, a short line in their words), remove with its number when they take one off, and list when they ask what you're responsible for.`,
+      input_schema: { type: "object", properties: {
+        action: { type: "string", enum: ["add", "remove", "list"], description: "add, remove or list." },
+        duty: string("With add: the duty, for example \"Every job tomorrow has a team\"."),
+        number: integer("With remove: the duty's number in your list (1 is the first)."),
+      }, required: ["action"] } },
   ];
 }
 
@@ -508,6 +517,21 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return { output: { ticked: true, plan: ticked.plan.steps.map((current, index) => `${index + 1}. ${current.status}: ${current.text}`), finished: ticked.plan.state === "finished" },
           action: { tool: name, ok: true, summary: `Step ${input.step} ${step.status}: ${step.text}` } };
       }
+      case "my_duties": {
+        const me = { name: teammateName, channel: planPlace.channel, place };
+        const action = text(input.action);
+        if (action === "list") {
+          const mine = (await loadDuties(db)).find((agent) => dutyKey(agent) === dutyKey(me));
+          return { output: { duties: (mine?.duties ?? []).map((duty, index) => `${index + 1}. ${duty.text}`), updatesFor: mine?.forPerson ?? null,
+            checkedEveryMorningAt: `${MORNING_TIME_LABEL} New York time` } };
+        }
+        if (action !== "add" && action !== "remove") return { output: { error: "action must be add, remove or list." } };
+        const saved = await saveDutyChange(db, me, message.authorName, action === "add" ? { action, text: text(input.duty) } : { action, number: Number(input.number) }, now());
+        if (!saved.ok) return fail(name, saved.error);
+        const list = saved.agent.duties.map((duty, index) => `${index + 1}. ${duty.text}`);
+        return done(name, { saved: true, duties: list, updatesFor: saved.agent.forPerson, checkedEveryMorningAt: `${MORNING_TIME_LABEL} New York time` },
+          action === "add" ? `Added to my morning duties: "${text(input.duty).slice(0, 160)}"` : `Removed duty ${input.number} from my morning duties`);
+      }
       default:
         return { output: { error: `Unknown tool ${name}.` } };
     }
@@ -516,7 +540,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
-    const acts = !READ_ONLY.includes(name) && !PLAN_TOOLS.includes(name);
+    // Listing their morning duties is a lookup; adding or removing one is a change.
+    const acts = !READ_ONLY.includes(name) && !PLAN_TOOLS.includes(name) && !(name === "my_duties" && text(input.action) === "list");
     try {
       // The owner's rule (2026-12-19): the plan is shown and OK'd before anything is done.
       if (acts && proposed) return fail(name, "Wait for their OK first: your plan is shown to them with your reply, and nothing is done until they OK it.");

@@ -367,6 +367,26 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] TrackerLinkSend: ENABLED (8 AM ET daily, CS number)");
 
+  // ── AI teammates' morning update (owner-approved 2026-12-19): 7:00 AM ET daily ───────────────────────────────────
+  // Each AI teammate with duties checks them (lookups only), posts its update in its chat and Home plays it (ElevenLabs).
+  // Once a day: the run is claimed in app_settings, so a restart or a second server never runs it twice. Does nothing
+  // until someone gives a teammate duties; off with the AI teammates' switch in Settings. Sends no texts and places no calls.
+  cron.schedule("0 0 7 * * *", async () => {
+    try {
+      const { startMorningUpdatesLive } = await import("./maya/live");
+      const started = await startMorningUpdatesLive("schedule");
+      if (!started.started) { console.log(`[InternalCron] MorningUpdate — not run: ${started.reason}`); return; }
+      const result = await started.done;
+      const summary = `checked: ${result.checked}, failed: ${result.failed}`;
+      console.log(`[InternalCron] MorningUpdate — ${summary}`);
+      await recordHeartbeat("agent-morning-update", summary, result.checked > 0);
+    } catch (err) {
+      console.error("[InternalCron] MorningUpdate failed:", err);
+      await recordHeartbeat("agent-morning-update", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] MorningUpdate: scheduled (7 AM ET daily; only teammates with duties)");
+
   // ── Native recurring visits, rolling 90 days (owner-approved 2026-11-30): 11:40 PM ET nightly. Does nothing unless the
   // owner has switched it on (Settings → General, "nativeRecurrenceHorizon", off by default). Native bookings only.
   cron.schedule("0 40 23 * * *", async () => {

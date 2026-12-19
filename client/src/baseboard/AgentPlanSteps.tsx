@@ -31,6 +31,23 @@ export function agentPlanFromMetadata(metadata: string | null | undefined): Agen
   } catch { return null; }
 }
 
+/** A teammate's morning update (owner-approved 2026-12-19, server/maya/morning.ts) shown the same plain way: its line,
+ * then ✅ for each check that's fine and ⚠️ for each that needs attention. Null for every other message. */
+export function agentMorningFromMetadata(metadata: string | null | undefined): AgentPlanView | null {
+  if (!metadata) return null;
+  try {
+    const report = (JSON.parse(metadata) as { agentMorning?: Record<string, unknown> }).agentMorning;
+    if (!report || !Array.isArray(report.checks)) return null;
+    const steps = report.checks.flatMap((raw): AgentPlanStepView[] => {
+      const check = raw as Record<string, unknown>;
+      if (typeof check?.text !== "string" || !check.text.trim()) return [];
+      return [{ text: check.text, status: check.ok === false ? "failed" : "done", note: typeof check.note === "string" && check.note.trim() ? check.note : null }];
+    });
+    if (!steps.length) return null;
+    return { intro: typeof report.intro === "string" ? report.intro : "", steps, state: "finished" };
+  } catch { return null; }
+}
+
 export function AgentPlanSteps({ plan }: { plan: AgentPlanView }) {
   return <ul className={`bb-agent-plan${plan.state === "replaced" ? " is-replaced" : ""}`} aria-label="Plan">
     {plan.steps.map((step, index) => <li key={index} className={`is-${step.status}`}>

@@ -7,16 +7,21 @@ import { PORTRAITS } from "./homeBriefing";
 import { MEETING_TEAM, askTheTeam, callClock, meetingLabel, openingLines, type MeetingLine } from "./morningMeeting";
 
 export type MeetingSession = { start: number; lines: MeetingLine[]; muted: boolean; captions: boolean; minimized: boolean };
+/** Morning update (2026-12-19): with real updates, the tiles are the teammates who reported and Home plays their clips. */
+export type MeetingMember = { key: string; name: string; role: string; portrait: string | null };
 
-export function startMeeting(now = Date.now()): MeetingSession {
-  return { start: now, lines: openingLines(), muted: false, captions: true, minimized: false };
+export function startMeeting(now = Date.now(), lines?: MeetingLine[]): MeetingSession {
+  return { start: now, lines: lines ?? openingLines(), muted: false, captions: true, minimized: false };
 }
 
-export function MorningMeeting({ session, onChange, onEnd }: {
+export function MorningMeeting({ session, onChange, onEnd, team, speaking }: {
   session: MeetingSession;
   onChange: (next: MeetingSession) => void;
   onEnd: () => void;
+  team?: MeetingMember[];
+  speaking?: string | null;
 }) {
+  const members: MeetingMember[] = team ?? MEETING_TEAM.map((member) => ({ ...member, portrait: PORTRAITS[member.key] }));
   const [now, setNow] = useState(() => Date.now());
   const [typed, setTyped] = useState("");
   const body = useRef<HTMLDivElement>(null);
@@ -57,10 +62,10 @@ export function MorningMeeting({ session, onChange, onEnd }: {
       <div className="bb-calllayout">
         <div className="bb-callstage">
           <div className="bb-calltiles">
-            {MEETING_TEAM.map((member) => (
+            {members.map((member) => (
               <div key={member.key} className="bb-calltile">
-                <img src={PORTRAITS[member.key]} alt={member.name} />
-                <span className="bb-callstatus">Standing by</span>
+                {member.portrait ? <img src={member.portrait} alt={member.name} /> : null}
+                <span className="bb-callstatus">{speaking === member.key ? "Speaking" : "Standing by"}</span>
                 <div className="bb-calltilefoot">
                   <div><strong>{member.name}</strong><small>{member.role}</small></div>
                   <span className="bb-callwave">·······</span>
