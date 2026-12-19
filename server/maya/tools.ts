@@ -117,6 +117,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     return { ok: true, messageId: result.messageId ?? null };
   }
 
+  /** A text already sent by another existing sender, added to the conversation as Maya. */
+  async function recordAsMaya(phone: string, body: string, messageId: string | null) {
+    const { appendCsOutboundMessage } = await import("../sms/appendCsOutboundMessage");
+    await appendCsOutboundMessage({ db, recipientPhone: phone, message: body, senderName: MAYA_ACTOR.name, ...(messageId ? { openPhoneMessageId: messageId } : {}) });
+  }
+
   async function tasksStore() {
     return (await import("../instinct/claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db);
   }
@@ -206,7 +212,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
         if (!attached) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
         // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
-        const outcome = await runBookingAutopilot(db, taskId, { readSetting: async () => "true", textCustomer: input.textCustomer === true });
+        const outcome = await runBookingAutopilot(db, taskId, { readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: MAYA_ACTOR.name });
         const view = await getBookingActionView(db, taskId).catch(() => null);
         const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
         const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [] };
@@ -235,7 +241,13 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const link = await createPaymentLink(db, bookingId);
         const own = text(input.text);
         const body = own ? (own.includes("{link}") ? own.replace("{link}", link.url) : `${own}\n${link.url}`) : link.message;
-        await sendPaymentLink(db, { bookingId, token: link.token, message: body }, sendSms);
+        // Sent with the existing sender, and added to the customer's conversation as Maya (her name and picture).
+        const sendAsMaya: typeof sendSms = async (params) => {
+          const result = await sendSms(params);
+          if (result.success) await recordAsMaya(params.to, params.content, result.messageId ?? null).catch(() => undefined);
+          return result;
+        };
+        await sendPaymentLink(db, { bookingId, token: link.token, message: body }, sendAsMaya);
         return done(name, { sent: true, to: link.customerName }, `Sent the payment link for booking ${bookingId} to ${link.customerName}`);
       }
       case "get_eta": {

@@ -1,5 +1,7 @@
 /** Maya's tools (owner-approved 2026-12-19): each calls the function LeadFlow already uses. Offline, invented data, fakes only. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const fakes = vi.hoisted(() => ({
   sendSms: vi.fn(), append: vi.fn(), callerSession: vi.fn(), createTask: vi.fn(), parseTask: vi.fn(), taskRow: vi.fn(), saveTask: vi.fn(),
@@ -104,6 +106,7 @@ describe("Maya's tools: booking changes (Instinct's own path)", () => {
     const deps = fakes.autopilot.mock.calls[0][2];
     expect(await deps.readSetting("instinctAutopilotEnabled")).toBe("true");
     expect(deps.textCustomer).toBe(false); // not asked to text the customer (owner, 2026-12-19)
+    expect(deps.senderName).toBe("Maya"); // when she does text, the conversation shows it from Maya
     expect(result).toMatchObject({ output: { taskId: 900, outcome: "resolved", done: ["Moved Friday's cleaning to Monday."] }, action: { ok: true } });
   });
   it("texts the customer the confirmation only when the team told her to (textCustomer true)", async () => {
@@ -157,7 +160,12 @@ describe("Maya's tools: bookings, links, ETA, tasks and notes", () => {
     fakes.createLink.mockResolvedValue({ token: "tok", url: "https://x/add-payment/bp1_y", message: "default", customerName: "Dana" });
     const { run } = await tools();
     await run("send_payment_link", { bookingId: 44, text: "Hi Dana, here's the link to add your card: {link}" });
-    expect(fakes.sendLink).toHaveBeenCalledWith(db, { bookingId: 44, token: "tok", message: "Hi Dana, here's the link to add your card: https://x/add-payment/bp1_y" }, fakes.sendSms);
+    expect(fakes.sendLink).toHaveBeenCalledWith(db, { bookingId: 44, token: "tok", message: "Hi Dana, here's the link to add your card: https://x/add-payment/bp1_y" }, expect.any(Function));
+    // The existing sender sends it; the conversation shows it from Maya (her name and picture).
+    const send = fakes.sendLink.mock.calls[0][2];
+    await send({ to: "+12025550101", content: "Hi Dana, link", fromNumberId: "PN_CS_INVENTED" });
+    expect(fakes.sendSms).toHaveBeenCalledWith({ to: "+12025550101", content: "Hi Dana, link", fromNumberId: "PN_CS_INVENTED" });
+    expect(fakes.append).toHaveBeenCalledWith(expect.objectContaining({ recipientPhone: "+12025550101", message: "Hi Dana, link", senderName: "Maya", openPhoneMessageId: "MSG_INVENTED" }));
   });
   it("starts the existing Get ETA (staff asked, so a pause doesn't stop it)", async () => {
     fakes.eta.mockResolvedValue("asked");
@@ -208,5 +216,13 @@ describe("Maya's tools: bookings, links, ETA, tasks and notes", () => {
     expect(await run("add_note", { bookingId: 44, text: "x" })).toMatchObject({ action: { tool: "add_note", ok: false, summary: "Booking not found." } });
     const lookup = await run("upcoming_visits", { phone: "2025550101" });
     expect(lookup).toEqual({ output: { error: "db down" } });
+  });
+});
+
+describe("Maya's texts show her name and picture in the customer conversation (owner, 2026-12-19)", () => {
+  const live = readFileSync(resolve(__dirname, "..", "client/src/pages/CommandChatExactLive.tsx"), "utf8");
+  it("the conversation panel always has Maya's picture, on every board", () => {
+    expect(live).toContain("const smsPhotoMap = useMemo(() => ({ ...photoMap, ...Object.fromEntries(COMMAND_AI_TEAM.map((member) => [member.name, member.photo])) }), [photoMap]);");
+    expect(live).toMatch(/<SmsConversationDrawer [^>]*photoMap=\{smsPhotoMap\}/);
   });
 });
