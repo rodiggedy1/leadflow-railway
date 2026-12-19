@@ -255,17 +255,17 @@ export async function runInstinctHandledWork(db: Db, work: InstinctHandledWork, 
   if (allDone && work.staffTask) { log(`session ${binding.sessionId}: done (${items.map(item => item.title).join("; ")}); Instinct's staff task for this text is already open`); return "none"; }
   const { createInstinctTask, sourceFromBinding } = await import("./etaRequest");
   const id = await createInstinctTask(db, sourceFromBinding(binding), { title: allDone ? title : `${title} — needs staff`, items },
-    `instinct-handled:v1:msg:${binding.providerMessageId}`.slice(0, 128), now);
+    `instinct-handled:v1:msg:${binding.providerMessageId}`.slice(0, 128), now, { mergeIntoOpenTask: { itemPrefix: "handled" } });
   log(`session ${binding.sessionId}: ${allDone ? "handled" : "needs staff"}${id === null ? " (card already exists)" : ` — task #${id}`}`);
   return id === null ? "none" : allDone ? "card" : "task";
 }
 
 async function recordAvailabilityTask(db: Db, binding: ClaudeCustomerSmsGenerationBinding, items: Array<{ title: string; done: boolean }>, now: () => number): Promise<void> {
   const { createInstinctTask, sourceFromBinding } = await import("./etaRequest");
-  const { TEAM_AVAILABILITY_TASK_TITLE } = await import("./cleanerNotices");
+  const { TEAM_AVAILABILITY_TASK_TITLE, AVAILABILITY_ITEM_PREFIX } = await import("./cleanerNotices");
   const allDone = items.every(item => item.done);
   const id = await createInstinctTask(db, sourceFromBinding(binding), { title: allDone ? TEAM_AVAILABILITY_TASK_TITLE : `${TEAM_AVAILABILITY_TASK_TITLE} — needs staff`, items },
-    `instinct-availability:v1:msg:${binding.providerMessageId}`.slice(0, 128), now, { closeWhenAllDone: true });
+    `instinct-availability:v1:msg:${binding.providerMessageId}`.slice(0, 128), now, { closeWhenAllDone: true, mergeIntoOpenTask: { itemPrefix: AVAILABILITY_ITEM_PREFIX } });
   log(`session ${binding.sessionId}: team availability ${allDone ? "recorded" : "recorded, cleanings to move"}${id === null ? " (already recorded)" : ` — task #${id}`}`);
 }
 

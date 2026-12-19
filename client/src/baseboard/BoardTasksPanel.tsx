@@ -6,7 +6,7 @@
 // a task a teammate claimed still needs Take over first.
 import { useContext, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, Loader2, RefreshCw, X } from "lucide-react";
-import type { CustomerTask } from "@shared/claudeCustomerTasks";
+import { latestTaskText, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { CustomerTaskPopup, TaskCompletionConfirm, customerTaskQueues, useCustomerTasks, type CustomerTaskView } from "@/components/ClaudeCustomerTasks";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useTaskPopupLook } from "@/components/taskPopupLook";
@@ -112,7 +112,8 @@ function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
       </button>
       {expanded ? (
         <div className="bb-tp-detail">
-          <blockquote>{task.sourceText.length > 400 ? `${task.sourceText.slice(0, 400).trimEnd()}…` : task.sourceText}</blockquote>
+          {/* One task per person (owner, 2026-12-19): the person's newest text. */}
+          <blockquote>{latestTaskText(task).length > 400 ? `${latestTaskText(task).slice(0, 400).trimEnd()}…` : latestTaskText(task)}</blockquote>
           <div className="bb-tp-acts">
             {task.status === "unclaimed" && !handled ? <button type="button" className="is-primary" disabled={pending || !context.callerId} onClick={() => claim()}>{pending ? <><Loader2 aria-hidden="true" />Claiming…</> : "Claim"}</button> : null}
             {task.status === "claimed" && !mine && task.owner && !(handled && ownerId === LEADFLOW_AI_ACTOR.id) ? <button type="button" className="is-primary" disabled={pending || !context.callerId} title={`Take over from ${task.owner.name}`} onClick={() => claim(task.owner!.id)}>{pending ? <><Loader2 aria-hidden="true" />Taking over…</> : "Take over"}</button> : null}

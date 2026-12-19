@@ -321,23 +321,45 @@ function describe(change: CleanerAvailabilityChange): string {
 /** Task title used for availability notices: the Command Chat team-availability icon lists these. */
 export const TEAM_AVAILABILITY_TASK_TITLE = "Team availability from a cleaner's text";
 
+/** Team availability added to the person's open task (one task per person, owner 2026-12-19): these items' ids start
+ * with this, so the team-availability icon still lists them. */
+export const AVAILABILITY_ITEM_PREFIX = "availability";
+
 export interface TeamAvailabilityNote { taskId: number; at: number; from: string | null; said: string; items: Array<{ title: string; done: boolean }>; needsStaff: boolean }
 
 /** The team-availability records of the last 14 days (newest first), for the Command Chat icon. Read-only. */
 export async function listTeamAvailabilityNotes(db: Db, nowMs = Date.now()): Promise<TeamAvailabilityNote[]> {
   const { CLAUDE_CUSTOMER_TASK_ACTION } = await import("../../shared/claudeCustomerTasks");
   const found = rows(await db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}
-    AND body LIKE ${`${TEAM_AVAILABILITY_TASK_TITLE}%`} AND createdAt >= ${new Date(nowMs - 14 * 86_400_000)} ORDER BY id DESC LIMIT 40`));
+    AND (body LIKE ${`${TEAM_AVAILABILITY_TASK_TITLE}%`} OR metadata LIKE ${`%"id":"${AVAILABILITY_ITEM_PREFIX}-%`})
+    AND createdAt >= ${new Date(nowMs - 14 * 86_400_000)} ORDER BY id DESC LIMIT 40`));
   const notes: TeamAvailabilityNote[] = [];
   for (const row of found) {
     try {
       const meta = typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata;
       const task = meta?.task;
-      if (!task || !String(task.title ?? "").startsWith(TEAM_AVAILABILITY_TASK_TITLE)) continue;
-      notes.push({ taskId: Number(row.id), at: Number(task.receivedAt) || 0, from: typeof task.customerName === "string" && task.customerName.trim() ? task.customerName.trim() : null,
-        said: String(task.sourceText ?? ""), items: (Array.isArray(task.items) ? task.items : []).map((item: any) => ({ title: String(item?.title ?? ""), done: Boolean(item?.completedBy) })),
-        needsStaff: task.status !== "done" });
+      if (!task) continue;
+      const from = typeof task.customerName === "string" && task.customerName.trim() ? task.customerName.trim() : null;
+      const allItems: any[] = Array.isArray(task.items) ? task.items : [];
+      const addedLater = (item: any) => /^(added|handled|availability)-/.test(String(item?.id ?? ""));
+      if (String(task.title ?? "").startsWith(TEAM_AVAILABILITY_TASK_TITLE)) {
+        notes.push({ taskId: Number(row.id), at: Number(task.receivedAt) || 0, from, said: String(task.sourceText ?? ""),
+          items: allItems.filter(item => !addedLater(item)).map((item: any) => ({ title: String(item?.title ?? ""), done: Boolean(item?.completedBy) })),
+          needsStaff: task.status !== "done" });
+      }
+      // Added to an open task (one task per person): one note per text, from its availability items only.
+      const byText = new Map<string, any[]>();
+      for (const item of allItems.filter(item => String(item?.id ?? "").startsWith(`${AVAILABILITY_ITEM_PREFIX}-`))) {
+        const key = String(item.id).split("-").slice(0, 2).join("-"); byText.set(key, [...(byText.get(key) ?? []), item]);
+      }
+      for (const items of Array.from(byText.values())) {
+        const first = items[0];
+        const followUp = (Array.isArray(task.followUps) ? task.followUps : []).find((entry: any) => entry?.text === first.evidenceQuote);
+        notes.push({ taskId: Number(row.id), at: Number(followUp?.at) || Number(first.completedAt) || Number(task.receivedAt) || 0, from,
+          said: String(first.evidenceQuote ?? ""), items: items.map((item: any) => ({ title: String(item?.title ?? ""), done: Boolean(item?.completedBy) })),
+          needsStaff: task.status !== "done" && items.some((item: any) => !item?.completedBy) });
+      }
     } catch { /* an unreadable record is left out */ }
   }
-  return notes;
+  return notes.sort((a, b) => b.at - a.at);
 }

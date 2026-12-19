@@ -12,6 +12,8 @@ export const isLaunch27ChangeTask = (task: { sourceMessageId?: unknown; [key: st
 export const PAYMENT_RECOVERY_TASK_SOURCE_PREFIX = "payment-recovery:" as const;
 export const isPaymentRecoveryTask = (task: { sourceMessageId?: unknown; [key: string]: unknown } | null | undefined) =>
   typeof task?.sourceMessageId === "string" && task.sourceMessageId.startsWith(PAYMENT_RECOVERY_TASK_SOURCE_PREFIX);
+/** The most later texts one task keeps (the oldest are dropped first). */
+export const TASK_FOLLOW_UPS_MAX = 30;
 export const taskActorSchema = z.object({ id: z.string().min(1), name: z.string().min(1) }).strict();
 export type TaskActor = z.infer<typeof taskActorSchema>;
 export const proposedCustomerTaskSchema = z.object({
@@ -36,6 +38,9 @@ export const customerSmsTaskSchema = z.object({
   completedBy: taskActorSchema.nullable(), completionNote: z.string().nullable(),
   reply: z.object({ text: z.string().min(1), status: z.enum(["prepared", "sent", "uncertain", "suppressed"]), providerMessageId: z.string().nullable() }).strict(),
   activity: z.array(z.object({ action: z.enum(["created", "claimed", "item_completed", "completed"]), actor: taskActorSchema.nullable(), at: z.number().finite(), note: z.string().nullable() }).strict()),
+  /** One task per person (owner, 2026-12-19: "it was the same issue and it created 3 separate posts from maya and 3
+   * separate tasks"): the person's later texts whose work was added to this open task instead of a new card, oldest first. */
+  followUps: z.array(z.object({ sourceMessageId: z.string().min(1), text: z.string().min(1), at: z.number().finite() }).strict()).max(TASK_FOLLOW_UPS_MAX).optional(),
 }).strict();
 export const customerEmailTaskSchema = customerSmsTaskSchema.extend({
   sessionId: z.null(), customerPhone: z.null(), receivingPhoneNumberId: z.null(), receivingPhoneNumber: z.null(),
@@ -70,3 +75,8 @@ export const customerNoConversationTaskSchema = customerSmsTaskSchema.extend({ s
 export const customerTaskSchema = z.union([customerSmsTaskSchema, customerEmailTaskSchema, customerCallTaskSchema, customerStaffCallTaskSchema, customerNoConversationTaskSchema]);
 export type CustomerTask = z.infer<typeof customerTaskSchema>;
 export type ProposedCustomerTask = z.infer<typeof proposedCustomerTaskSchema>;
+
+/** The newest text on a task: its latest follow-up, else the text that started it. */
+export function latestTaskText(task: { sourceText: string; followUps?: Array<{ text: string }> }): string {
+  return task.followUps?.length ? task.followUps[task.followUps.length - 1].text : task.sourceText;
+}

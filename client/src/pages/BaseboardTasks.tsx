@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { BbShell } from "@/baseboard/BbShell";
 import { ClaudeCustomerTasksProvider, CustomerTaskPopup, customerTaskIsMine, useCustomerTasks } from "@/components/ClaudeCustomerTasks";
-import type { CustomerTask } from "@shared/claudeCustomerTasks";
+import { latestTaskText, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { COMMAND_CHAT_HREF } from "@/baseboard/shellModel";
 import {
   BOARD_ROOM, TASK_CHANNEL_LABEL, TASK_FILTERS, TASK_STATUS_LABEL, displayPhone, easternDay,
@@ -49,7 +49,7 @@ function ApprovalCard({ row, onOpen }: { row: Row; onOpen: () => void }) {
       <div className="bb-approvalcard">
         <h3>{task.title}</h3>
         <p className="bb-approval-to"><span>To</span>{row.name}{contact ? ` · ${contact}` : ""}</p>
-        {task.sourceText?.trim() ? <blockquote>“{task.sourceText.trim()}”</blockquote> : null}
+        {latestTaskText(task)?.trim() ? <blockquote>“{latestTaskText(task).trim()}”</blockquote> : null}
         <div className="bb-approval-actions">
           {"call" in task || "email" in task ? null : <button type="button" className="bb-btn bb-btn-sm" onClick={() => openTaskConversation(task)}>Open conversation</button>}
           <button type="button" className="bb-btn bb-btn-sm bb-btn-primary" onClick={onOpen}>Review &amp; approve</button>
