@@ -1,4 +1,5 @@
-// Tasks panel beside Command Chat (owner-approved 2026-12-19, demo "Tasks side panel", edge tab style #2). Offline, invented
+// Tasks panel beside Command Chat (owner-approved 2026-12-19, demo "Tasks side panel"; opened from the top-bar Tasks button,
+// demo option 6, which replaced the edge tab and the top-bar icon on Command Chat). Offline, invented
 // data only. Display only: every action is the existing task queue (claim, conversation opener, task popup).
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
@@ -89,9 +90,14 @@ describe("tasks panel model", () => {
 });
 
 describe("tasks panel wiring", () => {
-  it("Command Chat only: the edge tab and the top-bar icon open the panel; department boards keep the Tasks page link", () => {
+  it("Command Chat only: the top-bar Tasks button (no edge tab, no second icon) opens the panel; other pages keep the Tasks page link", () => {
     expect(LAYOUT).toContain("const tasksAllowed = !room;");
-    expect(LAYOUT).toContain("{tasksAllowed ? <BoardTasksTab open={tasksOpen} onToggle={toggleTasks} teams={teams} /> : null}");
+    expect(LAYOUT).not.toContain("BoardTasksTab");
+    expect(PANEL).not.toContain("bb-tp-edge");
+    expect(UTILITY).toContain('? <button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`}');
+    expect(UTILITY).toContain('<BbIcon name="tasks" /><span>Tasks</span>{open ? <b>{open > 99 ? "99+" : open}</b> : null}');
+    // One tasks control on Command Chat: the shell renders a single UtilityTasksLink, which is either the button or the icon.
+    expect(SHELL.match(/<UtilityTasksLink/g)).toHaveLength(1);
     expect(LAYOUT).toContain("onOpenTasks={tasksAllowed ? toggleTasks : undefined} tasksOpen={tasksOpen}");
     expect(SHELL).toContain("<UtilityTasksLink onOpen={onOpenTasks} active={tasksOpen} />");
     expect(UTILITY).toContain(': <a className="bb-iconbtn" href={TASKS_HREF} title="Tasks and approvals" aria-label={label}>{content}</a>;');
@@ -131,13 +137,13 @@ describe("tasks panel wiring", () => {
     expect(CHAT).toContain("teamPhones={teamPhones}");
   });
 
-  it("styles: scoped to the Baseboard shell, stacked upright Tasks letters, phone-width overlay, reduced motion", () => {
+  it("styles: scoped to the Baseboard shell, green Tasks button while open, phone-width overlay", () => {
     const selectors = CSS.replace(/\/\*[\s\S]*?\*\//g, "").split("}").map((block) => block.split("{")[0]!.trim())
       .filter((head) => head && !head.startsWith("@") && !/^\d+%$/.test(head)).flatMap((head) => head.split(",").map((part) => part.trim()));
-    expect(selectors.length).toBeGreaterThan(40);
+    expect(selectors.length).toBeGreaterThan(30);
     for (const selector of selectors) expect(selector).toMatch(/^\.bb-root[ .]/);
-    expect(CSS).toContain(".bb-root .bb-tp-word { writing-mode: vertical-rl; text-orientation: upright;");
+    expect(CSS).toContain(".bb-root .bb-tasksbtn.is-active { border-color: #315a49; background: #315a49; color: #ffffff; }");
     expect(CSS).toContain("@media (max-width: 720px)");
-    expect(CSS).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(CSS).not.toContain("bb-tp-edge");
   });
 });

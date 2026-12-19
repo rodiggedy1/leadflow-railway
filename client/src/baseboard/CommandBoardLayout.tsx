@@ -11,7 +11,7 @@ import { CommandChatSlackProvider } from "@/components/CommandChatSlack";
 import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
 import { boardRoom, boardTeam } from "./boardRoom";
-import { BoardTasksPanel, BoardTasksTab } from "./BoardTasksPanel";
+import { BoardTasksPanel } from "./BoardTasksPanel";
 import "./baseboard-leads-text.css";
 import "./baseboard-board.css";
 import "./baseboard-room.css";
@@ -88,7 +88,7 @@ function BoardBody(props: Props) {
   const room = props.boardKey && props.boardKey !== "command" ? boardRoom(props.boardKey) : null;
   const team = room ? boardTeam(room.key) : [];
   // Tasks panel (owner-approved 2026-12-19): Command Chat only. One right-hand pane at a time: tasks while open, else the
-  // thread / private message. Opening a thread or private message closes tasks; the edge tab brings them back.
+  // thread / private message. Opening a thread or private message closes tasks; the top-bar Tasks button brings them back.
   const tasksAllowed = !room;
   const [tasksOpenState, setTasksOpen] = useState(false);
   const tasksOpen = tasksAllowed && tasksOpenState;
@@ -105,7 +105,7 @@ function BoardBody(props: Props) {
     <>
       {/* Owner, 2026-12-18 ("let's fix the header"): AI Calls and team availability are in the top bar, whose search icon
           opens this board's message search; the numbers row, desktop-alerts switch, Alerts button and Tasks tab are not
-          shown. Tasks open in the panel beside the board (edge tab or top-bar icon); the Tasks page stays in the left menu. */}
+          shown. Tasks open in the panel beside the board (top-bar Tasks button); the Tasks page stays in the left menu. */}
       <BbShell active={null} activeBoard={room?.key ?? "command"} utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch}
         onOpenTasks={tasksAllowed ? toggleTasks : undefined} tasksOpen={tasksOpen} aside={tasksOpen ? (
         <BoardTasksPanel onClose={closeTasks} teams={teams} />
@@ -114,8 +114,7 @@ function BoardBody(props: Props) {
           <div className="ccc-command-panel ccc-right-panel ccc-right-panel-thread-open">{props.sidePanel}</div>
         </aside>
       ) : undefined}>
-        <section className={`bb-board ccc-widget-app ccc-live${room ? " bb-roomboard" : " bb-has-tasks-tab"}`} aria-label={room ? `${room.label} board` : "MIB Command board"}>
-          {tasksAllowed ? <BoardTasksTab open={tasksOpen} onToggle={toggleTasks} teams={teams} /> : null}
+        <section className={`bb-board ccc-widget-app ccc-live${room ? " bb-roomboard" : ""}`} aria-label={room ? `${room.label} board` : "MIB Command board"}>
           {room ? (
             <header className="bb-board-head">
               <div className="bb-roomfaces" aria-label="AI on this board">

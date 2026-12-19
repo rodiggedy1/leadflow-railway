@@ -1,47 +1,17 @@
-/* Tasks panel beside Command Chat (owner-approved 2026-12-19, demo "Tasks side panel", edge tab style #2).
+/* Tasks panel beside Command Chat (owner-approved 2026-12-19, demo "Tasks side panel", opened from the top-bar Tasks button).
    Every rule is scoped to .bb-root (the Baseboard shell), so no other page changes. */
 
-/* The board holds the edge tab on its right edge; with the panel open that edge is the panel's left edge. */
-.bb-root .bb-board.bb-has-tasks-tab { position: relative; }
-
-/* ---- Edge tab ---- */
-.bb-root .bb-tp-edge {
-  position: absolute; top: 50%; right: 0; z-index: 5; transform: translateY(-50%);
-  display: flex; flex-direction: column; align-items: center; gap: 9px; width: 48px; padding: 14px 0 12px;
-  border: 0; border-radius: 16px 0 0 16px; background: #315a49; color: #ffffff; cursor: pointer;
-  box-shadow: -8px 8px 22px rgba(49, 90, 73, 0.28); transition: width 0.18s ease; font-family: var(--bb-font);
+/* ---- Tasks button in the top bar (owner, 2026-12-19: demo option 6 "Header button"; replaces the edge tab and the
+   top-bar Tasks icon on Command Chat). Green while the panel is open. ---- */
+.bb-root .bb-tasksbtn {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 1px solid #deded9;
+  border-radius: 10px; background: #ffffff; color: #292a28; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
 }
-.bb-root .bb-tp-edge:hover { width: 56px; }
-.bb-root .bb-tp-edge:focus-visible { outline: 3px solid #7fb39b; outline-offset: 2px; }
-.bb-root .bb-tp-edge-icon { width: 18px; height: 18px; }
-.bb-root .bb-tp-edge > b { display: grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 999px; background: #b8322a; color: #ffffff; font-size: 12px; font-weight: 700; }
-.bb-root .bb-tp-word { writing-mode: vertical-rl; text-orientation: upright; font-size: 13px; font-weight: 700; letter-spacing: 1px; line-height: 1; }
-.bb-root .bb-tp-stack { display: flex; flex-direction: column; align-items: center; padding-top: 4px; }
-.bb-root .bb-tp-stack img,
-.bb-root .bb-tp-stack .bb-tp-ini { width: 24px; height: 24px; margin-top: -8px; border: 2px solid #315a49; border-radius: 50%; object-fit: cover; font-size: 9px; }
-.bb-root .bb-tp-stack img:first-child,
-.bb-root .bb-tp-stack .bb-tp-ini:first-child { margin-top: 0; }
-.bb-root .bb-tp-chev { width: 14px; height: 14px; opacity: 0.8; transition: transform 0.28s; }
-.bb-root .bb-tp-edge.is-open .bb-tp-chev { transform: rotate(180deg); }
-.bb-root .bb-tp-pulse { position: absolute; top: -4px; left: -4px; width: 10px; height: 10px; border: 2px solid #ffffff; border-radius: 50%; background: #ff6b5e; animation: bb-tp-pulse 1.8s infinite; }
-@keyframes bb-tp-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(255, 107, 94, 0.55); }
-  70% { box-shadow: 0 0 0 9px rgba(255, 107, 94, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(255, 107, 94, 0); }
-}
-.bb-root .bb-tp-peek {
-  position: absolute; top: 50%; right: calc(100% + 12px); transform: translateY(-50%); width: 236px; padding: 12px 14px;
-  border: 1px solid #e5e5e1; border-radius: 12px; background: #ffffff; color: #242522; text-align: left;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14); opacity: 0; pointer-events: none; transition: opacity 0.15s;
-}
-.bb-root .bb-tp-edge:hover .bb-tp-peek,
-.bb-root .bb-tp-edge:focus-visible .bb-tp-peek { opacity: 1; }
-.bb-root .bb-tp-edge.is-open .bb-tp-peek { display: none; }
-.bb-root .bb-tp-peek strong { display: block; margin-bottom: 6px; font-size: 14px; }
-.bb-root .bb-tp-peek > span { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; color: #4a4b47; font-size: 13px; }
-.bb-root .bb-tp-peek em { font-style: normal; font-weight: 700; }
-.bb-root .bb-tp-peek .is-urgent em { color: #b8322a; }
-.bb-root .bb-tp-peek .is-ai em { color: #2f7a55; }
+.bb-root .bb-tasksbtn:hover { background: #f7f7f4; }
+.bb-root .bb-tasksbtn:focus-visible { outline: 3px solid #7fb39b; outline-offset: 2px; }
+.bb-root .bb-tasksbtn svg { width: 17px; height: 17px; }
+.bb-root .bb-tasksbtn b { display: grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 999px; background: #b8322a; color: #ffffff; font-size: 12px; font-weight: 700; }
+.bb-root .bb-tasksbtn.is-active { border-color: #315a49; background: #315a49; color: #ffffff; }
 
 /* ---- Panel (BbShell aside) ---- */
 .bb-root .bb-tasks-side {
@@ -111,11 +81,10 @@
 
 /* Phone width: the panel slides over the board (the board stays underneath; the close button and Escape close it). */
 @media (max-width: 720px) {
+  /* Phone: same footprint as the other top-bar icons, the count as a small bubble. */
+  .bb-root .bb-tasksbtn { position: relative; justify-content: center; width: 34px; min-height: 34px; padding: 0; border: 0; border-radius: 8px; background: transparent; }
+  .bb-root .bb-tasksbtn > span { display: none; }
+  .bb-root .bb-tasksbtn b { position: absolute; top: -4px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; font-size: 11px; }
   .bb-root.bb-has-aside:has(> .bb-tasks-side) .bb-main { display: flex; }
   .bb-root .bb-tasks-side { position: fixed; top: 0; right: 0; bottom: 0; z-index: 50; width: min(420px, 100vw); min-width: 0; box-shadow: -12px 0 30px rgba(0, 0, 0, 0.12); }
-  .bb-root .bb-tp-edge.is-open { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .bb-root .bb-tp-edge, .bb-root .bb-tp-chev { transition: none; }
-  .bb-root .bb-tp-pulse { animation: none; }
 }

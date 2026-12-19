@@ -3,7 +3,7 @@
 // action are the existing Command Chat task queue: Claim and Take over call the same claim action, Open text the same
 // conversation opener, and Mark done / Looks good / approvals open the existing task popup with its confirmation.
 import { useContext, useEffect, useMemo, useState } from "react";
-import { Check, ChevronLeft, Loader2, RefreshCw, SquareCheckBig, X } from "lucide-react";
+import { Check, Loader2, RefreshCw, X } from "lucide-react";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import { CustomerTaskPopup, customerTaskQueues, useCustomerTasks, type CustomerTaskView } from "@/components/ClaudeCustomerTasks";
 import { instinctHandledAt } from "@/components/InstinctCompletion";
@@ -11,7 +11,7 @@ import { BOARD_PERSONAS } from "./BoardDelivered";
 import { BoardPeople } from "./BoardCard";
 import { customerPortraitFor } from "./inboxModel";
 import { TASKS_HREF } from "./utilityModel";
-import { splitOpenTasks, taskTabFaces, taskTabSummary, taskTeamName, taskUrgency, taskWho, type TaskFace } from "./boardTasksModel";
+import { splitOpenTasks, taskTabFaces, taskTeamName, taskUrgency, taskWho, type TaskFace } from "./boardTasksModel";
 import "./baseboard-tasks-panel.css";
 
 /** Done can hold thousands of tasks; the panel shows the newest and links to the Tasks page for the rest. */
@@ -44,47 +44,16 @@ function canOpenText(task: CustomerTask): boolean {
   return "email" in task ? Boolean(task.email.threadId) : typeof task.sessionId === "number" && Number.isSafeInteger(task.sessionId) && task.sessionId > 0;
 }
 
-/** A face for the edge tab or a row: the AI teammate's photo, or the staff member's profile photo (initials without one). */
-function WhoFace({ who, photoFor, size }: { who: TaskFace; photoFor: (name: string) => string | null; size: "tab" | "row" }) {
+/** A face on a row: the AI teammate's photo, or the staff member's profile photo (initials without one). */
+function WhoFace({ who, photoFor }: { who: TaskFace; photoFor: (name: string) => string | null }) {
   if (who.kind === "ai") {
     const persona = BOARD_PERSONAS[who.face];
-    return size === "tab" ? <img src={persona.photo} alt={persona.name} title={`${persona.name} handled a task`} />
-      : <span className="bb-tp-aiface" title={`Handled by ${persona.name}`}><img src={persona.photo} alt={persona.name} /><i aria-hidden="true"><Check /></i></span>;
+    return <span className="bb-tp-aiface" title={`Handled by ${persona.name}`}><img src={persona.photo} alt={persona.name} /><i aria-hidden="true"><Check /></i></span>;
   }
   const photo = photoFor(who.name);
   const label = who.mine ? "You" : who.name;
-  return photo ? <img className={who.mine ? "is-mine" : undefined} src={photo} alt="" aria-label={label} title={size === "tab" ? `${who.name} is on a task` : label} />
+  return photo ? <img className={who.mine ? "is-mine" : undefined} src={photo} alt="" aria-label={label} title={label} />
     : <span className={`bb-tp-ini${who.mine ? " is-mine" : ""}`} title={label} aria-label={label}>{initialsOf(who.name)}</span>;
-}
-
-/** The green tab on the board's right edge (demo style #2): count, "Tasks" in stacked letters, up to three faces of who
- *  is working on tasks, a pulsing dot when something is urgent, and a hover card with the numbers. */
-export function BoardTasksTab({ open, onToggle, teams }: { open: boolean; onToggle: () => void; teams: ReadonlyMap<string, string> }) {
-  const context = useCustomerTasks();
-  const { photoFor } = useContext(BoardPeople);
-  const queues = useMemo(() => customerTaskQueues(context.tasks, context.callerId), [context.tasks, context.callerId]);
-  const summary = taskTabSummary(queues.open, queues.mine, aiHandled);
-  const faces = taskTabFaces(queues.open.map((task) => taskWho(task, context.callerId, aiHandled(task), taskTeamName(task, teams))));
-  return (
-    <button type="button" className={`bb-tp-edge${open ? " is-open" : ""}`} aria-expanded={open} aria-controls="bb-tasks-panel"
-      aria-label={`${open ? "Close" : "Open"} tasks${summary.open ? `, ${summary.open} open` : ""}${summary.urgent ? `, ${summary.urgent} urgent` : ""}`} onClick={onToggle}>
-      {summary.urgent ? <span className="bb-tp-pulse" aria-hidden="true" /> : null}
-      <SquareCheckBig className="bb-tp-edge-icon" aria-hidden="true" />
-      {summary.open ? <b>{summary.open > 99 ? "99+" : summary.open}</b> : null}
-      <span className="bb-tp-word" aria-hidden="true">Tasks</span>
-      {faces.length ? <span className="bb-tp-stack" aria-hidden="true">{faces.map((who) => (
-        <WhoFace key={who.kind === "ai" ? `ai-${who.face}` : `p-${who.id}`} who={who} photoFor={photoFor} size="tab" />
-      ))}</span> : null}
-      <ChevronLeft className="bb-tp-chev" aria-hidden="true" />
-      <span className="bb-tp-peek" aria-hidden="true">
-        <strong>Tasks</strong>
-        <span className="is-urgent">Urgent<em>{summary.urgent}</em></span>
-        <span>Needs a person<em>{summary.needPerson}</em></span>
-        <span>Yours<em>{summary.mine}</em></span>
-        <span className="is-ai">Handled by AI<em>{summary.handledByAi}</em></span>
-      </span>
-    </button>
-  );
 }
 
 function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
@@ -116,7 +85,7 @@ function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
           {did ? <span className="bb-tp-what">{did}</span> : null}
         </span>
         <span className="bb-tp-who">
-          {who.kind === "none" ? <span className="bb-tp-unclaimed" title="Not claimed yet" aria-label="Not claimed yet" /> : <WhoFace who={who} photoFor={photoFor} size="row" />}
+          {who.kind === "none" ? <span className="bb-tp-unclaimed" title="Not claimed yet" aria-label="Not claimed yet" /> : <WhoFace who={who} photoFor={photoFor} />}
           <small>{task.status === "done" ? "Done" : who.kind === "ai" ? BOARD_PERSONAS[who.face].name : mine ? "You" : who.kind === "person" ? who.name.split(/\s+/)[0] : ""}{" · "}{taskAge(task.status === "done" && task.completedAt ? task.completedAt : task.receivedAt, now)}</small>
         </span>
       </button>
