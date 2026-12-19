@@ -375,6 +375,14 @@ const DEFAULT_SETTINGS = [
     description: "On: texts from new customers (no LeadFlow or Launch27 booking, no customer account, not a team member) are answered by the new AI salesperson: prices, questions, booking and the payment link. Everyone else, and anyone the AI is paused for, stays with the existing AI. Off: the existing AI answers everyone, as before.",
     fieldType: "toggle",
   },
+  // Maya in Command Chat (owner-approved 2026-12-19): ON unless staff turn it off.
+  {
+    key: "mayaCommandChat",
+    value: "true",
+    label: "AI: Maya answers in Command Chat",
+    description: "On: when anyone tags @Maya in Command Chat (or replies to her), Maya answers and does what was asked: looks things up, texts customers, changes or books cleanings, sends payment links, starts Get ETA, handles tasks and adds notes. She never charges cards or gives refunds. Off: tagging her does nothing.",
+    fieldType: "toggle",
+  },
   // Rolling native recurring visits (owner-approved 2026-11-30): off until the owner turns it on.
   {
     key: "nativeRecurrenceHorizon",
@@ -555,6 +563,22 @@ export const settingsRouter = router({
     if (!db) throw new Error("DB unavailable");
     await seedDefaultSettings();
     await db.update(appSettings).set({ value: input.enabled ? "true" : "false" }).where(eq(appSettings.key, "instinctSalesAgentNewCustomers"));
+    return { enabled: input.enabled };
+  }),
+
+  /** Maya in Command Chat (owner-approved 2026-12-19): one on/off switch, on by default. Admin staff only, like the other AI switches. */
+  mayaSwitch: adminAgentProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await seedDefaultSettings();
+    const rows = await db.select().from(appSettings).where(eq(appSettings.key, "mayaCommandChat")).limit(1);
+    return { enabled: (rows[0]?.value ?? "true") !== "false" };
+  }),
+  setMayaSwitch: adminAgentProcedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await seedDefaultSettings();
+    await db.update(appSettings).set({ value: input.enabled ? "true" : "false" }).where(eq(appSettings.key, "mayaCommandChat"));
     return { enabled: input.enabled };
   }),
 

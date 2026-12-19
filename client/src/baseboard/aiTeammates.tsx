@@ -7,6 +7,8 @@ import maya from "@/assets/baseboard-home/maya.jpg";
 export type AiTeammate = { name: string; role: string; photo: string };
 
 /** Who can be tagged on Command Chat. Other boards follow later, one agent at a time. */
+/** The note LeadFlow posts when Maya's AI could not answer (same value as server/maya/chat.ts). */
+export const MAYA_FAILED_ACTION = "maya_failed";
 export const COMMAND_AI_TEAM: readonly AiTeammate[] = [{ name: "Maya", role: "Customer care", photo: maya }];
 
 /** The tag list for what was typed after "@": AI teammates first, then the team (staff list unchanged). */

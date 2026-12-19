@@ -1,0 +1,187 @@
+/** Maya's tools (owner-approved 2026-12-19): each calls the function LeadFlow already uses. Offline, invented data, fakes only. */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const fakes = vi.hoisted(() => ({
+  sendSms: vi.fn(), append: vi.fn(), callerSession: vi.fn(), createTask: vi.fn(), parseTask: vi.fn(), taskRow: vi.fn(), saveTask: vi.fn(),
+  attach: vi.fn(), view: vi.fn(), upcoming: vi.fn(), autopilot: vi.fn(), instinctTask: vi.fn(), eta: vi.fn(), booker: vi.fn(), bookerDeps: [] as unknown[],
+  createLink: vi.fn(), sendLink: vi.fn(), note: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
+}));
+vi.mock("./openphone", () => ({ sendSms: fakes.sendSms }));
+vi.mock("./_core/env", () => ({ ENV: { openPhoneCsNumberId: "PN_CS_INVENTED" } }));
+vi.mock("./sms/appendCsOutboundMessage", () => ({ appendCsOutboundMessage: fakes.append }));
+vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
+vi.mock("./instinct/callInstinctParity", () => ({ callerSession: fakes.callerSession }));
+vi.mock("./instinct/claudeCustomerTasksStore", () => ({
+  createClaudeCustomerTaskPersistence: () => ({ createTask: fakes.createTask, parseTask: fakes.parseTask, taskRow: fakes.taskRow, saveTask: fakes.saveTask }),
+  createClaudeCustomerTasksStore: () => fakes.store,
+}));
+vi.mock("./instinct/claudeBookingActions", () => ({ attachProposedBookingAction: fakes.attach, getBookingActionView: fakes.view, upcomingVisits: fakes.upcoming }));
+vi.mock("./instinct/bookingAutopilot", () => ({ runBookingAutopilot: fakes.autopilot }));
+vi.mock("./instinct/etaRequest", async (original) => ({ ...(await original<typeof import("./instinct/etaRequest")>()), createInstinctTask: fakes.instinctTask, startInstinctEtaRequest: fakes.eta }));
+vi.mock("./instinct/salesAgent/booking", () => ({ createSalesAgentBooker: (_db: unknown, _phone: string, deps: unknown) => { fakes.bookerDeps.push(deps); return fakes.booker; } }));
+vi.mock("./bookingPaymentLink", () => ({ createPaymentLink: fakes.createLink, sendPaymentLink: fakes.sendLink }));
+vi.mock("./bookingNotesService", () => ({ addOfficeNote: fakes.note }));
+
+import { createMayaTools, MAYA_ACTOR } from "./maya/tools";
+import type { ChatRow } from "./maya/chat";
+
+const message: ChatRow = { id: 77, channel: "command", cleanerJobId: null, dmThread: null, authorName: "Jo", authorRole: "office",
+  body: "@Maya move Dana Reyes's Friday cleaning to Monday please", quickAction: null, replyToId: null, threadParentId: null, createdAt: new Date("2026-12-19T15:00:00Z") };
+const tx = { tx: true };
+const db = { transaction: vi.fn(async (work: (t: unknown) => unknown) => work(tx)) };
+const tools = () => createMayaTools(db, message, { nowMs: () => Date.parse("2026-12-19T15:00:00Z") });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  fakes.bookerDeps.length = 0;
+  fakes.sendSms.mockResolvedValue({ success: true, messageId: "MSG_INVENTED" });
+  fakes.append.mockResolvedValue(undefined);
+  fakes.callerSession.mockResolvedValue({ id: 501, name: "Dana Reyes" });
+});
+
+describe("Maya's tools: what she can do", () => {
+  it("has exactly the approved tools: lookups, texts, booking changes, bookings, payment link, ETA, tasks, notes; no charges or refunds", async () => {
+    const { definitions } = await tools();
+    expect(definitions.map((tool) => tool.name)).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks",
+      "text_customer", "change_booking", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item", "complete_task", "add_note"]);
+    expect(definitions.some((tool) => /charge|refund/i.test(tool.name))).toBe(false);
+  });
+  it("book_cleaning reuses the salesperson's booking fields, with the phone and without the customer-agreement check", async () => {
+    const { definitions } = await tools();
+    const book = definitions.find((tool) => tool.name === "book_cleaning")!.input_schema as { properties: Record<string, unknown>; required: string[] };
+    expect(book.properties.phone).toBeTruthy();
+    expect(book.properties.customer_agreement).toBeUndefined();
+    expect(book.required).toContain("phone");
+    expect(book.required).not.toContain("customer_agreement");
+  });
+  it("get_price is the salesperson's own price tool", async () => {
+    const { run } = await tools();
+    const result = await run("get_price", { bedrooms: 2, bathrooms: 1, service: "standard" });
+    expect(result.action).toBeUndefined();
+    expect(result.output).toBeTruthy();
+  });
+});
+
+describe("Maya's tools: texting a customer", () => {
+  it("texts from the customer service line and adds it to the conversation as Maya (the staff Command Chat path)", async () => {
+    const { run } = await tools();
+    const result = await run("text_customer", { phone: "(202) 555-0101", customerName: "Dana", text: "Hi Dana! Your cleaning is now Monday at 10." });
+    expect(fakes.sendSms).toHaveBeenCalledWith({ to: "+12025550101", content: "Hi Dana! Your cleaning is now Monday at 10.", fromNumberId: "PN_CS_INVENTED" });
+    expect(fakes.append).toHaveBeenCalledWith(expect.objectContaining({ recipientPhone: "+12025550101", senderName: "Maya", openPhoneMessageId: "MSG_INVENTED" }));
+    expect(result.action).toMatchObject({ tool: "text_customer", ok: true });
+  });
+  it("a text that didn't go out is reported as not done and isn't added to the conversation", async () => {
+    fakes.sendSms.mockResolvedValue({ success: false, error: "rate limited" });
+    const { run } = await tools();
+    const result = await run("text_customer", { phone: "2025550101", text: "Hi" });
+    expect(fakes.append).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ output: { error: expect.stringContaining("rate limited") }, action: { ok: false } });
+  });
+});
+
+describe("Maya's tools: booking changes (Instinct's own path)", () => {
+  beforeEach(() => {
+    fakes.createTask.mockResolvedValue(900);
+    fakes.taskRow.mockResolvedValue({});
+    fakes.parseTask.mockReturnValue({ id: 900, reply: { status: "prepared" } });
+    fakes.attach.mockResolvedValue(true);
+    fakes.autopilot.mockResolvedValue("resolved");
+    fakes.view.mockResolvedValue({ record: { autopilot: { done: ["Moved Friday's cleaning to Monday."], remaining: [] } } });
+  });
+  it("saves a task with the change, then LeadFlow AI makes it (staff asked, so the automatic switches don't stop it)", async () => {
+    const { run } = await tools();
+    const change = { type: "reschedule_visit", visitDate: "2026-12-25", newDate: "2026-12-28", newTime: null, evidenceQuote: "x" };
+    const result = await run("change_booking", { phone: "2025550101", title: "Move Friday's cleaning to Monday", bookingAction: change });
+    const [, identity, plan, key] = fakes.createTask.mock.calls[0];
+    expect(identity).toMatchObject({ sessionId: 501, customerPhone: "+12025550101", receivingPhoneNumberId: "PN_CS_INVENTED", receivingPhoneNumber: "+12028885362",
+      sourceText: `Jo in Command Chat: ${message.body}` });
+    expect(identity.sourceMessageId).toMatch(/^maya-chat:77:booking:1$/);
+    expect(key).toBe(identity.sourceMessageId);
+    expect(plan.task.title).toBe("Move Friday's cleaning to Monday");
+    expect(fakes.attach).toHaveBeenCalledWith(tx, { id: 900, items: [{ id: "item-1", evidenceQuote: identity.sourceText }] },
+      { ...change, evidenceQuote: identity.sourceText }, identity.sourceText);
+    expect(fakes.saveTask.mock.calls[0][1].reply).toEqual({ text: "No reply was sent for this message.", status: "suppressed", providerMessageId: null });
+    const deps = fakes.autopilot.mock.calls[0][2];
+    expect(await deps.readSetting("instinctAutopilotEnabled")).toBe("true");
+    expect(result).toMatchObject({ output: { taskId: 900, outcome: "resolved", done: ["Moved Friday's cleaning to Monday."] }, action: { ok: true } });
+  });
+  it("a change LeadFlow can't use is left on the task card for staff (nothing is run)", async () => {
+    fakes.attach.mockResolvedValue(false);
+    const { run } = await tools();
+    const result = await run("change_booking", { phone: "2025550101", title: "x", bookingAction: { type: "reschedule_visit" } });
+    expect(fakes.autopilot).not.toHaveBeenCalled();
+    expect(result.output).toMatchObject({ taskId: 900, changed: false });
+  });
+  it("a team reassignment stays on the card for staff (the autopilot doesn't make it)", async () => {
+    fakes.autopilot.mockResolvedValue("off");
+    const { run } = await tools();
+    const result = await run("change_booking", { phone: "2025550101", title: "Team", bookingAction: { type: "reassign_team" } });
+    expect(result.output).toMatchObject({ outcome: "off", note: expect.stringContaining("staff") });
+  });
+});
+
+describe("Maya's tools: bookings, links, ETA, tasks and notes", () => {
+  it("books with the salesperson's booking and texts the You're booked confirmation as Maya", async () => {
+    fakes.booker.mockResolvedValue({ booked: true, booking: { bookingId: 44, publicBookingNumber: "MB-1044", paymentUrl: "https://x/add-payment/bp1_x", confirmationText: "You're booked!" } });
+    const { run } = await tools();
+    const result = await run("book_cleaning", { phone: "2025550101", date: "2026-12-30" });
+    expect(fakes.booker).toHaveBeenCalledWith({ date: "2026-12-30" }, []);
+    expect(await (fakes.bookerDeps[0] as { allowed: () => Promise<boolean> }).allowed()).toBe(true);
+    expect(fakes.sendSms).toHaveBeenCalledWith(expect.objectContaining({ to: "+12025550101", content: "You're booked!" }));
+    expect(result.action).toMatchObject({ ok: true, summary: expect.stringContaining("MB-1044") });
+  });
+  it("a booking that couldn't be made is reported with the reason; nothing is texted", async () => {
+    fakes.booker.mockResolvedValue({ booked: false, reason: "The booking details are not complete (date)." });
+    const { run } = await tools();
+    const result = await run("book_cleaning", { phone: "2025550101" });
+    expect(fakes.sendSms).not.toHaveBeenCalled();
+    expect(result.action).toMatchObject({ ok: false });
+  });
+  it("sends the booking payment link with the existing sender; her own wording keeps the one link", async () => {
+    fakes.createLink.mockResolvedValue({ token: "tok", url: "https://x/add-payment/bp1_y", message: "default", customerName: "Dana" });
+    const { run } = await tools();
+    await run("send_payment_link", { bookingId: 44, text: "Hi Dana, here's the link to add your card: {link}" });
+    expect(fakes.sendLink).toHaveBeenCalledWith(db, { bookingId: 44, token: "tok", message: "Hi Dana, here's the link to add your card: https://x/add-payment/bp1_y" }, fakes.sendSms);
+  });
+  it("starts the existing Get ETA (staff asked, so a pause doesn't stop it)", async () => {
+    fakes.eta.mockResolvedValue("asked");
+    const { run } = await tools();
+    const result = await run("get_eta", { phone: "2025550101" });
+    expect(await fakes.eta.mock.calls[0][2].isPaused()).toBe(false);
+    expect(result.action).toMatchObject({ ok: true });
+  });
+  it("creates a task card through Instinct's task function", async () => {
+    fakes.instinctTask.mockResolvedValue(901);
+    const { run } = await tools();
+    const result = await run("create_task", { phone: "2025550101", title: "Call Dana back", items: ["Call Dana about the gate code"] });
+    expect(fakes.instinctTask.mock.calls[0][2]).toEqual({ title: "Call Dana back", items: [{ title: "Call Dana about the gate code" }] });
+    expect(result.action).toMatchObject({ ok: true });
+  });
+  it("marks a task done like a person: claims it first if nobody has; never someone else's", async () => {
+    const task = { id: 5, title: "t", status: "unclaimed", owner: null, items: [] };
+    fakes.store.get.mockResolvedValue(task);
+    fakes.store.completeTask.mockResolvedValue({ ...task, status: "done" });
+    const { run } = await tools();
+    await run("complete_task", { taskId: 5, note: "Texted her" });
+    expect(fakes.store.claimTask).toHaveBeenCalledWith(5, MAYA_ACTOR);
+    expect(fakes.store.completeTask).toHaveBeenCalledWith(5, "Texted her", MAYA_ACTOR);
+    fakes.store.get.mockResolvedValue({ ...task, status: "claimed", owner: { id: "u1", name: "Ana" } });
+    vi.clearAllMocks();
+    const result = await run("complete_task", { taskId: 5 });
+    expect(fakes.store.completeTask).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ output: { error: expect.stringContaining("Ana") }, action: { ok: false } });
+  });
+  it("adds an office note as Maya, in a transaction", async () => {
+    const { run } = await tools();
+    await run("add_note", { bookingId: 44, text: "Gate code 1234" });
+    expect(fakes.note).toHaveBeenCalledWith(tx, { bookingId: 44, text: "Gate code 1234", actor: MAYA_ACTOR });
+  });
+  it("an error in an action is recorded as not done; an error in a lookup is just told to her", async () => {
+    fakes.note.mockRejectedValue(new Error("Booking not found."));
+    fakes.upcoming.mockRejectedValue(new Error("db down"));
+    const { run } = await tools();
+    expect(await run("add_note", { bookingId: 44, text: "x" })).toMatchObject({ action: { tool: "add_note", ok: false, summary: "Booking not found." } });
+    const lookup = await run("upcoming_visits", { phone: "2025550101" });
+    expect(lookup).toEqual({ output: { error: "db down" } });
+  });
+});

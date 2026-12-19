@@ -81,7 +81,7 @@ import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, Lea
 import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
-import { AiSpark, COMMAND_AI_TEAM, mentionOptions, type AiTeammate } from "@/baseboard/aiTeammates";
+import { AiSpark, COMMAND_AI_TEAM, MAYA_FAILED_ACTION, mentionOptions, type AiTeammate } from "@/baseboard/aiTeammates";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
 import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
 import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardStatus } from "@/baseboard/BoardSystemCards";
@@ -1052,6 +1052,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // management, exceptions and escalations). `board` is used only with layout="board"; the production page shows everything.
   const boardKey = layout === "board" ? (board ?? COMMAND_BOARD_KEY) : null;
   const roomChannel = boardKey && boardKey !== COMMAND_BOARD_KEY ? boardKey : null;
+  const commandAiTeam = boardKey === COMMAND_BOARD_KEY && !roomChannel ? COMMAND_AI_TEAM : NO_AI_TEAM;
   const utils = trpc.useUtils();
   const { data: agentMe, isLoading: agentLoading, isError: agentError, isSuccess: agentChecked, refetch: refetchAgent } = trpc.agents.me.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
@@ -1367,7 +1368,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     onError: () => showNotice("Super Alert could not be acknowledged. Please try again."),
   });
 
-  const photoMap = useMemo(() => photosData?.photos ?? {}, [photosData?.photos]);
+  // Maya in Command Chat (owner-approved 2026-12-19): her messages, thread faces and reply previews show her photo.
+  const photoMap = useMemo(() => commandAiTeam.length ? { ...(photosData?.photos ?? {}), ...Object.fromEntries(commandAiTeam.map((member) => [member.name, member.photo])) } : photosData?.photos ?? {}, [commandAiTeam, photosData?.photos]);
   const mentionNames = useMemo(() => {
     const byFirstName: Record<string, string> = {};
     const candidateNames = new Set([...Object.keys(photoMap), ...agents.agents.map((agent) => agent.name)]);
@@ -2432,7 +2434,6 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const boardSearch = <button type="button" className={`bb-iconbtn${teamSearchOpen ? " is-active" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>;
   // Command Chat on the board (owner-approved demo, 2026-12-19): Maya first, in the same tile as the team, with a small spark
   // where staff have their presence dot, and a thin line before the team.
-  const commandAiTeam = boardKey === COMMAND_BOARD_KEY && !roomChannel ? COMMAND_AI_TEAM : NO_AI_TEAM;
   const presenceFaces = <div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{commandAiTeam.map((member) => <span className="ccc-live-presence-agent bb-ai-face" key={`ai-${member.name}`} title={`${member.name} · ${member.role}`}><button type="button" className="ccc-live-presence-trigger" aria-label={`Ask ${member.name}`} onClick={() => setAiMentionRequest({ name: member.name, at: Date.now() })}><img src={member.photo} alt={member.name} className="ccc-presence-portrait" /></button><i className="bb-ai-face-spark" aria-hidden="true"><AiSpark /></i></span>)}{commandAiTeam.length > 0 && <span className="bb-ai-face-divider" aria-hidden="true" />}{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div>;
   const conversationTop = <>
               {teamSearchOpen && <TeamChatSearchPanel onClose={() => setTeamSearchOpen(false)} onOpenResult={openSearchResult} {...(layout === "board" ? { title: "Search", subtitle: "Find a message" } : {})} />}
@@ -2686,6 +2687,8 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     callerName: voiceCaller?.callerName || callHandoff.callerName,
     callerPhone: voiceCaller?.callerPhone || callHandoff.callerPhone,
   } : null;
+  // Maya in Command Chat (owner-approved 2026-12-19): when her AI could not answer, a small note says so.
+  if (message.quickAction === MAYA_FAILED_ACTION) return <div id={`ccc-command-message-${message.id}`} className="ccc-message ccc-message-system bb-maya-failed"><span><Activity />{message.body}<time>{formatTime(message.ts)}</time></span></div>;
   if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {
     const at = feedTime(message.ts);
     const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false) => <div id={`ccc-command-message-${message.id}`}>

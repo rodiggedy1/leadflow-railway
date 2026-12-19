@@ -319,8 +319,12 @@ describe("sales agent isolation", () => {
     walk(join(root, "server"));
     walk(join(root, "client", "src"));
     // Allowed callers: the staging-only comparison runner, and the live text service through ./live only (owner-approved
-    // 2026-12-15: the new salesperson on real texts behind its switch, off by default).
-    expect(offenders.filter(path => !/stagingSalesCompare/.test(path) && !/instinct\/claudeCustomerSmsApplication\.ts$/.test(path))).toEqual([]);
+    // 2026-12-15: the new salesperson on real texts behind its switch, off by default). Maya in Command Chat (owner-approved
+    // 2026-12-19) reuses its AI call, price tool and booking (server/maya and its tests).
+    expect(offenders.filter(path => !/stagingSalesCompare/.test(path) && !/instinct\/claudeCustomerSmsApplication\.ts$/.test(path)
+      && !/server\/maya\/(live|tools)\.ts$/.test(path) && !/server\/mayaTools\.test\.ts$/.test(path)
+      // The board agents read the salesperson's memory through ./live, as part of Instinct's context (owner, 2026-12-18).
+      && !/server\/boardAgentContext\.ts$/.test(path))).toEqual([]);
     const app = readFileSync(join(root, "server", "instinct", "claudeCustomerSmsApplication.ts"), "utf8");
     expect(app.match(/salesAgent\/[A-Za-z]+/g)).toEqual(["salesAgent/live"]);
   });

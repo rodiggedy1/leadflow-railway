@@ -1,0 +1,308 @@
+/**
+ * Maya in Command Chat (owner-approved 2026-12-19): anyone can @Maya in the Command Chat; she answers and does the work
+ * like a normal teammate.
+ *
+ * The owner's words: "she can @ me and respond like a normal person or click to reply to my comment. she does them and
+ * confirms when they are done like a normal person. everything here is like a normal person. everyone can @ her", and
+ * "agreed with all of the above" to the plan (texts she sends count as AI texts; a note when her AI fails; at most 15 steps
+ * per request; no card charges or refunds; a Settings switch, on by default).
+ *
+ * When she answers: a message in the command channel (main chat or a thread, never a private message) that tags @Maya, a
+ * quote-reply to one of her messages, or a thread reply right after her (or in a thread she started).
+ * What she reads: that message, the messages it replies to (the quote-reply chain) or its whole thread, and, through her
+ * tools, everything Instinct reads for any customer plus the company knowledge.
+ * The AI call: the salesperson's Messages API call with tools (./tools), same model, same effort, same token limit.
+ * Her reply: AI-written, posted as Maya in the same place (a quote-reply when the chat moved on, like a person would).
+ * When her AI fails: a small note under the message says so (never a made-up reply); the log has the reason.
+ */
+import type Anthropic from "@anthropic-ai/sdk";
+import { and, asc, eq, gt, isNull } from "drizzle-orm";
+import { opsChatMessages } from "../../drizzle/schema";
+
+export const MAYA_NAME = "Maya";
+/** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
+export const MAYA_SWITCH_SETTING = "mayaCommandChat";
+/** At most this many AI steps per request (owner-approved 2026-12-19, recommendation 3). */
+export const MAYA_MAX_STEPS = 15;
+/** The note posted when her AI could not answer (owner-approved 2026-12-19, recommendation 2). */
+export const MAYA_FAILED_ACTION = "maya_failed";
+export const MAYA_FAILED_TEXT = "Maya couldn't answer this one (her AI call failed).";
+const COMMAND = "command";
+/** The salesperson's own limit for one AI answer (its agent.ts), reused unchanged. */
+const MAX_TOKENS = 4000;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = any;
+
+export type ChatRow = {
+  id: number; channel: string | null; cleanerJobId: number | null; dmThread: string | null;
+  authorName: string; authorRole: string; body: string; quickAction: string | null;
+  replyToId: number | null; threadParentId: number | null; createdAt: Date | string | number;
+};
+
+export function isMayaMessage(row: Pick<ChatRow, "authorName" | "authorRole"> | null | undefined): boolean {
+  return Boolean(row && row.authorRole === "agent" && row.authorName === MAYA_NAME);
+}
+
+export function tagsMaya(body: string): boolean {
+  return /(^|[^\w@])@maya\b/i.test(body);
+}
+
+/** Whether Maya answers this new message. `around` holds the message it quote-replies, its thread's first message and the
+ * thread message right before it (whichever apply). */
+export function mayaShouldAnswer(message: ChatRow, around: { repliedTo?: ChatRow | null; threadParent?: ChatRow | null; previousInThread?: ChatRow | null }): boolean {
+  if (message.channel !== COMMAND || message.cleanerJobId != null || message.dmThread) return false;
+  if (message.authorRole === "system" || isMayaMessage(message) || message.quickAction === MAYA_FAILED_ACTION) return false;
+  if (!message.body.trim()) return false;
+  if (tagsMaya(message.body)) return true;
+  if (isMayaMessage(around.repliedTo)) return true;
+  if (message.threadParentId && (isMayaMessage(around.threadParent) || isMayaMessage(around.previousInThread))) return true;
+  return false;
+}
+
+function ms(value: ChatRow["createdAt"]): number {
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(date.getTime()) ? date.getTime() : 0;
+}
+
+function easternWhen(value: number): string {
+  return new Date(value).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+const SELECT = {
+  id: opsChatMessages.id, channel: opsChatMessages.channel, cleanerJobId: opsChatMessages.cleanerJobId, dmThread: opsChatMessages.dmThread,
+  authorName: opsChatMessages.authorName, authorRole: opsChatMessages.authorRole, body: opsChatMessages.body, quickAction: opsChatMessages.quickAction,
+  replyToId: opsChatMessages.replyToId, threadParentId: opsChatMessages.threadParentId, createdAt: opsChatMessages.createdAt,
+};
+
+async function readRow(db: Db, id: number | null | undefined): Promise<ChatRow | null> {
+  if (!id) return null;
+  const rows = await db.select(SELECT).from(opsChatMessages).where(eq(opsChatMessages.id, id)).limit(1);
+  return (rows[0] as ChatRow | undefined) ?? null;
+}
+
+async function threadRows(db: Db, parentId: number): Promise<ChatRow[]> {
+  return await db.select(SELECT).from(opsChatMessages).where(eq(opsChatMessages.threadParentId, parentId)).orderBy(asc(opsChatMessages.id)) as ChatRow[];
+}
+
+/** The conversation Maya reads for this message, oldest first: its whole thread, or its quote-reply chain. */
+export async function readMayaConversation(db: Db, message: ChatRow): Promise<ChatRow[]> {
+  if (message.threadParentId) {
+    const parent = await readRow(db, message.threadParentId);
+    const replies = (await threadRows(db, message.threadParentId)).filter((row) => row.id <= message.id);
+    return [...(parent ? [parent] : []), ...replies.filter((row) => row.id !== message.id), message];
+  }
+  const chain: ChatRow[] = [message];
+  let next = message.replyToId;
+  // Each quote-reply points to an earlier message, so the chain always ends.
+  while (next && next < chain[0].id) {
+    const row = await readRow(db, next);
+    if (!row) break;
+    chain.unshift(row);
+    next = row.replyToId;
+  }
+  return chain;
+}
+
+/** The chat as the AI's turns: Maya's own messages are hers (assistant), everyone else's are user turns with name and time. */
+export function conversationTurns(rows: ChatRow[]): Anthropic.MessageParam[] {
+  const turns: Anthropic.MessageParam[] = [];
+  for (const row of rows) {
+    if (row.quickAction === MAYA_FAILED_ACTION) continue;
+    const mine = isMayaMessage(row);
+    const text = mine ? row.body : `${row.authorName} (${easternWhen(ms(row.createdAt))}): ${row.body}`;
+    if (!text.trim()) continue;
+    const role = mine ? "assistant" : "user";
+    const last = turns[turns.length - 1];
+    if (last && last.role === role) last.content = `${last.content as string}\n\n${text}`;
+    else turns.push({ role, content: text });
+  }
+  if (turns[0]?.role === "assistant") turns.unshift({ role: "user", content: "[Command Chat: you started this thread; the replies follow.]" });
+  return turns;
+}
+
+export const MAYA_INSTRUCTIONS = [
+  "You are Maya, an AI teammate at Maids in Black, a home cleaning company. You handle customer care: texts, emails and calls from customers.",
+  "You are in Command Chat, the office team's group chat. Someone on the team tagged you or replied to you. Answer them the way a sharp, friendly coworker would in a group chat.",
+  "You can look things up and do the work yourself with your tools. When someone asks you to do something, do it, then tell them it's done and what exactly you did. If you couldn't do part of it, say what and why, and what someone needs to do.",
+  "Only say something is done when a tool result says it was done. Never invent names, times, prices, addresses or promises; look them up.",
+  "If what they asked is unclear or could go two ways (which customer, which cleaning), ask one short question instead of guessing. Before texting a customer, make sure you have the right person.",
+  "When you text a customer, write it the way Instinct texts customers (see the company knowledge below): short, warm, first name, no internal details.",
+  "You can't charge cards or give refunds; if someone asks, say a person needs to do it from the booking.",
+  "You may @ the person you're answering (for example @Jo) when it helps. Use first names. Keep it short: a few sentences at most, no greetings or sign-offs, no em dashes, at most one emoji.",
+  "Your voice: warm and upbeat, on the customer's side. Says \"Oof\" when something went wrong for a customer. An occasional 🙌 when it's sorted or 🙏 when asking for help.",
+].join("\n");
+
+export type MayaClient = { create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> };
+export type MayaActionRecord = { tool: string; ok: boolean; summary: string };
+export type MayaToolResult = { output: unknown; action?: MayaActionRecord };
+export type MayaToolRunner = (name: string, input: Record<string, unknown>) => Promise<MayaToolResult>;
+
+export type MayaTurnResult =
+  | { ok: true; text: string; steps: number; actions: MayaActionRecord[]; usage: { inputTokens: number; outputTokens: number } }
+  | { ok: false; reason: string; steps: number; actions: MayaActionRecord[] };
+
+function textOf(message: Anthropic.Message): string {
+  return message.content.filter((block): block is Anthropic.TextBlock => block.type === "text").map((block) => block.text).join("\n").trim();
+}
+
+/** The cache marker on the newest block, as the salesperson does (one moving marker). */
+function withNewestCached(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
+  const last = messages[messages.length - 1];
+  if (!last) return messages;
+  const blocks = (typeof last.content === "string" ? [{ type: "text", text: last.content }] : last.content.slice()) as Anthropic.ContentBlockParam[];
+  const index = blocks.length - 1;
+  if (index < 0 || !["text", "tool_result"].includes(blocks[index].type)) return messages;
+  blocks[index] = { ...blocks[index], cache_control: { type: "ephemeral" } } as Anthropic.ContentBlockParam;
+  return [...messages.slice(0, -1), { ...last, content: blocks } as Anthropic.MessageParam];
+}
+
+/** One request: the AI reads, calls tools, and writes Maya's reply. At most MAYA_MAX_STEPS AI calls that use tools; past that,
+ * a tool call is answered "step limit reached" and the next call has tools switched off so she writes what she has. */
+export async function runMayaTurn(input: { client: MayaClient; model: string; system: string; tools: Anthropic.Tool[];
+  conversation: Anthropic.MessageParam[]; runTool: MayaToolRunner; maxSteps?: number }): Promise<MayaTurnResult> {
+  const maxSteps = input.maxSteps ?? MAYA_MAX_STEPS;
+  const messages = input.conversation.slice();
+  const actions: MayaActionRecord[] = [];
+  const usage = { inputTokens: 0, outputTokens: 0 };
+  if (!messages.length || messages[messages.length - 1].role !== "user") return { ok: false, reason: "nothing to answer", steps: 0, actions };
+  const system: Anthropic.TextBlockParam[] = [{ type: "text", text: input.system, cache_control: { type: "ephemeral" } }];
+  for (let step = 0; ; step++) {
+    const toolsOff = step > maxSteps;
+    let response: Anthropic.Message;
+    try {
+      response = await input.client.create({
+        model: input.model, max_tokens: MAX_TOKENS, system, tools: input.tools, messages: withNewestCached(messages),
+        output_config: { effort: "medium" },
+        ...(toolsOff ? { tool_choice: { type: "none" as const } } : {}),
+      } as Anthropic.MessageCreateParamsNonStreaming);
+    } catch (error) {
+      return { ok: false, reason: `AI call failed: ${error instanceof Error ? error.message : String(error)}`, steps: step, actions };
+    }
+    usage.inputTokens += response.usage?.input_tokens ?? 0;
+    usage.outputTokens += response.usage?.output_tokens ?? 0;
+    const calls = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === "tool_use");
+    if (!calls.length || response.stop_reason !== "tool_use") {
+      const text = textOf(response);
+      if (response.stop_reason === "refusal") return { ok: false, reason: "the AI declined to answer", steps: step + 1, actions };
+      if (response.stop_reason === "max_tokens") return { ok: false, reason: "the answer was cut off", steps: step + 1, actions };
+      if (!text) return { ok: false, reason: "the AI wrote no answer", steps: step + 1, actions };
+      return { ok: true, text, steps: step + 1, actions, usage };
+    }
+    messages.push({ role: "assistant", content: response.content });
+    const results: Anthropic.ToolResultBlockParam[] = [];
+    for (const call of calls) {
+      if (step >= maxSteps) {
+        results.push({ type: "tool_result", tool_use_id: call.id, is_error: true,
+          content: `Step limit reached (${maxSteps} steps for one request). Tell the team what you did and what is still left.` });
+        continue;
+      }
+      const raw = (call.input && typeof call.input === "object" ? call.input : {}) as Record<string, unknown>;
+      let result: MayaToolResult;
+      try {
+        result = await input.runTool(call.name, raw);
+      } catch (error) {
+        result = { output: { error: error instanceof Error ? error.message : String(error) } };
+        console.warn(`[Maya] tool ${call.name} failed:`, error instanceof Error ? error.message : error);
+      }
+      if (result.action) actions.push(result.action);
+      const failed = Boolean(result.output && typeof result.output === "object" && "error" in (result.output as Record<string, unknown>));
+      results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(result.output ?? null), ...(failed ? { is_error: true } : {}) });
+    }
+    messages.push({ role: "user", content: results });
+  }
+}
+
+/** Where Maya's reply goes: the same thread, or the main chat; a quote of the message when the chat has moved on since. */
+export function replyPlacement(message: ChatRow, newerInChannel: number): { threadParentId: number | null; quote: boolean } {
+  if (message.threadParentId) return { threadParentId: message.threadParentId, quote: false };
+  return { threadParentId: null, quote: newerInChannel > 0 };
+}
+
+export type MayaPostDeps = {
+  broadcast(event: string, data: Record<string, unknown>): void;
+  push(input: { title: string; body: string; tag: string; url: string; playSound: boolean }): Promise<unknown> | void;
+};
+
+async function newerMainMessages(db: Db, message: ChatRow): Promise<number> {
+  const rows = await db.select({ id: opsChatMessages.id }).from(opsChatMessages)
+    .where(and(eq(opsChatMessages.channel, COMMAND), isNull(opsChatMessages.threadParentId), isNull(opsChatMessages.dmThread), gt(opsChatMessages.id, message.id))).limit(1);
+  return rows.length;
+}
+
+/** Posts as Maya, like a person's message: same table, same live update and the same phone notification. */
+export async function postMayaMessage(db: Db, message: ChatRow, body: string, deps: MayaPostDeps, metadata: Record<string, unknown> | null): Promise<number> {
+  const placement = replyPlacement(message, message.threadParentId ? 0 : await newerMainMessages(db, message));
+  const [insert] = await db.insert(opsChatMessages).values({
+    channel: COMMAND, authorName: MAYA_NAME, authorRole: "agent", body,
+    metadata: metadata ? JSON.stringify(metadata) : null,
+    threadParentId: placement.threadParentId,
+    ...(placement.quote ? { replyToId: message.id, replyToBody: message.body.slice(0, 512), replyToAuthor: message.authorName } : {}),
+  });
+  const id = Number((insert as { insertId?: number })?.insertId ?? 0);
+  deps.broadcast("new_message", { channel: COMMAND, threadParentId: placement.threadParentId ?? undefined });
+  try {
+    await deps.push({ title: `${MAYA_NAME} · Command Chat`, body: body.length > 120 ? `${body.slice(0, 117)}...` : body,
+      tag: `ops-msg-${COMMAND}`, url: "/ops-chat", playSound: true });
+  } catch { /* a phone notification never changes the outcome */ }
+  return id;
+}
+
+/** The note under the message when her AI failed (a system note, never written as if Maya said it). */
+export async function postMayaFailure(db: Db, message: ChatRow, deps: MayaPostDeps): Promise<void> {
+  await db.insert(opsChatMessages).values({
+    channel: COMMAND, authorName: MAYA_NAME, authorRole: "system", body: MAYA_FAILED_TEXT, quickAction: MAYA_FAILED_ACTION,
+    threadParentId: message.threadParentId ?? null, replyToId: message.id, replyToBody: message.body.slice(0, 512), replyToAuthor: message.authorName,
+  });
+  deps.broadcast("new_message", { channel: COMMAND, threadParentId: message.threadParentId ?? undefined });
+}
+
+export async function mayaSwitchOn(read?: (key: string, fallback: string) => Promise<string>): Promise<boolean> {
+  try {
+    const value = await (read ?? (await import("../settingsRouter")).getSetting)(MAYA_SWITCH_SETTING, "true");
+    return value.trim() !== "false";
+  } catch { return true; }
+}
+
+export type MayaDeps = MayaPostDeps & {
+  switchOn(): Promise<boolean>;
+  client(): MayaClient | null;
+  model: string;
+  /** Builds the system prompt (her instructions + Instinct's reading rules + company knowledge). */
+  system(): Promise<string>;
+  tools(message: ChatRow): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner }>;
+};
+
+/** Runs after a Command Chat message is saved (in the background: sending a message never waits for Maya). */
+export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): Promise<"answered" | "failed" | "skipped"> {
+  const message = await readRow(db, messageId);
+  if (!message) return "skipped";
+  const repliedTo = message.replyToId ? await readRow(db, message.replyToId) : null;
+  let threadParent: ChatRow | null = null;
+  let previousInThread: ChatRow | null = null;
+  if (message.threadParentId) {
+    threadParent = await readRow(db, message.threadParentId);
+    const earlier = (await threadRows(db, message.threadParentId)).filter((row) => row.id < message.id);
+    previousInThread = earlier[earlier.length - 1] ?? threadParent;
+  }
+  if (!mayaShouldAnswer(message, { repliedTo, threadParent, previousInThread })) return "skipped";
+  if (!await deps.switchOn()) return "skipped";
+  const startedAt = Date.now();
+  const fail = async (reason: string, actions: MayaActionRecord[] = []) => {
+    console.warn(`[Maya] could not answer message ${message.id}: ${reason}${actions.length ? `; done before that: ${actions.map((a) => `${a.tool}:${a.ok ? "ok" : "failed"}`).join(", ")}` : ""}`);
+    await postMayaFailure(db, message, deps).catch((error) => console.error("[Maya] failure note not saved:", error));
+    return "failed" as const;
+  };
+  const client = deps.client();
+  if (!client) return fail("no Claude key is set");
+  let system: string;
+  try { system = await deps.system(); } catch (error) { return fail(`instructions unavailable: ${error instanceof Error ? error.message : String(error)}`); }
+  const conversation = conversationTurns(await readMayaConversation(db, message));
+  let tools: { definitions: Anthropic.Tool[]; run: MayaToolRunner };
+  try { tools = await deps.tools(message); } catch (error) { return fail(`tools unavailable: ${error instanceof Error ? error.message : String(error)}`); }
+  const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: tools.run });
+  if (!result.ok) return fail(result.reason, result.actions);
+  await postMayaMessage(db, message, result.text, deps, result.actions.length ? { mayaActions: result.actions } : null);
+  console.info(`[Maya] answered message ${message.id} in ${Date.now() - startedAt} ms (${result.steps} AI calls, ${result.actions.length} actions, ${result.usage.inputTokens} in / ${result.usage.outputTokens} out tokens)`);
+  return "answered";
+}

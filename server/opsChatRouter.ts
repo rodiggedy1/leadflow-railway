@@ -957,6 +957,14 @@ export const opsChatRouter = router({
         threadParentId: input.threadParentId,
       });
 
+      // Maya in Command Chat (owner-approved 2026-12-19): a tag, a quote-reply or a thread reply may be for her. She answers
+      // in the background (sending never waits for her); ./maya/chat decides whether the message is hers to answer.
+      if (input.channel === "command" && !input.cleanerJobId && input.authorRole !== "system"
+        && (/@maya\b/i.test(input.body) || input.replyToId || input.threadParentId)) {
+        void import("./maya/live").then((maya) => maya.answerCommandMessage(newMessageId))
+          .catch((error) => console.error("[Maya] could not start:", error instanceof Error ? error.message : error));
+      }
+
       return { success: true, messageId: newMessageId, superAlertTargets: superAlertTargets ?? [] };
     }),
 

@@ -1,0 +1,306 @@
+/**
+ * Maya's tools in Command Chat (owner-approved 2026-12-19). Every tool calls a function LeadFlow already uses; nothing here
+ * is a new way to text, book or change anything:
+ * - lookups: booking search (Booking CRM), everything Instinct reads for a customer, their upcoming LeadFlow visits, the
+ *   Day Board's cleanings for a date, the salesperson's price tool, the open tasks;
+ * - texting a customer: the Command Chat "text client" path (customer service line, added to the conversation). Texts she
+ *   sends are AI texts, so they don't pause Instinct (owner-approved recommendation 1);
+ * - a booking change: Instinct's own path (a task with the change, then LeadFlow AI makes it, checks it, tells the team and
+ *   texts the customer the confirmation). Staff asked for it, so the "make booking changes automatically" switches don't
+ *   stop it; a team reassignment stays on the task card for staff (as for Instinct);
+ * - a new booking: the salesperson's booking (booking + payment link) and its "You're booked" text;
+ * - the booking payment link text, the Get ETA, tasks (create, claim, tick an item, mark done) and office notes.
+ * No card charges or refunds (owner-approved recommendation 4): there is no tool for them.
+ */
+import type Anthropic from "@anthropic-ai/sdk";
+import type { ChatRow, MayaToolResult, MayaToolRunner } from "./chat";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = any;
+
+/** Who Maya is on tasks, notes and booking records. */
+export const MAYA_ACTOR = { id: "maya-ai", name: "Maya" } as const;
+/** The source id prefix on tasks and booking changes Maya makes (one per Command Chat message and action). */
+export const MAYA_SOURCE_PREFIX = "maya-chat:";
+const MAX_LIST = 40;
+
+const phoneProp = { type: "string", description: "The customer's phone number (any format)." };
+const string = (description: string) => ({ type: "string", description });
+const integer = (description: string) => ({ type: "integer", description });
+
+export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"], priceSchema: Anthropic.Tool["input_schema"]): Anthropic.Tool[] {
+  return [
+    { name: "find_customer", description: "Search bookings and customers by name, phone, email, address or booking number (the Booking CRM search). Use it to find who someone means.",
+      input_schema: { type: "object", properties: { query: string("What to search for.") }, required: ["query"] } },
+    { name: "read_customer", description: "Everything Instinct reads for this customer: saved contact, the whole text conversation, bookings, visits, customer card, today's live status, open tasks, the quote in progress and the salesperson's memory. Read it before you answer about a customer or act for them.",
+      input_schema: { type: "object", properties: { phone: phoneProp }, required: ["phone"] } },
+    { name: "upcoming_visits", description: "The customer's upcoming LeadFlow cleanings (booking id, booking number, date, time or arrival window, service, address, team).",
+      input_schema: { type: "object", properties: { phone: phoneProp }, required: ["phone"] } },
+    { name: "schedule_for_day", description: "Every cleaning on the Day Board for one date (customer, time, service, team, status).",
+      input_schema: { type: "object", properties: { date: string("YYYY-MM-DD (New York time).") }, required: ["date"] } },
+    { name: "get_price", description: "The price of a cleaning (the salesperson's price tool).", input_schema: priceSchema },
+    { name: "open_tasks", description: "Open customer tasks (not done yet): id, title, customer, who claimed it, and its items.",
+      input_schema: { type: "object", properties: {} } },
+    { name: "text_customer", description: "Text a customer from the customer service line. The text is added to their conversation. Make sure you have the right person first.",
+      input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name, if known."), text: string("The text, written the way Instinct texts customers.") }, required: ["phone", "text"] } },
+    { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it, tells the team and texts the customer the confirmation. A team reassignment is left on the task card for staff. The result says what was done and what is left.",
+      input_schema: { type: "object", properties: {
+        phone: phoneProp,
+        title: string("Short task title, for example \"Reschedule Friday's cleaning to Monday\"."),
+        bookingAction: { type: "object", description: "The change, in Instinct's bookingAction format (type, visitDate, newDate, newTime, scope, instructions, extras, teamName, shortGapConfirmed). evidenceQuote: the words from the team's request.", additionalProperties: true },
+      }, required: ["phone", "title", "bookingAction"] } },
+    { name: "book_cleaning", description: "Book a new cleaning for a customer (the salesperson's booking: the booking, its payment link and the \"You're booked\" text to the customer). Only when the team asks you to book it and you have the details.",
+      input_schema: bookingSchema },
+    { name: "send_payment_link", description: "Text the customer the secure link to add or update the card for a LeadFlow booking.",
+      input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id (from upcoming_visits)."), text: string("Optional: your own text; it must contain {link} where the link goes.") }, required: ["bookingId"] } },
+    { name: "get_eta", description: "Ask today's team for their arrival time for this customer's cleaning (the Get ETA); the customer is texted the answer.",
+      input_schema: { type: "object", properties: { phone: phoneProp }, required: ["phone"] } },
+    { name: "create_task", description: "Create a task card for a customer in Command Chat (for something a person has to do).",
+      input_schema: { type: "object", properties: { phone: phoneProp, title: string("Task title."), items: { type: "array", items: { type: "string" }, description: "The steps (at least one)." } }, required: ["phone", "title", "items"] } },
+    { name: "claim_task", description: "Claim a task (it becomes yours).", input_schema: { type: "object", properties: { taskId: integer("Task id.") }, required: ["taskId"] } },
+    { name: "complete_task_item", description: "Tick one item of a task as done.", input_schema: { type: "object", properties: { taskId: integer("Task id."), itemId: string("Item id, for example item-1.") }, required: ["taskId", "itemId"] } },
+    { name: "complete_task", description: "Mark a task done (claims it first if nobody has).", input_schema: { type: "object", properties: { taskId: integer("Task id."), note: string("What was done.") }, required: ["taskId"] } },
+    { name: "add_note", description: "Add an office note to a LeadFlow booking.", input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id."), text: string("The note.") }, required: ["bookingId", "text"] } },
+  ];
+}
+
+const errorOf = (error: unknown) => error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300);
+const fail = (tool: string, error: string): MayaToolResult => ({ output: { error }, action: { tool, ok: false, summary: error } });
+const done = (tool: string, output: unknown, summary: string): MayaToolResult => ({ output, action: { tool, ok: true, summary } });
+const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+const positive = (value: unknown) => { const n = Number(value); return Number.isSafeInteger(n) && n > 0 ? n : null; };
+
+export type MayaToolDeps = { nowMs?: () => number };
+
+/** The tools for one Command Chat message: the definitions and the runner. */
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner }> {
+  const now = deps.nowMs ?? Date.now;
+  // The salesperson's own schemas for its price and booking tools (the booking without its customer-agreement check:
+  // here the team asked for the booking).
+  const { SALES_AGENT_TOOLS } = await import("../instinct/salesAgent/tools");
+  const price = SALES_AGENT_TOOLS.find((tool) => tool.name === "get_price")!.input_schema as unknown as Anthropic.Tool["input_schema"];
+  const prepare = SALES_AGENT_TOOLS.find((tool) => tool.name === "prepare_booking")!.input_schema as unknown as { properties: Record<string, unknown>; required?: string[] };
+  const { customer_agreement: _agreement, ...properties } = prepare.properties;
+  const booking = { ...prepare, type: "object", properties: { phone: phoneProp, ...properties }, required: ["phone", ...(prepare.required ?? []).filter((key) => key !== "customer_agreement")] };
+  const definitions = mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price);
+  let sequence = 0;
+  const request = `${message.authorName} in Command Chat: ${message.body}`.slice(0, 2000);
+
+  async function phoneOf(raw: unknown): Promise<string | null> {
+    const { normalizePhone } = await import("../utils/phone");
+    return normalizePhone(text(raw));
+  }
+
+  /** The customer as the "message" Instinct's shared task, booking-change and Get ETA code work from. */
+  async function binding(phone: string, purpose: string) {
+    const [{ callerSession }, { ENV }, { CS_LINE_NUMBER }] = await Promise.all([
+      import("../instinct/callInstinctParity"), import("../_core/env"), import("../instinct/etaRequest")]);
+    const session = await callerSession(db, phone, false);
+    const at = now();
+    return { sessionId: session.id, providerMessageId: `${MAYA_SOURCE_PREFIX}${message.id}:${purpose}:${++sequence}`.slice(0, 120), fromPhone: phone,
+      receivingPhoneNumberId: ENV.openPhoneCsNumberId, receivingPhoneNumber: CS_LINE_NUMBER, inboundText: request,
+      createdAt: at, receivedAt: at, customerName: session.name, historyHash: "" };
+  }
+
+  async function sendText(phone: string, body: string, name: string | null): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
+    const [{ sendSms }, { ENV }, { appendCsOutboundMessage }] = await Promise.all([
+      import("../openphone"), import("../_core/env"), import("../sms/appendCsOutboundMessage")]);
+    const result = await sendSms({ to: phone, content: body, fromNumberId: ENV.openPhoneCsNumberId || undefined });
+    if (!result.success) return { ok: false, error: `The text was not sent (${result.error ?? "unknown error"}).` };
+    await appendCsOutboundMessage({ db, recipientPhone: phone, ...(name ? { recipientName: name } : {}), message: body, senderName: MAYA_ACTOR.name,
+      ...(result.messageId ? { openPhoneMessageId: result.messageId } : {}) });
+    return { ok: true, messageId: result.messageId ?? null };
+  }
+
+  async function tasksStore() {
+    return (await import("../instinct/claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db);
+  }
+
+  const taskSummary = (task: Record<string, any>) => ({ id: task.id, title: task.title, status: task.status, customerName: task.customerName ?? null,
+    customerPhone: task.customerPhone ?? null, owner: task.owner?.name ?? null,
+    items: Array.isArray(task.items) ? task.items.map((item: Record<string, any>) => ({ id: item.id, title: item.title, done: Boolean(item.completedAt) })) : [] });
+
+  const run: MayaToolRunner = async (name, input) => {
+    switch (name) {
+      case "find_customer": {
+        const query = text(input.query);
+        if (!query) return { output: { error: "Say what to search for." } };
+        const [{ searchBookings }, { getEasternBusinessDate }] = await Promise.all([import("../bookingSearchService"), import("../leadflowJobsService")]);
+        const results = await searchBookings(db, query, getEasternBusinessDate(new Date(now())));
+        return { output: { results: results.slice(0, 10).map(({ visits: _visits, ...result }) => result), total: results.length } };
+      }
+      case "read_customer": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return { output: { error: "That isn't a US phone number." } };
+        const { readAgentContext, instinctReadingRules } = await import("../boardAgentContext");
+        const context = await readAgentContext(db, { phone, nowMs: now() });
+        if (!context.records) return { output: { customerName: context.customerName, records: context.payload, note: "No conversation or records for this number." } };
+        // The reading rules for what this customer's records hold, beyond the ones in your instructions.
+        const [base, full] = await Promise.all([instinctReadingRules(null), instinctReadingRules(context.records)]);
+        const extra = full.startsWith(base) ? full.slice(base.length).trim() : full;
+        return { output: { customerName: context.customerName, records: context.payload, ...(extra ? { readingRulesForTheseRecords: extra } : {}) } };
+      }
+      case "upcoming_visits": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return { output: { error: "That isn't a US phone number." } };
+        const [{ upcomingVisits }, { getEasternBusinessDate }] = await Promise.all([import("../instinct/claudeBookingActions"), import("../leadflowJobsService")]);
+        return { output: { visits: await upcomingVisits(db, phone, getEasternBusinessDate(new Date(now()))) } };
+      }
+      case "schedule_for_day": {
+        const date = text(input.date);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { output: { error: "Give the date as YYYY-MM-DD." } };
+        const [{ leadflowJobs }, { and, asc, eq, notInArray }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+        // The Day Board's own filter (leadflowScheduleRouter activeJobPredicate): that date, without cancelled, rescheduled
+        // or missing-from-Launch27 visits.
+        const activeJobPredicate = (day: string) => and(eq(leadflowJobs.jobDate, day), notInArray(leadflowJobs.bookingStatus, ["cancelled", "rescheduled", "missing_from_launch27"]));
+        const rows = await db.select({ jobId: leadflowJobs.id, bookingId: leadflowJobs.bookingId, customerName: leadflowJobs.customerName, customerPhone: leadflowJobs.customerPhone,
+          serviceDateTime: leadflowJobs.serviceDateTime, serviceName: leadflowJobs.serviceName, teamName: leadflowJobs.teamName, status: leadflowJobs.bookingStatus })
+          .from(leadflowJobs).where(activeJobPredicate(date)).orderBy(asc(leadflowJobs.serviceDateTime));
+        return { output: { date, cleanings: rows, count: rows.length } };
+      }
+      case "get_price": {
+        const { runSalesAgentTool } = await import("../instinct/salesAgent/tools");
+        const empty = { leadRequest: async () => null, customerCard: async () => null, upcomingVisits: async () => [] };
+        return { output: (await runSalesAgentTool("get_price", input, { nowMs: now(), readers: empty })).output };
+      }
+      case "open_tasks": {
+        const tasks = (await (await tasksStore()).list()).filter((task) => task.status !== "done");
+        return { output: { tasks: tasks.slice(-MAX_LIST).map((task) => taskSummary(task as never)), total: tasks.length } };
+      }
+      case "text_customer": {
+        const phone = await phoneOf(input.phone);
+        const body = text(input.text);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        if (!body) return fail(name, "The text is empty.");
+        if (body.length > 1600) return fail(name, "The text is too long (1600 characters at most).");
+        const sent = await sendText(phone, body, text(input.customerName) || null);
+        if (!sent.ok) return fail(name, sent.error);
+        return done(name, { sent: true, to: phone }, `Texted ${text(input.customerName) || phone}: "${body.slice(0, 160)}"`);
+      }
+      case "change_booking": {
+        const phone = await phoneOf(input.phone);
+        const title = text(input.title) || "Booking change";
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        if (!input.bookingAction || typeof input.bookingAction !== "object") return fail(name, "No change was given.");
+        const [{ createClaudeCustomerTaskPersistence }, { attachProposedBookingAction, getBookingActionView }, { sourceFromBinding }, { runBookingAutopilot }] = await Promise.all([
+          import("../instinct/claudeCustomerTasksStore"), import("../instinct/claudeBookingActions"), import("../instinct/etaRequest"), import("../instinct/bookingAutopilot")]);
+        const source = sourceFromBinding(await binding(phone, "booking"));
+        const persistence = createClaudeCustomerTaskPersistence();
+        const action = { ...(input.bookingAction as Record<string, unknown>), evidenceQuote: source.sourceText };
+        let attached = false;
+        const taskId = await db.transaction(async (tx: Db) => {
+          const id = await persistence.createTask(tx, source, { replyText: "No reply was sent for this message.", task: { title, items: [{ title, evidenceQuote: source.sourceText }] } },
+            `${source.sourceMessageId}`.slice(0, 128));
+          if (id === null) return null;
+          attached = await attachProposedBookingAction(tx, { id, items: [{ id: "item-1", evidenceQuote: source.sourceText }] }, action, source.sourceText);
+          const task = persistence.parseTask(await persistence.taskRow(tx, id));
+          await persistence.saveTask(tx, { ...task, reply: { text: "No reply was sent for this message.", status: "suppressed", providerMessageId: null } } as never);
+          return id;
+        });
+        if (taskId === null) return fail(name, "The task could not be created.");
+        try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
+        if (!attached) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
+        // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
+        const outcome = await runBookingAutopilot(db, taskId, { readSetting: async () => "true" });
+        const view = await getBookingActionView(db, taskId).catch(() => null);
+        const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
+        const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [] };
+        if (outcome === "off") return done(name, { ...result, note: "LeadFlow doesn't make this kind of change by itself; it's on the task card for staff to confirm." }, `Task #${taskId} "${title}": left for staff to confirm`);
+        return { output: result, action: { tool: name, ok: outcome === "resolved", summary: `Task #${taskId} "${title}": ${outcome}` } };
+      }
+      case "book_cleaning": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        const { createSalesAgentBooker } = await import("../instinct/salesAgent/booking");
+        const { phone: _phone, ...raw } = input;
+        // The team asked for this booking, so the AI booking switch and pause don't stop it.
+        const book = createSalesAgentBooker(db, phone, { allowed: async () => true, nowMs: now });
+        const result = await book(raw as never, []);
+        if (!result.booked) return fail(name, result.reason);
+        const sent = await sendText(phone, result.booking.confirmationText, null);
+        const output = { booked: true, bookingId: result.booking.bookingId, bookingNumber: result.booking.publicBookingNumber, paymentUrl: result.booking.paymentUrl,
+          confirmationText: sent.ok ? "sent" : `not sent: ${sent.error}` };
+        return { output, action: { tool: name, ok: sent.ok, summary: `Booked #${result.booking.publicBookingNumber}${sent.ok ? "; You're booked text sent" : "; confirmation text NOT sent"}` } };
+      }
+      case "send_payment_link": {
+        const bookingId = positive(input.bookingId);
+        if (!bookingId) return fail(name, "Give the LeadFlow booking id.");
+        const [{ createPaymentLink, sendPaymentLink }, { sendSms }] = await Promise.all([import("../bookingPaymentLink"), import("../openphone")]);
+        const link = await createPaymentLink(db, bookingId);
+        const own = text(input.text);
+        const body = own ? (own.includes("{link}") ? own.replace("{link}", link.url) : `${own}\n${link.url}`) : link.message;
+        await sendPaymentLink(db, { bookingId, token: link.token, message: body }, sendSms);
+        return done(name, { sent: true, to: link.customerName }, `Sent the payment link for booking ${bookingId} to ${link.customerName}`);
+      }
+      case "get_eta": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        const { startInstinctEtaRequest } = await import("../instinct/etaRequest");
+        // The team asked for it, so a pause on Instinct for this customer doesn't stop it.
+        const outcome = await startInstinctEtaRequest(db, await binding(phone, "eta"), { isPaused: async () => false });
+        const ok = ["asked", "asked_again", "already_asked", "not_needed"].includes(outcome);
+        const meaning: Record<string, string> = { asked: "The team was texted for their ETA; the customer gets it when they answer.", asked_again: "The team was asked again.",
+          already_asked: "The team was already asked and we're waiting for them.", not_needed: "An update already came in; nothing to ask.",
+          task: "It couldn't be asked automatically; a task card was made for staff.", failed_task: "Something went wrong; a task card was made for staff.", paused: "Paused." };
+        return { output: { outcome, meaning: meaning[outcome] ?? outcome }, action: { tool: name, ok, summary: `Get ETA: ${outcome}` } };
+      }
+      case "create_task": {
+        const phone = await phoneOf(input.phone);
+        const title = text(input.title);
+        const items = (Array.isArray(input.items) ? input.items : []).map(text).filter(Boolean).slice(0, 10);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        if (!title || !items.length) return fail(name, "A task needs a title and at least one step.");
+        const { createInstinctTask, sourceFromBinding } = await import("../instinct/etaRequest");
+        const source = sourceFromBinding(await binding(phone, "task"));
+        const id = await createInstinctTask(db, source, { title, items: items.map((item) => ({ title: item })) }, source.sourceMessageId.slice(0, 128), now);
+        if (id === null) return fail(name, "The task could not be created.");
+        return done(name, { taskId: id }, `Created task #${id} "${title}"`);
+      }
+      case "claim_task": {
+        const id = positive(input.taskId);
+        if (!id) return fail(name, "Give the task id.");
+        const task = await (await tasksStore()).claimTask(id, { ...MAYA_ACTOR });
+        return done(name, { task: taskSummary(task as never) }, `Claimed task #${id}`);
+      }
+      case "complete_task_item": {
+        const id = positive(input.taskId);
+        const itemId = text(input.itemId);
+        if (!id || !itemId) return fail(name, "Give the task id and the item id.");
+        const task = await (await tasksStore()).completeItem(id, itemId, { ...MAYA_ACTOR });
+        return done(name, { task: taskSummary(task as never) }, `Ticked ${itemId} on task #${id}`);
+      }
+      case "complete_task": {
+        const id = positive(input.taskId);
+        if (!id) return fail(name, "Give the task id.");
+        const store = await tasksStore();
+        const current = await store.get(id);
+        if (!current) return fail(name, `Task #${id} not found.`);
+        if (current.status === "done") return done(name, { task: taskSummary(current as never) }, `Task #${id} was already done`);
+        if (current.owner && current.owner.id !== MAYA_ACTOR.id) return fail(name, `Task #${id} is claimed by ${current.owner.name}; only they can mark it done.`);
+        if (!current.owner) await store.claimTask(id, { ...MAYA_ACTOR });
+        const task = await store.completeTask(id, text(input.note) || undefined, { ...MAYA_ACTOR });
+        return done(name, { task: taskSummary(task as never) }, `Marked task #${id} done`);
+      }
+      case "add_note": {
+        const bookingId = positive(input.bookingId);
+        const note = text(input.text);
+        if (!bookingId || !note) return fail(name, "Give the booking id and the note.");
+        const { addOfficeNote } = await import("../bookingNotesService");
+        await db.transaction(async (tx: Db) => addOfficeNote(tx, { bookingId, text: note, actor: { ...MAYA_ACTOR } }));
+        return done(name, { saved: true }, `Added a note to booking ${bookingId}: "${note.slice(0, 120)}"`);
+      }
+      default:
+        return { output: { error: `Unknown tool ${name}.` } };
+    }
+  };
+
+  const wrapped: MayaToolRunner = async (name, input) => {
+    try { return await run(name, input); }
+    catch (error) {
+      const why = errorOf(error);
+      const acts = !["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks"].includes(name);
+      return acts ? fail(name, why) : { output: { error: why } };
+    }
+  };
+  return { definitions, run: wrapped };
+}
