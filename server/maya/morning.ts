@@ -19,7 +19,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { and, desc, eq, gte, like } from "drizzle-orm";
 import { appSettings, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
-import { morningSpeech } from "../../shared/morningVoice";
+import { morningSpeech, sayDatesAndTimes } from "../../shared/morningVoice";
 import { MAYA_TEAMMATE, postMayaMessage, realTags, runMayaTurn, taggablePeople, type ChatRow, type MayaClient, type MayaPostDeps, type MayaTools, type Teammate } from "./chat";
 import { activePlanFor, cleanSteps, newPlan, planBody, savePlan } from "./plans";
 import { documentsMedia, type DocumentStore, type StoredDocument } from "./documents";
@@ -246,7 +246,7 @@ export const MORNING_REPORT_TOOL: Anthropic.Tool = {
       status: { type: "string", enum: ["needs_attention", "on_track"], description: "needs_attention if anything needs a person or a fix; otherwise on_track." },
       title: { type: "string", description: "A short headline for Home, at most 8 words, for example \"2 jobs tomorrow have no team\" or \"All clear today\"." },
       intro: { type: "string", description: "One line for your chat post, in your voice, tagging the person (for example \"Morning @Rohan ☀️ two things need you today.\")." },
-      spoken: { type: "string", description: "What you say out loud on Home: 2 to 4 short sentences, first person, warm and natural, to the person by first name, with the specifics (names, times). Start the way a person would in a meeting, with one short line saying what you're about to cover (for example \"I'll walk you through a couple of payment issues.\" or \"Quick one from me, all quiet on payroll.\"). Your name and job are said just before this, so don't repeat them. If you put steps in fixSteps, end with one short offer of that fix with the specifics, for example \"Want me to text the two leads from Friday?\". No lists, emoji or abbreviations." },
+      spoken: { type: "string", description: "What you say out loud on Home: 2 to 4 short sentences, first person, warm and natural, to the person by first name, with the specifics (names, times). Start the way a person would in a meeting, with one short line saying what you're about to cover (for example \"I'll walk you through a couple of payment issues.\" or \"Quick one from me, all quiet on payroll.\"). Your name and job are said just before this, so don't repeat them. If you put steps in fixSteps, end with one short offer of that fix with the specifics, for example \"Want me to text the two leads from Friday?\". No lists, emoji or abbreviations. Say dates and times the way people say them out loud (\"December 19th\", \"Tuesday the 22nd\", \"8:30 in the morning\", \"2 in the afternoon\"), never short month names like \"Dec\", 24-hour times like \"14:00\" or dates written in numbers." },
       checks: { type: "array", description: "One line per duty, in order.", items: { type: "object", properties: {
         text: { type: "string", description: "What you found, for example \"Every job today has a team\" or \"2 jobs tomorrow have no team\"." },
         ok: { type: "boolean", description: "true when it's fine, false when it needs attention." },
@@ -492,7 +492,7 @@ export const MEETING_OPENING_TOOL: Anthropic.Tool = {
 const OPENING_SYSTEM = [
   "You are Maya, the AI teammate who runs customer care at Maids in Black, a home cleaning company. Every morning you open the office's meeting with the AI team; each teammate then gives their recorded update when the person calls on them.",
   "Open it the way a good colleague opens a team meeting: greet the person by first name, set the scene in a sentence (how many updates there are and how the day looks overall), point to the one or two areas that need them most by the teammate's name (not the details: the teammates give those), and hand the meeting over: they can call on whoever they like, or say go and you'll take it in order.",
-  "2 to 4 short sentences, about 15 seconds out loud. Plain spoken English: no lists, emoji, abbreviations or headings. Don't read out anyone's update, don't call on anyone yourself, and don't introduce your job. Sound like a person, not a script, and word it your own way each day.",
+  "2 to 4 short sentences, about 15 seconds out loud. Plain spoken English: no lists, emoji, abbreviations or headings. Say dates and times the way people say them out loud (\"December 19th\", \"Tuesday the 22nd\", \"8:30 in the morning\", \"2 in the afternoon\"), never short month names like \"Dec\", 24-hour times like \"14:00\" or dates written in numbers. Don't read out anyone's update, don't call on anyone yourself, and don't introduce your job. Sound like a person, not a script, and word it your own way each day.",
   "For tone only (don't copy it): \"Morning, Rohan, thanks for jumping on. We've got six updates today. Mostly a steady one, but Amara and Diego each have a couple of things that need you, so they're probably worth hearing first. Call on whoever you like, or just say go and we'll take it in order.\"",
   "Call meeting_opening once with what you say.",
 ].join("\n");
@@ -518,7 +518,7 @@ export async function writeMeetingOpening(deps: Pick<MorningDeps, "client" | "mo
     conversation: [{ role: "user", content: openingRequest(person, reports, missed, now()) }],
     runTool: async (name, input) => {
       if (name !== MEETING_OPENING_TOOL.name) return { output: { error: "Only meeting_opening here." } };
-      const text = clip(input.spoken, 800);
+      const text = sayDatesAndTimes(clip(input.spoken, 800));
       if (!text) return { output: { error: "spoken is needed." } };
       spoken = text;
       return { output: { sent: true, next: "Done. Reply with just OK." } };

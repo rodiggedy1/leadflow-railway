@@ -6,6 +6,8 @@
 // Live cards (owner-approved 2026-12-20, ./meetingCardsView): the right side has Live / Transcript / Done. Live shows the
 // customers, cleanings and leads the teammates are talking about (real records, looked up now), newest on top; their buttons
 // open the screens the office already uses, in a new tab so the call keeps going. "Yes, do it" is the same as saying yes.
+// Story cards (owner, 2026-12-20): a teammate's cards come in when they start to speak, flying in from their tile, with
+// "<Name>, handle it / I'll do it / Talk it through"; when the next person speaks, the earlier ones fold into a small chip.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { COMMAND_CHAT_HREF } from "./shellModel";
 import { PORTRAITS } from "./homeBriefing";
@@ -13,7 +15,7 @@ import { MEETING_TEAM, askTheTeam, callClock, fitTiles, meetingLabel, openingLin
 import type { MeetingTalk } from "./useMeetingTalk";
 import { meetingAgentKey } from "./morningUpdate";
 import {
-  ago, bookingHref, customerHref, initials, itemLine, itemName, liveCards, money, tagView, textsHref, whenLine, yesText,
+  ago, bookingHref, customerHref, earlierSpeakers, handleText, heardNext, initials, itemLine, itemName, liveCards, money, offerShowing, storyLine, tagView, textsHref, whenLine, yesText,
   type CardItemView, type CleaningCardItem, type MeetingCardView, type MeetingFeedView,
 } from "./meetingCardsView";
 
@@ -44,6 +46,7 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
   const members: MeetingMember[] = team ?? MEETING_TEAM.map((member) => ({ ...member, portrait: PORTRAITS[member.key] }));
   const [now, setNow] = useState(() => Date.now());
   const [typed, setTyped] = useState("");
+  const typedBox = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
   // Everyone fits on the stage (owner, 2026-12-20): the tiles are sized to the space, pictures whole.
   const stage = useRef<HTMLDivElement>(null);
@@ -70,12 +73,16 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
   const feed = (talk?.feed ?? null) as MeetingFeedView | null;
   const seen = useRef(new Map<string, number>());
   const [speaker, setSpeaker] = useState<{ key: string; turn: number } | null>(null);
+  const [heard, setHeard] = useState<string[]>([]);
   const speakingNow = talk?.speaking ?? speaking;
   useEffect(() => {
     if (!speakingNow) return;
     const key = meetingAgentKey(speakingNow);
     setSpeaker((last) => (last?.key === key ? last : { key, turn: (last?.turn ?? 0) + 1 }));
+    setHeard((last) => heardNext(last, key));
   }, [speakingNow]);
+  /** "Talk it through": starts a message to that teammate in the box below. */
+  const draft = (text: string) => { setTyped(text); window.setTimeout(() => typedBox.current?.focus(), 0); };
   useEffect(() => { if (body.current) body.current.scrollTop = body.current.scrollHeight; }, [session.lines, session.captions, session.minimized, tab]);
 
   if (session.minimized) {
@@ -111,7 +118,7 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
         <div className="bb-callstage">
           <div className="bb-calltiles" ref={stage}>
             {members.map((member) => (
-              <div key={member.key} className="bb-calltile" style={side ? { width: side } : undefined}>
+              <div key={member.key} className="bb-calltile" data-meet-tile={meetingAgentKey(member.key)} style={side ? { width: side } : undefined}>
                 {member.portrait ? <img src={member.portrait} alt={member.name} /> : null}
                 <div className="bb-calltilefoot">
                   <div><strong>{member.name}</strong><small>{member.role}</small></div>
@@ -159,12 +166,12 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
               {session.captions && talk?.asking ? <div className="bb-transcriptline bb-muted"><span>Checking…</span></div> : null}
             </div>
           ) : tab === "live" ? (
-            <LivePanel feed={feed} speaker={speaker} seen={seen.current} members={members} now={now} talk={talk ?? null} />
+            <LivePanel feed={feed} speaker={speaker} heard={heard} seen={seen.current} members={members} now={now} talk={talk ?? null} onDraft={draft} />
           ) : (
             <DonePanel feed={feed} members={members} now={now} />
           )}
           <form className="bb-callprompt" onSubmit={say}>
-            <input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Ask the team…" aria-label={talk ? "Message the team" : "Simulated call message"} />
+            <input ref={typedBox} value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Ask the team…" aria-label={talk ? "Message the team" : "Simulated call message"} />
             <button type="submit" aria-label="Send">↑</button>
           </form>
         </div>
@@ -175,33 +182,69 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
 
 const portraitOf = (members: MeetingMember[], teammateKey: string) => members.find((member) => meetingAgentKey(member.key) === teammateKey)?.portrait ?? null;
 
-function LivePanel({ feed, speaker, seen, members, now, talk }: {
-  feed: MeetingFeedView | null; speaker: { key: string; turn: number } | null; seen: Map<string, number>; members: MeetingMember[]; now: number; talk: MeetingTalk | null;
+function LivePanel({ feed, speaker, heard, seen, members, now, talk, onDraft }: {
+  feed: MeetingFeedView | null; speaker: { key: string; turn: number } | null; heard: string[]; seen: Map<string, number>; members: MeetingMember[]; now: number;
+  talk: MeetingTalk | null; onDraft: (text: string) => void;
 }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Record<string, "handle" | "mine">>({});
   if (!talk) return <div className="bb-meetfeed"><p className="bb-muted">Cards show up here in a meeting with today's updates.</p></div>;
   const cards = liveCards(feed, speaker, seen, now);
-  const offers = Object.entries(feed?.offers ?? {}).sort(([a], [b]) => Number(b === speaker?.key) - Number(a === speaker?.key));
+  const speakerKey = speaker?.key ?? null;
+  const offers = Object.entries(feed?.offers ?? {}).filter(([key]) => offerShowing(feed, key, speakerKey))
+    .sort(([a], [b]) => Number(b === speakerKey) - Number(a === speakerKey));
+  const earlier = earlierSpeakers(feed, heard, speakerKey);
   const nameOf = (key: string) => members.find((member) => meetingAgentKey(member.key) === key)?.name ?? null;
+  const offerCard = (key: string, offer: { question: string; steps: string[] }) => {
+    const name = nameOf(key);
+    if (!name) return null;
+    return (
+      <div key={`offer:${key}`} className="bb-meetoffer bb-meetenter">
+        <MeetFrom name={name} portrait={portraitOf(members, key)} when="offered" />
+        <p>{offer.question}</p>
+        {offer.steps.length ? <ul>{offer.steps.map((step, index) => <li key={index}>{step}</li>)}</ul> : null}
+        <div className="bb-meetacts">
+          <button type="button" className="bb-meetbtn primary" disabled={talk.asking} onClick={() => void talk.ask(yesText(name))}>Yes, do it</button>
+        </div>
+      </div>
+    );
+  };
+  const handoff = (card: MeetingCardView) => {
+    const name = nameOf(card.teammateKey) ?? card.teammate;
+    return {
+      name, picked: picked[card.id] ?? null, busy: talk.asking,
+      handle: () => { setPicked((last) => ({ ...last, [card.id]: "handle" })); void talk.ask(handleText(name, card)); },
+      mine: () => setPicked((last) => ({ ...last, [card.id]: "mine" })),
+      talk: () => onDraft(`${name}, `),
+    };
+  };
+  const openGroup = earlier.find((group) => group.key === open) ?? null;
   return (
     <div className="bb-meetfeed" aria-live="polite">
-      {offers.map(([key, offer]) => {
-        const name = nameOf(key);
-        if (!name) return null;
-        return (
-          <div key={`offer:${key}`} className="bb-meetoffer">
-            <MeetFrom name={name} portrait={portraitOf(members, key)} when="offered" />
-            <p>{offer.question}</p>
-            {offer.steps.length ? <ul>{offer.steps.map((step, index) => <li key={index}>{step}</li>)}</ul> : null}
-            <div className="bb-meetacts">
-              <button type="button" className="bb-meetbtn primary" disabled={talk.asking} onClick={() => void talk.ask(yesText(name))}>Yes, do it</button>
-            </div>
-          </div>
-        );
-      })}
-      {cards.map(({ card, current }) => <LiveCard key={card.id} card={card} current={current} members={members} now={now} />)}
+      {earlier.length ? (
+        <div className="bb-meetstacks" aria-label="Brought up earlier">
+          {earlier.map((group) => (
+            <button key={group.key} type="button" className={`bb-meetstack${open === group.key ? " on" : ""}`} aria-expanded={open === group.key}
+              onClick={() => setOpen((last) => (last === group.key ? null : group.key))} title={`Show what ${nameOf(group.key) ?? "they"} brought up`}>
+              {portraitOf(members, group.key) ? <img src={portraitOf(members, group.key)!} alt="" /> : null}
+              {nameOf(group.key) ?? group.cards[0]?.teammate ?? "Earlier"} <span className="bb-meetstackn">{group.count}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {openGroup ? (
+        <div className="bb-meetearlier">
+          {openGroup.offer && feed?.offers[openGroup.key] ? offerCard(openGroup.key, feed.offers[openGroup.key]) : null}
+          {openGroup.cards.map((card) => <LiveCard key={`earlier:${card.id}`} card={card} current={false} fresh={false} members={members} now={now} />)}
+        </div>
+      ) : null}
+      {offers.map(([key, offer]) => offerCard(key, offer))}
+      {cards.map(({ card, current, seenAt }) => (
+        <LiveCard key={card.id} card={card} current={current} fresh={now - seenAt < 2500} members={members} now={now} handoff={current ? handoff(card) : undefined} />
+      ))}
       {talk.asking ? <p className="bb-muted bb-meetlooking">Looking it up…</p> : null}
       {!cards.length && !offers.length && !talk.asking
-        ? <p className="bb-muted">When someone talks about a customer, a cleaning or a lead, it shows up here.</p> : null}
+        ? <p className="bb-muted bb-meetlistening"><span className="bb-meetdots" aria-hidden="true"><i /><i /><i /></span>When someone talks about a customer, a cleaning or a lead, it shows up here.</p> : null}
     </div>
   );
 }
@@ -216,37 +259,111 @@ function MeetFrom({ name, portrait, when, tag }: { name: string; portrait: strin
   );
 }
 
-function LiveCard({ card, current, members, now }: { card: MeetingCardView; current: boolean; members: MeetingMember[]; now: number }) {
+type Handoff = { name: string; picked: "handle" | "mine" | null; busy: boolean; handle: () => void; mine: () => void; talk: () => void };
+
+/** The card flies in from the speaker's tile (skipped when the screen asks for less motion). */
+function useFlyIn(card: MeetingCardView, fly: boolean) {
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const target = box.current;
+    if (!fly || !target || typeof window === "undefined" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const from = document.querySelector<HTMLImageElement>(`[data-meet-tile="${CSS.escape(card.teammateKey)}"] img`);
+    if (!from || typeof from.animate !== "function") return;
+    const a = from.getBoundingClientRect();
+    const b = target.getBoundingClientRect();
+    if (!a.width || !b.width) return;
+    const size = 64;
+    const ghost = document.createElement("img");
+    ghost.src = from.currentSrc || from.src;
+    ghost.alt = "";
+    ghost.className = "bb-meetflyer";
+    Object.assign(ghost.style, { width: `${size}px`, height: `${size}px`, left: `${a.left + a.width / 2 - size / 2}px`, top: `${a.top + a.height / 2 - size / 2}px` });
+    // Inside the page's own area, so its look stays with the page's styles.
+    (target.closest(".bb-root") ?? document.body).appendChild(ghost);
+    const dx = b.left + 28 - (a.left + a.width / 2);
+    const dy = b.top + 28 - (a.top + a.height / 2);
+    const motion = ghost.animate([
+      { transform: "translate(0, 0) scale(1)", opacity: 1 },
+      { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 60}px) scale(0.9)`, opacity: 1, offset: 0.5 },
+      { transform: `translate(${dx}px, ${dy}px) scale(0.5)`, opacity: 0.15 },
+    ], { duration: 650, easing: "cubic-bezier(.3,.7,.2,1)" });
+    const done = () => ghost.remove();
+    motion.onfinish = done;
+    motion.oncancel = done;
+    return () => { motion.cancel(); done(); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return box;
+}
+
+function LiveCard({ card, current, fresh, members, now, handoff }: { card: MeetingCardView; current: boolean; fresh: boolean; members: MeetingMember[]; now: number; handoff?: Handoff }) {
   const single = card.items.length === 1 ? card.items[0] : null;
   const tag = tagView(card.tag);
   const when = current ? "talking about this" : ago(card.at, now);
+  const line = storyLine(card);
+  const box = useFlyIn(card, current && fresh);
+  const portrait = portraitOf(members, card.teammateKey);
   return (
-    <article className={`bb-meetcard${current ? " focus" : ""}`}>
-      <MeetFrom name={card.teammate} portrait={portraitOf(members, card.teammateKey)} when={when} tag={tag} />
-      {single ? <SingleItem item={single} title={card.title} why={card.why} now={now} /> : (
-        <>
-          <h3>{card.title || `${card.items.length} ${card.items.every((item) => item.kind === "lead") ? "leads" : "records"}`}</h3>
-          {card.why ? <div className="bb-meetsub">{card.why}</div> : null}
-          <div className="bb-meetrows">
-            {card.items.map((item) => <ItemRow key={item.kind === "cleaning" ? `c${item.jobId}` : `${item.kind}${item.phone}`} item={item} now={now} />)}
-          </div>
-        </>
-      )}
+    <article ref={box} className={`bb-meetcard bb-story ${tag?.tone ?? "bb-plain"}${current ? " focus" : ""}${fresh ? " bb-meetenter" : ""}${handoff?.picked === "mine" ? " bb-mine" : ""}`}>
+      <div className="bb-storytop">
+        <MeetFrom name={card.teammate} portrait={portrait} when={when} tag={tag} />
+        <p className={`bb-storyline${line.customerWords ? " bb-quote" : ""}`}>{line.text}</p>
+        {line.customerWords ? <div className="bb-storysaid">{single ? itemName(single) : "They"}, by text</div> : null}
+      </div>
+      <div className="bb-storybody">
+        {single ? <SingleItem item={single} title={card.title} why={card.why} now={now} portrait={portrait} headline={line} /> : (
+          <>
+            <h3>{card.title || `${card.items.length} ${card.items.every((item) => item.kind === "lead") ? "leads" : "records"}`}</h3>
+            {card.why && card.why !== line.text ? <div className="bb-meetsub">{card.why}</div> : null}
+            <div className="bb-meetrows">
+              {card.items.map((item) => <ItemRow key={item.kind === "cleaning" ? `c${item.jobId}` : `${item.kind}${item.phone}`} item={item} now={now} />)}
+            </div>
+          </>
+        )}
+        {handoff ? <HandoffRow handoff={handoff} /> : null}
+      </div>
     </article>
   );
 }
 
-function SingleItem({ item, title, why, now }: { item: CardItemView; title: string | null; why: string | null; now: number }) {
+function HandoffRow({ handoff }: { handoff: Handoff }) {
+  if (handoff.picked === "handle") {
+    return <div className={`bb-meethand ${handoff.busy ? "bb-work" : "bb-done"}`} role="status">{handoff.busy ? <><span className="bb-meetspin" aria-hidden="true" />{handoff.name} is on it…</> : <>✓ Asked {handoff.name} to handle it. Their answer is in the transcript, and what they do shows in Done.</>}</div>;
+  }
+  if (handoff.picked === "mine") return null;
+  return (
+    <div className="bb-meetask">
+      <p>Want to take {handoff.name}'s issue yourself, or have {handoff.name} handle it?</p>
+      <div className="bb-meetacts">
+        <button type="button" className="bb-meetbtn primary" disabled={handoff.busy} onClick={handoff.handle}>{handoff.name}, handle it</button>
+        <button type="button" className="bb-meetbtn" onClick={handoff.mine}>I'll do it</button>
+        <button type="button" className="bb-meetbtn" onClick={handoff.talk}>Talk it through</button>
+      </div>
+    </div>
+  );
+}
+
+function SingleItem({ item, title, why, now, portrait, headline }: { item: CardItemView; title: string | null; why: string | null; now: number; portrait: string | null; headline: { text: string; customerWords: boolean } }) {
   const cleaning: CleaningCardItem | null = item.kind === "cleaning" ? item : item.kind === "customer" ? item.next : null;
   const phone = item.kind === "cleaning" ? item.phone : item.phone;
   const note = why || title || item.note;
+  // What the teammate said is the big line at the top; it isn't repeated here.
+  const sub = note && note !== headline.text ? note : null;
+  const face = (
+    <div className="bb-storyface">
+      <span className="bb-storypair">
+        <span className="bb-meetini">{initials(itemName(item))}</span>
+        {portrait ? <img src={portrait} alt="" /> : null}
+      </span>
+      <span className="bb-storywho"><h3>{itemName(item)}</h3>{item.kind === "lead" ? <small>{itemLine(item, now) || "Lead"}</small> : null}</span>
+    </div>
+  );
   if (item.kind === "lead") {
     return (
       <>
-        <h3>{item.name}</h3>
-        <div className="bb-meetsub">{itemLine(item, now) || "Lead"}</div>
-        {note ? <div className="bb-meetsub">{note}</div> : null}
-        {item.last ? <div className="bb-meetquote">{item.last.fromCustomer ? "They wrote" : "Last text from us"}: “{item.last.text}”</div> : null}
+        {face}
+        {sub ? <div className="bb-meetsub">{sub}</div> : null}
+        {item.last && !(item.last.fromCustomer && headline.customerWords) ? <div className="bb-meetquote">{item.last.fromCustomer ? "They wrote" : "Last text from us"}: “{item.last.text}”</div> : null}
         <div className="bb-meetacts">
           <button type="button" className="bb-meetbtn primary" onClick={() => openTab(customerHref(phone))}>Open lead</button>
           <button type="button" className="bb-meetbtn" onClick={() => openTab(textsHref(phone))}>Text</button>
@@ -256,8 +373,8 @@ function SingleItem({ item, title, why, now }: { item: CardItemView; title: stri
   }
   return (
     <>
-      <h3>{itemName(item)}</h3>
-      {note ? <div className="bb-meetsub">{note}</div> : null}
+      {face}
+      {sub ? <div className="bb-meetsub">{sub}</div> : null}
       {cleaning ? (
         <div className="bb-meetfacts">
           <div><small>{item.kind === "customer" ? "Next cleaning" : "Cleaning"}</small><b>{whenLine(cleaning, now)}</b></div>

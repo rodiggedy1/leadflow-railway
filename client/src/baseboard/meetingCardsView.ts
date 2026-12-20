@@ -101,3 +101,47 @@ export function liveCards(feed: MeetingFeedView | null | undefined, speaker: { k
 
 /** The words a "Yes, do it" button says in the meeting (the same as saying yes out loud). */
 export const yesText = (name: string) => `${name}, yes, go ahead.`;
+
+// ── Cards that come in when that person speaks (owner, 2026-12-20: "would be more powerful if they surfaced when that
+// particular person starts to speak ... and have something like 'want to address the issue that Maya raised or chat
+// with Maya and see if she can handle it'"; the story card look the owner picked) ──────────────────────────────────────
+
+/** The teammates heard so far, in order: the one speaking now goes last. */
+export function heardNext(heard: readonly string[], key: string): string[] {
+  return heard[heard.length - 1] === key ? [...heard] : [...heard.filter((each) => each !== key), key];
+}
+
+/** A teammate's fix waiting for an OK shows while they speak, or once they have answered something in the meeting. */
+export function offerShowing(feed: MeetingFeedView | null | undefined, key: string, speakerKey: string | null): boolean {
+  return key === speakerKey || Boolean(feed?.answers.some((card) => card.teammateKey === key));
+}
+
+/**
+ * The people who spoke before the one speaking now, most recent first, with what they brought up (their update's cards and
+ * a fix waiting for an OK that isn't showing): folded into a small chip so the panel follows the conversation.
+ */
+export function earlierSpeakers(feed: MeetingFeedView | null | undefined, heard: readonly string[], speakerKey: string | null): Array<{ key: string; cards: MeetingCardView[]; offer: boolean; count: number }> {
+  if (!feed) return [];
+  return [...heard].reverse().filter((key) => key !== speakerKey).map((key) => {
+    const cards = feed.updates[key] ?? [];
+    const offer = Boolean(feed.offers[key]) && !offerShowing(feed, key, speakerKey);
+    return { key, cards, offer, count: cards.length + (offer ? 1 : 0) };
+  }).filter((group) => group.count > 0);
+}
+
+/** The big line at the top of a story card: the customer's own words when we have them, otherwise what the teammate said. */
+export function storyLine(card: MeetingCardView): { text: string; customerWords: boolean } {
+  const single = card.items.length === 1 ? card.items[0] : null;
+  if (single?.kind === "lead" && single.last?.fromCustomer && single.last.text.trim()) return { text: single.last.text.trim(), customerWords: true };
+  const said = card.why || card.title || single?.note || "";
+  if (said.trim()) return { text: said.trim(), customerWords: false };
+  if (single) return { text: itemName(single), customerWords: false };
+  return { text: `${card.items.length} ${card.items.every((item) => item.kind === "lead") ? "leads" : "records"}`, customerWords: false };
+}
+
+/** What "<Name>, handle it" says in the meeting: the teammate is asked to take it on, and decides how. */
+export function handleText(name: string, card: MeetingCardView): string {
+  const who = card.items.length === 1 ? itemName(card.items[0]) : card.items.slice(0, 3).map(itemName).join(", ");
+  const about = (card.why || card.title || "").trim();
+  return `${name}, please handle this yourself: ${who}${about ? ` (${about.replace(/[.\s]+$/, "")})` : ""}.`;
+}

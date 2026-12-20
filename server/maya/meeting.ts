@@ -20,6 +20,7 @@ import { and, asc, desc, eq, gt, inArray, like, or } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
 import { boardChatTeammates, failedText, MAYA_FAILED_ACTION, MAYA_TEAMMATE, type MayaClient, type Teammate } from "./chat";
 import { MORNING_VOICE_SPEED, voiceFor, type MorningReport } from "./morning";
+import { sayDatesAndTimes } from "../../shared/morningVoice";
 import { buildCards, cleanCardPicks, type CardPick, type MeetingCard } from "./meetingCards";
 import { activePlanFor } from "./plans";
 
@@ -168,7 +169,7 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `You are in the morning meeting, on a live voice call with ${pass.person} from the office.${others.length ? ` Also in the meeting: ${others.join(", ")}.` : ""}`,
     // Owner, 2026-12-20: "they don't seem to understand what board their summary is associated with".
     `Your board is ${boardName(member)}: your morning update is posted there, with the full write-up as a PDF, and so are your answers here. Say so when it helps, for example "it's on ${boardName(member)}". "The board" on its own means yours, or the one being talked about.`,
-    `This morning you gave this update:\n${member.update}`,
+    `This morning you gave this update:\n${sayDatesAndTimes(member.update)}`,
     `How to answer:`,
     `- For any question or request about work (your update, customers, bookings, the team, anything to check, find out or do), call ${MEETING_TOOL_NAME} with ${pass.person}'s words, then say what it returns, in your own words, short and natural for speech. Do not answer work questions from memory, and do not say you did something unless the result says so.`,
     `- Your morning update plays from your recording when ${pass.person} calls on you; live, you are here for follow-ups. Never ask in general what ${pass.person} needs or how you can help.`,
@@ -178,6 +179,8 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- If ${pass.person} asks someone else in the meeting a question by name, transfer to them right away without saying anything.`,
     `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next speaks.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
+    // Owner, 2026-12-20: the team was saying "Dec 19" and 24-hour times.
+    `- Say dates and times the way people say them out loud ("December 19th", "Tuesday the 22nd", "8:30 in the morning", "2 in the afternoon"), never short month names like "Dec", 24-hour times like "14:00" or dates written in numbers.`,
     `- If ${pass.person} cuts in, stop and listen; don't go back to what you were saying unless they ask. If an answer comes back after the conversation has moved on, give it in one short sentence, or leave it out if it no longer matters.`,
     `- Never read out links, IDs or long lists; give the gist and say the full detail is on ${boardName(member)} (in a PDF when the answer says one is attached).`,
     `- If ${pass.person} asks you to post or share something on a board (yours or another), call ${MEETING_TOOL_NAME} with their words: you can post on any board from there.`,
@@ -378,7 +381,7 @@ export function attachedPdfNames(mediaUrl: unknown): string[] {
 
 /** Chat formatting out, for the voice and the meeting's transcript. */
 export function spokenText(body: string): string {
-  return body
+  return sayDatesAndTimes(body)
     .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, "$1")
     .replace(/https?:\/\/\S+/g, "")
     .replace(/[*_`#>]+/g, "")
