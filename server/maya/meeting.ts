@@ -39,6 +39,8 @@ export const MEETING_STOP_SPEAKING = { numWords: 0, voiceSeconds: 0.3, backoffSe
 export const MEETING_MOVE_TOOL_NAME = "move_meeting";
 /** Deepgram's setting for short replies such as a name said on its own (its default, 10 ms, can miss one-word replies). */
 export const MEETING_TRANSCRIBER_ENDPOINTING_MS = 300;
+/** Deepgram's newer speech-to-text model: more accurate, and its name hints work better (Madison's calls keep Nova-2). */
+export const MEETING_TRANSCRIBER_MODEL = "nova-3";
 
 export type MeetingMember = Teammate & { key: string; update: string; messageId: number | null };
 export type MeetingPass = { token: string; person: string; members: MeetingMember[]; lastKey: string | null; usedAt: number };
@@ -197,8 +199,9 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
           },
           voice: { provider: "11labs", model: MEETING_VOICE_MODEL, voiceId: voiceFor(member.name), stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: MORNING_VOICE_SPEED },
           // The teammates' names as words to listen for, and Deepgram's setting for short replies, so a name said on its
-          // own is heard the first time (owner, 2026-12-20).
-          transcriber: { provider: "deepgram", model: "nova-2", language: "en-US", keywords: meetingKeywords(pass), endpointing: MEETING_TRANSCRIBER_ENDPOINTING_MS },
+          // own is heard the first time (owner, 2026-12-20). Deepgram's newer model, Nova-3, with its name hints ("keyterm",
+          // which replaces Nova-2's "keywords") (owner, 2026-12-20: "let's just try 1").
+          transcriber: { provider: "deepgram", model: MEETING_TRANSCRIBER_MODEL, language: "en-US", keyterm: meetingKeywords(pass), endpointing: MEETING_TRANSCRIBER_ENDPOINTING_MS },
           // Smoother talk (owner, 2026-12-20): wait until the person has really finished (smart end-of-sentence detection,
           // not any short pause); one interruption stops them cleanly; background noise filtered, as on Madison's calls.
           startSpeakingPlan: MEETING_START_SPEAKING,

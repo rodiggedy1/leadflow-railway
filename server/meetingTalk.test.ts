@@ -72,7 +72,9 @@ describe("the call's voices", () => {
     const amara = squad.members[0].assistant;
     expect(amara.voice).toEqual({ provider: "11labs", model: "eleven_flash_v2_5", voiceId: AGENT_VOICES.Amara ?? AGENT_VOICES.Sofia, stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: 1.1 });
     expect(amara.model).toMatchObject({ provider: "openai", model: "gpt-4o", temperature: 0.4 });
-    expect(amara.transcriber).toEqual({ provider: "deepgram", model: "nova-2", language: "en-US", keywords: ["Amara", "Diego"], endpointing: 300 });
+    expect(amara.transcriber).toEqual({ provider: "deepgram", model: "nova-3", language: "en-US", keyterm: ["Amara", "Diego"], endpointing: 300 });
+    // Madison's calls are not changed: they keep Nova-2.
+    expect(readFileSync("server/vapiService.ts", "utf8")).toContain('model: "nova-2"');
     expect(amara.firstMessageMode).toBe("assistant-waits-for-user");
     expect(amara.maxDurationSeconds).toBe(MEETING_MAX_SECONDS);
     expect(MEETING_MAX_SECONDS).toBe(1200);
