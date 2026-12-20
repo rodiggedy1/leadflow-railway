@@ -29,6 +29,10 @@ export const MEETING_ANSWER_WAIT_MS = 200_000;
 export const MEETING_TOOL_TIMEOUT_SECONDS = 240;
 export const MEETING_TOOL_NAME = "ask_on_my_board";
 export const MEETING_ROUTE = "/api/vapi/meeting";
+/** ElevenLabs' fastest model for live talk: the voices start speaking sooner (owner, 2026-12-20). */
+export const MEETING_VOICE_MODEL = "eleven_flash_v2_5";
+export const MEETING_START_SPEAKING = { waitSeconds: 0.6, smartEndpointingPlan: { provider: "livekit" } } as const;
+export const MEETING_STOP_SPEAKING = { numWords: 0, voiceSeconds: 0.3, backoffSeconds: 1.5 } as const;
 
 export type MeetingMember = Teammate & { key: string; update: string; messageId: number | null };
 export type MeetingPass = { token: string; person: string; members: MeetingMember[]; lastKey: string | null; usedAt: number };
@@ -124,6 +128,7 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- For any question or request about work (your update, customers, bookings, the team, anything to check, find out or do), call ${MEETING_TOOL_NAME} with ${pass.person}'s words, then say what it returns, in your own words, short and natural for speech. Do not answer work questions from memory, and do not say you did something unless the result says so.`,
     `- If ${pass.person} speaks to someone else in the meeting by name, transfer to them right away without saying anything.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
+    `- If ${pass.person} cuts in, stop and listen; don't go back to what you were saying unless they ask. If an answer comes back after the conversation has moved on, give it in one short sentence, or leave it out if it no longer matters.`,
     `- Never read out links, IDs or long lists; give the gist and say it's on your board.`,
     `- If ${pass.person} is only moving the meeting along ("who's next", "next", "carry on", or calling someone up by name to give their update), say nothing at all: their recorded update plays by itself.`,
     `- The team's recorded morning updates may be playing in the room. If what you hear is one of those updates (someone giving their morning update) and not ${pass.person} talking to you, don't answer it.`,
@@ -157,8 +162,13 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
               server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },
             }],
           },
-          voice: { provider: "11labs", voiceId: voiceFor(member.name), stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: MORNING_VOICE_SPEED },
+          voice: { provider: "11labs", model: MEETING_VOICE_MODEL, voiceId: voiceFor(member.name), stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: MORNING_VOICE_SPEED },
           transcriber: { provider: "deepgram", model: "nova-2", language: "en-US" },
+          // Smoother talk (owner, 2026-12-20): wait until the person has really finished (smart end-of-sentence detection,
+          // not any short pause); one interruption stops them cleanly; background noise filtered, as on Madison's calls.
+          startSpeakingPlan: MEETING_START_SPEAKING,
+          stopSpeakingPlan: MEETING_STOP_SPEAKING,
+          backgroundSpeechDenoisingPlan: { smartDenoisingPlan: { enabled: true } },
           // Only the tool calls go to this server, to the meeting's own address (never to Madison's call webhook).
           server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },
           serverMessages: ["tool-calls"],

@@ -236,7 +236,7 @@ export const MORNING_REPORT_TOOL: Anthropic.Tool = {
       status: { type: "string", enum: ["needs_attention", "on_track"], description: "needs_attention if anything needs a person or a fix; otherwise on_track." },
       title: { type: "string", description: "A short headline for Home, at most 8 words, for example \"2 jobs tomorrow have no team\" or \"All clear today\"." },
       intro: { type: "string", description: "One line for your chat post, in your voice, tagging the person (for example \"Morning @Rohan ☀️ two things need you today.\")." },
-      spoken: { type: "string", description: "What you say out loud on Home: 2 to 4 short sentences, first person, warm and natural, to the person by first name, with the specifics (names, times). No lists, emoji or abbreviations." },
+      spoken: { type: "string", description: "What you say out loud on Home: 2 to 4 short sentences, first person, warm and natural, to the person by first name, with the specifics (names, times). Start the way a person would in a meeting, with one short line saying what you're about to cover (for example \"I'll walk you through a couple of payment issues.\" or \"Quick one from me, all quiet on payroll.\"). Your name and job are said just before this, so don't repeat them. No lists, emoji or abbreviations." },
       checks: { type: "array", description: "One line per duty, in order.", items: { type: "object", properties: {
         text: { type: "string", description: "What you found, for example \"Every job today has a team\" or \"2 jobs tomorrow have no team\"." },
         ok: { type: "boolean", description: "true when it's fine, false when it needs attention." },

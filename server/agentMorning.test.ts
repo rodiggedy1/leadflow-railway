@@ -175,6 +175,16 @@ describe("the report", () => {
   });
 });
 
+describe("the spoken update starts like a person would (owner, 2026-12-20)", () => {
+  it("asks for a short line saying what they'll cover first, and not to repeat the name and job said before it", () => {
+    const spoken = (MORNING_REPORT_TOOL.input_schema as any).properties.spoken.description as string;
+    expect(spoken).toContain("one short line saying what you're about to cover");
+    expect(spoken).toContain("I'll walk you through a couple of payment issues.");
+    expect(spoken).toContain("Your name and job are said just before this, so don't repeat them.");
+    expect(spoken).toContain("2 to 4 short sentences");
+  });
+});
+
 describe("the voice (ElevenLabs)", () => {
   it("every AI teammate has their own voice: no two share one", async () => {
     const { BOARD_TEAM_ROSTER } = await import("../shared/boardTeams");

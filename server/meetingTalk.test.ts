@@ -70,7 +70,7 @@ describe("the call's voices", () => {
   it("one voice per teammate, in their own ElevenLabs voice, with Madison's model and listening settings", () => {
     expect(squad.members.map((m: any) => m.assistant.name)).toEqual(["Amara", "Diego"]);
     const amara = squad.members[0].assistant;
-    expect(amara.voice).toEqual({ provider: "11labs", voiceId: AGENT_VOICES.Amara ?? AGENT_VOICES.Sofia, stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: 1.1 });
+    expect(amara.voice).toEqual({ provider: "11labs", model: "eleven_flash_v2_5", voiceId: AGENT_VOICES.Amara ?? AGENT_VOICES.Sofia, stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: 1.1 });
     expect(amara.model).toMatchObject({ provider: "openai", model: "gpt-4o", temperature: 0.4 });
     expect(amara.transcriber).toEqual({ provider: "deepgram", model: "nova-2", language: "en-US" });
     expect(amara.firstMessageMode).toBe("assistant-waits-for-user");
@@ -204,6 +204,21 @@ describe("updates keep playing with the mic on", () => {
     expect(assistant.model.messages[0].content).toContain("recorded morning updates may be playing");
     expect(assistant.model.messages[0].content).toContain(`If Jo Park is only moving the meeting along ("who's next", "next", "carry on", or calling someone up by name to give their update), say nothing at all`);
     expect(assistant.voice.speed).toBe(1.1);
+  });
+
+  // Smoother live talk (owner, 2026-12-20): A waits for the end of the sentence, B one interruption stops them cleanly
+  // and late answers stay short, C background noise filtered, D ElevenLabs' fastest model.
+  it("smart end-of-sentence detection, clean interruptions, noise filter and the fast voice model", () => {
+    const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara"]), NOW);
+    for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
+      const assistant = member.assistant;
+      expect(assistant.startSpeakingPlan).toEqual({ waitSeconds: 0.6, smartEndpointingPlan: { provider: "livekit" } });
+      expect(assistant.stopSpeakingPlan).toEqual({ numWords: 0, voiceSeconds: 0.3, backoffSeconds: 1.5 });
+      expect(assistant.backgroundSpeechDenoisingPlan).toEqual({ smartDenoisingPlan: { enabled: true } });
+      expect(assistant.voice.model).toBe("eleven_flash_v2_5");
+      expect(assistant.model.messages[0].content).toContain("If Jo Park cuts in, stop and listen; don't go back to what you were saying unless they ask.");
+      expect(assistant.model.messages[0].content).toContain("give it in one short sentence, or leave it out if it no longer matters");
+    }
   });
 
   const talk = readFileSync("client/src/baseboard/useMeetingTalk.ts", "utf8");
