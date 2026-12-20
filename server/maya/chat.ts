@@ -20,6 +20,7 @@ import { and, asc, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { agents, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan, type AgentPlan } from "./plans";
+import type { CardPick } from "./meetingCards";
 
 export const MAYA_NAME = "Maya";
 /** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
@@ -40,6 +41,8 @@ export type ChatRow = {
   id: number; channel: string | null; cleanerJobId: number | null; dmThread: string | null;
   authorName: string; authorRole: string; body: string; quickAction: string | null;
   replyToId: number | null; threadParentId: number | null; createdAt: Date | string | number;
+  /** The message's metadata (JSON), e.g. a request from the morning meeting ({"via":"morning_meeting"}). */
+  metadata?: string | null;
 };
 
 /**
@@ -119,6 +122,7 @@ const SELECT = {
   id: opsChatMessages.id, channel: opsChatMessages.channel, cleanerJobId: opsChatMessages.cleanerJobId, dmThread: opsChatMessages.dmThread,
   authorName: opsChatMessages.authorName, authorRole: opsChatMessages.authorRole, body: opsChatMessages.body, quickAction: opsChatMessages.quickAction,
   replyToId: opsChatMessages.replyToId, threadParentId: opsChatMessages.threadParentId, createdAt: opsChatMessages.createdAt,
+  metadata: opsChatMessages.metadata,
 };
 
 async function readRow(db: Db, id: number | null | undefined): Promise<ChatRow | null> {
@@ -406,7 +410,9 @@ export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; af
   /** The plan the teammate finished this turn: its checklist, all ticked, goes under their reply. */
   finishedPlan?: () => AgentPlan | null;
   /** The PDFs the teammate attached this turn (./documents): in the reply's file list. */
-  documents?: () => string | null };
+  documents?: () => string | null;
+  /** The cards the teammate picked this turn with show_records (./meetingCards): kept with the reply for the meeting screen. */
+  cards?: () => CardPick[] };
 
 /**
  * Plans (owner-approved 2026-12-19, ./plans): the person who asked answers the plan (their OK, or an answer the teammate
@@ -449,8 +455,9 @@ async function conversationFor(db: Db, message: ChatRow, teammate: Teammate): Pr
  * plan still in progress here). With a plan finished this turn, the reply shows that plan's checklist, all ticked (owner,
  * 2026-12-19: "the after ui should just be the before ui with the boxes with green checks"). */
 async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: string, deps: MayaPostDeps, actions: MayaActionRecord[], proposal: string[] | null,
-  options: { quote?: boolean; mediaUrl?: string | null } = {}, finished: AgentPlan | null = null): Promise<void> {
+  options: { quote?: boolean; mediaUrl?: string | null; cards?: CardPick[] } = {}, finished: AgentPlan | null = null): Promise<void> {
   const metadata: Record<string, unknown> = actions.length ? { mayaActions: actions } : {};
+  if (options.cards?.length) metadata.meetingCards = options.cards;
   if (finished && !proposal) metadata.agentPlanDone = { steps: finished.steps };
   if (!proposal) { await postMayaMessage(db, message, text, deps, Object.keys(metadata).length ? metadata : null, teammate, options); return; }
   const older = await activePlanFor(db, { channel: teammate.channel, threadParentId: message.threadParentId ?? null }, teammate.name).catch(() => null);
@@ -505,7 +512,7 @@ async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: Maya
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }
-  await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null }, tools.finishedPlan?.() ?? null);
+  await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.() }, tools.finishedPlan?.() ?? null);
   await after();
   console.info(`${who} answered message ${message.id} in ${Date.now() - startedAt} ms (${result.steps} AI calls, ${result.actions.length} actions, ${result.usage.inputTokens} in / ${result.usage.outputTokens} out tokens)`);
   return "answered";
@@ -535,7 +542,7 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
       await after();
       return "failed";
     }
-    await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false, mediaUrl: tools.documents?.() ?? null }, tools.finishedPlan?.() ?? null);
+    await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false, mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.() }, tools.finishedPlan?.() ?? null);
     await after();
     return "answered";
   } catch (error) {

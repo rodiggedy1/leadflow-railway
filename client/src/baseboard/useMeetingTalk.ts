@@ -42,6 +42,11 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const [asking, setAsking] = useState(0);
   const vapi = useRef<VapiLike | null>(null);
   const pass = useRef<string | null>(null);
+  /** The pass the screen's live cards follow (the latest one). */
+  const [passToken, setPassToken] = useState<string | null>(null);
+  const following = useRef(false);
+  // The live cards beside the call (owner-approved 2026-12-20): read-only, every few seconds while the meeting is open.
+  const feedQuery = trpc.morningUpdate.meetingFeed.useQuery({ pass: passToken ?? "" }, { enabled: Boolean(passToken), refetchInterval: 4000 });
   const answering = useRef<string | null>(null);
   const lastKey = useRef<string | null>(null);
   const clip = useRef<HTMLAudioElement | null>(null);
@@ -66,8 +71,9 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   };
 
   const newPass = async (first: string | null) => {
-    const started = await start.mutateAsync({ keys: agentKeys(first) });
+    const started = await start.mutateAsync({ keys: agentKeys(first), previous: pass.current ?? undefined });
     pass.current = started.pass;
+    setPassToken(started.pass);
     return started;
   };
 
@@ -196,10 +202,18 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
     clip.current?.pause();
     if (pass.current) endMutation.mutate({ pass: pass.current });
     pass.current = null;
+    setPassToken(null);
+  };
+
+  /** The meeting screen opened: a pass to follow along (the live cards), before anyone talks. Nothing is said or posted. */
+  const follow = () => {
+    if (pass.current || following.current) return;
+    following.current = true;
+    void newPass(current ?? lastKey.current).catch((error) => console.warn("[Meeting] cards unavailable:", error)).finally(() => { following.current = false; });
   };
 
   // Leaving Home ends the call.
   useEffect(() => () => { vapi.current?.stop(); clip.current?.pause(); }, []);
 
-  return { status, speaking, asking: asking > 0, toggleMic, ask, end };
+  return { status, speaking, asking: asking > 0, toggleMic, ask, end, follow, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
 }

@@ -16,10 +16,12 @@
 import { randomBytes } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Express, Request, Response } from "express";
-import { and, desc, eq, gt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, like, or } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
 import { boardChatTeammates, failedText, MAYA_FAILED_ACTION, MAYA_TEAMMATE, type MayaClient, type Teammate } from "./chat";
 import { MORNING_VOICE_SPEED, voiceFor, type MorningReport } from "./morning";
+import { buildCards, cleanCardPicks, type CardPick, type MeetingCard } from "./meetingCards";
+import { activePlanFor } from "./plans";
 
 type Db = any;
 
@@ -42,8 +44,13 @@ export const MEETING_TRANSCRIBER_ENDPOINTING_MS = 300;
 /** Deepgram's newer speech-to-text model: more accurate, and its name hints work better (Madison's calls keep Nova-2). */
 export const MEETING_TRANSCRIBER_MODEL = "nova-3";
 
-export type MeetingMember = Teammate & { key: string; update: string; messageId: number | null };
-export type MeetingPass = { token: string; person: string; members: MeetingMember[]; lastKey: string | null; usedAt: number };
+export type MeetingMember = Teammate & { key: string; update: string; messageId: number | null;
+  /** The records their update is about (live cards, owner-approved 2026-12-20) and the fix they offered with it. */
+  cards?: CardPick[]; offer?: { question: string; steps: string[] } | null };
+/** requests: the ids of the messages the meeting posted on the boards (their answers' cards and work show on the screen). */
+export type MeetingPass = { token: string; person: string; members: MeetingMember[]; lastKey: string | null; usedAt: number; requests?: number[];
+  /** The live cards looked up lately (the screen asks every few seconds; records are looked up again after CARD_CACHE_MS). */
+  cardCache?: Map<string, { at: number; cards: MeetingCard[] }> };
 
 // ── The meeting pass ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -51,7 +58,7 @@ const passes = new Map<string, MeetingPass>();
 
 export function createMeetingPass(person: string, members: MeetingMember[], nowMs: number): MeetingPass {
   for (const [token, pass] of Array.from(passes.entries())) if (!passLive(pass, nowMs)) passes.delete(token);
-  const pass: MeetingPass = { token: randomBytes(24).toString("base64url"), person, members, lastKey: null, usedAt: nowMs };
+  const pass: MeetingPass = { token: randomBytes(24).toString("base64url"), person, members, lastKey: null, usedAt: nowMs, requests: [] };
   passes.set(pass.token, pass);
   return pass;
 }
@@ -100,7 +107,8 @@ export function meetingMembers(agents: Array<{ key: string; name: string; role: 
   for (const key of keys) {
     const agent = byKey.get(key);
     if (!agent || members.some((member) => member.key === key)) continue;
-    members.push({ ...meetingTeammate(agent.name, agent.channel, agent.role), key, update: updateText(agent.report), messageId: agent.messageId });
+    members.push({ ...meetingTeammate(agent.name, agent.channel, agent.role), key, update: updateText(agent.report), messageId: agent.messageId,
+      cards: cleanCardPicks(agent.report?.cards), offer: agent.report?.offer?.steps.length ? agent.report.offer : null });
   }
   return members;
 }
@@ -260,12 +268,16 @@ export async function relayToAgent(db: Db, pass: MeetingPass, member: MeetingMem
   const request = text.trim().slice(0, 3500);
   if (!request) return "I didn't catch that.";
   pass.lastKey = member.key;
-  const threadParentId = await threadFor(db, member);
+  // Their morning plan waiting for this person's OK is in their main chat: the request goes there, so a yes runs the plan
+  // the way it does in chat (owner-approved 2026-12-20: "ask if i want them to do the thing that will solve the issue").
+  const waitingPlan = await activePlanFor(db, { channel: member.channel, threadParentId: null }, member.name).catch(() => null);
+  const threadParentId = waitingPlan && waitingPlan.plan.state === "awaiting_ok" && waitingPlan.plan.requester === pass.person ? null : await threadFor(db, member);
   const [insert] = await db.insert(opsChatMessages).values({
     channel: member.channel, authorName: pass.person, authorRole: "office", body: `@${member.name} ${request}`,
     metadata: JSON.stringify({ via: "morning_meeting" }), threadParentId,
   });
   const requestId = Number((insert as { insertId?: number })?.insertId ?? 0);
+  if (requestId) (pass.requests ??= []).push(requestId);
   deps.broadcast("new_message", { channel: member.channel, threadParentId: threadParentId ?? undefined });
   const finished = deps.answer(requestId).then(() => true, () => true);
   const waited = await Promise.race([finished, new Promise<false>((resolve) => setTimeout(() => resolve(false), deps.waitMs ?? MEETING_ANSWER_WAIT_MS))]);
@@ -279,6 +291,79 @@ export async function relayToAgent(db: Db, pass: MeetingPass, member: MeetingMem
   if (reply.quickAction === MAYA_FAILED_ACTION) return failedText(member);
   const pdfs = attachedPdfNames(reply.mediaUrl);
   return `${spokenText(String(reply.body ?? ""))}${pdfs.length ? `\n\n(The full detail is in ${pdfs.length > 1 ? "PDFs" : "a PDF"} attached to this answer on ${boardName(member)}: ${pdfs.join(", ")}.)` : ""}`;
+}
+
+// ── The live cards (owner-approved 2026-12-20, ./meetingCards) ─────────────────────────────────────────────────────
+
+export type MeetingDone = { id: string; teammate: string; teammateKey: string; at: number; text: string };
+export type MeetingFeed = {
+  /** By teammate (their key): the cards of their update, shown while it plays. */
+  updates: Record<string, MeetingCard[]>;
+  /** The cards of their answers in this meeting, newest first. */
+  answers: MeetingCard[];
+  /** The fix each teammate offered with their update, while it still waits for this person's OK. */
+  offers: Record<string, { question: string; steps: string[] }>;
+  /** What the teammates did during this meeting, newest first. */
+  done: MeetingDone[];
+};
+
+const atMs = (value: unknown) => value instanceof Date ? value.getTime() : typeof value === "number" ? value : Date.parse(String(value ?? "")) || 0;
+const parse = (metadata: unknown): Record<string, any> | null => { try { const value = typeof metadata === "string" ? JSON.parse(metadata) : null; return value && typeof value === "object" ? value : null; } catch { return null; } };
+
+export const CARD_CACHE_MS = 30_000;
+async function cachedCards(pass: MeetingPass, id: string, nowMs: number, build: () => Promise<MeetingCard[]>): Promise<MeetingCard[]> {
+  const cache = (pass.cardCache ??= new Map());
+  const hit = cache.get(id);
+  if (hit && nowMs - hit.at < CARD_CACHE_MS) return hit.cards;
+  const cards = await build();
+  cache.set(id, { at: nowMs, cards });
+  return cards;
+}
+
+/** What the meeting screen shows beside the call: everything looked up now, read-only. */
+export async function meetingFeed(db: Db, pass: MeetingPass, nowMs: number): Promise<MeetingFeed> {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(nowMs));
+  const updates: MeetingFeed["updates"] = {};
+  const offers: MeetingFeed["offers"] = {};
+  for (const member of pass.members) {
+    if (member.cards?.length) {
+      const picks = member.cards;
+      updates[member.key] = await cachedCards(pass, `u:${member.key}`, nowMs, () => buildCards(db, picks, { teammate: member.name, teammateKey: member.key, at: nowMs, source: "update", id: `u:${member.key}` }, today));
+    }
+    if (member.offer) {
+      const plan = await activePlanFor(db, { channel: member.channel, threadParentId: null }, member.name).catch(() => null);
+      if (plan && plan.plan.state === "awaiting_ok" && plan.plan.requester === pass.person) offers[member.key] = member.offer;
+    }
+  }
+  const answers: MeetingCard[] = [];
+  const done: MeetingDone[] = [];
+  const firstRequest = Math.min(...(pass.requests ?? []));
+  if (Number.isFinite(firstRequest)) {
+    const byName = new Map(pass.members.map((member) => [`${member.channel}|${member.name}`, member]));
+    const rows = await db.select({ id: opsChatMessages.id, channel: opsChatMessages.channel, authorName: opsChatMessages.authorName, metadata: opsChatMessages.metadata, createdAt: opsChatMessages.createdAt })
+      .from(opsChatMessages)
+      .where(and(gt(opsChatMessages.id, firstRequest - 1), eq(opsChatMessages.authorRole, "agent"),
+        inArray(opsChatMessages.channel, Array.from(new Set(pass.members.map((member) => member.channel)))),
+        inArray(opsChatMessages.authorName, Array.from(new Set(pass.members.map((member) => member.name)))),
+        or(like(opsChatMessages.metadata, '%"meetingCards"%'), like(opsChatMessages.metadata, '%"mayaActions"%'))))
+      .orderBy(asc(opsChatMessages.id)).limit(200);
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const member = byName.get(`${row.channel}|${row.authorName}`);
+      const metadata = parse(row.metadata);
+      if (!member || !metadata) continue;
+      const at = atMs(row.createdAt);
+      const picks = cleanCardPicks(metadata.meetingCards);
+      if (picks.length) answers.push(...await cachedCards(pass, `a:${row.id}`, nowMs, () => buildCards(db, picks, { teammate: member.name, teammateKey: member.key, at, source: "answer", id: `a:${row.id}` }, today)));
+      const actions: any[] = Array.isArray(metadata.mayaActions) ? metadata.mayaActions : [];
+      for (let index = 0; index < actions.length; index++) {
+        const action = actions[index];
+        if (action?.ok && typeof action.summary === "string" && action.summary.trim()) {
+          done.push({ id: `d:${row.id}:${index}`, teammate: member.name, teammateKey: member.key, at, text: action.summary.trim().slice(0, 300) });
+        }
+      }
+    }
+  }
+  return { updates, answers: answers.reverse(), offers, done: done.reverse() };
 }
 
 /** The PDF names in a message's file list (the chat's JSON list of links). */

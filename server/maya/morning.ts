@@ -23,6 +23,7 @@ import { morningSpeech } from "../../shared/morningVoice";
 import { MAYA_TEAMMATE, postMayaMessage, realTags, runMayaTurn, taggablePeople, type ChatRow, type MayaClient, type MayaPostDeps, type MayaTools, type Teammate } from "./chat";
 import { activePlanFor, cleanSteps, newPlan, planBody, savePlan } from "./plans";
 import { documentsMedia, type DocumentStore, type StoredDocument } from "./documents";
+import { CARD_PICK_SCHEMA, cleanCardPicks, MAX_CARDS, type CardPick } from "./meetingCards";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -49,6 +50,9 @@ export type MorningReport = {
   details?: string;
   /** The fix they offered with the update (owner-approved 2026-12-20), so the meeting voice knows it; older updates have none. */
   offer?: { question: string; steps: string[] };
+  /** The customers, cleanings and leads the update is about, shown as live cards in the morning meeting (owner-approved
+   * 2026-12-20, ./meetingCards); older updates have none. */
+  cards?: CardPick[];
   /** The clip says who they are first and signs off last (owner-approved 2026-12-20, shared/morningVoice); older clips don't. */
   introduced?: boolean;
   audioUrl: string | null; seconds: number | null; at: number;
@@ -251,6 +255,7 @@ export const MORNING_REPORT_TOOL: Anthropic.Tool = {
       details: { type: "string", description: "Your full write-up, attached to your chat post as a PDF (the post itself shows your intro and the list): what you found for each duty in full detail, the way you'd answer if they asked you in the chat (customer names, phones, times, teams, what was said, and what needs doing). Plain text with line breaks; short headings and dashes are fine." },
       fixSteps: { type: "array", items: { type: "string" }, description: "Only when something needs fixing and you can do it with your tools once they OK it: the steps, one short line each. Leave out otherwise." },
       fixQuestion: { type: "string", description: "With fixSteps: one line asking for the OK, for example \"Want me to handle these two? OK to go ahead?\"." },
+      cards: { type: "array", items: CARD_PICK_SCHEMA, description: `The customers, cleanings and leads your update is about, from your lookups, shown as cards in the morning meeting while your update plays, so they can be opened right away. One entry per card: one record, or a few that belong together (for example the cleanings without a team). At most ${MAX_CARDS}. Leave out when nothing needs attention.` },
     },
     required: ["status", "title", "intro", "spoken", "checks", "details"],
   },
@@ -260,7 +265,7 @@ export const MORNING_REPORT_TOOL: Anthropic.Tool = {
 export const MORNING_DETAILS_MAX = 8000;
 const clip = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
 
-export type CleanReport = { status: MorningReport["status"]; title: string; intro: string; spoken: string; checks: MorningCheck[]; details: string; fixSteps: string[] | null; fixQuestion: string };
+export type CleanReport = { status: MorningReport["status"]; title: string; intro: string; spoken: string; checks: MorningCheck[]; details: string; fixSteps: string[] | null; fixQuestion: string; cards: CardPick[] };
 
 export function cleanReport(input: Record<string, unknown>): { ok: true; report: CleanReport } | { ok: false; error: string } {
   const status = input.status === "needs_attention" ? "needs_attention" : input.status === "on_track" ? "on_track" : null;
@@ -283,7 +288,7 @@ export function cleanReport(input: Record<string, unknown>): { ok: true; report:
     if (!steps.ok) return { ok: false, error: steps.error };
     fixSteps = steps.steps.length ? steps.steps : null;
   }
-  return { ok: true, report: { status, title, intro, spoken, checks, details: clip(input.details, MORNING_DETAILS_MAX), fixSteps, fixQuestion: clip(input.fixQuestion, 300) || "OK to go ahead?" } };
+  return { ok: true, report: { status, title, intro, spoken, checks, details: clip(input.details, MORNING_DETAILS_MAX), fixSteps, fixQuestion: clip(input.fixQuestion, 300) || "OK to go ahead?", cards: cleanCardPicks(input.cards) } };
 }
 
 /** The PDF's text: the checks, then the write-up. */
@@ -444,6 +449,7 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
     status: sent.status, title: sent.title, intro: realTags(sent.intro, people), spoken: sent.spoken, checks: sent.checks,
     ...(sent.details ? { details: realTags(sent.details, people) } : {}),
     ...(sent.fixSteps ? { offer: { question: sent.fixQuestion, steps: sent.fixSteps } } : {}),
+    ...(sent.cards.length ? { cards: sent.cards } : {}),
     audioUrl: audio?.url ?? null, seconds: audio?.seconds ?? null, at: now(), introduced: true };
   // The write-up as a PDF attached to the post (owner-approved 2026-12-20: "kill these long messages"): the post shows the
   // intro and the list, and the PDF has the detail. The message text keeps the whole write-up, so the teammate still reads it

@@ -153,7 +153,7 @@ describe("the call's requests", () => {
 describe("member type", () => {
   it("keeps the chat teammate fields", () => {
     const member: MeetingMember = meetingMembers(agents, ["outbound-sales:Amara"])[0];
-    expect(Object.keys(member).sort()).toEqual(["channel", "key", "messageId", "name", "place", "role", "update"]);
+    expect(Object.keys(member).sort()).toEqual(["cards", "channel", "key", "messageId", "name", "offer", "place", "role", "update"]);
   });
 });
 

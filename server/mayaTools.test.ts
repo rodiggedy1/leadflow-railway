@@ -275,3 +275,23 @@ describe("a board teammate's tools: the same as Maya's, under their own name", (
     expect(fakes.note).toHaveBeenCalledWith(tx, { bookingId: 44, text: "Gate code 1234", actor: { id: "rafael-ai", name: "Rafael" } });
   });
 });
+
+describe("show_records (live meeting cards, owner-approved 2026-12-20)", () => {
+  it("is offered only on a question from the morning meeting, and only records which cards to show", async () => {
+    const plain = await tools();
+    expect(plain.definitions.some((tool) => tool.name === "show_records")).toBe(false);
+    expect(await plain.run("show_records", { records: [{ kind: "lead", phone: "5550100005" }] })).toMatchObject({ output: { error: expect.any(String) } });
+    expect(plain.cards()).toEqual([]);
+
+    const fromMeeting = { ...message, metadata: JSON.stringify({ via: "morning_meeting" }) };
+    const meeting = await createMayaTools(db, fromMeeting as ChatRow, { nowMs: () => Date.parse("2026-12-19T15:00:00Z") });
+    expect(meeting.definitions.some((tool) => tool.name === "show_records")).toBe(true);
+    const shown = await meeting.run("show_records", { title: "Waiting leads", tag: "waiting", records: [{ kind: "lead", phone: "(555) 010-0005" }, { kind: "cleaning", jobId: 21 }, { kind: "bogus" }] });
+    expect(JSON.stringify(shown)).toContain("shown");
+    expect(meeting.cards()).toEqual([{ title: "Waiting leads", tag: "waiting", records: [{ kind: "lead", phone: "5550100005" }, { kind: "cleaning", jobId: 21 }] }]);
+    // Nothing else happened: no texts, no tasks, no notes.
+    expect(fakes.sendSms).not.toHaveBeenCalled();
+    expect(fakes.createTask).not.toHaveBeenCalled();
+    expect(fakes.note).not.toHaveBeenCalled();
+  });
+});

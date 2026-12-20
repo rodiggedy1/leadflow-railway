@@ -7,7 +7,7 @@ import { getDb } from "./db";
 import { ENV } from "./_core/env";
 import { opsChatProcedure, router } from "./_core/trpc";
 import { elevenLabsSpeech, morningToday, voiceFor } from "./maya/morning";
-import { addressedMember, buildMeetingSquad, createMeetingPass, endMeetingPass, liveMoveDecider, liveRelayDeps, meetingMembers, meetingOrigin, relayToAgent, typedMove, usePass } from "./maya/meeting";
+import { addressedMember, buildMeetingSquad, createMeetingPass, endMeetingPass, liveMoveDecider, liveRelayDeps, meetingFeed, meetingMembers, meetingOrigin, relayToAgent, typedMove, usePass } from "./maya/meeting";
 
 export const morningUpdateRouter = router({
   today: opsChatProcedure.query(async () => {
@@ -24,7 +24,7 @@ export const morningUpdateRouter = router({
   }),
   // The morning meeting, talking back (owner-approved 2026-12-20, ./maya/meeting): a meeting pass for the teammates in
   // it, and the live call's voices when Vapi is set up (no Vapi key, as on staging: the typed box only).
-  meetingStart: opsChatProcedure.input(z.object({ keys: z.array(z.string().max(200)).min(1).max(12) })).mutation(async ({ input, ctx }) => {
+  meetingStart: opsChatProcedure.input(z.object({ keys: z.array(z.string().max(200)).min(1).max(12), previous: z.string().max(200).optional() })).mutation(async ({ input, ctx }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
     const today = await morningToday(db, Date.now());
@@ -32,6 +32,9 @@ export const morningUpdateRouter = router({
     if (!members.length) throw new Error("No one with an update today is in this meeting.");
     const person = (ctx as { opsCaller?: { name?: string } }).opsCaller?.name || "the office";
     const pass = createMeetingPass(person, members, Date.now());
+    // The same meeting again (the mic turned on): its answers and work stay on the screen's cards.
+    const previous = input.previous ? usePass(input.previous, Date.now()) : null;
+    if (previous && previous.person === person) pass.requests = [...(previous.requests ?? [])];
     return {
       pass: pass.token,
       members: members.map((member) => ({ key: member.key, name: member.name })),
@@ -60,6 +63,15 @@ export const morningUpdateRouter = router({
       }
       return { move: null, key: target.member.key, name: target.member.name, text, audio };
     }),
+  // The live cards beside the call (owner-approved 2026-12-20): the records each update and answer is about, looked up now
+  // (read-only), the fixes offered and waiting for an OK, and what the teammates did during the meeting.
+  meetingFeed: opsChatProcedure.input(z.object({ pass: z.string().max(200) })).query(async ({ input }) => {
+    const pass = usePass(input.pass, Date.now());
+    if (!pass) return { ended: true as const, updates: {}, answers: [], offers: {}, done: [] };
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    return { ended: false as const, ...await meetingFeed(db, pass, Date.now()) };
+  }),
   meetingEnd: opsChatProcedure.input(z.object({ pass: z.string().max(200) })).mutation(({ input }) => {
     endMeetingPass(input.pass);
     return { ended: true as const };

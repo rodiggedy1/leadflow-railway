@@ -750,6 +750,48 @@
 .bb-root .bb-transcriptline { display: grid; grid-template-columns: 90px 1fr; gap: 18px; margin-bottom: 30px; font-size: clamp(16px, 1.65vw, 25px); line-height: 1.6; }
 .bb-root .bb-transcriptline strong { font-weight: 550; }
 .bb-root .bb-transcriptline span { overflow-wrap: anywhere; }
+/* Morning meeting live cards (owner-approved 2026-12-20): Live / Transcript / Done, soft cards in the site's colors. */
+.bb-root .bb-meettabs { display: flex; gap: 4px; }
+.bb-root .bb-meettabs button { border: 0; background: transparent; padding: 7px 12px; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 500; color: var(--bb-label); cursor: pointer; }
+.bb-root .bb-meettabs button.on { background: var(--bb-nav-active); color: var(--bb-text-strong); font-weight: 600; }
+.bb-root .bb-meetcount { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 5px; border-radius: 999px; background: var(--bb-soft-green-line); color: var(--bb-green-dark); font-size: 11px; font-weight: 700; text-align: center; }
+.bb-root .bb-meetfeed { flex: 1; overflow: auto; padding: 16px 0; display: flex; flex-direction: column; gap: 12px; }
+.bb-root .bb-meetfeed > .bb-muted { font-size: 14px; line-height: 1.5; }
+.bb-root .bb-meetcard, .bb-root .bb-meetoffer { background: var(--bb-card); border: 1px solid var(--bb-border); border-radius: 14px; padding: 14px 16px; }
+.bb-root .bb-meetcard.focus { border-color: var(--bb-green-light); box-shadow: 0 0 0 3px rgba(113, 145, 125, 0.12), 0 8px 22px rgba(36, 37, 34, 0.06); }
+.bb-root .bb-meetoffer { background: var(--bb-soft-green); border-color: var(--bb-soft-green-line); }
+.bb-root .bb-meetoffer p { margin: 8px 0 0; font-size: 15px; font-weight: 600; color: var(--bb-text-strong); line-height: 1.4; }
+.bb-root .bb-meetoffer ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--bb-text-2); line-height: 1.5; }
+.bb-root .bb-meetfrom { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--bb-label); }
+.bb-root .bb-meetfrom img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-meetfrom strong { color: var(--bb-text-strong); font-weight: 600; }
+.bb-root .bb-meetpill { margin-left: auto; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
+.bb-root .bb-meetpill.now { background: var(--bb-soft-green); color: var(--bb-green-dark); border: 1px solid var(--bb-soft-green-line); }
+.bb-root .bb-meetpill.att { background: #f6eee4; color: var(--bb-amber); }
+.bb-root .bb-meetpill.bad { background: #f8ecea; color: var(--bb-danger); }
+.bb-root .bb-meetcard h3 { margin: 9px 0 3px; font-size: 16px; font-weight: 650; color: var(--bb-text-strong); letter-spacing: -0.2px; }
+.bb-root .bb-meetsub { font-size: 13px; color: var(--bb-text-2); line-height: 1.45; overflow-wrap: anywhere; }
+.bb-root .bb-meetquote { margin-top: 10px; padding: 8px 11px; border-left: 3px solid #d9b98f; background: #fbf7f1; border-radius: 6px; font-size: 13px; color: #5c4a30; line-height: 1.45; overflow-wrap: anywhere; }
+.bb-root .bb-meetfacts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.bb-root .bb-meetfacts > div { background: var(--bb-hover); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+.bb-root .bb-meetfacts small { display: block; font-size: 11px; color: var(--bb-label); }
+.bb-root .bb-meetfacts b { font-size: 13.5px; font-weight: 600; color: var(--bb-text-strong); overflow-wrap: anywhere; }
+.bb-root .bb-meetfacts b.warn { color: var(--bb-amber); }
+.bb-root .bb-meetacts { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.bb-root .bb-meetbtn { font: inherit; font-size: 12.5px; font-weight: 600; border-radius: 8px; padding: 6px 11px; white-space: nowrap; border: 1px solid var(--bb-outline); background: white; color: var(--bb-text); cursor: pointer; }
+.bb-root .bb-meetbtn.primary { background: var(--bb-green-dark); border-color: var(--bb-green-dark); color: white; }
+.bb-root .bb-meetbtn:disabled { opacity: 0.6; cursor: default; }
+.bb-root .bb-meetrows { margin-top: 8px; }
+.bb-root .bb-meetrow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--bb-divider); }
+.bb-root .bb-meetini { width: 32px; height: 32px; border-radius: 50%; background: #eef2ee; color: var(--bb-green-dark); display: grid; place-items: center; font-size: 11.5px; font-weight: 700; flex: 0 0 32px; border: 1px solid var(--bb-soft-green-line); }
+.bb-root .bb-meetrowtext { flex: 1; min-width: 0; }
+.bb-root .bb-meetrowtext b { display: block; font-size: 13.5px; font-weight: 600; color: var(--bb-text-strong); }
+.bb-root .bb-meetrowtext small { font-size: 12px; color: var(--bb-label); }
+.bb-root .bb-meetdone { display: flex; align-items: center; gap: 10px; background: var(--bb-soft-green); border: 1px solid var(--bb-soft-green-line); border-radius: 12px; padding: 9px 13px; font-size: 13px; color: var(--bb-green-dark); line-height: 1.4; }
+.bb-root .bb-meetdone img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; }
+.bb-root .bb-meetdone span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bb-root .bb-meetdone small { color: var(--bb-faint); font-size: 12px; white-space: nowrap; }
+.bb-root .bb-meetlooking { font-size: 13px; }
 .bb-root .bb-callprompt { display: flex; gap: 8px; border: 1px solid rgb(229, 229, 226); border-radius: 25px; padding: 9px 12px; background: white; }
 .bb-root .bb-callprompt input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; color: inherit; }
 .bb-root .bb-callprompt button { border: 0; background: transparent; cursor: pointer; font-size: 16px; color: var(--bb-text); }
@@ -771,3 +813,9 @@
 }
 /* Faster Inbox (2026-12-18): "Load more conversations" under the list. */
 .bb-root .bb-inbox-more { display: block; margin: 12px auto 18px; }
+@media (max-width: 800px) {
+  /* Phones: the meeting screen scrolls, so the cards under the call have room. */
+  .bb-root .bb-callview { overflow-y: auto; }
+  .bb-root .bb-calltop, .bb-root .bb-calllayout { flex: none; }
+  .bb-root .bb-meetfeed { min-height: 360px; }
+}

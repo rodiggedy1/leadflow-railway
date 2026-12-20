@@ -4,7 +4,7 @@
 // popup (cancel, reinstate, book again, reclean, photos) are the old page's own components. Only the layout and colours
 // change. The checklist is in docs/claude/baseboard/PARITY.md; server/baseboardBookingsParity.test.ts fails if a function
 // goes missing. The old page is unchanged.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, CreditCard, Loader2, Plus, X } from "lucide-react";
 import AdminPageGuard from "@/components/AdminPageGuard";
 import { BbShell } from "@/baseboard/BbShell";
@@ -16,6 +16,7 @@ import { todayInNewYork } from "@/components/RescheduleCalendar";
 import { BookAgainDialog } from "@/components/BookAgainDialog";
 import { CancelBookingDialog, CancelledPanel, ReinstateDialog } from "@/components/BookingCancelReinstate";
 import { BookingDetailDrawer, BookingListFilters, BookingListRow, PhotoLightbox } from "@/pages/BookingsCRMExactLive";
+import { bookingLinkFrom } from "@/baseboard/meetingCardsView";
 import {
   BOOKINGS_STATUS_FILTERS, BOOKINGS_TABS, bookingsCountLabel, bookingsDayButton, bookingsFirstStat, bookingsIntro,
   type BookingsTab, type BookingsView,
@@ -33,6 +34,15 @@ function BaseboardBookingsView({ model }: { model: any }) {
   const [bookAgainFor, setBookAgainFor] = useState<number | null>(null);
   const [recleanFor, setRecleanFor] = useState<number | null>(null);
   const [reinstateFor, setReinstateFor] = useState<{ bookingId: number; jobId: number | null } | null>(null);
+  // A link to one booking (the morning meeting's cards, 2026-12-20): opens it the way Book again's "Open booking" does.
+  const [linked] = useState(() => bookingLinkFrom(typeof window === "undefined" ? "" : window.location.search));
+  useEffect(() => {
+    if (!linked) return;
+    model.setView("bookings"); model.setStatus("All"); model.setQuery("");
+    if (linked.date) model.setDate(linked.date);
+    model.setActiveKey(linked.key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linked]);
   const { view, setView, date, setDate, dates, rows, activeKey, setActiveKey, metricRows, assigned, cards, revenueCents, status, setStatus } = model as {
     view: BookingsView; setView: (view: BookingsView) => void; date: string; setDate: (date: string) => void; dates: string[]; rows: any[];
     activeKey: string | null; setActiveKey: (key: string | null) => void; metricRows: any[]; assigned: number; cards: number; revenueCents: number;
@@ -192,7 +202,7 @@ function BaseboardBookingsView({ model }: { model: any }) {
 
       {/* The old page's drawer and popups keep their own layout rules (that wrapper is display: contents here). */}
       <div className="operations-crm-review booking-crm-review bb-book-legacy">
-        <BookingDetailDrawer model={model} onBookAgain={setBookAgainFor} onReclean={setRecleanFor} onCancel={() => setCancelOpen(true)} onReinstate={(bookingId, jobId) => setReinstateFor({ bookingId, jobId })} />
+        <BookingDetailDrawer model={model} openOn={linked} onBookAgain={setBookAgainFor} onReclean={setRecleanFor} onCancel={() => setCancelOpen(true)} onReinstate={(bookingId, jobId) => setReinstateFor({ bookingId, jobId })} />
         {cancelOpen && model.active && <CancelBookingDialog model={model} onClose={() => setCancelOpen(false)} />}
         {reinstateFor && (
           <ReinstateDialog

@@ -46,6 +46,7 @@ import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type Agen
 import { loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { documentsMedia, MAX_DOCUMENTS_PER_MESSAGE, storeDocument, type DocumentStore, type StoredDocument } from "./documents";
+import { cleanCardPicks, MAX_CARDS, SHOW_RECORDS_TOOL, type CardPick } from "./meetingCards";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -216,7 +217,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; cards: () => CardPick[] }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -227,7 +228,11 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const prepare = SALES_AGENT_TOOLS.find((tool) => tool.name === "prepare_booking")!.input_schema as unknown as { properties: Record<string, unknown>; required?: string[] };
   const { customer_agreement: _agreement, ...properties } = prepare.properties;
   const booking = { ...prepare, type: "object", properties: { phone: phoneProp, ...properties }, required: ["phone", ...(prepare.required ?? []).filter((key) => key !== "customer_agreement")] };
-  const definitions = mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price);
+  // Live cards (owner-approved 2026-12-20, ./meetingCards): a request from the morning meeting can show its records as cards.
+  const inMeeting = fromMeeting(message.metadata);
+  const definitions = [...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...(inMeeting ? [SHOW_RECORDS_TOOL] : [])];
+  /** The cards picked this turn (show_records). */
+  const shown: CardPick[] = [];
   let sequence = 0;
   /** Calls wait until the teammate's reply is posted (owner, 2026-12-19: "post the response first and then call"). */
   const queuedCalls: Array<() => Promise<unknown>> = [];
@@ -637,6 +642,14 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return done(name, { saved: true, duties: list, updatesFor: saved.agent.forPerson, checkedEveryMorningAt: `${MORNING_TIME_LABEL} New York time` },
           action === "add" ? `Added to my morning duties: "${text(input.duty).slice(0, 160)}"` : `Removed duty ${input.number} from my morning duties`);
       }
+      case "show_records": {
+        if (!inMeeting) return { output: { error: "Cards are only shown in the morning meeting." } };
+        const picks = cleanCardPicks(input);
+        if (!picks.length) return { output: { error: "Give the records from your lookups: a cleaning's jobId or bookingId, or a customer's or lead's phone." } };
+        if (shown.length >= MAX_CARDS) return { output: { error: `You already showed ${MAX_CARDS} cards.` } };
+        shown.push(picks[0]);
+        return { output: { shown: true, next: "Now answer as usual." } };
+      }
       case "attach_document": {
         const title = text(input.title);
         const body = text(input.text);
@@ -668,7 +681,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "attach_document"];
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "attach_document", "show_records"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // Listing their morning duties is a lookup; adding or removing one is a change.
@@ -688,5 +701,11 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     }
   };
   const afterReply = async () => { for (const call of queuedCalls.splice(0)) await call(); };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached) };
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), cards: () => shown.slice() };
+}
+
+/** Whether a message was asked in the morning meeting (posted by ./meeting with {"via":"morning_meeting"}). */
+export function fromMeeting(metadata: unknown): boolean {
+  if (typeof metadata !== "string" || !metadata.includes("morning_meeting")) return false;
+  try { return (JSON.parse(metadata) as { via?: unknown } | null)?.via === "morning_meeting"; } catch { return false; }
 }
