@@ -3,6 +3,7 @@ import { taskIntro } from "@/baseboard/taskIntro";
 import { handledWorkLine } from "@/baseboard/boardHandled";
 import { BOOKING_LINK_TITLE, bookingLinkVia } from "@/baseboard/cardContext";
 import { boardTeam } from "@/baseboard/boardRoom";
+import { CurrentBoard, boardLead } from "@/baseboard/boardLead";
 import DOMPurify from "dompurify";
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardList, Clock3, History, Info, Loader2, Mail, MessageCircle, MessageSquare, Phone, RefreshCw } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -402,6 +403,8 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   onOpenConversation?: (task: CustomerTask) => void; placement?: "queue" | "stream"; now?: number; defaultExpanded?: boolean;
 }) {
   const look = useTaskPopupLook();
+  // On a board, the board's lead posts the card (owner, 2026-12-20), so it's someone you can tag there.
+  const hereLead = boardLead(useContext(CurrentBoard));
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [expanded, setExpanded] = useState(defaultExpanded);
   // Task popup (owner-approved, 2026-12-07): a card in the list or the chat opens the whole task in a popup; inside the popup
@@ -501,7 +504,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     instinct: instinct && instinct.tone !== "failed" ? instinct.tone : null, handledWithoutChange: handledAt !== null, bookingLink,
     handled: "email" in task ? null : handledWorkLine(task, name) });
   // Maya's line (owner, 2026-12-18): on the boards the agent's AI writes this line; no line until it's ready.
-  const announcer = bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya;
+  const announcer = hereLead ?? (bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya);
   const boardLine = <BoardAgentLine taskId={task.id} status={intro.line} agent={announcer.name} />;
   const boardTitle = bookingLink && task.title === BOOKING_LINK_TITLE ? "New booking · follow up on the payment" : task.title;
   // Card redesign (owner-approved 2026-12-18): the approved email / text / call card. Same data and the same buttons as

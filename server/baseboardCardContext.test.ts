@@ -145,7 +145,8 @@ describe("a booking the AI made is celebrated by the Sales AI", () => {
   it("the board card uses the Sales AI, the new title and a 'Card link sent' chip", () => {
     expect(boardTeam("sales")[0]?.name).toBeTruthy();
     const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
-    expect(tasks).toContain('const announcer = bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya;');
+    // On a board, the board's lead posts instead (owner, 2026-12-20); elsewhere the Sales AI still announces it.
+    expect(tasks).toContain('const announcer = hereLead ?? (bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya);');
     expect(tasks).toContain('"New booking · follow up on the payment"');
     // Card redesign (owner-approved 2026-12-18): the chip is the card's green tag.
     expect(tasks).toContain('const boardTag = bookingLink ? "Card link sent" :');
