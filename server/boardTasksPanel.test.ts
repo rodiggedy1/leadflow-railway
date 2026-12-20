@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
-import { phoneKey, splitOpenTasks, taskAiFace, taskTabFaces, taskTabSummary, taskTeamName, taskUrgency, taskWho } from "../client/src/baseboard/boardTasksModel";
+import { TASK_OVERDUE_AFTER_MS, easternDayKey, phoneKey, splitNeedPersonByDay, splitOpenTasks, taskAiFace, taskDetailLine, taskKindIcon, taskOverdue, taskTabFaces, taskTabSummary, taskTeamName, taskUrgency, taskWho, tasksDoneToday } from "../client/src/baseboard/boardTasksModel";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
@@ -89,6 +89,65 @@ describe("tasks panel model", () => {
   });
 });
 
+describe("tasks panel redesign model (owner-approved 2026-12-20)", () => {
+  const HOUR = 60 * 60 * 1000;
+  const NOW = Date.UTC(2026, 11, 20, 17, 0); // Dec 20, 12:00 PM Eastern
+
+  it("overdue = still open and the customer's message is more than a day old; done tasks are never overdue", () => {
+    expect(TASK_OVERDUE_AFTER_MS).toBe(24 * HOUR);
+    expect(taskOverdue(task({ receivedAt: NOW - 23 * HOUR }), NOW)).toBe(false);
+    expect(taskOverdue(task({ receivedAt: NOW - 24 * HOUR }), NOW)).toBe(false);
+    expect(taskOverdue(task({ receivedAt: NOW - 25 * HOUR }), NOW)).toBe(true);
+    expect(taskOverdue(task({ status: "claimed", receivedAt: NOW - 49 * HOUR }), NOW)).toBe(true);
+    expect(taskOverdue(task({ status: "done", receivedAt: NOW - 49 * HOUR }), NOW)).toBe(false);
+  });
+
+  it("Today first, then Overdue, keeping urgent-first order inside each group", () => {
+    const oldUrgent = task({ title: "Urgent: Team Luz needs an answer", receivedAt: NOW - 30 * HOUR });
+    const newPlain = task({ title: "Call back about a quote", receivedAt: NOW - 2 * HOUR });
+    const newUrgent = task({ title: "Urgent: caller wants a manager", receivedAt: NOW - HOUR });
+    const oldPlain = task({ title: "Refund date", receivedAt: NOW - 50 * HOUR });
+    const { needPerson } = splitOpenTasks([newPlain, oldPlain, oldUrgent, newUrgent], () => false);
+    const { today, overdue } = splitNeedPersonByDay(needPerson, NOW);
+    expect(today.map((t) => t.id)).toEqual([newUrgent.id, newPlain.id]);
+    expect(overdue.map((t) => t.id)).toEqual([oldUrgent.id, oldPlain.id]);
+  });
+
+  it("Done today: finished on today's Eastern date (not UTC), newest finished first", () => {
+    expect(easternDayKey(Date.UTC(2026, 11, 21, 3, 0))).toBe("2026-12-20"); // 10 PM Eastern on Dec 20
+    const morning = task({ status: "done", completedAt: Date.UTC(2026, 11, 20, 13, 0) });
+    const lateLastNight = task({ status: "done", completedAt: Date.UTC(2026, 11, 20, 4, 30) }); // 11:30 PM Dec 19 Eastern
+    const justNow = task({ status: "done", completedAt: NOW - 60_000 });
+    const noTime = task({ status: "done", completedAt: null });
+    const open = task({ status: "claimed", completedAt: NOW });
+    expect(tasksDoneToday([morning, lateLastNight, justNow, noTime, open], NOW).map((t) => t.id)).toEqual([justNow.id, morning.id]);
+  });
+
+  it("type icon from the title and to-do items (display only); calls always show the phone", () => {
+    const t = (title: string, item = "Reply to them", over: Partial<Record<string, unknown>> = {}) =>
+      task({ title, items: [{ id: "i", title: item, evidenceQuote: "q", completedBy: null, completedAt: null }], ...over });
+    expect(taskKindIcon(t("Follow up", "Reply to them", { call: { provider: "vapi" } }), null)).toBe("call");
+    expect(taskKindIcon(t("Confirm refund date"), null)).toBe("refund");
+    expect(taskKindIcon(t("Oven hood fan damage claim"), null)).toBe("damage");
+    expect(taskKindIcon(t("Discount for Dec 21 reclean"), null)).toBe("reclean");
+    expect(taskKindIcon(t("Waiting-time pay and tip"), "Team Ana")).toBe("team");
+    expect(taskKindIcon(t("Card declined for Sam"), null)).toBe("bill");
+    expect(taskKindIcon(t("Question from a cleaner"), null)).toBe("team");
+    expect(taskKindIcon(t("Move Friday visit", "Reschedule to Monday"), null)).toBe("calendar");
+    expect(taskKindIcon(t("Call back a caller"), null)).toBe("call");
+    expect(taskKindIcon(t("Parking question", "Answer where to park"), null)).toBe("note");
+  });
+
+  it("detail line = the to-do items, hidden when they only repeat the title", () => {
+    const repeat = task({ title: "Book the re-clean", items: [{ id: "i", title: "Book the re-clean.", evidenceQuote: "q", completedBy: null, completedAt: null }] });
+    expect(taskDetailLine(repeat, "Book the re-clean")).toBe("");
+    const two = task({ title: "Urgent: Kitchen complaint", items: [
+      { id: "a", title: "Offer a discount.", evidenceQuote: "q", completedBy: null, completedAt: null },
+      { id: "b", title: "Book a reclean.", evidenceQuote: "q", completedBy: null, completedAt: null }] });
+    expect(taskDetailLine(two, "Kitchen complaint")).toBe("Offer a discount. Book a reclean.");
+  });
+});
+
 describe("tasks panel wiring", () => {
   it("every page (owner, 2026-12-19): the top-bar Tasks button (no edge tab, no second icon) opens the panel", () => {
     expect(LAYOUT).not.toContain("tasksAllowed");
@@ -137,8 +196,28 @@ describe("tasks panel wiring", () => {
     expect(PANEL).toContain("void close(note.trim()).then(() => setConfirming(false), () => setCloseError(failed));");
   });
 
-  it("faces: customer or team portrait on the left, staff photo or AI face on the right, dashed circle when unclaimed", () => {
-    expect(PANEL).toContain("<img src={customerPortraitFor(name || contact || String(task.id))} alt=\"\" />");
+  it("redesign (owner-approved 2026-12-20): type icon on the left, staff photo or AI face on the right, Claim on unclaimed rows", () => {
+    expect(PANEL).not.toContain("customerPortraitFor");
+    expect(PANEL).toContain('<span className="bb-tp-kind" aria-hidden="true"><KindIcon /></span>');
+    expect(PANEL).toContain("const KindIcon = KIND_ICONS[taskKindIcon(task, team)];");
+    // Contact as an icon plus the name; the number or address stays on hover.
+    expect(PANEL).toContain('<span className="bb-tp-sub" title={[taskChannel(task), contact].filter(Boolean).join(" · ")}><ChannelIcon task={task} /><span>{name}</span>');
+    // Claim on the row: same claim action, only for unclaimed tasks that need a person; Claim stays in the opened row too.
+    expect(PANEL).toContain('const rowClaim = task.status === "unclaimed" && !handled;');
+    expect(PANEL).toContain('{rowClaim ? <button type="button" className="bb-tp-claim" disabled={pending || !context.callerId} title="Claim this task" onClick={() => claim()}>');
+    expect(PANEL).toContain('{task.status === "unclaimed" && !handled ? <button type="button" className="is-primary" disabled={pending || !context.callerId} onClick={() => claim()}>');
+    expect(PANEL).toContain('{task.status === "done" ? "Done · " : overdue ? "Overdue · " : ""}');
+    // Groups: Today first (owner: "i would rather the today at the top still"), then Overdue, then the AI team.
+    const today = PANEL.indexOf("Today · needs a person");
+    const overdue = PANEL.indexOf('<i className="bb-tp-dot" aria-hidden="true" />Overdue');
+    const ai = PANEL.indexOf("Handled by the AI team <span>");
+    expect(today).toBeGreaterThan(0);
+    expect(overdue).toBeGreaterThan(today);
+    expect(ai).toBeGreaterThan(overdue);
+    // Done today: today's finished tasks, with the Tasks page link for the rest.
+    expect(PANEL).toContain('{ key: "done", label: "Done today" }');
+    expect(PANEL).toContain("const lists: Record<CustomerTaskView, CustomerTask[]> = { open: queues.open, mine: queues.mine, done: doneToday };");
+    expect(PANEL).toContain("<a href={TASKS_HREF}>See all on the Tasks page</a>");
     expect(PANEL).toContain("const photo = photoFor(who.name);");
     expect(PANEL).toContain("const persona = BOARD_PERSONAS[who.face];");
     expect(PANEL).toContain('className="bb-tp-unclaimed"');

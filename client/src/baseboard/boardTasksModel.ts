@@ -57,6 +57,56 @@ export function splitOpenTasks<T extends CustomerTask>(open: readonly T[], aiHan
   return { needPerson: urgentFirst, handledByAi: open.filter((task) => aiHandled(task)) };
 }
 
+// Panel redesign (owner-approved 2026-12-20, demo "Tasks panel redesign"): Today first, then Overdue, then the AI team;
+// a type icon on the left, a muted detail line, Done shows today's finished tasks. Display only, nothing is saved.
+
+/** A task that still needs a person is overdue once the customer's message is more than a day old. */
+export const TASK_OVERDUE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+export function taskOverdue(task: Pick<CustomerTask, "status" | "receivedAt">, now: number): boolean {
+  return task.status !== "done" && now - task.receivedAt > TASK_OVERDUE_AFTER_MS;
+}
+
+/** Needs a person, split into Today (under a day old) and Overdue; the order inside each group is kept (urgent first). */
+export function splitNeedPersonByDay<T extends Pick<CustomerTask, "status" | "receivedAt">>(needPerson: readonly T[], now: number): { today: T[]; overdue: T[] } {
+  return { today: needPerson.filter((task) => !taskOverdue(task, now)), overdue: needPerson.filter((task) => taskOverdue(task, now)) };
+}
+
+/** The Eastern Time calendar day of a moment (YYYY-MM-DD). */
+export function easternDayKey(at: number): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
+}
+
+/** Done today: tasks finished on today's Eastern Time date, newest finished first. */
+export function tasksDoneToday<T extends Pick<CustomerTask, "status" | "completedAt" | "id">>(done: readonly T[], now: number): T[] {
+  const today = easternDayKey(now);
+  return done.filter((task) => task.status === "done" && task.completedAt != null && easternDayKey(task.completedAt) === today)
+    .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0) || b.id - a.id);
+}
+
+/** The small picture on the left of a row. Tasks have no type, so it is read from the title and to-do items (display only). */
+export type TaskKindIcon = "call" | "refund" | "damage" | "reclean" | "bill" | "team" | "calendar" | "note";
+export function taskKindIcon(task: CustomerTask, team: string | null): TaskKindIcon {
+  if ("call" in task) return "call";
+  const text = `${task.title} ${task.items.map((item) => item.title).join(" ")}`;
+  if (/\brefund\w*/i.test(text)) return "refund";
+  if (/\b(damag\w*|broke|broken|scratch\w*|stain\w*|claim)\b/i.test(text)) return "damage";
+  if (/\bre-?clean\w*/i.test(text)) return "reclean";
+  if (team) return "team";
+  if (isPaymentRecoveryTask(task) || /\b(card|payment|charge[ds]?|invoice|bill\w*|credit|declin\w*|discount|price)\b/i.test(text)) return "bill";
+  if (/\b(cleaners?|payroll|team)\b/i.test(text)) return "team";
+  if (/\b(reschedul\w*|schedul\w*|cancel\w*|appointment|booking|book|move|date)\b/i.test(text)) return "calendar";
+  if (/\b(call|callback|voicemail)\b/i.test(text)) return "call";
+  return "note";
+}
+
+/** The muted line under the title: the to-do items, unless they only repeat the title. */
+export function taskDetailLine(task: Pick<CustomerTask, "title" | "items">, title: string): string {
+  const detail = task.items.map((item) => item.title.trim()).filter(Boolean).join(" ");
+  const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return plain(detail) === plain(title) || plain(detail) === plain(task.title) ? "" : detail;
+}
+
 /** The numbers on the edge tab and in its hover card. */
 export function taskTabSummary<T extends CustomerTask>(open: readonly T[], mine: readonly T[], aiHandled: (task: T) => boolean) {
   const { needPerson, handledByAi } = splitOpenTasks(open, aiHandled);

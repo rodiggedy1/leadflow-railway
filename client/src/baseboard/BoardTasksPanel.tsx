@@ -5,7 +5,7 @@
 // one click; Mark done shows only the existing completion confirmation box. An unclaimed task is claimed to you first;
 // a task a teammate claimed still needs Take over first.
 import { useContext, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, Loader2, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, CalendarDays, Check, CreditCard, FileText, Loader2, Mail, MessageSquare, Phone, Receipt, RefreshCw, RotateCcw, Users, X, type LucideIcon } from "lucide-react";
 import { latestTaskText, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { CustomerTaskPopup, TaskCompletionConfirm, customerTaskQueues, useCustomerTasks, type CustomerTaskView } from "@/components/ClaudeCustomerTasks";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -14,13 +14,17 @@ import { LEADFLOW_AI_ACTOR } from "@shared/claudeBookingActions";
 import { instinctHandledAt } from "@/components/InstinctCompletion";
 import { BOARD_PERSONAS } from "./BoardDelivered";
 import { BoardPeople } from "./BoardCard";
-import { customerPortraitFor } from "./inboxModel";
 import { TASKS_HREF } from "./utilityModel";
-import { splitOpenTasks, taskTabFaces, taskTeamName, taskUrgency, taskWho, type TaskFace } from "./boardTasksModel";
+import { splitNeedPersonByDay, splitOpenTasks, taskDetailLine, taskKindIcon, taskOverdue, taskTabFaces, taskTeamName, taskUrgency, taskWho, tasksDoneToday, type TaskFace, type TaskKindIcon } from "./boardTasksModel";
 import "./baseboard-tasks-panel.css";
 
-/** Done can hold thousands of tasks; the panel shows the newest and links to the Tasks page for the rest. */
+/** Done shows today's finished tasks (newest first, at most this many) and links to the Tasks page for the rest. */
 const DONE_SHOWN = 50;
+
+/** Redesign (owner-approved 2026-12-20, demo "Tasks panel redesign"): a type icon on the left instead of a customer face. */
+const KIND_ICONS: Record<TaskKindIcon, LucideIcon> = {
+  call: Phone, refund: Receipt, damage: AlertTriangle, reclean: RotateCcw, bill: CreditCard, team: Users, calendar: CalendarDays, note: FileText,
+};
 
 const aiHandled = (task: CustomerTask) => instinctHandledAt(task) !== null;
 const initialsOf = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("") || "?";
@@ -42,6 +46,11 @@ function displayContact(task: CustomerTask): string {
 function taskChannel(task: CustomerTask): string {
   if ("call" in task) return task.call.provider === "openphone" ? "Phone call" : "AI call";
   return "email" in task ? "Email" : "Text";
+}
+
+function ChannelIcon({ task }: { task: CustomerTask }) {
+  const Icon = "call" in task ? Phone : "email" in task ? Mail : MessageSquare;
+  return <Icon role="img" aria-label={taskChannel(task)} />;
 }
 
 function canOpenText(task: CustomerTask): boolean {
@@ -71,8 +80,11 @@ function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
   const handled = aiHandled(task);
   const who = taskWho(task, context.callerId, handled, team);
   const { urgent, title } = taskUrgency(task.title);
-  const name = team ?? (task.customerName || ("call" in task && task.call.provider === "openphone" ? "Caller" : "Customer"));
   const contact = displayContact(task);
+  // Contact as an icon plus the name; the number or address shows on hover and in the task popup.
+  const name = team ?? (task.customerName || contact || ("call" in task && task.call.provider === "openphone" ? "Caller" : "Customer"));
+  const KindIcon = KIND_ICONS[taskKindIcon(task, team)];
+  const overdue = taskOverdue(task, now);
   const pending = context.pendingIds.has(task.id);
   const mine = who.kind === "person" && who.mine;
   const claim = (expectedOwnerId?: string) => {
@@ -96,20 +108,27 @@ function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
   const failed = "Task update failed. The latest owner and status are being refreshed; retry after reviewing them.";
   const looksGood = () => { setError(""); void close("").catch(() => setError(failed)); };
   const did = handled ? task.items.map((item) => item.title.trim()).filter(Boolean).join(" ") : "";
+  const detail = handled ? "" : taskDetailLine(task, title);
+  // Claim right on the row for an unclaimed task (same claim action as the Claim button in the opened row).
+  const rowClaim = task.status === "unclaimed" && !handled;
+  const whoLabel = who.kind === "ai" ? BOARD_PERSONAS[who.face].name : mine ? "You" : who.kind === "person" ? who.name.split(/\s+/)[0] : "";
   return (
-    <li className={`bb-tp-item${handled ? " is-ai" : ""}${expanded ? " is-open" : ""}`}>
+    <li className={`bb-tp-item${handled ? " is-ai" : ""}${overdue ? " is-late" : ""}${rowClaim ? " has-claim" : ""}${expanded ? " is-open" : ""}`}>
       <button type="button" className="bb-tp-row" aria-expanded={expanded} onClick={onToggle}>
-        <span className="bb-tp-pic"><img src={customerPortraitFor(name || contact || String(task.id))} alt="" /></span>
+        <span className="bb-tp-kind" aria-hidden="true"><KindIcon /></span>
         <span className="bb-tp-copy">
-          <span className="bb-tp-title">{urgent ? <span className="bb-tp-urgent">Urgent</span> : null}{title}{team ? <span className="bb-tp-team">Team</span> : null}</span>
-          <span className="bb-tp-sub">{[name, taskChannel(task), contact].filter(Boolean).join(" · ")}</span>
+          <span className="bb-tp-title">{urgent ? <span className="bb-tp-urgent">Urgent</span> : null}<span className="bb-tp-titletext">{title}</span>{team ? <span className="bb-tp-team">Team</span> : null}</span>
+          {detail ? <span className="bb-tp-line">{detail}</span> : null}
           {did ? <span className="bb-tp-what">{did}</span> : null}
+          <span className="bb-tp-sub" title={[taskChannel(task), contact].filter(Boolean).join(" · ")}><ChannelIcon task={task} /><span>{name}</span></span>
         </span>
         <span className="bb-tp-who">
-          {who.kind === "none" ? <span className="bb-tp-unclaimed" title="Not claimed yet" aria-label="Not claimed yet" /> : <WhoFace who={who} photoFor={photoFor} />}
-          <small>{task.status === "done" ? "Done" : who.kind === "ai" ? BOARD_PERSONAS[who.face].name : mine ? "You" : who.kind === "person" ? who.name.split(/\s+/)[0] : ""}{" · "}{taskAge(task.status === "done" && task.completedAt ? task.completedAt : task.receivedAt, now)}</small>
+          {who.kind === "none" ? (rowClaim ? <span className="bb-tp-claimspace" aria-hidden="true" /> : <span className="bb-tp-unclaimed" title="Not claimed yet" aria-label="Not claimed yet" />)
+            : <span className="bb-tp-whoname"><WhoFace who={who} photoFor={photoFor} /><span>{whoLabel}</span></span>}
+          <small className={overdue ? "is-late" : undefined}>{task.status === "done" ? "Done · " : overdue ? "Overdue · " : ""}{taskAge(task.status === "done" && task.completedAt ? task.completedAt : task.receivedAt, now)}</small>
         </span>
       </button>
+      {rowClaim ? <button type="button" className="bb-tp-claim" disabled={pending || !context.callerId} title="Claim this task" onClick={() => claim()}>{pending ? "Claiming…" : "Claim"}</button> : null}
       {expanded ? (
         <div className="bb-tp-detail">
           {/* One task per person (owner, 2026-12-19): the person's newest text. */}
@@ -142,8 +161,8 @@ function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
   );
 }
 
-/** The panel: Tasks title with Refresh and close, Open / Mine / Done with their counts, then the rows. Open is split into
- *  "Needs a person" (urgent first) and "Handled by the AI team" (green, with Maya, Felix or Mabel). */
+/** The panel: Tasks title with Refresh and close, Open / Mine / Done today with their counts, then the rows. Open is split
+ *  into "Today · needs a person" and "Overdue" (urgent first in each) and "Handled by the AI team" (Maya, Felix or Mabel). */
 export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams: ReadonlyMap<string, string> }) {
   const context = useCustomerTasks();
   const [view, setView] = useState<CustomerTaskView>("open");
@@ -165,9 +184,12 @@ export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams
       onToggle={() => setExpandedId((current) => current === task.id ? null : task.id)} onPopup={() => setPopupId(task.id)} />
   );
   const split = splitOpenTasks(queues.open, aiHandled);
+  const byDay = splitNeedPersonByDay(split.needPerson, now);
+  const doneToday = tasksDoneToday(queues.done, now);
+  const lists: Record<CustomerTaskView, CustomerTask[]> = { open: queues.open, mine: queues.mine, done: doneToday };
   const aiFaces = taskTabFaces(split.handledByAi.map((task) => taskWho(task, context.callerId, true, taskTeamName(task, teams))));
-  const tabs: Array<{ key: CustomerTaskView; label: string }> = [{ key: "open", label: "Open" }, { key: "mine", label: "Mine" }, { key: "done", label: "Done" }];
-  const list = queues[view];
+  const tabs: Array<{ key: CustomerTaskView; label: string }> = [{ key: "open", label: "Open" }, { key: "mine", label: "Mine" }, { key: "done", label: "Done today" }];
+  const list = lists[view];
   return (
     <aside id="bb-tasks-panel" className="bb-tasks-side" aria-label="Tasks">
       <header className="bb-tp-head">
@@ -178,19 +200,23 @@ export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams
       <div className="bb-tp-seg" role="tablist" aria-label="Task lists">
         {tabs.map((tab) => (
           <button type="button" role="tab" key={tab.key} aria-selected={view === tab.key} onClick={() => { setView(tab.key); setExpandedId(null); }}>
-            {tab.label}<span>{queues[tab.key].length}</span>
+            {tab.label}<span>{lists[tab.key].length}</span>
           </button>
         ))}
       </div>
       <div className="bb-tp-list">
         {context.loading ? <p className="bb-tp-empty">Loading tasks…</p>
           : context.failed && !context.tasks.length ? <p className="bb-tp-empty">Tasks could not be loaded. <button type="button" className="bb-tp-link" onClick={context.refresh}>Try again</button></p>
-          : !list.length ? <p className="bb-tp-empty">{view === "open" ? "No open tasks." : view === "mine" ? "You have no claimed tasks." : "No finished tasks yet."}</p>
+          : !list.length ? <p className="bb-tp-empty">{view === "open" ? "No open tasks." : view === "mine" ? "You have no claimed tasks." : <>Nothing finished today yet. <a href={TASKS_HREF}>See all on the Tasks page</a></>}</p>
           : view === "open" ? (
             <>
-              {split.needPerson.length ? <>
-                <div className="bb-tp-grp">Needs a person <span>{split.needPerson.length}</span></div>
-                <ul>{split.needPerson.map(row)}</ul>
+              {byDay.today.length ? <>
+                <div className="bb-tp-grp">Today · needs a person <span>{byDay.today.length}</span></div>
+                <ul>{byDay.today.map(row)}</ul>
+              </> : null}
+              {byDay.overdue.length ? <>
+                <div className="bb-tp-grp is-late"><i className="bb-tp-dot" aria-hidden="true" />Overdue <span>{byDay.overdue.length}</span></div>
+                <ul>{byDay.overdue.map(row)}</ul>
               </> : null}
               {split.handledByAi.length ? <>
                 <div className="bb-tp-grp is-ai">
@@ -203,7 +229,7 @@ export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams
           ) : (
             <>
               <ul>{(view === "done" ? list.slice(0, DONE_SHOWN) : list).map(row)}</ul>
-              {view === "done" && list.length > DONE_SHOWN ? <p className="bb-tp-more">Showing the newest {DONE_SHOWN}. <a href={TASKS_HREF}>See all on the Tasks page</a></p> : null}
+              {view === "done" ? <p className="bb-tp-more">{list.length > DONE_SHOWN ? `Showing the newest ${DONE_SHOWN} from today. ` : "Showing today’s. "}<a href={TASKS_HREF}>See all on the Tasks page</a></p> : null}
             </>
           )}
       </div>
