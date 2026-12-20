@@ -57,6 +57,7 @@ import { broadcastOpsUpdate } from "./sseBroadcast";
 import { markReactivationContactBooked } from "./campaignRouter";
 import { getAgentFromRequest } from "./_core/agentAuth";
 import { reminderOwnerKey } from "./maya/remindersAndTeams";
+import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
 import * as slackChat from "./commandChatSlack";
 import * as boardRooms from "./boardRooms";
 import * as boardRouting from "./boardRouting";
@@ -161,8 +162,7 @@ export async function deactivateOpsEmailCard(draftId: number): Promise<void> {
   }
 }
 // ── router ────────────────────────────────────────────────────────────────────
-// In-memory typing presence store (ephemeral, no DB needed)
-const typingStore = new Map<string, Map<string, { name: string; expiresAt: number }>>();
+// In-memory typing presence store (ephemeral, no DB needed): ./chatTyping, shared with the AI teammates.
 
 // ── Shared unresolved-Madison-cards helper ───────────────────────────────────
 // Single source of truth for both getUnresolvedMadisonCount and getFocusCards.
@@ -2622,13 +2622,8 @@ export const opsChatRouter = router({
       }
       const callerId = ctx.opsCaller.id;
       const name = ctx.opsCaller.name;
-      const map = typingStore.get(input.channelKey) ?? new Map<string, { name: string; expiresAt: number }>();
-      if (input.isTyping) {
-        map.set(callerId, { name, expiresAt: Date.now() + 4_000 });
-      } else {
-        map.delete(callerId);
-      }
-      typingStore.set(input.channelKey, map);
+      if (input.isTyping) markTyping(input.channelKey, callerId, name, PERSON_TYPING_MS);
+      else clearTyping(input.channelKey, callerId);
       return { ok: true };
     }),
 
@@ -2641,17 +2636,8 @@ export const opsChatRouter = router({
         const { identity } = await slackChatContext(ctx);
         if (!slackChat.typingKeyAllowed(input.channelKey, identity)) return { typers: [] };
       }
-      const callerId = ctx.opsCaller.id;
-      const map = typingStore.get(input.channelKey);
-      if (!map) return { typers: [] };
-      const now = Date.now();
-      const typers: string[] = [];
-      for (const entry of Array.from(map.entries())) {
-        const [id, { name, expiresAt }] = entry;
-        if (expiresAt < now) { map.delete(id); continue; }
-        if (id !== callerId) typers.push(name);
-      }
-      return { typers };
+      // `agents`: which of them are AI teammates working on an answer (owner-approved 2026-12-20), shown with their photo.
+      return typersFor(input.channelKey, ctx.opsCaller.id);
     }),
 
   /**

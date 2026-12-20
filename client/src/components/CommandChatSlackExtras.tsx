@@ -325,8 +325,12 @@ export function useTypingSender(channelKey: string) {
   return { typed, stop };
 }
 
-/** Who else is typing here; checked every 3 seconds while the page is visible. */
-export function useTypers(channelKey: string, enabled = true) {
+/** Who else is typing here, and which of them are AI teammates working on an answer (owner-approved 2026-12-20). */
+export type TypingNow = { names: readonly string[]; agents: readonly string[] };
+const NO_TYPERS: readonly string[] = [];
+
+/** Who else is typing here; checked every 3 seconds while the page is visible (and right away when a message arrives). */
+export function useTypers(channelKey: string, enabled = true): TypingNow {
   const visible = usePageVisible();
   const { data } = trpc.opsChat.getTyping.useQuery({ channelKey }, {
     enabled: enabled && Boolean(channelKey),
@@ -335,7 +339,7 @@ export function useTypers(channelKey: string, enabled = true) {
     staleTime: 0,
     trpc: { context: { batch: "background" } },
   });
-  return data?.typers ?? [];
+  return useMemo(() => ({ names: data?.typers ?? NO_TYPERS, agents: data && "agents" in data ? data.agents : NO_TYPERS }), [data]);
 }
 
 export function typingLabel(typers: readonly string[]) {
@@ -346,9 +350,25 @@ export function typingLabel(typers: readonly string[]) {
   return "Several people are typing…";
 }
 
-export function TypingLine({ typers }: { typers: readonly string[] }) {
+function typingInitials(name: string) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("") || "?";
+}
+
+/**
+ * "Maya is typing" (owner-approved 2026-12-20 design): the faces of who is typing (AI teammates keep their rounded square,
+ * people the circle) beside a soft green bubble with moving dots, in place of the old dark pill.
+ */
+export function TypingLine({ typers, agents = NO_TYPERS, photoFor }: { typers: readonly string[]; agents?: readonly string[];
+  photoFor?: (name: string) => string | null | undefined }) {
   const label = typingLabel(typers);
-  return <div className="ccc-live-typing-line" aria-live="polite">{label && <span><i /><i /><i />{label}</span>}</div>;
+  const faces = Array.from(new Set(typers.map((name) => name.trim()).filter(Boolean))).slice(0, 3);
+  return <div className="ccc-live-typing-line" aria-live="polite">{label && <span>
+    <span className="ccc-live-typing-faces" aria-hidden="true">{faces.map((name) => {
+      const photo = photoFor?.(name) ?? null;
+      return <span key={name} className={`ccc-live-typing-face${agents.includes(name) ? " is-agent" : ""}`}>{typingInitials(name)}{photo ? <img src={photo} alt="" onError={(event) => { event.currentTarget.style.display = "none"; }} /> : null}</span>;
+    })}</span>
+    <span className="ccc-live-typing-text"><em>{label.replace(/…$/, "")}</em><b aria-hidden="true"><i /><i /><i /></b></span>
+  </span>}</div>;
 }
 
 export function seenByLabel(names: readonly string[]) {

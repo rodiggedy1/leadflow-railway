@@ -83,7 +83,8 @@ describe("wiring", () => {
   });
 
   it("right edge has room: icon bar 32px, feed 44px (pill lane, Seen by and New messages sit inside)", () => {
-    expect(css).toContain("overflow-y: auto; gap: 18px; padding: 16px 44px 18px 30px; background: transparent; }");
+    // Bottom room for the typing bubble (owner-approved 2026-12-20) so it never covers the last message.
+    expect(css).toContain("overflow-y: auto; gap: 18px; padding: 16px 44px 46px 30px; background: transparent; }");
     const shellCss = read("client/src/baseboard/baseboard.css");
     expect(shellCss).toContain("justify-content: flex-end; gap: 6px; padding: 0 32px 0 20px;");
   });

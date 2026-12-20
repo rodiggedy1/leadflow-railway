@@ -67,7 +67,7 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-day-divider::before,
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-day-divider::after { background: #e5e5e1; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-day-divider span { padding: 3px 14px; border: 1px solid #e5e5e1; border-radius: 999px; background: #ffffff; color: #555651; }
-.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; gap: 18px; padding: 16px 44px 18px 30px; background: transparent; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; gap: 18px; padding: 16px 44px 46px 30px; background: transparent; }
 /* Boards (owner approved the demo, 2026-12-18): no browser scroll bar; a slim pill shows where you are (BoardScrollPill.tsx). */
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream { scrollbar-width: none; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-message-stream::-webkit-scrollbar { display: none; }

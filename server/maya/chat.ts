@@ -22,6 +22,7 @@ import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan, type AgentPlan } from "./plans";
 import type { CardPick } from "./meetingCards";
 import type { AgentTimer } from "./timers";
+import { agentTypingKey } from "../chatTyping";
 
 export const MAYA_NAME = "Maya";
 /** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
@@ -407,7 +408,18 @@ export type MayaDeps = MayaPostDeps & {
   tools(message: ChatRow, teammate: Teammate): Promise<MayaTools>;
   /** Timers (owner-approved 2026-12-20, ./timers): started in the app once the reply that holds them is posted. */
   armTimers?(messageId: number, timers: AgentTimer[]): void;
+  /** Shows the teammate typing in `channelKey` until the returned stop() (owner-approved 2026-12-20, ../chatTyping). */
+  typing?(channelKey: string, name: string): () => void;
 };
+
+/** The teammate "types" where their reply will appear while they work on it; stop() once it (or the failure note) posts. */
+function startTyping(deps: MayaDeps, message: ChatRow, teammate: Teammate): () => void {
+  try {
+    return deps.typing?.(agentTypingKey(message, teammate.channel), teammate.name) ?? (() => undefined);
+  } catch {
+    return () => undefined;
+  }
+}
 /** afterReply: work the tools left for after the teammate's reply is posted (a call: owner, 2026-12-19, "post the response
  * first and then call"). */
 export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply?: () => Promise<void>;
@@ -509,10 +521,16 @@ export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): P
 }
 
 async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps): Promise<"answered" | "failed"> {
+  const stopTyping = startTyping(deps, message, teammate);
+  try { return await answerWhileTyping(db, message, teammate, deps, stopTyping); } finally { stopTyping(); }
+}
+
+async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps, stopTyping: () => void): Promise<"answered" | "failed"> {
   const who = teammate.name === MAYA_NAME && teammate.channel === COMMAND ? "[Maya]" : `[${teammate.name} on #${teammate.channel}]`;
   const startedAt = Date.now();
   const fail = async (reason: string, actions: MayaActionRecord[] = []) => {
     console.warn(`${who} could not answer message ${message.id}: ${reason}${actions.length ? `; done before that: ${actions.map((a) => `${a.tool}:${a.ok ? "ok" : "failed"}`).join(", ")}` : ""}`);
+    stopTyping();
     await postMayaFailure(db, message, deps, teammate).catch((error) => console.error(`${who} failure note not saved:`, error));
     return "failed" as const;
   };
@@ -528,6 +546,7 @@ async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: Maya
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }
   const timers = tools.timers?.();
+  stopTyping();
   const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.(), timers }, tools.finishedPlan?.() ?? null);
   armReplyTimers(deps, replyId, timers);
   await after();
@@ -541,8 +560,10 @@ async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: Maya
  */
 export async function continueAfterCall(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps, note: string): Promise<"answered" | "failed" | "skipped"> {
   const who = `[${teammate.name} plan]`;
+  let stopTyping: () => void = () => undefined;
   try {
     if (!await deps.switchOn()) return "skipped";
+    stopTyping = startTyping(deps, message, teammate);
     const client = deps.client();
     if (!client) { console.warn(`${who} no Claude key is set; the plan stops after the call.`); return "failed"; }
     const system = await deps.system(teammate);
@@ -555,11 +576,13 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
     const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
     if (!result.ok) {
       console.warn(`${who} could not carry on after the call: ${result.reason}`);
+      stopTyping();
       await postMayaFailure(db, message, deps, teammate).catch(() => undefined);
       await after();
       return "failed";
     }
     const timers = tools.timers?.();
+    stopTyping();
     const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false, mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.(), timers }, tools.finishedPlan?.() ?? null);
     armReplyTimers(deps, replyId, timers);
     await after();
@@ -567,5 +590,7 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
   } catch (error) {
     console.error(`${who} stopped:`, error instanceof Error ? error.message : error);
     return "failed";
+  } finally {
+    stopTyping();
   }
 }

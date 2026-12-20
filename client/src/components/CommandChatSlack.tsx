@@ -517,7 +517,7 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
         : !messages.length ? <div className="ccc-live-empty"><MessageSquare />No messages yet. Say hello to {name.split(" ")[0]}.</div>
         : messages.map((message) => <DirectMessageEntry key={message.id} message={message} focused={message.id === focusMessageId} seen={message.id === seenMessageId} mediaDisplayUrl={mediaDisplayUrl} onOpenPhoto={onOpenPhoto} />)}
     </div>
-    <TypingLine typers={typers} />
+    <TypingLine typers={typers.names} agents={typers.agents} photoFor={(typer) => typer === name ? photoUrl : null} />
     {!canSend && <p className="ccc-live-dm-inactive">{name} is no longer on the active staff list, so new messages can&apos;t be sent.</p>}
     <footer className="ccc-live-dm-composer">
       {photos.length > 0 && <div className="ccc-live-attachments">{photos.map((url) => <PendingAttachment key={url} url={url} displayUrl={mediaDisplayUrl} onRemove={() => setPhotos((current) => current.filter((item) => item !== url))} />)}</div>}

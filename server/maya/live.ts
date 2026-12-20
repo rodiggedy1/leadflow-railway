@@ -6,6 +6,7 @@
 import { answerAsMaya, boardChatTeammates, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, readChatRow, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
 import { armTimer, fireDueTimers, fireTimer, timerWakeNote, type TimerRow, type TimerWake } from "./timers";
 import { createMayaTools } from "./tools";
+import { startAgentTyping } from "../chatTyping";
 import { dutiesFor, dutiesInstructions, elevenLabsSpeech, mp3Seconds, startMorningUpdates, voiceFor, type MorningDeps } from "./morning";
 
 /** Maya's instructions (or a board teammate's: Maya's with their own name, job, chat and voice), then how to read
@@ -70,7 +71,8 @@ async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<type
       for (const timer of timers) {
         armTimer(timer.dueAt, Date.now(), () => { void fireTimer(db, replyId, timer.id, Date.now(), timerWake(db, deps), timerRefresh(deps)); });
       }
-    },
+    },    // "Typing" while they work on an answer (owner-approved 2026-12-20, ../chatTyping).
+    typing: startAgentTyping,
   };
   return { db, deps };
 }
