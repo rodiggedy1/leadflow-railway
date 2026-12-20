@@ -6,12 +6,15 @@
  * - open_complaints: complaints still open after 48 hours with no reclean and no refund recorded;
  * - complaint_customers_tomorrow: customers who complained in the last 60 days and have a cleaning tomorrow;
  * - low_ratings: 1-3 star ratings given yesterday with no text from us since (and nothing recorded on the complaint);
- * - requested_team / avoided_team: tomorrow's notes clearly ask for (or not to send) a team and the assignment differs
- *   (the schedule's own team-request reader, shared/scheduleTeamRequest.ts, via readScheduleDaySignals);
- * - same_team_after_complaint: the team a customer complained about in the last 90 days is with them tomorrow;
- * - called_out_team: a team marked off tomorrow on the schedule (a cleaner's text or staff) still has cleanings;
- * - first_time_low_team: a first-time customer tomorrow is with one of the 3 lowest-scoring teams of the latest
+ * - requested_team / avoided_team: today's or tomorrow's notes clearly ask for (or not to send) a team and the assignment
+ *   differs (the schedule's own team-request reader, shared/scheduleTeamRequest.ts, via readScheduleDaySignals);
+ * - same_team_after_complaint: the team a customer complained about in the last 90 days is with them today or tomorrow;
+ * - called_out_team: a team marked off today or tomorrow on the schedule (a cleaner's text or staff) still has cleanings
+ *   that day;
+ * - first_time_low_team: a first-time customer today or tomorrow is with one of the 3 lowest-scoring teams of the latest
  *   published leaderboard week;
+ * Today and tomorrow for these five team checks (owner, 2026-12-20: "just include today and tomorrow, that's it"); each
+ * item says which day. complaint_customers_tomorrow stays tomorrow only.
  * - team_trends: teams with 2+ complaints in 7 days, and the 3 lowest scores of the latest published week.
  * Only complaints about cleaning quality or team service count against a team (the leaderboard's own rule).
  * What counts as a complaint (owner, 2026-12-20): only a problem with the cleaning or with how the cleaners behaved.
@@ -46,10 +49,12 @@ export type LowRating = { id: number; reportedAtMs: number; rating: number; phon
   complaintStatus: string; reclean: string; refund: string };
 export type TeamRequest = { kind: "want" | "avoid"; teamId: number; teamName: string; quote: string };
 export type TomorrowJob = { jobId: number; customer: string; phone10: string | null; time: string | null; teamId: number | null; teamName: string | null;
-  teamRequest: TeamRequest | null; firstTime: boolean };
+  teamRequest: TeamRequest | null; firstTime: boolean; day?: "today" | "tomorrow" };
 export type LeaderboardWeek = { weekStart: string; teams: Array<{ teamId: number; name: string; total: number }> } | null;
 export type QualityFacts = { complaints: Complaint[]; ratings: LowRating[]; lastTextedAt: Map<string, number>; tomorrow: TomorrowJob[];
-  offTeams: Map<number, string | null>; leaderboard: LeaderboardWeek };
+  offTeams: Map<number, string | null>; leaderboard: LeaderboardWeek;
+  /** Today's cleanings and teams marked off today, for the five team checks (owner, 2026-12-20). */
+  today?: TomorrowJob[]; offTeamsToday?: Map<number, string | null> };
 
 const digits10 = (phone: unknown) => { const d = String(phone ?? "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : null; };
 const phoneLabel = (phone10: string | null) => phone10 ? `(${phone10.slice(0, 3)}) ${phone10.slice(3, 6)}-${phone10.slice(6)}` : null;
@@ -78,7 +83,9 @@ export function issueAbout(complaint: Pick<Complaint, "category" | "said">): str
   if (TEAM_CATEGORIES.has(complaint.category) && isArrivalOrSchedulingOnly(complaint.said)) return "arrival or timing";
   return ABOUT[complaint.category] ?? complaint.category;
 }
-const jobView = (job: TomorrowJob) => ({ customer: job.customer, phone: phoneLabel(job.phone10), ...(job.time ? { time: job.time } : {}), teamTomorrow: job.teamName ?? "no team assigned" });
+const jobView = (job: TomorrowJob) => job.day === "today"
+  ? { day: "today", customer: job.customer, phone: phoneLabel(job.phone10), ...(job.time ? { time: job.time } : {}), teamToday: job.teamName ?? "no team assigned" }
+  : { ...(job.day ? { day: "tomorrow" } : {}), customer: job.customer, phone: phoneLabel(job.phone10), ...(job.time ? { time: job.time } : {}), teamTomorrow: job.teamName ?? "no team assigned" };
 
 /** The report from the facts (no database; tested on its own). */
 export function buildQualityReport(input: { today: string; nowMs: number; facts: QualityFacts; checks?: QualityCheck[] }) {
@@ -89,6 +96,9 @@ export function buildQualityReport(input: { today: string; nowMs: number; facts:
   const complaints = facts.complaints.filter(isComplaint);
   const byPhone = new Map<string, Complaint[]>();
   for (const complaint of complaints) if (complaint.phone10) byPhone.set(complaint.phone10, [...(byPhone.get(complaint.phone10) ?? []), complaint]);
+  // The five team checks look at today's and tomorrow's cleanings, today first (owner, 2026-12-20).
+  const teamDays: TomorrowJob[] = [...(facts.today ?? []).map((job) => ({ ...job, day: "today" as const })), ...facts.tomorrow.map((job) => ({ ...job, day: "tomorrow" as const }))];
+  const teamCovers = `today (${today}) and tomorrow (${tomorrow})`;
   const report: Record<string, unknown> = { today, tomorrow,
     note: "From LeadFlow's own records (quality records, schedule, notes, texts, published leaderboard). Read-only: nothing was texted, assigned or changed." };
 
@@ -127,42 +137,44 @@ export function buildQualityReport(input: { today: string; nowMs: number; facts:
     report.low_ratings = { date: yesterday, lowRatings: given.length, rule: "1-3 stars, no text from us since and nothing recorded on the complaint", ...limited(items) };
   }
   if (wanted.has("requested_team")) {
-    const items = facts.tomorrow.filter((job) => job.teamRequest?.kind === "want" && job.teamRequest.teamId !== job.teamId)
+    const items = teamDays.filter((job) => job.teamRequest?.kind === "want" && job.teamRequest.teamId !== job.teamId)
       .map((job) => ({ ...jobView(job), asked: job.teamRequest!.teamName, notes: job.teamRequest!.quote }));
-    report.requested_team = { date: tomorrow, ...limited(items) };
+    report.requested_team = { covers: teamCovers, ...limited(items) };
   }
   if (wanted.has("avoided_team")) {
-    const items = facts.tomorrow.filter((job) => job.teamRequest?.kind === "avoid" && job.teamRequest.teamId === job.teamId)
+    const items = teamDays.filter((job) => job.teamRequest?.kind === "avoid" && job.teamRequest.teamId === job.teamId)
       .map((job) => ({ ...jobView(job), notes: job.teamRequest!.quote }));
-    report.avoided_team = { date: tomorrow, ...limited(items) };
+    report.avoided_team = { covers: teamCovers, ...limited(items) };
   }
   if (wanted.has("same_team_after_complaint")) {
-    const items = facts.tomorrow.flatMap((job) => {
+    const items = teamDays.flatMap((job) => {
       if (job.teamId === null || !job.phone10) return [];
       const match = (byPhone.get(job.phone10) ?? []).filter((complaint) => complaint.teamId === job.teamId && TEAM_CATEGORIES.has(complaint.category)
         && complaint.reportedAtMs >= nowMs - QUALITY_DEFAULTS.sameTeamDays * DAY).sort((a, b) => b.reportedAtMs - a.reportedAtMs)[0];
       return match ? [{ ...jobView(job), complained: when(match.reportedAtMs), about: ABOUT[match.category], ...(match.said ? { said: match.said } : {}) }] : [];
     });
-    report.same_team_after_complaint = { date: tomorrow, covers: `complaints in the last ${QUALITY_DEFAULTS.sameTeamDays} days`, ...limited(items) };
+    report.same_team_after_complaint = { cleanings: teamCovers, covers: `complaints in the last ${QUALITY_DEFAULTS.sameTeamDays} days`, ...limited(items) };
   }
   if (wanted.has("called_out_team")) {
-    const teams = new Map<number, { team: string; markedOff: string | null; cleanings: ReturnType<typeof jobView>[] }>();
-    for (const job of facts.tomorrow) {
-      if (job.teamId === null || !facts.offTeams.has(job.teamId)) continue;
-      const entry = teams.get(job.teamId) ?? { team: job.teamName ?? `team ${job.teamId}`, markedOff: facts.offTeams.get(job.teamId) ?? null, cleanings: [] };
+    const teams = new Map<string, { day: "today" | "tomorrow"; team: string; markedOff: string | null; cleanings: ReturnType<typeof jobView>[] }>();
+    for (const job of teamDays) {
+      const off = job.day === "today" ? facts.offTeamsToday ?? new Map<number, string | null>() : facts.offTeams;
+      if (job.teamId === null || !off.has(job.teamId)) continue;
+      const key = `${job.day}:${job.teamId}`;
+      const entry = teams.get(key) ?? { day: job.day ?? "tomorrow", team: job.teamName ?? `team ${job.teamId}`, markedOff: off.get(job.teamId) ?? null, cleanings: [] };
       entry.cleanings.push(jobView(job));
-      teams.set(job.teamId, entry);
+      teams.set(key, entry);
     }
-    report.called_out_team = { date: tomorrow, rule: "marked off tomorrow on the schedule (from a cleaner's text or by staff) but still has cleanings", ...limited(Array.from(teams.values())) };
+    report.called_out_team = { covers: teamCovers, rule: "marked off that day on the schedule (from a cleaner's text or by staff) but still has cleanings that day", ...limited(Array.from(teams.values())) };
   }
   const ranked = facts.leaderboard?.teams.slice().sort((a, b) => a.total - b.total || a.name.localeCompare(b.name)) ?? [];
   const lowest = ranked.slice(0, QUALITY_DEFAULTS.lowestTeams);
   const lowestIds = new Set(lowest.map((team) => team.teamId));
   const noLeaderboard = "No leaderboard week is published yet, so team scores can't be checked.";
   if (wanted.has("first_time_low_team")) {
-    const items = facts.leaderboard ? facts.tomorrow.filter((job) => job.firstTime && job.teamId !== null && lowestIds.has(job.teamId))
+    const items = facts.leaderboard ? teamDays.filter((job) => job.firstTime && job.teamId !== null && lowestIds.has(job.teamId))
       .map((job) => ({ ...jobView(job), teamScore: lowest.find((team) => team.teamId === job.teamId)!.total })) : [];
-    report.first_time_low_team = { date: tomorrow, ...(facts.leaderboard ? { lowestTeams: lowest.map((team) => team.name), scoresFrom: `the week of ${facts.leaderboard.weekStart}` }
+    report.first_time_low_team = { covers: teamCovers, ...(facts.leaderboard ? { lowestTeams: lowest.map((team) => team.name), scoresFrom: `the week of ${facts.leaderboard.weekStart}` }
       : { note: noLeaderboard }), ...limited(items) };
   }
   if (wanted.has("team_trends")) {
@@ -196,6 +208,7 @@ const turnMs = (turn: any) => { const value = turn?.ts ?? turn?.timestamp ?? tur
 export async function loadQualityFacts(db: Db, nowMs: number, checks: Set<QualityCheck>): Promise<QualityFacts> {
   const today = easternDate(nowMs), tomorrow = addDays(today, 1);
   const needTomorrow = ["complaint_customers_tomorrow", "requested_team", "avoided_team", "same_team_after_complaint", "called_out_team", "first_time_low_team"].some((check) => checks.has(check as QualityCheck));
+  const needToday = ["requested_team", "avoided_team", "same_team_after_complaint", "called_out_team", "first_time_low_team"].some((check) => checks.has(check as QualityCheck));
   const needLeaderboard = checks.has("first_time_low_team") || checks.has("team_trends");
   const teams = await rowsOf(db, sql`SELECT id, name, launch27TeamId FROM scheduling_teams`);
   const teamName = new Map(teams.map((team) => [Number(team.id), String(team.name)]));
@@ -222,27 +235,27 @@ export async function loadQualityFacts(db: Db, nowMs: number, checks: Set<Qualit
     id: Number(row.id), reportedAtMs: Number(row.reportedAtMs), rating: Number(json(row.sourceRef)?.rating) || 0, phone10: digits10(row.customerPhone), customer: row.customerName ?? null,
     teamName: row.teamName ?? null, cleaningDate: row.jobDate ?? null, complaintStatus: String(row.status ?? "open"), reclean: String(row.recleanStatus ?? "none"), refund: String(row.refundStatus ?? "none") }));
 
-  // Tomorrow's cleanings (the schedule's own list) with the team that goes: a LeadFlow visit's own team, a Launch27
+  // The day's cleanings (the schedule's own list) with the team that goes: a LeadFlow visit's own team, a Launch27
   // import's team by its Launch27 team ID (the team app's ownership rule, server/cleanerPortalOwnership.ts).
-  let tomorrowJobs: TomorrowJob[] = [];
-  if (needTomorrow) {
+  // Tomorrow's for every check that needs it; today's too for the five team checks (owner, 2026-12-20).
+  const dayJobs = async (date: string): Promise<TomorrowJob[]> => {
     const jobRows = (await rowsOf(db, sql`SELECT id, bookingId, customerName, customerPhone, serviceDateTime, teamId, teamName, bookingStatus FROM leadflow_jobs
-      WHERE jobDate = ${tomorrow} ORDER BY serviceDateTime, id`)).filter((row) => !INACTIVE.has(String(row.bookingStatus ?? "").trim().toLowerCase()));
+      WHERE jobDate = ${date} ORDER BY serviceDateTime, id`)).filter((row) => !INACTIVE.has(String(row.bookingStatus ?? "").trim().toLowerCase()));
     let requests = new Map<number, TeamRequest>();
     if (jobRows.length && (checks.has("requested_team") || checks.has("avoided_team"))) {
       const { readScheduleDaySignals } = await import("../scheduleDaySignals");
-      requests = new Map((await readScheduleDaySignals(db, tomorrow, nowMs)).flatMap((signal: any) => signal.teamRequest
+      requests = new Map((await readScheduleDaySignals(db, date, nowMs)).flatMap((signal: any) => signal.teamRequest
         ? [[signal.jobId, { kind: signal.teamRequest.kind, teamId: signal.teamRequest.teamId, teamName: signal.teamRequest.teamName, quote: signal.teamRequest.quote }] as [number, TeamRequest]] : []));
     }
     const phones = Array.from(new Set(jobRows.map((row) => digits10(row.customerPhone)).filter((phone): phone is string => Boolean(phone))));
     const returning = new Set<string>();
     if (phones.length && checks.has("first_time_low_team")) {
-      for (const row of await rowsOf(db, sql`SELECT DISTINCT ${PHONE10(sql`customerPhone`)} AS phone10 FROM leadflow_jobs WHERE jobDate < ${tomorrow}
+      for (const row of await rowsOf(db, sql`SELECT DISTINCT ${PHONE10(sql`customerPhone`)} AS phone10 FROM leadflow_jobs WHERE jobDate < ${date}
           AND LOWER(TRIM(bookingStatus)) NOT IN ('cancelled', 'canceled', 'rescheduled', 'missing_from_launch27', 'skipped') AND ${PHONE10(sql`customerPhone`)} IN (${inList(phones)})`)) returning.add(String(row.phone10));
-      for (const row of await rowsOf(db, sql`SELECT DISTINCT ${PHONE10(sql`customerPhone`)} AS phone10 FROM cleaner_jobs WHERE jobDate < ${tomorrow}
+      for (const row of await rowsOf(db, sql`SELECT DISTINCT ${PHONE10(sql`customerPhone`)} AS phone10 FROM cleaner_jobs WHERE jobDate < ${date}
           AND ${PHONE10(sql`customerPhone`)} IN (${inList(phones)})`)) returning.add(String(row.phone10));
     }
-    tomorrowJobs = jobRows.map((row) => {
+    return jobRows.map((row) => {
       const raw = row.teamId == null ? null : Number(row.teamId);
       const matches = raw === null ? [] : row.bookingId == null ? byLaunch27.get(raw) ?? [] : teamName.has(raw) ? [raw] : [];
       const teamId = matches.length === 1 ? matches[0] : null;
@@ -251,17 +264,22 @@ export async function loadQualityFacts(db: Db, nowMs: number, checks: Set<Qualit
         teamName: teamId !== null ? teamName.get(teamId) ?? null : row.teamName ?? null, teamRequest: requests.get(Number(row.id)) ?? null,
         firstTime: Boolean(phone10 && !returning.has(phone10)) };
     });
-  }
+  };
+  const tomorrowJobs: TomorrowJob[] = needTomorrow ? await dayJobs(tomorrow) : [];
+  const todayJobs: TomorrowJob[] = needToday ? await dayJobs(today) : [];
 
-  // Teams marked off tomorrow on the schedule page (a cleaner's text records it there too, with its note).
-  const offTeams = new Map<number, string | null>();
-  if (checks.has("called_out_team")) {
-    for (const row of await rowsOf(db, sql`SELECT teamId FROM team_day_unavailability WHERE date = ${tomorrow}`)) offTeams.set(Number(row.teamId), null);
-    for (const row of await rowsOf(db, sql`SELECT teamId, isAvailable, note FROM team_day_override WHERE date = ${tomorrow}`)) {
-      if (Number(row.isAvailable) === 0) offTeams.set(Number(row.teamId), clip(row.note) ?? null);
-      else if (Number(row.isAvailable) === 1 && offTeams.get(Number(row.teamId)) === null) offTeams.delete(Number(row.teamId));
+  // Teams marked off that day on the schedule page (a cleaner's text records it there too, with its note).
+  const offTeamsOn = async (date: string) => {
+    const off = new Map<number, string | null>();
+    for (const row of await rowsOf(db, sql`SELECT teamId FROM team_day_unavailability WHERE date = ${date}`)) off.set(Number(row.teamId), null);
+    for (const row of await rowsOf(db, sql`SELECT teamId, isAvailable, note FROM team_day_override WHERE date = ${date}`)) {
+      if (Number(row.isAvailable) === 0) off.set(Number(row.teamId), clip(row.note) ?? null);
+      else if (Number(row.isAvailable) === 1 && off.get(Number(row.teamId)) === null) off.delete(Number(row.teamId));
     }
-  }
+    return off;
+  };
+  const offTeams = checks.has("called_out_team") ? await offTeamsOn(tomorrow) : new Map<number, string | null>();
+  const offTeamsToday = checks.has("called_out_team") ? await offTeamsOn(today) : new Map<number, string | null>();
 
   // When we last texted each customer (the customer's text conversations), for "texted back since".
   const lastTextedAt = new Map<string, number>();
@@ -290,7 +308,7 @@ export async function loadQualityFacts(db: Db, nowMs: number, checks: Set<Qualit
         : [{ teamId: Number(team.id), name: team.name, total: Math.round(team.score.total * 10) / 10 }]) };
     }
   }
-  return { complaints, ratings, lastTextedAt, tomorrow: tomorrowJobs, offTeams, leaderboard };
+  return { complaints, ratings, lastTextedAt, tomorrow: tomorrowJobs, offTeams, leaderboard, today: todayJobs, offTeamsToday };
 }
 
 /** The quality check: reads the records and builds the report. Never texts, assigns, changes or charges anything. */

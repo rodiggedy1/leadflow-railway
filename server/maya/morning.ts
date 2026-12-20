@@ -38,7 +38,7 @@ const RUN_STALE_MS = 20 * 60_000;
 /** How many teammates check at the same time. */
 const AT_ONCE = 3;
 /** The lookups a teammate may use in the morning check (the same read-only tools as in its chat). */
-export const MORNING_LOOKUPS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check"];
+export const MORNING_LOOKUPS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings"];
 
 export type Duty = { text: string; by: string; at: number };
 export type DutyAgent = { name: string; channel: string; role: string; place: string; forPerson: string; duties: Duty[] };
@@ -315,6 +315,7 @@ export function dutiesInstructions(agent: DutyAgent | null | undefined): string 
     ...agent.duties.map((duty, index) => `${index + 1}. ${duty.text}`),
     "Anyone can ask you about any of these at any time: check it now with your lookups and answer with the details.",
     "When someone asks for your summary, update or check-in, check every duty now with your lookups (only look things up for this: don't change, book or send anything) and reply the same way as your morning update: a short summary in the chat (for each duty, what needs attention and how many), and your full write-up, with the names, phones, times and teams and what needs doing, as a PDF with attach_document. If something needs fixing and you can do it with your tools, offer the steps with plan_steps for their OK.",
+    "Calling, texting, booking and changing cleanings are among your tools here: never say you can't do them. Offer them in your plan and do them once it's OK'd.",
   ].join("\n");
 }
 
@@ -334,7 +335,10 @@ export function morningRequest(agent: DutyAgent, nowMs: number): string {
     "",
     "Check each one now with your lookups. Only look things up: don't change, book or send anything in this check.",
     `Then call morning_report once with what you found, with your full write-up in details (every finding with its names, phones, times and teams, and what needs doing). It is posted in your chat for ${agent.forPerson} (the write-up as an attached PDF) and spoken on Home. If something needs fixing and you can fix it with your tools, put the steps in fixSteps: they are shown as your plan and you do them once ${agent.forPerson} OKs it.`,
-    "If you can't check a duty with your lookups, say so in its check line (ok false) and what you'd need.",
+    // Owner, 2026-12-20: teammates said in the meeting they "don't have the ability to call or text". They do, on their
+    // board; only this unattended check is lookups-only. So they offer it, and do it once the person OKs the plan.
+    `You can call people, text customers and teams, send card links, change and book cleanings, and handle tasks, notes and reminders: not in this check, but as soon as ${agent.forPerson} OKs your plan. So never say you can't call, text, book or change something. When a duty needs one of those, say what needs doing with the specifics, put it in fixSteps and offer it at the end of spoken.`,
+    "Only if a duty needs something none of your tools can look up or do, say so in its check line (ok false) and what you'd need.",
   ].join("\n");
 }
 
@@ -409,6 +413,13 @@ const MORNING_SYSTEM = [
   "This is your morning check-in, not a chat message: nobody is waiting in the chat. Check your duties with your lookups, then call morning_report once. Your chat reply text after that is not posted.",
 ].join("\n");
 
+/** The check-in instructions, naming the tools the teammate has on its board but not in this check (owner, 2026-12-20:
+ * so it offers to call or text instead of saying it can't). */
+export function morningSystem(boardActions: string[]): string {
+  if (!boardActions.length) return MORNING_SYSTEM;
+  return `${MORNING_SYSTEM}\nOn your board you also have these tools for doing things: ${boardActions.join(", ")}. They aren't available in this check (nothing is sent while nobody is watching); you use them once the person OKs your plan, so offer them in fixSteps instead of saying you can't.`;
+}
+
 /** One teammate's check: the AI looks things up and sends morning_report; then the clip is made and the update (and any
  * fix plan) is posted in its chat. */
 export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDeps, date: string): Promise<RunResult & { report?: MorningReport }> {
@@ -423,8 +434,9 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
   const [system, tools] = await Promise.all([deps.system(teammate), deps.tools(message, teammate)]);
   let report: CleanReport | null = null;
   const definitions = [...tools.definitions.filter((tool) => MORNING_LOOKUPS.includes(tool.name)), MORNING_REPORT_TOOL];
+  const boardActions = tools.definitions.map((tool) => tool.name).filter((name) => !MORNING_LOOKUPS.includes(name));
   const result = await runMayaTurn({
-    client, model: deps.model, system: `${system}\n\n${MORNING_SYSTEM}`, tools: definitions,
+    client, model: deps.model, system: `${system}\n\n${morningSystem(boardActions)}`, tools: definitions,
     conversation: [{ role: "user", content: morningRequest(agent, now()) }],
     runTool: async (name, input) => {
       if (name === MORNING_REPORT_TOOL.name) {

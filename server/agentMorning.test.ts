@@ -127,7 +127,7 @@ describe("the report", () => {
     expect(reportBody({ intro: "Morning!", checks: [{ text: "A", ok: true }, { text: "B", ok: false, note: "n" }] })).toBe("Morning!\n\n✅ A\n⚠️ B (n)");
   });
   it("the check only looks things up, and says so to the teammate", () => {
-    expect(MORNING_LOOKUPS).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check"]);
+    expect(MORNING_LOOKUPS).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings"]);
     const agent: DutyAgent = { name: "Maya", channel: "command", role: "Customer care", place: "Command Chat", forPerson: "Rohan", duties: [{ text: "Check tomorrow's teams", by: "Rohan", at: NOW }] };
     const request = morningRequest(agent, NOW);
     expect(request).toContain("today is 2026-12-19, tomorrow is 2026-12-20");

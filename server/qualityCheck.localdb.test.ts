@@ -97,6 +97,19 @@ run("quality check on a real local TiDB", () => {
     // Team Alba marked off tomorrow (a cleaner's text); Team Dune too, but Dune has no cleanings.
     await pool.query("INSERT INTO team_day_override (teamId, date, isAvailable, note) VALUES (7, '2026-12-21', 0, 'Off — Ana texted \"sick tomorrow\"')");
     await pool.query("INSERT INTO team_day_unavailability (teamId, date) VALUES (10, '2026-12-21')");
+    // Today (owner, 2026-12-20: the team checks cover today and tomorrow): a first-time customer who asked for Team Bloom
+    // got Team Cove, and Team Cove is marked off today.
+    await job(201, "2026-12-20", "Gia Invented", 12, 9, { notes: "Please send Team Bloom." });
+    await pool.query("INSERT INTO team_day_unavailability (teamId, date) VALUES (9, '2026-12-20')");
+
+    // Every rating (owner, 2026-12-20): yesterday's portal reviews (Rae 2 stars with words, Sam 5 with tags), a rating
+    // texted back (Una 4), Rae's same visit rated by text too (counted once), and one from the day before.
+    await pool.query("UPDATE leadflow_jobs SET customerRating = 2, reviewFreeText = 'The oven was not done' WHERE id = 3");
+    await pool.query("UPDATE leadflow_jobs SET customerRating = 5, reviewChipsSelected = 'on time,friendly' WHERE id = 4");
+    for (const [jobDate, n, name, team, stars, said] of [["2026-12-19", 14, "Una Invented", "Team Bloom", 4, null], ["2026-12-19", 5, "Rae Invented", "Team Cove", 3, null],
+      ["2026-12-18", 15, "Vic Invented", "Team Alba", 1, "Kitchen floor sticky"]] as const)
+      await pool.query("INSERT INTO cleaner_jobs (completedJobId, cleanerProfileId, cleanerName, jobDate, customerPhone, customerName, teamName, customerRating, customerComplaint) VALUES (0, 0, 'Invented Cleaner', ?, ?, ?, ?, ?, ?)",
+        [jobDate, phone(n), name, team, stars, said]);
 
     // Complaints.
     await incident({ n: 1, at: NOW - 10 * DAY, teamId: 7, quote: "The bathroom was skipped", jobId: 1, name: "Ivy Invented" });              // open 10 days
@@ -138,23 +151,50 @@ run("quality check on a real local TiDB", () => {
     expect(report.low_ratings.items[0]).toMatchObject({ customer: "Rae Invented", phone: "(202) 555-2005", stars: 2, cleaningDate: "2026-12-19" });
   });
 
-  it("tomorrow: complaint customers, requested and avoided teams, same team after a complaint, called-out team", async () => {
+  it("today and tomorrow: complaint customers (tomorrow only), requested and avoided teams, same team after a complaint, called-out team", async () => {
     const report: any = await qualityCheck(db, NOW, ["complaint_customers_tomorrow", "requested_team", "avoided_team", "same_team_after_complaint", "called_out_team"]);
     expect(report.complaint_customers_tomorrow.items).toEqual([expect.objectContaining({ customer: "Ivy Invented", teamTomorrow: "Team Alba",
       latestComplaint: expect.objectContaining({ daysAgo: 10, teamComplainedAbout: "Team Alba" }) })]);
-    expect(report.requested_team.items).toEqual([expect.objectContaining({ customer: "Ivy Invented", asked: "Team Bloom", teamTomorrow: "Team Alba" })]);
+    expect(report.requested_team.items).toEqual([expect.objectContaining({ day: "today", customer: "Gia Invented", asked: "Team Bloom", teamToday: "Team Cove" }),
+      expect.objectContaining({ day: "tomorrow", customer: "Ivy Invented", asked: "Team Bloom", teamTomorrow: "Team Alba" })]);
     expect(report.avoided_team.items).toEqual([expect.objectContaining({ customer: "Max Invented", teamTomorrow: "Team Alba" })]);
     expect(report.same_team_after_complaint.items).toEqual([expect.objectContaining({ customer: "Ivy Invented", teamTomorrow: "Team Alba" })]);
-    expect(report.called_out_team.items).toEqual([{ team: "Team Alba", markedOff: "Off — Ana texted \"sick tomorrow\"",
-      cleanings: [expect.objectContaining({ customer: "Ivy Invented" }), expect.objectContaining({ customer: "Max Invented" })] }]);
+    expect(report.called_out_team.items).toEqual([{ day: "today", team: "Team Cove", markedOff: null, cleanings: [expect.objectContaining({ day: "today", customer: "Gia Invented" })] },
+      { day: "tomorrow", team: "Team Alba", markedOff: "Off — Ana texted \"sick tomorrow\"",
+        cleanings: [expect.objectContaining({ customer: "Ivy Invented" }), expect.objectContaining({ customer: "Max Invented" })] }]);
   });
 
   it("first-time customer with a lowest-scoring team (a Launch27 import mapped by its Launch27 team), and team trends", async () => {
     const report: any = await qualityCheck(db, NOW, ["first_time_low_team", "team_trends"]);
     expect(report.first_time_low_team).toMatchObject({ lowestTeams: ["Team Alba", "Team Cove", "Team Bloom"], scoresFrom: "the week of 2026-12-07" });
-    expect(report.first_time_low_team.items).toEqual([expect.objectContaining({ customer: "Nora Invented", teamTomorrow: "Team Bloom", teamScore: 82 })]);
+    expect(report.first_time_low_team.items).toEqual([expect.objectContaining({ day: "today", customer: "Gia Invented", teamToday: "Team Cove", teamScore: 80 }),
+      expect.objectContaining({ day: "tomorrow", customer: "Nora Invented", teamTomorrow: "Team Bloom", teamScore: 82 })]);
     expect(report.team_trends.complaintsInLast7Days).toEqual([{ team: "Team Alba", complaints: 2 }]);
     expect(report.team_trends.lowestScores).toEqual([{ team: "Team Alba", score: 74 }, { team: "Team Cove", score: 80 }, { team: "Team Bloom", score: 82 }]);
+  });
+
+  it("every rating, 1 to 5 stars, for every agent: yesterday by default or the dates asked, per team; reads only", async () => {
+    const before = await counts();
+    for (const [teammate, channel] of [[MAYA_TEAMMATE, "command"], [NIA, "office"]] as const) {
+      const tools = await createMayaTools(db, row(channel, "Jo Park"), { teammate, nowMs: () => NOW });
+      expect(tools.definitions.some((tool) => tool.name === "ratings")).toBe(true);
+      const yesterday: any = (await tools.run("ratings", {})).output;
+      expect(yesterday.covers).toBe("cleanings on 2026-12-19");
+      expect(yesterday.overall).toEqual({ count: 3, average: 3.67, stars: { 5: 1, 4: 1, 3: 0, 2: 1, 1: 0 } });
+      expect(yesterday.ratings).toEqual(expect.arrayContaining([
+        { customer: "Rae Invented", phone: "(202) 555-2005", stars: 2, cleaningDate: "2026-12-19", team: "Team Cove", comment: "The oven was not done" },
+        { customer: "Sam Invented", phone: "(202) 555-2006", stars: 5, cleaningDate: "2026-12-19", team: "Team Cove", tags: "on time,friendly" },
+        { customer: "Una Invented", phone: "(202) 555-2014", stars: 4, cleaningDate: "2026-12-19", team: "Team Bloom" }]));
+      expect(yesterday.perTeam).toEqual([{ team: "Team Cove", count: 2, average: 3.5, stars: { 5: 1, 4: 0, 3: 0, 2: 1, 1: 0 } },
+        { team: "Team Bloom", count: 1, average: 4, stars: { 5: 0, 4: 1, 3: 0, 2: 0, 1: 0 } }]);
+      const twoDays: any = (await tools.run("ratings", { from: "2026-12-18", to: "2026-12-19" })).output;
+      expect(twoDays.overall.count).toBe(4);
+      expect(twoDays.ratings[twoDays.ratings.length - 1]).toMatchObject({ customer: "Vic Invented", stars: 1, comment: "Kitchen floor sticky", team: "Team Alba" });
+      const bloom: any = (await tools.run("ratings", { from: "2026-12-18", to: "2026-12-19", team: "Bloom" })).output;
+      expect(bloom.overall.count).toBe(1);
+    }
+    expect(await counts()).toEqual(before);
+    expect(fakes.sendSms).not.toHaveBeenCalled();
   });
 
   it("every agent has quality_check; it reads only (no rows change, no texts)", async () => {
