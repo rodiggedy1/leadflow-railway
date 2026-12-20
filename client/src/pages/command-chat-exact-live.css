@@ -473,6 +473,7 @@
 .ccc-live-file-chip span{display:grid;min-width:0}
 .ccc-live-file-chip b{overflow:hidden;font-size:11px;font-weight:700;text-overflow:ellipsis;white-space:nowrap}
 .ccc-live-file-chip small{color:#9a9aa2;font-size:9px}
+.ccc-live-file-chip .ccc-file-paper,.ccc-live-file-chip .ccc-file-card-foot{display:none}
 .ccc-live-attachments>span.ccc-live-pending-file{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:6px;background:#252528;color:#ddd}
 .ccc-live-attachments>span.ccc-live-pending-file svg{width:18px;height:18px;color:#8fb7ff}
 .ccc-live-attachments>span.ccc-live-pending-file b{width:100%;overflow:hidden;font-size:8px;text-align:center;text-overflow:ellipsis;white-space:nowrap}

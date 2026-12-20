@@ -190,11 +190,37 @@ function FileGlyph({ url }: { url: string }) {
   return <FileIcon aria-hidden="true" />;
 }
 
+const FILE_KINDS: Record<string, { kind: string; label: string }> = {
+  pdf: { kind: "pdf", label: "PDF document" }, doc: { kind: "doc", label: "Word document" }, docx: { kind: "doc", label: "Word document" },
+  xls: { kind: "sheet", label: "Excel sheet" }, xlsx: { kind: "sheet", label: "Excel sheet" }, csv: { kind: "sheet", label: "CSV file" }, txt: { kind: "text", label: "Text file" },
+};
+const TRAILING_DAY = /[\s,]+((?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)[\s,]+(January|February|March|April|May|June|July|August|September|October|November|December)[\s,]+(\d{1,2})$/i;
+
+/** A readable name for a file card: "Desmond-morning-report-Sunday-December-20.pdf" → "Desmond morning report" / "Sunday, December 20". */
+export function chatFileDisplay(url: string): { title: string; subtitle: string; badge: string; kind: string } {
+  const name = chatFileName(url);
+  const ext = chatFileExtension(url);
+  const info = (ext && FILE_KINDS[ext]) || { kind: "file", label: "File" };
+  let title = ext ? name.slice(0, -(ext.length + 1)) : name;
+  if (!/\s/.test(title)) title = title.replace(/[-_]+/g, " ").trim();
+  let subtitle = info.label;
+  const day = title.match(TRAILING_DAY);
+  if (day && day.index) {
+    title = title.slice(0, day.index).trim();
+    subtitle = `${day[1][0].toUpperCase()}${day[1].slice(1)}, ${day[2][0].toUpperCase()}${day[2].slice(1)} ${day[3]}`;
+  }
+  return { title: title || name, subtitle, badge: (ext ?? "file").toUpperCase(), kind: info.kind };
+}
+
 export function ChatFileChip({ url }: { url: string }) {
   const name = chatFileName(url);
   const ext = chatFileExtension(url);
-  return <a className="ccc-live-file-chip" href={chatFileHref(url)} target="_blank" rel="noreferrer" download={ext === "pdf" ? undefined : name} title={name}>
+  const card = chatFileDisplay(url);
+  // The compact chip is what the dark Command Chat page shows; the light boards show the page-preview card instead.
+  return <a className="ccc-live-file-chip" data-kind={card.kind} href={chatFileHref(url)} target="_blank" rel="noreferrer" download={ext === "pdf" ? undefined : name} title={name}>
+    <span className="ccc-file-paper" aria-hidden="true"><span className="ccc-file-sheet"><i /><i /><i /><i /><i /><i /><i /></span></span>
     <FileGlyph url={url} /><span><b>{name}</b><small>{(ext ?? "file").toUpperCase()}</small></span>
+    <span className="ccc-file-card-foot"><em>{card.badge}</em><span className="ccc-file-card-text"><strong>{card.title}</strong><small>{card.subtitle}</small></span></span>
   </a>;
 }
 

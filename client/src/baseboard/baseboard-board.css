@@ -663,3 +663,24 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent.bb-ai-face > i.bb-ai-face-spark { right: -3px; bottom: -3px; display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent.bb-ai-face > i.bb-ai-face-spark svg { width: 12px; height: 12px; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-ai-face-divider { display: block; width: 1px; height: 46px; margin: 0 4px; background: #e5e5e1; }
+
+/* Chat files on the light boards (owner picked Option B, 2026-12-20): a page-preview card with the type badge and a readable name.
+   The dark Command Chat page keeps its compact chip. */
+.bb-root .ccc-live-file-list { gap: 10px; margin-top: 10px; }
+.bb-root a.ccc-live-file-chip { display: flex; flex-direction: column; align-items: stretch; gap: 0; width: 240px; max-width: 100%; padding: 0; overflow: hidden; border: 1px solid #e6e6ea; border-radius: 14px; background: #ffffff; color: #1d1d1f; text-decoration: none; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 18px rgba(0, 0, 0, 0.05); transition: box-shadow 0.15s ease, transform 0.15s ease, border-color 0.15s ease; }
+.bb-root a.ccc-live-file-chip:hover { border-color: #d6d6dc; background: #ffffff; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05), 0 10px 24px rgba(0, 0, 0, 0.08); transform: translateY(-1px); }
+.bb-root a.ccc-live-file-chip:focus-visible { outline: 2px solid #315a49; outline-offset: 2px; }
+.bb-root a.ccc-live-file-chip > svg, .bb-root a.ccc-live-file-chip > span:not(.ccc-file-paper):not(.ccc-file-card-foot) { display: none; }
+.bb-root a.ccc-live-file-chip > .ccc-file-paper { position: relative; display: block; height: 118px; overflow: hidden; background: linear-gradient(180deg, #f3f3f6, #ececf0); }
+.bb-root a.ccc-live-file-chip .ccc-file-sheet { position: absolute; top: 16px; right: 34px; bottom: -10px; left: 34px; display: block; padding: 12px; border-radius: 4px; background: #ffffff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08); }
+.bb-root a.ccc-live-file-chip .ccc-file-sheet i { display: block; height: 3px; margin: 5px 0; border-radius: 2px; background: #ececf1; }
+.bb-root a.ccc-live-file-chip .ccc-file-sheet i:first-child { width: 70%; height: 5px; margin-bottom: 8px; background: #cfcfd6; }
+.bb-root a.ccc-live-file-chip .ccc-file-sheet i:nth-child(4), .bb-root a.ccc-live-file-chip .ccc-file-sheet i:nth-child(7) { width: 55%; }
+.bb-root a.ccc-live-file-chip > .ccc-file-card-foot { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; }
+.bb-root a.ccc-live-file-chip .ccc-file-card-foot em { flex: 0 0 auto; padding: 3px 5px; border-radius: 4px; background: #e5483f; color: #ffffff; font-size: 9px; font-style: normal; font-weight: 800; letter-spacing: 0.05em; line-height: 1.2; }
+.bb-root a.ccc-live-file-chip[data-kind="doc"] .ccc-file-card-foot em { background: #2f6fde; }
+.bb-root a.ccc-live-file-chip[data-kind="sheet"] .ccc-file-card-foot em { background: #2e8b57; }
+.bb-root a.ccc-live-file-chip[data-kind="text"] .ccc-file-card-foot em, .bb-root a.ccc-live-file-chip[data-kind="file"] .ccc-file-card-foot em { background: #6b6b72; }
+.bb-root a.ccc-live-file-chip .ccc-file-card-text { display: grid; min-width: 0; }
+.bb-root a.ccc-live-file-chip .ccc-file-card-text strong { overflow: hidden; color: #1d1d1f; font-size: 13px; font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root a.ccc-live-file-chip .ccc-file-card-text small { overflow: hidden; color: #8a8a90; font-size: 11.5px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
