@@ -36,7 +36,7 @@ describe("Baseboard #mib-command board", () => {
 
   it("boards list is the owner's list, in order (owner, 2026-12-18; Marketing then changed to Payments)", () => {
     expect(BB_BOARDS.map((board) => board.label)).toEqual([
-      "Command Chat", "Announcements", "Same day operations", "Sales", "Renewals", "Payments", "Schedule", "Outbound Sales", "Office",
+      "Command Chat", "Announcements", "Same day operations", "Sales", "Renewals", "Payments", "Schedule", "Outbound Sales", "Quality control",
     ]);
     expect(new Set(BB_BOARDS.map((board) => board.key)).size).toBe(BB_BOARDS.length);
   });

@@ -16,7 +16,7 @@ export const BOARD_TEAM_ROSTER: Record<string, { label: string; team: readonly [
   "payments": { label: "Payments", team: [mate("Elena", "Finance lead"), mate("Arjun", "Accountant"), mate("Sofia", "Payment reports")] },
   "schedule": { label: "Schedule", team: [mate("Grant", "Scheduling lead"), mate("Kai", "Route planning"), mate("Sofia", "Schedule numbers")] },
   "outbound-sales": { label: "Outbound Sales", team: [mate("Amara", "Outbound lead"), mate("Scarlett", "Campaigns"), mate("Diego", "Call lists")] },
-  "office": { label: "Office", team: [mate("Nia", "Office assistant"), mate("Leela", "People and hiring"), mate("Desmond", "Office manager")] },
+  "office": { label: "Quality control", team: [mate("Nia", "Quality lead"), mate("Leela", "Customer complaints"), mate("Desmond", "Team standards")] },
 };
 
 /** The AI teammates who answer on a board's chat (none for an unknown channel; Command Chat has Maya, see server/maya). */

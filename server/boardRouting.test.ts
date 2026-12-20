@@ -131,7 +131,10 @@ describe("which board a conversation is on", () => {
     expect(CARD_BOARD_HINTS.payment_recovery).toBe("payments");
     expect(CARD_BOARD_HINTS.cleaner_status).toBe("same-day-operations");
     expect(CARD_BOARD_HINTS.kudos_card).toBe("announcements");
-    expect(CARD_BOARD_HINTS.new_application).toBe("office");
+    // Office became Quality control (owner-approved 2026-12-20): job applications and sync notices go to Command Chat.
+    expect(CARD_BOARD_HINTS.new_application).toBe("command");
+    expect(CARD_BOARD_HINTS.sync_ok).toBe("command");
+    expect(Object.values(CARD_BOARD_HINTS)).not.toContain("office");
     for (const kind of ["issue", "unanswered_alarm", "cron_error", "gmail_reauth_required"]) expect(CARD_BOARD_HINTS[kind], kind).toBe("command");
   });
 });

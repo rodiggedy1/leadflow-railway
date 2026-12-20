@@ -49,7 +49,7 @@ export const BB_BOARDS = [
   { key: "payments", label: "Payments", glyph: "#", faces: ["mabel", "sprig"], href: "/admin/boards/payments" },
   { key: "schedule", label: "Schedule", glyph: "#", faces: ["felix", "marco"], href: "/admin/boards/schedule" },
   { key: "outbound-sales", label: "Outbound Sales", glyph: "#", faces: ["bronwen", "priya"], href: "/admin/boards/outbound-sales" },
-  { key: "office", label: "Office", glyph: "#", faces: ["dana", "marco"], href: "/admin/boards/office" },
+  { key: "office", label: "Quality control", glyph: "#", faces: ["dana", "marco"], href: "/admin/boards/office" },
 ] as const;
 
 export const COMMAND_CHAT_HREF = "/admin/command-chat";

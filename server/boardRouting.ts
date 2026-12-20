@@ -44,7 +44,7 @@ export const CARD_BOARD_HINTS: Readonly<Record<string, RouteBoard>> = {
   payment_recovery: "payments", madison_payment_result: "payments", madison_invoice_result: "payments",
   low_rating: "renewals", review_confirmed: "renewals",
   kudos_card: "announcements",
-  new_application: "office", sync_ok: "office",
+  new_application: COMMAND_BOARD, sync_ok: COMMAND_BOARD,
   issue: COMMAND_BOARD, general_issue: COMMAND_BOARD, issue_engine_created: COMMAND_BOARD, issue_resolved: COMMAND_BOARD,
   unanswered_alarm: COMMAND_BOARD, escalation_nudge: COMMAND_BOARD, cron_error: COMMAND_BOARD, cron_failure: COMMAND_BOARD,
   sync_watchdog: COMMAND_BOARD, sync_mismatch: COMMAND_BOARD, gmail_reauth_required: COMMAND_BOARD, gmail_watch_expiring: COMMAND_BOARD,
