@@ -43,6 +43,8 @@ export type MorningCheck = { text: string; ok: boolean; note?: string };
 export type MorningReport = {
   date: string; name: string; channel: string; role: string; forPerson: string;
   status: "needs_attention" | "on_track"; title: string; intro: string; spoken: string; checks: MorningCheck[];
+  /** The full write-up under the list (owner-approved 2026-12-20); older updates have none. */
+  details?: string;
   audioUrl: string | null; seconds: number | null; at: number;
 };
 export type RunResult = { ok: boolean; reason?: string; messageId?: number };
@@ -237,16 +239,19 @@ export const MORNING_REPORT_TOOL: Anthropic.Tool = {
         ok: { type: "boolean", description: "true when it's fine, false when it needs attention." },
         note: { type: "string", description: "Optional details, for example \"Casey Lark 10:00 AM · Dana Reyes 1:00 PM\"." },
       }, required: ["text", "ok"] } },
+      details: { type: "string", description: "Your full write-up, shown in your chat under the list: what you found for each duty in full detail, the way you'd answer if they asked you in the chat (customer names, phones, times, teams, what was said, and what needs doing). Plain text with line breaks; short headings and dashes are fine." },
       fixSteps: { type: "array", items: { type: "string" }, description: "Only when something needs fixing and you can do it with your tools once they OK it: the steps, one short line each. Leave out otherwise." },
       fixQuestion: { type: "string", description: "With fixSteps: one line asking for the OK, for example \"Want me to handle these two? OK to go ahead?\"." },
     },
-    required: ["status", "title", "intro", "spoken", "checks"],
+    required: ["status", "title", "intro", "spoken", "checks", "details"],
   },
 };
 
+/** The longest full write-up kept (owner-approved 2026-12-20: the morning post in full detail). */
+export const MORNING_DETAILS_MAX = 8000;
 const clip = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
 
-export type CleanReport = { status: MorningReport["status"]; title: string; intro: string; spoken: string; checks: MorningCheck[]; fixSteps: string[] | null; fixQuestion: string };
+export type CleanReport = { status: MorningReport["status"]; title: string; intro: string; spoken: string; checks: MorningCheck[]; details: string; fixSteps: string[] | null; fixQuestion: string };
 
 export function cleanReport(input: Record<string, unknown>): { ok: true; report: CleanReport } | { ok: false; error: string } {
   const status = input.status === "needs_attention" ? "needs_attention" : input.status === "on_track" ? "on_track" : null;
@@ -269,12 +274,34 @@ export function cleanReport(input: Record<string, unknown>): { ok: true; report:
     if (!steps.ok) return { ok: false, error: steps.error };
     fixSteps = steps.steps.length ? steps.steps : null;
   }
-  return { ok: true, report: { status, title, intro, spoken, checks, fixSteps, fixQuestion: clip(input.fixQuestion, 300) || "OK to go ahead?" } };
+  return { ok: true, report: { status, title, intro, spoken, checks, details: clip(input.details, MORNING_DETAILS_MAX), fixSteps, fixQuestion: clip(input.fixQuestion, 300) || "OK to go ahead?" } };
 }
 
 /** The chat post's text (the message body; the board shows the same list from the metadata). */
-export function reportBody(report: Pick<MorningReport, "intro" | "checks">): string {
-  return `${report.intro}\n\n${report.checks.map((check) => `${check.ok ? "✅" : "⚠️"} ${check.text}${check.note ? ` (${check.note})` : ""}`).join("\n")}`;
+export function reportBody(report: Pick<MorningReport, "intro" | "checks" | "details">): string {
+  const list = `${report.intro}\n\n${report.checks.map((check) => `${check.ok ? "✅" : "⚠️"} ${check.text}${check.note ? ` (${check.note})` : ""}`).join("\n")}`;
+  return report.details ? `${list}\n\n${report.details}` : list;
+}
+
+/**
+ * The teammate's duties in its chat instructions (owner-approved 2026-12-20: "make it so i can ask them about any of their
+ * duties at any time and ask for a summary at any time"). Empty for a teammate with no duties, so its instructions don't change.
+ */
+export function dutiesInstructions(agent: DutyAgent | null | undefined): string {
+  if (!agent?.duties.length) return "";
+  return [
+    "=== YOUR MORNING DUTIES ===",
+    `${agent.forPerson} made you responsible for these. You check them every morning at ${MORNING_TIME_LABEL} (New York time) and post your update in this chat:`,
+    ...agent.duties.map((duty, index) => `${index + 1}. ${duty.text}`),
+    "Anyone can ask you about any of these at any time: check it now with your lookups and answer with the details.",
+    "When someone asks for your summary, update or check-in, check every duty now with your lookups (only look things up for this: don't change, book or send anything) and reply with your full write-up, the same as your morning update: what you found for each duty, with the names, phones, times and teams, and what needs doing. If something needs fixing and you can do it with your tools, offer the steps with plan_steps for their OK.",
+  ].join("\n");
+}
+
+/** The duties of the teammate on this chat, or null. */
+export async function dutiesFor(db: Db, teammate: Pick<Teammate, "name" | "channel">): Promise<DutyAgent | null> {
+  const key = dutyKey(teammate);
+  return (await loadDuties(db)).find((agent) => dutyKey(agent) === key) ?? null;
 }
 
 /** The request the teammate gets: today's date, its duties and how to answer. */
@@ -286,7 +313,7 @@ export function morningRequest(agent: DutyAgent, nowMs: number): string {
     ...agent.duties.map((duty, index) => `${index + 1}. ${duty.text}`),
     "",
     "Check each one now with your lookups. Only look things up: don't change, book or send anything in this check.",
-    `Then call morning_report once with what you found. It is posted in your chat for ${agent.forPerson} and spoken on Home. If something needs fixing and you can fix it with your tools, put the steps in fixSteps: they are shown as your plan and you do them once ${agent.forPerson} OKs it.`,
+    `Then call morning_report once with what you found, with your full write-up in details (every finding with its names, phones, times and teams, and what needs doing). It is posted in your chat for ${agent.forPerson} and spoken on Home. If something needs fixing and you can fix it with your tools, put the steps in fixSteps: they are shown as your plan and you do them once ${agent.forPerson} OKs it.`,
     "If you can't check a duty with your lookups, say so in its check line (ok false) and what you'd need.",
   ].join("\n");
 }
@@ -394,6 +421,7 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
   const people = await taggablePeople(db, message);
   const full: MorningReport = { date, name: teammate.name, channel: teammate.channel, role: teammate.role, forPerson: agent.forPerson,
     status: sent.status, title: sent.title, intro: realTags(sent.intro, people), spoken: sent.spoken, checks: sent.checks,
+    ...(sent.details ? { details: realTags(sent.details, people) } : {}),
     audioUrl: audio?.url ?? null, seconds: audio?.seconds ?? null, at: now() };
   const messageId = await postMayaMessage(db, message, reportBody(full), deps, { agentMorning: full }, teammate, { quote: false });
   if (sent.fixSteps) {

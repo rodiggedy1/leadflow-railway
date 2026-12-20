@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AGENT_VOICES, MORNING_CRON, MORNING_LOOKUPS, changeDutyList, cleanReport, dutyKey, easternDate, easternDayStart, elevenLabsSpeech,
   mayStart, morningRequest, mp3Seconds, parseDuties, reportBody, voiceFor, type DutyAgent, type RunState,
+  MORNING_DETAILS_MAX, MORNING_REPORT_TOOL, dutiesInstructions,
 } from "./maya/morning";
 import { attentionItems, boardFor, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, morningAudioSrc, type MorningTodayView } from "../client/src/baseboard/morningUpdate";
 import { agentMorningFromMetadata } from "../client/src/baseboard/AgentPlanSteps";
@@ -131,6 +132,40 @@ describe("the report", () => {
     expect(request).toContain("today is 2026-12-19, tomorrow is 2026-12-20");
     expect(request).toContain("1. Check tomorrow's teams");
     expect(request).toContain("Only look things up: don't change, book or send anything in this check.");
+  });
+  it("the full write-up (owner-approved 2026-12-20): asked for, kept (clipped), posted under the list and shown on the board", () => {
+    const schema = MORNING_REPORT_TOOL.input_schema as { required: string[]; properties: Record<string, unknown> };
+    expect(schema.required).toContain("details");
+    expect(schema.properties.details).toBeDefined();
+    const details = "New complaints\n- Ivy Reed (202) 555-2001: bathroom skipped, Team Alba";
+    const clean = cleanReport({ ...input, details });
+    expect(clean.ok && clean.report.details).toBe(details);
+    const long = cleanReport({ ...input, details: "x".repeat(MORNING_DETAILS_MAX + 50) });
+    expect(long.ok && long.report.details.length).toBe(MORNING_DETAILS_MAX);
+    const none = cleanReport(input);
+    expect(none.ok && none.report.details).toBe("");
+    expect(reportBody({ intro: "Morning!", checks: [{ text: "A", ok: true }], details })).toBe(`Morning!\n\n✅ A\n\n${details}`);
+    expect(reportBody({ intro: "Morning!", checks: [{ text: "A", ok: true }], details: "" })).toBe("Morning!\n\n✅ A");
+    const agent: DutyAgent = { name: "Leela", channel: "office", role: "Customer complaints", place: "the Quality control board", forPerson: "Rohan", duties: [{ text: "Run the quality check", by: "Rohan", at: NOW }] };
+    expect(morningRequest(agent, NOW)).toContain("with your full write-up in details");
+    const view = agentMorningFromMetadata(JSON.stringify({ agentMorning: { intro: "Morning", checks: [{ text: "A", ok: true }], details } }));
+    expect(view?.details).toBe(details);
+    expect(agentMorningFromMetadata(JSON.stringify({ agentMorning: { intro: "Morning", checks: [{ text: "A", ok: true }] } }))?.details).toBeNull();
+    const page = read("client/src/pages/CommandChatExactLive.tsx");
+    expect(page).toContain('<AgentPlanSteps plan={agentPlan} />{agentPlan.details && <p className="bb-agent-plan-details">{renderMessageBody(agentPlan.details, mentionPattern)}</p>}');
+  });
+  it("duties in the chat (owner-approved 2026-12-20): ask about any duty, or for a summary, any time; nothing added without duties", () => {
+    expect(dutiesInstructions(null)).toBe("");
+    expect(dutiesInstructions({ name: "Nia", channel: "office", role: "", place: "", forPerson: "Rohan", duties: [] })).toBe("");
+    const text = dutiesInstructions({ name: "Leela", channel: "office", role: "", place: "", forPerson: "Rohan",
+      duties: [{ text: "Run the quality check for new complaints", by: "Rohan", at: NOW }, { text: "Low ratings", by: "Rohan", at: NOW }] });
+    expect(text).toContain("=== YOUR MORNING DUTIES ===");
+    expect(text).toContain("1. Run the quality check for new complaints\n2. Low ratings");
+    expect(text).toContain("Anyone can ask you about any of these at any time");
+    expect(text).toContain("When someone asks for your summary, update or check-in, check every duty now with your lookups (only look things up for this: don't change, book or send anything)");
+    const live = read("server/maya/live.ts");
+    expect(live).toContain("dutiesFor(db, teammate)");
+    expect(live).toContain("const section = dutiesInstructions(duties);");
   });
   it("the board shows the update as a finished checklist", () => {
     const steps = agentMorningFromMetadata(JSON.stringify({ agentMorning: { intro: "Morning", checks: [{ text: "A", ok: true }, { text: "B", ok: false }] } }));

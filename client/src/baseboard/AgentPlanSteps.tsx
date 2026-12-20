@@ -9,7 +9,8 @@
 import "./agent-plan.css";
 
 export type AgentPlanStepView = { text: string; status: "todo" | "waiting" | "done" | "failed" | "skipped"; note?: string | null };
-export type AgentPlanView = { intro: string; steps: AgentPlanStepView[]; state: string };
+/** details: a morning update's full write-up, shown under the list (owner-approved 2026-12-20); plans have none. */
+export type AgentPlanView = { intro: string; steps: AgentPlanStepView[]; state: string; details?: string | null };
 
 const MARK: Record<AgentPlanStepView["status"], string> = { todo: "☐", waiting: "⏳", done: "✅", failed: "⚠️", skipped: "➖" };
 const STATUSES = Object.keys(MARK);
@@ -56,7 +57,8 @@ export function agentMorningFromMetadata(metadata: string | null | undefined): A
       return [{ text: check.text, status: check.ok === false ? "failed" : "done", note: typeof check.note === "string" && check.note.trim() ? check.note : null }];
     });
     if (!steps.length) return null;
-    return { intro: typeof report.intro === "string" ? report.intro : "", steps, state: "finished" };
+    const details = typeof report.details === "string" && report.details.trim() ? report.details : null;
+    return { intro: typeof report.intro === "string" ? report.intro : "", steps, state: "finished", details };
   } catch { return null; }
 }
 

@@ -9,3 +9,5 @@
 .bb-agent-plan li.is-skipped .bb-agent-plan-text { opacity: 0.6; }
 .bb-agent-plan.is-replaced { opacity: 0.5; }
 .bb-agent-plan .bb-agent-plan-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* A morning update's full write-up under its list (owner-approved 2026-12-20): line breaks kept as written. */
+.bb-agent-plan-details { margin-top: 10px; white-space: pre-wrap; }

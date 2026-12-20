@@ -5,7 +5,7 @@
  */
 import { answerAsMaya, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
 import { createMayaTools } from "./tools";
-import { elevenLabsSpeech, mp3Seconds, startMorningUpdates, voiceFor, type MorningDeps } from "./morning";
+import { dutiesFor, dutiesInstructions, elevenLabsSpeech, mp3Seconds, startMorningUpdates, voiceFor, type MorningDeps } from "./morning";
 
 /** Maya's instructions (or a board teammate's: Maya's with their own name, job, chat and voice), then how to read
  * Instinct's records and Instinct's rules, then the company knowledge. */
@@ -43,7 +43,12 @@ export async function answerCommandMessage(messageId: number): Promise<void> {
         return createSalesAgentClient(apiKey);
       },
       model: SALES_AGENT_MODEL,
-      system: (teammate) => mayaSystemPrompt(teammate),
+      // Their morning duties too (owner-approved 2026-12-20), so they can be asked about them, or for a summary, any time.
+      system: async (teammate) => {
+        const [base, duties] = await Promise.all([mayaSystemPrompt(teammate), dutiesFor(db, teammate).catch(() => null)]);
+        const section = dutiesInstructions(duties);
+        return section ? `${base}\n\n${section}` : base;
+      },
       // A call in a running plan wakes the teammate when it ends (owner-approved 2026-12-19, ./plans).
       tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push },
         continueAfterCall: async (note) => { await continueAfterCall(db, message, teammate, deps, note); } }),
