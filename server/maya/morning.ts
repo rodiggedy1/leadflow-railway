@@ -35,7 +35,7 @@ const RUN_STALE_MS = 20 * 60_000;
 /** How many teammates check at the same time. */
 const AT_ONCE = 3;
 /** The lookups a teammate may use in the morning check (the same read-only tools as in its chat). */
-export const MORNING_LOOKUPS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check"];
+export const MORNING_LOOKUPS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check"];
 
 export type Duty = { text: string; by: string; at: number };
 export type DutyAgent = { name: string; channel: string; role: string; place: string; forPerson: string; duties: Duty[] };
