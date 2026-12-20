@@ -1,0 +1,13 @@
+/* An AI teammate's timers under their reply (owner-approved 2026-12-20): a plain line each, like their plan list, with a
+   small Cancel button while it waits. Every rule is scoped to .bb-agent-timers, so nothing else on the page changes. */
+.bb-agent-timers { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
+.bb-agent-timers li { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 0; font-size: 14px; line-height: 1.45; color: inherit; }
+.bb-agent-timers .bb-agent-timers-mark { flex: 0 0 18px; text-align: center; line-height: 1.45; }
+.bb-agent-timers .bb-agent-timers-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.bb-agent-timers li.is-done .bb-agent-timers-text,
+.bb-agent-timers li.is-cancelled .bb-agent-timers-text { opacity: 0.6; }
+.bb-agent-timers .bb-agent-timers-cancel { flex: 0 0 auto; border: 1px solid #e5e5e1; background: #ffffff; color: inherit; border-radius: 999px;
+  padding: 1px 10px; font-size: 12px; line-height: 1.6; cursor: pointer; }
+.bb-agent-timers .bb-agent-timers-cancel:hover { background: #f4f4f1; }
+.bb-agent-timers .bb-agent-timers-cancel:disabled { opacity: 0.6; cursor: default; }
+.bb-agent-timers .bb-agent-timers-error { font-size: 12px; color: #a1362b; }

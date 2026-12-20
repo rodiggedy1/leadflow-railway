@@ -37,6 +37,11 @@
  *   interviews scheduled, stuck applicants, missing requirements, hiring numbers) and payroll (unpaid cleanings, $0 pay,
  *   pay adjustments, pay % changes, pay totals, pay changed after the cleaning was done), with the Payroll page's own
  *   numbers. Read-only: never texts, moves an applicant or changes pay.
+ * - timers (owner-approved 2026-12-20, ./timers): "if you don't hear a response in 5 minutes call the person". The
+ *   teammate sets a timer on their own reply; when it's due they're woken with what to check and decide for themselves.
+ * - closing a task for someone (owner-approved 2026-12-20): "tell agents to close out a task for me and the agent assigns
+ *   me to the task and marks it done". complete_task with forPerson puts the task in that person's name (taking it over
+ *   from whoever had it, and saying so) and marks it done, with a note that the teammate closed it for them.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
@@ -47,6 +52,7 @@ import { loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { documentsMedia, MAX_DOCUMENTS_PER_MESSAGE, storeDocument, type DocumentStore, type StoredDocument } from "./documents";
 import { cleanCardPicks, MAX_CARDS, SHOW_RECORDS_TOOL, type CardPick } from "./meetingCards";
+import { AGENT_TIMER_MAX_DAYS, cancelTimer, easternTime, messagesWithWaitingTimers, newTimer, timersFromMetadata, type AgentTimer } from "./timers";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -97,7 +103,9 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       input_schema: { type: "object", properties: { phone: phoneProp, title: string("Task title."), items: { type: "array", items: { type: "string" }, description: "The steps (at least one)." } }, required: ["phone", "title", "items"] } },
     { name: "claim_task", description: "Claim a task (it becomes yours).", input_schema: { type: "object", properties: { taskId: integer("Task id.") }, required: ["taskId"] } },
     { name: "complete_task_item", description: "Tick one item of a task as done.", input_schema: { type: "object", properties: { taskId: integer("Task id."), itemId: string("Item id, for example item-1.") }, required: ["taskId", "itemId"] } },
-    { name: "complete_task", description: "Mark a task done (claims it first if nobody has).", input_schema: { type: "object", properties: { taskId: integer("Task id."), note: string("What was done.") }, required: ["taskId"] } },
+    { name: "complete_task", description: "Mark a task done (claims it first if nobody has). When someone asks you to close out or mark done a task for them (or for someone else on the team), give forPerson: the task goes in that person's name and is marked done, with a note that you closed it for them. If someone else had claimed it, it's taken over from them and the result says who had it: tell the person who asked.",
+      input_schema: { type: "object", properties: { taskId: integer("Task id."), note: string("What was done."),
+        forPerson: string("Optional: who it is closed out for, by name (\"me\" means the person who asked you). Leave empty to close it as yourself.") }, required: ["taskId"] } },
     { name: "add_note", description: "Add an office note to a LeadFlow booking.", input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id."), text: string("The note.") }, required: ["bookingId", "text"] } },
     { name: "find_team_member", description: "Find a cleaner by name: their full name, phone number and language (the cleaner profiles).",
       input_schema: { type: "object", properties: { name: string("The name, or part of it.") }, required: ["name"] } },
@@ -173,6 +181,22 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
   ];
 }
 
+/** Timers the teammate sets for themselves (owner-approved 2026-12-20, ./timers). Only where the teammate can be woken
+ * (their chats; not the morning update). */
+export const TIMER_TOOLS: Anthropic.Tool[] = [
+  { name: "set_timer", description: "Set a timer for yourself, when someone asks you to do something later or only if something doesn't happen by then, for example \"if Lisa doesn't answer in 5 minutes, call her\" or \"check in an hour whether Team Alba replied\". When it's up you are woken with what you wrote in check: you look for yourself (their texts and calls with read_customer, this chat) and decide, then do what they asked or say why it's no longer needed. In your reply, tell them when you'll check. The timer shows under your reply with a Cancel button. Give either inMinutes or at (New York time).",
+    input_schema: { type: "object", properties: {
+      check: { type: "string", description: "What to check then and what to do, in their words, with the names and phone numbers you'll need, for example \"If Lisa Park (+1 302 555 0111) hasn't texted back, call her about today's 2 PM cleaning\"." },
+      inMinutes: { type: "integer", description: "How many minutes from now." },
+      at: { type: "string", description: "Or when, as \"YYYY-MM-DD HH:MM\" (24-hour, New York time)." },
+    }, required: ["check"] } },
+  { name: "my_timers", description: "Your timers still waiting: list them when someone asks, or cancel one when someone asks you to (\"cancel that\", \"no need to call her\").",
+    input_schema: { type: "object", properties: {
+      action: { type: "string", enum: ["list", "cancel"], description: "list or cancel." },
+      timerId: { type: "string", description: "With cancel: the timer's id from list." },
+    }, required: ["action"] } },
+];
+
 const COMMAND_LABEL = "Command Chat";
 /** Every board's name, as people see it in the sidebar (Command Chat first). */
 export function boardLabels(): string[] {
@@ -217,7 +241,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; cards: () => CardPick[] }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; cards: () => CardPick[]; timers: () => AgentTimer[] }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -230,7 +254,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const booking = { ...prepare, type: "object", properties: { phone: phoneProp, ...properties }, required: ["phone", ...(prepare.required ?? []).filter((key) => key !== "customer_agreement")] };
   // Live cards (owner-approved 2026-12-20, ./meetingCards): a request from the morning meeting can show its records as cards.
   const inMeeting = fromMeeting(message.metadata);
-  const definitions = [...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...(inMeeting ? [SHOW_RECORDS_TOOL] : [])];
+  // Timers (owner-approved 2026-12-20, ./timers) where the teammate can be woken when one is up (their chats).
+  const canWake = Boolean(deps.continueAfterCall);
+  const definitions = [...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : [])];
+  /** Timers set this turn: saved on the teammate's reply. */
+  const timersSet: AgentTimer[] = [];
+  const AGENT_TIMER_MAX_MS = AGENT_TIMER_MAX_DAYS * 24 * 60 * 60 * 1000;
   /** The cards picked this turn (show_records). */
   const shown: CardPick[] = [];
   let sequence = 0;
@@ -292,6 +321,22 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     const [{ agents }, { eq }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
     const rows = await db.select({ name: agents.name }).from(agents).where(eq(agents.isActive, 1));
     return [message.authorName, ...(Array.isArray(rows) ? rows.map((row: { name: string | null }) => row.name ?? "") : [])];
+  }
+
+  /** A person on the team as a task owner, by name: the owner's sign-in when it is the owner, else their staff login. */
+  async function staffMember(wanted: string): Promise<{ id: string; name: string } | null> {
+    const found = personNamed(wanted, await activePeople());
+    if (!found) return null;
+    const [{ agents, users }, { eq }, { ENV }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm"), import("../_core/env")]);
+    const same = (name: string | null | undefined) => (name ?? "").trim().replace(/\s+/g, " ").toLowerCase() === found.toLowerCase();
+    if (ENV.ownerOpenId) {
+      const owners = await db.select({ openId: users.openId, name: users.name }).from(users).where(eq(users.openId, ENV.ownerOpenId)).limit(1);
+      const owner = Array.isArray(owners) ? owners[0] : null;
+      if (owner && same(owner.name)) return { id: owner.openId, name: owner.name ?? found };
+    }
+    const rows = await db.select({ id: agents.id, name: agents.name }).from(agents).where(eq(agents.isActive, 1));
+    const staff = (Array.isArray(rows) ? rows : []).filter((row: { name: string | null }) => same(row.name));
+    return staff.length === 1 ? { id: String(staff[0].id), name: staff[0].name ?? found } : null;
   }
 
   /** The active teams (Settings → Team phones) with each team's language from its cleaner profile. */
@@ -482,6 +527,19 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const current = await store.get(id);
         if (!current) return fail(name, `Task #${id} not found.`);
         if (current.status === "done") return done(name, { task: taskSummary(current as never) }, `Task #${id} was already done`);
+        // Closing it out for someone (owner-approved 2026-12-20): in their name, taken over from whoever had it.
+        const forPerson = text(input.forPerson);
+        if (forPerson) {
+          const person = await staffMember(/^(me|myself)$/i.test(forPerson) ? message.authorName : forPerson);
+          if (!person) return fail(name, `I couldn't tell who "${forPerson}" is on the team. Use their full name.`);
+          const previous = current.owner && current.owner.id !== person.id ? current.owner : null;
+          if (!current.owner) await store.claimTask(id, person);
+          else if (previous) await store.claimTask(id, person, previous.id);
+          const note = [`Closed by ${ACTOR.name} for ${person.name}.`, text(input.note)].filter(Boolean).join(" ");
+          const task = await store.completeTask(id, note, person);
+          return done(name, { task: taskSummary(task as never), closedFor: person.name, ...(previous ? { tookOverFrom: previous.name } : {}) },
+            `Marked task #${id} done for ${person.name}${previous ? ` (taken over from ${previous.name})` : ""}`);
+        }
         if (current.owner && current.owner.id !== ACTOR.id) return fail(name, `Task #${id} is claimed by ${current.owner.name}; only they can mark it done.`);
         if (!current.owner) await store.claimTask(id, { ...ACTOR });
         const task = await store.completeTask(id, text(input.note) || undefined, { ...ACTOR });
@@ -528,6 +586,32 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         queuedCalls.push(() => placeQueuedAgentCall(db, message, teammate, call, { post, nowMs: now, byName: ACTOR.name, ...deps.calls, pretend, ...(then ? { then } : {}) }));
         return done(name, { calling: true, startsAfterYourReply: true, ...(pretend ? { note: "Staging: a pretend call (nobody is dialled)." } : {}) },
           `Calling ${personName}${pretend ? " (staging pretend call)" : ""}`);
+      }
+      case "set_timer": {
+        if (!canWake) return fail(name, "Timers can't be set from here.");
+        const check = text(input.check);
+        if (check.length < 5) return fail(name, "Say what to check then and what to do.");
+        const when = reminderTime({ at: input.at, inMinutes: input.inMinutes }, now());
+        if (!when.ok) return fail(name, when.error);
+        if (when.ms - now() > AGENT_TIMER_MAX_MS) return fail(name, "A timer can be at most 30 days ahead; set a reminder for someone instead.");
+        const timer = newTimer({ dueAt: when.ms, check, requester: message.authorName, requestId: message.id, setAt: now(), sequence: timersSet.length + 1 });
+        timersSet.push(timer);
+        return done(name, { set: true, checksAt: easternTime(when.ms) }, `Timer: check at ${easternTime(when.ms)}: "${check.slice(0, 120)}"`);
+      }
+      case "my_timers": {
+        if (!canWake) return fail(name, "Timers can't be used from here.");
+        const mine = (await messagesWithWaitingTimers(db, now(), teammateName))
+          .flatMap((row) => timersFromMetadata(row.metadata).filter((timer) => timer.status === "waiting").map((timer) => ({ row, timer })));
+        if (input.action === "cancel") {
+          const id = text(input.timerId);
+          const found = mine.find((entry) => entry.timer.id === id);
+          if (!found) return fail(name, "There's no waiting timer with that id; list them first.");
+          const cancelled = await cancelTimer(db, found.row.id, id, message.authorName);
+          if (!cancelled) return fail(name, "That timer isn't waiting any more (it already ran or was cancelled).");
+          broadcast("new_message", { channel: found.row.channel ?? "command", threadParentId: found.row.threadParentId ?? undefined });
+          return done(name, { cancelled: true }, `Cancelled the timer for ${easternTime(found.timer.dueAt)}: "${found.timer.check.slice(0, 120)}"`);
+        }
+        return { output: { timers: mine.map(({ timer }) => ({ timerId: timer.id, checksAt: easternTime(timer.dueAt), check: timer.check, setBy: timer.requester })), total: mine.length } };
       }
       case "set_reminder": {
         const body = text(input.text);
@@ -701,7 +785,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     }
   };
   const afterReply = async () => { for (const call of queuedCalls.splice(0)) await call(); };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), cards: () => shown.slice() };
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), cards: () => shown.slice(), timers: () => timersSet.slice() };
 }
 
 /** Whether a message was asked in the morning meeting (posted by ./meeting with {"via":"morning_meeting"}). */

@@ -21,6 +21,7 @@ import { agents, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan, type AgentPlan } from "./plans";
 import type { CardPick } from "./meetingCards";
+import type { AgentTimer } from "./timers";
 
 export const MAYA_NAME = "Maya";
 /** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
@@ -124,6 +125,9 @@ const SELECT = {
   replyToId: opsChatMessages.replyToId, threadParentId: opsChatMessages.threadParentId, createdAt: opsChatMessages.createdAt,
   metadata: opsChatMessages.metadata,
 };
+
+/** One chat message as the teammates read it (the timers wake a teammate from the message that asked). */
+export async function readChatRow(db: Db, id: number | null | undefined): Promise<ChatRow | null> { return readRow(db, id); }
 
 async function readRow(db: Db, id: number | null | undefined): Promise<ChatRow | null> {
   if (!id) return null;
@@ -401,6 +405,8 @@ export type MayaDeps = MayaPostDeps & {
   /** Builds the system prompt (the teammate's instructions + Instinct's reading rules + company knowledge). */
   system(teammate: Teammate): Promise<string>;
   tools(message: ChatRow, teammate: Teammate): Promise<MayaTools>;
+  /** Timers (owner-approved 2026-12-20, ./timers): started in the app once the reply that holds them is posted. */
+  armTimers?(messageId: number, timers: AgentTimer[]): void;
 };
 /** afterReply: work the tools left for after the teammate's reply is posted (a call: owner, 2026-12-19, "post the response
  * first and then call"). */
@@ -412,7 +418,9 @@ export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; af
   /** The PDFs the teammate attached this turn (./documents): in the reply's file list. */
   documents?: () => string | null;
   /** The cards the teammate picked this turn with show_records (./meetingCards): kept with the reply for the meeting screen. */
-  cards?: () => CardPick[] };
+  cards?: () => CardPick[];
+  /** The timers the teammate set this turn (set_timer, ./timers): saved on their reply. */
+  timers?: () => AgentTimer[] };
 
 /**
  * Plans (owner-approved 2026-12-19, ./plans): the person who asked answers the plan (their OK, or an answer the teammate
@@ -455,15 +463,22 @@ async function conversationFor(db: Db, message: ChatRow, teammate: Teammate): Pr
  * plan still in progress here). With a plan finished this turn, the reply shows that plan's checklist, all ticked (owner,
  * 2026-12-19: "the after ui should just be the before ui with the boxes with green checks"). */
 async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: string, deps: MayaPostDeps, actions: MayaActionRecord[], proposal: string[] | null,
-  options: { quote?: boolean; mediaUrl?: string | null; cards?: CardPick[] } = {}, finished: AgentPlan | null = null): Promise<void> {
+  options: { quote?: boolean; mediaUrl?: string | null; cards?: CardPick[]; timers?: AgentTimer[] } = {}, finished: AgentPlan | null = null): Promise<number> {
   const metadata: Record<string, unknown> = actions.length ? { mayaActions: actions } : {};
   if (options.cards?.length) metadata.meetingCards = options.cards;
+  if (options.timers?.length) metadata.agentTimers = options.timers;
   if (finished && !proposal) metadata.agentPlanDone = { steps: finished.steps };
-  if (!proposal) { await postMayaMessage(db, message, text, deps, Object.keys(metadata).length ? metadata : null, teammate, options); return; }
+  if (!proposal) return postMayaMessage(db, message, text, deps, Object.keys(metadata).length ? metadata : null, teammate, options);
   const older = await activePlanFor(db, { channel: teammate.channel, threadParentId: message.threadParentId ?? null }, teammate.name).catch(() => null);
   if (older) await savePlan(db, older.row, { ...older.plan, state: "replaced" }, deps.broadcast).catch(() => undefined);
   const plan = newPlan(realTags(text, await taggablePeople(db, message)), proposal, message.authorName, older?.plan.requestId ?? message.id);
-  await postMayaMessage(db, message, planBody(plan), deps, { ...metadata, agentPlan: plan }, teammate, options);
+  return postMayaMessage(db, message, planBody(plan), deps, { ...metadata, agentPlan: plan }, teammate, options);
+}
+
+/** Starts the timers saved on a reply just posted (in the app; the every-minute job is the safety net). Never throws. */
+function armReplyTimers(deps: MayaDeps, replyId: number, timers: AgentTimer[] | undefined): void {
+  if (!replyId || !timers?.length || !deps.armTimers) return;
+  try { deps.armTimers(replyId, timers); } catch (error) { console.warn("[Maya timers] not started in the app:", error instanceof Error ? error.message : error); }
 }
 
 /** Runs after a Command Chat or board message is saved (in the background: sending a message never waits for the AI). Each
@@ -512,7 +527,9 @@ async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: Maya
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }
-  await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.() }, tools.finishedPlan?.() ?? null);
+  const timers = tools.timers?.();
+  const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.(), timers }, tools.finishedPlan?.() ?? null);
+  armReplyTimers(deps, replyId, timers);
   await after();
   console.info(`${who} answered message ${message.id} in ${Date.now() - startedAt} ms (${result.steps} AI calls, ${result.actions.length} actions, ${result.usage.inputTokens} in / ${result.usage.outputTokens} out tokens)`);
   return "answered";
@@ -542,7 +559,9 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
       await after();
       return "failed";
     }
-    await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false, mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.() }, tools.finishedPlan?.() ?? null);
+    const timers = tools.timers?.();
+    const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false, mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.(), timers }, tools.finishedPlan?.() ?? null);
+    armReplyTimers(deps, replyId, timers);
     await after();
     return "answered";
   } catch (error) {

@@ -572,6 +572,20 @@ export function startInternalCron(): void {
     }
   }, { timezone: "America/New_York" });
 
+  // ── AI teammate timers: every minute (owner-approved 2026-12-20) ────────────
+  // A timer an AI teammate set for itself ("if she doesn't text back in 5 minutes, call her", server/maya/timers.ts) is
+  // started in the app when it is set; this catches any the app lost on a restart. A timer is claimed before it runs, so
+  // it never runs twice. Nothing to do (one indexed read) while no timer is waiting.
+  cron.schedule("15 * * * * *", async () => {
+    try {
+      const { fireDueAgentTimersLive } = await import("./maya/live");
+      const fired = await fireDueAgentTimersLive();
+      if (fired > 0) console.log(`[InternalCron] AI teammate timers checked: ${fired}`);
+    } catch (err) {
+      console.error("[InternalCron] AI teammate timers failed:", err);
+    }
+  }, { timezone: "America/New_York" });
+
   // ── Ops Reminder fire: every minute ────────────────────────────────────────
   // Atomic claim pattern: stamp firedAt FIRST (UPDATE WHERE firedAt IS NULL),
   // check affectedRows — only insert the chat message if we claimed the row.
