@@ -2,6 +2,7 @@
 // pass, the call's requests and who a typed question is for. Offline; invented teammates and updates.
 import { describe, expect, it, vi } from "vitest";
 import {
+  attachedPdfNames,
   addressedMember, answerMeetingCall, buildMeetingSquad, createMeetingPass, endMeetingPass, MEETING_MAX_SECONDS, MEETING_MOVE_TOOL_NAME, MEETING_TOOL_NAME,
   meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, readToolCalls, spokenText, typedMove, updateText, usePass, type MeetingMember,
 } from "./maya/meeting";
@@ -81,8 +82,18 @@ describe("the call's voices", () => {
     const prompt = amara.model.messages[0].content as string;
     expect(prompt).toContain("You are Amara");
     expect(prompt).toContain("live voice call with Jo Park");
-    expect(prompt).toContain("Also in the meeting: Diego (Payroll)");
+    expect(prompt).toContain("Also in the meeting: Diego (Payroll, the Human resources board)");
     expect(prompt).toContain("Amara here: two things need you today.");
+    // They know their board (owner, 2026-12-20: "they should say I posted it in the sales board").
+    expect(prompt).toContain("Your board is the Human resources board: your morning update is posted there, with the full write-up as a PDF");
+    expect(prompt).toContain("give the gist and say the full detail is on the Human resources board");
+    expect(prompt).toContain(`If Jo Park asks you to post or share something on a board (yours or another), call ${MEETING_TOOL_NAME}`);
+  });
+
+  it("an answer with a PDF attached says so (the voice tells them where the full detail is)", () => {
+    expect(attachedPdfNames(JSON.stringify(["https://pub-invented.r2.dev/chat-files/abc/Lead-calls-due.pdf", "https://pub-invented.r2.dev/x/photo.jpg"]))).toEqual(["Lead-calls-due.pdf"]);
+    expect(attachedPdfNames(null)).toEqual([]);
+    expect(attachedPdfNames("not json")).toEqual([]);
   });
 
   it("every work request goes to the teammate on their board, at the meeting's own address with the pass; nothing to Madison's webhook", () => {

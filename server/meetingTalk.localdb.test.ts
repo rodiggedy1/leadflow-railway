@@ -92,6 +92,17 @@ run("morning meeting talk-back on a real local TiDB", () => {
     expect(pass.lastKey).toBe("outbound-sales:Amara");
   });
 
+  it("an answer with a PDF: the meeting hears where the full detail is (owner-approved 2026-12-20)", async () => {
+    const pass = createMeetingPass("Jo Park", meetingMembers(agents(), ["outbound-sales:Diego"]), NOW);
+    script.push(said("Four cleanings won't be paid this week. The full list is in the PDF."));
+    const withPdf: MayaDeps = { ...chatDeps, tools: async () => ({ definitions: [], run: async () => ({ output: null }),
+      documents: () => JSON.stringify(["https://pub-invented.r2.dev/chat-files/abc123/Unpaid-cleanings-Dec-20.pdf"]) }) };
+    const answer = await relayToAgent(db, pass, pass.members[0], "Which cleanings won't be paid?", { answer: async (id: number) => { await answerAsMaya(db, id, withPdf); }, broadcast: vi.fn() });
+    expect(answer).toBe("Four cleanings won't be paid this week. The full list is in the PDF.\n\n(The full detail is in a PDF attached to this answer on the Human resources board: Unpaid-cleanings-Dec-20.pdf.)");
+    const [rows]: any = await pool.query("SELECT mediaUrl FROM ops_chat_messages WHERE authorName = 'Diego' ORDER BY id DESC LIMIT 1");
+    expect(JSON.parse(rows[0].mediaUrl)).toEqual(["https://pub-invented.r2.dev/chat-files/abc123/Unpaid-cleanings-Dec-20.pdf"]);
+  });
+
   it("when the teammate's AI fails, the meeting hears the same note the board shows", async () => {
     const pass = createMeetingPass("Jo Park", meetingMembers(agents(), ["outbound-sales:Amara"]), NOW);
     script.length = 0;

@@ -88,6 +88,8 @@ export async function startMorningUpdatesLive(trigger: "schedule" | "refresh"): 
       const { url } = await storagePut(`morning-updates/${date}/${slug}-${Date.now()}.mp3`, audio, "audio/mpeg");
       return { url, seconds: mp3Seconds(audio.byteLength) };
     },
+    // The write-up as a PDF on the post (owner-approved 2026-12-20), stored like chat files.
+    document: async (title, text, byline) => (await import("./documents")).storeDocument(title, text, byline),
     broadcast: (event, data) => broadcastOpsUpdate(event as never, data as never),
     push: (input) => sendPushToAll(input as never),
   };

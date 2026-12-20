@@ -146,11 +146,18 @@ export function moveParameters(pass: Pick<MeetingPass, "members">): Record<strin
   };
 }
 
+/** How a teammate's board is said out loud ("the Sales board", "Command Chat"). */
+export function boardName(member: Pick<MeetingMember, "place">): string {
+  return member.place;
+}
+
 function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
-  const others = pass.members.filter((other) => other.key !== member.key).map((other) => `${other.name} (${other.role})`);
+  const others = pass.members.filter((other) => other.key !== member.key).map((other) => `${other.name} (${other.role}, ${boardName(other)})`);
   return [
     `You are ${member.name}, an AI teammate at Maids in Black, a home cleaning company. Your job: ${member.role}.`,
     `You are in the morning meeting, on a live voice call with ${pass.person} from the office.${others.length ? ` Also in the meeting: ${others.join(", ")}.` : ""}`,
+    // Owner, 2026-12-20: "they don't seem to understand what board their summary is associated with".
+    `Your board is ${boardName(member)}: your morning update is posted there, with the full write-up as a PDF, and so are your answers here. Say so when it helps, for example "it's on ${boardName(member)}". "The board" on its own means yours, or the one being talked about.`,
     `This morning you gave this update:\n${member.update}`,
     `How to answer:`,
     `- For any question or request about work (your update, customers, bookings, the team, anything to check, find out or do), call ${MEETING_TOOL_NAME} with ${pass.person}'s words, then say what it returns, in your own words, short and natural for speech. Do not answer work questions from memory, and do not say you did something unless the result says so.`,
@@ -160,7 +167,8 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next speaks.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
     `- If ${pass.person} cuts in, stop and listen; don't go back to what you were saying unless they ask. If an answer comes back after the conversation has moved on, give it in one short sentence, or leave it out if it no longer matters.`,
-    `- Never read out links, IDs or long lists; give the gist and say it's on your board.`,
+    `- Never read out links, IDs or long lists; give the gist and say the full detail is on ${boardName(member)} (in a PDF when the answer says one is attached).`,
+    `- If ${pass.person} asks you to post or share something on a board (yours or another), call ${MEETING_TOOL_NAME} with their words: you can post on any board from there.`,
     `- The team's recorded morning updates may be playing in the room. If what you hear is one of those updates (someone giving their morning update) and not ${pass.person} talking to you, don't answer it.`,
   ].join("\n");
 }
@@ -258,14 +266,25 @@ export async function relayToAgent(db: Db, pass: MeetingPass, member: MeetingMem
   const finished = deps.answer(requestId).then(() => true, () => true);
   const waited = await Promise.race([finished, new Promise<false>((resolve) => setTimeout(() => resolve(false), deps.waitMs ?? MEETING_ANSWER_WAIT_MS))]);
   if (!waited) return "That's taking a while. I'll post the answer on my board.";
-  const [reply] = await db.select({ body: opsChatMessages.body, authorRole: opsChatMessages.authorRole, quickAction: opsChatMessages.quickAction })
+  const [reply] = await db.select({ body: opsChatMessages.body, authorRole: opsChatMessages.authorRole, quickAction: opsChatMessages.quickAction, mediaUrl: opsChatMessages.mediaUrl })
     .from(opsChatMessages)
     .where(and(eq(opsChatMessages.channel, member.channel), eq(opsChatMessages.authorName, member.name), gt(opsChatMessages.id, requestId),
       ...(threadParentId ? [eq(opsChatMessages.threadParentId, threadParentId)] : [])))
     .orderBy(desc(opsChatMessages.id)).limit(1);
   if (!reply) return "No answer came back. The AI teammates may be switched off.";
   if (reply.quickAction === MAYA_FAILED_ACTION) return failedText(member);
-  return spokenText(String(reply.body ?? ""));
+  const pdfs = attachedPdfNames(reply.mediaUrl);
+  return `${spokenText(String(reply.body ?? ""))}${pdfs.length ? `\n\n(The full detail is in ${pdfs.length > 1 ? "PDFs" : "a PDF"} attached to this answer on ${boardName(member)}: ${pdfs.join(", ")}.)` : ""}`;
+}
+
+/** The PDF names in a message's file list (the chat's JSON list of links). */
+export function attachedPdfNames(mediaUrl: unknown): string[] {
+  if (typeof mediaUrl !== "string" || !mediaUrl) return [];
+  try {
+    const urls = JSON.parse(mediaUrl);
+    return Array.isArray(urls) ? urls.filter((url): url is string => typeof url === "string" && /\.pdf($|[?#])/i.test(url))
+      .map((url) => decodeURIComponent(url.split(/[?#]/)[0].split("/").pop() ?? "")).filter(Boolean) : [];
+  } catch { return []; }
 }
 
 /** Chat formatting out, for the voice and the meeting's transcript. */

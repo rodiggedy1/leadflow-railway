@@ -339,16 +339,21 @@ export async function taggablePeople(db: Db, message: ChatRow): Promise<string[]
 /** Posts as Maya (or the board's teammate), like a person's message: same table, same live update and the same phone
  * notification, in the chat the message was written in. */
 export async function postMayaMessage(db: Db, message: ChatRow, body: string, deps: MayaPostDeps, metadata: Record<string, unknown> | null, teammate: Teammate = MAYA_TEAMMATE,
-  options: { quote?: boolean } = {}): Promise<number> {
+  options: { quote?: boolean; mediaUrl?: string | null; channel?: string } = {}): Promise<number> {
   body = realTags(body, await taggablePeople(db, message));
-  // options.quote false: a plain message (no quote of the request), still in the request's thread (owner, 2026-12-19, for
-  // the message after a call: "just be their regular message format").
-  const placement = options.quote === false ? { threadParentId: message.threadParentId ?? null, quote: false }
+  // options.channel: a post on another board when someone asked for it (owner-approved 2026-12-20): a new message in that
+  // board's main chat. options.quote false: a plain message (no quote of the request), still in the request's thread (owner,
+  // 2026-12-19, for the message after a call: "just be their regular message format").
+  const elsewhere = options.channel !== undefined;
+  const placement = elsewhere ? { threadParentId: null, quote: false }
+    : options.quote === false ? { threadParentId: message.threadParentId ?? null, quote: false }
     : replyPlacement(message, message.threadParentId ? 0 : await newerMainMessages(db, message));
-  const channel = teammate.channel;
+  const channel = elsewhere ? options.channel! : teammate.channel;
   const [insert] = await db.insert(opsChatMessages).values({
     channel, authorName: teammate.name, authorRole: "agent", body,
     metadata: metadata ? JSON.stringify(metadata) : null,
+    // PDFs the teammate attached (./documents), in the chat's own file list.
+    ...(options.mediaUrl ? { mediaUrl: options.mediaUrl } : {}),
     threadParentId: placement.threadParentId,
     ...(placement.quote ? { replyToId: message.id, replyToBody: message.body.slice(0, 512), replyToAuthor: message.authorName } : {}),
   });
@@ -397,7 +402,9 @@ export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; af
   /** The steps of a plan the teammate wrote this turn (./plans): posted under their reply, to be OK'd. */
   planProposal?: () => string[] | null;
   /** The plan the teammate finished this turn: its checklist, all ticked, goes under their reply. */
-  finishedPlan?: () => AgentPlan | null };
+  finishedPlan?: () => AgentPlan | null;
+  /** The PDFs the teammate attached this turn (./documents): in the reply's file list. */
+  documents?: () => string | null };
 
 /**
  * Plans (owner-approved 2026-12-19, ./plans): the person who asked answers the plan (their OK, or an answer the teammate
@@ -440,7 +447,7 @@ async function conversationFor(db: Db, message: ChatRow, teammate: Teammate): Pr
  * plan still in progress here). With a plan finished this turn, the reply shows that plan's checklist, all ticked (owner,
  * 2026-12-19: "the after ui should just be the before ui with the boxes with green checks"). */
 async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: string, deps: MayaPostDeps, actions: MayaActionRecord[], proposal: string[] | null,
-  options: { quote?: boolean } = {}, finished: AgentPlan | null = null): Promise<void> {
+  options: { quote?: boolean; mediaUrl?: string | null } = {}, finished: AgentPlan | null = null): Promise<void> {
   const metadata: Record<string, unknown> = actions.length ? { mayaActions: actions } : {};
   if (finished && !proposal) metadata.agentPlanDone = { steps: finished.steps };
   if (!proposal) { await postMayaMessage(db, message, text, deps, Object.keys(metadata).length ? metadata : null, teammate, options); return; }
@@ -496,7 +503,7 @@ async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: Maya
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }
-  await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, {}, tools.finishedPlan?.() ?? null);
+  await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null }, tools.finishedPlan?.() ?? null);
   await after();
   console.info(`${who} answered message ${message.id} in ${Date.now() - startedAt} ms (${result.steps} AI calls, ${result.actions.length} actions, ${result.usage.inputTokens} in / ${result.usage.outputTokens} out tokens)`);
   return "answered";
@@ -526,7 +533,7 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
       await after();
       return "failed";
     }
-    await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false }, tools.finishedPlan?.() ?? null);
+    await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false, mediaUrl: tools.documents?.() ?? null }, tools.finishedPlan?.() ?? null);
     await after();
     return "answered";
   } catch (error) {

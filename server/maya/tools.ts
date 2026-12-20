@@ -44,6 +44,8 @@ import type { startAgentCall } from "./calls";
 import { matchTeams, personNamed, reminderOwnerKey, reminderTime, reminderWhen } from "./remindersAndTeams";
 import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type AgentPlan, type PlanStepStatus } from "./plans";
 import { loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
+import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
+import { documentsMedia, MAX_DOCUMENTS_PER_MESSAGE, storeDocument, type DocumentStore, type StoredDocument } from "./documents";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -152,7 +154,39 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         duty: string("With add: the duty, for example \"Every job tomorrow has a team\"."),
         number: integer("With remove: the duty's number in your list (1 is the first)."),
       }, required: ["action"] } },
+    // Long write-ups as PDFs (owner-approved 2026-12-20: "they can intro and give the summary but when it comes to these
+    // long details they should probably create a pdf"); the AI decides when.
+    { name: "attach_document", description: `Attach a PDF to your reply with the full detail, when what you have to give is long: a list of customers, leads, cleanings, phones or times, or anything someone would have to scroll through in the chat. Then keep your reply short, like a person would: the gist (how many, what matters most, what needs doing) and that the full detail is in the PDF. At most ${MAX_DOCUMENTS_PER_MESSAGE} per reply.`,
+      input_schema: { type: "object", properties: {
+        title: string("The PDF's title, for example \"Lead calls due, Dec 20\"."),
+        text: string("The full detail. Plain text with line breaks; short headings and dashes for list lines are fine."),
+      }, required: ["title", "text"] } },
+    // Posting on a board (owner-approved 2026-12-20: "i can tell them to post something in the sales board and they get it").
+    { name: "post_on_board", description: `Post a message from you on one of the team's boards, only when someone asked you to post, share or put something there. It is a new message in that board's main chat, with a PDF of the full detail if you give documentTitle and documentText. The boards and their AI teammates: ${boardDirectory()}. People name a board loosely ("the sales board", "HR", "Rafael's board"); "the board" on its own usually means the board you're on, or the one the conversation is about. If it could be two boards, ask. To answer in this chat, just reply: don't use this tool for that.`,
+      input_schema: { type: "object", properties: {
+        board: { type: "string", enum: boardLabels(), description: "The board to post on." },
+        text: string("The message, short like a chat message."),
+        documentTitle: string("Optional: the title of a PDF with the full detail."),
+        documentText: string("Optional: the PDF's full text."),
+      }, required: ["board", "text"] } },
   ];
+}
+
+const COMMAND_LABEL = "Command Chat";
+/** Every board's name, as people see it in the sidebar (Command Chat first). */
+export function boardLabels(): string[] {
+  return [COMMAND_LABEL, ...Object.values(BOARD_TEAM_ROSTER).map((board) => board.label)];
+}
+/** The boards with their AI teammates, for the AI to know who is where. */
+export function boardDirectory(): string {
+  return [`${COMMAND_LABEL} (Maya)`, ...Object.values(BOARD_TEAM_ROSTER).map((board) => `${board.label} (${board.team.map((mate) => mate.name).join(", ")})`)].join("; ");
+}
+/** A board's chat channel from its name ("Sales" → sales), or null. */
+export function boardChannel(label: string): string | null {
+  const wanted = label.trim().toLowerCase();
+  if (wanted === COMMAND_LABEL.toLowerCase()) return "command";
+  const found = Object.entries(BOARD_TEAM_ROSTER).find(([key, board]) => board.label.toLowerCase() === wanted || key === wanted);
+  return found ? found[0] : null;
 }
 
 const errorOf = (error: unknown) => error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300);
@@ -169,6 +203,8 @@ export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "na
   calls?: Partial<Parameters<typeof startAgentCall>[4]>;
   /** Wakes the teammate after a call in a running plan, with what happened (./chat continueAfterCall). */
   continueAfterCall?: (note: string) => Promise<void>;
+  /** Tests only: where PDFs are made and stored (./documents; the chat's file storage otherwise). */
+  document?: DocumentStore;
 };
 
 /** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
@@ -180,7 +216,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -203,6 +239,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const teammateName = deps.teammate?.name ?? MAYA_ACTOR.name;
   const planPlace = { channel: deps.teammate?.channel ?? "command", threadParentId: message.threadParentId ?? null };
   const broadcast = (event: string, data: Record<string, unknown>) => { try { deps.post?.broadcast(event, data); } catch { /* refresh only */ } };
+  /** PDFs attached to this reply (./documents). */
+  const attached: StoredDocument[] = [];
+  const makeDocument = async (title: string, body: string) => {
+    const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(new Date(now()));
+    return (deps.document ?? storeDocument)(title.slice(0, 120), body, `${teammateName} · ${place} · ${day}`);
+  };
 
   async function phoneOf(raw: unknown): Promise<string | null> {
     const { normalizePhone } = await import("../utils/phone");
@@ -595,12 +637,38 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return done(name, { saved: true, duties: list, updatesFor: saved.agent.forPerson, checkedEveryMorningAt: `${MORNING_TIME_LABEL} New York time` },
           action === "add" ? `Added to my morning duties: "${text(input.duty).slice(0, 160)}"` : `Removed duty ${input.number} from my morning duties`);
       }
+      case "attach_document": {
+        const title = text(input.title);
+        const body = text(input.text);
+        if (!title || !body) return { output: { error: "Give the PDF a title and its text." } };
+        if (attached.length >= MAX_DOCUMENTS_PER_MESSAGE) return { output: { error: `You already attached ${MAX_DOCUMENTS_PER_MESSAGE} PDFs to this reply.` } };
+        const document = await makeDocument(title, body);
+        attached.push(document);
+        return { output: { attached: document.name, next: "It is attached to your reply. Keep your reply short: the gist, and that the full detail is in the PDF." } };
+      }
+      case "post_on_board": {
+        const channel = boardChannel(text(input.board));
+        if (!channel) return { output: { error: `There's no board called "${text(input.board)}". The boards: ${boardLabels().join(", ")}.` } };
+        const body = text(input.text);
+        if (!body) return { output: { error: "Write the message to post." } };
+        if (!deps.post) return { output: { error: "Posting on a board isn't available here." } };
+        const docTitle = text(input.documentTitle);
+        const docText = text(input.documentText);
+        const document = docTitle && docText ? await makeDocument(docTitle, docText) : null;
+        const label = boardLabels().find((one) => boardChannel(one) === channel)!;
+        const { postMayaMessage } = await import("./chat");
+        const me = { name: teammateName, role: "", channel: planPlace.channel, place };
+        const id = await postMayaMessage(db, message, body.slice(0, 4000), deps.post, null, me, { channel, mediaUrl: document ? documentsMedia([document]) : null });
+        return done(name, { posted: true, board: label, messageId: id, ...(document ? { attached: document.name } : {}) },
+          `Posted on ${label === COMMAND_LABEL ? label : `the ${label} board`}${document ? ` with ${document.name}` : ""}`);
+      }
       default:
         return { output: { error: `Unknown tool ${name}.` } };
     }
   };
 
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check"];
+  // attach_document only adds a PDF to the reply, so it is not an action either.
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "attach_document"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // Listing their morning duties is a lookup; adding or removing one is a change.
@@ -620,5 +688,5 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     }
   };
   const afterReply = async () => { for (const call of queuedCalls.splice(0)) await call(); };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished };
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached) };
 }

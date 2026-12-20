@@ -126,7 +126,7 @@ export function buildInvoiceEmail(invoice: PayableInvoice, recipient: string, ur
 
 /** StandardFonts uses WinAnsi, not full Unicode. Preserve supported glyphs, transliterate
  * unsupported Latin glyphs where possible, and visibly replace unsupported runs. */
-function printable(text: string, font: PDFFont): string {
+export function printable(text: string, font: PDFFont): string {
   const supported = new Set(font.getCharacterSet());
   const aliases: Record<string, string> = { "Ł": "L", "ł": "l", "Đ": "D", "đ": "d", "ı": "i", "−": "-", "ﬁ": "fi", "ﬂ": "fl" };
   let missing = false;

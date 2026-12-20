@@ -22,6 +22,7 @@ import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { morningSpeech } from "../../shared/morningVoice";
 import { MAYA_TEAMMATE, postMayaMessage, realTags, runMayaTurn, taggablePeople, type ChatRow, type MayaClient, type MayaPostDeps, type MayaTools, type Teammate } from "./chat";
 import { activePlanFor, cleanSteps, newPlan, planBody, savePlan } from "./plans";
+import { documentsMedia, type DocumentStore, type StoredDocument } from "./documents";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -245,7 +246,7 @@ export const MORNING_REPORT_TOOL: Anthropic.Tool = {
         ok: { type: "boolean", description: "true when it's fine, false when it needs attention." },
         note: { type: "string", description: "Optional details, for example \"Casey Lark 10:00 AM · Dana Reyes 1:00 PM\"." },
       }, required: ["text", "ok"] } },
-      details: { type: "string", description: "Your full write-up, shown in your chat under the list: what you found for each duty in full detail, the way you'd answer if they asked you in the chat (customer names, phones, times, teams, what was said, and what needs doing). Plain text with line breaks; short headings and dashes are fine." },
+      details: { type: "string", description: "Your full write-up, attached to your chat post as a PDF (the post itself shows your intro and the list): what you found for each duty in full detail, the way you'd answer if they asked you in the chat (customer names, phones, times, teams, what was said, and what needs doing). Plain text with line breaks; short headings and dashes are fine." },
       fixSteps: { type: "array", items: { type: "string" }, description: "Only when something needs fixing and you can do it with your tools once they OK it: the steps, one short line each. Leave out otherwise." },
       fixQuestion: { type: "string", description: "With fixSteps: one line asking for the OK, for example \"Want me to handle these two? OK to go ahead?\"." },
     },
@@ -283,6 +284,12 @@ export function cleanReport(input: Record<string, unknown>): { ok: true; report:
   return { ok: true, report: { status, title, intro, spoken, checks, details: clip(input.details, MORNING_DETAILS_MAX), fixSteps, fixQuestion: clip(input.fixQuestion, 300) || "OK to go ahead?" } };
 }
 
+/** The PDF's text: the checks, then the write-up. */
+export function writeUpText(report: Pick<MorningReport, "intro" | "checks" | "details">): string {
+  const checks = report.checks.map((check) => `- ${check.ok ? "On track" : "Needs attention"}: ${check.text}${check.note ? ` (${check.note})` : ""}`);
+  return [report.intro, "", "CHECKS:", ...checks, "", "FULL WRITE-UP:", report.details ?? ""].join("\n");
+}
+
 /** The chat post's text (the message body; the board shows the same list from the metadata). */
 export function reportBody(report: Pick<MorningReport, "intro" | "checks" | "details">): string {
   const list = `${report.intro}\n\n${report.checks.map((check) => `${check.ok ? "✅" : "⚠️"} ${check.text}${check.note ? ` (${check.note})` : ""}`).join("\n")}`;
@@ -300,7 +307,7 @@ export function dutiesInstructions(agent: DutyAgent | null | undefined): string 
     `${agent.forPerson} made you responsible for these. You check them every morning at ${MORNING_TIME_LABEL} (New York time) and post your update in this chat:`,
     ...agent.duties.map((duty, index) => `${index + 1}. ${duty.text}`),
     "Anyone can ask you about any of these at any time: check it now with your lookups and answer with the details.",
-    "When someone asks for your summary, update or check-in, check every duty now with your lookups (only look things up for this: don't change, book or send anything) and reply with your full write-up, the same as your morning update: what you found for each duty, with the names, phones, times and teams, and what needs doing. If something needs fixing and you can do it with your tools, offer the steps with plan_steps for their OK.",
+    "When someone asks for your summary, update or check-in, check every duty now with your lookups (only look things up for this: don't change, book or send anything) and reply the same way as your morning update: a short summary in the chat (for each duty, what needs attention and how many), and your full write-up, with the names, phones, times and teams and what needs doing, as a PDF with attach_document. If something needs fixing and you can do it with your tools, offer the steps with plan_steps for their OK.",
   ].join("\n");
 }
 
@@ -319,7 +326,7 @@ export function morningRequest(agent: DutyAgent, nowMs: number): string {
     ...agent.duties.map((duty, index) => `${index + 1}. ${duty.text}`),
     "",
     "Check each one now with your lookups. Only look things up: don't change, book or send anything in this check.",
-    `Then call morning_report once with what you found, with your full write-up in details (every finding with its names, phones, times and teams, and what needs doing). It is posted in your chat for ${agent.forPerson} and spoken on Home. If something needs fixing and you can fix it with your tools, put the steps in fixSteps: they are shown as your plan and you do them once ${agent.forPerson} OKs it.`,
+    `Then call morning_report once with what you found, with your full write-up in details (every finding with its names, phones, times and teams, and what needs doing). It is posted in your chat for ${agent.forPerson} (the write-up as an attached PDF) and spoken on Home. If something needs fixing and you can fix it with your tools, put the steps in fixSteps: they are shown as your plan and you do them once ${agent.forPerson} OKs it.`,
     "If you can't check a duty with your lookups, say so in its check line (ok false) and what you'd need.",
   ].join("\n");
 }
@@ -378,6 +385,8 @@ export async function elevenLabsSpeech(text: string, voiceId: string, options: {
 }
 
 export type MorningDeps = MayaPostDeps & {
+  /** Makes the write-up's PDF and stores it (./documents); without it, or if it fails, the write-up shows in the post. */
+  document?: DocumentStore;
   switchOn(): Promise<boolean>;
   client(): MayaClient | null;
   model: string;
@@ -433,7 +442,20 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
     status: sent.status, title: sent.title, intro: realTags(sent.intro, people), spoken: sent.spoken, checks: sent.checks,
     ...(sent.details ? { details: realTags(sent.details, people) } : {}),
     audioUrl: audio?.url ?? null, seconds: audio?.seconds ?? null, at: now(), introduced: true };
-  const messageId = await postMayaMessage(db, message, reportBody(full), deps, { agentMorning: full }, teammate, { quote: false });
+  // The write-up as a PDF attached to the post (owner-approved 2026-12-20: "kill these long messages"): the post shows the
+  // intro and the list, and the PDF has the detail. The message text keeps the whole write-up, so the teammate still reads it
+  // when someone replies in the thread. If the PDF can't be made, the post shows the write-up as before.
+  let pdf: StoredDocument | null = null;
+  if (full.details && deps.document) {
+    try {
+      pdf = await deps.document(`${teammate.name} morning report, ${longDay(now())}`, writeUpText(full), `${teammate.name} · ${teammate.role} · ${teammate.place}`);
+    } catch (error) {
+      console.warn(`${who} write-up PDF not made:`, error instanceof Error ? error.message : error);
+    }
+  }
+  const { details: _shownDetails, ...withoutDetails } = full;
+  const shown = pdf ? { ...withoutDetails, detailsPdf: pdf.name } : full;
+  const messageId = await postMayaMessage(db, message, reportBody(full), deps, { agentMorning: shown }, teammate, { quote: false, mediaUrl: pdf ? documentsMedia([pdf]) : null });
   if (sent.fixSteps) {
     const older = await activePlanFor(db, { channel: teammate.channel, threadParentId: null }, teammate.name).catch(() => null);
     if (older) await savePlan(db, older.row, { ...older.plan, state: "replaced" }, deps.broadcast).catch(() => undefined);
