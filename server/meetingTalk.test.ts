@@ -242,6 +242,21 @@ describe("updates keep playing with the mic on", () => {
       expect(prompt).toContain("When Jo Park hands the floor to someone or moves the meeting along, in whatever words, call move_meeting and say nothing at all");
       expect(prompt).toContain('A "Meeting note" says whose recorded update is playing');
       expect(prompt).not.toContain("only moving the meeting along");
+      // Owner, 2026-12-20: "when i call people they start with morning rohan instead of knowing it is their turn".
+      expect(prompt).toContain('Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let\'s hear from Diego"), means playing their update: call move_meeting with their first name yourself, whoever you are, and don\'t transfer.');
+      expect(prompt).toContain("If you were just handed this call and Jo Park's last words called on you to speak or give your update, call move_meeting with your own name at once and say nothing: no greeting");
+      expect(prompt).toContain('Use "carry_on" only when Jo Park asks for the update that was paused to continue, never when Jo Park names a teammate.');
+      expect(prompt).toContain("This rule comes before every other rule here: when Jo Park calls on someone, it is their turn.");
+      expect(prompt).toContain("transfer to them without saying anything when Jo Park next asks a question; if Jo Park calls on someone to speak instead, call move_meeting with that name.");
+      expect(prompt).toContain("never greet Jo Park or say good morning");
+      expect(prompt).toContain("If Jo Park asks someone else in the meeting a question or request about work by name, transfer to them");
+      expect(tool.function.description).toContain("Calling on a teammate by name is always this, never a transfer.");
+      expect(tool.function.parameters.properties.to.description).toContain('"carry_on" to carry on with the update that was playing (only when asked to continue it, never when a teammate is named)');
+      for (const destination of member.assistantDestinations) {
+        expect(destination.description).toContain(`Transfer when Jo Park asks ${destination.assistantName}`);
+        expect(destination.description).toContain("a question or request about work. Not when Jo Park calls on");
+        expect(destination.description).toContain("call move_meeting with their name for that.");
+      }
     }
     expect(meetingKeywords({ members: [{ name: "Zuri" }, { name: "Kai O'Neil" }, { name: "Zuri" }] as any })).toEqual(["Zuri", "Kai"]);
   });

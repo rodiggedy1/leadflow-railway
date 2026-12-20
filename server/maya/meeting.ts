@@ -145,14 +145,14 @@ export function meetingKeywords(pass: Pick<MeetingPass, "members">): string[] {
 
 /** What move_meeting is for: the AI decides from what the person says, in any words. */
 export function moveDescription(pass: Pick<MeetingPass, "person">): string {
-  return `Use when ${pass.person} hands the floor to someone or moves the meeting along, in any words: calling on a teammate to give their update, asking for the next person, or asking for the update that was playing to carry on. Not for questions or requests about work.`;
+  return `Use when ${pass.person} hands the floor to someone or moves the meeting along, in any words: calling on a teammate to give their update, asking for the next person, or asking for the update that was playing to carry on. Calling on a teammate by name is always this, never a transfer. Not for questions or requests about work.`;
 }
 
 export function moveParameters(pass: Pick<MeetingPass, "members">): Record<string, unknown> {
   const names = pass.members.map((member) => `${member.name} (${member.role})`).join(", ");
   return {
     type: "object",
-    properties: { to: { type: "string", description: `"next" for the next person, "carry_on" to carry on with the update that was playing, or the first name of the teammate to hear from: ${names}. For a team or a job, give that teammate's name.` } },
+    properties: { to: { type: "string", description: `"next" for the next person, "carry_on" to carry on with the update that was playing (only when asked to continue it, never when a teammate is named), or the first name of the teammate to hear from: ${names}. For a team or a job, give that teammate's name.` } },
     required: ["to"],
   };
 }
@@ -176,8 +176,14 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     // Owner-approved 2026-12-20: "they should at least offer something if it's within their capability".
     `- When you talk about a problem you could fix with your tools on your board, offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?". Answers from your board often end with such an offer: say it. When ${pass.person} says yes, call ${MEETING_TOOL_NAME} with their yes and what it's for. Never do it without their yes, and don't offer again what they turned down.`,
     `- When ${pass.person} hands the floor to someone or moves the meeting along, in whatever words, call ${MEETING_MOVE_TOOL_NAME} and say nothing at all: the recording plays by itself.`,
-    `- If ${pass.person} asks someone else in the meeting a question by name, transfer to them right away without saying anything.`,
-    `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next speaks.`,
+    // Owner-approved 2026-12-20 ("when i call people they start with morning rohan instead of knowing it is their turn"):
+    // calling on someone is always move_meeting, never a transfer; no greetings; carry_on never when a name is called.
+    `- Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let's hear from Diego"), means playing their update: call ${MEETING_MOVE_TOOL_NAME} with their first name yourself, whoever you are, and don't transfer. If it's you being called on, call ${MEETING_MOVE_TOOL_NAME} with your own name. This rule comes before every other rule here: when ${pass.person} calls on someone, it is their turn.`,
+    `- If you were just handed this call and ${pass.person}'s last words called on you to speak or give your update, call ${MEETING_MOVE_TOOL_NAME} with your own name at once and say nothing: no greeting, no "good morning".`,
+    `- Use "carry_on" only when ${pass.person} asks for the update that was paused to continue, never when ${pass.person} names a teammate.`,
+    `- The meeting is already under way: never greet ${pass.person} or say good morning; go straight to the point.`,
+    `- If ${pass.person} asks someone else in the meeting a question or request about work by name, transfer to them right away without saying anything.`,
+    `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next asks a question; if ${pass.person} calls on someone to speak instead, call ${MEETING_MOVE_TOOL_NAME} with that name.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
     // Owner, 2026-12-20: the team was saying "Dec 19" and 24-hour times.
     `- Say dates and times the way people say them out loud ("December 19th", "Tuesday the 22nd", "8:30 in the morning", "2 in the afternoon"), never short month names like "Dec", 24-hour times like "14:00" or dates written in numbers.`,
@@ -241,7 +247,7 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
         },
         assistantDestinations: pass.members.filter((other) => other.key !== member.key).map((other) => ({
           type: "assistant", assistantName: other.name, message: "", transferMode: "swap-system-message-in-history",
-          description: `Transfer when ${pass.person} speaks to ${other.name} (${other.role}).`,
+          description: `Transfer when ${pass.person} asks ${other.name} (${other.role}) a question or request about work. Not when ${pass.person} calls on ${other.name} to speak or give their update: call ${MEETING_MOVE_TOOL_NAME} with their name for that.`,
         })),
       };
     }),
