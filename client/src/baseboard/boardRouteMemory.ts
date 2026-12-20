@@ -8,7 +8,7 @@ const STORAGE_KEY = "bb-board-routes-v1";
 /** How many cards' sorting are kept (newest first). Enough for every board's feed. */
 export const REMEMBERED_ROUTES = 1_500;
 
-type Kept = Record<string, { board: string; unsorted: boolean }>;
+type Kept = Record<string, { board: string; unsorted: boolean; alsoOn?: string[] }>;
 let memory: Kept | null = null;
 
 function load(): Kept {
@@ -32,7 +32,7 @@ export function keepOnlyBoards(refs: Readonly<Record<string, FeedRoute>>, previo
   const merged: Kept = { ...previous };
   for (const [key, route] of Object.entries(refs)) {
     if (!route || typeof route.board !== "string") continue;
-    merged[key] = { board: route.board, unsorted: Boolean(route.unsorted) };
+    merged[key] = { board: route.board, unsorted: Boolean(route.unsorted), ...(route.alsoOn?.length ? { alsoOn: route.alsoOn.filter((board) => typeof board === "string") } : {}) };
   }
   const kept: Kept = {};
   for (const key of newestFirst(Object.keys(merged)).slice(0, limit)) kept[key] = merged[key];
@@ -50,7 +50,7 @@ export function rememberedBoardRoutes(): FeedRoutes | null {
   const keys = Object.keys(kept);
   if (!keys.length) return null;
   const routes: Record<string, FeedRoute> = {};
-  for (const key of keys) routes[key] = { board: kept[key].board, key: null, escalation: null, unsorted: kept[key].unsorted };
+  for (const key of keys) routes[key] = { board: kept[key].board, key: null, escalation: null, unsorted: kept[key].unsorted, ...(Array.isArray(kept[key].alsoOn) ? { alsoOn: kept[key].alsoOn } : {}) };
   return routes;
 }
 

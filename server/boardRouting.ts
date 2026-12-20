@@ -19,6 +19,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { opsChatMessages } from "../drizzle/schema";
 import { NATIVE_VISIT_TEAM_ONLY_FROM } from "./cleanerPortalOwnership";
+import { CLAUDE_CUSTOMER_TASK_ACTION, isPaymentRecoveryTask } from "../shared/claudeCustomerTasks";
 
 export const COMMAND_BOARD = "command" as const;
 export const SAME_DAY_BOARD = "same-day-operations" as const;
@@ -265,7 +266,27 @@ export type RouteEntry = {
   key: string | null;
   escalation: { by: string | null; reason: string | null; atMs: number } | null;
   unsorted: boolean;
+  /** Other boards that also show this card (a declined payment also shows on Payments). */
+  alsoOn?: string[];
 };
+
+/**
+ * Declined payments (owner, 2026-12-20: the Payment declined card for a customer with a cleaning today was only on Same
+ * day operations). The card and its task always show on Payments; while the conversation is on Same day operations
+ * (a cleaning today) or raised to Command Chat, they show there too. The declined card itself (the one with Retry and
+ * the card link) also always shows on Command Chat (owner, 2026-12-20); its task does not.
+ */
+export const PAYMENTS_BOARD = "payments" as const;
+export function isPaymentCard(card: { quickAction: string | null; metadata: string | null }): boolean {
+  if (card.quickAction === "payment_recovery") return true;
+  if (card.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION || !card.metadata) return false;
+  try { return isPaymentRecoveryTask((JSON.parse(card.metadata) as { task?: Record<string, unknown> })?.task ?? null); } catch { return false; }
+}
+export function paymentRoute(entry: RouteEntry, chargeCard = false): RouteEntry {
+  const board = entry.board === COMMAND_BOARD || entry.board === SAME_DAY_BOARD ? entry.board : PAYMENTS_BOARD;
+  const alsoOn = [PAYMENTS_BOARD, ...(chargeCard ? [COMMAND_BOARD] : [])].filter((other) => other !== board);
+  return alsoOn.length ? { ...entry, board, alsoOn } : { ...entry, board };
+}
 
 type FeedCard = { id: number; quickAction: string | null; metadata: string | null; sessionId: number | null; authorName: string; authorRole: string; body: string; atMs: number };
 
@@ -325,7 +346,7 @@ export async function routeFeed(db: any, input: { messageIds: readonly number[];
   }
 
   // Everything known about each conversation in this feed.
-  type Convo = { newestAtMs: number; hint: RouteBoard | null; escalation: { atMs: number; by: string; reason: string | null } | null; cardBodies: string[]; isTeamEvent: boolean };
+  type Convo = { newestAtMs: number; hint: RouteBoard | null; escalation: { atMs: number; by: string; reason: string | null } | null; cardBodies: SortCard[]; isTeamEvent: boolean };
   const convos = new Map<string, Convo>();
   const convo = (key: string) => { let found = convos.get(key); if (!found) { found = { newestAtMs: 0, hint: null, escalation: null, cardBodies: [], isTeamEvent: false }; convos.set(key, found); } return found; };
   for (const card of [...cards].sort((a, b) => a.atMs - b.atMs)) {
@@ -336,7 +357,7 @@ export async function routeFeed(db: any, input: { messageIds: readonly number[];
     const hint = card.quickAction ? CARD_BOARD_HINTS[card.quickAction] ?? null : null;
     if (hint && isSortableBoard(hint)) entry.hint = hint;
     if (card.quickAction && ESCALATION_CARD_ACTIONS.has(card.quickAction)) entry.escalation = { atMs: card.atMs, by: card.authorName || "Ops Bot", reason: clip(card.body, 255) };
-    entry.cardBodies.push(clip(card.body, 300) ?? "");
+    entry.cardBodies.push({ atMs: card.atMs, text: clip(card.body, 300) ?? "" });
   }
   for (const sessionId of teamSessionIds) {
     const key = sessionPhone.get(sessionId);
@@ -371,7 +392,9 @@ export async function routeFeed(db: any, input: { messageIds: readonly number[];
       await openEscalation(db, key, { atMs: signal.atMs, by: signal.by, reason: signal.reason }, now);
       rows.set(key, { ...row, escalatedAtMs: signal.atMs, escalatedBy: clip(signal.by, 64), escalationReason: signal.reason, resolvedAtMs: null, resolvedBy: null });
     }
-    if (needsSorting(rows.get(key)!, entry.newestAtMs)) queueSort({ key, itemAtMs: Math.max(entry.newestAtMs, row.lastItemAtMs), cardBodies: entry.cardBodies.slice(-3),
+    const current = rows.get(key)!;
+    if (needsSorting(current, entry.newestAtMs)) queueSort({ key, itemAtMs: Math.max(entry.newestAtMs, row.lastItemAtMs), cardBodies: entry.cardBodies.slice(-3),
+      ...sortContext(current),
       isCleaner: today.cleaners.has(key) || entry.isTeamEvent });
   }
   void drainSortQueue(db);
@@ -390,7 +413,10 @@ export async function routeFeed(db: any, input: { messageIds: readonly number[];
     // A lockout (owner-approved 2026-12-18) is always a same-day problem, even when the job isn't a LeadFlow one; while it
     // is raised (escalated) it shows in Command Chat like any escalation, and goes back to Same Day Operations when resolved.
     if (key && card.quickAction === "lockout_case") { const entry = entryFor(key, SAME_DAY_BOARD); refs[`m:${card.id}`] = entry.escalation ? entry : { ...entry, board: SAME_DAY_BOARD }; continue; }
+    const chargeCard = card.quickAction === "payment_recovery";
+    if (key && isPaymentCard(card)) { refs[`m:${card.id}`] = paymentRoute(entryFor(key, PAYMENTS_BOARD), chargeCard); continue; }
     if (key) { refs[`m:${card.id}`] = entryFor(key, "schedule"); continue; }
+    if (isPaymentCard(card)) { refs[`m:${card.id}`] = paymentRoute({ board: PAYMENTS_BOARD, key: null, escalation: null, unsorted: false }, chargeCard); continue; }
     const hint = card.quickAction ? CARD_BOARD_HINTS[card.quickAction] : undefined;
     // Staff messages and team-status posts are the management conversation; unknown system cards stay there too.
     refs[`m:${card.id}`] = { board: hint ?? COMMAND_BOARD, key: null, escalation: null, unsorted: false };
@@ -441,7 +467,37 @@ export async function resolveConversation(db: any, key: string, by: string, boar
 
 // ── The AI sort (after the answer, never blocking) ───────────────────────────────────────────────────────────────────
 
-type SortJob = { key: string; itemAtMs: number; cardBodies: string[]; isCleaner: boolean };
+type SortCard = { atMs: number; text: string };
+type SortJob = {
+  key: string; itemAtMs: number; cardBodies: SortCard[]; isCleaner: boolean;
+  /** Messages after this were not seen at the last sort (0: never sorted by the AI or staff). */
+  newSinceMs: number;
+  /** The last time a manager resolved this conversation, and what it was raised for. */
+  resolved: { atMs: number; by: string | null; reason: string | null } | null;
+};
+
+/**
+ * What the sorter is told besides the messages (owner, 2026-12-20: a heart reaction to today's schedule brought back
+ * yesterday's resolved emergency, because the sorter saw no dates and no sign it was handled).
+ */
+export function sortContext(row: BoardRow): Pick<SortJob, "newSinceMs" | "resolved"> {
+  return {
+    newSinceMs: row.decidedBy === "rules" ? 0 : row.lastItemAtMs,
+    resolved: row.resolvedAtMs ? { atMs: row.resolvedAtMs, by: row.resolvedBy, reason: row.escalationReason } : null,
+  };
+}
+
+/** "Sun, Dec 20, 4:44 AM" (Eastern time). */
+export function sortTime(ms: number): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(ms));
+}
+/** A message's time in ms (some older history entries are in seconds), or 0 when it has none. */
+const historyMs = (value: unknown) => { const n = Number(value); return Number.isFinite(n) && n > 0 ? (n < 1e12 ? n * 1000 : n) : 0; };
+/** One line of the conversation as the sorter reads it: "[Sun, Dec 20, 4:44 AM] NEW Them: …". */
+export function sortLine(atMs: number, newSinceMs: number, text: string): string {
+  const when = atMs > 0 ? `[${sortTime(atMs)}] ` : "";
+  return `${when}${atMs > newSinceMs ? "NEW " : ""}${text}`;
+}
 const pending = new Map<string, SortJob>();
 const inFlight = new Set<string>();
 const retryAfter = new Map<string, number>();
@@ -479,6 +535,8 @@ export const SORT_INSTRUCTIONS = [
   "- outbound-sales (Human resources): job applicants and people asking about working here, hiring and interviews; cleaners' pay, payroll and pay questions. Cleaners' availability and days off stay on schedule.",
   "- office (Quality control): customer complaints and dissatisfaction, poor cleaning quality or missed areas, reclean requests and their follow-ups, negative reviews and low ratings, complaints about a specific cleaning team, damage and service-quality concerns.",
   "Sort by what the latest messages are about. Today's appointments are handled elsewhere automatically; still pick the best board above.",
+  "Each message shows when it was sent (Eastern time). Messages marked NEW arrived since this conversation was last sorted; the others were already seen. Decide needsManagement from the NEW messages and use the earlier ones as background.",
+  "If a manager already resolved an earlier problem in this conversation (shown under \"Already handled\"), it needs management again only when the NEW messages show it is still going on or has come back.",
   "Set confident to false when you cannot tell which board it belongs to.",
   "Set needsManagement to true only for: an emergency (injury, property damage, theft, police, a safety risk), a threat of legal action, a chargeback or a bad public review, the person asking for a manager or the owner, a request for an exception to company policy (a refund or fee waiver outside policy), or a serious complaint that needs oversight. Routine requests are never management.",
   "reason: one short plain sentence (under 15 words) saying why.",
@@ -492,7 +550,7 @@ export function readSortAnswer(value: unknown): SortAnswer | null {
   return { board, needsManagement: record.needsManagement, reason: clip(typeof record.reason === "string" ? record.reason : "", 200) ?? "" };
 }
 
-async function conversationText(db: any, job: SortJob): Promise<string> {
+export async function conversationText(db: any, job: SortJob): Promise<string> {
   const lines: string[] = [];
   if (job.key.startsWith("phone:")) {
     const sessions = rowsOf(await db.execute(sql`SELECT messageHistory FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(job.key).map((v) => sql`${v}`), sql`, `)})
@@ -506,13 +564,14 @@ async function conversationText(db: any, job: SortJob): Promise<string> {
         if (!message || typeof message !== "object") continue;
         const content = clip(typeof message.content === "string" ? message.content : "", 400);
         if (!content) continue;
-        messages.push({ role: message.role === "user" || message.role === "customer" ? "Them" : "Us", content, ts: Number(message.ts ?? 0) });
+        messages.push({ role: message.role === "user" || message.role === "customer" ? "Them" : "Us", content, ts: historyMs(message.ts) });
       }
     }
     messages.sort((a, b) => a.ts - b.ts);
-    for (const message of messages.slice(-8)) lines.push(`${message.role}: ${message.content}`);
+    for (const message of messages.slice(-8)) lines.push(sortLine(message.ts, job.newSinceMs, `${message.role}: ${message.content}`));
   }
-  if (job.cardBodies.length) lines.push("", "Latest staff cards about this conversation:", ...job.cardBodies.map((body) => `- ${body}`));
+  if (job.cardBodies.length) lines.push("", "Latest staff cards about this conversation:", ...job.cardBodies.map((card) => `- ${sortLine(card.atMs, job.newSinceMs, card.text)}`));
+  if (job.resolved) lines.push("", `Already handled: a manager${job.resolved.by ? ` (${job.resolved.by})` : ""} resolved this conversation on ${sortTime(job.resolved.atMs)}${job.resolved.reason ? `. It had been raised for: ${job.resolved.reason}` : "."}`);
   return lines.join("\n").slice(0, 6000);
 }
 
@@ -521,7 +580,7 @@ async function sortOne(db: any, job: SortJob): Promise<void> {
   if (!apiKey) return;
   const customers = await existingCustomers(db, [job.key]);
   const text = await conversationText(db, job);
-  const facts = [`Person: ${job.isCleaner ? "one of our cleaners" : customers.has(job.key) ? "an existing customer" : "not a customer yet"}`,
+  const facts = [`Now: ${sortTime(Date.now())} (Eastern time)`, `Person: ${job.isCleaner ? "one of our cleaners" : customers.has(job.key) ? "an existing customer" : "not a customer yet"}`,
     `Contact: ${job.key.startsWith("email:") ? "email" : "phone (texts and calls)"}`].join("\n");
   const sdk = new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0 });
   const message = await sdk.messages.create({

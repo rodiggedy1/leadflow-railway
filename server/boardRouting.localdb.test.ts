@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { drizzle } from "drizzle-orm/mysql2";
 import { escalateConversation, resetBoardRoutingForTests, resolveConversation, routeFeed } from "./boardRouting";
+import { boardUnreadCounts } from "./boardRooms";
 
 const url = process.env.BOARD_ROUTING_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -140,5 +141,30 @@ run("conversation_boards on a real local TiDB", () => {
     await Promise.all([routeFeed(db, { messageIds: [one], teamSessionIds: [] }, T), routeFeed(db, { messageIds: [one], teamSessionIds: [] }, T)]);
     const [rows]: any = await pool.query("SELECT COUNT(*) AS n FROM conversation_boards WHERE conversationKey = 'phone:+13025550160'");
     expect(Number(rows[0].n)).toBe(1);
+  });
+  // Owner, 2026-12-20: a declined payment for a customer with a cleaning today was only on Same day operations.
+  it("declined payments and their tasks also show on Payments (the Retry card also on Command Chat), and count there", async () => {
+    // An earlier test moved Cal's visit to today; put it back on Sunday (not today).
+    await pool.query("UPDATE leadflow_jobs SET jobDate = '2026-12-20' WHERE customerName = 'Cal Test'");
+    resetBoardRoutingForTests();
+    const identity = { key: "owner@example.com", legacyKey: "owner", agentId: 1, name: "Test Owner", names: ["Test Owner"], canModerate: true } as any;
+    const before = await boardUnreadCounts(db as any, identity, T + 5_000);
+    const today = await card("Ada's pre-authorization was declined", { customerPhone: "+13025550111" }, "payment_recovery", T + 1_000, "LeadFlow");
+    const later = await card("Cal's pre-authorization was declined", { customerPhone: "+13025550113" }, "payment_recovery", T + 2_000, "LeadFlow");
+    const task = await card("Payment declined: Cal Test", { taskId: 1, task: { sourceMessageId: "payment-recovery:1", customerPhone: "+13025550113" } }, "claude_customer_task", T + 3_000, "Instinct");
+    const other = await card("Cal asked about extras", { taskId: 2, task: { sourceMessageId: "sms-1", customerPhone: "+13025550113" } }, "claude_customer_task", T + 4_000, "Instinct");
+    const { refs } = await routeFeed(db, { messageIds: [today, later, task, other], teamSessionIds: [] }, T + 5_000);
+    expect(refs[`m:${today}`]).toMatchObject({ board: "same-day-operations", alsoOn: ["payments", "command"] }); // cleaning today
+    expect(refs[`m:${later}`]).toMatchObject({ board: "payments", alsoOn: ["command"] }); // cleaning on Sunday; the Retry card is also on Command Chat
+    expect(refs[`m:${task}`]).toMatchObject({ board: "payments" });
+    expect(refs[`m:${task}`].alsoOn).toBeUndefined(); // the task is not on Command Chat
+    expect(refs[`m:${other}`]).toMatchObject({ board: "schedule" }); // other tasks unchanged
+    expect(refs[`m:${other}`].alsoOn).toBeUndefined();
+    expect((await boardRow("phone:+13025550113")).board).toBe("schedule"); // the conversation's own board is untouched
+    const after = await boardUnreadCounts(db as any, identity, T + 5_000);
+    expect(after.payments - before.payments).toBe(3);
+    expect(after["same-day-operations"] - before["same-day-operations"]).toBe(1);
+    expect(after.schedule - before.schedule).toBe(1);
+    expect(after.command - before.command).toBe(2); // both Retry cards
   });
 });

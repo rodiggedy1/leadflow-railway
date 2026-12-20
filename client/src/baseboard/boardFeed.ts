@@ -16,6 +16,8 @@ export type FeedRoute = {
   key: string | null;
   escalation: { by: string | null; reason: string | null; atMs: number } | null;
   unsorted: boolean;
+  /** Other boards that also show it (a declined payment also shows on Payments, owner 2026-12-20). */
+  alsoOn?: string[];
 };
 export type FeedRoutes = Record<string, FeedRoute>;
 
@@ -45,7 +47,7 @@ export function boardShowsMessage(boardKey: string, message: FeedMessage, routes
   const route = routes?.[`m:${message.id}`];
   // A raised new-booking notice shows on Command Chat and on Sales (owner, 2026-12-18).
   if (route && boardKey === NEW_BOOKING_BOARD && newBookingNotice(route.escalation?.reason)) return true;
-  if (route) return route.board === boardKey;
+  if (route) return route.board === boardKey || Boolean(route.alsoOn?.includes(boardKey));
   if (boardKey !== COMMAND_BOARD_KEY) return false;
   return routingFailed || !message.quickAction;
 }

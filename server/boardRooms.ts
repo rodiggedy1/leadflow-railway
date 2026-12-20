@@ -116,10 +116,13 @@ export async function boardUnreadCounts(db: Db, identity: ChatIdentity, now = Da
     const { refs } = await routeFeed(db, { messageIds: cards.map((card) => Number(card.id)), teamSessionIds: [] }, now);
     const routed: Record<string, number> = { [COMMAND_CHANNEL]: 0 };
     for (const card of cards) {
-      const board = refs[`m:${Number(card.id)}`]?.board ?? COMMAND_CHANNEL;
-      const start = starts[board];
-      if (!start || !isAfterStart(start, Number(card.id), card.createdAt instanceof Date ? card.createdAt : new Date(card.createdAt))) continue;
-      routed[board] = (routed[board] ?? 0) + 1;
+      const route = refs[`m:${Number(card.id)}`];
+      // A card can also show on other boards (a declined payment also shows on Payments, owner 2026-12-20).
+      for (const board of [route?.board ?? COMMAND_CHANNEL, ...(route?.alsoOn ?? [])]) {
+        const start = starts[board];
+        if (!start || !isAfterStart(start, Number(card.id), card.createdAt instanceof Date ? card.createdAt : new Date(card.createdAt))) continue;
+        routed[board] = (routed[board] ?? 0) + 1;
+      }
     }
     result[COMMAND_CHANNEL] = 0;
     for (const [board, count] of Object.entries(routed)) {

@@ -222,7 +222,8 @@ describe("routing the feed", () => {
     });
     const { refs } = await routeFeed(db, { messageIds: [1, 2, 3, 4, 5, 6, 7, 8], teamSessionIds: [71, 72] }, NOW);
     expect(refs["m:1"]).toMatchObject({ board: "sales", key: "phone:+15555550101", escalation: null, unsorted: false });
-    expect(refs["m:2"]).toMatchObject({ board: "renewals", key: "phone:+15555550102" });
+    // A declined payment shows on Payments (owner, 2026-12-20); the conversation's saved board stays Renewals (checked below).
+    expect(refs["m:2"]).toMatchObject({ board: "payments", key: "phone:+15555550102" });
     expect(refs["m:3"]).toEqual({ board: "command", key: null, escalation: null, unsorted: false });
     expect(refs["m:4"]).toEqual({ board: "command", key: null, escalation: null, unsorted: false });
     expect(refs["m:5"]).toEqual({ board: "schedule", key: null, escalation: null, unsorted: false });
