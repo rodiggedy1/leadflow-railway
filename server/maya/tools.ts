@@ -24,6 +24,9 @@
  *   morning and reported in its chat and out loud on Home.
  * - team call-outs (owner-approved 2026-12-20, every agent): team_availability reads the list behind Command Chat's
  *   team-availability alert (listTeamAvailabilityNotes): cleaners' texts about being off, available or starting late. Read-only.
+ * - payments check (owner-approved 2026-12-20, every agent, ./paymentsCheck): card holds today, uncharged cleanings of the
+ *   two days before, declined payments today/tomorrow, missing or expiring cards tomorrow, and charge discrepancies of the
+ *   last 3 days, from LeadFlow's own records. Read-only: never calls Stripe, never holds, charges or texts.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
@@ -103,6 +106,9 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       }, required: ["text"] } },
     { name: "team_availability", description: "Cleaners calling out: what our cleaners texted the office in the last 14 days about being off (today or later), available again, or only able to start at a certain time, newest first. It is the same list as the team-availability alert at the top of Command Chat: who, when, what they said, what LeadFlow did or staff still need to do (for example cleanings to move), and whether staff still need to act. Read-only.",
       input_schema: { type: "object", properties: {} } },
+    { name: "payments_check", description: "Check payments, from LeadFlow's own payment records (not Stripe; read-only: it never holds, charges or texts). Checks: card_holds (today's card appointments without a successful hold or charge), uncharged (completed cleanings of the two days before today that weren't charged; a day with more than 3 isn't listed and means the whole day wasn't charged), declined (today's and tomorrow's appointments whose payment was declined: customer, amount, how long outstanding), missing_cards (tomorrow's card appointments without a usable card, or a card that expires before the cleaning), discrepancies (charges of the last 3 days: two charges for one appointment, the same customer charged the same amount twice within 24 hours, a charge different from the appointment's price, more collected than the price). Leave checks empty for all five. Customers still billed through Launch27 are charged in Launch27 and only counted.",
+      input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["card_holds", "uncharged", "declined", "missing_cards", "discrepancies"] },
+        description: "Which checks to run. Empty or left out: all five." } } } },
     { name: "find_team", description: "Find a cleaning team by name. People often say just the name (\"Alba\" means \"Team Alba\"). Returns each matching active team with its phone and language. Leave name empty to list every team. To find the team on a customer's cleaning, use upcoming_visits (or schedule_for_day) instead: each cleaning shows its team.",
       input_schema: { type: "object", properties: { name: string("The team's name, or part of it (with or without \"Team\").") } } },
     { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation.",
@@ -484,6 +490,11 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         }));
         return { output: { notes, total: notes.length, covers: "the last 14 days" } };
       }
+      case "payments_check": {
+        const { paymentsCheck, PAYMENT_CHECKS } = await import("./paymentsCheck");
+        const checks = (Array.isArray(input.checks) ? input.checks : []).filter((check): check is typeof PAYMENT_CHECKS[number] => (PAYMENT_CHECKS as readonly unknown[]).includes(check));
+        return { output: await paymentsCheck(db, now(), checks) };
+      }
       case "find_team": {
         const teams = matchTeams(await teamsWithLanguage(), text(input.name));
         return { output: { teams, total: teams.length } };
@@ -555,7 +566,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     }
   };
 
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability"];
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // Listing their morning duties is a lookup; adding or removing one is a change.
