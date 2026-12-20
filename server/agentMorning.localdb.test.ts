@@ -155,8 +155,12 @@ run("morning update on a real local TiDB", () => {
     expect(planFromMetadata(planRow.metadata)).toMatchObject({ state: "awaiting_ok", requester: "Rohan Gilkes", requestId: mayaReport.id, intro: "Want me to handle these two, @Rohan Gilkes?",
       steps: [{ text: "Text Team Alba to take Casey Lark at 10 AM", status: "todo" }, { text: "Remind @Rohan at 4 PM to check Dana Reyes", status: "todo" }] });
     // Felix's voice failed: the update is still posted, with no clip (Home reads it with the browser voice).
+    // The offered fix is kept with the update, so the meeting voice knows it (owner-approved 2026-12-20).
+    expect(reportFromMetadata(mayaReport.metadata).offer).toEqual({ question: "Want me to handle these two, @Rohan?",
+      steps: ["Text Team Alba to take Casey Lark at 10 AM", "Remind @Rohan at 4 PM to check Dana Reyes"] });
     const felixReport = posted.find((m) => m.channel === "same-day-operations" && reportFromMetadata(m.metadata));
     expect(reportFromMetadata(felixReport.metadata)).toMatchObject({ name: "Felix", status: "on_track", audioUrl: null, seconds: null, forPerson: "Jo Park" });
+    expect(reportFromMetadata(felixReport.metadata).offer).toBeUndefined();
     expect(spoken.map((item) => item.name).sort()).toEqual(["Felix", "Maya", "Maya"]);
     // Maya's opening: told every update in page order, only her one tool, then recorded in her voice and kept with the run.
     const openingCall = aiCalls.find((call) => JSON.stringify(call.messages[0]).includes("opening the morning meeting"));

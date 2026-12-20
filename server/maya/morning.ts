@@ -47,6 +47,8 @@ export type MorningReport = {
   status: "needs_attention" | "on_track"; title: string; intro: string; spoken: string; checks: MorningCheck[];
   /** The full write-up under the list (owner-approved 2026-12-20); older updates have none. */
   details?: string;
+  /** The fix they offered with the update (owner-approved 2026-12-20), so the meeting voice knows it; older updates have none. */
+  offer?: { question: string; steps: string[] };
   /** The clip says who they are first and signs off last (owner-approved 2026-12-20, shared/morningVoice); older clips don't. */
   introduced?: boolean;
   audioUrl: string | null; seconds: number | null; at: number;
@@ -240,7 +242,7 @@ export const MORNING_REPORT_TOOL: Anthropic.Tool = {
       status: { type: "string", enum: ["needs_attention", "on_track"], description: "needs_attention if anything needs a person or a fix; otherwise on_track." },
       title: { type: "string", description: "A short headline for Home, at most 8 words, for example \"2 jobs tomorrow have no team\" or \"All clear today\"." },
       intro: { type: "string", description: "One line for your chat post, in your voice, tagging the person (for example \"Morning @Rohan ☀️ two things need you today.\")." },
-      spoken: { type: "string", description: "What you say out loud on Home: 2 to 4 short sentences, first person, warm and natural, to the person by first name, with the specifics (names, times). Start the way a person would in a meeting, with one short line saying what you're about to cover (for example \"I'll walk you through a couple of payment issues.\" or \"Quick one from me, all quiet on payroll.\"). Your name and job are said just before this, so don't repeat them. No lists, emoji or abbreviations." },
+      spoken: { type: "string", description: "What you say out loud on Home: 2 to 4 short sentences, first person, warm and natural, to the person by first name, with the specifics (names, times). Start the way a person would in a meeting, with one short line saying what you're about to cover (for example \"I'll walk you through a couple of payment issues.\" or \"Quick one from me, all quiet on payroll.\"). Your name and job are said just before this, so don't repeat them. If you put steps in fixSteps, end with one short offer of that fix with the specifics, for example \"Want me to text the two leads from Friday?\". No lists, emoji or abbreviations." },
       checks: { type: "array", description: "One line per duty, in order.", items: { type: "object", properties: {
         text: { type: "string", description: "What you found, for example \"Every job today has a team\" or \"2 jobs tomorrow have no team\"." },
         ok: { type: "boolean", description: "true when it's fine, false when it needs attention." },
@@ -441,6 +443,7 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
   const full: MorningReport = { date, name: teammate.name, channel: teammate.channel, role: teammate.role, forPerson: agent.forPerson,
     status: sent.status, title: sent.title, intro: realTags(sent.intro, people), spoken: sent.spoken, checks: sent.checks,
     ...(sent.details ? { details: realTags(sent.details, people) } : {}),
+    ...(sent.fixSteps ? { offer: { question: sent.fixQuestion, steps: sent.fixSteps } } : {}),
     audioUrl: audio?.url ?? null, seconds: audio?.seconds ?? null, at: now(), introduced: true };
   // The write-up as a PDF attached to the post (owner-approved 2026-12-20: "kill these long messages"): the post shows the
   // intro and the list, and the PDF has the detail. The message text keeps the whole write-up, so the teammate still reads it

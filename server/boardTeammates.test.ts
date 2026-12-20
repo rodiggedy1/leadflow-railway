@@ -84,6 +84,9 @@ describe("what they're told and how they answer", () => {
     expect(lines[0]).toBe("You are Rafael, an AI teammate at Maids in Black, a home cleaning company. You handle sales: new customers and quotes.");
     expect(lines[1]).toContain("You are on the Sales board");
     expect(lines.slice(2, -1)).toEqual(MAYA_INSTRUCTIONS.split("\n").slice(2, -1));
+    // Owner-approved 2026-12-20: they offer the fix they can do, and do it only on a yes.
+    expect(text).toContain("you could fix it with your tools, end by offering that one thing in a short question with the specifics");
+    expect(MAYA_INSTRUCTIONS).toContain("Do it only once they say yes (a yes to your offer counts as being told to).");
     expect(lines[lines.length - 1]).toBe("Your voice: Confident and quick.");
     expect(text).not.toMatch(/\bMaya\b/);
   });

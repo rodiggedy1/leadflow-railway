@@ -30,6 +30,10 @@ describe("who is in the meeting", () => {
     expect(members[0].update).toContain("- Needs attention: Invented check B (3 open)");
     expect(meetingMembers(agents, ["command:Maya"])[0]).toMatchObject({ name: "Maya", place: "Command Chat" });
     expect(updateText(null)).toBe("No update today.");
+    // The fix they offered with the update goes with it, so the voice can offer it (owner-approved 2026-12-20).
+    const withOffer = updateText({ ...agents[0].report!, offer: { question: "Want me to text the two leads from Friday?", steps: ["Text Sam Rivera", "Text Kim Lee"] } });
+    expect(withOffer).toContain("You offered to fix it (waiting for their OK on your board): Want me to text the two leads from Friday?\n- Text Sam Rivera\n- Text Kim Lee");
+    expect(members[0].update).not.toContain("You offered");
   });
 
   it("a typed question goes to the name it starts with (or @name), else whoever answered last, else the first", () => {
@@ -232,7 +236,9 @@ describe("updates keep playing with the mic on", () => {
       expect(tool.function.parameters.properties.to.description).toContain("Amara (Hiring), Diego (Payroll)");
       expect(tool.function.description).toContain("in any words");
       const prompt = member.assistant.model.messages[0].content as string;
-      expect(prompt).toContain("Your morning update plays from your recording when Jo Park calls on you; live, you are here for follow-ups. Never ask what Jo Park needs or how you can help.");
+      expect(prompt).toContain("Your morning update plays from your recording when Jo Park calls on you; live, you are here for follow-ups. Never ask in general what Jo Park needs or how you can help.");
+      expect(prompt).toContain('offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?"');
+      expect(prompt).toContain("When Jo Park says yes, call ask_on_my_board with their yes and what it's for. Never do it without their yes");
       expect(prompt).toContain("When Jo Park hands the floor to someone or moves the meeting along, in whatever words, call move_meeting and say nothing at all");
       expect(prompt).toContain('A "Meeting note" says whose recorded update is playing');
       expect(prompt).not.toContain("only moving the meeting along");

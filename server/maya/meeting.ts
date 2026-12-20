@@ -87,7 +87,9 @@ export function meetingTeammate(name: string, channel: string, role: string): Te
 export function updateText(report: MorningReport | null): string {
   if (!report) return "No update today.";
   const checks = report.checks.map((check) => `- ${check.ok ? "OK" : "Needs attention"}: ${check.text}${check.note ? ` (${check.note})` : ""}`);
-  return [report.spoken || report.intro, ...checks].join("\n").slice(0, 3000);
+  const offer = report.offer?.steps.length
+    ? [`You offered to fix it (waiting for their OK on your board): ${report.offer.question}`, ...report.offer.steps.map((step) => `- ${step}`)] : [];
+  return [report.spoken || report.intro, ...checks, ...offer].join("\n").slice(0, 3000);
 }
 
 /** The teammates the person picked (the order they show in), from today's updates. Unknown keys are left out. */
@@ -161,7 +163,9 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `This morning you gave this update:\n${member.update}`,
     `How to answer:`,
     `- For any question or request about work (your update, customers, bookings, the team, anything to check, find out or do), call ${MEETING_TOOL_NAME} with ${pass.person}'s words, then say what it returns, in your own words, short and natural for speech. Do not answer work questions from memory, and do not say you did something unless the result says so.`,
-    `- Your morning update plays from your recording when ${pass.person} calls on you; live, you are here for follow-ups. Never ask what ${pass.person} needs or how you can help.`,
+    `- Your morning update plays from your recording when ${pass.person} calls on you; live, you are here for follow-ups. Never ask in general what ${pass.person} needs or how you can help.`,
+    // Owner-approved 2026-12-20: "they should at least offer something if it's within their capability".
+    `- When you talk about a problem you could fix with your tools on your board, offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?". Answers from your board often end with such an offer: say it. When ${pass.person} says yes, call ${MEETING_TOOL_NAME} with their yes and what it's for. Never do it without their yes, and don't offer again what they turned down.`,
     `- When ${pass.person} hands the floor to someone or moves the meeting along, in whatever words, call ${MEETING_MOVE_TOOL_NAME} and say nothing at all: the recording plays by itself.`,
     `- If ${pass.person} asks someone else in the meeting a question by name, transfer to them right away without saying anything.`,
     `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next speaks.`,
