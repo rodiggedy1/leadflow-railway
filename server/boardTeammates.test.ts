@@ -20,11 +20,14 @@ describe("who is on each board", () => {
   it("every board has its three teammates, and the board pages show exactly the same ones", () => {
     expect(Object.keys(BOARD_TEAM_ROSTER).sort()).toEqual([...BOARD_ROOM_KEYS].sort());
     for (const key of BOARD_ROOM_KEYS) {
-      expect(boardTeammates(key)).toHaveLength(3);
+      expect(boardTeammates(key)).toHaveLength(key === "outbound-sales" ? 2 : 3);
       expect(boardTeam(key).map(({ name, role }) => ({ name, role }))).toEqual(boardTeammates(key).map(({ name, role }) => ({ name, role })));
       expect(BOARD_TEAMS[key].every((member) => member.photo)).toBe(true);
     }
     expect(names(boardChatTeammates("sales"))).toEqual(["Rafael", "Scarlett", "Bloom"]);
+    // Outbound Sales became Human resources (owner-approved 2026-12-20): two agents, hiring and payroll.
+    expect(BOARD_TEAM_ROSTER["outbound-sales"]).toEqual({ label: "Human resources", team: [{ name: "Amara", role: "Hiring" }, { name: "Diego", role: "Payroll" }] });
+    expect(boardChatTeammates("outbound-sales")[1]).toEqual({ name: "Diego", role: "Payroll", channel: "outbound-sales", place: "the Human resources board" });
     expect(boardChatTeammates("sales")[0]).toEqual({ name: "Rafael", role: "Sales lead", channel: "sales", place: "the Sales board" });
     expect(boardChatTeammates("command")).toEqual([]);
     expect(boardChatTeammates("nowhere")).toEqual([]);

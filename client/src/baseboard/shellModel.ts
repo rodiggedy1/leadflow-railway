@@ -48,7 +48,7 @@ export const BB_BOARDS = [
   { key: "renewals", label: "Renewals", glyph: "#", faces: ["mabel", "bloom"], href: "/admin/boards/renewals" },
   { key: "payments", label: "Payments", glyph: "#", faces: ["mabel", "sprig"], href: "/admin/boards/payments" },
   { key: "schedule", label: "Schedule", glyph: "#", faces: ["felix", "marco"], href: "/admin/boards/schedule" },
-  { key: "outbound-sales", label: "Outbound Sales", glyph: "#", faces: ["bronwen", "priya"], href: "/admin/boards/outbound-sales" },
+  { key: "outbound-sales", label: "Human resources", glyph: "#", faces: ["bronwen", "priya"], href: "/admin/boards/outbound-sales" },
   { key: "office", label: "Quality control", glyph: "#", faces: ["dana", "marco"], href: "/admin/boards/office" },
 ] as const;
 

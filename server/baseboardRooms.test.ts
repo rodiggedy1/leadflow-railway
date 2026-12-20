@@ -159,18 +159,21 @@ describe("board page", async () => {
     expect(layout).toContain('activeBoard={room?.key ?? "command"}');
   });
 
-  it("every board has its own team of three; Same day operations keeps Maya, Felix and Mabel", () => {
+  it("every board has its own team of three (Human resources has two); Same day operations keeps Maya, Felix and Mabel", () => {
     const keys = BB_BOARDS.filter((board) => board.key !== "command").map((board) => board.key);
     expect(Object.keys(BOARD_TEAMS).sort()).toEqual([...keys].sort());
     expect(boardTeam("same-day-operations").map((member) => member.name)).toEqual(["Maya", "Felix", "Mabel"]);
     expect(boardTeam("payments").map((member) => member.role)).toContain("Accountant");
     expect(boardTeam("command")).toEqual([]);
+    expect(boardTeam("outbound-sales").map(({ name, role }) => `${name}: ${role}`)).toEqual(["Amara: Hiring", "Diego: Payroll"]);
     const teams = keys.map((key) => boardTeam(key).map((member) => member.name).sort().join(","));
     expect(new Set(teams).size).toBe(keys.length);
     for (const key of keys) {
       const team = boardTeam(key);
-      expect(team, key).toHaveLength(3);
-      expect(new Set(team.map((member) => member.name)).size, key).toBe(3);
+      // Outbound Sales became Human resources with two agents (owner-approved 2026-12-20).
+      const size = key === "outbound-sales" ? 2 : 3;
+      expect(team, key).toHaveLength(size);
+      expect(new Set(team.map((member) => member.name)).size, key).toBe(size);
       for (const member of team) expect(member.photo, `${key} ${member.name}`).toBeTruthy();
       if (key !== "same-day-operations") for (const name of ["Maya", "Felix", "Mabel"]) expect(team.map((member) => member.name), key).not.toContain(name);
     }

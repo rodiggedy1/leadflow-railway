@@ -7,15 +7,17 @@
 export type BoardTeammate = { name: string; role: string };
 const mate = (name: string, role: string): BoardTeammate => ({ name, role });
 
-/** Board key (its chat channel) → its name and its three AI teammates, in the owner's order. */
-export const BOARD_TEAM_ROSTER: Record<string, { label: string; team: readonly [BoardTeammate, BoardTeammate, BoardTeammate] }> = {
+/** Board key (its chat channel) → its name and its AI teammates (three, or two on Human resources), in the owner's order. */
+export const BOARD_TEAM_ROSTER: Record<string, { label: string; team: readonly BoardTeammate[] }> = {
   "announcements": { label: "Announcements", team: [mate("Vivian", "Company updates"), mate("Desmond", "Operations news"), mate("Leela", "Team news")] },
   "same-day-operations": { label: "Same day operations", team: [mate("Maya", "Customer success"), mate("Felix", "Operations"), mate("Mabel", "Invoicing")] },
   "sales": { label: "Sales", team: [mate("Rafael", "Sales lead"), mate("Scarlett", "Marketing"), mate("Bloom", "New inquiries")] },
   "renewals": { label: "Renewals", team: [mate("Marcus", "Customer success"), mate("Diego", "Renewal offers"), mate("Zuri", "Win-back ideas")] },
   "payments": { label: "Payments", team: [mate("Elena", "Finance lead"), mate("Arjun", "Accountant"), mate("Sofia", "Payment reports")] },
   "schedule": { label: "Schedule", team: [mate("Grant", "Scheduling lead"), mate("Kai", "Route planning"), mate("Sofia", "Schedule numbers")] },
-  "outbound-sales": { label: "Outbound Sales", team: [mate("Amara", "Outbound lead"), mate("Scarlett", "Campaigns"), mate("Diego", "Call lists")] },
+  // Owner, 2026-12-20: "change outbound sales to human resources - and make it about hiring and payroll and that will be
+  // two agents" (same key and address, so the board keeps its history).
+  "outbound-sales": { label: "Human resources", team: [mate("Amara", "Hiring"), mate("Diego", "Payroll")] },
   "office": { label: "Quality control", team: [mate("Nia", "Quality lead"), mate("Leela", "Customer complaints"), mate("Desmond", "Team standards")] },
 };
 

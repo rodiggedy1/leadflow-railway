@@ -35,8 +35,8 @@ const PHOTOS: Record<string, string> = { Vivian: vivian, Desmond: desmond, Leela
  * the server (shared/boardTeams.ts), where each answers when tagged on their own board. There are 16 pictures for 21
  * places, so five appear on a second board with an extra role ("when you run out you can give them extra roles").
  */
-export const BOARD_TEAMS: Record<string, readonly [RoomBot, RoomBot, RoomBot]> = Object.fromEntries(
-  Object.entries(BOARD_TEAM_ROSTER).map(([key, { team }]) => [key, team.map((member) => ({ ...member, photo: PHOTOS[member.name] })) as unknown as readonly [RoomBot, RoomBot, RoomBot]]),
+export const BOARD_TEAMS: Record<string, readonly RoomBot[]> = Object.fromEntries(
+  Object.entries(BOARD_TEAM_ROSTER).map(([key, { team }]) => [key, team.map((member) => ({ ...member, photo: PHOTOS[member.name] }))]),
 );
 
 /** An AI teammate's picture by first name (any board), or null for a person. */
@@ -44,7 +44,7 @@ export function teammatePhoto(name: string | null | undefined): string | null {
   return (name && PHOTOS[name.trim()]) || null;
 }
 
-/** A board's three AI teammates (Command Chat has its own people). */
+/** A board's AI teammates (Command Chat has its own people). */
 export function boardTeam(key: string | undefined): readonly RoomBot[] {
   return (key && BOARD_TEAMS[key]) || [];
 }

@@ -131,8 +131,9 @@ describe("which board a conversation is on", () => {
     expect(CARD_BOARD_HINTS.payment_recovery).toBe("payments");
     expect(CARD_BOARD_HINTS.cleaner_status).toBe("same-day-operations");
     expect(CARD_BOARD_HINTS.kudos_card).toBe("announcements");
-    // Office became Quality control (owner-approved 2026-12-20): job applications and sync notices go to Command Chat.
-    expect(CARD_BOARD_HINTS.new_application).toBe("command");
+    // Office became Quality control (owner-approved 2026-12-20): sync notices go to Command Chat. Outbound Sales became
+    // Human resources (owner-approved 2026-12-20, "with cards"): job applications go there.
+    expect(CARD_BOARD_HINTS.new_application).toBe("outbound-sales");
     expect(CARD_BOARD_HINTS.sync_ok).toBe("command");
     expect(Object.values(CARD_BOARD_HINTS)).not.toContain("office");
   });
@@ -141,6 +142,8 @@ describe("which board a conversation is on", () => {
     const office = SORT_INSTRUCTIONS.split("\n").find((line) => line.startsWith("- office"))!;
     for (const topic of ["complaints", "missed areas", "reclean", "low ratings", "specific cleaning team", "damage"]) expect(office, topic).toContain(topic);
     expect(office).not.toMatch(/hiring|applicant/);
+    const hr = SORT_INSTRUCTIONS.split("\n").find((line) => line.startsWith("- outbound-sales"))!;
+    for (const topic of ["Human resources", "job applicants", "hiring", "payroll", "pay questions"]) expect(hr, topic).toContain(topic);
     expect(SORT_INSTRUCTIONS).toContain("- renewals: an existing customer stopping, pausing or cancelling their regular service");
     expect(SORT_INSTRUCTIONS).toContain("- payments: charges, cards, invoices, receipts, refunds, billing.");
     expect(SORT_INSTRUCTIONS).toContain("Today's appointments are handled elsewhere automatically");
@@ -438,7 +441,7 @@ describe("board page filter (client)", () => {
 
   it("uses the same sortable boards as the server, with the sidebar's names", () => {
     expect([...SORTABLE_BOARD_KEYS]).toEqual([...SORTABLE_BOARDS]);
-    expect(boardLabel("outbound-sales")).toBe("Outbound Sales");
+    expect(boardLabel("outbound-sales")).toBe("Human resources");
   });
 
   it("shows each card only on its board; your sending message and the board's own chat always show", () => {
