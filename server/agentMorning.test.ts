@@ -196,7 +196,7 @@ describe("the voice (ElevenLabs)", () => {
     const [url, init] = fetch.mock.calls[0] as any;
     expect(url).toBe("https://api.elevenlabs.io/v1/text-to-speech/v1?output_format=mp3_44100_128");
     expect(init.headers["xi-api-key"]).toBe("invented-key");
-    expect(JSON.parse(init.body)).toEqual({ text: "Morning Rohan.", model_id: "eleven_multilingual_v2", voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0.3, use_speaker_boost: true } });
+    expect(JSON.parse(init.body)).toEqual({ text: "Morning Rohan.", model_id: "eleven_multilingual_v2", voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0.3, use_speaker_boost: true, speed: 1.1 } });
   });
   it("a refusal or an empty answer is an error (the update is still posted; Home uses the browser voice)", async () => {
     const refused = vi.fn(async () => ({ ok: false, status: 401, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "bad key" }));

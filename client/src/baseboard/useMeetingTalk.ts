@@ -3,11 +3,12 @@
 // voice; whoever is speaking (or spoke last) listens first, and saying another teammate's name hands over to them.
 // "Ask the team…": the typed question goes to the teammate named first, else the one speaking or who answered last.
 // Either way the teammate answers on their board as in chat; the meeting shows and speaks the answer.
-// The updates keep playing with the mic on (owner, 2026-12-20): the one playing pauses while someone talks and carries on
-// MEETING_RESUME_MS after the talking (and any lookup) is done, then the next person on the page.
+// The update playing pauses while someone talks. Nothing carries on or moves to the next person by itself (owner,
+// 2026-12-20): saying or typing "who's next", "carry on" or a teammate's name does (meetingCommand → onCommand).
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { meetingCommand, type MeetingCommand } from "./morningMeeting";
 import { meetingAgentKey, meetingOrder, type MeetingLineView } from "./morningUpdate";
 
 type TalkMember = { key: string; name: string };
@@ -19,22 +20,19 @@ type VapiLike = {
 
 export type MeetingTalk = ReturnType<typeof useMeetingTalk>;
 
-export const MEETING_RESUME_MS = 5000;
+/** Right after "who's next" (or a name), the live voice's reply, if any, doesn't pause the update just started. */
+export const MEETING_COMMAND_GRACE_MS = 4000;
 
-/** When the paused update carries on: nobody talking and no answer being looked up. Pure, for the tests. */
-export function quietNow(state: { userTalking: boolean; teamTalking: boolean; lookups: number; asking: number }): boolean {
-  return !state.userTalking && !state.teamTalking && state.lookups <= 0 && state.asking <= 0;
-}
-
-export function useMeetingTalk({ members, current, onLine, hold, resume }: {
+export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   /** The meeting's tiles (key = the update's player key). */
   members: TalkMember[];
   /** The update playing now, if any: they listen first. */
   current: string | null;
   onLine: (line: MeetingLineView) => void;
-  /** Pauses the update playing (someone is talking) / carries on with it. */
+  /** Pauses the update playing (someone is talking). */
   hold: () => void;
-  resume: () => void;
+  /** "Who's next", "carry on" or a teammate called up by name. */
+  onCommand: (command: MeetingCommand) => void;
 }) {
   const start = trpc.morningUpdate.meetingStart.useMutation();
   const askMutation = trpc.morningUpdate.meetingAsk.useMutation();
@@ -47,22 +45,20 @@ export function useMeetingTalk({ members, current, onLine, hold, resume }: {
   const answering = useRef<string | null>(null);
   const lastKey = useRef<string | null>(null);
   const clip = useRef<HTMLAudioElement | null>(null);
-  const latest = useRef({ members, onLine, hold, resume });
-  latest.current = { members, onLine, hold, resume };
-  const talk = useRef({ userTalking: false, teamTalking: false, lookups: 0, asking: 0 });
-  const resumeTimer = useRef<number | null>(null);
-  const cancelResume = () => { if (resumeTimer.current != null) { window.clearTimeout(resumeTimer.current); resumeTimer.current = null; } };
-  /** Someone started talking (or a question was asked): the update pauses. */
-  const busy = () => { cancelResume(); latest.current.hold(); };
-  /** Something finished: once all is quiet for a few seconds, the update carries on. */
-  const settle = () => {
-    cancelResume();
-    if (!quietNow(talk.current)) return;
-    resumeTimer.current = window.setTimeout(() => { resumeTimer.current = null; if (quietNow(talk.current)) latest.current.resume(); }, MEETING_RESUME_MS);
-  };
+  const commandAt = useRef(0);
+  const latest = useRef({ members, onLine, hold, onCommand });
+  latest.current = { members, onLine, hold, onCommand };
 
   const byName = (name: string | undefined) => latest.current.members.find((member) => member.name === name) ?? null;
   const agentKeys = (first: string | null) => meetingOrder(latest.current.members.map((member) => member.key), first).map(meetingAgentKey);
+  /** A hand-off phrase moves the meeting; true when it was one. */
+  const command = (text: string) => {
+    const found = meetingCommand(text, latest.current.members);
+    if (!found) return false;
+    commandAt.current = Date.now();
+    latest.current.onCommand(found);
+    return true;
+  };
 
   const newPass = async (first: string | null) => {
     const started = await start.mutateAsync({ keys: agentKeys(first) });
@@ -75,8 +71,6 @@ export function useMeetingTalk({ members, current, onLine, hold, resume }: {
     vapi.current = null;
     setStatus("off");
     setSpeaking(null);
-    talk.current = { ...talk.current, userTalking: false, teamTalking: false, lookups: 0 };
-    settle();
     if (call) { try { call.stop(); } catch { /* already ended */ } }
   };
 
@@ -98,39 +92,29 @@ export function useMeetingTalk({ members, current, onLine, hold, resume }: {
       call.on("call-end", () => { if (vapi.current === call) stopCall(); });
       call.on("speech-start", () => {
         if (vapi.current !== call) return;
-        talk.current.teamTalking = true;
-        busy();
+        if (Date.now() - commandAt.current > MEETING_COMMAND_GRACE_MS) latest.current.hold();
         setSpeaking(byName(answering.current ?? undefined)?.key ?? null);
       });
-      call.on("speech-end", () => {
-        if (vapi.current !== call) return;
-        talk.current.teamTalking = false;
-        setSpeaking(null);
-        settle();
-      });
+      call.on("speech-end", () => { if (vapi.current === call) setSpeaking(null); });
       call.on("message", (message: any) => {
         if (vapi.current !== call || !message) return;
-        // You talking: the update pauses; an answer being looked up keeps it paused.
+        // You talking, or an answer being looked up: the update pauses (and stays paused until you move the meeting on).
         if (message.type === "speech-update" && message.role === "user") {
-          talk.current.userTalking = message.status === "started";
-          if (talk.current.userTalking) busy(); else settle();
+          if (message.status === "started") latest.current.hold();
           return;
         }
-        if (message.type === "tool-calls") { talk.current.lookups += 1; busy(); return; }
-        if (message.type === "tool-calls-result" || message.type === "tool.completed") {
-          talk.current.lookups = Math.max(0, talk.current.lookups - 1);
-          settle();
-          return;
-        }
+        if (message.type === "tool-calls") { latest.current.hold(); return; }
         if (message.type === "transfer-update") {
           const to = message.toAssistant?.name ?? message.destination?.assistantName;
           if (typeof to === "string") answering.current = to;
           return;
         }
         if (message.type === "transcript" && message.transcriptType === "final" && typeof message.transcript === "string" && message.transcript.trim()) {
+          const text = message.transcript.trim();
           const who = message.role === "user" ? "You" : answering.current ?? "Team";
           if (message.role !== "user") lastKey.current = byName(answering.current ?? undefined)?.key ?? lastKey.current;
-          latest.current.onLine({ who, text: message.transcript.trim() });
+          latest.current.onLine({ who, text });
+          if (message.role === "user") command(text);
         }
       });
       const failed = (text: string) => (detail: unknown) => {
@@ -152,32 +136,26 @@ export function useMeetingTalk({ members, current, onLine, hold, resume }: {
     else stopCall();
   };
 
-  /** A typed question's answer, out loud; the paused update carries on after it. */
+  /** A typed question's answer, out loud. */
   const say = (text: string, audio: string | null) => {
     clip.current?.pause();
-    const done = () => { talk.current.asking = Math.max(0, talk.current.asking - 1); settle(); };
-    talk.current.asking += 1;
     if (audio) {
       const sound = new Audio(`data:audio/mpeg;base64,${audio}`);
       clip.current = sound;
-      sound.onended = done;
-      sound.onerror = done;
-      void sound.play().catch(done);
+      void sound.play().catch(() => undefined);
     } else if (typeof window !== "undefined" && window.speechSynthesis) {
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.onend = done;
-      utterance.onerror = done;
-      window.speechSynthesis.speak(utterance);
-    } else done();
+      window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+    }
   };
 
   const ask = async (typed: string) => {
     const text = typed.trim();
     if (!text) return;
     latest.current.onLine({ who: "You", text });
+    // "Who's next", "carry on" or a name typed moves the meeting; it isn't a question for anyone.
+    if (command(text)) return;
     setAsking((count) => count + 1);
-    talk.current.asking += 1;
-    busy();
+    latest.current.hold();
     try {
       const to = current ?? lastKey.current;
       if (!pass.current) await newPass(to);
@@ -192,21 +170,18 @@ export function useMeetingTalk({ members, current, onLine, hold, resume }: {
       toast.error(error instanceof Error ? error.message : "The team couldn't answer.");
     } finally {
       setAsking((count) => count - 1);
-      talk.current.asking = Math.max(0, talk.current.asking - 1);
-      settle();
     }
   };
 
   const end = () => {
     stopCall();
-    cancelResume();
     clip.current?.pause();
     if (pass.current) endMutation.mutate({ pass: pass.current });
     pass.current = null;
   };
 
   // Leaving Home ends the call.
-  useEffect(() => () => { cancelResume(); vapi.current?.stop(); clip.current?.pause(); }, []);
+  useEffect(() => () => { vapi.current?.stop(); clip.current?.pause(); }, []);
 
   return { status, speaking, asking: asking > 0, toggleMic, ask, end };
 }

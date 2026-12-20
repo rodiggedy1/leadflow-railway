@@ -13,6 +13,7 @@ import {
   allUpdateKeys, updateText,
 } from "@/baseboard/homeBriefing";
 import { MorningMeeting, startMeeting, type MeetingSession } from "@/baseboard/MorningMeeting";
+import type { MeetingCommand } from "@/baseboard/morningMeeting";
 import { useMeetingTalk } from "@/baseboard/useMeetingTalk";
 import {
   attentionItems, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, type HomeBriefingView, type MorningTodayView,
@@ -164,8 +165,8 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
     playList(unheard.length ? unheard : keys);
   };
 
-  /** Morning meeting (owner, 2026-12-20): the update playing pauses while someone in the meeting talks (hold) and carries
-   *  on from where it stopped, then the next person, once they're done (resume). A pause by hand is left alone. */
+  /** Morning meeting (owner, 2026-12-20): the update playing pauses while someone in the meeting talks (hold). It carries
+   *  on only when the owner says so ("carry on": carryOn); nothing moves on by itself. */
   const hold = () => {
     if (!active.current || paused.current) return;
     held.current = true;
@@ -173,17 +174,18 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
     if (mode.current === "audio" && player.current) player.current.pause();
     else window.speechSynthesis?.pause();
   };
-  const resume = () => {
-    if (!held.current) return;
+  /** Carries on with the paused update; false when nothing is paused. */
+  const carryOn = () => {
     held.current = false;
-    if (!active.current || !paused.current) return;
+    if (!active.current || !paused.current) return false;
     setPaused(false);
     if (mode.current === "audio" && player.current) void player.current.play().catch(() => undefined);
     else window.speechSynthesis?.resume();
+    return true;
   };
 
   const unread = order.filter((key) => !heard.has(key)).length;
-  return { briefingIndex, setBriefingIndex, activeUpdate, voicePaused, queueRunning, heard, unread, sources, playUpdate, playAll, playList, stopAll, hold, resume };
+  return { briefingIndex, setBriefingIndex, activeUpdate, voicePaused, queueRunning, heard, unread, sources, playUpdate, playAll, playList, stopAll, hold, carryOn };
 }
 
 type Voice = ReturnType<typeof useBriefingVoice>;
@@ -234,12 +236,34 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
   /** The open meeting has today's real updates (talking back works), not the prototype's sample. */
   const [meetingLive, setMeetingLive] = useState(false);
   const liveMeeting = live ? meetingFromBriefings(cards) : null;
+  /** The meeting's updates in page order, and the one that played last. */
+  const meetingSpeakers = liveMeeting ? liveMeeting.team.map((member) => member.key).filter((key) => sources[key]?.text) : [];
+  const meetingAt = useRef<string | null>(null);
+  const addMeetingLine = (line: { who: string; text: string }) => setMeeting((open) => (open ? { ...open, lines: [...open.lines, line] } : open));
+  const playInMeeting = (key: string) => { meetingAt.current = key; voice.playList([key]); };
+  /** "Who's next" → the next update on the page; a name → that person's; "carry on" → the paused update (else the next). */
+  const moveMeeting = (command: MeetingCommand) => {
+    if (command.kind === "resume" && voice.carryOn()) return;
+    if (command.kind === "person") {
+      const member = liveMeeting?.team.find((entry) => entry.key === command.key);
+      if (sources[command.key]?.text) playInMeeting(command.key);
+      else if (member) addMeetingLine({ who: "Meeting", text: `${member.name} has no update today.` });
+      return;
+    }
+    const at = meetingAt.current ? meetingSpeakers.indexOf(meetingAt.current) : -1;
+    const next = meetingSpeakers[at + 1];
+    if (next) playInMeeting(next);
+    else { voice.stopAll(); addMeetingLine({ who: "Meeting", text: "That's everyone." }); }
+  };
   const openMeeting = () => {
     if (meeting) { setMeeting({ ...meeting, minimized: false }); return; }
     setMeetingLive(Boolean(liveMeeting && liveMeeting.team.length));
     if (liveMeeting && liveMeeting.team.length) {
       setMeeting(startMeeting(Date.now(), liveMeeting.lines));
-      voice.playList(liveMeeting.team.map((member) => member.key));
+      // Only the first update plays; the owner moves the meeting on (owner, 2026-12-20).
+      const first = meetingSpeakers[0];
+      meetingAt.current = first ?? null;
+      if (first) voice.playList([first]);
       return;
     }
     setMeeting(startMeeting());
@@ -248,10 +272,11 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
   const talk = useMeetingTalk({
     members: liveMeeting ? liveMeeting.team : [],
     current: voice.activeUpdate,
-    onLine: (line) => setMeeting((open) => (open ? { ...open, lines: [...open.lines, line] } : open)),
-    // Turning the mic on doesn't stop the updates (owner, 2026-12-20): they pause while someone talks, then carry on.
+    onLine: addMeetingLine,
+    // Turning the mic on doesn't stop the updates (owner, 2026-12-20): they pause while someone talks, and move on
+    // only when the owner says "who's next", "carry on" or a name.
     hold: () => voice.hold(),
-    resume: () => voice.resume(),
+    onCommand: moveMeeting,
   });
   const endMeeting = () => { if (live) { voice.stopAll(); talk.end(); } setMeeting(null); };
   const briefing = cards[Math.min(voice.briefingIndex, cards.length - 1)];

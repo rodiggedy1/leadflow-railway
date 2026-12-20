@@ -1,6 +1,6 @@
 // Quality check (owner-approved 2026-12-20): the report from the facts, offline. Invented data only.
 import { describe, expect, it } from "vitest";
-import { buildQualityReport, QUALITY_CHECKS, type Complaint, type QualityFacts, type TomorrowJob } from "./maya/qualityCheck";
+import { buildQualityReport, isAccessOnly, isComplaint, issueAbout, QUALITY_CHECKS, type Complaint, type QualityFacts, type TomorrowJob } from "./maya/qualityCheck";
 
 const NOW = Date.parse("2026-12-20T12:00:00Z"); // 7 AM Eastern, Dec 20
 const HOUR = 3600_000, DAY = 24 * HOUR;
@@ -28,6 +28,50 @@ describe("quality check report", () => {
     expect(report.new_complaints.items.map((item: any) => item.customer)).toEqual(["Max Cole", "Ivy Reed"]);
     expect(report.new_complaints.items[0]).toMatchObject({ phone: "(555) 000-2222", textedBackSince: false, reclean: "requested", about: "cleaning quality", how: "text" });
     expect(report.new_complaints.items[1].textedBackSince).toBe(true);
+  });
+
+  // Owner, 2026-12-20: "can't get into a job is not a complaint, it's an access issue."
+  it("only problems with the cleaning or the cleaners are complaints; getting in, timing, scheduling, billing and office are listed apart", () => {
+    const report = run({ complaints: [
+      complaint({ id: 1, customer: "Cleaning" }),
+      complaint({ id: 2, customer: "Rude", category: "team_service", said: "The cleaner was rude to my mother" }),
+      complaint({ id: 3, customer: "Door code", category: "team_service", phone10: "5550003333", said: "Cleaners arrived at 9 but had no front door code and couldn't get in" }),
+      complaint({ id: 4, customer: "Lockbox", category: "other", phone10: "5550004444", said: "The lockbox was empty so they couldn't get in" }),
+      complaint({ id: 5, customer: "Late", category: "team_service", said: "Your team is running late again" }),
+      complaint({ id: 6, customer: "Double charge", category: "pricing_billing", said: "I was charged twice" }),
+      complaint({ id: 7, customer: "Reminder", category: "scheduling", said: "I didn't get a reminder" }),
+      complaint({ id: 8, customer: "Old access", category: "other", reportedAtMs: NOW - 30 * HOUR, said: "locked out" }),
+    ], lastTextedAt: new Map([["5550003333", NOW]]) });
+    expect(report.new_complaints.items.map((item: any) => item.customer)).toEqual(["Cleaning", "Rude"]);
+    expect(report.new_complaints.rule).toBe("only problems with the cleaning or with how the cleaners behaved");
+    const others = Object.fromEntries(report.other_customer_issues.items.map((item: any) => [item.customer, item]));
+    expect(Object.keys(others).sort()).toEqual(["Door code", "Double charge", "Late", "Lockbox", "Reminder"]);
+    expect(others["Door code"]).toMatchObject({ about: "getting in (access)", textedBackSince: true, phone: "(555) 000-3333" });
+    expect(others.Lockbox.about).toBe("getting in (access)");
+    expect(others.Late.about).toBe("arrival or timing");
+    expect(others["Double charge"].about).toBe("pricing or billing");
+    expect(others.Reminder.about).toBe("scheduling");
+    expect(report.other_customer_issues.note).toContain("never a complaint");
+  });
+
+  it("access words: a code, lockbox or getting in, but not a cleaning complaint that mentions them", () => {
+    expect(isAccessOnly("They didn't have the gate code")).toBe(true);
+    expect(isAccessOnly("They couldn’t get in, nobody answered")).toBe(true);
+    expect(isAccessOnly("I was locked out")).toBe(true);
+    expect(isAccessOnly("I couldn't get in touch with the office")).toBe(false);
+    expect(isAccessOnly("They used the door code but left the kitchen dirty")).toBe(false);
+    expect(isComplaint({ category: "cleaning_quality", said: "They used the door code but left the kitchen dirty" })).toBe(true);
+    expect(isComplaint({ category: "office_service", said: "Nobody called me back" })).toBe(false);
+    expect(issueAbout({ category: "office_service", said: "Nobody called me back" })).toBe("office service");
+  });
+
+  it("open complaints, complaint customers tomorrow, same team and trends ignore issues that aren't complaints", () => {
+    const access = complaint({ category: "team_service", reportedAtMs: NOW - 3 * DAY, said: "they had no door code" });
+    const report = run({ complaints: [access, { ...access, id: 2 }], tomorrow: [job({})] });
+    expect(report.open_complaints.total).toBe(0);
+    expect(report.complaint_customers_tomorrow.total).toBe(0);
+    expect(report.same_team_after_complaint.total).toBe(0);
+    expect(report.team_trends.complaintsInLast7Days).toEqual([]);
   });
 
   it("open complaints: open over 48 hours with no reclean and no refund", () => {

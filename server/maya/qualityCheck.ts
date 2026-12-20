@@ -14,8 +14,12 @@
  *   published leaderboard week;
  * - team_trends: teams with 2+ complaints in 7 days, and the 3 lowest scores of the latest published week.
  * Only complaints about cleaning quality or team service count against a team (the leaderboard's own rule).
+ * What counts as a complaint (owner, 2026-12-20): only a problem with the cleaning or with how the cleaners behaved.
+ * Getting in (door codes, keys, lockboxes), arrival or timing, scheduling, billing and office problems are not
+ * complaints: the last 24 hours of those are listed apart, in other_customer_issues, each with what it is about.
  */
 import { sql } from "drizzle-orm";
+import { isArrivalOrSchedulingOnly, mentionsCleaning } from "../../shared/teamQualityIncidents";
 import { addDays, easternDate } from "./paymentsCheck";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -57,6 +61,23 @@ const limited = <T,>(items: T[]) => ({ total: items.length, items: items.slice(0
 const complaintView = (complaint: Complaint) => ({ customer: complaint.customer, phone: phoneLabel(complaint.phone10), reported: when(complaint.reportedAtMs),
   how: HOW[complaint.channel] ?? complaint.channel, about: ABOUT[complaint.category] ?? complaint.category, severity: complaint.severity,
   ...(complaint.said ? { said: complaint.said } : {}), team: complaint.teamName, ...(complaint.cleaningDate ? { cleaningDate: complaint.cleaningDate } : {}) });
+// Getting in: door/gate/garage/alarm codes, lockboxes, keypads, no key, locked out, "couldn't get in".
+const ACCESS = /\b(?:(?:door|gate|garage|alarm|access|entry|building|lock ?box|key ?pad) ?codes?|lock ?box(?:es)?|key ?pad|no key|locked out|let (?:them|the cleaners|the team|us) in|(?:couldn'?t|could not|can'?t|cannot|unable to|didn'?t|did not) (?:get|gain|go) (?:in|inside|into|access)(?! touch))\b/i;
+/** A problem with getting in, and nothing about the cleaning itself. */
+export function isAccessOnly(text: string | null | undefined): boolean {
+  const value = (text ?? "").replace(/[’‘]/g, "'");
+  return ACCESS.test(value) && !mentionsCleaning(value);
+}
+/** A complaint: about the cleaning or the cleaners, not only about getting in, arrival, timing or scheduling. */
+export function isComplaint(complaint: Pick<Complaint, "category" | "said">): boolean {
+  return TEAM_CATEGORIES.has(complaint.category) && !isAccessOnly(complaint.said) && !isArrivalOrSchedulingOnly(complaint.said);
+}
+/** What a customer issue that isn't a complaint is about. */
+export function issueAbout(complaint: Pick<Complaint, "category" | "said">): string {
+  if (isAccessOnly(complaint.said)) return "getting in (access)";
+  if (TEAM_CATEGORIES.has(complaint.category) && isArrivalOrSchedulingOnly(complaint.said)) return "arrival or timing";
+  return ABOUT[complaint.category] ?? complaint.category;
+}
 const jobView = (job: TomorrowJob) => ({ customer: job.customer, phone: phoneLabel(job.phone10), ...(job.time ? { time: job.time } : {}), teamTomorrow: job.teamName ?? "no team assigned" });
 
 /** The report from the facts (no database; tested on its own). */
@@ -65,19 +86,24 @@ export function buildQualityReport(input: { today: string; nowMs: number; facts:
   const tomorrow = addDays(today, 1), yesterday = addDays(today, -1);
   const wanted = new Set(input.checks?.length ? input.checks : QUALITY_CHECKS);
   const textedSince = (phone10: string | null, ms: number) => Boolean(phone10 && (facts.lastTextedAt.get(phone10) ?? 0) > ms);
+  const complaints = facts.complaints.filter(isComplaint);
   const byPhone = new Map<string, Complaint[]>();
-  for (const complaint of facts.complaints) if (complaint.phone10) byPhone.set(complaint.phone10, [...(byPhone.get(complaint.phone10) ?? []), complaint]);
+  for (const complaint of complaints) if (complaint.phone10) byPhone.set(complaint.phone10, [...(byPhone.get(complaint.phone10) ?? []), complaint]);
   const report: Record<string, unknown> = { today, tomorrow,
     note: "From LeadFlow's own records (quality records, schedule, notes, texts, published leaderboard). Read-only: nothing was texted, assigned or changed." };
 
   if (wanted.has("new_complaints")) {
-    const items = facts.complaints.filter((complaint) => complaint.reportedAtMs >= nowMs - DAY).sort((a, b) => b.reportedAtMs - a.reportedAtMs)
+    const items = complaints.filter((complaint) => complaint.reportedAtMs >= nowMs - DAY).sort((a, b) => b.reportedAtMs - a.reportedAtMs)
       .map((complaint) => ({ ...complaintView(complaint), textedBackSince: textedSince(complaint.phone10, complaint.reportedAtMs), reclean: complaint.reclean, refund: complaint.refund,
         status: complaint.status }));
-    report.new_complaints = { covers: "the last 24 hours", ...limited(items) };
+    report.new_complaints = { covers: "the last 24 hours", rule: "only problems with the cleaning or with how the cleaners behaved", ...limited(items) };
+    const others = facts.complaints.filter((complaint) => !isComplaint(complaint) && complaint.reportedAtMs >= nowMs - DAY).sort((a, b) => b.reportedAtMs - a.reportedAtMs)
+      .map((complaint) => ({ ...complaintView(complaint), about: issueAbout(complaint), textedBackSince: textedSince(complaint.phone10, complaint.reportedAtMs), status: complaint.status }));
+    report.other_customer_issues = { covers: "the last 24 hours",
+      note: "Not complaints: problems with getting in, arrival or timing, scheduling, billing or the office. Call each what it is about, never a complaint.", ...limited(others) };
   }
   if (wanted.has("open_complaints")) {
-    const items = facts.complaints.filter((complaint) => complaint.status === "open" && complaint.reportedAtMs <= nowMs - QUALITY_DEFAULTS.openAfterHours * HOUR
+    const items = complaints.filter((complaint) => complaint.status === "open" && complaint.reportedAtMs <= nowMs - QUALITY_DEFAULTS.openAfterHours * HOUR
       && complaint.reclean === "none" && complaint.refund === "none").sort((a, b) => a.reportedAtMs - b.reportedAtMs)
       .map((complaint) => ({ ...complaintView(complaint), daysOpen: daysAgo(nowMs, complaint.reportedAtMs), textedBackSince: textedSince(complaint.phone10, complaint.reportedAtMs) }));
     report.open_complaints = { rule: `open for more than ${QUALITY_DEFAULTS.openAfterHours} hours with no reclean and no refund recorded`, ...limited(items) };
@@ -141,7 +167,7 @@ export function buildQualityReport(input: { today: string; nowMs: number; facts:
   }
   if (wanted.has("team_trends")) {
     const counts = new Map<number, { team: string; complaints: number }>();
-    for (const complaint of facts.complaints) {
+    for (const complaint of complaints) {
       if (complaint.teamId === null || !TEAM_CATEGORIES.has(complaint.category) || complaint.reportedAtMs < nowMs - QUALITY_DEFAULTS.trendDays * DAY) continue;
       const entry = counts.get(complaint.teamId) ?? { team: complaint.teamName ?? `team ${complaint.teamId}`, complaints: 0 };
       entry.complaints += 1; counts.set(complaint.teamId, entry);

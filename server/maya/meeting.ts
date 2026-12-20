@@ -18,7 +18,7 @@ import type { Express, Request, Response } from "express";
 import { and, desc, eq, gt } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
 import { boardChatTeammates, failedText, MAYA_FAILED_ACTION, MAYA_TEAMMATE, type Teammate } from "./chat";
-import { voiceFor, type MorningReport } from "./morning";
+import { MORNING_VOICE_SPEED, voiceFor, type MorningReport } from "./morning";
 
 type Db = any;
 
@@ -125,6 +125,7 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- If ${pass.person} speaks to someone else in the meeting by name, transfer to them right away without saying anything.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
     `- Never read out links, IDs or long lists; give the gist and say it's on your board.`,
+    `- If ${pass.person} is only moving the meeting along ("who's next", "next", "carry on", or calling someone up by name to give their update), say nothing at all: their recorded update plays by itself.`,
     `- The team's recorded morning updates may be playing in the room. If what you hear is one of those updates (someone giving their morning update) and not ${pass.person} talking to you, don't answer it.`,
   ].join("\n");
 }
@@ -156,7 +157,7 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
               server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },
             }],
           },
-          voice: { provider: "11labs", voiceId: voiceFor(member.name), stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true },
+          voice: { provider: "11labs", voiceId: voiceFor(member.name), stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: MORNING_VOICE_SPEED },
           transcriber: { provider: "deepgram", model: "nova-2", language: "en-US" },
           // Only the tool calls go to this server, to the meeting's own address (never to Madison's call webhook).
           server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },

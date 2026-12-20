@@ -70,7 +70,7 @@ describe("the call's voices", () => {
   it("one voice per teammate, in their own ElevenLabs voice, with Madison's model and listening settings", () => {
     expect(squad.members.map((m: any) => m.assistant.name)).toEqual(["Amara", "Diego"]);
     const amara = squad.members[0].assistant;
-    expect(amara.voice).toEqual({ provider: "11labs", voiceId: AGENT_VOICES.Amara ?? AGENT_VOICES.Sofia, stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true });
+    expect(amara.voice).toEqual({ provider: "11labs", voiceId: AGENT_VOICES.Amara ?? AGENT_VOICES.Sofia, stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: 1.1 });
     expect(amara.model).toMatchObject({ provider: "openai", model: "gpt-4o", temperature: 0.4 });
     expect(amara.transcriber).toEqual({ provider: "deepgram", model: "nova-2", language: "en-US" });
     expect(amara.firstMessageMode).toBe("assistant-waits-for-user");
@@ -141,8 +141,8 @@ describe("member type", () => {
 // Owner's changes, 2026-12-20: updates keep playing with the mic on, everyone fits on screen, a moving voice wave,
 // each person introduces themselves and signs off.
 import { morningIntro, morningSignOff, morningSpeech } from "../shared/morningVoice";
-import { fitTiles } from "../client/src/baseboard/morningMeeting";
-import { quietNow, MEETING_RESUME_MS } from "../client/src/baseboard/useMeetingTalk";
+import { fitTiles, meetingCommand } from "../client/src/baseboard/morningMeeting";
+import { MEETING_COMMAND_GRACE_MS } from "../client/src/baseboard/useMeetingTalk";
 import { readFileSync } from "node:fs";
 
 describe("intro and sign-off", () => {
@@ -181,13 +181,20 @@ describe("everyone fits on screen", () => {
 });
 
 describe("updates keep playing with the mic on", () => {
-  it("the paused update carries on only when nobody is talking and nothing is being looked up", () => {
-    expect(MEETING_RESUME_MS).toBe(5000);
-    expect(quietNow({ userTalking: false, teamTalking: false, lookups: 0, asking: 0 })).toBe(true);
-    expect(quietNow({ userTalking: true, teamTalking: false, lookups: 0, asking: 0 })).toBe(false);
-    expect(quietNow({ userTalking: false, teamTalking: true, lookups: 0, asking: 0 })).toBe(false);
-    expect(quietNow({ userTalking: false, teamTalking: false, lookups: 1, asking: 0 })).toBe(false);
-    expect(quietNow({ userTalking: false, teamTalking: false, lookups: 0, asking: 1 })).toBe(false);
+  // Owner, 2026-12-20: nothing moves on by itself; "who's next", "carry on" or a name does.
+  const team = [{ key: "payroll:Diego@1", name: "Diego" }, { key: "outbound-sales:Amara@1", name: "Amara" }, { key: "command:Maya@1", name: "Maya" }];
+  it("who's next, carry on and a name move the meeting; questions and the updates' own words don't", () => {
+    for (const said of ["Who's next?", "who is next", "Okay, who's next", "Next.", "next person", "Moving on.", "Alright, let's move on", "Thanks. Who’s up next?"])
+      expect(meetingCommand(said, team), said).toEqual({ kind: "next" });
+    for (const said of ["Carry on.", "Sorry, go on", "continue please", "Keep going", "Go ahead."])
+      expect(meetingCommand(said, team), said).toEqual({ kind: "resume" });
+    for (const said of ["Diego", "Diego, go ahead.", "Diego, you're up", "Over to Diego", "Let's hear from Diego.", "Okay, Diego, your turn"])
+      expect(meetingCommand(said, team), said).toEqual({ kind: "person", key: "payroll:Diego@1" });
+    expect(meetingCommand("Amara, you're next", team)).toEqual({ kind: "person", key: "outbound-sales:Amara@1" });
+    for (const said of ["Diego, how many pay changes are there?", "Hi, Diego here, payroll.", "That's it for me today.", "Back to you.", "What's next on the schedule for Felix?",
+      "Next week I'm away", "Can you continue the refund for Jo?", "", "Maya can you check the Lark booking"])
+      expect(meetingCommand(said, team), said).toBeNull();
+    expect(MEETING_COMMAND_GRACE_MS).toBe(4000);
   });
 
   it("the call tells the screen when anyone talks or an answer is looked up, and the voices ignore the recorded updates", () => {
@@ -195,16 +202,28 @@ describe("updates keep playing with the mic on", () => {
     const assistant = (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members[0].assistant;
     expect(assistant.clientMessages).toEqual(expect.arrayContaining(["speech-update", "tool-calls", "tool-calls-result", "transcript", "transfer-update"]));
     expect(assistant.model.messages[0].content).toContain("recorded morning updates may be playing");
+    expect(assistant.model.messages[0].content).toContain(`If Jo Park is only moving the meeting along ("who's next", "next", "carry on", or calling someone up by name to give their update), say nothing at all`);
+    expect(assistant.voice.speed).toBe(1.1);
   });
 
   const talk = readFileSync("client/src/baseboard/useMeetingTalk.ts", "utf8");
   const home = readFileSync("client/src/pages/BaseboardHome.tsx", "utf8");
   const screen = readFileSync("client/src/baseboard/MorningMeeting.tsx", "utf8");
-  it("turning the mic on doesn't stop the updates; talking pauses them and they carry on", () => {
+  it("turning the mic on doesn't stop the updates; talking pauses them; nothing carries on or moves on by itself", () => {
     expect(talk).not.toContain("beforeTalk");
+    expect(talk).not.toMatch(/setTimeout|resume\(/);
     expect(home).toContain("hold: () => voice.hold(),");
-    expect(home).toContain("resume: () => voice.resume(),");
+    expect(home).toContain("onCommand: moveMeeting,");
+    expect(home).not.toContain("voice.resume");
     expect(home).not.toMatch(/beforeTalk:\s*\(\)\s*=>\s*voice\.stopAll\(\)/);
+    // Opening the meeting plays only the first update; who's next / a name / carry on move it.
+    expect(home).toContain("if (first) voice.playList([first]);");
+    expect(home).not.toContain("voice.playList(liveMeeting.team.map");
+    expect(home).toContain(`addMeetingLine({ who: "Meeting", text: "That's everyone." })`);
+    expect(home).toContain("has no update today.");
+    // Typed "who's next" moves the meeting instead of going to a teammate; spoken, it does both.
+    expect(talk).toContain("if (command(text)) return;");
+    expect(talk).toContain('if (message.role === "user") command(text);');
   });
 
   it("speaking is a moving voice wave beside the name; Standing by stays; nothing covers the picture", () => {

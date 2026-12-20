@@ -121,9 +121,12 @@ run("quality check on a real local TiDB", () => {
 
   it("complaints: new in 24 hours (texted back or not), open over 48 hours, never dismissed ones or bare ratings", async () => {
     const report: any = await qualityCheck(db, NOW, ["new_complaints", "open_complaints"]);
-    expect(Object.keys(report)).toEqual(["today", "tomorrow", "note", "new_complaints", "open_complaints"]);
+    expect(Object.keys(report)).toEqual(["today", "tomorrow", "note", "new_complaints", "other_customer_issues", "open_complaints"]);
     expect(report.new_complaints.items).toEqual([
       expect.objectContaining({ customer: "Pat Invented", phone: "(202) 555-2007", said: "The team was rude", about: "team service", team: "Team Bloom", textedBackSince: true }),
+    ]);
+    // A double charge isn't a complaint (owner, 2026-12-20): it's listed apart, as what it is about.
+    expect(report.other_customer_issues.items).toEqual([
       expect.objectContaining({ customer: "Quinn Invented", about: "pricing or billing", team: null, textedBackSince: false }),
     ]);
     expect(report.open_complaints.items).toEqual([expect.objectContaining({ customer: "Ivy Invented", daysOpen: 10, said: "The bathroom was skipped", team: "Team Alba", cleaningDate: "2026-12-10" })]);
@@ -160,7 +163,7 @@ run("quality check on a real local TiDB", () => {
       const tools = await createMayaTools(db, row(channel, "Jo Park"), { teammate, nowMs: () => NOW });
       expect(tools.definitions.some((tool) => tool.name === "quality_check")).toBe(true);
       const all: any = (await tools.run("quality_check", {})).output;
-      expect(Object.keys(all)).toEqual(["today", "tomorrow", "note", ...QUALITY_CHECKS]);
+      expect(Object.keys(all)).toEqual(["today", "tomorrow", "note", "new_complaints", "other_customer_issues", ...QUALITY_CHECKS.slice(1)]);
       const one: any = (await tools.run("quality_check", { checks: ["avoided_team", "not_a_check"] })).output;
       expect(Object.keys(one)).toEqual(["today", "tomorrow", "note", "avoided_team"]);
     }

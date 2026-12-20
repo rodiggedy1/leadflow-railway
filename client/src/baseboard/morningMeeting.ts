@@ -57,3 +57,27 @@ export function fitTiles(count: number, width: number, height: number, gap = 18,
   }
   return Math.max(56, Math.min(largest, Math.floor(best)));
 }
+
+// Moving the meeting along (owner, 2026-12-20): no update starts by itself after the first; the owner says (or types)
+// "who's next", "carry on", or calls someone up by name. Only short hand-off phrases count, so a question to someone
+// ("Diego, how many pay changes?") still goes to them, and a recorded update's own intro ("Hi, Diego here…") never matches.
+export type MeetingCommand = { kind: "next" } | { kind: "resume" } | { kind: "person"; key: string };
+
+const FILLER = /^(?:(?:ok(?:ay)?|alright|all right|great|thanks|thank you|cool|perfect|good|nice|got it|so|and|now|sorry|um|uh)\s+)+/;
+const NEXT = /^(?:who(?:'s| is|s) (?:next|up(?: next)?)(?: please)?|next(?: (?:one|person|up|update|please))?|(?:let's |lets )?move on|moving on|on to the next(?: one| person)?)$/;
+const RESUME = /^(?:carry on|continue|please continue|go on|keep going|resume|go ahead)(?: please)?$/;
+const CALL_PREFIX = "(?:let's hear from|lets hear from|over to|go ahead|you're up|youre up|your turn|what about|how about)";
+const CALL_SUFFIX = "(?:go ahead|you're up|youre up|you're next|youre next|your turn|over to you|please|go)";
+
+export function meetingCommand(text: string, members: ReadonlyArray<{ key: string; name: string }>): MeetingCommand | null {
+  const said = text.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim().replace(FILLER, "").trim();
+  if (!said || said.split(" ").length > 7) return null;
+  if (NEXT.test(said)) return { kind: "next" };
+  if (RESUME.test(said)) return { kind: "resume" };
+  for (const member of members) {
+    const first = member.name.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z0-9']/g, "");
+    if (!first) continue;
+    if (new RegExp(`^(?:${CALL_PREFIX} )?${first}(?: ${CALL_SUFFIX})?$`).test(said)) return { kind: "person", key: member.key };
+  }
+  return null;
+}

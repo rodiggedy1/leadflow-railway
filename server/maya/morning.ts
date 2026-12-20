@@ -324,6 +324,9 @@ export function morningRequest(agent: DutyAgent, nowMs: number): string {
 /** Each teammate's own ElevenLabs voice (owner, 2026-12-19: "i want each person to have their own voice"): no two share
  * one, each matched to the person in their photo. Maya's is the AI phone calls' English voice; the rest are ElevenLabs'
  * premade voices (every account has them). The same person on two boards (Sofia, Scarlett, ...) keeps one voice. */
+/** How fast the teammates talk, in the clips and live in the meeting (owner, 2026-12-20: they were slow at 1.0; ElevenLabs allows 0.7-1.2). */
+export const MORNING_VOICE_SPEED = 1.1;
+
 export const AGENT_VOICES: Record<string, string> = {
   Maya: "9FuMHon7Kyk1AGgnR8C2",
   // Women
@@ -359,7 +362,7 @@ export async function elevenLabsSpeech(text: string, voiceId: string, options: {
         method: "POST",
         headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
         body: JSON.stringify({ text, model_id: "eleven_multilingual_v2",
-          voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0.3, use_speaker_boost: true } }),
+          voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0.3, use_speaker_boost: true, speed: MORNING_VOICE_SPEED } }),
         signal: controller.signal,
       });
     if (!response.ok) throw new Error(`ElevenLabs answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 200)}`);
