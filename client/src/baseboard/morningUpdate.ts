@@ -83,6 +83,19 @@ export function meetingFromBriefings(cards: HomeBriefingView[]): { team: Array<{
   };
 }
 
+export type MeetingLineView = { who: string; text: string };
+
+/** The teammate behind a meeting tile (the tile's key is the update's player key, "channel:Name@time"). */
+export function meetingAgentKey(voiceKey: string): string {
+  const at = voiceKey.lastIndexOf("@");
+  return at > 0 ? voiceKey.slice(0, at) : voiceKey;
+}
+
+/** The meeting's teammates with the one who should listen first (speaking now, or spoke last) at the front. */
+export function meetingOrder(keys: readonly string[], first: string | null): string[] {
+  return first && keys.includes(first) ? [first, ...keys.filter((key) => key !== first)] : [...keys];
+}
+
 /** "0:12", "1:05" — the pill's length. */
 export function clipLabel(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

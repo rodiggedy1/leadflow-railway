@@ -13,6 +13,7 @@ import {
   allUpdateKeys, updateText,
 } from "@/baseboard/homeBriefing";
 import { MorningMeeting, startMeeting, type MeetingSession } from "@/baseboard/MorningMeeting";
+import { useMeetingTalk } from "@/baseboard/useMeetingTalk";
 import {
   attentionItems, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, type HomeBriefingView, type MorningTodayView,
 } from "@/baseboard/morningUpdate";
@@ -209,9 +210,12 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
   const order = live ? cards.flatMap((card) => (card.voiceKey && card.text ? [card.voiceKey] : [])) : allUpdateKeys();
   const voice = useBriefingVoice(sources, order, cards.map((card) => card.voiceKey ?? card.key), live ? readHeard() : INITIALLY_HEARD, Boolean(live));
   const [meeting, setMeeting] = useState<MeetingSession | null>(null);
+  /** The open meeting has today's real updates (talking back works), not the prototype's sample. */
+  const [meetingLive, setMeetingLive] = useState(false);
   const liveMeeting = live ? meetingFromBriefings(cards) : null;
   const openMeeting = () => {
     if (meeting) { setMeeting({ ...meeting, minimized: false }); return; }
+    setMeetingLive(Boolean(liveMeeting && liveMeeting.team.length));
     if (liveMeeting && liveMeeting.team.length) {
       setMeeting(startMeeting(Date.now(), liveMeeting.lines));
       voice.playList(liveMeeting.team.map((member) => member.key));
@@ -219,7 +223,14 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
     }
     setMeeting(startMeeting());
   };
-  const endMeeting = () => { if (live) voice.stopAll(); setMeeting(null); };
+  // Talking back (owner-approved 2026-12-20): only in a meeting with today's real updates.
+  const talk = useMeetingTalk({
+    members: liveMeeting ? liveMeeting.team : [],
+    current: voice.activeUpdate,
+    onLine: (line) => setMeeting((open) => (open ? { ...open, lines: [...open.lines, line] } : open)),
+    beforeTalk: () => voice.stopAll(),
+  });
+  const endMeeting = () => { if (live) { voice.stopAll(); talk.end(); } setMeeting(null); };
   const briefing = cards[Math.min(voice.briefingIndex, cards.length - 1)];
   const briefingVoice = briefing.voiceKey && voice.sources[briefing.voiceKey] ? briefing.voiceKey : null;
   const attention = live ? attentionItems(live) : null;
@@ -309,7 +320,8 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
       </section>
       {meeting ? (
         <MorningMeeting session={meeting} onChange={setMeeting} onEnd={endMeeting}
-          team={liveMeeting && liveMeeting.team.length ? liveMeeting.team : undefined} speaking={live ? voice.activeUpdate : null} />
+          team={liveMeeting && liveMeeting.team.length ? liveMeeting.team : undefined} speaking={live ? voice.activeUpdate : null}
+          talk={meetingLive ? talk : null} />
       ) : null}
     </section>
   );

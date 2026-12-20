@@ -1,10 +1,13 @@
 // Morning meeting screen (owner, 2026-12-18), copied from the Baseboard v33.2 prototype's board call.
-// Simulated, like the prototype: sample lines only, no microphone, no recording, no server calls, nothing saved.
+// The sample meeting is simulated, like the prototype: sample lines only, no microphone, no server calls, nothing saved.
+// With today's real updates (owner-approved 2026-12-20, ./useMeetingTalk): Mic starts a live voice call with the team and
+// "Ask the team…" asks them in writing; they answer on their boards as in chat.
 // "Go to thread" opens Command chat (the prototype opens the board's thread; LeadFlow keeps its threads there).
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { COMMAND_CHAT_HREF } from "./shellModel";
 import { PORTRAITS } from "./homeBriefing";
 import { MEETING_TEAM, askTheTeam, callClock, meetingLabel, openingLines, type MeetingLine } from "./morningMeeting";
+import type { MeetingTalk } from "./useMeetingTalk";
 
 export type MeetingSession = { start: number; lines: MeetingLine[]; muted: boolean; captions: boolean; minimized: boolean };
 /** Morning update (2026-12-19): with real updates, the tiles are the teammates who reported and Home plays their clips. */
@@ -14,12 +17,14 @@ export function startMeeting(now = Date.now(), lines?: MeetingLine[]): MeetingSe
   return { start: now, lines: lines ?? openingLines(), muted: false, captions: true, minimized: false };
 }
 
-export function MorningMeeting({ session, onChange, onEnd, team, speaking }: {
+export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk }: {
   session: MeetingSession;
   onChange: (next: MeetingSession) => void;
   onEnd: () => void;
   team?: MeetingMember[];
   speaking?: string | null;
+  /** Real updates: the live call and the typed questions (the sample meeting stays simulated). */
+  talk?: MeetingTalk | null;
 }) {
   const members: MeetingMember[] = team ?? MEETING_TEAM.map((member) => ({ ...member, portrait: PORTRAITS[member.key] }));
   const [now, setNow] = useState(() => Date.now());
@@ -44,9 +49,12 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking }: {
 
   const say = (event: FormEvent) => {
     event.preventDefault();
-    onChange({ ...session, lines: askTheTeam(session.lines, typed) });
+    if (talk) void talk.ask(typed);
+    else onChange({ ...session, lines: askTheTeam(session.lines, typed) });
     setTyped("");
   };
+  const speakingNow = talk?.speaking ?? speaking;
+  const micLabel = talk ? (talk.status === "on" ? "Mic on" : talk.status === "connecting" ? "Connecting…" : "Mic off") : session.muted ? "Mic off" : "Mic on";
 
   return (
     <section className="bb-callview" aria-label="Board call">
@@ -65,7 +73,7 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking }: {
             {members.map((member) => (
               <div key={member.key} className="bb-calltile">
                 {member.portrait ? <img src={member.portrait} alt={member.name} /> : null}
-                <span className="bb-callstatus">{speaking === member.key ? "Speaking" : "Standing by"}</span>
+                <span className="bb-callstatus">{speakingNow === member.key ? "Speaking" : "Standing by"}</span>
                 <div className="bb-calltilefoot">
                   <div><strong>{member.name}</strong><small>{member.role}</small></div>
                   <span className="bb-callwave">·······</span>
@@ -77,8 +85,9 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking }: {
             <strong>You</strong>
             <span className="bb-callwave">····················</span>
             <span className="bb-calltimer">{callClock(session.start, now)}</span>
-            <button type="button" aria-pressed={session.muted} onClick={() => onChange({ ...session, muted: !session.muted })}>
-              ♩ &nbsp; {session.muted ? "Mic off" : "Mic on"}
+            <button type="button" aria-pressed={talk ? talk.status === "off" : session.muted}
+              onClick={() => (talk ? talk.toggleMic() : onChange({ ...session, muted: !session.muted }))}>
+              ♩ &nbsp; {micLabel}
             </button>
           </div>
         </div>
@@ -93,9 +102,10 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking }: {
             {session.captions
               ? session.lines.map((line, index) => <div key={index} className="bb-transcriptline"><strong>{line.who}</strong><span>{line.text}</span></div>)
               : <p className="bb-muted">Captions are off.</p>}
+            {session.captions && talk?.asking ? <div className="bb-transcriptline bb-muted"><span>Checking…</span></div> : null}
           </div>
           <form className="bb-callprompt" onSubmit={say}>
-            <input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Ask the team…" aria-label="Simulated call message" />
+            <input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Ask the team…" aria-label={talk ? "Message the team" : "Simulated call message"} />
             <button type="submit" aria-label="Send">↑</button>
           </form>
         </div>
