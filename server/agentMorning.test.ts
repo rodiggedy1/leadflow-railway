@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AGENT_VOICES, MORNING_CRON, MORNING_LOOKUPS, changeDutyList, cleanReport, dutyKey, easternDate, easternDayStart, elevenLabsSpeech,
   mayStart, morningRequest, mp3Seconds, parseDuties, reportBody, voiceFor, type DutyAgent, type RunState,
-  MORNING_DETAILS_MAX, MORNING_REPORT_TOOL, dutiesInstructions,
+  MORNING_DETAILS_MAX, MORNING_REPORT_TOOL, dutiesInstructions, MEETING_OPENING_TOOL, openingRequest, writeMeetingOpening,
 } from "./maya/morning";
 import { attentionItems, boardFor, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, morningAudioSrc, type MorningTodayView } from "../client/src/baseboard/morningUpdate";
 import { morningSpeech } from "../shared/morningVoice";
@@ -172,6 +172,46 @@ describe("the report", () => {
     const steps = agentMorningFromMetadata(JSON.stringify({ agentMorning: { intro: "Morning", checks: [{ text: "A", ok: true }, { text: "B", ok: false }] } }));
     expect(steps).toMatchObject({ intro: "Morning", state: "finished", steps: [{ text: "A", status: "done" }, { text: "B", status: "failed" }] });
     expect(agentMorningFromMetadata(null)).toBeNull();
+  });
+});
+
+describe("Maya opens the morning meeting (owner-approved 2026-12-20)", () => {
+  const NOW_OPEN = Date.parse("2026-12-20T12:00:00Z");
+  const reports = [
+    { name: "Amara", role: "Payments", status: "needs_attention" as const, title: "2 refunds waiting" },
+    { name: "Diego", role: "Payroll", status: "on_track" as const, title: "All clear today" },
+  ];
+  it("is told every update in order, and who has none", () => {
+    expect(openingRequest("Jo Park", reports, ["Felix"], NOW_OPEN)).toBe([
+      "It's Sunday, December 20. Jo Park is opening the morning meeting now. The updates, in the order they show:",
+      "- Amara (Payments): needs attention, \"2 refunds waiting\"",
+      "- Diego (Payroll): on track, \"All clear today\"",
+      "No update today from: Felix.",
+    ].join("\n"));
+    expect(MEETING_OPENING_TOOL.input_schema.required).toEqual(["spoken"]);
+  });
+  const full = reports.map((report) => ({ ...report, date: "2026-12-20", channel: "c", forPerson: "Jo Park", intro: "", spoken: "", checks: [], audioUrl: null, seconds: null, at: 1 }));
+  it("written by the AI and recorded in Maya's voice; without the AI, or if it fails, there is none (the meeting starts as before)", async () => {
+    const speak = vi.fn(async () => ({ url: "https://files.example.invalid/opening.mp3", seconds: 11 }));
+    const client = { create: vi.fn()
+      .mockResolvedValueOnce({ stop_reason: "tool_use", usage: {}, content: [{ type: "tool_use", id: "t1", name: "meeting_opening", input: { spoken: "Morning, Jo. Invented opening." } }] })
+      .mockResolvedValueOnce({ stop_reason: "end_turn", usage: {}, content: [{ type: "text", text: "OK" }] }) };
+    expect(await writeMeetingOpening({ client: () => client as any, model: "m", speak, nowMs: () => NOW_OPEN }, "Jo Park", full as any, [], "2026-12-20"))
+      .toEqual({ text: "Morning, Jo. Invented opening.", audioUrl: "https://files.example.invalid/opening.mp3", seconds: 11, at: NOW_OPEN });
+    expect(speak).toHaveBeenCalledWith("Morning, Jo. Invented opening.", expect.objectContaining({ name: "Maya" }), "2026-12-20");
+    const system = (client.create.mock.calls[0] as any)[0].system[0].text as string;
+    expect(system).toContain("greet the person by first name");
+    expect(system).toContain("don't call on anyone yourself");
+    expect(system).toContain("word it your own way each day");
+    expect(await writeMeetingOpening({ client: () => null, model: "m", speak }, "Jo Park", full as any, [], "2026-12-20")).toBeNull();
+    expect(await writeMeetingOpening({ client: () => client as any, model: "m", speak }, "Jo Park", [], [], "2026-12-20")).toBeNull();
+    const failing = { create: vi.fn(async () => { throw new Error("invented outage"); }) };
+    expect(await writeMeetingOpening({ client: () => failing as any, model: "m", speak }, "Jo Park", full as any, [], "2026-12-20")).toBeNull();
+    // No voice (no key, or ElevenLabs failed): the words are kept and Home reads them with the browser voice.
+    const silent = { create: vi.fn().mockResolvedValueOnce({ stop_reason: "tool_use", usage: {}, content: [{ type: "tool_use", id: "t2", name: "meeting_opening", input: { spoken: "Morning." } }] })
+      .mockResolvedValueOnce({ stop_reason: "end_turn", usage: {}, content: [{ type: "text", text: "OK" }] }) };
+    expect(await writeMeetingOpening({ client: () => silent as any, model: "m", speak: async () => { throw new Error("ElevenLabs answered 500"); }, nowMs: () => 5 }, "Jo Park", full as any, [], "2026-12-20"))
+      .toEqual({ text: "Morning.", audioUrl: null, seconds: null, at: 5 });
   });
 });
 

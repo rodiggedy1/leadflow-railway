@@ -2,8 +2,8 @@
 // pass, the call's requests and who a typed question is for. Offline; invented teammates and updates.
 import { describe, expect, it, vi } from "vitest";
 import {
-  addressedMember, answerMeetingCall, buildMeetingSquad, createMeetingPass, endMeetingPass, MEETING_MAX_SECONDS, MEETING_TOOL_NAME,
-  meetingMembers, meetingOrigin, meetingToolUrl, readToolCalls, spokenText, updateText, usePass, type MeetingMember,
+  addressedMember, answerMeetingCall, buildMeetingSquad, createMeetingPass, endMeetingPass, MEETING_MAX_SECONDS, MEETING_MOVE_TOOL_NAME, MEETING_TOOL_NAME,
+  meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, readToolCalls, spokenText, typedMove, updateText, usePass, type MeetingMember,
 } from "./maya/meeting";
 import { AGENT_VOICES } from "./maya/morning";
 import { meetingAgentKey, meetingOrder } from "../client/src/baseboard/morningUpdate";
@@ -72,7 +72,7 @@ describe("the call's voices", () => {
     const amara = squad.members[0].assistant;
     expect(amara.voice).toEqual({ provider: "11labs", model: "eleven_flash_v2_5", voiceId: AGENT_VOICES.Amara ?? AGENT_VOICES.Sofia, stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: 1.1 });
     expect(amara.model).toMatchObject({ provider: "openai", model: "gpt-4o", temperature: 0.4 });
-    expect(amara.transcriber).toEqual({ provider: "deepgram", model: "nova-2", language: "en-US" });
+    expect(amara.transcriber).toEqual({ provider: "deepgram", model: "nova-2", language: "en-US", keywords: ["Amara", "Diego"], endpointing: 300 });
     expect(amara.firstMessageMode).toBe("assistant-waits-for-user");
     expect(amara.maxDurationSeconds).toBe(MEETING_MAX_SECONDS);
     expect(MEETING_MAX_SECONDS).toBe(1200);
@@ -106,9 +106,11 @@ describe("the call's voices", () => {
 describe("the call's requests", () => {
   it("reads both shapes Vapi sends; anything else is ignored", () => {
     expect(readToolCalls({ type: "tool-calls", toolCallList: [{ id: "c1", name: MEETING_TOOL_NAME, parameters: { request: "check payroll" } }] }))
-      .toEqual([{ id: "c1", name: MEETING_TOOL_NAME, request: "check payroll" }]);
+      .toEqual([{ id: "c1", name: MEETING_TOOL_NAME, request: "check payroll", to: "" }]);
     expect(readToolCalls({ type: "tool-calls", toolCalls: [{ id: "c2", function: { name: MEETING_TOOL_NAME, arguments: "{\"request\":\"who applied?\"}" } }] }))
-      .toEqual([{ id: "c2", name: MEETING_TOOL_NAME, request: "who applied?" }]);
+      .toEqual([{ id: "c2", name: MEETING_TOOL_NAME, request: "who applied?", to: "" }]);
+    expect(readToolCalls({ type: "tool-calls", toolCalls: [{ id: "c3", function: { name: MEETING_MOVE_TOOL_NAME, arguments: "{\"to\":\"Diego\"}" } }] }))
+      .toEqual([{ id: "c3", name: MEETING_MOVE_TOOL_NAME, request: "", to: "Diego" }]);
     expect(readToolCalls({ type: "end-of-call-report" })).toEqual([]);
     expect(readToolCalls(null)).toEqual([]);
   });
@@ -141,8 +143,8 @@ describe("member type", () => {
 // Owner's changes, 2026-12-20: updates keep playing with the mic on, everyone fits on screen, a moving voice wave,
 // each person introduces themselves and signs off.
 import { morningIntro, morningSignOff, morningSpeech } from "../shared/morningVoice";
-import { fitTiles, meetingCommand } from "../client/src/baseboard/morningMeeting";
-import { MEETING_COMMAND_GRACE_MS } from "../client/src/baseboard/useMeetingTalk";
+import { fitTiles, floorNote, MEETING_MOVE_TOOL_NAME as SCREEN_MOVE_TOOL, meetingMove, meetingMovesIn } from "../client/src/baseboard/morningMeeting";
+import { meetingOpening, withOpening } from "../client/src/baseboard/morningUpdate";
 import { readFileSync } from "node:fs";
 
 describe("intro and sign-off", () => {
@@ -181,20 +183,79 @@ describe("everyone fits on screen", () => {
 });
 
 describe("updates keep playing with the mic on", () => {
-  // Owner, 2026-12-20: nothing moves on by itself; "who's next", "carry on" or a name does.
+  // Owner, 2026-12-20: nothing moves on by itself. The AI decides when the owner moves the meeting along ("why are we
+  // hardcoding the handover, this is ai"): no fixed phrases, only its answer ("next", "carry_on" or a first name).
   const team = [{ key: "payroll:Diego@1", name: "Diego" }, { key: "outbound-sales:Amara@1", name: "Amara" }, { key: "command:Maya@1", name: "Maya" }];
-  it("who's next, carry on and a name move the meeting; questions and the updates' own words don't", () => {
-    for (const said of ["Who's next?", "who is next", "Okay, who's next", "Next.", "next person", "Moving on.", "Alright, let's move on", "Thanks. Who’s up next?"])
-      expect(meetingCommand(said, team), said).toEqual({ kind: "next" });
-    for (const said of ["Carry on.", "Sorry, go on", "continue please", "Keep going", "Go ahead."])
-      expect(meetingCommand(said, team), said).toEqual({ kind: "resume" });
-    for (const said of ["Diego", "Diego, go ahead.", "Diego, you're up", "Over to Diego", "Let's hear from Diego.", "Okay, Diego, your turn"])
-      expect(meetingCommand(said, team), said).toEqual({ kind: "person", key: "payroll:Diego@1" });
-    expect(meetingCommand("Amara, you're next", team)).toEqual({ kind: "person", key: "outbound-sales:Amara@1" });
-    for (const said of ["Diego, how many pay changes are there?", "Hi, Diego here, payroll.", "That's it for me today.", "Back to you.", "What's next on the schedule for Felix?",
-      "Next week I'm away", "Can you continue the refund for Jo?", "", "Maya can you check the Lark booking"])
-      expect(meetingCommand(said, team), said).toBeNull();
-    expect(MEETING_COMMAND_GRACE_MS).toBe(4000);
+  it("the AI's hand-off becomes a meeting command; no fixed phrase list is left", () => {
+    expect(SCREEN_MOVE_TOOL).toBe(MEETING_MOVE_TOOL_NAME);
+    expect(meetingMove("next", team)).toEqual({ kind: "next" });
+    expect(meetingMove("carry_on", team)).toEqual({ kind: "resume" });
+    expect(meetingMove("carry on", team)).toEqual({ kind: "resume" });
+    expect(meetingMove("Diego", team)).toEqual({ kind: "person", key: "payroll:Diego@1" });
+    expect(meetingMove("amara", team)).toEqual({ kind: "person", key: "outbound-sales:Amara@1" });
+    expect(meetingMove("Felix", team)).toBeNull();
+    expect(meetingMove("", team)).toBeNull();
+    expect(meetingMove(undefined, team)).toBeNull();
+    // Both shapes of the live call's tool-calls message; the board question tool isn't a move.
+    expect(meetingMovesIn({ type: "tool-calls", toolCallList: [{ id: "a", type: "function", function: { name: "move_meeting", arguments: { to: "Diego" } } }] }, team))
+      .toEqual([{ kind: "person", key: "payroll:Diego@1" }]);
+    expect(meetingMovesIn({ type: "tool-calls", toolCalls: [{ id: "b", function: { name: "move_meeting", arguments: "{\"to\":\"next\"}" } }] }, team))
+      .toEqual([{ kind: "next" }]);
+    expect(meetingMovesIn({ type: "tool-calls", toolCallList: [{ id: "c", function: { name: MEETING_TOOL_NAME, arguments: { request: "who's next on the schedule?" } } }] }, team)).toEqual([]);
+    expect(meetingMovesIn({ type: "transcript" }, team)).toEqual([]);
+    expect(floorNote("Diego")).toBe("Meeting note: Diego's recorded update is playing now, so Diego has the floor.");
+    const meetingScreen = readFileSync("client/src/baseboard/morningMeeting.ts", "utf8");
+    expect(meetingScreen).not.toMatch(/meetingCommand|who\(\?:'s|carry on\|continue/);
+  });
+
+  it("every voice can move the meeting (move_meeting, silent) and knows its update plays from the recording", () => {
+    const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
+    for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
+      const tool = member.assistant.model.tools[1];
+      expect(tool.function.name).toBe(MEETING_MOVE_TOOL_NAME);
+      expect(tool.messages).toEqual([]);
+      expect(tool.server.url).toBe(member.assistant.model.tools[0].server.url);
+      expect(tool.function.parameters.required).toEqual(["to"]);
+      expect(tool.function.parameters.properties.to.description).toContain("Amara (Hiring), Diego (Payroll)");
+      expect(tool.function.description).toContain("in any words");
+      const prompt = member.assistant.model.messages[0].content as string;
+      expect(prompt).toContain("Your morning update plays from your recording when Jo Park calls on you; live, you are here for follow-ups. Never ask what Jo Park needs or how you can help.");
+      expect(prompt).toContain("When Jo Park hands the floor to someone or moves the meeting along, in whatever words, call move_meeting and say nothing at all");
+      expect(prompt).toContain('A "Meeting note" says whose recorded update is playing');
+      expect(prompt).not.toContain("only moving the meeting along");
+    }
+    expect(meetingKeywords({ members: [{ name: "Zuri" }, { name: "Kai O'Neil" }, { name: "Zuri" }] as any })).toEqual(["Zuri", "Kai"]);
+  });
+
+  it("the call's move_meeting is answered at once with 'say nothing'; nothing is posted", async () => {
+    const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara"]), NOW);
+    const answer = vi.fn(async () => undefined);
+    const getDb = vi.fn(async () => ({}));
+    const message = { type: "tool-calls", toolCallList: [{ id: "m1", function: { name: MEETING_MOVE_TOOL_NAME, arguments: { to: "next" } } }] };
+    const result = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Amara", message }, getDb, { answer, broadcast: vi.fn() }, NOW);
+    expect(result).toEqual({ results: [{ toolCallId: "m1", result: MOVE_DONE }] });
+    expect(MOVE_DONE).toContain("Say nothing");
+    expect(answer).not.toHaveBeenCalled();
+    expect(getDb).not.toHaveBeenCalled();
+  });
+
+  it("a typed message: the AI decides if it moves the meeting along; otherwise (or without the AI) it's a question", async () => {
+    const pass = { person: "Jo Park", members: meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]) };
+    const moving = { create: vi.fn(async () => ({ content: [{ type: "tool_use", id: "t", name: "move_meeting", input: { to: "Diego" } }] })) };
+    expect(await typedMove({ client: moving as any, model: "invented-model" }, pass, "ok Diego, you're on")).toBe("Diego");
+    const params = (moving.create.mock.calls[0] as any)[0];
+    expect(params.model).toBe("invented-model");
+    expect(params.tools[0].name).toBe("move_meeting");
+    expect(params.system).toContain("Amara (Hiring), Diego (Payroll)");
+    expect(params.messages).toEqual([{ role: "user", content: "ok Diego, you're on" }]);
+    const asking = { create: vi.fn(async () => ({ content: [{ type: "text", text: "question" }] })) };
+    expect(await typedMove({ client: asking as any, model: "m" }, pass, "Diego, how many pay changes?")).toBeNull();
+    const failing = { create: vi.fn(async () => { throw new Error("invented outage"); }) };
+    expect(await typedMove({ client: failing as any, model: "m" }, pass, "who's next")).toBeNull();
+    expect(await typedMove(null, pass, "who's next")).toBeNull();
+    const router = readFileSync("server/morningUpdateRouter.ts", "utf8");
+    expect(router).toContain("const move = await typedMove(await liveMoveDecider().catch(() => null), pass, input.text);");
+    expect(router).toContain('if (move) return { move, key: null, name: null, text: "", audio: null };');
   });
 
   it("the call tells the screen when anyone talks or an answer is looked up, and the voices ignore the recorded updates", () => {
@@ -202,7 +263,6 @@ describe("updates keep playing with the mic on", () => {
     const assistant = (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members[0].assistant;
     expect(assistant.clientMessages).toEqual(expect.arrayContaining(["speech-update", "tool-calls", "tool-calls-result", "transcript", "transfer-update"]));
     expect(assistant.model.messages[0].content).toContain("recorded morning updates may be playing");
-    expect(assistant.model.messages[0].content).toContain(`If Jo Park is only moving the meeting along ("who's next", "next", "carry on", or calling someone up by name to give their update), say nothing at all`);
     expect(assistant.voice.speed).toBe(1.1);
   });
 
@@ -231,14 +291,36 @@ describe("updates keep playing with the mic on", () => {
     expect(home).toContain("onCommand: moveMeeting,");
     expect(home).not.toContain("voice.resume");
     expect(home).not.toMatch(/beforeTalk:\s*\(\)\s*=>\s*voice\.stopAll\(\)/);
-    // Opening the meeting plays only the first update; who's next / a name / carry on move it.
+    // Opening the meeting plays Maya's opening (else only the first update); the AI's hand-off moves it on.
+    expect(home).toContain("if (opening) { meetingAt.current = null; voice.playList([opening.key]); return; }");
     expect(home).toContain("if (first) voice.playList([first]);");
     expect(home).not.toContain("voice.playList(liveMeeting.team.map");
     expect(home).toContain(`addMeetingLine({ who: "Meeting", text: "That's everyone." })`);
     expect(home).toContain("has no update today.");
-    // Typed "who's next" moves the meeting instead of going to a teammate; spoken, it does both.
-    expect(talk).toContain("if (command(text)) return;");
-    expect(talk).toContain('if (message.role === "user") command(text);');
+    // The AI's hand-off (live: move_meeting; typed: the server's answer) plays the update; the live voice is muted while
+    // it plays, until the owner speaks again, and is told whose update it is.
+    expect(talk).not.toContain("command(text)");
+    expect(talk).toContain("const moves = meetingMovesIn(message, latest.current.members);");
+    expect(talk).toContain("setMuted(true);");
+    expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
+    expect(talk).toContain('control: value ? "mute-assistant" : "unmute-assistant"');
+    expect(talk).toContain("if (vapi.current !== call || muted.current) return;");
+    expect(talk).toContain('{ type: "add-message", message: { role: "system", content: floorNote(name) }, triggerResponseEnabled: false }');
+    expect(talk).toContain("if (answer.move) {");
+  });
+
+  it("Maya's opening plays first in the meeting, in the transcript after the greeting, on her tile", () => {
+    const today = { date: "2026-12-20", time: "7:00 AM", running: false, ranAt: NOW, agents: [],
+      opening: { text: "Morning, Jo. Invented opening.", audioUrl: "https://files.example.invalid/o.mp3", seconds: 12, at: 7 } };
+    const opening = meetingOpening(today as any)!;
+    expect(opening).toEqual({ key: "meeting-opening@7", who: "Maya", text: "Morning, Jo. Invented opening.", audio: "https://files.example.invalid/o.mp3", seconds: 12 });
+    expect(meetingOpening({ ...today, opening: null } as any)).toBeNull();
+    expect(meetingOpening({ ...today, opening: undefined } as any)).toBeNull();
+    const lines = [{ who: "You", text: "Hey team" }, { who: "Amara", text: "Amara's update" }];
+    expect(withOpening(lines, opening)).toEqual([{ who: "You", text: "Hey team" }, { who: "Maya", text: "Morning, Jo. Invented opening." }, { who: "Amara", text: "Amara's update" }]);
+    expect(withOpening(lines, null)).toEqual(lines);
+    expect(home).toContain("setMeeting(startMeeting(Date.now(), withOpening(liveMeeting.lines, opening)));");
+    expect(home).toContain("speaking={live ? (opening && voice.activeUpdate === opening.key ? mayaTile : voice.activeUpdate) : null}");
   });
 
   it("speaking is a moving voice wave beside the name; Standing by stays; nothing covers the picture", () => {

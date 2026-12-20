@@ -122,6 +122,11 @@ run("morning update on a real local TiDB", () => {
       toolUse("morning_report", { status: "on_track", title: "All clear today", intro: "Morning @Jo, all good.", spoken: "Morning Jo. Every team checked in.", checks: [{ text: "Every team checked in", ok: true }] }),
       said("OK"),
     ];
+    // Then Maya writes her opening for the meeting (owner-approved 2026-12-20).
+    scripts["opening the morning meeting"] = [
+      toolUse("meeting_opening", { spoken: "Morning, Rohan. Two updates today. Maya has two jobs without a team, so start there. Call on whoever you like, or say go." }),
+      said("OK"),
+    ];
     let release = () => {};
     gate = new Promise((resolve) => { release = resolve; });
     const started = await startMorningUpdates(db, deps, "refresh");
@@ -152,7 +157,17 @@ run("morning update on a real local TiDB", () => {
     // Felix's voice failed: the update is still posted, with no clip (Home reads it with the browser voice).
     const felixReport = posted.find((m) => m.channel === "same-day-operations" && reportFromMetadata(m.metadata));
     expect(reportFromMetadata(felixReport.metadata)).toMatchObject({ name: "Felix", status: "on_track", audioUrl: null, seconds: null, forPerson: "Jo Park" });
-    expect(spoken.map((item) => item.name).sort()).toEqual(["Felix", "Maya"]);
+    expect(spoken.map((item) => item.name).sort()).toEqual(["Felix", "Maya", "Maya"]);
+    // Maya's opening: told every update in page order, only her one tool, then recorded in her voice and kept with the run.
+    const openingCall = aiCalls.find((call) => JSON.stringify(call.messages[0]).includes("opening the morning meeting"));
+    expect(openingCall.tools.map((tool: any) => tool.name)).toEqual(["meeting_opening"]);
+    expect(openingCall.messages[0].content[0].text).toBe([
+      "It's Saturday, December 19. Rohan Gilkes is opening the morning meeting now. The updates, in the order they show:",
+      "- Maya (Customer care): needs attention, \"2 jobs tomorrow have no team\"",
+      "- Felix (Operations): on track, \"All clear today\"",
+    ].join("\n"));
+    const openingText = "Morning, Rohan. Two updates today. Maya has two jobs without a team, so start there. Call on whoever you like, or say go.";
+    expect(spoken.find((item) => item.text === openingText)).toEqual({ text: openingText, name: "Maya", date: "2026-12-19" });
     // Out loud (owner-approved 2026-12-20): name and job first, the update, then their sign-off; the written update is unchanged.
     const mayaSaid = spoken.find((item) => item.name === "Maya")!.text;
     expect(mayaSaid).toBe(morningSpeech("Maya", "Customer care", "Morning Rohan. Two jobs tomorrow have no team yet, Casey Lark at ten and Dana Reyes at one."));
@@ -162,11 +177,15 @@ run("morning update on a real local TiDB", () => {
     const state = JSON.parse((await setting("agentMorningLastRun"))!);
     expect(state).toMatchObject({ date: "2026-12-19", trigger: "refresh", finishedAt: NOW });
     expect(state.results["command:Maya"]).toMatchObject({ ok: true, messageId: mayaReport.id });
+    expect(state.opening).toEqual({ text: openingText, audioUrl: "https://pub-invented.r2.dev/morning-updates/2026-12-19/maya.mp3", seconds: 9, at: NOW });
+    // Nothing else was posted for the opening: it lives with the run, not in a chat.
+    expect(posted.filter((m) => m.body.includes(openingText))).toEqual([]);
   });
 
   it("Home reads today's updates, newest per teammate", async () => {
     const today = await morningToday(db, NOW + 60_000);
     expect(today).toMatchObject({ date: "2026-12-19", time: "7:00 AM", running: false, ranAt: NOW });
+    expect(today.opening).toMatchObject({ text: expect.stringContaining("Morning, Rohan."), seconds: 9 });
     expect(today.agents.map((agent) => [agent.key, agent.role, agent.report?.title, agent.result?.ok])).toEqual([
       ["command:Maya", "Customer care", "2 jobs tomorrow have no team", true],
       ["same-day-operations:Felix", "Operations", "All clear today", true],
@@ -174,6 +193,7 @@ run("morning update on a real local TiDB", () => {
     // Tomorrow, yesterday's updates no longer show.
     const tomorrow = await morningToday(db, NOW + 24 * 3_600_000);
     expect(tomorrow.agents.every((agent) => agent.report === null && agent.result === null)).toBe(true);
+    expect(tomorrow.opening).toBeNull();
   });
 
   it("a Refresh doesn't stop the 7:00 AM run; that runs once a day; two servers at once start it only once", async () => {

@@ -7,7 +7,7 @@ import { getDb } from "./db";
 import { ENV } from "./_core/env";
 import { opsChatProcedure, router } from "./_core/trpc";
 import { elevenLabsSpeech, morningToday, voiceFor } from "./maya/morning";
-import { addressedMember, buildMeetingSquad, createMeetingPass, endMeetingPass, liveRelayDeps, meetingMembers, meetingOrigin, relayToAgent, usePass } from "./maya/meeting";
+import { addressedMember, buildMeetingSquad, createMeetingPass, endMeetingPass, liveMoveDecider, liveRelayDeps, meetingMembers, meetingOrigin, relayToAgent, typedMove, usePass } from "./maya/meeting";
 
 export const morningUpdateRouter = router({
   today: opsChatProcedure.query(async () => {
@@ -38,11 +38,15 @@ export const morningUpdateRouter = router({
       live: ENV.vapiPublicKey ? { publicKey: ENV.vapiPublicKey, squad: buildMeetingSquad(pass, meetingOrigin()) } : null,
     };
   }),
-  // A typed question in the meeting: to the teammate named first (or @named), else whoever answered last.
+  // A typed message in the meeting. The AI first decides if it moves the meeting along (owner, 2026-12-20: no fixed
+  // phrases): then the screen plays that update (move). Otherwise it's a question: to the teammate named first (or
+  // @named), else whoever answered last.
   meetingAsk: opsChatProcedure.input(z.object({ pass: z.string().max(200), text: z.string().min(1).max(3500), to: z.string().max(200).optional() }))
     .mutation(async ({ input }) => {
       const pass = usePass(input.pass, Date.now());
       if (!pass) throw new Error("This meeting has ended. Start it again to keep talking.");
+      const move = await typedMove(await liveMoveDecider().catch(() => null), pass, input.text);
+      if (move) return { move, key: null, name: null, text: "", audio: null };
       if (input.to && pass.members.some((member) => member.key === input.to)) pass.lastKey = input.to;
       const target = addressedMember(pass.members, input.text, pass.lastKey);
       if (!target) throw new Error("No one is in this meeting.");
@@ -54,7 +58,7 @@ export const morningUpdateRouter = router({
         try { audio = (await elevenLabsSpeech(text, voiceFor(target.member.name))).toString("base64"); }
         catch (error) { console.warn("[Meeting] voice unavailable:", error instanceof Error ? error.message : error); }
       }
-      return { key: target.member.key, name: target.member.name, text, audio };
+      return { move: null, key: target.member.key, name: target.member.name, text, audio };
     }),
   meetingEnd: opsChatProcedure.input(z.object({ pass: z.string().max(200) })).mutation(({ input }) => {
     endMeetingPass(input.pass);

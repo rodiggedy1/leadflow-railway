@@ -14,10 +14,11 @@
  * No database change: the requests and answers are ordinary chat messages.
  */
 import { randomBytes } from "node:crypto";
+import type Anthropic from "@anthropic-ai/sdk";
 import type { Express, Request, Response } from "express";
 import { and, desc, eq, gt } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
-import { boardChatTeammates, failedText, MAYA_FAILED_ACTION, MAYA_TEAMMATE, type Teammate } from "./chat";
+import { boardChatTeammates, failedText, MAYA_FAILED_ACTION, MAYA_TEAMMATE, type MayaClient, type Teammate } from "./chat";
 import { MORNING_VOICE_SPEED, voiceFor, type MorningReport } from "./morning";
 
 type Db = any;
@@ -33,6 +34,11 @@ export const MEETING_ROUTE = "/api/vapi/meeting";
 export const MEETING_VOICE_MODEL = "eleven_flash_v2_5";
 export const MEETING_START_SPEAKING = { waitSeconds: 0.6, smartEndpointingPlan: { provider: "livekit" } } as const;
 export const MEETING_STOP_SPEAKING = { numWords: 0, voiceSeconds: 0.3, backoffSeconds: 1.5 } as const;
+/** Handing the floor over (owner, 2026-12-20: "why are we hardcoding the handover, this is ai"): the AI decides when the
+ * person is moving the meeting along, in whatever words, and calls this; the meeting screen plays the recording. */
+export const MEETING_MOVE_TOOL_NAME = "move_meeting";
+/** Deepgram's setting for short replies such as a name said on its own (its default, 10 ms, can miss one-word replies). */
+export const MEETING_TRANSCRIBER_ENDPOINTING_MS = 300;
 
 export type MeetingMember = Teammate & { key: string; update: string; messageId: number | null };
 export type MeetingPass = { token: string; person: string; members: MeetingMember[]; lastKey: string | null; usedAt: number };
@@ -118,6 +124,26 @@ export function meetingToolUrl(origin: string, token: string, key: string): stri
   return `${origin}${MEETING_ROUTE}?pass=${encodeURIComponent(token)}&agent=${encodeURIComponent(key)}`;
 }
 
+/** The teammates' first names (letters only, once each), for the speech-to-text to listen for. */
+export function meetingKeywords(pass: Pick<MeetingPass, "members">): string[] {
+  const names = pass.members.map((member) => member.name.trim().split(/\s+/)[0]?.replace(/[^A-Za-z]/g, "") ?? "").filter(Boolean);
+  return Array.from(new Set(names));
+}
+
+/** What move_meeting is for: the AI decides from what the person says, in any words. */
+export function moveDescription(pass: Pick<MeetingPass, "person">): string {
+  return `Use when ${pass.person} hands the floor to someone or moves the meeting along, in any words: calling on a teammate to give their update, asking for the next person, or asking for the update that was playing to carry on. Not for questions or requests about work.`;
+}
+
+export function moveParameters(pass: Pick<MeetingPass, "members">): Record<string, unknown> {
+  const names = pass.members.map((member) => `${member.name} (${member.role})`).join(", ");
+  return {
+    type: "object",
+    properties: { to: { type: "string", description: `"next" for the next person, "carry_on" to carry on with the update that was playing, or the first name of the teammate to hear from: ${names}. For a team or a job, give that teammate's name.` } },
+    required: ["to"],
+  };
+}
+
 function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
   const others = pass.members.filter((other) => other.key !== member.key).map((other) => `${other.name} (${other.role})`);
   return [
@@ -126,11 +152,13 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `This morning you gave this update:\n${member.update}`,
     `How to answer:`,
     `- For any question or request about work (your update, customers, bookings, the team, anything to check, find out or do), call ${MEETING_TOOL_NAME} with ${pass.person}'s words, then say what it returns, in your own words, short and natural for speech. Do not answer work questions from memory, and do not say you did something unless the result says so.`,
-    `- If ${pass.person} speaks to someone else in the meeting by name, transfer to them right away without saying anything.`,
+    `- Your morning update plays from your recording when ${pass.person} calls on you; live, you are here for follow-ups. Never ask what ${pass.person} needs or how you can help.`,
+    `- When ${pass.person} hands the floor to someone or moves the meeting along, in whatever words, call ${MEETING_MOVE_TOOL_NAME} and say nothing at all: the recording plays by itself.`,
+    `- If ${pass.person} asks someone else in the meeting a question by name, transfer to them right away without saying anything.`,
+    `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next speaks.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
     `- If ${pass.person} cuts in, stop and listen; don't go back to what you were saying unless they ask. If an answer comes back after the conversation has moved on, give it in one short sentence, or leave it out if it no longer matters.`,
     `- Never read out links, IDs or long lists; give the gist and say it's on your board.`,
-    `- If ${pass.person} is only moving the meeting along ("who's next", "next", "carry on", or calling someone up by name to give their update), say nothing at all: their recorded update plays by itself.`,
     `- The team's recorded morning updates may be playing in the room. If what you hear is one of those updates (someone giving their morning update) and not ${pass.person} talking to you, don't answer it.`,
   ].join("\n");
 }
@@ -160,10 +188,17 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
                 { type: "request-response-delayed", timingMilliseconds: 20_000, content: "Still on it." },
               ],
               server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },
+            }, {
+              type: "function",
+              function: { name: MEETING_MOVE_TOOL_NAME, description: moveDescription(pass), parameters: moveParameters(pass) },
+              messages: [],
+              server: { url, timeoutSeconds: 10 },
             }],
           },
           voice: { provider: "11labs", model: MEETING_VOICE_MODEL, voiceId: voiceFor(member.name), stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: MORNING_VOICE_SPEED },
-          transcriber: { provider: "deepgram", model: "nova-2", language: "en-US" },
+          // The teammates' names as words to listen for, and Deepgram's setting for short replies, so a name said on its
+          // own is heard the first time (owner, 2026-12-20).
+          transcriber: { provider: "deepgram", model: "nova-2", language: "en-US", keywords: meetingKeywords(pass), endpointing: MEETING_TRANSCRIBER_ENDPOINTING_MS },
           // Smoother talk (owner, 2026-12-20): wait until the person has really finished (smart end-of-sentence detection,
           // not any short pause); one interruption stops them cleanly; background noise filtered, as on Madison's calls.
           startSpeakingPlan: MEETING_START_SPEAKING,
@@ -243,7 +278,7 @@ export function spokenText(body: string): string {
 
 // ── The call's requests (POST /api/vapi/meeting) ─────────────────────────────────────────────────────────────────────
 
-export type ToolCall = { id: string; name: string; request: string };
+export type ToolCall = { id: string; name: string; request: string; to: string };
 
 /** Both shapes Vapi sends ({id, name, parameters} and {id, function: {name, arguments}}), as vapiWebhook.ts reads them. */
 export function readToolCalls(message: unknown): ToolCall[] {
@@ -257,8 +292,8 @@ export function readToolCalls(message: unknown): ToolCall[] {
     const name = typeof item.name === "string" ? item.name : typeof item.function?.name === "string" ? item.function.name : "";
     let args: unknown = item.parameters ?? item.arguments ?? item.function?.arguments ?? {};
     if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = {}; } }
-    const request = (args as { request?: unknown })?.request;
-    return [{ id, name, request: typeof request === "string" ? request : "" }];
+    const { request, to } = (args ?? {}) as { request?: unknown; to?: unknown };
+    return [{ id, name, request: typeof request === "string" ? request : "", to: typeof to === "string" ? to : "" }];
   });
 }
 
@@ -271,12 +306,50 @@ export async function answerMeetingCall(input: { pass: unknown; agent: unknown; 
   const results: Array<{ toolCallId: string; result: string }> = [];
   for (const call of calls) {
     if (!pass || !member) { results.push({ toolCallId: call.id, result: "This meeting has ended. Ask them to start the meeting again." }); continue; }
+    // The meeting screen plays the recording (it gets the same call); nothing to do here.
+    if (call.name === MEETING_MOVE_TOOL_NAME) { results.push({ toolCallId: call.id, result: MOVE_DONE }); continue; }
     if (call.name !== MEETING_TOOL_NAME) { results.push({ toolCallId: call.id, result: "That isn't available here." }); continue; }
     const db = await getDb();
     if (!db) { results.push({ toolCallId: call.id, result: "The records aren't available right now." }); continue; }
     results.push({ toolCallId: call.id, result: await relayToAgent(db, pass, member, call.request, deps) });
   }
   return { results };
+}
+
+export const MOVE_DONE = "Done: the meeting screen is playing it now. Say nothing.";
+
+// ── A typed message: moving the meeting along, or a question? (the same decision the live voices make) ───────────────
+
+export type MoveDecider = { client: MayaClient; model: string };
+
+/** "next", "carry_on" or a teammate's first name when the typed message moves the meeting along; null for a question
+ * (or if the AI can't be asked: then it goes to the teammate as a question, as before). */
+export async function typedMove(decider: MoveDecider | null, pass: Pick<MeetingPass, "person" | "members">, text: string): Promise<string | null> {
+  if (!decider) return null;
+  const tool: Anthropic.Tool = { name: MEETING_MOVE_TOOL_NAME, description: moveDescription(pass), input_schema: moveParameters(pass) as Anthropic.Tool.InputSchema };
+  const team = pass.members.map((member) => `${member.name} (${member.role})`).join(", ");
+  try {
+    const response = await decider.client.create({
+      model: decider.model, max_tokens: 300, tools: [tool],
+      system: `You are in the office's morning meeting with the AI team (${team}); their recorded morning updates play when ${pass.person} calls on them. ${pass.person} typed the message below. If it hands the floor to someone or moves the meeting along, call ${MEETING_MOVE_TOOL_NAME}. Otherwise (a question or a request) reply with just: question.`,
+      messages: [{ role: "user", content: text.slice(0, 1000) }],
+      output_config: { effort: "low" },
+    } as Anthropic.MessageCreateParamsNonStreaming);
+    const call = response.content.find((block): block is Anthropic.ToolUseBlock => block.type === "tool_use" && block.name === MEETING_MOVE_TOOL_NAME);
+    const to = (call?.input as { to?: unknown } | undefined)?.to;
+    return typeof to === "string" && to.trim() ? to.trim() : null;
+  } catch (error) {
+    console.warn("[Meeting] couldn't tell if the typed message moves the meeting:", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+/** The live app's decider: the same Claude client and model as the teammates' chat (./live). */
+export async function liveMoveDecider(): Promise<MoveDecider | null> {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) return null;
+  const { createSalesAgentClient, SALES_AGENT_MODEL } = await import("../instinct/salesAgent/agent");
+  return { client: createSalesAgentClient(apiKey), model: SALES_AGENT_MODEL };
 }
 
 /** The live app's way of answering: the board chat's own (./live). */

@@ -4,11 +4,13 @@
 // "Ask the team…": the typed question goes to the teammate named first, else the one speaking or who answered last.
 // Either way the teammate answers on their board as in chat; the meeting shows and speaks the answer.
 // The update playing pauses while someone talks. Nothing carries on or moves to the next person by itself (owner,
-// 2026-12-20): saying or typing "who's next", "carry on" or a teammate's name does (meetingCommand → onCommand).
+// 2026-12-20). The AI decides when the owner hands the floor over or moves the meeting along, in any words: the live
+// voice calls move_meeting (or, typed, the server decides) and onCommand plays that update. The live voice is muted
+// while it plays, until the owner speaks again, so it can't talk over or pause the recording.
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { meetingCommand, type MeetingCommand } from "./morningMeeting";
+import { floorNote, meetingMove, meetingMovesIn, type MeetingCommand } from "./morningMeeting";
 import { meetingAgentKey, meetingOrder, type MeetingLineView } from "./morningUpdate";
 
 type TalkMember = { key: string; name: string };
@@ -16,12 +18,10 @@ type VapiLike = {
   on(event: string, listener: (...args: any[]) => void): void;
   start(assistant?: unknown, overrides?: unknown, squad?: unknown): Promise<unknown>;
   stop(): void;
+  send(message: unknown): void;
 };
 
 export type MeetingTalk = ReturnType<typeof useMeetingTalk>;
-
-/** Right after "who's next" (or a name), the live voice's reply, if any, doesn't pause the update just started. */
-export const MEETING_COMMAND_GRACE_MS = 4000;
 
 export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   /** The meeting's tiles (key = the update's player key). */
@@ -31,8 +31,8 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   onLine: (line: MeetingLineView) => void;
   /** Pauses the update playing (someone is talking). */
   hold: () => void;
-  /** "Who's next", "carry on" or a teammate called up by name. */
-  onCommand: (command: MeetingCommand) => void;
+  /** The AI's hand-off (the next person, carry on, or a teammate by name); returns the update it started playing, if any. */
+  onCommand: (command: MeetingCommand) => string | null;
 }) {
   const start = trpc.morningUpdate.meetingStart.useMutation();
   const askMutation = trpc.morningUpdate.meetingAsk.useMutation();
@@ -45,19 +45,24 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const answering = useRef<string | null>(null);
   const lastKey = useRef<string | null>(null);
   const clip = useRef<HTMLAudioElement | null>(null);
-  const commandAt = useRef(0);
+  /** The live voice is muted while a recording it handed over to plays (until the owner speaks again). */
+  const muted = useRef(false);
   const latest = useRef({ members, onLine, hold, onCommand });
   latest.current = { members, onLine, hold, onCommand };
 
   const byName = (name: string | undefined) => latest.current.members.find((member) => member.name === name) ?? null;
   const agentKeys = (first: string | null) => meetingOrder(latest.current.members.map((member) => member.key), first).map(meetingAgentKey);
-  /** A hand-off phrase moves the meeting; true when it was one. */
-  const command = (text: string) => {
-    const found = meetingCommand(text, latest.current.members);
-    if (!found) return false;
-    commandAt.current = Date.now();
-    latest.current.onCommand(found);
-    return true;
+  const control = (call: VapiLike | null, message: unknown) => { if (call) { try { call.send(message); } catch { /* call ending */ } } };
+  const setMuted = (value: boolean) => {
+    if (muted.current === value) return;
+    muted.current = value;
+    control(vapi.current, { type: "control", control: value ? "mute-assistant" : "unmute-assistant" });
+  };
+  /** Plays what the AI moved the meeting to, and tells the live call whose update it is (their follow-ups go to them). */
+  const moved = (command: MeetingCommand) => {
+    const key = latest.current.onCommand(command);
+    const name = key ? latest.current.members.find((member) => member.key === key)?.name : null;
+    if (name) control(vapi.current, { type: "add-message", message: { role: "system", content: floorNote(name) }, triggerResponseEnabled: false });
   };
 
   const newPass = async (first: string | null) => {
@@ -69,6 +74,7 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const stopCall = () => {
     const call = vapi.current;
     vapi.current = null;
+    muted.current = false;
     setStatus("off");
     setSpeaking(null);
     if (call) { try { call.stop(); } catch { /* already ended */ } }
@@ -91,19 +97,27 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
       call.on("call-start", () => { if (vapi.current === call) setStatus("on"); });
       call.on("call-end", () => { if (vapi.current === call) stopCall(); });
       call.on("speech-start", () => {
-        if (vapi.current !== call) return;
-        if (Date.now() - commandAt.current > MEETING_COMMAND_GRACE_MS) latest.current.hold();
+        // Muted (a recording it handed over to is playing): nothing is heard, so it doesn't pause the recording.
+        if (vapi.current !== call || muted.current) return;
+        latest.current.hold();
         setSpeaking(byName(answering.current ?? undefined)?.key ?? null);
       });
       call.on("speech-end", () => { if (vapi.current === call) setSpeaking(null); });
       call.on("message", (message: any) => {
         if (vapi.current !== call || !message) return;
         // You talking, or an answer being looked up: the update pauses (and stays paused until you move the meeting on).
+        // You talking also unmutes the live voice, so it can answer you.
         if (message.type === "speech-update" && message.role === "user") {
-          if (message.status === "started") latest.current.hold();
+          if (message.status === "started") { setMuted(false); latest.current.hold(); }
           return;
         }
-        if (message.type === "tool-calls") { latest.current.hold(); return; }
+        if (message.type === "tool-calls") {
+          const moves = meetingMovesIn(message, latest.current.members);
+          if (!moves.length) { latest.current.hold(); return; }
+          setMuted(true);
+          moved(moves[0]);
+          return;
+        }
         if (message.type === "transfer-update") {
           const to = message.toAssistant?.name ?? message.destination?.assistantName;
           if (typeof to === "string") answering.current = to;
@@ -114,7 +128,6 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
           const who = message.role === "user" ? "You" : answering.current ?? "Team";
           if (message.role !== "user") lastKey.current = byName(answering.current ?? undefined)?.key ?? lastKey.current;
           latest.current.onLine({ who, text });
-          if (message.role === "user") command(text);
         }
       });
       const failed = (text: string) => (detail: unknown) => {
@@ -152,8 +165,6 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
     const text = typed.trim();
     if (!text) return;
     latest.current.onLine({ who: "You", text });
-    // "Who's next", "carry on" or a name typed moves the meeting; it isn't a question for anyone.
-    if (command(text)) return;
     setAsking((count) => count + 1);
     latest.current.hold();
     try {
@@ -162,9 +173,16 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
       const sendOnce = () => askMutation.mutateAsync({ pass: pass.current!, text, to: to ? meetingAgentKey(to) : undefined });
       // A pass ends 30 minutes after its last use (or when the server restarts): start a new one and ask once more.
       const answer = await sendOnce().catch(async () => { await newPass(to); return await sendOnce(); });
+      // The AI read it as moving the meeting along: play that update instead of answering.
+      if (answer.move) {
+        const command = meetingMove(answer.move, latest.current.members);
+        if (command) moved(command);
+        else latest.current.onLine({ who: "Meeting", text: `${answer.move} isn't in this meeting.` });
+        return;
+      }
       const tile = latest.current.members.find((member) => meetingAgentKey(member.key) === answer.key);
       if (tile) lastKey.current = tile.key;
-      latest.current.onLine({ who: answer.name, text: answer.text });
+      latest.current.onLine({ who: answer.name ?? "Team", text: answer.text });
       if (status === "off") say(answer.text, answer.audio);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "The team couldn't answer.");

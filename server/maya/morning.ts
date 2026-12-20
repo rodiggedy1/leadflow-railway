@@ -51,8 +51,11 @@ export type MorningReport = {
   audioUrl: string | null; seconds: number | null; at: number;
 };
 export type RunResult = { ok: boolean; reason?: string; messageId?: number };
+/** Maya's spoken opening for the morning meeting (owner-approved 2026-12-20), written after everyone's update. */
+export type MeetingOpening = { text: string; audioUrl: string | null; seconds: number | null; at: number };
 /** scheduledOn: the New York date the 7:00 AM run last ran, so a Refresh (any time) never stops that day's 7:00 AM run. */
-export type RunState = { date: string; trigger: "schedule" | "refresh"; startedAt: number; finishedAt: number | null; results: Record<string, RunResult>; scheduledOn?: string | null };
+export type RunState = { date: string; trigger: "schedule" | "refresh"; startedAt: number; finishedAt: number | null; results: Record<string, RunResult>; scheduledOn?: string | null;
+  opening?: MeetingOpening | null };
 
 // ── Dates ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -440,6 +443,68 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
   return { ok: true, messageId, report: full };
 }
 
+// ── Maya opens the meeting (owner-approved 2026-12-20: "i need a better meeting intro from maya ... a good natural human
+// intro to introduce a morning meeting") ──────────────────────────────────────────────────────────────────────────
+
+export const MEETING_OPENING_TOOL: Anthropic.Tool = {
+  name: "meeting_opening",
+  description: "Send what you say out loud to open this morning's meeting, once.",
+  input_schema: {
+    type: "object",
+    properties: {
+      spoken: { type: "string", description: "2 to 4 short sentences, about 15 seconds out loud, first person, warm and natural." },
+    },
+    required: ["spoken"],
+  },
+};
+
+const OPENING_SYSTEM = [
+  "You are Maya, the AI teammate who runs customer care at Maids in Black, a home cleaning company. Every morning you open the office's meeting with the AI team; each teammate then gives their recorded update when the person calls on them.",
+  "Open it the way a good colleague opens a team meeting: greet the person by first name, set the scene in a sentence (how many updates there are and how the day looks overall), point to the one or two areas that need them most by the teammate's name (not the details: the teammates give those), and hand the meeting over: they can call on whoever they like, or say go and you'll take it in order.",
+  "2 to 4 short sentences, about 15 seconds out loud. Plain spoken English: no lists, emoji, abbreviations or headings. Don't read out anyone's update, don't call on anyone yourself, and don't introduce your job. Sound like a person, not a script, and word it your own way each day.",
+  "For tone only (don't copy it): \"Morning, Rohan, thanks for jumping on. We've got six updates today. Mostly a steady one, but Amara and Diego each have a couple of things that need you, so they're probably worth hearing first. Call on whoever you like, or just say go and we'll take it in order.\"",
+  "Call meeting_opening once with what you say.",
+].join("\n");
+
+/** What Maya is told about this morning's updates. */
+export function openingRequest(person: string, reports: ReadonlyArray<Pick<MorningReport, "name" | "role" | "status" | "title">>, missed: readonly string[], nowMs: number): string {
+  return [
+    `It's ${longDay(nowMs)}. ${person} is opening the morning meeting now. The updates, in the order they show:`,
+    ...reports.map((report) => `- ${report.name}${report.role ? ` (${report.role})` : ""}: ${report.status === "needs_attention" ? "needs attention" : "on track"}, "${report.title}"`),
+    ...(missed.length ? [`No update today from: ${missed.join(", ")}.`] : []),
+  ].join("\n");
+}
+
+/** Maya's opening, spoken; null when the AI can't write it (the meeting then starts with the first update, as before). */
+export async function writeMeetingOpening(deps: Pick<MorningDeps, "client" | "model" | "speak" | "nowMs">, person: string,
+  reports: MorningReport[], missed: string[], date: string): Promise<MeetingOpening | null> {
+  const now = deps.nowMs ?? Date.now;
+  const client = deps.client();
+  if (!client || !reports.length) return null;
+  let spoken = "";
+  const result = await runMayaTurn({
+    client, model: deps.model, system: OPENING_SYSTEM, tools: [MEETING_OPENING_TOOL],
+    conversation: [{ role: "user", content: openingRequest(person, reports, missed, now()) }],
+    runTool: async (name, input) => {
+      if (name !== MEETING_OPENING_TOOL.name) return { output: { error: "Only meeting_opening here." } };
+      const text = clip(input.spoken, 800);
+      if (!text) return { output: { error: "spoken is needed." } };
+      spoken = text;
+      return { output: { sent: true, next: "Done. Reply with just OK." } };
+    },
+    maxSteps: 2,
+  });
+  if (!spoken) {
+    console.warn("[Morning] no meeting opening:", result.ok ? "Maya sent none" : result.reason);
+    return null;
+  }
+  let audio: { url: string; seconds: number } | null = null;
+  try { audio = await deps.speak(spoken, MAYA_TEAMMATE, date); } catch (error) {
+    console.warn("[Morning] no audio for the meeting opening:", error instanceof Error ? error.message : error);
+  }
+  return { text: spoken, audioUrl: audio?.url ?? null, seconds: audio?.seconds ?? null, at: now() };
+}
+
 export type MorningRunSummary = { checked: number; failed: number };
 
 /** Starts everyone's check (the 7:00 AM job or Refresh): answers as soon as the run is claimed (or why it can't start);
@@ -460,11 +525,13 @@ export async function startMorningUpdates(db: Db, deps: MorningDeps, trigger: Ru
       saving = saving.then(() => writeRunState(db, state)).catch(() => undefined);
     };
     const queue = agents.slice();
+    const reports = new Map<string, MorningReport>();
     const worker = async () => {
       for (let agent = queue.shift(); agent; agent = queue.shift()) {
         const key = dutyKey(agent);
         try {
           const result = await checkOneTeammate(db, agent, deps, state.date);
+          if (result.report) reports.set(key, result.report);
           record(key, { ok: result.ok, ...(result.reason ? { reason: result.reason } : {}), ...(result.messageId ? { messageId: result.messageId } : {}) });
           if (!result.ok) console.warn(`[Morning] ${agent.name} on #${agent.channel} could not check: ${result.reason}`);
         } catch (error) {
@@ -477,6 +544,13 @@ export async function startMorningUpdates(db: Db, deps: MorningDeps, trigger: Ru
     const done = (async (): Promise<MorningRunSummary> => {
       await Promise.all(Array.from({ length: Math.min(AT_ONCE, agents.length) }, worker));
       await saving;
+      // Then Maya writes and records her opening for the meeting (never stops the run).
+      const ordered = agents.flatMap((agent) => reports.get(dutyKey(agent)) ?? []);
+      const missed = agents.filter((agent) => !reports.has(dutyKey(agent))).map((agent) => agent.name);
+      state.opening = await writeMeetingOpening(deps, agents[0]?.forPerson || "the office", ordered, missed, state.date).catch((error) => {
+        console.warn("[Morning] meeting opening stopped:", error instanceof Error ? error.message : error);
+        return null;
+      });
       state.finishedAt = now();
       await writeRunState(db, state).catch((error) => console.error("[Morning] last run not saved:", error));
       const results = Object.values(state.results);
@@ -496,7 +570,9 @@ export async function startMorningUpdates(db: Db, deps: MorningDeps, trigger: Ru
 
 export type HomeAgent = { key: string; name: string; role: string; channel: string; forPerson: string; duties: string[];
   report: MorningReport | null; result: RunResult | null; messageId: number | null };
-export type MorningToday = { date: string; time: string; running: boolean; ranAt: number | null; agents: HomeAgent[] };
+export type MorningToday = { date: string; time: string; running: boolean; ranAt: number | null; agents: HomeAgent[];
+  /** Maya's opening for today's meeting, once today's run has written it. */
+  opening: MeetingOpening | null };
 
 export function reportFromMetadata(metadata: string | null | undefined): MorningReport | null {
   try {
@@ -524,7 +600,7 @@ export async function morningToday(db: Db, nowMs: number): Promise<MorningToday>
   }
   const today = state?.date === date ? state : null;
   return {
-    date, time: MORNING_TIME_LABEL, running: runIsGoing(state, nowMs), ranAt: today?.finishedAt ?? null,
+    date, time: MORNING_TIME_LABEL, running: runIsGoing(state, nowMs), ranAt: today?.finishedAt ?? null, opening: today?.opening ?? null,
     agents: agents.map((agent) => {
       const key = dutyKey(agent);
       const found = reports.get(key);

@@ -14,7 +14,10 @@ export type MorningAgentView = {
   key: string; name: string; role: string; channel: string; duties: string[];
   report: MorningReportView | null; result: { ok: boolean; reason?: string } | null; messageId: number | null;
 };
-export type MorningTodayView = { date: string; time: string; running: boolean; ranAt: number | null; agents: MorningAgentView[] };
+export type MeetingOpeningView = { text: string; audioUrl: string | null; seconds: number | null; at: number };
+export type MorningTodayView = { date: string; time: string; running: boolean; ranAt: number | null; agents: MorningAgentView[];
+  /** Maya's opening for today's meeting (owner-approved 2026-12-20), once today's check has written it. */
+  opening?: MeetingOpeningView | null };
 
 export type HomeBriefingView = {
   key: string; name: string; dept: string; title: string; summary: string; detail: string; priority: string; urgent: boolean;
@@ -88,6 +91,20 @@ export function meetingFromBriefings(cards: HomeBriefingView[]): { team: Array<{
 }
 
 export type MeetingLineView = { who: string; text: string };
+
+/** Maya's opening as something the player plays (its own key, so a newer one after Refresh is new), or null. */
+export function meetingOpening(today: MorningTodayView): { key: string; who: string; text: string; audio: string | null; seconds: number | null } | null {
+  const opening = today.opening;
+  if (!opening?.text) return null;
+  return { key: `meeting-opening@${opening.at}`, who: "Maya", text: opening.text, audio: morningAudioSrc(opening.audioUrl), seconds: opening.seconds };
+}
+
+/** The meeting's transcript with Maya's opening first after the greeting. */
+export function withOpening(lines: MeetingLineView[], opening: { who: string; text: string } | null): MeetingLineView[] {
+  if (!opening) return lines;
+  const at = lines[0]?.who === "You" ? 1 : 0;
+  return [...lines.slice(0, at), { who: opening.who, text: opening.text }, ...lines.slice(at)];
+}
 
 /** The teammate behind a meeting tile (the tile's key is the update's player key, "channel:Name@time"). */
 export function meetingAgentKey(voiceKey: string): string {

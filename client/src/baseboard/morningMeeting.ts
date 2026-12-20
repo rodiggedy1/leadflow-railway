@@ -58,26 +58,45 @@ export function fitTiles(count: number, width: number, height: number, gap = 18,
   return Math.max(56, Math.min(largest, Math.floor(best)));
 }
 
-// Moving the meeting along (owner, 2026-12-20): no update starts by itself after the first; the owner says (or types)
-// "who's next", "carry on", or calls someone up by name. Only short hand-off phrases count, so a question to someone
-// ("Diego, how many pay changes?") still goes to them, and a recorded update's own intro ("Hi, Diego here…") never matches.
+// Moving the meeting along (owner, 2026-12-20): no update starts by itself after the first. The AI decides when the
+// owner hands the floor over or moves the meeting along, in whatever words ("why are we hardcoding the handover, this
+// is ai"): the live voices call move_meeting (server/maya/meeting.ts) and a typed message is decided the same way on the
+// server. Its answer is "next", "carry_on" or a teammate's first name.
 export type MeetingCommand = { kind: "next" } | { kind: "resume" } | { kind: "person"; key: string };
 
-const FILLER = /^(?:(?:ok(?:ay)?|alright|all right|great|thanks|thank you|cool|perfect|good|nice|got it|so|and|now|sorry|um|uh)\s+)+/;
-const NEXT = /^(?:who(?:'s| is|s) (?:next|up(?: next)?)(?: please)?|next(?: (?:one|person|up|update|please))?|(?:let's |lets )?move on|moving on|on to the next(?: one| person)?)$/;
-const RESUME = /^(?:carry on|continue|please continue|go on|keep going|resume|go ahead)(?: please)?$/;
-const CALL_PREFIX = "(?:let's hear from|lets hear from|over to|go ahead|you're up|youre up|your turn|what about|how about)";
-const CALL_SUFFIX = "(?:go ahead|you're up|youre up|you're next|youre next|your turn|over to you|please|go)";
+export const MEETING_MOVE_TOOL_NAME = "move_meeting";
 
-export function meetingCommand(text: string, members: ReadonlyArray<{ key: string; name: string }>): MeetingCommand | null {
-  const said = text.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim().replace(FILLER, "").trim();
-  if (!said || said.split(" ").length > 7) return null;
-  if (NEXT.test(said)) return { kind: "next" };
-  if (RESUME.test(said)) return { kind: "resume" };
-  for (const member of members) {
-    const first = member.name.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z0-9']/g, "");
-    if (!first) continue;
-    if (new RegExp(`^(?:${CALL_PREFIX} )?${first}(?: ${CALL_SUFFIX})?$`).test(said)) return { kind: "person", key: member.key };
-  }
-  return null;
+const firstName = (name: string) => name.trim().toLowerCase().split(/\s+/)[0] ?? "";
+
+/** The AI's move ("next", "carry_on", or a teammate's first name) as a meeting command; null when it names nobody here. */
+export function meetingMove(to: unknown, members: ReadonlyArray<{ key: string; name: string }>): MeetingCommand | null {
+  if (typeof to !== "string") return null;
+  const said = to.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!said) return null;
+  if (said === "next") return { kind: "next" };
+  if (said === "carry_on") return { kind: "resume" };
+  const wanted = firstName(to);
+  const member = members.find((entry) => firstName(entry.name) === wanted);
+  return member ? { kind: "person", key: member.key } : null;
+}
+
+/** The move_meeting calls in a live-call "tool-calls" message (both shapes Vapi sends), as meeting commands. */
+export function meetingMovesIn(message: unknown, members: ReadonlyArray<{ key: string; name: string }>): MeetingCommand[] {
+  const body = (message ?? {}) as { type?: unknown; toolCallList?: unknown; toolCalls?: unknown };
+  if (body.type !== "tool-calls") return [];
+  const list = Array.isArray(body.toolCallList) ? body.toolCallList : Array.isArray(body.toolCalls) ? body.toolCalls : [];
+  return list.flatMap((raw) => {
+    const call = (raw ?? {}) as { name?: unknown; parameters?: unknown; arguments?: unknown; function?: { name?: unknown; arguments?: unknown } };
+    const name = typeof call.name === "string" ? call.name : call.function?.name;
+    if (name !== MEETING_MOVE_TOOL_NAME) return [];
+    let args: unknown = call.parameters ?? call.arguments ?? call.function?.arguments ?? {};
+    if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = {}; } }
+    const command = meetingMove((args as { to?: unknown } | null)?.to, members);
+    return command ? [command] : [];
+  });
+}
+
+/** Told to the live call when someone's recorded update starts: their follow-up questions go to them. */
+export function floorNote(name: string): string {
+  return `Meeting note: ${name}'s recorded update is playing now, so ${name} has the floor.`;
 }

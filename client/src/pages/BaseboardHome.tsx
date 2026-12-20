@@ -16,7 +16,7 @@ import { MorningMeeting, startMeeting, type MeetingSession } from "@/baseboard/M
 import type { MeetingCommand } from "@/baseboard/morningMeeting";
 import { useMeetingTalk } from "@/baseboard/useMeetingTalk";
 import {
-  attentionItems, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, type HomeBriefingView, type MorningTodayView,
+  attentionItems, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, meetingOpening, withOpening, type HomeBriefingView, type MorningTodayView,
 } from "@/baseboard/morningUpdate";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
@@ -227,8 +227,11 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
   live: MorningTodayView | null; showSampleNote: boolean; onRefresh: () => void; refreshing: boolean;
 }) {
   const cards = live ? homeBriefings(live) : SAMPLE_CARDS;
+  /** Maya's opening for the meeting (owner-approved 2026-12-20): it plays first when the meeting opens. */
+  const opening = live ? meetingOpening(live) : null;
   const sources: Record<string, VoiceSource> = live
-    ? { ...HUMAN_SOURCES, ...Object.fromEntries(cards.filter((card) => card.voiceKey && card.text).map((card) => [card.voiceKey!, { text: card.text!, audio: card.audio, seconds: card.seconds }])) }
+    ? { ...HUMAN_SOURCES, ...Object.fromEntries(cards.filter((card) => card.voiceKey && card.text).map((card) => [card.voiceKey!, { text: card.text!, audio: card.audio, seconds: card.seconds }])),
+      ...(opening ? { [opening.key]: { text: opening.text, audio: opening.audio, seconds: opening.seconds } } : {}) }
     : SAMPLE_SOURCES;
   const order = live ? cards.flatMap((card) => (card.voiceKey && card.text ? [card.voiceKey] : [])) : allUpdateKeys();
   const voice = useBriefingVoice(sources, order, cards.map((card) => card.voiceKey ?? card.key), live ? readHeard() : INITIALLY_HEARD, Boolean(live));
@@ -239,28 +242,35 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
   /** The meeting's updates in page order, and the one that played last. */
   const meetingSpeakers = liveMeeting ? liveMeeting.team.map((member) => member.key).filter((key) => sources[key]?.text) : [];
   const meetingAt = useRef<string | null>(null);
+  /** Maya's tile shows her speaking while her opening plays. */
+  const mayaTile = liveMeeting?.team.find((member) => member.name === "Maya")?.key ?? null;
   const addMeetingLine = (line: { who: string; text: string }) => setMeeting((open) => (open ? { ...open, lines: [...open.lines, line] } : open));
-  const playInMeeting = (key: string) => { meetingAt.current = key; voice.playList([key]); };
-  /** "Who's next" → the next update on the page; a name → that person's; "carry on" → the paused update (else the next). */
-  const moveMeeting = (command: MeetingCommand) => {
-    if (command.kind === "resume" && voice.carryOn()) return;
+  const playInMeeting = (key: string) => { meetingAt.current = key; voice.playList([key]); return key; };
+  /** The AI's hand-off (useMeetingTalk): next → the next update on the page; a name → that person's; carry on → the paused
+   *  update (else the next). Returns the update it started, if any. */
+  const moveMeeting = (command: MeetingCommand): string | null => {
+    if (command.kind === "resume" && voice.carryOn()) return null;
     if (command.kind === "person") {
       const member = liveMeeting?.team.find((entry) => entry.key === command.key);
-      if (sources[command.key]?.text) playInMeeting(command.key);
-      else if (member) addMeetingLine({ who: "Meeting", text: `${member.name} has no update today.` });
-      return;
+      if (sources[command.key]?.text) return playInMeeting(command.key);
+      if (member) addMeetingLine({ who: "Meeting", text: `${member.name} has no update today.` });
+      return null;
     }
     const at = meetingAt.current ? meetingSpeakers.indexOf(meetingAt.current) : -1;
     const next = meetingSpeakers[at + 1];
-    if (next) playInMeeting(next);
-    else { voice.stopAll(); addMeetingLine({ who: "Meeting", text: "That's everyone." }); }
+    if (next) return playInMeeting(next);
+    voice.stopAll();
+    addMeetingLine({ who: "Meeting", text: "That's everyone." });
+    return null;
   };
   const openMeeting = () => {
     if (meeting) { setMeeting({ ...meeting, minimized: false }); return; }
     setMeetingLive(Boolean(liveMeeting && liveMeeting.team.length));
     if (liveMeeting && liveMeeting.team.length) {
-      setMeeting(startMeeting(Date.now(), liveMeeting.lines));
-      // Only the first update plays; the owner moves the meeting on (owner, 2026-12-20).
+      setMeeting(startMeeting(Date.now(), withOpening(liveMeeting.lines, opening)));
+      // Maya opens the meeting (owner-approved 2026-12-20); then nothing plays until the owner calls on someone or says
+      // go. Without her opening (it couldn't be written), the first update plays, as before.
+      if (opening) { meetingAt.current = null; voice.playList([opening.key]); return; }
       const first = meetingSpeakers[0];
       meetingAt.current = first ?? null;
       if (first) voice.playList([first]);
@@ -273,8 +283,8 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
     members: liveMeeting ? liveMeeting.team : [],
     current: voice.activeUpdate,
     onLine: addMeetingLine,
-    // Turning the mic on doesn't stop the updates (owner, 2026-12-20): they pause while someone talks, and move on
-    // only when the owner says "who's next", "carry on" or a name.
+    // Turning the mic on doesn't stop the updates (owner, 2026-12-20): they pause while someone talks, and move on only
+    // when the owner moves the meeting along, in any words (the AI decides).
     hold: () => voice.hold(),
     onCommand: moveMeeting,
   });
@@ -368,7 +378,7 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
       </section>
       {meeting ? (
         <MorningMeeting session={meeting} onChange={setMeeting} onEnd={endMeeting}
-          team={liveMeeting && liveMeeting.team.length ? liveMeeting.team : undefined} speaking={live ? voice.activeUpdate : null}
+          team={liveMeeting && liveMeeting.team.length ? liveMeeting.team : undefined} speaking={live ? (opening && voice.activeUpdate === opening.key ? mayaTile : voice.activeUpdate) : null}
           talk={meetingLive ? talk : null} />
       ) : null}
     </section>
