@@ -15,6 +15,7 @@ import {
 import { MorningMeeting, startMeeting, type MeetingSession } from "@/baseboard/MorningMeeting";
 import type { MeetingCommand } from "@/baseboard/morningMeeting";
 import { useMeetingTalk } from "@/baseboard/useMeetingTalk";
+import { setVoiceQuiet, watchClipLevel } from "@/baseboard/talkingVoice";
 import {
   attentionItems, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, meetingOpening, withOpening, type HomeBriefingView, type MorningTodayView,
 } from "@/baseboard/morningUpdate";
@@ -60,6 +61,8 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
   const paused = useRef(false);
   const mode = useRef<"audio" | "speech" | null>(null);
   const player = useRef<HTMLAudioElement | null>(null);
+  /** Talking photo (owner-approved 2026-12-20): measures the playing clip's loudness for the speaker's photo; stops it. */
+  const levelWatch = useRef<(() => void) | null>(null);
   /** Paused by the meeting (hold), not by hand. */
   const held = useRef(false);
   const latest = useRef({ sources, order, cardKeys });
@@ -74,6 +77,9 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
     const audio = player.current;
     if (audio) { audio.onended = null; audio.onerror = null; audio.pause(); }
     mode.current = null;
+    levelWatch.current?.();
+    levelWatch.current = null;
+    setVoiceQuiet(true);
   };
 
   useEffect(() => () => { token.current += 1; stopSound(); }, []);
@@ -86,6 +92,7 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
     if (!fromQueue && active.current === key) {
       const next = !paused.current;
       setPaused(next);
+      setVoiceQuiet(next);
       if (mode.current === "audio" && player.current) { if (next) player.current.pause(); else void player.current.play().catch(() => undefined); }
       else if (next) synth?.pause(); else synth?.resume();
       return;
@@ -121,6 +128,7 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
       if (mine !== token.current) return;
       if (!synth) { failed(); return; }
       mode.current = "speech";
+      setVoiceQuiet(false);
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.rate = 0.96;
       utterance.onend = finished;
@@ -133,6 +141,9 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
       audio.onended = finished;
       audio.onerror = () => { audio.onerror = null; speak(); };
       audio.src = source.audio;
+      levelWatch.current?.();
+      levelWatch.current = watchClipLevel(audio);
+      setVoiceQuiet(false);
       void audio.play().catch(() => { if (mode.current === "audio") speak(); });
       return;
     }
@@ -171,6 +182,7 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
     if (!active.current || paused.current) return;
     held.current = true;
     setPaused(true);
+    setVoiceQuiet(true);
     if (mode.current === "audio" && player.current) player.current.pause();
     else window.speechSynthesis?.pause();
   };
@@ -179,6 +191,7 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
     held.current = false;
     if (!active.current || !paused.current) return false;
     setPaused(false);
+    setVoiceQuiet(false);
     if (mode.current === "audio" && player.current) void player.current.play().catch(() => undefined);
     else window.speechSynthesis?.resume();
     return true;

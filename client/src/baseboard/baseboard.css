@@ -727,6 +727,10 @@
 .bb-root .bb-calltiles { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; align-content: center; overflow: auto; }
 .bb-root .bb-calltile { width: calc((100% - 36px) / 3); max-width: 310px; border: 1px solid rgb(233, 233, 230); border-radius: 17px; overflow: hidden; background: white; position: relative; }
 .bb-root .bb-calltile img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; object-position: center top; }
+/* Talking photo (2026-12-20): the moving picture sits exactly over the still one while the teammate speaks. */
+.bb-root .bb-talkface { display: block; position: relative; overflow: hidden; }
+.bb-root .bb-talkface canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center top; opacity: 0; transition: opacity 0.12s ease; will-change: transform; }
+.bb-root .bb-talkface canvas.bb-talkface-drawn { opacity: 1; }
 /* Speaking / Standing by sits beside the name, never over the picture; speaking is a moving voice wave (2026-12-20). */
 .bb-root .bb-callstatus { display: inline-flex; align-items: center; background: var(--bb-page); border: 1px solid rgb(233, 233, 230); border-radius: 22px; padding: 5px 9px; font-size: 12px; color: var(--bb-text-2); white-space: nowrap; }
 .bb-root .bb-callspeaking { color: rgb(57, 132, 94); border-color: rgba(57, 132, 94, 0.35); }

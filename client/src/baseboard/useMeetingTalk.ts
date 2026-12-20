@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { floorNote, meetingMove, meetingMovesIn, type MeetingCommand } from "./morningMeeting";
 import { meetingAgentKey, meetingOrder, type MeetingLineView } from "./morningUpdate";
+import { setVoiceLevel } from "./talkingVoice";
 
 type TalkMember = { key: string; name: string };
 type VapiLike = {
@@ -109,6 +110,9 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
         setSpeaking(byName(answering.current ?? undefined)?.key ?? null);
       });
       call.on("speech-end", () => { if (vapi.current === call) setSpeaking(null); });
+      // Talking photo (owner-approved 2026-12-20): how loud the teammate is, so their photo's mouth follows the voice.
+      // Only read here; the call itself is unchanged. Not while muted (a recording is playing and is measured itself).
+      call.on("volume-level", (level: number) => { if (vapi.current === call && !muted.current) setVoiceLevel(level); });
       call.on("message", (message: any) => {
         if (vapi.current !== call || !message) return;
         // You talking, or an answer being looked up: the update pauses (and stays paused until you move the meeting on).

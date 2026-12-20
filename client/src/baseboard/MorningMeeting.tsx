@@ -13,6 +13,7 @@ import { COMMAND_CHAT_HREF } from "./shellModel";
 import { PORTRAITS } from "./homeBriefing";
 import { MEETING_TEAM, askTheTeam, callClock, fitTiles, meetingLabel, openingLines, type MeetingLine } from "./morningMeeting";
 import type { MeetingTalk } from "./useMeetingTalk";
+import { TalkingPortrait } from "./TalkingPortrait";
 import { meetingAgentKey } from "./morningUpdate";
 import {
   ago, bookingHref, customerHref, earlierSpeakers, handleText, heardNext, initials, itemLine, itemName, liveCards, money, offerShowing, storyLine, tagView, textsHref, whenLine, yesText,
@@ -119,7 +120,8 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
           <div className="bb-calltiles" ref={stage}>
             {members.map((member) => (
               <div key={member.key} className="bb-calltile" data-meet-tile={meetingAgentKey(member.key)} style={side ? { width: side } : undefined}>
-                {member.portrait ? <img src={member.portrait} alt={member.name} /> : null}
+                {/* Talking photo (owner-approved 2026-12-20): the photo talks while this teammate speaks. */}
+                {member.portrait ? <TalkingPortrait src={member.portrait} name={member.name} alt={member.name} talking={speakingNow === member.key} /> : null}
                 <div className="bb-calltilefoot">
                   <div><strong>{member.name}</strong><small>{member.role}</small></div>
                   <div className="bb-calltileside">
