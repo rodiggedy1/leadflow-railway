@@ -29,6 +29,10 @@
  *   last 3 days, from LeadFlow's own records. Read-only: never calls Stripe, never holds, charges or texts.
  * - quality check (owner-approved 2026-12-20, every agent, ./qualityCheck): complaints, low ratings, team requests and
  *   call-outs for tomorrow, and team trends, from LeadFlow's own records. Read-only: never texts, assigns or changes.
+ * - sales check (owner-approved 2026-12-20, every agent, ./salesCheck): leads to call or answer, missed calls, unclaimed
+ *   leads, callbacks and follow-ups due, calls due, finished call plans, booking links not finished, quiet leads,
+ *   yesterday's results and lost leads, with the Command chat lead list's own rules. Read-only: never texts, calls,
+ *   claims or changes a lead.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
@@ -114,6 +118,9 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "quality_check", description: "Check quality, from LeadFlow's own records (complaints recorded from texts, calls, emails, ratings and cleaner sign-offs; the schedule; notes; texts; the published team leaderboard). Read-only: it never texts, assigns or changes anything. Checks: new_complaints (complaints of the last 24 hours: who, what they said, the team, and whether we texted them since or a reclean/refund is recorded), open_complaints (still open after 48 hours with no reclean and no refund), complaint_customers_tomorrow (customers who complained in the last 60 days and have a cleaning tomorrow), low_ratings (1-3 star ratings given yesterday with no text from us since), requested_team (tomorrow's notes ask for a team that isn't assigned), avoided_team (tomorrow's notes ask not to send the team that is assigned), same_team_after_complaint (the team a customer complained about in the last 90 days is with them tomorrow), called_out_team (a team marked off tomorrow still has cleanings), first_time_low_team (a first-time customer tomorrow is with one of the 3 lowest-scoring teams of the latest published leaderboard week), team_trends (teams with 2 or more complaints in 7 days, and the 3 lowest scores). Leave checks empty for all ten.",
       input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["new_complaints", "open_complaints", "complaint_customers_tomorrow", "low_ratings", "requested_team", "avoided_team", "same_team_after_complaint", "called_out_team", "first_time_low_team", "team_trends"] },
         description: "Which checks to run. Empty or left out: all ten." } } } },
+    { name: "sales_check", description: "Check sales leads, from LeadFlow's own records (lead conversations from every source: website quotes, web forms, Thumbtack, Bark, Yelp, email, texts and calls; lead calls and their results; follow-up dates; booking links; quote records), with the same rules as the Command chat lead list. Read-only: it never texts, calls, claims or changes a lead. Checks: new_not_called (leads of the last 14 days not called yet, and whether we texted them; website quotes with no conversation are listed here too), waiting_on_us (the customer texted last and nobody answered), missed_calls (the lead called us, nobody picked up and nobody called back), unclaimed (open leads nobody on staff claimed), follow_ups_due (callbacks and follow-ups due today, and overdue ones), calls_due (calls 2 to 5 of the call plan due today), call_plan_finished (5 calls or 7 days and never reached), started_paying (opened the booking link and started paying but didn't finish), quiet_after_link (got the booking link, no booking and no answer since), quiet_after_price (got the price, never answered), yesterday_results (yesterday's new leads by source, how many booked or were lost, the booking rate, and every lead booked yesterday), lost_leads (leads of the last 7 days that are lost or not interested, with the reason). Leave checks empty for all twelve.",
+      input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["new_not_called", "waiting_on_us", "missed_calls", "unclaimed", "follow_ups_due", "calls_due", "call_plan_finished", "started_paying", "quiet_after_link", "quiet_after_price", "yesterday_results", "lost_leads"] },
+        description: "Which checks to run. Empty or left out: all twelve." } } } },
     { name: "find_team", description: "Find a cleaning team by name. People often say just the name (\"Alba\" means \"Team Alba\"). Returns each matching active team with its phone and language. Leave name empty to list every team. To find the team on a customer's cleaning, use upcoming_visits (or schedule_for_day) instead: each cleaning shows its team.",
       input_schema: { type: "object", properties: { name: string("The team's name, or part of it (with or without \"Team\").") } } },
     { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation.",
@@ -505,6 +512,11 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const checks = (Array.isArray(input.checks) ? input.checks : []).filter((check): check is typeof QUALITY_CHECKS[number] => (QUALITY_CHECKS as readonly unknown[]).includes(check));
         return { output: await qualityCheck(db, now(), checks) };
       }
+      case "sales_check": {
+        const { salesCheck, SALES_CHECKS } = await import("./salesCheck");
+        const checks = (Array.isArray(input.checks) ? input.checks : []).filter((check): check is typeof SALES_CHECKS[number] => (SALES_CHECKS as readonly unknown[]).includes(check));
+        return { output: await salesCheck(db, now(), checks) };
+      }
       case "find_team": {
         const teams = matchTeams(await teamsWithLanguage(), text(input.name));
         return { output: { teams, total: teams.length } };
@@ -576,7 +588,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     }
   };
 
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check"];
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // Listing their morning duties is a lookup; adding or removing one is a change.

@@ -134,7 +134,7 @@ run("morning update on a real local TiDB", () => {
 
     // Only lookups and morning_report are offered; anything else is refused; nothing was texted.
     const offered = aiCalls[0].tools.map((tool: any) => tool.name);
-    expect(offered).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "team_availability", "payments_check", "quality_check", "find_team", "morning_report"]);
+    expect(offered).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "team_availability", "payments_check", "quality_check", "sales_check", "find_team", "morning_report"]);
     const refusal = aiCalls.flatMap((call) => call.messages).flatMap((m: any) => (Array.isArray(m.content) ? m.content : [])).find((part: any) => part.type === "tool_result" && String(part.content).includes("Only lookups"));
     expect(refusal).toBeTruthy();
     expect(fakes.sendSms).not.toHaveBeenCalled();
