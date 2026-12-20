@@ -23,7 +23,7 @@ vi.mock("@anthropic-ai/sdk", () => ({
 }));
 
 import {
-  BOARD_SORT_MODEL, CARD_BOARD_HINTS, CONVERSATION_KEY_PATTERN, SORTABLE_BOARDS, SORT_SCHEMA, contactFromMetadata, displayBoard,
+  BOARD_SORT_MODEL, CARD_BOARD_HINTS, CONVERSATION_KEY_PATTERN, SORTABLE_BOARDS, SORT_INSTRUCTIONS, SORT_SCHEMA, contactFromMetadata, displayBoard,
   emailKey, escalateConversation, escalationOpen, firstBoard, needsSorting, phoneKey, readSortAnswer, resetBoardRoutingForTests,
   resolveConversation, routeFeed, sameDayKeys, type BoardRow,
 } from "./boardRouting";
@@ -135,6 +135,15 @@ describe("which board a conversation is on", () => {
     expect(CARD_BOARD_HINTS.new_application).toBe("command");
     expect(CARD_BOARD_HINTS.sync_ok).toBe("command");
     expect(Object.values(CARD_BOARD_HINTS)).not.toContain("office");
+  });
+
+  it("the sorter sends quality issues to Quality control (owner-approved 2026-12-20); the other boards' rules are unchanged", () => {
+    const office = SORT_INSTRUCTIONS.split("\n").find((line) => line.startsWith("- office"))!;
+    for (const topic of ["complaints", "missed areas", "reclean", "low ratings", "specific cleaning team", "damage"]) expect(office, topic).toContain(topic);
+    expect(office).not.toMatch(/hiring|applicant/);
+    expect(SORT_INSTRUCTIONS).toContain("- renewals: an existing customer stopping, pausing or cancelling their regular service");
+    expect(SORT_INSTRUCTIONS).toContain("- payments: charges, cards, invoices, receipts, refunds, billing.");
+    expect(SORT_INSTRUCTIONS).toContain("Today's appointments are handled elsewhere automatically");
     for (const kind of ["issue", "unanswered_alarm", "cron_error", "gmail_reauth_required"]) expect(CARD_BOARD_HINTS[kind], kind).toBe("command");
   });
 });

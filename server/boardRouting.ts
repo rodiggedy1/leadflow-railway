@@ -477,7 +477,7 @@ export const SORT_INSTRUCTIONS = [
   "- payments: charges, cards, invoices, receipts, refunds, billing.",
   "- schedule: future appointments: booking another cleaning, rescheduling, skipping, confirming, changing extras; cleaners' availability and days off.",
   "- outbound-sales: replies to our own outreach or campaigns.",
-  "- office: job applicants, hiring, vendors and general administration.",
+  "- office (Quality control): customer complaints and dissatisfaction, poor cleaning quality or missed areas, reclean requests and their follow-ups, negative reviews and low ratings, complaints about a specific cleaning team, damage and service-quality concerns.",
   "Sort by what the latest messages are about. Today's appointments are handled elsewhere automatically; still pick the best board above.",
   "Set confident to false when you cannot tell which board it belongs to.",
   "Set needsManagement to true only for: an emergency (injury, property damage, theft, police, a safety risk), a threat of legal action, a chargeback or a bad public review, the person asking for a manager or the owner, a request for an exception to company policy (a refund or fee waiver outside policy), or a serious complaint that needs oversight. Routine requests are never management.",
