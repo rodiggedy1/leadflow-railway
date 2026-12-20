@@ -16,6 +16,7 @@ import { requestCustomerPortalLoginCode, verifyCustomerPortalLoginCode } from ".
 import { sendSms } from "./openphone";
 import { extractUSDigits } from "./utils/phone";
 import { getCustomerPortalBusinessDate, isCustomerPortalLiveJob } from "../shared/customerPortalLiveStatus";
+import { portalBookingsWithoutVisits } from "../shared/customerPortalBookings";
 import { CUSTOMER_PORTAL_LATE_RESCHEDULE_FEE_CENTS, formatCustomerPortalLateRescheduleFee, isCustomerPortalRescheduleWithin24Hours } from "../shared/customerPortalScheduleRequest";
 import { formatCustomerPortalExtrasEstimate, resolveCustomerPortalExtrasRequest } from "../shared/customerPortalExtrasRequest";
 import { isPastVisitDate, PAST_VISIT_MESSAGE } from "./pastVisitLock";
@@ -214,6 +215,7 @@ export const customerPortalRouter = router({
       db.select().from(bookings).where(eq(bookings.customerPhone, account.customerPhone)).orderBy(desc(bookings.createdAt)).limit(100),
       phoneDigits ? db.select({
         id: leadflowJobs.id,
+        bookingId: leadflowJobs.bookingId,
         launch27BookingId: leadflowJobs.launch27BookingId,
         jobDate: leadflowJobs.jobDate,
         serviceDateTime: leadflowJobs.serviceDateTime,
@@ -228,11 +230,14 @@ export const customerPortalRouter = router({
         customerNotes: leadflowJobs.customerNotes,
         jobTotalCents: leadflowJobs.jobTotalCents,
         hasStripeCard: leadflowJobs.hasStripeCard,
-      }).from(leadflowJobs).where(and(sql`RIGHT(REGEXP_REPLACE(${leadflowJobs.customerPhone}, '[^0-9]', ''), 10) = ${phoneDigits}`, ne(leadflowJobs.bookingStatus, "missing_from_launch27"))).orderBy(asc(leadflowJobs.jobDate), asc(leadflowJobs.serviceDateTime), asc(leadflowJobs.id)).limit(100) : Promise.resolve([]),
+      }).from(leadflowJobs).where(and(sql`RIGHT(REGEXP_REPLACE(${leadflowJobs.customerPhone}, '[^0-9]', ''), 10) = ${phoneDigits}`, ne(leadflowJobs.bookingStatus, "missing_from_launch27"))).orderBy(desc(leadflowJobs.jobDate), desc(leadflowJobs.serviceDateTime), desc(leadflowJobs.id)).limit(100) : Promise.resolve([]),
       db.select().from(customerPortalServiceRequests).where(eq(customerPortalServiceRequests.accountId, account.id)).orderBy(desc(customerPortalServiceRequests.createdAt)).limit(100),
       getCustomerPortalSavedCard(db, account.customerPhone),
     ]);
-    return { account: { name: account.customerName, phone: account.customerPhone, email: account.customerEmail }, cleanings, leadflowJobs: portalLeadflowJobs, requests, savedCard: savedCard ? { brand: savedCard.brand, last4: savedCard.last4 } : null };
+    // The newest 100 visits (a long-time regular's upcoming visits are never cut off by old ones; owner, 2026-12-20).
+    // A LeadFlow booking is shown through its visits (real date, time and team); its "preferred appointment" card only
+    // until it has one.
+    return { account: { name: account.customerName, phone: account.customerPhone, email: account.customerEmail }, cleanings: portalBookingsWithoutVisits(cleanings, portalLeadflowJobs), leadflowJobs: portalLeadflowJobs, requests, savedCard: savedCard ? { brand: savedCard.brand, last4: savedCard.last4 } : null };
   }),
   todayJobStatus: publicProcedure.query(async ({ ctx }) => {
     const session = await getCustomerPortalSessionFromRequest(ctx.req);

@@ -1,6 +1,7 @@
 import { MapPin, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { formatCustomerPortalServiceTime } from "@/lib/customerPortalTime";
 import "./customer-portal-review.css";
 
 const CHIPS = ["On time", "Super thorough", "Friendly team", "Great attention to detail", "Spotless results", "Went above & beyond", "Easy to communicate with", "Would book again"] as const;
@@ -15,8 +16,7 @@ function formatDate(value: string) {
 
 function formatTime(value: string | null) {
   if (!value) return "Time pending";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(parsed);
+  return formatCustomerPortalServiceTime(value); // Eastern Time, whatever the customer's phone is set to
 }
 
 function initialScreen(job: { customerRating: number | null; drafts: string[]; reviewDraftText: string | null }): ReviewScreen {

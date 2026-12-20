@@ -40,6 +40,10 @@ const holdRefreshAndEndedChanges = (file: string, source: string) => {
 
 function withoutSavedHoldSupport(file: string, source: string): string {
   if (phase1Files.has(file)) return holdRefreshAndEndedChanges(file, source);
+  // Portal visit times in Eastern Time (owner-approved 2026-12-20): the only change to the customer portal page.
+  if (file === "client/src/pages/CustomerPortal.tsx") return source
+    .replace('import { formatCustomerPortalServiceTime } from "@/lib/customerPortalTime";\n', "")
+    .replace("formatCustomerPortalServiceTime(job.serviceDateTime)", 'new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(job.serviceDateTime))');
   // Up to 7 bathrooms (owner, 2026-12-01): the only change to the Cash App quote check.
   if (file === "server/bookingCashAppRouter.ts") source = source.replace("    bathrooms: z.number().int().min(1).max(7),\n", "    bathrooms: z.number().int().min(1).max(5),\n");
   if (file === "server/bookingPaymentAdminRouter.ts") {
