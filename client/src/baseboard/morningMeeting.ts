@@ -41,3 +41,19 @@ export function meetingLabel(startedMs: number): string {
   const day = new Date(startedMs).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
   return `${day} · #${MEETING_ROOM}`;
 }
+
+/**
+ * The tiles' size so everyone fits on the stage without scrolling, pictures whole (owner, 2026-12-20: "the ui is a bit
+ * cut off ... i'm not sure it's showing everybody"): the largest square picture (up to the prototype's 310px) for which
+ * all tiles fit in the stage, trying every number of columns. foot = the name row under the picture.
+ */
+export function fitTiles(count: number, width: number, height: number, gap = 18, foot = 84, largest = 310): number {
+  if (count <= 0 || width <= 0 || height <= 0) return largest;
+  let best = 0;
+  for (let columns = 1; columns <= count; columns += 1) {
+    const rows = Math.ceil(count / columns);
+    const side = Math.min((width - gap * (columns - 1)) / columns, (height - gap * (rows - 1)) / rows - foot);
+    if (side > best) best = side;
+  }
+  return Math.max(56, Math.min(largest, Math.floor(best)));
+}

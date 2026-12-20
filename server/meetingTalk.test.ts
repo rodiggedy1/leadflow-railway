@@ -137,3 +137,82 @@ describe("member type", () => {
     expect(Object.keys(member).sort()).toEqual(["channel", "key", "messageId", "name", "place", "role", "update"]);
   });
 });
+
+// Owner's changes, 2026-12-20: updates keep playing with the mic on, everyone fits on screen, a moving voice wave,
+// each person introduces themselves and signs off.
+import { morningIntro, morningSignOff, morningSpeech } from "../shared/morningVoice";
+import { fitTiles } from "../client/src/baseboard/morningMeeting";
+import { quietNow, MEETING_RESUME_MS } from "../client/src/baseboard/useMeetingTalk";
+import { readFileSync } from "node:fs";
+
+describe("intro and sign-off", () => {
+  it("name and job first, the update, then a sign-off; the same person always says it the same way, and not everyone the same", () => {
+    expect(morningSpeech("Diego", "Payroll", "Two pay changes after completion.")).toBe(`${morningIntro("Diego", "Payroll")} Two pay changes after completion. ${morningSignOff("Diego")}`);
+    expect(morningIntro("Diego", "Payroll")).toContain("Diego");
+    expect(morningIntro("Diego", "Payroll")).toContain("payroll");
+    expect(morningIntro("Kai", "AI route planning")).toContain("AI route planning");
+    expect(morningIntro("Nia", "")).toBe("Hi, Nia here.");
+    expect(morningSpeech("Diego", "Payroll", "  ")).toBe("");
+    expect(morningSignOff("Diego")).toBe(morningSignOff("Diego"));
+    const team = ["Maya", "Sofia", "Leela", "Diego", "Amara", "Felix", "Marcus", "Nia", "Elena"];
+    expect(new Set(team.map(morningSignOff)).size).toBeGreaterThan(2);
+    expect(new Set(team.map((name) => morningIntro(name, "Payroll").replace(name, "")).values()).size).toBeGreaterThan(1);
+  });
+});
+
+describe("everyone fits on screen", () => {
+  const fits = (count: number, width: number, height: number) => {
+    const side = fitTiles(count, width, height);
+    const ok = Array.from({ length: count }, (_, i) => i + 1).some((columns) => {
+      const rows = Math.ceil(count / columns);
+      return columns * side + (columns - 1) * 18 <= width && rows * (side + 84) + (rows - 1) * 18 <= height;
+    });
+    return { side, ok };
+  };
+  it("6, 9 and 12 teammates fit in the stage of a laptop screen without scrolling, pictures square", () => {
+    for (const count of [1, 3, 6, 9, 12]) {
+      const { side, ok } = fits(count, 820, 620);
+      expect(ok).toBe(true);
+      expect(side).toBeGreaterThan(80);
+    }
+    expect(fitTiles(1, 2000, 2000)).toBe(310);
+    expect(fitTiles(0, 800, 600)).toBe(310);
+  });
+});
+
+describe("updates keep playing with the mic on", () => {
+  it("the paused update carries on only when nobody is talking and nothing is being looked up", () => {
+    expect(MEETING_RESUME_MS).toBe(5000);
+    expect(quietNow({ userTalking: false, teamTalking: false, lookups: 0, asking: 0 })).toBe(true);
+    expect(quietNow({ userTalking: true, teamTalking: false, lookups: 0, asking: 0 })).toBe(false);
+    expect(quietNow({ userTalking: false, teamTalking: true, lookups: 0, asking: 0 })).toBe(false);
+    expect(quietNow({ userTalking: false, teamTalking: false, lookups: 1, asking: 0 })).toBe(false);
+    expect(quietNow({ userTalking: false, teamTalking: false, lookups: 0, asking: 1 })).toBe(false);
+  });
+
+  it("the call tells the screen when anyone talks or an answer is looked up, and the voices ignore the recorded updates", () => {
+    const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara"]), NOW);
+    const assistant = (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members[0].assistant;
+    expect(assistant.clientMessages).toEqual(expect.arrayContaining(["speech-update", "tool-calls", "tool-calls-result", "transcript", "transfer-update"]));
+    expect(assistant.model.messages[0].content).toContain("recorded morning updates may be playing");
+  });
+
+  const talk = readFileSync("client/src/baseboard/useMeetingTalk.ts", "utf8");
+  const home = readFileSync("client/src/pages/BaseboardHome.tsx", "utf8");
+  const screen = readFileSync("client/src/baseboard/MorningMeeting.tsx", "utf8");
+  it("turning the mic on doesn't stop the updates; talking pauses them and they carry on", () => {
+    expect(talk).not.toContain("beforeTalk");
+    expect(home).toContain("hold: () => voice.hold(),");
+    expect(home).toContain("resume: () => voice.resume(),");
+    expect(home).not.toMatch(/beforeTalk:\s*\(\)\s*=>\s*voice\.stopAll\(\)/);
+  });
+
+  it("speaking is a moving voice wave beside the name; Standing by stays; nothing covers the picture", () => {
+    expect(screen).toContain('className="bb-callstatus bb-callspeaking" role="status" aria-label="Speaking"');
+    expect(screen).toContain('<span className="bb-callstatus">Standing by</span>');
+    expect(screen).toContain('<span className="bb-callwave">·······</span>');
+    const css = readFileSync("client/src/baseboard/baseboard.css", "utf8");
+    expect(css).toContain(".bb-root .bb-callspeaking .bb-vwave i { animation: bb-voicewave");
+    expect(css).not.toMatch(/\.bb-callstatus \{ position: absolute/);
+  });
+});

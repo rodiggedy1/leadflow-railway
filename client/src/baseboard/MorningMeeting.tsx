@@ -6,12 +6,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { COMMAND_CHAT_HREF } from "./shellModel";
 import { PORTRAITS } from "./homeBriefing";
-import { MEETING_TEAM, askTheTeam, callClock, meetingLabel, openingLines, type MeetingLine } from "./morningMeeting";
+import { MEETING_TEAM, askTheTeam, callClock, fitTiles, meetingLabel, openingLines, type MeetingLine } from "./morningMeeting";
 import type { MeetingTalk } from "./useMeetingTalk";
 
 export type MeetingSession = { start: number; lines: MeetingLine[]; muted: boolean; captions: boolean; minimized: boolean };
 /** Morning update (2026-12-19): with real updates, the tiles are the teammates who reported and Home plays their clips. */
 export type MeetingMember = { key: string; name: string; role: string; portrait: string | null };
+
+/** The bars of the speaking wave (heights in px), like the Home update player's. */
+const SPEAKING_WAVE = [6, 11, 15, 9, 13, 7];
 
 export function startMeeting(now = Date.now(), lines?: MeetingLine[]): MeetingSession {
   return { start: now, lines: lines ?? openingLines(), muted: false, captions: true, minimized: false };
@@ -30,6 +33,18 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
   const [now, setNow] = useState(() => Date.now());
   const [typed, setTyped] = useState("");
   const body = useRef<HTMLDivElement>(null);
+  // Everyone fits on the stage (owner, 2026-12-20): the tiles are sized to the space, pictures whole.
+  const stage = useRef<HTMLDivElement>(null);
+  const [side, setSide] = useState<number | null>(null);
+  useEffect(() => {
+    const box = stage.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const measure = () => setSide(fitTiles(members.length, box.clientWidth, box.clientHeight));
+    measure();
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(box);
+    return () => watcher.disconnect();
+  }, [members.length, session.minimized]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -69,14 +84,21 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
       </div>
       <div className="bb-calllayout">
         <div className="bb-callstage">
-          <div className="bb-calltiles">
+          <div className="bb-calltiles" ref={stage}>
             {members.map((member) => (
-              <div key={member.key} className="bb-calltile">
+              <div key={member.key} className="bb-calltile" style={side ? { width: side } : undefined}>
                 {member.portrait ? <img src={member.portrait} alt={member.name} /> : null}
-                <span className="bb-callstatus">{speakingNow === member.key ? "Speaking" : "Standing by"}</span>
                 <div className="bb-calltilefoot">
                   <div><strong>{member.name}</strong><small>{member.role}</small></div>
-                  <span className="bb-callwave">·······</span>
+                  <div className="bb-calltileside">
+                    {/* Speaking: a moving voice wave (owner, 2026-12-20), beside the name so it never covers the picture. */}
+                    {speakingNow === member.key
+                      ? <span className="bb-callstatus bb-callspeaking" role="status" aria-label="Speaking" title="Speaking">
+                          <span className="bb-vwave">{SPEAKING_WAVE.map((height, index) => <i key={index} style={{ ["--h" as string]: `${height}px`, ["--d" as string]: `${index * 0.09}s` }} />)}</span>
+                        </span>
+                      : <span className="bb-callstatus">Standing by</span>}
+                    <span className="bb-callwave">·······</span>
+                  </div>
                 </div>
               </div>
             ))}

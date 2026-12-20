@@ -19,6 +19,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { and, desc, eq, gte, like } from "drizzle-orm";
 import { appSettings, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
+import { morningSpeech } from "../../shared/morningVoice";
 import { MAYA_TEAMMATE, postMayaMessage, realTags, runMayaTurn, taggablePeople, type ChatRow, type MayaClient, type MayaPostDeps, type MayaTools, type Teammate } from "./chat";
 import { activePlanFor, cleanSteps, newPlan, planBody, savePlan } from "./plans";
 
@@ -45,6 +46,8 @@ export type MorningReport = {
   status: "needs_attention" | "on_track"; title: string; intro: string; spoken: string; checks: MorningCheck[];
   /** The full write-up under the list (owner-approved 2026-12-20); older updates have none. */
   details?: string;
+  /** The clip says who they are first and signs off last (owner-approved 2026-12-20, shared/morningVoice); older clips don't. */
+  introduced?: boolean;
   audioUrl: string | null; seconds: number | null; at: number;
 };
 export type RunResult = { ok: boolean; reason?: string; messageId?: number };
@@ -415,14 +418,15 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
   const sent = report as CleanReport | null;
   if (!sent) return { ok: false, reason: result.ok ? "it sent no morning report" : result.reason };
   let audio: { url: string; seconds: number } | null = null;
-  try { audio = await deps.speak(sent.spoken, teammate, date); } catch (error) {
+  // Out loud: their name and job first and their sign-off last (owner-approved 2026-12-20); the written update is unchanged.
+  try { audio = await deps.speak(morningSpeech(teammate.name, teammate.role, sent.spoken), teammate, date); } catch (error) {
     console.warn(`${who} no audio clip:`, error instanceof Error ? error.message : error);
   }
   const people = await taggablePeople(db, message);
   const full: MorningReport = { date, name: teammate.name, channel: teammate.channel, role: teammate.role, forPerson: agent.forPerson,
     status: sent.status, title: sent.title, intro: realTags(sent.intro, people), spoken: sent.spoken, checks: sent.checks,
     ...(sent.details ? { details: realTags(sent.details, people) } : {}),
-    audioUrl: audio?.url ?? null, seconds: audio?.seconds ?? null, at: now() };
+    audioUrl: audio?.url ?? null, seconds: audio?.seconds ?? null, at: now(), introduced: true };
   const messageId = await postMayaMessage(db, message, reportBody(full), deps, { agentMorning: full }, teammate, { quote: false });
   if (sent.fixSteps) {
     const older = await activePlanFor(db, { channel: teammate.channel, threadParentId: null }, teammate.name).catch(() => null);

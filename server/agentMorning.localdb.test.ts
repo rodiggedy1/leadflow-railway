@@ -16,6 +16,7 @@ vi.mock("./teamPhones", () => ({ listTeamPhones: async () => [{ teamId: 1, teamN
 import { MAYA_TEAMMATE, type ChatRow, type MayaClient, type Teammate } from "./maya/chat";
 import { createMayaTools } from "./maya/tools";
 import { planFromMetadata } from "./maya/plans";
+import { morningSpeech } from "../shared/morningVoice";
 import { claimRun, morningToday, reportFromMetadata, startMorningUpdates, type MorningDeps } from "./maya/morning";
 
 const url = process.env.AGENT_PLANS_TEST_DB;
@@ -152,6 +153,11 @@ run("morning update on a real local TiDB", () => {
     const felixReport = posted.find((m) => m.channel === "same-day-operations" && reportFromMetadata(m.metadata));
     expect(reportFromMetadata(felixReport.metadata)).toMatchObject({ name: "Felix", status: "on_track", audioUrl: null, seconds: null, forPerson: "Jo Park" });
     expect(spoken.map((item) => item.name).sort()).toEqual(["Felix", "Maya"]);
+    // Out loud (owner-approved 2026-12-20): name and job first, the update, then their sign-off; the written update is unchanged.
+    const mayaSaid = spoken.find((item) => item.name === "Maya")!.text;
+    expect(mayaSaid).toBe(morningSpeech("Maya", "Customer care", "Morning Rohan. Two jobs tomorrow have no team yet, Casey Lark at ten and Dana Reyes at one."));
+    expect(mayaSaid).toMatch(/Maya.*customer care/);
+    expect(reportFromMetadata(mayaReport.metadata)).toMatchObject({ introduced: true, spoken: "Morning Rohan. Two jobs tomorrow have no team yet, Casey Lark at ten and Dana Reyes at one." });
 
     const state = JSON.parse((await setting("agentMorningLastRun"))!);
     expect(state).toMatchObject({ date: "2026-12-19", trigger: "refresh", finishedAt: NOW });

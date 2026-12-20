@@ -724,11 +724,20 @@
 .bb-root .bb-calltop .bb-endcall { background: var(--bb-danger); color: white; border-color: var(--bb-danger); }
 .bb-root .bb-calllayout { display: flex; flex: 1; min-height: 0; padding: 24px 0 20px; }
 .bb-root .bb-callstage { flex: 1.9; min-width: 0; display: flex; flex-direction: column; padding: 0 30px; }
-.bb-root .bb-calltiles { flex: 1; display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; align-content: center; overflow: auto; }
+.bb-root .bb-calltiles { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; align-content: center; overflow: auto; }
 .bb-root .bb-calltile { width: calc((100% - 36px) / 3); max-width: 310px; border: 1px solid rgb(233, 233, 230); border-radius: 17px; overflow: hidden; background: white; position: relative; }
-.bb-root .bb-calltile img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; object-position: center; }
-.bb-root .bb-callstatus { position: absolute; right: 9px; top: 9px; background: white; border-radius: 22px; padding: 7px 10px; font-size: 12px; color: var(--bb-text-2); }
+.bb-root .bb-calltile img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; object-position: center top; }
+/* Speaking / Standing by sits beside the name, never over the picture; speaking is a moving voice wave (2026-12-20). */
+.bb-root .bb-callstatus { display: inline-flex; align-items: center; background: var(--bb-page); border: 1px solid rgb(233, 233, 230); border-radius: 22px; padding: 5px 9px; font-size: 12px; color: var(--bb-text-2); white-space: nowrap; }
+.bb-root .bb-callspeaking { color: rgb(57, 132, 94); border-color: rgba(57, 132, 94, 0.35); }
+.bb-root .bb-callspeaking .bb-vwave { display: flex; align-items: center; gap: 2px; height: 15px; }
+.bb-root .bb-callspeaking .bb-vwave i { animation: bb-voicewave 0.7s ease-in-out var(--d) infinite alternate; }
+@media (prefers-reduced-motion: reduce) {
+  .bb-root .bb-callspeaking .bb-vwave i { animation: none; }
+}
+.bb-root .bb-calltileside { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
 .bb-root .bb-calltilefoot { padding: 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bb-root .bb-calltilefoot > div:first-child { min-width: 0; }
 .bb-root .bb-calltilefoot strong { font-size: 17px; }
 .bb-root .bb-calltilefoot small { display: block; color: var(--bb-label); margin-top: 4px; }
 .bb-root .bb-callbottom { display: flex; align-items: center; gap: 18px; padding: 16px 0 0; }
@@ -753,6 +762,7 @@
   .bb-root .bb-transcript { flex: 1; min-height: 160px; border-left: 0; border-top: 1px solid rgb(221, 221, 221); padding: 12px 16px; }
   .bb-root .bb-calltop { padding: 10px; flex-wrap: wrap; }
   .bb-root .bb-calllabel { flex-basis: 100%; }
+  .bb-root .bb-calltiles { flex: none; height: 46vh; }
   .bb-root .bb-calltile { max-width: 145px; }
   .bb-root .bb-calltilefoot { padding: 8px; }
   .bb-root .bb-callstatus { font-size: 10px; }

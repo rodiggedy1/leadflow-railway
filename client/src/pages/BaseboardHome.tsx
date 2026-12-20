@@ -59,6 +59,8 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
   const paused = useRef(false);
   const mode = useRef<"audio" | "speech" | null>(null);
   const player = useRef<HTMLAudioElement | null>(null);
+  /** Paused by the meeting (hold), not by hand. */
+  const held = useRef(false);
   const latest = useRef({ sources, order, cardKeys });
   latest.current = { sources, order, cardKeys };
 
@@ -66,6 +68,7 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
   const setPaused = (value: boolean) => { paused.current = value; setVoicePaused(value); };
   const setQueue = (value: boolean) => { queueOn.current = value; setQueueRunning(value); };
   const stopSound = () => {
+    held.current = false;
     window.speechSynthesis?.cancel();
     const audio = player.current;
     if (audio) { audio.onended = null; audio.onerror = null; audio.pause(); }
@@ -161,8 +164,26 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
     playList(unheard.length ? unheard : keys);
   };
 
+  /** Morning meeting (owner, 2026-12-20): the update playing pauses while someone in the meeting talks (hold) and carries
+   *  on from where it stopped, then the next person, once they're done (resume). A pause by hand is left alone. */
+  const hold = () => {
+    if (!active.current || paused.current) return;
+    held.current = true;
+    setPaused(true);
+    if (mode.current === "audio" && player.current) player.current.pause();
+    else window.speechSynthesis?.pause();
+  };
+  const resume = () => {
+    if (!held.current) return;
+    held.current = false;
+    if (!active.current || !paused.current) return;
+    setPaused(false);
+    if (mode.current === "audio" && player.current) void player.current.play().catch(() => undefined);
+    else window.speechSynthesis?.resume();
+  };
+
   const unread = order.filter((key) => !heard.has(key)).length;
-  return { briefingIndex, setBriefingIndex, activeUpdate, voicePaused, queueRunning, heard, unread, sources, playUpdate, playAll, playList, stopAll };
+  return { briefingIndex, setBriefingIndex, activeUpdate, voicePaused, queueRunning, heard, unread, sources, playUpdate, playAll, playList, stopAll, hold, resume };
 }
 
 type Voice = ReturnType<typeof useBriefingVoice>;
@@ -228,7 +249,9 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
     members: liveMeeting ? liveMeeting.team : [],
     current: voice.activeUpdate,
     onLine: (line) => setMeeting((open) => (open ? { ...open, lines: [...open.lines, line] } : open)),
-    beforeTalk: () => voice.stopAll(),
+    // Turning the mic on doesn't stop the updates (owner, 2026-12-20): they pause while someone talks, then carry on.
+    hold: () => voice.hold(),
+    resume: () => voice.resume(),
   });
   const endMeeting = () => { if (live) { voice.stopAll(); talk.end(); } setMeeting(null); };
   const briefing = cards[Math.min(voice.briefingIndex, cards.length - 1)];

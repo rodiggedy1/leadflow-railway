@@ -125,6 +125,7 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- If ${pass.person} speaks to someone else in the meeting by name, transfer to them right away without saying anything.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
     `- Never read out links, IDs or long lists; give the gist and say it's on your board.`,
+    `- The team's recorded morning updates may be playing in the room. If what you hear is one of those updates (someone giving their morning update) and not ${pass.person} talking to you, don't answer it.`,
   ].join("\n");
 }
 
@@ -160,7 +161,8 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
           // Only the tool calls go to this server, to the meeting's own address (never to Madison's call webhook).
           server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },
           serverMessages: ["tool-calls"],
-          clientMessages: ["transcript", "transfer-update", "speech-update", "status-update"],
+          // The meeting screen pauses the morning update playing while someone talks or an answer is looked up.
+          clientMessages: ["transcript", "transfer-update", "speech-update", "status-update", "tool-calls", "tool-calls-result"],
           maxDurationSeconds: MEETING_MAX_SECONDS,
           silenceTimeoutSeconds: 300,
           backgroundSound: "off",

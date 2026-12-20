@@ -8,6 +8,7 @@ import {
   MORNING_DETAILS_MAX, MORNING_REPORT_TOOL, dutiesInstructions,
 } from "./maya/morning";
 import { attentionItems, boardFor, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, morningAudioSrc, type MorningTodayView } from "../client/src/baseboard/morningUpdate";
+import { morningSpeech } from "../shared/morningVoice";
 import { agentMorningFromMetadata } from "../client/src/baseboard/AgentPlanSteps";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -235,10 +236,22 @@ describe("Home", () => {
       href: "/admin/boards/mib-command", portrait: expect.any(String) }]);
   });
 
-  it("the Morning meeting plays the teammates who reported, after the prototype's opening question", () => {
+  it("the Morning meeting has everyone with duties, in the page's order, and plays the ones who reported after the opening question", () => {
+    // Owner, 2026-12-20: "make sure the entire team with duties is present".
     const meeting = meetingFromBriefings(homeBriefings(today()));
-    expect(meeting.team.map((member) => member.name)).toEqual(["Maya"]);
+    expect(meeting.team.map((member) => [member.name, member.key])).toEqual([["Maya", `command:Maya@${NOW}`], ["Felix", "schedule:Felix"], ["Mabel", "payments:Mabel"]]);
+    // An update recorded before the intro and sign-off (no "introduced"): the transcript says what the clip says.
     expect(meeting.lines).toEqual([{ who: "You", text: "Hey team, how are things going today?" }, { who: "Maya", text: "Morning Rohan. Two jobs tomorrow have no team." }]);
+  });
+
+  it("an update recorded with the intro and sign-off (or with no clip) reads the same way in the transcript and browser voice", () => {
+    const introduced = homeBriefings(today({ agents: [{ ...today().agents[0], report: report({ introduced: true }) }] }))[0];
+    expect(introduced.text).toBe(morningSpeech("Maya", "Customer care", "Morning Rohan. Two jobs tomorrow have no team."));
+    expect(introduced.text).toMatch(/^.*Maya.*customer care.*Morning Rohan\. Two jobs tomorrow have no team\. .+$/);
+    const noClip = homeBriefings(today({ agents: [{ ...today().agents[0], report: report({ audioUrl: null }) }] }))[0];
+    expect(noClip.text).toBe(introduced.text);
+    // The written update on the card is unchanged.
+    expect(introduced.summary).toBe("Morning Rohan. Two jobs tomorrow have no team.");
   });
 
   it("clip links, lengths and boards", () => {

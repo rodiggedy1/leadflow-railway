@@ -3,11 +3,12 @@
 import { BB_BOARDS, COMMAND_CHAT_HREF } from "./shellModel";
 import { PORTRAITS } from "./homeBriefing";
 import { teammatePhoto } from "./boardRoom";
+import { morningSpeech } from "@shared/morningVoice";
 
 export type MorningCheckView = { text: string; ok: boolean; note?: string };
 export type MorningReportView = {
   name: string; role: string; channel: string; status: "needs_attention" | "on_track"; title: string; intro: string; spoken: string;
-  checks: MorningCheckView[]; audioUrl: string | null; seconds: number | null; at: number;
+  checks: MorningCheckView[]; audioUrl: string | null; seconds: number | null; at: number; introduced?: boolean;
 };
 export type MorningAgentView = {
   key: string; name: string; role: string; channel: string; duties: string[];
@@ -59,7 +60,9 @@ export function homeBriefings(today: MorningTodayView): HomeBriefingView[] {
       priority: report ? (report.status === "needs_attention" ? "Needs attention" : "On track") : today.running ? "Checking…" : failed ? "Couldn't check" : "Not checked yet",
       urgent: Boolean(report && report.status === "needs_attention") || Boolean(failed),
       action: `Open ${board.label}`, href: board.href, portrait: portraitFor(agent.name),
-      text: report ? report.spoken : null, audio: report ? morningAudioSrc(report.audioUrl) : null, seconds: report?.seconds ?? null,
+      // Out loud (owner-approved 2026-12-20): name and job first, sign-off last, as in the clip (clips made before
+      // that have neither, so their transcript matches what is heard).
+      text: report ? (report.introduced || !report.audioUrl ? morningSpeech(agent.name, agent.role, report.spoken) : report.spoken) : null, audio: report ? morningAudioSrc(report.audioUrl) : null, seconds: report?.seconds ?? null,
       voiceKey: report ? `${agent.key}@${report.at}` : null,
     };
   });
@@ -73,12 +76,13 @@ export function attentionItems(today: MorningTodayView): Array<{ key: string; na
   })));
 }
 
-/** The Morning meeting with today's real updates: the teammates who reported, and the prototype's opening question
- *  followed by each one's update, in the order Home plays them. */
+/** The Morning meeting with today's real updates: everyone with duties, in the page's order (owner, 2026-12-20: "make
+ *  sure the entire team with duties is present"; those with no update yet can still be asked), and the prototype's
+ *  opening question followed by each update, in the order Home plays them. */
 export function meetingFromBriefings(cards: HomeBriefingView[]): { team: Array<{ key: string; name: string; role: string; portrait: string | null }>; lines: Array<{ who: string; text: string }> } {
   const spoke = cards.filter((card) => card.voiceKey && card.text);
   return {
-    team: spoke.map((card) => ({ key: card.voiceKey!, name: card.name, role: card.dept, portrait: card.portrait })),
+    team: cards.map((card) => ({ key: card.voiceKey && card.text ? card.voiceKey : card.key, name: card.name, role: card.dept, portrait: card.portrait })),
     lines: [{ who: "You", text: "Hey team, how are things going today?" }, ...spoke.map((card) => ({ who: card.name, text: card.text! }))],
   };
 }
