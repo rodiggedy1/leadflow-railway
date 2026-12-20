@@ -35,7 +35,7 @@ const RUN_STALE_MS = 20 * 60_000;
 /** How many teammates check at the same time. */
 const AT_ONCE = 3;
 /** The lookups a teammate may use in the morning check (the same read-only tools as in its chat). */
-export const MORNING_LOOKUPS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team"];
+export const MORNING_LOOKUPS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability"];
 
 export type Duty = { text: string; by: string; at: number };
 export type DutyAgent = { name: string; channel: string; role: string; place: string; forPerson: string; duties: Duty[] };
@@ -84,6 +84,11 @@ export function teammateRole(teammate: Pick<Teammate, "name" | "channel">): stri
   return BOARD_TEAM_ROSTER[teammate.channel]?.team.find((member) => member.name === teammate.name)?.role ?? "";
 }
 
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const lastChange = (agent: DutyAgent) => Math.max(0, ...agent.duties.map((duty) => Number(duty.at) || 0));
+
+/** The saved lists. One list per teammate (owner, 2026-12-20: "it should just add to the current one"): lists the same
+ * teammate was given in two chats are read as one, under the first one's chat, newer duties after older, no repeats. */
 export function parseDuties(raw: string | null | undefined): Record<string, DutyAgent> {
   try {
     const value = JSON.parse(raw || "{}") as { agents?: Record<string, DutyAgent> };
@@ -91,11 +96,23 @@ export function parseDuties(raw: string | null | undefined): Record<string, Duty
     for (const [key, agent] of Object.entries(value.agents ?? {})) {
       if (!agent || typeof agent.name !== "string" || typeof agent.channel !== "string" || !Array.isArray(agent.duties)) continue;
       const duties = agent.duties.filter((duty) => duty && typeof duty.text === "string" && duty.text.trim());
-      agents[key] = { name: agent.name, channel: agent.channel, role: String(agent.role ?? ""), place: String(agent.place ?? ""),
+      const read: DutyAgent = { name: agent.name, channel: agent.channel, role: String(agent.role ?? ""), place: String(agent.place ?? ""),
         forPerson: String(agent.forPerson ?? ""), duties };
+      const firstKey = Object.keys(agents).find((other) => sameName(agents[other].name, read.name));
+      if (!firstKey) { agents[key] = read; continue; }
+      const first = agents[firstKey];
+      const merged = [...first.duties, ...read.duties.filter((duty) => !first.duties.some((had) => sameName(had.text, duty.text)))]
+        .sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
+      agents[firstKey] = { ...first, forPerson: lastChange(read) > lastChange(first) ? read.forPerson || first.forPerson : first.forPerson, duties: merged };
     }
     return agents;
   } catch { return {}; }
+}
+
+/** This teammate's list (whichever chat it was given in), with its key. */
+export function dutyEntryFor(agents: Record<string, DutyAgent>, name: string): { key: string; agent: DutyAgent } | null {
+  const key = Object.keys(agents).find((other) => sameName(agents[other].name, name));
+  return key ? { key, agent: agents[key] } : null;
 }
 
 export type DutyChange = { action: "add"; text: string } | { action: "remove"; number: number };
@@ -103,8 +120,10 @@ export type DutyChange = { action: "add"; text: string } | { action: "remove"; n
 /** The list after a change, or why it can't be made. `person` is who the updates are for (the person who changed it). */
 export function changeDutyList(agents: Record<string, DutyAgent>, teammate: Pick<Teammate, "name" | "channel" | "place">, person: string, change: DutyChange, nowMs: number):
   { ok: true; agents: Record<string, DutyAgent>; agent: DutyAgent } | { ok: false; error: string } {
-  const key = dutyKey(teammate);
-  const current: DutyAgent = agents[key] ?? { name: teammate.name, channel: teammate.channel, role: teammateRole(teammate), place: teammate.place, forPerson: person, duties: [] };
+  // One list per teammate: a duty given in another chat goes onto the list they already have (posted where it started).
+  const existing = dutyEntryFor(agents, teammate.name);
+  const key = existing?.key ?? dutyKey(teammate);
+  const current: DutyAgent = existing?.agent ?? { name: teammate.name, channel: teammate.channel, role: teammateRole(teammate), place: teammate.place, forPerson: person, duties: [] };
   let duties = current.duties.slice();
   if (change.action === "add") {
     const text = change.text.trim().replace(/\s+/g, " ");
@@ -117,7 +136,7 @@ export function changeDutyList(agents: Record<string, DutyAgent>, teammate: Pick
     }
     duties = duties.filter((_, index) => index !== change.number - 1);
   }
-  const agent: DutyAgent = { ...current, role: current.role || teammateRole(teammate), place: teammate.place, forPerson: person, duties };
+  const agent: DutyAgent = { ...current, role: current.role || teammateRole(current), place: current.place || teammate.place, forPerson: person, duties };
   const next = { ...agents };
   if (duties.length) next[key] = agent; else delete next[key];
   return { ok: true, agents: next, agent };

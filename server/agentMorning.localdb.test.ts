@@ -134,7 +134,7 @@ run("morning update on a real local TiDB", () => {
 
     // Only lookups and morning_report are offered; anything else is refused; nothing was texted.
     const offered = aiCalls[0].tools.map((tool: any) => tool.name);
-    expect(offered).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "morning_report"]);
+    expect(offered).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "team_availability", "find_team", "morning_report"]);
     const refusal = aiCalls.flatMap((call) => call.messages).flatMap((m: any) => (Array.isArray(m.content) ? m.content : [])).find((part: any) => part.type === "tool_result" && String(part.content).includes("Only lookups"));
     expect(refusal).toBeTruthy();
     expect(fakes.sendSms).not.toHaveBeenCalled();
@@ -189,5 +189,44 @@ run("morning update on a real local TiDB", () => {
     switchedOn = false;
     expect(await startMorningUpdates(db, deps, "refresh")).toEqual({ started: false, reason: "The AI teammates are switched off in Settings." });
     switchedOn = true;
+  });
+
+  it("one list per teammate (owner, 2026-12-20): Maya asked on another board adds to her one list; Home shows one Maya", async () => {
+    const mayaOnBoard: Teammate = { name: "Maya", role: "Customer success", channel: "same-day-operations", place: "the Same day operations board" };
+    const tools = await createMayaTools(db, row("same-day-operations", "Rohan Gilkes"), { teammate: mayaOnBoard, nowMs: () => NOW });
+    expect((await tools.run("my_duties", { action: "add", duty: "Tell me who called out today" })).output).toMatchObject({ saved: true,
+      duties: ["1. Check every job tomorrow has a team", "2. List open tasks older than a day", "3. Tell me who called out today"] });
+    expect((await tools.run("my_duties", { action: "list" })).output).toMatchObject({ duties: ["1. Check every job tomorrow has a team", "2. List open tasks older than a day", "3. Tell me who called out today"] });
+    const stored = JSON.parse((await setting("agentMorningDuties"))!);
+    expect(Object.keys(stored.agents)).toEqual(["command:Maya", "same-day-operations:Felix"]);
+    expect(stored.agents["command:Maya"]).toMatchObject({ channel: "command", place: "Command Chat" });
+    // Two lists saved before this fix are combined the next time they're read (and saved that way on the next change).
+    stored.agents["same-day-operations:Maya"] = { name: "Maya", channel: "same-day-operations", role: "Customer success", place: "the Same day operations board",
+      forPerson: "Rohan Gilkes", duties: [{ text: "Check payments failed overnight", by: "Rohan Gilkes", at: NOW + 5 }] };
+    await pool.query("UPDATE app_settings SET value = ? WHERE `key` = 'agentMorningDuties'", [JSON.stringify(stored)]);
+    const today = await morningToday(db, NOW + 60_000);
+    expect(today.agents.map((agent) => [agent.key, agent.duties.length])).toEqual([["command:Maya", 4], ["same-day-operations:Felix", 1]]);
+    expect((await tools.run("my_duties", { action: "remove", number: 4 })).output).toMatchObject({ saved: true });
+    expect(Object.keys(JSON.parse((await setting("agentMorningDuties"))!).agents)).toEqual(["command:Maya", "same-day-operations:Felix"]);
+  });
+
+  it("every agent can read the team call-outs (the Command Chat availability alert's list), read-only", async () => {
+    const task = { title: "Team availability", customerName: "Ana Lima", receivedAt: NOW - 3_600_000, status: "open", sourceText: "I can't work today, sorry",
+      items: [{ id: "i1", title: "Move Casey Lark's 10 AM cleaning (Ana is off today)" }] };
+    const { CLAUDE_CUSTOMER_TASK_ACTION } = await import("../shared/claudeCustomerTasks");
+    const { TEAM_AVAILABILITY_TASK_TITLE } = await import("./instinct/cleanerNotices");
+    task.title = TEAM_AVAILABILITY_TASK_TITLE;
+    await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, quickAction, metadata, createdAt) VALUES ('command', 'LeadFlow AI', 'system', ?, ?, ?, ?)",
+      [TEAM_AVAILABILITY_TASK_TITLE, CLAUDE_CUSTOMER_TASK_ACTION, JSON.stringify({ task }), new Date(NOW - 3_600_000)]);
+    const before = (await messages()).length;
+    for (const teammate of [MAYA_TEAMMATE, FELIX]) {
+      const tools = await createMayaTools(db, row(teammate.channel, "Rohan Gilkes"), { teammate, nowMs: () => NOW });
+      expect(tools.definitions.some((tool) => tool.name === "team_availability")).toBe(true);
+      expect((await tools.run("team_availability", {})).output).toMatchObject({ total: 1, covers: "the last 14 days", notes: [{
+        from: "Ana Lima", said: "I can't work today, sorry", staffStillNeedToAct: true,
+        items: [{ title: "Move Casey Lark's 10 AM cleaning (Ana is off today)", done: false }] }] });
+    }
+    expect((await messages()).length).toBe(before);
+    expect(fakes.sendSms).not.toHaveBeenCalled();
   });
 });

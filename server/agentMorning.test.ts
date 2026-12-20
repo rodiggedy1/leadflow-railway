@@ -34,11 +34,41 @@ describe("duties", () => {
     expect(last.ok && last.agents["command:Maya"]).toBeUndefined();
   });
 
-  it("keeps each board's teammate separate (same names can be on two boards)", () => {
+  it("each teammate keeps its own list, posted in the chat where it was given", () => {
     expect(dutyKey(MAYA)).toBe("command:Maya");
     expect(dutyKey(FELIX)).toBe("schedule:Felix");
     const felix = changeDutyList({}, FELIX, "Jo", { action: "add", text: "Check today's teams are confirmed" }, NOW);
     expect(felix.ok && felix.agent).toMatchObject({ channel: "schedule", forPerson: "Jo" });
+  });
+
+  it("one list per teammate (owner, 2026-12-20): a duty given in another chat goes onto the list they already have", () => {
+    const first = changeDutyList({}, MAYA, "Rohan", { action: "add", text: "Check every job tomorrow has a team" }, NOW);
+    if (!first.ok) throw new Error("not added");
+    const onBoard = { name: "Maya", channel: "same-day-operations", place: "the Same day operations board" };
+    const second = changeDutyList(first.agents, onBoard, "Rohan", { action: "add", text: "Tell me who called out today" }, NOW + 1);
+    if (!second.ok) throw new Error("not added");
+    expect(Object.keys(second.agents)).toEqual(["command:Maya"]);
+    expect(second.agent).toMatchObject({ channel: "command", place: "Command Chat", role: "Customer care",
+      duties: [{ text: "Check every job tomorrow has a team" }, { text: "Tell me who called out today" }] });
+    expect(changeDutyList(second.agents, onBoard, "Rohan", { action: "add", text: "tell me who called out today" }, NOW + 2)).toEqual({ ok: false, error: "That's already on your list." });
+    const removed = changeDutyList(second.agents, onBoard, "Rohan", { action: "remove", number: 1 }, NOW + 3);
+    expect(removed.ok && removed.agent.duties.map((duty) => duty.text)).toEqual(["Tell me who called out today"]);
+  });
+
+  it("two lists already saved for the same teammate (before this fix) read as one, under the first, oldest duty first, no repeats", () => {
+    const saved = { agents: {
+      "command:Maya": { name: "Maya", channel: "command", role: "Customer care", place: "Command Chat", forPerson: "Rohan",
+        duties: [{ text: "Check every job tomorrow has a team", by: "Rohan", at: NOW }, { text: "Same one", by: "Rohan", at: NOW + 1 }] },
+      "same-day-operations:Felix": { name: "Felix", channel: "same-day-operations", role: "Operations", place: "the Same day operations board", forPerson: "Jo",
+        duties: [{ text: "Confirm teams checked in", by: "Jo", at: NOW }] },
+      "same-day-operations:Maya": { name: "Maya", channel: "same-day-operations", role: "Customer success", place: "the Same day operations board", forPerson: "Jo",
+        duties: [{ text: "same one", by: "Jo", at: NOW + 2 }, { text: "Tell me who called out today", by: "Jo", at: NOW + 3 }] },
+    } };
+    const read = parseDuties(JSON.stringify(saved));
+    expect(Object.keys(read)).toEqual(["command:Maya", "same-day-operations:Felix"]);
+    expect(read["command:Maya"]).toMatchObject({ channel: "command", role: "Customer care", forPerson: "Jo" });
+    expect(read["command:Maya"].duties.map((duty) => duty.text)).toEqual(["Check every job tomorrow has a team", "Same one", "Tell me who called out today"]);
+    expect(read["same-day-operations:Felix"].duties.map((duty) => duty.text)).toEqual(["Confirm teams checked in"]);
   });
 
   it("reads a damaged setting as no duties rather than failing", () => {
@@ -95,7 +125,7 @@ describe("the report", () => {
     expect(reportBody({ intro: "Morning!", checks: [{ text: "A", ok: true }, { text: "B", ok: false, note: "n" }] })).toBe("Morning!\n\n✅ A\n⚠️ B (n)");
   });
   it("the check only looks things up, and says so to the teammate", () => {
-    expect(MORNING_LOOKUPS).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team"]);
+    expect(MORNING_LOOKUPS).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability"]);
     const agent: DutyAgent = { name: "Maya", channel: "command", role: "Customer care", place: "Command Chat", forPerson: "Rohan", duties: [{ text: "Check tomorrow's teams", by: "Rohan", at: NOW }] };
     const request = morningRequest(agent, NOW);
     expect(request).toContain("today is 2026-12-19, tomorrow is 2026-12-20");

@@ -22,13 +22,15 @@
  *   wakes the teammate with the result so they carry on.
  * - morning duties (owner-approved 2026-12-19, ./morning): what the team makes the teammate responsible for, checked every
  *   morning and reported in its chat and out loud on Home.
+ * - team call-outs (owner-approved 2026-12-20, every agent): team_availability reads the list behind Command Chat's
+ *   team-availability alert (listTeamAvailabilityNotes): cleaners' texts about being off, available or starting late. Read-only.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
 import type { startAgentCall } from "./calls";
 import { matchTeams, personNamed, reminderOwnerKey, reminderTime, reminderWhen } from "./remindersAndTeams";
 import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type AgentPlan, type PlanStepStatus } from "./plans";
-import { dutyKey, loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
+import { loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -99,6 +101,8 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         inMinutes: integer("Or: how many minutes from now."),
         forPerson: string("Who it is for, by name, if not the person who asked you."),
       }, required: ["text"] } },
+    { name: "team_availability", description: "Cleaners calling out: what our cleaners texted the office in the last 14 days about being off (today or later), available again, or only able to start at a certain time, newest first. It is the same list as the team-availability alert at the top of Command Chat: who, when, what they said, what LeadFlow did or staff still need to do (for example cleanings to move), and whether staff still need to act. Read-only.",
+      input_schema: { type: "object", properties: {} } },
     { name: "find_team", description: "Find a cleaning team by name. People often say just the name (\"Alba\" means \"Team Alba\"). Returns each matching active team with its phone and language. Leave name empty to list every team. To find the team on a customer's cleaning, use upcoming_visits (or schedule_for_day) instead: each cleaning shows its team.",
       input_schema: { type: "object", properties: { name: string("The team's name, or part of it (with or without \"Team\").") } } },
     { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation.",
@@ -471,6 +475,15 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           triggerAt: when.ms, callerId: reminderOwnerKey(person) });
         return done(name, { set: true, for: person, at: reminderWhen(when.ms) }, `Reminder for ${person} at ${reminderWhen(when.ms)}: "${body.slice(0, 120)}"`);
       }
+      case "team_availability": {
+        const { listTeamAvailabilityNotes } = await import("../instinct/cleanerNotices");
+        const zone = { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
+        const notes = (await listTeamAvailabilityNotes(db, now())).slice(0, MAX_LIST).map((note) => ({
+          from: note.from, texted: note.at ? new Date(note.at).toLocaleString("en-US", zone) : null, said: note.said,
+          items: note.items, staffStillNeedToAct: note.needsStaff, taskId: note.taskId,
+        }));
+        return { output: { notes, total: notes.length, covers: "the last 14 days" } };
+      }
       case "find_team": {
         const teams = matchTeams(await teamsWithLanguage(), text(input.name));
         return { output: { teams, total: teams.length } };
@@ -526,7 +539,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const me = { name: teammateName, channel: planPlace.channel, place };
         const action = text(input.action);
         if (action === "list") {
-          const mine = (await loadDuties(db)).find((agent) => dutyKey(agent) === dutyKey(me));
+          const mine = (await loadDuties(db)).find((agent) => agent.name.trim().toLowerCase() === me.name.trim().toLowerCase());
           return { output: { duties: (mine?.duties ?? []).map((duty, index) => `${index + 1}. ${duty.text}`), updatesFor: mine?.forPerson ?? null,
             checkedEveryMorningAt: `${MORNING_TIME_LABEL} New York time` } };
         }
@@ -542,7 +555,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     }
   };
 
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team"];
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // Listing their morning duties is a lookup; adding or removing one is a change.
