@@ -26,6 +26,7 @@ import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { CLAUDE_CUSTOMER_TASK_ACTION, customerTaskSchema, type CustomerTask } from "../shared/claudeCustomerTasks";
+import { agentRequest, agentRequestMessageId } from "../shared/agentRequest";
 import { phoneInDetails } from "./boardCustomerPicture";
 import { agentSystemPrompt, contextFacts, instinctKnowledge, instinctReadingRules, readAgentContext, type AgentContext } from "./boardAgentContext";
 
@@ -124,10 +125,16 @@ export function readLineAnswer(value: unknown): string | null {
 const who = (actor: { name: string } | null | undefined) => (actor?.name ? actor.name.split(/\s+/)[0] : null);
 
 /** The facts the AI gets: the task as stored, the latest conversation and the card's current status line. */
-export function taskFacts(task: CustomerTask, input: { status: string; isCleaner: boolean; conversation: string[] }): string {
+export function taskFacts(task: CustomerTask, input: { status: string; isCleaner: boolean; conversation: string[]; agentReply?: string | null }): string {
   const channel = "email" in task ? "email" : "call" in task ? "phone call" : task.sessionId === null ? "no conversation (staff task)" : "text message";
   const name = plain(task.customerName) || "someone (name unknown)";
-  const facts = [
+  // A card an AI teammate made itself while doing what someone asked on a board (owner-approved 2026-12-20): the facts say
+  // so, instead of presenting the request as something the customer texted.
+  const asked = "call" in task || "email" in task ? null : agentRequest(task);
+  const facts = asked ? [
+    `Customer: ${name}${input.isCleaner ? " (one of our cleaners)" : ""}`,
+    `Came in by: ${plain(asked.asker)} asked ${asked.agent} in ${asked.place}. ${asked.agent} made this card while doing it; it is not a message from the customer.`,
+  ] : [
     `From: ${name}${input.isCleaner ? " (one of our cleaners)" : ""}`,
     `Came in by: ${channel}`,
     `Task title: ${plain(task.title)}`,
@@ -137,9 +144,12 @@ export function taskFacts(task: CustomerTask, input: { status: string; isCleaner
       : task.status === "claimed" ? `${who(task.owner) ?? "someone"} is on it` : "nobody has taken it yet"}`,
   ];
   if ("call" in task) facts.push("", `Call transcript:\n${plain(task.call.transcript)}`);
-  else facts.push("", `Their message: ${plain(task.sourceText)}`);
-  if (!("call" in task) && task.reply.text && task.reply.status === "sent") facts.push(`Our AI already replied: ${plain(task.reply.text)}`);
-  if (!("call" in task) && task.reply.text && task.reply.status !== "sent") facts.push("Our AI's reply has not been sent.");
+  else if (asked) {
+    facts.push("", `${plain(asked.asker)}'s request to ${asked.agent}: ${plain(asked.request)}`);
+    facts.push(input.agentReply ? `${asked.agent}'s answer to ${plain(asked.asker)} after doing it: ${plain(input.agentReply)}` : `${asked.agent} hasn't answered ${plain(asked.asker)} yet.`);
+  } else facts.push("", `Their message: ${plain(task.sourceText)}`);
+  if (!asked && !("call" in task) && task.reply.text && task.reply.status === "sent") facts.push(`Our AI already replied: ${plain(task.reply.text)}`);
+  if (!asked && !("call" in task) && task.reply.text && task.reply.status !== "sent") facts.push("Our AI's reply has not been sent.");
   if (input.conversation.length) facts.push("", "The conversation since this request (oldest first):", ...input.conversation);
   facts.push("", `What LeadFlow shows right now: ${plain(input.status)}`);
   return facts.join("\n");
@@ -153,6 +163,9 @@ export async function boardAgentLine(db: any, input: { taskId: number; status: s
   if (!process.env.ANTHROPIC_API_KEY?.trim()) return { line: null, pending: false };
   const task = await readTask(db, input.taskId);
   if (!task) return { line: null, pending: false };
+  // A card an agent made while working (owner-approved 2026-12-20): its line waits for the agent's answer on the board,
+  // so it is written knowing what the agent did (texts and calls included). The board keeps checking meanwhile.
+  if (await waitingForAgent(db, task)) return { line: null, pending: true };
   const agent = input.agent?.trim() || "Maya";
   return queueLine({ key, kind: "task", id: input.taskId, status: input.status, agent }, db);
 }
@@ -281,6 +294,25 @@ async function readTask(db: any, taskId: number): Promise<CustomerTask | null> {
   } catch { return null; }
 }
 
+/** How long a card an agent made waits for the agent's answer before its line is written without it. */
+export const AGENT_REPLY_WAIT_MS = 5 * 60_000;
+
+/** The agent's answer on the board to the request it made the card for (its first message after the request), or null. */
+async function agentReply(db: any, task: CustomerTask): Promise<string | null> {
+  const asked = "call" in task || "email" in task ? null : agentRequest(task);
+  const requestId = asked ? agentRequestMessageId(task.sourceMessageId) : null;
+  if (!asked || requestId === null) return null;
+  const [row] = rowsOf(await db.execute(sql`SELECT body FROM ops_chat_messages WHERE id > ${requestId} AND authorName = ${asked.agent}
+    AND authorRole = 'agent' ORDER BY (replyToId = ${requestId}) DESC, id ASC LIMIT 1`));
+  return row?.body ? String(row.body) : null;
+}
+
+async function waitingForAgent(db: any, task: CustomerTask): Promise<boolean> {
+  if ("call" in task || "email" in task || !agentRequest(task)) return false;
+  if (Date.now() - task.receivedAt > AGENT_REPLY_WAIT_MS) return false;
+  return (await agentReply(db, task)) === null;
+}
+
 async function isCleanerPhone(db: any, phone: string | null): Promise<boolean> {
   const ten = (phone ?? "").replace(/\D/g, "").slice(-10);
   if (ten.length !== 10) return false;
@@ -308,7 +340,7 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
     const phone = "customerPhone" in task ? task.customerPhone : null;
     const isCleaner = await isCleanerPhone(db, phone);
     // The conversation comes with Instinct's context below (owner, 2026-12-19: "give her instinct's everything").
-    facts = taskFacts(task, { status: job.status, isCleaner, conversation: [] });
+    facts = taskFacts(task, { status: job.status, isCleaner, conversation: [], agentReply: await agentReply(db, task).catch(() => null) });
     where = { sessionId: task.sessionId, phone };
   } else if (job.kind === "note") {
     postedAt = job.since ?? null;

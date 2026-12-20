@@ -10,6 +10,7 @@ import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CLAUDE_CUSTOMER_TASK_ACTION, latestTaskText, taskLaterMessages, type CustomerTask } from "@shared/claudeCustomerTasks";
+import { agentRequest } from "@shared/agentRequest";
 import "./claude-customer-tasks.css";
 import "./task-popup-light.css";
 import { useTaskPopupLook } from "./taskPopupLook";
@@ -377,7 +378,8 @@ export const TASK_COMPLETION_CONFIRMATION = "I confirm that this issue is fully 
 /** Board feed: a short plain-text excerpt of what the customer sent (email HTML reduced to its text). */
 function boardExcerpt(task: CustomerTask) {
   // One task per person (owner, 2026-12-19): the card shows the person's newest text.
-  const source = latestTaskText(task)?.trim() || task.items[0]?.evidenceQuote?.trim() || "";
+  // A card an agent made from a board request shows the request itself (owner-approved 2026-12-20).
+  const source = agentRequest(task)?.request || latestTaskText(task)?.trim() || task.items[0]?.evidenceQuote?.trim() || "";
   if (!source) return "";
   let text = source;
   if ("email" in task && task.email.bodyFormat === "html") {
@@ -496,6 +498,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   // only: the same Claim / Take over / Mark done buttons, the same popup (Open task) and the same conversation link.
   const boardFeed = Boolean(look["data-cct-look"]) && placement === "stream" && !inline;
   const first = name.split(/\s+/)[0] || name;
+  // Made by an agent from someone's request on a board (owner-approved 2026-12-20): "Rohan asked", not "Austin said".
+  const askedBy = agentRequest(task);
+  const askerFirst = askedBy ? askedBy.asker.split(/\s+/)[0] || askedBy.asker : null;
   const instinctDone = Boolean(instinct && instinct.tone !== "failed") || handledAt !== null;
   // Who did the work (owner, 2026-12-18): the AI's own change is told in the first person, with who approved/confirmed it.
   // Owner, 2026-12-18: a booking the AI made is announced by the Sales board's AI lead, with the payment follow-up.
@@ -536,7 +541,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
         ["From", <>{name}{contact && contact !== name ? ` · ${displayContact(contact)}` : ""}</>],
         "email" in task && task.email.subject.trim() ? ["Subject", task.email.subject] : null,
       ]} />
-      {(excerpt || call || canOpenConversation) && <CardPanel label={bookingView && excerpt ? `${first} said` : undefined}>
+      {(excerpt || call || canOpenConversation) && <CardPanel label={askerFirst && excerpt ? `${askerFirst} asked` : bookingView && excerpt ? `${first} said` : undefined}>
         {excerpt ? <p>{"email" in task || call ? excerpt : `“${excerpt}”`}</p> : null}
         <div className="bcd-links">
           {"call" in task ? <CustomerTaskCallEvidence task={task} />
@@ -582,9 +587,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     {expanded && <PopupFooterSlot.Provider value={inline ? footerSlot : null}><div className="cct-card-body">
       {!bookingLed && <>
         <PopupRequest kicker={call ? call.provider === "openphone" ? "Phone call" : "AI call" : "email" in task ? "Email" : "Customer request"} title={task.title} />
-        {task.sourceText?.trim() && <PopupMessage label={call ? call.provider === "openphone" ? "Call evidence" : "Caller evidence" : "email" in task ? "Customer email" : "Customer message"}>{"email" in task && task.email.bodyFormat === "html"
+        {task.sourceText?.trim() && <PopupMessage label={call ? call.provider === "openphone" ? "Call evidence" : "Caller evidence" : "email" in task ? "Customer email" : askerFirst ? `${askerFirst} asked` : "Customer message"}>{"email" in task && task.email.bodyFormat === "html"
           ? <div className="cct-verbatim" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(task.sourceText, { USE_PROFILES: { html: true }, FORBID_ATTR: ["style", "color", "bgcolor"] }) }} />
-          : call ? <span className="cct-verbatim">{task.sourceText}</span> : `“${task.sourceText.trim()}”`}</PopupMessage>}
+          : call ? <span className="cct-verbatim">{task.sourceText}</span> : `“${askedBy?.request || task.sourceText.trim()}”`}</PopupMessage>}
         {taskLaterMessages(task).map((entry) => <PopupMessage key={`${entry.at}-${entry.text}`} label={`Later message · ${new Date(entry.at).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`}>{`“${entry.text.trim()}”`}</PopupMessage>)}
         <PopupCallout tone={handledAt !== null ? "instinct" : done ? "done" : "todo"}
           title={handledAt !== null ? "Completed by Instinct" : done ? `Completed by ${task.completedBy?.name || "staff"}` : "Needs staff · not handled by Instinct"}

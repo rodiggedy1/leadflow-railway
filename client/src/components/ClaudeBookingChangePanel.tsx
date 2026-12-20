@@ -13,6 +13,7 @@ import "./claude-booking-change.css";
 import { instinctHeadline, instinctOutcome, instinctOutcomes, type InstinctState } from "./InstinctCompletion";
 import { FooterActions, PopupCallout, PopupDetails, PopupMessage, PopupRequest, longWhen, type PopupRow } from "./TaskPopupLayout";
 import { BookAgainDialog } from "./BookAgainDialog";
+import { agentRequest } from "@shared/agentRequest";
 export { InstinctCompactCard, instinctOutcome } from "./InstinctCompletion";
 
 /** Booking changes on SMS customer task cards: ONE card for every action type (owner-approved unified design,
@@ -299,9 +300,11 @@ function requestWhen(record: BookingActionRecord, assessment: BookingActionAsses
   return visit ? longWhen(visit.date, visit.time, visit.arrivalWindow) : longWhen(request.visitDate, null);
 }
 function RequestTop({ task, record, assessment }: { task: CustomerTask; record: BookingActionRecord; assessment: BookingActionAssessment | null }) {
-  const kind = kindOf(record.request), said = task.sourceText?.trim();
+  // Made by an agent from someone's request on a board (owner-approved 2026-12-20): their words, labelled as theirs.
+  const asked = agentRequest(task);
+  const kind = kindOf(record.request), said = asked?.request || task.sourceText?.trim();
   return <><PopupRequest kicker={kind.kicker} title={kind.title} when={requestWhen(record, assessment)} />
-    {said && <PopupMessage>“{said}”</PopupMessage>}</>;
+    {said && <PopupMessage label={asked ? `${asked.asker.split(/\s+/)[0] || asked.asker} asked` : undefined}>“{said}”</PopupMessage>}</>;
 }
 /** What Instinct did on its own: done (with the follow-ups), part done (what is left), or stopped (why). */
 function InstinctCallout({ state }: { state: InstinctState }) {
