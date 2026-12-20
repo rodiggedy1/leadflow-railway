@@ -599,6 +599,23 @@
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout .bb-feed-foot .cct-primary { display: inline-flex; align-items: center; gap: 6px; }
 .bb-root .bb-board.ccc-live.ccc-widget-app .bb-lockout-staging { border-top-style: dashed; }
 
+/* Smooth boards (owner-approved 2026-12-20). While a board's first cards load: the shape of a few cards (soft grey, a gentle
+   shimmer) instead of "Loading channel…". Photos in board messages keep a 4:3 frame from the start, so the cards below
+   don't jump when the photo arrives (the full photo still opens on click). */
+.bb-root .bb-board .bb-feedskeleton { display: flex; flex-direction: column; justify-content: flex-end; gap: 18px; min-height: 100%; padding: 18px 22px; }
+.bb-root .bb-board .bb-skelcard { display: flex; gap: 12px; align-items: flex-start; }
+.bb-root .bb-board .bb-skelface { flex: none; width: 36px; height: 36px; border-radius: 50%; background: #ecebe7; }
+.bb-root .bb-board .bb-skellines { display: grid; flex: 1 1 auto; gap: 8px; max-width: 560px; padding: 14px 16px; border: 1px solid #eceae5; border-radius: 14px; background: #fff; }
+.bb-root .bb-board .bb-skellines i { display: block; height: 10px; border-radius: 6px; background: linear-gradient(90deg, #efeee9 0%, #f7f6f2 50%, #efeee9 100%); background-size: 200% 100%; animation: bb-skelshine 1.4s ease-in-out infinite; }
+.bb-root .bb-board .bb-skellines i:nth-child(1) { width: 32%; }
+.bb-root .bb-board .bb-skellines i:nth-child(2) { width: 86%; }
+.bb-root .bb-board .bb-skellines i:nth-child(3) { width: 64%; }
+.bb-root .bb-board .bb-skelcard:nth-child(odd) .bb-skellines { max-width: 460px; }
+@keyframes bb-skelshine { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .bb-root .bb-board .bb-skellines i { animation: none; } }
+.bb-root .bb-board .ccc-live-message-media button { width: 190px; background: #f1f0ec; }
+.bb-root .bb-board .ccc-live-message-media img { aspect-ratio: 4 / 3; height: auto; max-height: none; }
+
 /* Owner, 2026-12-18: in the conversation, people (staff, customers, teams) have round photos; AI teammates (Maya, Felix,
    Mabel...) keep the rounded square. The board's header photos are not changed. */
 .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-avatar,
@@ -684,3 +701,4 @@
 .bb-root a.ccc-live-file-chip .ccc-file-card-text { display: grid; min-width: 0; }
 .bb-root a.ccc-live-file-chip .ccc-file-card-text strong { overflow: hidden; color: #1d1d1f; font-size: 13px; font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .bb-root a.ccc-live-file-chip .ccc-file-card-text small { overflow: hidden; color: #8a8a90; font-size: 11.5px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+

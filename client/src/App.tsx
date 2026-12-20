@@ -13,6 +13,7 @@ import "./pages/review-typography.css";
 import AdminPageGuard from "./components/AdminPageGuard";
 import PublicBookingHeader from "./components/PublicBookingHeader";
 import "./components/public-booking-cohesion.css";
+import { BoardCommandPage, BoardRoomPage } from "./baseboard/boardNav";
 
 // Route-level code splitting — each page loads only when its route is visited.
 const Home = lazy(() => import("./pages/Home"));
@@ -65,8 +66,9 @@ const BaseboardHome = lazy(() => import("./pages/BaseboardHome"));
 // Baseboard Leads (owner, 2026-12-17): the prototype's Leads page with the Command Chat Leads column's functions.
 // /admin/leads (the old Leads CRM page) and Command Chat are unchanged.
 const BaseboardLeads = lazy(() => import("./pages/BaseboardLeads"));
-const BaseboardBoard = lazy(() => import("./pages/BaseboardBoard"));
-const BaseboardRoom = lazy(() => import("./pages/BaseboardRoom"));
+// Smooth boards (owner-approved 2026-12-20): the two board pages load ahead of time and switch without the loading spinner.
+const BaseboardBoard = BoardCommandPage;
+const BaseboardRoom = BoardRoomPage;
 const BaseboardCalls = lazy(() => import("./pages/BaseboardCalls"));
 const BaseboardEmails = lazy(() => import("./pages/BaseboardEmails"));
 const BaseboardSchedule = lazy(() => import("./pages/BaseboardSchedule"));

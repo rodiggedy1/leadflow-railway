@@ -59,7 +59,7 @@ describe("saved board feed: wiring", () => {
 
   it("sounds, desktop pop-ups, the New messages line and the new-below count wait for the fresh feed", () => {
     expect(page.match(/if \(feedIsSavedCopy\) return;/g)?.length).toBe(2);
-    expect(page).toContain("const routesFresh = !feedIsSavedCopy && (");
+    expect(page).toContain("const routesFresh = !feedIsSavedCopy && roomChatFresh && ("); // + board chat fresh (smooth boards, 2026-12-20)
   });
 
   it("team texts open instantly on boards (owner-approved 2026-12-19): saved copy first, fresh ones replace it", () => {

@@ -165,8 +165,8 @@ describe("load speed: remembered sorting", () => {
   it("is wired into the boards only; the old Command Chat page is unchanged", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
     expect(page).toContain("const feedRoutes = boardKey ? freshRoutes ?? rememberedRoutes : null;");
-    expect(page).toContain("const routesFresh = !feedIsSavedCopy && (!boardKey || routeItemCount === 0 || Boolean(freshRoutes) || routingFailed);");
-    expect(page).toContain("if (unreadAnchorSetRef.current || !readPosition || !chatIdentity || feedLoading || !routesFresh) return;");
+    expect(page).toContain("const routesFresh = !feedIsSavedCopy && roomChatFresh && (!boardKey || routeItemCount === 0 || Boolean(freshRoutes) || routingFailed);");
+    expect(page).toContain("if (unreadAnchorSetRef.current || !readPosition || !readPositionFresh || !chatIdentity || feedLoading || !routesFresh) return;");
     expect(page).toContain('feedStreamGate === "waiting" && !(layout === "board" && feedInMemory))');
     expect(page).toContain('const boardDrawFrom = layout !== "board" ? 0 : boardDrawStart({');
     expect(page).toContain("timeline={drawnTimeline}");

@@ -1192,11 +1192,30 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     { channel: roomChannel ?? "command" },
     { enabled: isAuthenticated && Boolean(roomChannel), refetchInterval: 8_000, refetchIntervalInBackground: false, ...ownRequest },
   );
-  const roomMessages = roomChannel ? (roomMessagesQuery.data ?? []) as ChannelMessage[] : EMPTY_CHANNEL_MESSAGES;
+  // Smooth boards (owner-approved 2026-12-20): each board's team chat is saved in this browser like the cards above, and
+  // shown at once until the fresh one arrives. Cleared with the cards on sign-out (boardFeedStore.ts).
+  const [savedRoomFeed, setSavedRoomFeed] = useState<ChannelMessage[] | null>(null);
+  useEffect(() => {
+    if (!savedFeedUser || !roomChannel) return;
+    let current = true;
+    void savedBoardFeed(savedFeedUser, roomChannel).then((messages) => { if (current && messages) setSavedRoomFeed(messages as ChannelMessage[]); });
+    return () => { current = false; };
+  }, [roomChannel, savedFeedUser]);
+  const roomIsSavedCopy = Boolean(roomChannel) && !roomMessagesQuery.data && Boolean(savedRoomFeed);
+  const roomMessages = roomChannel ? (roomMessagesQuery.data ?? (roomIsSavedCopy ? savedRoomFeed! : [])) as ChannelMessage[] : EMPTY_CHANNEL_MESSAGES;
+  useEffect(() => {
+    if (!savedFeedUser || !roomChannel || !roomMessagesQuery.data) return;
+    const fresh = roomMessagesQuery.data;
+    const timer = setTimeout(() => { void saveBoardFeed(savedFeedUser, roomChannel, fresh); }, 1_000);
+    return () => clearTimeout(timer);
+  }, [roomChannel, roomMessagesQuery.data, savedFeedUser]);
+  /** The board's own team chat is in from the server (not only the saved copy). */
+  const roomChatFresh = !roomChannel || (!roomIsSavedCopy && (roomMessagesQuery.isSuccess || roomMessagesQuery.isError));
   // Waiting for the stream counts as loading, so the feed shows its spinner rather than an empty channel.
   // Load speed, boards only (owner, 2026-12-18): cards already loaded in this tab show at once; only a first load waits for the stream
   // (the reload when the stream connects still catches anything new).
-  const messagesLoading = feedFetching || (isAuthenticated && feedStreamGate === "waiting" && !(layout === "board" && feedInMemory)) || (Boolean(roomChannel) && roomMessagesQuery.isLoading);
+  // Smooth boards (owner-approved 2026-12-20): the cards never wait for the board's team chat; its lines slot in when they arrive.
+  const messagesLoading = feedFetching || (isAuthenticated && feedStreamGate === "waiting" && !(layout === "board" && feedInMemory)) || (Boolean(roomChannel) && roomMessagesQuery.isLoading && !roomIsSavedCopy && !feedInMemory);
   const backgroundReady = isAuthenticated && !messagesLoading && feedStreamGate !== "waiting";
   const { data: profile } = trpc.opsChat.getMyProfile.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
   const { data: photosData } = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
@@ -1554,7 +1573,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const feedRoutes = boardKey ? freshRoutes ?? rememberedRoutes : null;
   const routingFailed = boardRoutingQuery.isError && !boardRoutingQuery.data;
   /** The fresh feed and fresh sorting are in (or not needed): the "New messages" line and "new below" count wait for them. */
-  const routesFresh = !feedIsSavedCopy && (!boardKey || routeItemCount === 0 || Boolean(freshRoutes) || routingFailed);
+  const routesFresh = !feedIsSavedCopy && roomChatFresh && (!boardKey || routeItemCount === 0 || Boolean(freshRoutes) || routingFailed);
   const routingPending = Boolean(boardKey) && routeItemCount > 0 && !feedRoutes && !routingFailed;
   const feedLoading = messagesLoading || routingPending;
   const visibleRootMessages = useMemo(
@@ -1584,6 +1603,9 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     ].sort((left, right) => left.ts - right.ts || left.id.localeCompare(right.id)),
     [leadMomentEntries, visibleTeamSmsEvents, visibleRootMessages],
   );
+  // Smooth boards (owner, 2026-12-20): a board with nothing to show until its own chat arrives shows the loading cards,
+  // not an empty board, for that moment. Display only; the unread line and "new below" still wait on routesFresh.
+  const boardChatStillComing = Boolean(roomChannel) && roomMessagesQuery.isLoading && !roomIsSavedCopy && commandTimeline.length === 0;
   // One set of routing controls per conversation, under its newest item on this board.
   const routeControlIds = useMemo(() => boardKey ? newestOfEachConversation(commandTimeline.map((entry) => ({
     id: entry.id,
@@ -1755,7 +1777,10 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount);
 
   // ── Command Chat part 2 (owner-approved 2026-12-12): "New messages", "Seen by", "Typing…", thread extras ───────
-  const { data: commandReadState } = trpc.opsChat.commandReadState.useQuery(undefined, { enabled: backgroundReady && Boolean(chatIdentity), refetchInterval: 20_000, refetchIntervalInBackground: false, ...background });
+  // Smooth boards (owner-approved 2026-12-20): switching boards keeps loaded data in memory, so where you stopped reading is
+  // always asked again when the board opens (as a page reload did) and the "New messages" line waits for that answer.
+  const commandReadQuery = trpc.opsChat.commandReadState.useQuery(undefined, { enabled: backgroundReady && Boolean(chatIdentity), refetchOnMount: "always", refetchInterval: 20_000, refetchIntervalInBackground: false, ...background });
+  const { data: commandReadState } = commandReadQuery;
   const markCommandRead = trpc.opsChat.markCommandRead.useMutation();
   const [unreadAnchorId, setUnreadAnchorId] = useState<number | null>(null);
   const [jumpUnreadOpen, setJumpUnreadOpen] = useState(false);
@@ -1765,14 +1790,16 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const { data: boardReadPosition } = trpc.opsChat.boardReadState.useQuery({ channel: (roomChannel ?? "sales") as BoardRoomChannel },
     { enabled: backgroundReady && Boolean(chatIdentity) && Boolean(roomChannel), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false, ...background });
   const readPosition = roomChannel ? boardReadPosition : commandReadState;
+  /** The board's own read position is never kept between visits (gcTime 0); Command Chat's is fetched again on every open. */
+  const readPositionFresh = Boolean(roomChannel) || commandReadQuery.isFetchedAfterMount;
   // Where you stopped reading is fixed once, when the channel first loads, so the line doesn't move while you read.
   useEffect(() => {
-    if (unreadAnchorSetRef.current || !readPosition || !chatIdentity || feedLoading || !routesFresh) return;
+    if (unreadAnchorSetRef.current || !readPosition || !readPositionFresh || !chatIdentity || feedLoading || !routesFresh) return;
     unreadAnchorSetRef.current = true;
     const anchor = firstUnreadMessageId(visibleRootMessages.filter((message) => message.id > 0).map((message) => ({ id: message.id, mine: isMyChatName(message.from, chatIdentity) })), readPosition.lastReadMessageId);
     setUnreadAnchorId(anchor);
     setJumpUnreadOpen(anchor !== null);
-  }, [chatIdentity, feedLoading, readPosition, routesFresh, visibleRootMessages]);
+  }, [chatIdentity, feedLoading, readPosition, readPositionFresh, routesFresh, visibleRootMessages]);
   const unreadSinceCount = useMemo(() => unreadAnchorId === null ? 0 : visibleRootMessages.filter((message) => message.id >= unreadAnchorId && !isMyChatName(message.from, chatIdentity)).length, [chatIdentity, unreadAnchorId, visibleRootMessages]);
   const jumpToUnread = useCallback(() => {
     setJumpUnreadOpen(false);
@@ -2493,7 +2520,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const conversationStream = <>
               {jumpUnreadOpen && unreadSinceCount > 0 && <JumpToUnread count={unreadSinceCount} onJump={jumpToUnread} onDismiss={() => setJumpUnreadOpen(false)} label={layout === "board" ? awayLabel(unreadSinceCount) : undefined} />}
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
-                <BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CoveredConfirmations.Provider value={coveredConfirmationIds}><CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={drawnTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} teamSmsConversations={teamSmsConversations} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></CoveredConfirmations.Provider></BoardConversationOpener.Provider>
+                <BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CoveredConfirmations.Provider value={coveredConfirmationIds}><CommandTimelineFeed messagesLoading={feedLoading || boardChatStillComing}renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={drawnTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} loadingCards={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} teamSmsConversations={teamSmsConversations} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></CoveredConfirmations.Provider></BoardConversationOpener.Provider>
               </div>
               {layout === "board" && <BoardScrollPill streamRef={messageStreamRef} />}
               {layout === "board" && boardNewBelow > 0 && <button type="button" className="ccc-live-new-command-message bb-board-new-below" onClick={showBoardNewBelow}><ChevronDown />{boardNewBelow === 1 ? "1 new message" : `${boardNewBelow} new messages`}</button>}
@@ -3197,8 +3224,22 @@ function isPlainChatMessage(message: ChannelMessage) {
     && !callHandoffFromMessage(message);
 }
 
-const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, renderRoute, renderLeadMoment, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, dayDividers = false, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
+/** Boards: the shape of a few cards (picture, name line, two text lines) while the first cards load, in place of a spinner. */
+function BoardLoadingCards() {
+  return (
+    <div className="bb-feedskeleton" role="status" aria-busy="true">
+      <span className="sr-only">Loading channel…</span>
+      {[0, 1, 2, 3].map((index) => (
+        <div className="bb-skelcard" key={index} aria-hidden="true"><span className="bb-skelface" /><span className="bb-skellines"><i /><i /><i /></span></div>
+      ))}
+    </div>
+  );
+}
+
+const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, renderRoute, renderLeadMoment, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, dayDividers = false, loadingCards = false, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
   messagesLoading: boolean;
+  /** Baseboard boards only (smooth boards, owner-approved 2026-12-20): grey card outlines while the first cards load. */
+  loadingCards?: boolean;
   /** Baseboard boards only: routing controls under a conversation's newest item. */
   renderRoute?: (entry: CommandTimelineEntry) => ReactNode;
   /** Baseboard Sales board only: a lead waiting on us, as a card from the board's AI lead. */
@@ -3222,6 +3263,7 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
   onReaction: (messageId: number, emoji: string) => void;
   onOpenSmsConversation: (conversation: SmsInboxConversation) => void;
 }) {
+  if (messagesLoading && loadingCards) return <BoardLoadingCards />;
   if (messagesLoading) return <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading channel…</div>;
   if (timeline.length === 0) return <div className="ccc-live-empty"><MessageSquare />No messages match this view.</div>;
   // Command Chat polish (owner-approved 2026-12-12): back-to-back messages from one person within 5 minutes share one name and photo.

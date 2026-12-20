@@ -1,7 +1,8 @@
 // Baseboard shell: left sidebar, top utility bar and scrolling content area (prototype v33.2).
 // Read-only: every count comes from an existing query; nothing here changes data except "Sign out" (the existing
 // agents.logout endpoint) and the Notifications "Mark all read" (your own read markers; see BbUtility.tsx).
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { navigate } from "wouter/use-browser-location";
 import { trpc } from "@/lib/trpc";
 import { NAV_ENTRIES } from "@/components/AdminHeader";
 import { BbIcon } from "./BbIcon";
@@ -20,10 +21,17 @@ import {
 } from "./shellModel";
 import { forgetBoardFeeds } from "./boardFeedStore";
 import { BoardReminderPopup } from "./BoardReminderPopup";
+import { inAppBoardPath, preloadBoardPage, showBoard } from "./boardNav";
 import "./baseboard.css";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
 const NARROW_KEY = "bb-sidebar-narrow";
+// Smooth boards (owner-approved 2026-12-20): the sidebar looks the same from board to board. Its scroll position and the
+// open/closed Boards list are kept for this tab while you switch boards (forgotten on reload, as before).
+let sidebarScrollTop = 0;
+let boardsListOpen = true;
+/** A board chat loaded on hover counts as fresh this long, so resting on links does not reload it again and again. */
+const WARM_FOR_MS = 15_000;
 
 function readNarrow(): boolean {
   try { return window.localStorage.getItem(NARROW_KEY) === "1"; } catch { return false; }
@@ -132,7 +140,28 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
   utilitySearch?: ReactNode;
 }) {
   const [narrow, setNarrow] = useState(readNarrow);
-  const [boardsOpen, setBoardsOpen] = useState(true);
+  const [boardsOpen, setBoardsOpenState] = useState(() => boardsListOpen);
+  const setBoardsOpen = (update: (value: boolean) => boolean) => setBoardsOpenState((value) => { boardsListOpen = update(value); return boardsListOpen; });
+  const sidebarRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { if (sidebarRef.current) sidebarRef.current.scrollTop = sidebarScrollTop; }, []);
+
+  // Board links switch the page inside the app (no browser reload); every other link works as before.
+  const utils = trpc.useUtils();
+  const onShellClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!anchor) return;
+    const to = inAppBoardPath(event, { href: anchor.href, target: anchor.target, download: anchor.hasAttribute("download") }, window.location.origin);
+    if (!to) return;
+    event.preventDefault();
+    if (to === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
+    void preloadBoardPage(to).then(() => showBoard(to, (path) => navigate(path)));
+  };
+  // Resting on a board in the sidebar loads its page and its team chat before the click (read only).
+  const warmBoard = (board: { key: string; href: string }) => {
+    void preloadBoardPage(board.href);
+    if (board.key === "command") return;
+    void utils.opsChat.listChannelMessages.prefetch({ channel: board.key as never }, { staleTime: WARM_FOR_MS, trpc: { context: { batch: "none" } } }).catch(() => undefined);
+  };
   const toggleNarrow = () => setNarrow((value) => {
     const next = !value;
     try { window.localStorage.setItem(NARROW_KEY, next ? "1" : "0"); } catch { /* per-viewer convenience only */ }
@@ -177,8 +206,8 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
   // Task popups opened from any Baseboard page use the light look (owner, 2026-12-18: "Restyle task popup").
   return (
     <TaskPopupLookContext.Provider value="light">
-    <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${shownAside ? " bb-has-aside" : ""}`}>
-      <aside className="bb-sidebar" aria-label="Main navigation">
+    <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${shownAside ? " bb-has-aside" : ""}`} onClick={onShellClick}>
+      <aside className="bb-sidebar" aria-label="Main navigation" ref={sidebarRef} onScroll={(event) => { sidebarScrollTop = event.currentTarget.scrollTop; }}>
         <div className="bb-brand">
           <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">✣</span> Baseboard</a>
           <button type="button" className="bb-brand-toggle" onClick={toggleNarrow} aria-label={narrow ? "Widen sidebar" : "Narrow sidebar"} title={narrow ? "Widen sidebar" : "Narrow sidebar"}>◫</button>
@@ -203,7 +232,8 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
             {BB_BOARDS.map((board) => {
               const unread = badge(unreadByBoard[board.key]);
               return (
-                <a key={board.key} href={board.href} className={`bb-room${unread ? " has-unread" : ""}${board.key === activeBoard ? " is-active" : ""}`} aria-current={board.key === activeBoard ? "page" : undefined}>
+                <a key={board.key} href={board.href} className={`bb-room${unread ? " has-unread" : ""}${board.key === activeBoard ? " is-active" : ""}`} aria-current={board.key === activeBoard ? "page" : undefined}
+                  onMouseEnter={() => warmBoard(board)} onFocus={() => warmBoard(board)}>
                   {/* The eight boards show two of their own AI team (owner, 2026-12-18); Command Chat keeps its faces. */}
                   <span className="bb-stack" aria-hidden="true">{(boardTeam(board.key).length ? boardTeam(board.key).slice(0, 2).map((member) => member.photo) : board.faces.map((face) => PORTRAITS[face])).map((photo, index) => <img key={index} src={photo} alt="" />)}</span>
                   <span className="bb-room-name">{board.label}</span>
