@@ -188,3 +188,49 @@ export function readLastRing(storage: Pick<Storage, "getItem"> | null | undefine
 export function writeLastRing(storage: Pick<Storage, "setItem"> | null | undefined, at: number): void {
   try { storage?.setItem(RING_STORAGE_KEY, String(at)); } catch { /* blocked storage: this tab still rings */ }
 }
+
+// ---- Lead rows, "New look" (owner-approved 2026-12-21: "change the leads design back to this version") ----
+// Each row is three lines: the name; the job; then the status as a coloured dot and word, the source and the town.
+// When Maya was the last to text and nobody has claimed the lead, the third line says "Maya texted" with her photo.
+
+export type LeadDotTone = "new" | "replied" | "called" | "follow" | "due" | "booked";
+export type LeadRowStatus = { kind: "ai"; label: string } | { kind: "status"; label: string; tone: LeadDotTone };
+
+type RowStatusInput = {
+  booked: boolean;
+  claimed: boolean;
+  /** leadCardStatus(...).kind: who sent the last text. */
+  textKind: "booked" | "new" | "replied" | "texted";
+  entry: Pick<LeadBoardEntry, "actNowReason" | "group" | "followUp" | "callbackAtMs"> | null | undefined;
+  /** "Tue 2:00 PM" for a follow-up or callback that is set. */
+  dueLabel: string;
+};
+
+/** The status word and colour on a row's third line (or Maya's line). */
+export function leadRowStatus({ booked, claimed, textKind, entry, dueLabel }: RowStatusInput): LeadRowStatus {
+  if (booked || textKind === "booked") return { kind: "status", label: "Booked", tone: "booked" };
+  switch (entry?.actNowReason) {
+    case "replied": return { kind: "status", label: "Replied", tone: "replied" };
+    case "missed_call": return { kind: "status", label: "Called us", tone: "called" };
+    case "follow_up_due": return { kind: "status", label: "Follow-up due", tone: "due" };
+    case "callback_due": return { kind: "status", label: "Callback due", tone: "due" };
+    case "call_due": return { kind: "status", label: "Call due", tone: "due" };
+  }
+  if (entry?.group === "follow_up" && entry.followUp) return { kind: "status", label: `Follow-up ${dueLabel}`.trim(), tone: "follow" };
+  if (entry?.group === "follow_up" && entry.callbackAtMs != null) return { kind: "status", label: `Callback ${dueLabel}`.trim(), tone: "follow" };
+  if (textKind === "texted") return claimed ? { kind: "status", label: "Texted", tone: "replied" } : { kind: "ai", label: "Maya texted" };
+  if (textKind === "replied") return { kind: "status", label: "Replied", tone: "replied" };
+  return { kind: "status", label: "New", tone: "new" };
+}
+
+/** The time turns red only when a lead is waiting on us and nobody has claimed it. */
+export function leadRowWaiting({ booked, claimed, textKind, entry }: Omit<RowStatusInput, "dueLabel">): boolean {
+  if (booked || claimed || textKind === "booked") return false;
+  if (entry) return Boolean(entry.actNowReason);
+  return textKind !== "texted";
+}
+
+/** "Silver Spring, MD" → "Silver Spring". */
+export function leadTown(location: string | null | undefined): string {
+  return (location ?? "").split(",")[0]?.trim() ?? "";
+}

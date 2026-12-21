@@ -76,7 +76,7 @@ describe("leads panel lists (exactly Command Chat's lead column, owner 2026-12-2
     expect(RUNTIME).toContain('label: "All leads"');
     expect(RUNTIME).toContain('label: "Follow-ups"');
     expect(RUNTIME).not.toContain('label: "New"');
-    expect(RUNTIME).toContain("Newest first · Follow-ups: replies, missed calls and calls due");
+    expect(RUNTIME).toContain('lists.loaded ? "Newest first" : "Quote forms and Thumbtack · newest first"');
     expect(RUNTIME).toContain("coming up later");
     expect(RUNTIME).toContain("Needs you now");
     expect(RUNTIME).toContain("No replies, missed calls, follow-ups or calls due right now.");
@@ -228,9 +228,9 @@ describe("tight rows and teammate photos (owner, 2026-12-21: \"tighten up the th
     expect(RUNTIME).toContain("trpc.opsChat.getAllAgentPhotoMap.useQuery");
     expect(RUNTIME).toContain("<PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} />");
     expect(RUNTIME).toContain("<PersonFace name={taken.who} photoFor={photoFor} />");
-    // Photo only beside the lead, no name text (owner, 2026-12-21: "don't put the name"); the name shows on hover.
+    // "New look" (owner-approved 2026-12-21): photo plus first name ("You" for you) under the time; full name on hover.
     expect(RUNTIME).toContain('<span className="bb-tp-whoname" title={mine ? "You" : lead.claimedBy}');
-    expect(RUNTIME).not.toContain('<span>{mine ? "You" : firstName(lead.claimedBy)}</span>');
+    expect(RUNTIME).toContain('<span className="bb-lp-ownname">{mine ? "You" : firstName(lead.claimedBy)}</span>');
     expect(UTILITY).toContain("trpc.opsChat.getAllAgentPhotoMap.useQuery");
   });
 

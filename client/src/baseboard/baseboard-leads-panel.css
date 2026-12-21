@@ -88,6 +88,55 @@
 .bb-root .bb-lp-item .bb-lp-acts button { justify-content: center; min-height: 38px; padding: 4px 8px; border-color: #dddcd5; border-radius: 10px; line-height: 1.2; text-align: center; }
 .bb-root .bb-lp-item .bb-lp-acts button.is-primary { border-color: #315a49; }
 
+/* ---- "New look" lead rows (owner-approved 2026-12-21: "change the leads design back to this version"), copied from the
+   demo "Leads panel, new look": full-width rows with a thin line between them, a round picture, three lines (name; job;
+   coloured status dot and word · source · town), the time on top right (red only while the lead waits on us and nobody
+   has claimed it) and Claim or the owner's photo and name under it. Side panel only. ---- */
+.bb-root .bb-leads-side .bb-tp-seg { gap: 3px; margin: 0 16px; padding: 3px; border-radius: 11px; background: #f2f2ee; }
+.bb-root .bb-leads-side .bb-tp-seg button { min-height: 36px; color: #62635d; }
+.bb-root .bb-leads-side .bb-tp-seg button span,
+.bb-root .bb-leads-side .bb-tp-seg button[aria-selected="true"] span { color: #9a9b94; font-weight: 600; }
+.bb-root .bb-leads-side .bb-tp-seg button[aria-selected="true"] { color: #1b1c1a; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.03); }
+.bb-root .bb-leads-side .bb-tp-seg button span.is-hot { min-width: 0; height: auto; padding: 1px 7px; background: #c0392b; color: #ffffff; font-size: 12px; }
+.bb-root .bb-leads-side .bb-lp-hint { display: flex; justify-content: space-between; gap: 8px; margin: 10px 20px 2px; color: #8b8c86; font-size: 12.5px; }
+.bb-root .bb-leads-side .bb-lp-hint em { color: #9a5f0c; font-style: normal; font-weight: 550; white-space: nowrap; }
+.bb-root .bb-leads-side .bb-tp-list { padding: 4px 0 18px; }
+.bb-root .bb-leads-side .bb-tp-grp { margin: 12px 20px 6px; }
+.bb-root .bb-leads-side .bb-tp-list > ul > .bb-lp-item + .bb-lp-item { border-top: 1px solid #f0f0ec; }
+.bb-root .bb-lp-item .bb-tp-row { grid-template-columns: 38px minmax(0, 1fr) auto; column-gap: 12px; padding: 13px 20px; border-radius: 0; }
+.bb-root .bb-lp-item .bb-tp-row:hover { background: #fafaf7; }
+.bb-root .bb-lp-item .bb-lp-av { width: 38px; height: 38px; border-radius: 50%; font-size: 13px; font-weight: 650; }
+.bb-root .bb-lp-item .bb-tp-title { height: auto; font-size: 15px; font-weight: 600; line-height: 1.3; }
+.bb-root .bb-lp-item .bb-tp-line { margin-top: 2px; color: #5d5e58; font-size: 13.5px; }
+.bb-root .bb-lp-item .bb-lp-sub { gap: 6px; margin-top: 5px; color: #8a8b84; font-size: 12.5px; white-space: nowrap; }
+.bb-root .bb-lp-st { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; font-weight: 600; }
+.bb-root .bb-lp-st::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.bb-root .bb-lp-st.is-new { color: #b4571b; }
+.bb-root .bb-lp-st.is-replied,
+.bb-root .bb-lp-st.is-follow { color: #2c6a8c; }
+.bb-root .bb-lp-st.is-called { color: #c0392b; }
+.bb-root .bb-lp-st.is-due { color: #9a5f0c; }
+.bb-root .bb-lp-st.is-booked { color: #2f7a55; }
+.bb-root .bb-lp-item .bb-lp-sub .bb-lp-where { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-lp-aiface { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-lp-ai { flex: 0 0 auto; color: #2f7a55; font-weight: 550; }
+.bb-root .bb-lp-item .bb-tp-who { justify-content: space-between; gap: 8px; align-self: stretch; padding-top: 0; }
+.bb-root .bb-lp-time { color: #9a9b94; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.bb-root .bb-lp-time.is-hot { display: inline-flex; align-items: center; gap: 5px; color: #c0392b; font-weight: 600; }
+.bb-root .bb-lp-time.is-hot i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.bb-root .bb-lp-item .bb-tp-whoname { gap: 6px; color: #5d5e58; font-size: 12.5px; }
+.bb-root .bb-lp-item .bb-tp-whoname > img,
+.bb-root .bb-lp-item .bb-tp-whoname > .bb-tp-ini { width: 22px; height: 22px; font-size: 10px; box-shadow: 0 0 0 2px #ffffff; }
+.bb-root .bb-lp-item .bb-tp-whoname > img.is-mine,
+.bb-root .bb-lp-item .bb-tp-whoname > .bb-tp-ini.is-mine { box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px #315a49; }
+.bb-root .bb-lp-item .bb-tp-claim { top: 38px; right: 20px; min-height: 28px; padding: 0 12px; border-color: #cfd8d2; color: #2f5a48; font-weight: 650; }
+.bb-root .bb-lp-item .bb-tp-claim:hover:not(:disabled) { border-color: #2f5a48; background: #2f5a48; color: #ffffff; }
+.bb-root .bb-lp-item.is-open { margin: 4px 8px; }
+.bb-root .bb-lp-item.is-open .bb-tp-row { padding-right: 12px; padding-left: 12px; }
+.bb-root .bb-lp-item.is-open .bb-tp-claim { right: 12px; }
+.bb-root .bb-leads-side .bb-tp-list > ul > .bb-lp-item.is-open + .bb-lp-item,
+.bb-root .bb-leads-side .bb-tp-list > ul > .bb-lp-item + .bb-lp-item.is-open { border-top-color: transparent; }
+
 /* ---- New-lead alert: drops in at the top centre of the screen and stays until the lead is claimed ---- */
 .bb-root .bb-lp-alert { position: fixed; top: 58px; left: 50%; z-index: 65; width: min(560px, calc(100vw - 24px)); transform: translateX(-50%); animation: bb-lp-drop 0.25s ease; color: #242522; font-family: var(--bb-font); }
 @keyframes bb-lp-drop { from { opacity: 0; transform: translate(-50%, -14px); } to { opacity: 1; transform: translate(-50%, 0); } }

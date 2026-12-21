@@ -11,10 +11,10 @@
 // claimed, booked or closed. "Hide for me" hides it in this browser only.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { Bell, Eye, MapPin, MessageSquare, Phone, RefreshCw, X } from "lucide-react";
+import { Bell, Eye, MessageSquare, Phone, RefreshCw, X } from "lucide-react";
 import { useBaseboardLeads, type CommandLead } from "./useBaseboardLeads";
 import {
-  FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadFollowUpStrip, LeadLostUndoBar, leadCardTone, waitingLabel,
+  FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadFollowUpStrip, LeadLostUndoBar, waitingLabel,
   type LeadBoardEntry, type LeadLostUndo,
 } from "@/components/LeadFollowUp";
 import { followUpWhen } from "@/components/leadFollowUpModel";
@@ -27,7 +27,7 @@ import { trpc } from "@/lib/trpc";
 import { BB_SIDEBAR_ITEMS } from "./shellModel";
 import { teammatePhoto } from "./boardRoom";
 import {
-  clockText, clockTone, hideAlarmLead, leadCameIn, leadDueAt, leadInitials, leadOpenForAlarm, leadReceivedAt, leadSourceTone,
+  clockText, clockTone, hideAlarmLead, leadCameIn, leadDueAt, leadInitials, leadOpenForAlarm, leadReceivedAt, leadRowStatus, leadRowWaiting, leadSourceTone, leadTown,
   leadsButtonCount, leadsPanelLists, personPhoto, readLastRing, readNewLeadAlarm, shouldRing, updateNewLeadAlarm,
   writeLastRing, writeNewLeadAlarm, type LeadsPanelTab, type NewLeadAlarmMemory,
 } from "./leadsPanelModel";
@@ -126,15 +126,21 @@ function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, photoFor, 
   data: ReturnType<typeof useBaseboardLeads>; onDetails: (lead: CommandLead) => void; onLost: (undo: LeadLostUndo | null) => void;
 }) {
   const status = leadCardStatus(lead, data.smsInbox);
-  const tone = status.kind === "booked" ? null : leadCardTone(entry);
-  const badge = status.kind === "booked" ? { label: "Booked", cls: "is-booked" } : tone ? { label: tone.badge, cls: `is-${tone.tone}` } : null;
   const mine = Boolean(lead.claimedBy) && lead.claimedBy === callerName;
   const rowClaim = !lead.claimedBy && !lead.isBooked;
   const now = Date.now();
-  const right = mode === "follow" ? <small>{entry?.actNowReason === "replied" || entry?.actNowReason === "missed_call"
-      ? `waiting ${waitingLabel(entry.waitingSinceMs ?? leadReceivedAt(lead), now)}` : `Due ${followUpWhen(leadDueAt(lead, entry), now)}`}</small>
-    : mode === "coming" ? <small>{followUpWhen(leadDueAt(lead, entry), now)}</small>
-    : <small>{formatRelative(leadReceivedAt(lead))}</small>;
+  // "New look" rows (owner-approved 2026-12-21): status as a coloured dot and word (or "Maya texted" with her photo), the
+  // source and the town; the time turns red only while the lead waits on us and nobody has claimed it.
+  const statusInput = { booked: lead.isBooked, claimed: Boolean(lead.claimedBy), textKind: status.kind, entry };
+  const rowStatus = leadRowStatus({ ...statusInput, dueLabel: followUpWhen(leadDueAt(lead, entry), now) });
+  const waiting = leadRowWaiting(statusInput);
+  const town = leadTown(lead.location);
+  const timeText = mode === "follow" ? (entry?.actNowReason === "replied" || entry?.actNowReason === "missed_call"
+      ? `waiting ${waitingLabel(entry.waitingSinceMs ?? leadReceivedAt(lead), now)}` : `Due ${followUpWhen(leadDueAt(lead, entry), now)}`)
+    : mode === "coming" ? followUpWhen(leadDueAt(lead, entry), now)
+    : formatRelative(leadReceivedAt(lead));
+  const right = <small className={`bb-lp-time${waiting ? " is-hot" : ""}`}>{waiting ? <i aria-hidden="true" /> : null}{timeText}</small>;
+  const mayaPhoto = teammatePhoto("Maya");
   const what = leadWhat(lead);
   // Opened card (owner-approved 2026-12-21, demo "Lead card"): plain info line, one Claim (top right), one even button row.
   // The home size is already on the line under the name; the dates stay here because that line can be cut off.
@@ -147,20 +153,19 @@ function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, photoFor, 
         <span className="bb-tp-copy">
           <span className="bb-tp-title">
             <span className="bb-tp-titletext">{lead.name}</span>
-            {badge ? <span className={`bb-lp-badge ${badge.cls}`}>{badge.label}</span> : null}
-            <span className="bb-lp-src">{lead.sourceLabel}</span>
-            {lead.unlisted ? <span className="bb-lp-src" title={FOUND_LEAD_HINT}>{FOUND_LEAD_LABEL}</span> : null}
           </span>
           {what ? <span className="bb-tp-line">{what}</span> : null}
-          {lead.location || status.kind !== "new" ? <span className="bb-lp-sub">
-            {lead.location ? <><MapPin aria-hidden="true" /><span>{lead.location}</span></> : null}
-            {status.kind !== "new" ? <span>{lead.location ? "· " : ""}{status.label} {formatRelative(status.ts)}</span> : null}
-          </span> : null}
+          <span className="bb-lp-sub">
+            {rowStatus.kind === "ai"
+              ? <>{mayaPhoto ? <img className="bb-lp-aiface" src={mayaPhoto} alt="" aria-hidden="true" /> : null}<span className="bb-lp-ai">{rowStatus.label}</span></>
+              : <span className={`bb-lp-st is-${rowStatus.tone}`}>{rowStatus.label}</span>}
+            <span className="bb-lp-where" title={lead.unlisted ? FOUND_LEAD_HINT : undefined}>{`· ${[lead.sourceLabel, rowStatus.kind !== "ai" ? town : "", lead.unlisted ? FOUND_LEAD_LABEL : ""].filter(Boolean).join(" · ")}`}</span>
+          </span>
         </span>
         <span className="bb-tp-who">
-          {lead.claimedBy ? <span className="bb-tp-whoname" title={mine ? "You" : lead.claimedBy} aria-label={`Claimed by ${mine ? "you" : lead.claimedBy}`}><PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} /></span>
-            : rowClaim ? <span className="bb-tp-claimspace" aria-hidden="true" /> : null}
           {right}
+          {lead.claimedBy ? <span className="bb-tp-whoname" title={mine ? "You" : lead.claimedBy} aria-label={`Claimed by ${mine ? "you" : lead.claimedBy}`}><PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} /><span className="bb-lp-ownname">{mine ? "You" : firstName(lead.claimedBy)}</span></span>
+            : rowClaim ? <span className="bb-tp-claimspace" aria-hidden="true" /> : null}
         </span>
       </button>
       {rowClaim ? <button type="button" className="bb-tp-claim" disabled={data.claimPending} title={`Claim ${lead.name}`} onClick={() => data.claimLead(lead)}>Claim</button> : null}
@@ -368,9 +373,9 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
   // Same tabs, numbers and wording as Command Chat's lead column (owner, 2026-12-21: "it should be exactly the same").
   const tabs: Array<{ key: LeadsPanelTab; label: string; count: number | null; cls: string }> = [
     { key: "all", label: "All leads", count: lists.all.length, cls: "" },
-    { key: "followups", label: "Follow-ups", count: lists.loaded ? lists.now.length : null, cls: lists.now.length ? "is-due" : "" },
+    { key: "followups", label: "Follow-ups", count: lists.loaded ? lists.now.length : null, cls: lists.now.length ? "is-hot" : "" },
   ];
-  const hint = lists.loaded ? "Newest first · Follow-ups: replies, missed calls and calls due" : "Quote forms and Thumbtack · newest first";
+  const hint = <span>{lists.loaded ? "Newest first" : "Quote forms and Thumbtack · newest first"}</span>;
   const allShown = lists.all.slice(0, shownCount);
   const showNotice = Boolean(data.notice) && (open || Boolean(details) || Date.now() - lastActionAt.current < 8_000);
 
@@ -390,8 +395,8 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
             </button>
           ))}
         </div>
-        <p className="bb-lp-hint">{hint}</p>
-        {lists.upcoming.length > 0 ? <p className="bb-lp-hint">+{lists.upcoming.length} follow-up{lists.upcoming.length === 1 ? "" : "s"} coming up later</p> : null}
+        {/* "New look" (owner-approved 2026-12-21): one line under the tabs, "Newest first" and the coming-up note. */}
+        <p className="bb-lp-hint">{hint}{lists.upcoming.length > 0 ? <em>+{lists.upcoming.length} follow-up{lists.upcoming.length === 1 ? "" : "s"} coming up later</em> : null}</p>
         {lostUndo ? <div className="bb-lp-undo"><LeadLostUndoBar key={lostUndo.sessionId} undo={lostUndo} onClose={() => setLostUndo(null)} onSaved={data.refreshBoard} onNotice={data.showNotice} /></div> : null}
         <div className="bb-tp-list">
           {data.leadsLoading && !leads.length ? <p className="bb-tp-empty">Loading leads…</p>
