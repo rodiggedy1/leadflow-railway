@@ -7,10 +7,11 @@ import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const create = vi.fn();
-vi.mock("@anthropic-ai/sdk", () => ({ default: vi.fn().mockImplementation(() => ({ messages: { create } })) }));
+// Instinct's own Claude client and model (server/instinct/salesAgent/agent.ts), faked so nothing goes online.
+vi.mock("./instinct/salesAgent/agent", () => ({ SALES_AGENT_MODEL: "instinct-model", createSalesAgentClient: vi.fn(() => ({ create })) }));
 
 import { SMS_TRANSLATE_MAX_CHARS, looksSpanish } from "@shared/smsTranslate";
-import { SMS_TRANSLATE_MODEL, clearSmsTranslateCache, translateSmsToEnglish } from "./smsTranslate";
+import { clearSmsTranslateCache, translateSmsToEnglish } from "./smsTranslate";
 
 const mockLLM = create;
 const answer = (text: string) => ({ content: [{ type: "text", text }] });
@@ -59,8 +60,8 @@ describe("translateSmsToEnglish", () => {
     expect(await translateSmsToEnglish(`  ${text} `)).toBe("Send information, I can't work tomorrow, my baby is sick");
     expect(mockLLM).toHaveBeenCalledTimes(1);
     const call = mockLLM.mock.calls[0][0] as { model: string; system: string; messages: Array<{ role: string; content: string }> };
-    expect(call.model).toBe(SMS_TRANSLATE_MODEL);
-    expect(SMS_TRANSLATE_MODEL).toBe("claude-haiku-5-5");
+    // Exactly the model Instinct and Maya use, whatever it is set to.
+    expect(call.model).toBe("instinct-model");
     expect(call.system).toContain("Reply with only the English translation");
     expect(call.messages).toEqual([{ role: "user", content: text }]);
   });
@@ -114,6 +115,12 @@ describe("read-only wiring", () => {
   const SERVER = read("server/smsTranslate.ts");
   const ROUTER = read("server/commandCenterRouter.ts");
   const PAGE = read("client/src/pages/CommandChatExactLive.tsx");
+
+  it("uses Instinct's own Claude client and model, not a copy and not OpenAI", () => {
+    expect(SERVER).toContain('const { createSalesAgentClient, SALES_AGENT_MODEL } = await import("./instinct/salesAgent/agent");');
+    expect(SERVER).toContain("model: SALES_AGENT_MODEL,");
+    expect(SERVER).not.toMatch(/claude-haiku|claude-sonnet|claude-opus|gpt-/);
+  });
 
   it("the translator saves nothing and sends nothing", () => {
     expect(SERVER).not.toMatch(/getDb|from "\.\/db"|drizzle|sendSms|openphone|insert\(|update\(|invokeLLM/);

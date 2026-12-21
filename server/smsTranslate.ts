@@ -4,11 +4,8 @@
  * Command Chat can show it under the Spanish. Read-only: nothing is saved to the database and nothing is sent to
  * anyone. Answers are kept in memory so the same text is only translated once per server run.
  */
-import Anthropic from "@anthropic-ai/sdk";
 import { SMS_TRANSLATE_MAX_CHARS } from "@shared/smsTranslate";
 
-/** The same fast Claude model board routing uses (server/boardRouting.ts BOARD_SORT_MODEL). */
-export const SMS_TRANSLATE_MODEL = "claude-haiku-5-5";
 const CACHE_LIMIT = 1000;
 const cache = new Map<string, string | null>();
 const inFlight = new Map<string, Promise<string | null>>();
@@ -42,9 +39,10 @@ export async function translateSmsToEnglish(text: string): Promise<string | null
   if (!apiKey) return null;
   const work = (async () => {
     try {
-      const sdk = new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0 });
-      const message = await sdk.messages.create({
-        model: SMS_TRANSLATE_MODEL,
+      // The same Claude client and model Instinct and Maya use (server/instinct/salesAgent/agent.ts), loaded the way Maya loads them.
+      const { createSalesAgentClient, SALES_AGENT_MODEL } = await import("./instinct/salesAgent/agent");
+      const message = await createSalesAgentClient(apiKey).create({
+        model: SALES_AGENT_MODEL,
         max_tokens: 1024,
         system:
           "You translate text messages sent to a house cleaning company into plain English. " +
