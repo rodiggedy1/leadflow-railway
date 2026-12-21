@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { stripeWebhookEvents } from "../drizzle/schema";
 import { reconcileInternalHandoffCash } from "./internalBookingHandoffCash";
 import { isInternalHandoffToken } from "./internalBookingHandoffToken";
-import { lookupHandoffToken, getHandoffTarget, assertHandoffCapability, type HandoffDb } from "./internalBookingHandoffContext";
+import { lookupHandoffToken, getCardLinkTarget, assertCardLinkUsable, type HandoffDb } from "./internalBookingHandoffContext";
 
 const cashEvents = new Set(["payment_intent.succeeded", "payment_intent.payment_failed", "payment_intent.canceled", "payment_intent.processing", "payment_intent.requires_action"]);
 const cardEvents = new Set(["setup_intent.succeeded", "setup_intent.setup_failed", "setup_intent.canceled", "setup_intent.requires_action"]);
@@ -23,8 +23,8 @@ export async function reconcileRegisteredInternalHandoffEvent(db: HandoffDb, eve
     const token = object.metadata?.cardAuthToken;
     if (!token || object.metadata?.internalBookingHandoff !== "card_v1") throw new Error("Invalid internal card event binding");
     const cap = await lookupHandoffToken(db, "card", token);
-    const target = await getHandoffTarget(db, cap.scope.bookingId);
-    assertHandoffCapability(cap, target, { allowExpired: true, allowUsed: true, allowUsedPreviousVersion: true });
+    const target = await getCardLinkTarget(db, cap.scope.bookingId);
+    assertCardLinkUsable(cap, target, { allowExpired: true, allowUsed: true });
     if (target.profile.stripeSetupIntentId !== object.id || target.profile.stripeCustomerId !== object.customer || object.metadata.bookingId !== String(target.booking.id) || object.metadata.bookingPaymentProfileId !== String(target.profile.id) || object.metadata.handoffReviewVersion !== String(cap.scope.version) || object.metadata.handoffDate !== cap.scope.date) throw new Error("Internal card event does not match stored SetupIntent");
   }
 }
