@@ -39,6 +39,18 @@
 .bb-root .bb-lp-clock.is-late { background: #fbe9e7; color: #b8322a; }
 .bb-root .bb-lp-facts { display: flex; flex-wrap: wrap; gap: 6px; }
 .bb-root .bb-lp-facts span { padding: 3px 9px; border-radius: 999px; background: #f3f3ef; color: #4a4b47; font-size: 12px; }
+/* Three tight lines per lead (owner, 2026-12-21: "tighten up the three lines"): the name line, the job and the area line
+   each stay on one line and end in "…" when too long. Leads rows only; the Tasks panel keeps its own. */
+.bb-root .bb-lp-item .bb-tp-row { padding-top: 9px; padding-bottom: 9px; }
+.bb-root .bb-lp-item .bb-tp-claim { top: 8px; }
+/* Name line: a label that does not fit drops out whole (it wraps to a hidden second row) instead of being cut. */
+.bb-root .bb-lp-item .bb-tp-title { height: 19px; overflow: hidden; }
+.bb-root .bb-lp-item .bb-tp-titletext { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-lp-item .bb-tp-title > .bb-lp-badge,
+.bb-root .bb-lp-item .bb-tp-title > .bb-lp-src { white-space: nowrap; }
+.bb-root .bb-lp-item .bb-tp-line { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-lp-item .bb-lp-sub { flex-wrap: nowrap; margin-top: 1px; overflow: hidden; }
+.bb-root .bb-lp-item .bb-lp-sub span { overflow: hidden; text-overflow: ellipsis; }
 .bb-root .bb-lp-item .bb-tp-detail .bb-leads-strip .ccc-lead-followup { margin: 0; }
 .bb-root .bb-lp-item .bb-tp-acts button svg { animation: none; }
 
@@ -72,7 +84,8 @@
 .bb-root .bb-lp-more:focus-visible { outline: 3px solid #7fb39b; outline-offset: 2px; }
 .bb-root .bb-lp-afoot { padding: 0 18px 12px; color: #8a8a85; font-size: 12px; }
 .bb-root .bb-lp-taken { display: flex; align-items: center; gap: 12px; padding: 22px 18px; font-size: 16px; font-weight: 650; }
-.bb-root .bb-lp-taken .bb-tp-ini { width: 36px; height: 36px; border-radius: 50%; font-size: 13px; }
+.bb-root .bb-lp-taken .bb-tp-ini,
+.bb-root .bb-lp-taken > img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; font-size: 13px; }
 
 @media (max-width: 720px) {
   .bb-root .bb-leadsbtn-ring { top: -3px; right: -3px; }

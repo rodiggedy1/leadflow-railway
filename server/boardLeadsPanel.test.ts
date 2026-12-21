@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { followUpStream, newestFirst, withoutLostLeads, type LeadBoardEntry } from "../client/src/components/leadFollowUpModel";
 import {
-  clockText, clockTone, hideAlarmLead, leadOpenForAlarm, leadSourceTone, leadsButtonCount, leadsPanelLists, readNewLeadAlarm,
+  clockText, clockTone, hideAlarmLead, leadOpenForAlarm, leadSourceTone, leadsButtonCount, leadsPanelLists, personPhoto, readNewLeadAlarm,
   shouldRing, updateNewLeadAlarm, writeNewLeadAlarm, type AlarmLead,
 } from "../client/src/baseboard/leadsPanelModel";
 
@@ -179,10 +179,11 @@ describe("wiring: same data, same actions, one right-hand panel at a time", () =
     expect(UTILITY).toContain('className={`bb-tasksbtn bb-leadsbtn${active ? " is-active" : ""}`}');
   });
 
-  it("uses the Leads page's data and actions; adds no server calls of its own except the call-notes check", () => {
+  it("uses the Leads page's data and actions; adds no server calls of its own except the call-notes check and the shared photo list", () => {
     expect(RUNTIME).toContain("const data = useBaseboardLeads();");
     expect(RUNTIME).not.toMatch(/\.useMutation\(/);
-    expect(RUNTIME.match(/trpc\.[\w.]+\.useQuery\(/g)).toEqual(["trpc.voice.getLeadCallNotesAvailability.useQuery("]);
+    // The photo list is the top bar's own (same query, same cache), so it adds no extra request while the top bar is up.
+    expect(RUNTIME.match(/trpc\.[\w.]+\.useQuery\(/g)).toEqual(["trpc.opsChat.getAllAgentPhotoMap.useQuery(", "trpc.voice.getLeadCallNotesAvailability.useQuery("]);
     expect(PAGE).toContain("export function LeadPanel(");
     expect(PAGE).toContain("export function BookingAmountDialog(");
   });
@@ -210,5 +211,30 @@ describe("wiring: same data, same actions, one right-hand panel at a time", () =
     for (const selector of selectors) expect(selector).toMatch(/^\.bb-root[ .]/);
     expect(CSS).toContain("@media (max-width: 720px)");
     expect(CSS).toContain("@media (prefers-reduced-motion: reduce)");
+  });
+});
+
+describe("tight rows and teammate photos (owner, 2026-12-21: \"tighten up the three lines and add the photos and nothing else\")", () => {
+  it("finds a teammate's photo by name, in any letter case, and nothing for someone without one", () => {
+    const photos = { "Krystle Hart": "https://example.invalid/k.jpg", "Rohan G": "https://example.invalid/r.jpg", "No Photo": null };
+    expect(personPhoto(photos, "Krystle Hart")).toBe("https://example.invalid/k.jpg");
+    expect(personPhoto(photos, " rohan g ")).toBe("https://example.invalid/r.jpg");
+    expect(personPhoto(photos, "No Photo")).toBeNull();
+    expect(personPhoto(photos, "Somebody Else")).toBeNull();
+    expect(personPhoto(undefined, "Krystle Hart")).toBeNull();
+  });
+
+  it("rows and the Taken alert show the person's photo from the same photo list the top bar uses (letters only without one)", () => {
+    expect(RUNTIME).toContain("trpc.opsChat.getAllAgentPhotoMap.useQuery");
+    expect(RUNTIME).toContain("<PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} />");
+    expect(RUNTIME).toContain("<PersonFace name={taken.who} photoFor={photoFor} />");
+    expect(UTILITY).toContain("trpc.opsChat.getAllAgentPhotoMap.useQuery");
+  });
+
+  it("each of the three lines stays on one line, for Leads rows only (the Tasks panel keeps its own rows)", () => {
+    expect(CSS).toContain(".bb-root .bb-lp-item .bb-tp-title { height: 19px; overflow: hidden; }");
+    expect(CSS).toContain(".bb-root .bb-lp-item .bb-tp-line { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }");
+    expect(CSS).toContain(".bb-root .bb-lp-item .bb-lp-sub { flex-wrap: nowrap; margin-top: 1px; overflow: hidden; }");
+    expect(read("client/src/baseboard/baseboard-tasks-panel.css")).not.toContain("bb-lp-item");
   });
 });

@@ -25,9 +25,10 @@ import { useDesktopAlerts } from "@/components/CommandChatSlack";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import { trpc } from "@/lib/trpc";
 import { BB_SIDEBAR_ITEMS } from "./shellModel";
+import { teammatePhoto } from "./boardRoom";
 import {
   clockText, clockTone, hideAlarmLead, leadDueAt, leadInitials, leadOpenForAlarm, leadReceivedAt, leadSourceTone,
-  leadsButtonCount, leadsPanelLists, readLastRing, readNewLeadAlarm, shouldRing, updateNewLeadAlarm,
+  leadsButtonCount, leadsPanelLists, personPhoto, readLastRing, readNewLeadAlarm, shouldRing, updateNewLeadAlarm,
   writeLastRing, writeNewLeadAlarm, type LeadsPanelTab, type NewLeadAlarmMemory,
 } from "./leadsPanelModel";
 import "@/baseboard/baseboard-leads-reuse.css";
@@ -111,10 +112,17 @@ function SourceFace({ lead, big = false }: { lead: CommandLead; big?: boolean })
   return <span className={`bb-lp-av is-${leadSourceTone(lead.sourceLabel)}${big ? " is-big" : ""}`} aria-hidden="true">{leadInitials(lead.name)}</span>;
 }
 
+/** Who has the lead: their profile photo (initials only when they have none). */
+function PersonFace({ name, mine = false, photoFor }: { name: string; mine?: boolean; photoFor: (name: string) => string | null }) {
+  const photo = photoFor(name);
+  return photo ? <img className={mine ? "is-mine" : undefined} src={photo} alt="" aria-hidden="true" />
+    : <span className={`bb-tp-ini${mine ? " is-mine" : ""}`} aria-hidden="true">{leadInitials(name)}</span>;
+}
+
 type RowMode = "follow" | "coming" | "all";
 
-function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, data, onDetails, onLost }: {
-  lead: CommandLead; entry: LeadBoardEntry | null; mode: RowMode; expanded: boolean; onToggle: () => void; callerName: string;
+function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, photoFor, data, onDetails, onLost }: {
+  lead: CommandLead; entry: LeadBoardEntry | null; mode: RowMode; expanded: boolean; onToggle: () => void; callerName: string; photoFor: (name: string) => string | null;
   data: ReturnType<typeof useBaseboardLeads>; onDetails: (lead: CommandLead) => void; onLost: (undo: LeadLostUndo | null) => void;
 }) {
   const status = leadCardStatus(lead, data.smsInbox);
@@ -148,7 +156,7 @@ function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, data, onDe
           </span> : null}
         </span>
         <span className="bb-tp-who">
-          {lead.claimedBy ? <span className="bb-tp-whoname"><span className={`bb-tp-ini${mine ? " is-mine" : ""}`} aria-hidden="true">{leadInitials(lead.claimedBy)}</span><span>{mine ? "You" : firstName(lead.claimedBy)}</span></span>
+          {lead.claimedBy ? <span className="bb-tp-whoname"><PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} /><span>{mine ? "You" : firstName(lead.claimedBy)}</span></span>
             : rowClaim ? <span className="bb-tp-claimspace" aria-hidden="true" /> : null}
           {right}
         </span>
@@ -175,13 +183,13 @@ function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, data, onDe
   );
 }
 
-function NewLeadAlert({ leads, index, taken, onNext, onClaimCall, onClaimText, onView, onHide, claimPending }: {
-  leads: CommandLead[]; index: number; taken: { by: string; name: string } | null; onNext: () => void;
+function NewLeadAlert({ leads, index, taken, photoFor, onNext, onClaimCall, onClaimText, onView, onHide, claimPending }: {
+  leads: CommandLead[]; index: number; taken: { by: string; who: string; name: string } | null; photoFor: (name: string) => string | null; onNext: () => void;
   onClaimCall: (lead: CommandLead) => void; onClaimText: (lead: CommandLead) => void; onView: (lead: CommandLead) => void; onHide: (lead: CommandLead) => void;
   claimPending: boolean;
 }) {
   if (taken) {
-    return <div className="bb-lp-alert" role="status"><div className="bb-lp-acard"><div className="bb-lp-taken"><span className="bb-tp-ini" aria-hidden="true">{leadInitials(taken.by)}</span>Taken by {taken.by} · {taken.name}</div></div></div>;
+    return <div className="bb-lp-alert" role="status"><div className="bb-lp-acard"><div className="bb-lp-taken"><PersonFace name={taken.who} photoFor={photoFor} />Taken by {taken.by} · {taken.name}</div></div></div>;
   }
   const lead = leads[index] ?? leads[0];
   if (!lead) return null;
@@ -226,6 +234,10 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
   const lists = useMemo(() => leadsPanelLists(leads, board), [board, leads]);
   const count = leadsButtonCount(lists);
   const entryOf = useCallback((lead: CommandLead) => board?.get(String(lead.id)) ?? null, [board]);
+  // Teammates' photos: the same list (and cache) the top bar and boards use.
+  const photos = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { retry: false, throwOnError: false, refetchOnWindowFocus: false, staleTime: 5 * 60_000 });
+  const photoMap = (photos.data as { photos?: Record<string, string | null> } | undefined)?.photos;
+  const photoFor = useCallback((name: string) => personPhoto(photoMap, name) ?? teammatePhoto(name), [photoMap]);
 
   // ── Panel state ────────────────────────────────────────────────────────────────────────────────────────
   const [tab, setTab] = useState<LeadsPanelTab>("all");
@@ -242,7 +254,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
   // ── New-lead alert ─────────────────────────────────────────────────────────────────────────────────────
   const [ringingKeys, setRingingKeys] = useState<string[]>([]);
   const [alertIndex, setAlertIndex] = useState(0);
-  const [taken, setTaken] = useState<{ by: string; name: string } | null>(null);
+  const [taken, setTaken] = useState<{ by: string; who: string; name: string } | null>(null);
   const claimedHere = useRef(new Set<string>());
   const desktop = useDesktopAlerts(data.showNotice);
   const notifyDesktop = desktop.notify;
@@ -302,7 +314,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
     for (const lead of gone) {
       const current = leadByKey.get(String(lead.id));
       if (current?.claimedBy && current.claimedBy !== callerName && !claimedHere.current.has(String(lead.id))) {
-        setTaken({ by: firstName(current.claimedBy), name: current.name });
+        setTaken({ by: firstName(current.claimedBy), who: current.claimedBy, name: current.name });
         if (takenTimer.current) clearTimeout(takenTimer.current);
         takenTimer.current = setTimeout(() => setTaken(null), 3_000);
         break;
@@ -344,7 +356,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
   const detailsHasCalls = (detailsNotes.isError ? undefined : (detailsNotes.data as { leads?: Array<{ key: string; hasCalls: boolean }> } | undefined)?.leads?.[0]?.hasCalls) ?? null;
 
   const row = (mode: RowMode) => (lead: CommandLead) => (
-    <LeadRow key={lead.id} lead={lead} entry={entryOf(lead)} mode={mode} expanded={expandedId === lead.id} callerName={callerName} data={data}
+    <LeadRow key={lead.id} lead={lead} entry={entryOf(lead)} mode={mode} expanded={expandedId === lead.id} callerName={callerName} photoFor={photoFor} data={data}
       onToggle={() => setExpandedId((current) => current === lead.id ? null : lead.id)} onDetails={(item) => setDetailsId(item.id)} onLost={setLostUndo} />
   );
   // Same tabs, numbers and wording as Command Chat's lead column (owner, 2026-12-21: "it should be exactly the same").
@@ -392,7 +404,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
       </aside>
     ) : null}
 
-    {(ringingLeads.length || taken) ? <NewLeadAlert leads={ringingLeads} index={alertIndex} taken={taken} claimPending={data.claimPending}
+    {(ringingLeads.length || taken) ? <NewLeadAlert leads={ringingLeads} index={alertIndex} taken={taken} photoFor={photoFor} claimPending={data.claimPending}
       onNext={() => setAlertIndex((value) => (value + 1) % Math.max(1, ringingLeads.length))}
       onClaimCall={(lead) => { claimFromAlert(lead); focusLead(lead); if (lead.phone) void data.callLead(lead); }}
       onClaimText={(lead) => { claimFromAlert(lead); focusLead(lead); data.openText(lead); }}

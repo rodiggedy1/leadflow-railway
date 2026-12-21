@@ -55,6 +55,16 @@ export function leadInitials(name: string): string {
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
 }
 
+/** A teammate's profile photo by name, from the same photo list the top bar and boards load (exact name, then any letter case). */
+export function personPhoto(photos: Record<string, string | null | undefined> | null | undefined, name: string | null | undefined): string | null {
+  if (!photos || !name) return null;
+  const want = name.trim();
+  if (photos[want]) return photos[want] ?? null;
+  const lower = want.toLowerCase();
+  for (const [key, url] of Object.entries(photos)) if (url && key.trim().toLowerCase() === lower) return url;
+  return null;
+}
+
 /** Colour family of the round picture, by where the lead came from. */
 export function leadSourceTone(source: string): "tt" | "web" | "bark" | "other" {
   const value = source.trim().toLowerCase();
