@@ -126,11 +126,12 @@ describe("Command Chat exact live shell", () => {
     expect(page).toContain('onClose={() => setMadisonOpen(false)}');
     expect(page).toContain('            dark\n');
     expect(page).toContain('background: "#17191f",');
-    expect(page).toContain('src="/madison-avatar.jpg"');
-    expect(page).toContain('title="Ask Madison"');
-    expect(page).toContain('aria-label="Open Madison"');
+    // Owner request (2026-12-21): the floating "Ask Madison" button is removed from Command Chat.
+    expect(page).not.toContain('src="/madison-avatar.jpg"');
+    expect(page).not.toContain('title="Ask Madison"');
+    expect(page).not.toContain('aria-label="Open Madison"');
+    expect(page).not.toContain('setMadisonOpen(o => !o)');
     expect(page).toContain('width: 380,');
-    expect(page).toContain('width: 52,');
     const concierge = read("client/src/components/AiConcierge.tsx");
     expect(concierge).toContain('compact, dark, onSwitchToCSSession');
     expect(concierge).toContain('madison-compact-dark');

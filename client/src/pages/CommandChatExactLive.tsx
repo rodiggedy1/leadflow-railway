@@ -2605,34 +2605,6 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
           />
         </div>
       )}
-      {!conversationDrawerOpen && <button
-        onClick={() => setMadisonOpen(o => !o)}
-        style={{
-          position: "fixed",
-          bottom: 16,
-          right: 16,
-          width: 52,
-          height: 52,
-          borderRadius: "50%",
-          border: "none",
-          cursor: "pointer",
-          zIndex: 10000,
-          padding: 0,
-          overflow: "hidden",
-          boxShadow: madisonOpen
-            ? "0 0 0 3px #7447f5, 0 4px 20px rgba(116,71,245,0.4)"
-            : "0 2px 12px rgba(0,0,0,0.18)",
-          transition: "box-shadow 0.2s",
-        }}
-        title="Ask Madison"
-        aria-label="Open Madison"
-      >
-        <img
-          src="/madison-avatar.jpg"
-          alt="Madison"
-          style={{ width: "100%", height: "100%", objectFit: "cover" }}
-        />
-      </button>}
       {notice && <div className="ccc-notice" role="status"><CircleDot />{notice}</div>}
       {showNewMessage && <LiveNewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void utils.commandCenter.listCommandChatInbox.invalidate(); }} />}
     </>;
