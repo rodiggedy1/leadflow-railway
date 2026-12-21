@@ -3,6 +3,7 @@ import { z } from "zod";
 import { conversationSessions, opsChatMessages } from "../drizzle/schema";
 import { getDb } from "./db";
 import { isValidUSPhone, normalizePhone } from "./utils/phone";
+import { announceNewLead } from "./newLeadSignal";
 
 export const WEBSITE_HERO_SOURCE = "Website hero section";
 const PATH = "/api/leads/website-hero";
@@ -74,6 +75,8 @@ export async function saveWebsiteHeroLead(input: WebsiteHeroInput): Promise<void
       createdAt: new Date(arrivedAt),
     });
   });
+  // Open screens show the new lead right away (owner-approved 2026-12-21).
+  announceNewLead();
 }
 
 type RouteOptions = {

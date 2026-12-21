@@ -540,7 +540,8 @@ describe("website hero capture-only dependency boundary", () => {
   it("imports only route infrastructure, schema, shared phone helpers, and the mocked DB entry point", () => {
     const source = readFileSync(new URL("./websiteHeroLeadRoute.ts", import.meta.url), "utf8");
     const imports = [...source.matchAll(/\bfrom\s+["']([^"']+)["']/g)].map((match) => match[1]);
-    const allowed = new Set(["express", "zod", "./db", "../drizzle/schema", "./utils/phone", "node:crypto", "crypto"]);
+    // "./newLeadSignal" (owner-approved 2026-12-21): tells open screens a lead arrived; it sends nothing to customers.
+    const allowed = new Set(["express", "zod", "./db", "../drizzle/schema", "./utils/phone", "./newLeadSignal", "node:crypto", "crypto"]);
     expect(imports.length).toBeGreaterThan(0);
     expect(imports.filter((name) => !allowed.has(name))).toEqual([]);
     expect(source).not.toMatch(/\bimport\s*\(/);

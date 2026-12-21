@@ -24,6 +24,7 @@ import { getNextAvailableSlots, formatAvailabilityQuestion } from "./availabilit
 import { logActivity } from "./activityLogger";
 import { notifyOwner } from "./_core/notification";
 import { normalizePhone } from "./routers";
+import { announceNewLead } from "./newLeadSignal";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const CS_SUPPORT_NUMBER = "+12028885362";
@@ -418,6 +419,7 @@ export async function handleBarkLead(body: BarkZapierPayload): Promise<void> {
       quickAction: "new_lead",
       metadata,
     });
+    announceNewLead(); // open screens show the new lead right away (owner-approved 2026-12-21)
     const [barkInserted] = await db.select({ id: opsChatMessages.id }).from(opsChatMessages).orderBy(sql`id DESC`).limit(1);
     console.log(`[LeadAlert] INSERTED (bark) messageId=${barkInserted?.id} channel=command quickAction=new_lead`);
   } catch (err) {
