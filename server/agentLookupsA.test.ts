@@ -45,7 +45,9 @@ describe("reading stays separate from acting", () => {
   const ACTIONS = ["text_customer", "change_booking", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item",
     "complete_task", "add_note", "call_person", "set_reminder", "text_team", "plan_steps", "tick_step", "my_duties", "attach_document", "post_on_board"];
   const READS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "team_availability",
-    "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week"];
+    "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
+    // Batch B (owner-approved 2026-12-21), also read-only; see agentLookupsB.test.ts.
+    "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report"];
   it("every board has the two new lookups, and nothing else changed: the same actions as before", async () => {
     for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) {
       const names = (await toolsFor(channel, queuedDb([]))).definitions.map((tool) => tool.name);
@@ -60,7 +62,7 @@ describe("reading stays separate from acting", () => {
     expect(week.action).toBeUndefined();
     const notes = await run("booking_notes", { phone: "(202) 555-0101" });
     expect(notes.action).toBeUndefined();
-    expect(read("server/maya/tools.ts")).toMatch(/const READ_ONLY = \[[^\]]*"booking_notes", "schedule_week"\]/);
+    expect(read("server/maya/tools.ts")).toMatch(/const READ_ONLY = \[[^\]]*"booking_notes", "schedule_week"[,\]]/);
   });
 });
 
@@ -183,11 +185,10 @@ describe("schedule_week: the schedule and team availability for several days", (
 });
 
 describe("which pages have a lookup", () => {
-  it("every page has one except the three Batch B adds (Inbox, Calls, Emails lists)", () => {
-    // hr_check reads Hiring and Payroll; find_team / find_team_member read the team list. Batch B (owner-approved) adds
-    // full Inbox, Calls, Emails, Invoices and Payroll lookups; when it lands this list must be empty.
+  it("every page has one (Batch B added the Inbox, Calls and Emails lists)", () => {
+    // hr_check reads Hiring and Payroll; find_team / find_team_member read the team list.
     const covered = new Set<string>([...Object.values(READ_TOOL_PAGES), "hiring", "payroll", "team"]);
-    expect(PAGES.filter((page) => !covered.has(page))).toEqual(["inbox", "calls", "emails"]);
+    expect(PAGES.filter((page) => !covered.has(page))).toEqual([]);
     expect(READ_TOOL_PAGES.booking_notes).toBe("bookings");
     expect(READ_TOOL_PAGES.schedule_week).toBe("schedule");
   });
