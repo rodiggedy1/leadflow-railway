@@ -42,6 +42,11 @@
  * - closing a task for someone (owner-approved 2026-12-20): "tell agents to close out a task for me and the agent assigns
  *   me to the task and marks it done". complete_task with forPerson puts the task in that person's name (taking it over
  *   from whoever had it, and saying so) and marks it done, with a note that the teammate closed it for them.
+ * - pages by board (owner-approved 2026-12-21, ./pageAccess): each board's teammates get the read tools for that board's
+ *   pages (every board: Bookings, Customers, Inbox, Calls, Emails; Command Chat: everything). Actions are unchanged.
+ * - bookings_report and metrics_report (owner-approved 2026-12-21): new bookings for any days with the Metrics page's own
+ *   "booked" count (getUnifiedBookingDetails), and the Metrics page overview (metricsOverview). Read-only.
+ * - board_history (owner-approved 2026-12-21, ./boardMemory): search the board's whole history. Read-only.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
@@ -53,6 +58,8 @@ import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { documentsMedia, MAX_DOCUMENTS_PER_MESSAGE, storeDocument, type DocumentStore, type StoredDocument } from "./documents";
 import { cleanCardPicks, MAX_CARDS, SHOW_RECORDS_TOOL, type CardPick } from "./meetingCards";
 import { AGENT_TIMER_MAX_DAYS, cancelTimer, easternTime, messagesWithWaitingTimers, newTimer, timersFromMetadata, type AgentTimer } from "./timers";
+import { allowedHrChecks, boardPages, notOnBoard, toolAllowed, toolsForBoard } from "./pageAccess";
+import { BOARD_HISTORY_TOOL, searchBoardHistory } from "./boardMemory";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -185,6 +192,23 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
   ];
 }
 
+/** Read-only page readers (owner-approved 2026-12-21): the Booking CRM's and Metrics page's own numbers, and board history. */
+export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
+  { name: "bookings_report", description: `New bookings made on the days you choose (default today), New York time: the same "booked" count and revenue the Metrics page shows (LeadFlow bookings, AI and staff bookings from text conversations, and bookings announced in Command Chat; one per customer, cancelled ones left out). Returns how many, the revenue, the count and revenue per person who booked, and each booking (customer, who booked it, amount). Read-only. Cancellations aren't in this report: if asked about cancellations, say this report doesn't show them.`,
+    input_schema: { type: "object", properties: {
+      from: { type: "string", description: "First day, YYYY-MM-DD New York time. Left out: today." },
+      to: { type: "string", description: "Last day, YYYY-MM-DD New York time. Left out: the same as from. At most 92 days." },
+    } } },
+  { name: "metrics_report", description: "The Metrics page overview for a period, the same numbers the page shows: revenue, completed jobs, leads, leads booked, average job value and conversion rate; 5-star %, photo % and rebook rate; average first response time and close rate after a quote; leads and bookings by source; service types; the lead funnel; and the month-by-month figures. Periods: today, 7d, 30d, 90d or 12m (the page's default). For bookings on particular days use bookings_report. Read-only.",
+    input_schema: { type: "object", properties: {
+      range: { type: "string", enum: ["today", "7d", "30d", "90d", "12m"], description: "The period. Left out: 12m." },
+    } } },
+  BOARD_HISTORY_TOOL as unknown as Anthropic.Tool,
+];
+const BOOKINGS_REPORT_MAX_DAYS = 92;
+const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`));
+const nextDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 /** Timers the teammate sets for themselves (owner-approved 2026-12-20, ./timers). Only where the teammate can be woken
  * (their chats; not the morning update). */
 export const TIMER_TOOLS: Anthropic.Tool[] = [
@@ -260,7 +284,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const inMeeting = fromMeeting(message.metadata);
   // Timers (owner-approved 2026-12-20, ./timers) where the teammate can be woken when one is up (their chats).
   const canWake = Boolean(deps.continueAfterCall);
-  const definitions = [...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : [])];
+  // Pages by board (owner-approved 2026-12-21, ./pageAccess): read tools only for this board's pages; actions unchanged.
+  const pages = boardPages(deps.teammate?.channel ?? "command");
+  const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : [])], pages);
   /** Timers set this turn: saved on the teammate's reply. */
   const timersSet: AgentTimer[] = [];
   const AGENT_TIMER_MAX_MS = AGENT_TIMER_MAX_DAYS * 24 * 60 * 60 * 1000;
@@ -661,8 +687,55 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
       case "hr_check": {
         const { hrCheck, HR_CHECKS } = await import("./hrCheck");
-        const checks = (Array.isArray(input.checks) ? input.checks : []).filter((check): check is typeof HR_CHECKS[number] => (HR_CHECKS as readonly unknown[]).includes(check));
-        return { output: await hrCheck(db, now(), checks) };
+        // Only the hiring or payroll checks this board's pages cover (./pageAccess); all of them on Command Chat.
+        const allowed = allowedHrChecks(pages);
+        const asked = (Array.isArray(input.checks) ? input.checks : []).filter((check): check is typeof HR_CHECKS[number] => (HR_CHECKS as readonly unknown[]).includes(check));
+        const checks = asked.filter((check) => allowed.includes(check));
+        if (asked.length && !checks.length) return { output: notOnBoard(name, pages) };
+        const all = allowed.length === HR_CHECKS.length;
+        return { output: await hrCheck(db, now(), checks.length ? checks : all ? [] : allowed as typeof HR_CHECKS[number][]) };
+      }
+      case "bookings_report": {
+        const { getEasternBusinessDate } = await import("../leadflowJobsService");
+        const from = text(input.from) || getEasternBusinessDate(new Date(now()));
+        const to = text(input.to) || from;
+        if (!isDay(from) || !isDay(to)) return { output: { error: "Give the days as YYYY-MM-DD." } };
+        if (to < from) return { output: { error: "The last day is before the first day." } };
+        const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
+        if (days > BOOKINGS_REPORT_MAX_DAYS) return { output: { error: `At most ${BOOKINGS_REPORT_MAX_DAYS} days at a time.` } };
+        const [{ getUnifiedBookingDetails }, { businessLocalDateTimeToUtcMs }, { BOOKING_TIME_ZONE }] = await Promise.all([
+          import("../unifiedBookingMetrics"), import("../utils/businessTime"), import("../../shared/easternTime")]);
+        // The Metrics page's "booked today" (bookings.todayStats): New York midnight to New York midnight.
+        const start = new Date(businessLocalDateTimeToUtcMs(from, "00:00", BOOKING_TIME_ZONE));
+        const end = new Date(businessLocalDateTimeToUtcMs(nextDay(to), "00:00", BOOKING_TIME_ZONE));
+        const details = await getUnifiedBookingDetails(db, start, end);
+        const dollars = (cents: unknown) => Math.round(Number(cents ?? 0) / 100);
+        const byPerson = new Map<string, { bookedBy: string; count: number; revenue: number }>();
+        for (const row of details) {
+          const who = row.bookedByAgentName || "Not recorded";
+          const entry = byPerson.get(who) ?? { bookedBy: who, count: 0, revenue: 0 };
+          entry.count += 1;
+          entry.revenue += dollars(row.totalCents);
+          byPerson.set(who, entry);
+        }
+        return { output: { from, to, count: details.length, revenueDollars: details.reduce((sum, row) => sum + dollars(row.totalCents), 0),
+          byPerson: Array.from(byPerson.values()).sort((a, b) => b.count - a.count),
+          bookings: details.slice(0, 100).map((row) => ({ customer: row.customerName, bookedBy: row.bookedByAgentName || null, amountDollars: dollars(row.totalCents) })),
+          ...(details.length > 100 ? { note: "Only the first 100 bookings are listed; the count and revenue include all." } : {}) } };
+      }
+      case "metrics_report": {
+        const range = ["today", "7d", "30d", "90d", "12m"].includes(text(input.range)) ? text(input.range) : "12m";
+        const { metricsOverview } = await import("../metricsRouter");
+        const overview = await metricsOverview(db, range);
+        return { output: { range, ...overview, note: "Revenue is from completed jobs; leads and booked are from lead conversations, as on the Metrics page." } };
+      }
+      case "board_history": {
+        // A teammate searches their own board; Maya in Command Chat (who reads every page) can search any board.
+        const own = deps.teammate?.channel ?? "command";
+        const wanted = text(input.board);
+        const board = own === "command" && wanted ? boardChannel(wanted) : own;
+        if (!board) return { output: { error: `There's no board called "${wanted}". The boards: ${boardLabels().join(", ")}.` } };
+        return { output: await searchBoardHistory(db, board, input, now()) };
       }
       case "ratings": {
         const { ratingsCheck } = await import("./ratingsCheck");
@@ -773,9 +846,11 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "attach_document", "show_records"];
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
+    // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
+    if (!toolAllowed(name, pages)) return { output: notOnBoard(name, pages) };
     // Listing their morning duties is a lookup; adding or removing one is a change.
     const acts = !READ_ONLY.includes(name) && !PLAN_TOOLS.includes(name) && !(name === "my_duties" && text(input.action) === "list");
     try {

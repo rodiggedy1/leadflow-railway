@@ -418,7 +418,25 @@ export type MayaDeps = MayaPostDeps & {
   armTimers?(messageId: number, timers: AgentTimer[]): void;
   /** Shows the teammate typing in `channelKey` until the returned stop() (owner-approved 2026-12-20, ../chatTyping). */
   typing?(channelKey: string, name: string): () => void;
+  /** Board memory (owner-approved 2026-12-21, ./boardMemory): what happened on the teammate's board lately, read before
+   * they answer. `rows` is the conversation they are answering (left out of the recent activity). */
+  boardContext?(message: ChatRow, teammate: Teammate, rows: ChatRow[]): Promise<string | null>;
 };
+
+/** Puts the board's recent activity (./boardMemory) in front of the first message the teammate reads (a person's turn). */
+export function withRecentActivity(turns: Anthropic.MessageParam[], block: string | null): Anthropic.MessageParam[] {
+  if (!block || !turns.length || turns[0].role !== "user" || typeof turns[0].content !== "string") return turns;
+  return [{ ...turns[0], content: `${block}\n\n${turns[0].content}` }, ...turns.slice(1)];
+}
+
+/** The recent board activity for this answer, or null. Never stops the answer. */
+async function recentActivityFor(deps: MayaDeps, message: ChatRow, teammate: Teammate, rows: ChatRow[]): Promise<string | null> {
+  if (!deps.boardContext) return null;
+  try { return await deps.boardContext(message, teammate, rows); } catch (error) {
+    console.warn(`[${teammate.name}] recent board activity unavailable:`, error instanceof Error ? error.message : error);
+    return null;
+  }
+}
 
 /** The teammate "types" where their reply will appear while they work on it; stop() once it (or the failure note) posts. */
 function startTyping(deps: MayaDeps, message: ChatRow, teammate: Teammate): () => void {
@@ -546,7 +564,8 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   if (!client) return fail("no Claude key is set");
   let system: string;
   try { system = await deps.system(teammate); } catch (error) { return fail(`instructions unavailable: ${error instanceof Error ? error.message : String(error)}`); }
-  const conversation = conversationTurns(await conversationFor(db, message, teammate), teammate);
+  const rows = await conversationFor(db, message, teammate);
+  const conversation = withRecentActivity(conversationTurns(rows, teammate), await recentActivityFor(deps, message, teammate, rows));
   let tools: MayaTools;
   try { tools = await deps.tools(message, teammate); } catch (error) { return fail(`tools unavailable: ${error instanceof Error ? error.message : String(error)}`); }
   const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: tools.run });
@@ -575,7 +594,8 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
     const client = deps.client();
     if (!client) { console.warn(`${who} no Claude key is set; the plan stops after the call.`); return "failed"; }
     const system = await deps.system(teammate);
-    const turns = conversationTurns(await conversationFor(db, message, teammate), teammate);
+    const rows = await conversationFor(db, message, teammate);
+    const turns = withRecentActivity(conversationTurns(rows, teammate), await recentActivityFor(deps, message, teammate, rows));
     const last = turns[turns.length - 1];
     if (last && last.role === "user") last.content = `${last.content as string}\n\n${note}`;
     else turns.push({ role: "user", content: note });

@@ -8,6 +8,8 @@ import { armTimer, fireDueTimers, fireTimer, timerWakeNote, type TimerRow, type 
 import { createMayaTools } from "./tools";
 import { startAgentTyping } from "../chatTyping";
 import { dutiesFor, dutiesInstructions, elevenLabsSpeech, mp3Seconds, startMorningUpdates, voiceFor, type MorningDeps } from "./morning";
+import { pagesLine } from "./pageAccess";
+import { recentBoardActivity } from "./boardMemory";
 
 /** Maya's instructions (or a board teammate's: Maya's with their own name, job, chat and voice), then how to read
  * Instinct's records and Instinct's rules, then the company knowledge. */
@@ -16,7 +18,9 @@ export async function mayaSystemPrompt(teammate: Teammate = MAYA_TEAMMATE): Prom
     import("../boardAgentContext"), import("../instinct/smsBookingQuoteGeneration"), import("../boardAgentLines")]);
   const [readingRules, knowledge] = await Promise.all([instinctReadingRules(null), instinctKnowledge().catch(() => null)]);
   return [
-    teammateInstructions(teammate, AGENT_PERSONAS[teammate.name] ?? null), "",
+    teammateInstructions(teammate, AGENT_PERSONAS[teammate.name] ?? null),
+    // Pages by board (owner-approved 2026-12-21, ./pageAccess).
+    pagesLine(teammate.channel), "",
     "=== CUSTOMER RECORDS (read_customer) ===",
     AGENT_CONTEXT_INSTRUCTIONS,
     "", "=== HOW INSTINCT READS THESE RECORDS AND MAKES BOOKING CHANGES ===",
@@ -73,6 +77,9 @@ async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<type
       }
     },    // "Typing" while they work on an answer (owner-approved 2026-12-20, ../chatTyping).
     typing: startAgentTyping,
+    // Board memory (owner-approved 2026-12-21, ./boardMemory): the board's recent main chat and cards, read before answering.
+    boardContext: (message, teammate, rows) => recentBoardActivity(db, { channel: teammate.channel, place: teammate.place, beforeId: message.id,
+      skipIds: rows.map((row) => row.id), nowMs: Date.now() }),
   };
   return { db, deps };
 }

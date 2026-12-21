@@ -47,7 +47,7 @@ describe("Maya's tools: what she can do", () => {
     expect(definitions.map((tool) => tool.name)).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks",
       "text_customer", "change_booking", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item", "complete_task", "add_note",
       "find_team_member", "call_person", "set_reminder", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "text_team", "plan_steps", "tick_step", "my_duties",
-      "attach_document", "post_on_board"]);
+      "attach_document", "post_on_board", "bookings_report", "metrics_report", "board_history"]);
     expect(definitions.some((tool) => /charge|refund/i.test(tool.name))).toBe(false);
   });
   it("book_cleaning reuses the salesperson's booking fields, with the phone and without the customer-agreement check", async () => {
@@ -242,8 +242,10 @@ describe("a board teammate's tools: the same as Maya's, under their own name", (
     expect(teammateIdentity({ name: "Maya", channel: "same-day-operations" })).toEqual({ actor: { ...MAYA_ACTOR }, sourcePrefix: "maya-chat:" });
     expect(teammateIdentity({ name: "Rafael", channel: "sales" })).toEqual({ actor: { id: "rafael-ai", name: "Rafael" }, sourcePrefix: "board-ai:rafael:" });
   });
-  it("has exactly Maya's tools", async () => {
-    expect((await rafaelTools()).definitions.map((tool) => tool.name)).toEqual((await tools()).definitions.map((tool) => tool.name));
+  // Owner-approved 2026-12-21 (./maya/pageAccess): the same actions as Maya; read tools only for the Sales board's pages.
+  it("has Maya's tools, without the read tools for pages the Sales board doesn't read", async () => {
+    const off = ["schedule_for_day", "team_availability", "payments_check", "quality_check", "hr_check", "ratings"];
+    expect((await rafaelTools()).definitions.map((tool) => tool.name)).toEqual((await tools()).definitions.map((tool) => tool.name).filter((name) => !off.includes(name)));
   });
   it("texts a customer as themself", async () => {
     const { run } = await rafaelTools();
