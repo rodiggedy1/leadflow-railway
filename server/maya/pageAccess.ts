@@ -1,7 +1,7 @@
 /**
  * Which pages each board's AI teammates can read (owner-approved 2026-12-21: "i need the agents to have full read access
- * to all the pages that are useful for what they are looking for", "also the pages like payroll etc depending on the
- * agent's board access", and "give them all acceess to Bookings, Customers, Inbox, Calls, Emails").
+ * to all the pages that are useful for what they are looking for", then "let's keep full access even payroll add hiring
+ * as well": every board reads every page).
  *
  * Only READ tools are gated by page. Every action (texting, booking, changing a booking, calls, tasks, notes, reminders,
  * timers, plans, PDFs, posting on a board) stays available to every teammate exactly as before: the owner asked for read
@@ -21,26 +21,12 @@ export const PAGE_LABELS: Readonly<Record<Page, string>> = {
   payroll: "Payroll", hiring: "Hiring", team: "Team members", quality: "Ratings and quality",
 };
 
-/** Every board reads these (owner, 2026-12-21: "give them all acceess to Bookings, Customers, Inbox, Calls, Emails"). */
-export const EVERY_BOARD_PAGES: readonly Page[] = ["bookings", "customers", "inbox", "calls", "emails"];
-
-/** The pages each board reads on top of EVERY_BOARD_PAGES, by chat channel (shared/boardTeams.ts). Command Chat: all. */
-export const BOARD_EXTRA_PAGES: Readonly<Record<string, readonly Page[]>> = {
-  command: PAGES,
-  sales: ["leads", "metrics"],
-  renewals: ["schedule", "metrics"],
-  payments: ["payments", "payroll"],
-  schedule: ["schedule"],
-  "same-day-operations": ["schedule"],
-  office: ["schedule", "quality"],
-  "outbound-sales": ["hiring", "payroll", "team"],
-  announcements: ["metrics", "schedule"],
-};
-
-/** The pages a board's teammates read. An unknown board gets only the pages every board has. */
-export function boardPages(channel: string | null | undefined): Page[] {
-  const extra = BOARD_EXTRA_PAGES[channel ?? "command"] ?? [];
-  return PAGES.filter((page) => EVERY_BOARD_PAGES.includes(page) || extra.includes(page));
+/**
+ * The pages a board's teammates read: every page, on every board (owner, 2026-12-21: "let's keep full access even payroll
+ * add hiring as well"). The per-board machinery below stays so a limit can be added here later if the owner asks for one.
+ */
+export function boardPages(_channel: string | null | undefined): Page[] {
+  return [...PAGES];
 }
 
 /**

@@ -14,7 +14,7 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 import { createMayaTools } from "./maya/tools";
 import { answerAsMaya, withRecentActivity, type ChatRow, type MayaDeps } from "./maya/chat";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
-import { allowedHrChecks, boardPages, EVERY_BOARD_PAGES, HIRING_CHECKS, PAGES, pagesLine, PAYROLL_CHECKS, READ_TOOL_PAGES } from "./maya/pageAccess";
+import { allowedHrChecks, boardPages, HIRING_CHECKS, notOnBoard, PAGES, pagesLine, PAYROLL_CHECKS, READ_TOOL_PAGES, toolsForBoard } from "./maya/pageAccess";
 import { cardBoards, easternMidnightMs, recentActivityBlock, recentBoardActivity, searchBoardHistory, type MemoryRow } from "./maya/boardMemory";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -32,106 +32,63 @@ const ACTIONS = ["text_customer", "change_booking", "book_cleaning", "send_payme
 
 beforeEach(() => { vi.clearAllMocks(); });
 
-describe("the access list (owner's table)", () => {
-  it("every board reads Bookings, Customers, Inbox, Calls and Emails", () => {
-    expect(EVERY_BOARD_PAGES).toEqual(["bookings", "customers", "inbox", "calls", "emails"]);
-    for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) {
-      for (const page of EVERY_BOARD_PAGES) expect(boardPages(channel)).toContain(page);
-    }
+describe("the access list (owner, 2026-12-21: full access on every board, payroll and hiring included)", () => {
+  it("every board, Command Chat and an unknown board read every page", () => {
+    for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER), "nowhere", null]) expect(boardPages(channel)).toEqual([...PAGES]);
   });
-  it("each board's extra pages, exactly as approved", () => {
-    const extra = (channel: string) => boardPages(channel).filter((page) => !EVERY_BOARD_PAGES.includes(page));
-    expect(boardPages("command")).toEqual([...PAGES]);
-    expect(extra("sales")).toEqual(["leads", "metrics"]);
-    expect(extra("renewals")).toEqual(["metrics", "schedule"]);
-    expect(extra("payments")).toEqual(["payments", "payroll"]);
-    expect(extra("schedule")).toEqual(["schedule"]);
-    expect(extra("same-day-operations")).toEqual(["schedule"]);
-    expect(extra("office")).toEqual(["schedule", "quality"]);
-    expect(extra("outbound-sales")).toEqual(["payroll", "hiring", "team"]);
-    expect(extra("announcements")).toEqual(["metrics", "schedule"]);
+  it("hr_check runs every hiring and payroll check on every board", () => {
+    for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) expect(allowedHrChecks(boardPages(channel))).toEqual([...HIRING_CHECKS, ...PAYROLL_CHECKS]);
   });
-  it("every board in the roster has an entry; an unknown board gets only the every-board pages", () => {
-    for (const channel of Object.keys(BOARD_TEAM_ROSTER)) expect(boardPages(channel).length).toBeGreaterThan(EVERY_BOARD_PAGES.length);
-    expect(boardPages("nowhere")).toEqual([...EVERY_BOARD_PAGES]);
-  });
-  it("hr_check: hiring checks on Hiring, payroll checks on Payroll", () => {
-    expect(allowedHrChecks(boardPages("outbound-sales"))).toEqual([...HIRING_CHECKS, ...PAYROLL_CHECKS]);
-    expect(allowedHrChecks(boardPages("payments"))).toEqual([...PAYROLL_CHECKS]);
-    expect(allowedHrChecks(boardPages("sales"))).toEqual([]);
-  });
-  it("the instructions say which pages the board reads", () => {
-    expect(pagesLine("command")).toBe("You can read every page in LeadFlow with your lookups.");
-    expect(pagesLine("sales")).toContain("Bookings (Booking CRM), Customers, Inbox (texts), Calls, Emails, Leads, Metrics.");
+  it("the instructions say the teammate reads every page", () => {
+    for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) expect(pagesLine(channel)).toBe("You can read every page in LeadFlow with your lookups.");
     expect(read("server/maya/live.ts")).toContain("pagesLine(teammate.channel)");
   });
 });
 
 describe("each board's tool list", () => {
-  it("Command Chat (Maya) has every read tool plus the new readers", async () => {
-    const list = await names("command");
-    for (const tool of [...Object.keys(READ_TOOL_PAGES), "hr_check", "board_history"]) expect(list).toContain(tool);
+  it("every board has exactly Maya's tools, every read tool and the new readers included", async () => {
+    const maya = await names("command");
+    for (const tool of [...Object.keys(READ_TOOL_PAGES), "hr_check", "bookings_report", "metrics_report", "board_history"]) expect(maya).toContain(tool);
+    for (const channel of Object.keys(BOARD_TEAM_ROSTER)) expect(await names(channel), channel).toEqual(maya);
   });
   it("actions are the same on every board (no new limits on what agents can do)", async () => {
     const maya = (await names("command")).filter((tool) => ACTIONS.includes(tool));
     expect(maya).toEqual(ACTIONS);
     for (const channel of Object.keys(BOARD_TEAM_ROSTER)) expect((await names(channel)).filter((tool) => ACTIONS.includes(tool))).toEqual(maya);
   });
-  it("every board keeps the lookups actions need and the customer, bookings and history readers", async () => {
-    for (const channel of Object.keys(BOARD_TEAM_ROSTER)) {
-      const list = await names(channel);
-      for (const tool of ["find_customer", "read_customer", "upcoming_visits", "bookings_report", "board_history", "find_team", "find_team_member", "open_tasks", "get_price"]) {
-        expect(list, `${channel} ${tool}`).toContain(tool);
-      }
+  it("hr_check keeps its full list of twelve checks on every board", async () => {
+    for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) {
+      const hr = (await toolsOn(channel)).definitions.find((tool) => tool.name === "hr_check")!;
+      expect((hr.input_schema as { properties: { checks: { items: { enum: string[] } } } }).properties.checks.items.enum, channel).toEqual([...HIRING_CHECKS, ...PAYROLL_CHECKS]);
     }
-  });
-  it("Sales: leads and metrics, no schedule, payments, quality, hiring or payroll", async () => {
-    const list = await names("sales");
-    expect(list).toEqual(expect.arrayContaining(["sales_check", "metrics_report"]));
-    for (const tool of ["schedule_for_day", "team_availability", "payments_check", "quality_check", "ratings", "hr_check"]) expect(list).not.toContain(tool);
-  });
-  it("Payments: payment checks and payroll checks only", async () => {
-    const { definitions } = await toolsOn("payments");
-    const list = definitions.map((tool) => tool.name);
-    expect(list).toContain("payments_check");
-    for (const tool of ["sales_check", "schedule_for_day", "quality_check", "metrics_report"]) expect(list).not.toContain(tool);
-    const hr = definitions.find((tool) => tool.name === "hr_check")!;
-    const schema = hr.input_schema as { properties: { checks: { items: { enum: string[] } } } };
-    expect(schema.properties.checks.items.enum).toEqual([...PAYROLL_CHECKS]);
-    expect(hr.description).toContain("only the payroll checks");
-  });
-  it("Human resources: all hiring and payroll checks; Quality control: ratings and quality; Same day: the schedule", async () => {
-    const hr = (await toolsOn("outbound-sales")).definitions.find((tool) => tool.name === "hr_check")!;
-    expect((hr.input_schema as { properties: { checks: { items: { enum: string[] } } } }).properties.checks.items.enum).toEqual([...HIRING_CHECKS, ...PAYROLL_CHECKS]);
-    expect(await names("office")).toEqual(expect.arrayContaining(["quality_check", "ratings", "schedule_for_day", "team_availability"]));
-    expect(await names("same-day-operations")).toEqual(expect.arrayContaining(["schedule_for_day", "team_availability"]));
-    expect(await names("same-day-operations")).not.toContain("sales_check");
   });
 });
 
-describe("asking for a page the board doesn't have", () => {
-  it("is answered plainly (not an action, nothing read)", async () => {
-    const { run } = await toolsOn("sales");
-    const result = await run("schedule_for_day", { date: "2026-12-22" });
-    expect(result.action).toBeUndefined();
-    expect((result.output as { error: string }).error).toMatch(/^Schedule and team availability isn't available on this board\. This board reads: .*Maya/);
+describe("reading payroll, hiring, schedule and quality from any board", () => {
+  it("Sales reads the schedule (nothing refused)", async () => {
+    const { run } = await toolsOn("sales", { select: () => ({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) }) });
+    expect(await run("schedule_for_day", { date: "2026-12-22" })).toEqual({ output: { date: "2026-12-22", cleanings: [], count: 0 } });
   });
-  it("Payments asking for hiring checks is refused; payroll checks run; no checks runs only the payroll ones", async () => {
+  it("Sales and Payments run hiring and payroll checks; empty means all twelve, as before", async () => {
     fakes.hr.mockResolvedValue({ ok: true });
-    const { run } = await toolsOn("payments");
-    expect((await run("hr_check", { checks: ["new_applications"] })).output).toEqual({ error: expect.stringContaining("isn't available on this board") });
-    expect(fakes.hr).not.toHaveBeenCalled();
-    await run("hr_check", { checks: ["pay_totals", "new_applications"] });
-    expect(fakes.hr).toHaveBeenLastCalledWith(noDb, NOW, ["pay_totals"]);
-    await run("hr_check", {});
-    expect(fakes.hr).toHaveBeenLastCalledWith(noDb, NOW, [...PAYROLL_CHECKS]);
-  });
-  it("Human resources and Command Chat run hr_check unchanged (empty means all twelve)", async () => {
-    fakes.hr.mockResolvedValue({ ok: true });
-    await (await toolsOn("outbound-sales")).run("hr_check", {});
+    await (await toolsOn("sales")).run("hr_check", { checks: ["new_applications", "pay_totals"] });
+    expect(fakes.hr).toHaveBeenLastCalledWith(noDb, NOW, ["new_applications", "pay_totals"]);
+    await (await toolsOn("payments")).run("hr_check", {});
     expect(fakes.hr).toHaveBeenLastCalledWith(noDb, NOW, []);
     await (await toolsOn("command")).run("hr_check", { checks: ["zero_pay"] });
     expect(fakes.hr).toHaveBeenLastCalledWith(noDb, NOW, ["zero_pay"]);
+  });
+});
+
+describe("the limit machinery, kept for later (not used by any board today)", () => {
+  it("a page list without schedule leaves out the schedule tools and answers plainly", () => {
+    const pages = PAGES.filter((page) => page !== "schedule" && page !== "hiring");
+    const defs = [{ name: "schedule_for_day", input_schema: {} }, { name: "text_customer", input_schema: {} },
+      { name: "hr_check", input_schema: { properties: { checks: { items: { enum: [] } } } } }];
+    const kept = toolsForBoard(defs, pages);
+    expect(kept.map((tool) => tool.name)).toEqual(["text_customer", "hr_check"]);
+    expect((kept[1]!.input_schema as { properties: { checks: { items: { enum: string[] } } } }).properties.checks.items.enum).toEqual([...PAYROLL_CHECKS]);
+    expect(notOnBoard("schedule_for_day", pages).error).toMatch(/^Schedule and team availability isn't available on this board\./);
   });
 });
 

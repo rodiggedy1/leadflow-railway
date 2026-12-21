@@ -188,11 +188,9 @@ describe("the call_person and find_team_member tools (every teammate has them)",
       place: async () => { throw new Error("invented"); } })).toBe(false);
     warn.mockRestore();
   });
-  // Owner-approved 2026-12-21 (./maya/pageAccess): the same actions everywhere; read tools follow the board's pages.
-  it("Maya in Command Chat has the same tools as every board teammate, apart from read tools for pages their board doesn't read", async () => {
+  it("Maya in Command Chat has the same tools as every board teammate", async () => {
     const mine = await createMayaTools(fakeDb(), { ...message, channel: "command" }, { nowMs: () => NOW, teammate: MAYA_TEAMMATE });
-    const pageReads = ["schedule_for_day", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "metrics_report"];
-    expect(mine.definitions.map((tool) => tool.name).filter((name) => !pageReads.includes(name))).toEqual((await tools()).definitions.map((tool) => tool.name));
+    expect(mine.definitions.map((tool) => tool.name)).toEqual((await tools()).definitions.map((tool) => tool.name));
   });
   it("find_team_member reads active cleaners by name (name, phone, language)", async () => {
     const rows = [{ name: "Casey Lark", phone: "+15555550142", language: "en" }];

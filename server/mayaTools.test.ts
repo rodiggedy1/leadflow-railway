@@ -242,10 +242,8 @@ describe("a board teammate's tools: the same as Maya's, under their own name", (
     expect(teammateIdentity({ name: "Maya", channel: "same-day-operations" })).toEqual({ actor: { ...MAYA_ACTOR }, sourcePrefix: "maya-chat:" });
     expect(teammateIdentity({ name: "Rafael", channel: "sales" })).toEqual({ actor: { id: "rafael-ai", name: "Rafael" }, sourcePrefix: "board-ai:rafael:" });
   });
-  // Owner-approved 2026-12-21 (./maya/pageAccess): the same actions as Maya; read tools only for the Sales board's pages.
-  it("has Maya's tools, without the read tools for pages the Sales board doesn't read", async () => {
-    const off = ["schedule_for_day", "team_availability", "payments_check", "quality_check", "hr_check", "ratings"];
-    expect((await rafaelTools()).definitions.map((tool) => tool.name)).toEqual((await tools()).definitions.map((tool) => tool.name).filter((name) => !off.includes(name)));
+  it("has exactly Maya's tools", async () => {
+    expect((await rafaelTools()).definitions.map((tool) => tool.name)).toEqual((await tools()).definitions.map((tool) => tool.name));
   });
   it("texts a customer as themself", async () => {
     const { run } = await rafaelTools();
