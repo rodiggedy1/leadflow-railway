@@ -14,7 +14,7 @@ vi.mock("./sms/appendCsOutboundMessage", () => ({ appendCsOutboundMessage: vi.fn
 vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
 import { answerAsMaya, type MayaClient, type MayaDeps } from "./maya/chat";
-import { answerMeetingCall, createMeetingPass, doingItText, MEETING_TOOL_NAME, meetingMembers, relayToAgent } from "./maya/meeting";
+import { answerMeetingCall, createMeetingPass, doingItText, MEETING_DO_TOOL_NAME, MEETING_TOOL_NAME, meetingMembers, relayToAgent } from "./maya/meeting";
 
 const url = process.env.AGENT_PLANS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -123,13 +123,13 @@ run("morning meeting talk-back on a real local TiDB", () => {
   });
 
   // Owner-approved 2026-12-21: "have it respond first go quiet and then do the thing".
-  it("an instruction (do_it): the meeting hears back at once, and the work is still done and posted on the board", async () => {
+  it("an instruction (do_on_my_board): the meeting hears back at once, and the work is still done and posted on the board", async () => {
     const pass = createMeetingPass("Jo Park", meetingMembers(agents(), ["outbound-sales:Amara"]), NOW);
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     script.push(said("Done: texted the customer."));
     const slow = { answer: async (id: number) => { await held; await answerAsMaya(db, id, chatDeps); }, broadcast: vi.fn() };
-    const message = { type: "tool-calls", toolCallList: [{ id: "d1", name: MEETING_TOOL_NAME, parameters: { request: "yes, text her", do_it: true } }] };
+    const message = { type: "tool-calls", toolCallList: [{ id: "d1", name: MEETING_DO_TOOL_NAME, parameters: { request: "yes, text her" } }] };
     const result = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Amara", message }, async () => db as any, slow, NOW);
     expect(result).toEqual({ results: [{ toolCallId: "d1", result: doingItText(pass.members[0]) }] });
     expect((await messages()).some((row) => row.body === "@Amara yes, text her")).toBe(true);

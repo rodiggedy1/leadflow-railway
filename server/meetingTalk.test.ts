@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   attachedPdfNames, doingItText,
-  addressedMember, answerMeetingCall, buildMeetingSquad, createMeetingPass, endMeetingPass, MEETING_MAX_SECONDS, MEETING_MOVE_TOOL_NAME, MEETING_TOOL_NAME,
+  addressedMember, answerMeetingCall, buildMeetingSquad, createMeetingPass, endMeetingPass, MEETING_DO_LINE, MEETING_DO_TOOL_NAME, MEETING_MAX_SECONDS, MEETING_MOVE_TOOL_NAME, MEETING_TOOL_NAME,
   meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, readToolCalls, spokenText, typedMove, updateText, usePass, type MeetingMember,
 } from "./maya/meeting";
 import { AGENT_VOICES } from "./maya/morning";
@@ -92,7 +92,7 @@ describe("the call's voices", () => {
     // They know their board (owner, 2026-12-20: "they should say I posted it in the sales board").
     expect(prompt).toContain("Your board is the Human resources board: your morning update is posted there, with the full write-up as a PDF");
     expect(prompt).toContain("give the gist and say the full detail is on the Human resources board");
-    expect(prompt).toContain(`If Jo Park asks you to post or share something on a board (yours or another), call ${MEETING_TOOL_NAME}`);
+    expect(prompt).toContain(`If Jo Park asks you to post or share something on a board (yours or another), call ${MEETING_DO_TOOL_NAME}`);
   });
 
   it("an answer with a PDF attached says so (the voice tells them where the full detail is)", () => {
@@ -124,15 +124,14 @@ describe("the call's voices", () => {
 describe("the call's requests", () => {
   it("reads both shapes Vapi sends; anything else is ignored", () => {
     expect(readToolCalls({ type: "tool-calls", toolCallList: [{ id: "c1", name: MEETING_TOOL_NAME, parameters: { request: "check payroll" } }] }))
-      .toEqual([{ id: "c1", name: MEETING_TOOL_NAME, request: "check payroll", to: "", doIt: false }]);
+      .toEqual([{ id: "c1", name: MEETING_TOOL_NAME, request: "check payroll", to: "" }]);
     expect(readToolCalls({ type: "tool-calls", toolCalls: [{ id: "c2", function: { name: MEETING_TOOL_NAME, arguments: "{\"request\":\"who applied?\"}" } }] }))
-      .toEqual([{ id: "c2", name: MEETING_TOOL_NAME, request: "who applied?", to: "", doIt: false }]);
+      .toEqual([{ id: "c2", name: MEETING_TOOL_NAME, request: "who applied?", to: "" }]);
     expect(readToolCalls({ type: "tool-calls", toolCalls: [{ id: "c3", function: { name: MEETING_MOVE_TOOL_NAME, arguments: "{\"to\":\"Diego\"}" } }] }))
-      .toEqual([{ id: "c3", name: MEETING_MOVE_TOOL_NAME, request: "", to: "Diego", doIt: false }]);
-    // Owner-approved 2026-12-21: an instruction or a yes is marked do_it, so the voice replies at once.
-    expect(readToolCalls({ type: "tool-calls", toolCallList: [{ id: "c4", name: MEETING_TOOL_NAME, parameters: { request: "yes, text her", do_it: true } }] }))
-      .toEqual([{ id: "c4", name: MEETING_TOOL_NAME, request: "yes, text her", to: "", doIt: true }]);
-    expect(readToolCalls({ type: "tool-calls", toolCallList: [{ id: "c5", name: MEETING_TOOL_NAME, parameters: { request: "x", do_it: "true" } }] })[0].doIt).toBe(false);
+      .toEqual([{ id: "c3", name: MEETING_MOVE_TOOL_NAME, request: "", to: "Diego" }]);
+    // Owner-approved 2026-12-21: an instruction or a yes has its own tool.
+    expect(readToolCalls({ type: "tool-calls", toolCallList: [{ id: "c4", name: MEETING_DO_TOOL_NAME, parameters: { request: "yes, text her" } }] }))
+      .toEqual([{ id: "c4", name: MEETING_DO_TOOL_NAME, request: "yes, text her", to: "" }]);
     expect(readToolCalls({ type: "end-of-call-report" })).toEqual([]);
     expect(readToolCalls(null)).toEqual([]);
   });
@@ -233,7 +232,7 @@ describe("updates keep playing with the mic on", () => {
   it("every voice can move the meeting (move_meeting, silent) and knows its update plays from the recording", () => {
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
     for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
-      const tool = member.assistant.model.tools[1];
+      const tool = member.assistant.model.tools.find((one: any) => one.function.name === MEETING_MOVE_TOOL_NAME);
       expect(tool.function.name).toBe(MEETING_MOVE_TOOL_NAME);
       expect(tool.messages).toEqual([]);
       expect(tool.server.url).toBe(member.assistant.model.tools[0].server.url);
@@ -243,7 +242,7 @@ describe("updates keep playing with the mic on", () => {
       const prompt = member.assistant.model.messages[0].content as string;
       expect(prompt).toContain("Your morning update plays from your recording when Jo Park calls on you; live, you are here for follow-ups. Never ask in general what Jo Park needs or how you can help.");
       expect(prompt).toContain('offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?"');
-      expect(prompt).toContain("When Jo Park says yes, call ask_on_my_board with their yes and what it's for. Never do it without their yes");
+      expect(prompt).toContain("When Jo Park says yes, call do_on_my_board with their yes and what it's for. Never do it without their yes");
       expect(prompt).toContain("When Jo Park hands the floor to someone or moves the meeting along, in whatever words, call move_meeting and say nothing at all");
       expect(prompt).toContain('A "Meeting note" says whose recorded update is playing');
       expect(prompt).not.toContain("only moving the meeting along");
@@ -378,18 +377,27 @@ describe("the meeting hears the answer, replies first, then goes quiet", () => {
   const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
   const squad = buildMeetingSquad(pass, "https://quote.example.invalid") as any;
 
-  it("an instruction or a yes is marked do_it; the voice replies at once and then says nothing more", () => {
+  it("an instruction or a yes has its own tool: the owner's line is said at once (no \"One moment\") and the call doesn't wait", () => {
+    expect(MEETING_DO_LINE).toBe("Okay, I'll take care of it. Let me know if you need anything else.");
     for (const member of squad.members) {
-      const tool = member.assistant.model.tools[0];
-      expect(tool.function.parameters.properties.do_it.type).toBe("boolean");
-      expect(tool.function.parameters.required).toEqual(["request"]);
-      expect(tool.messages[0]).toEqual({ type: "request-start", content: "One moment." });
+      const [ask, doIt, move] = member.assistant.model.tools;
+      expect(ask.function.name).toBe(MEETING_TOOL_NAME);
+      expect(ask.function.parameters).toEqual({ type: "object", properties: { request: expect.any(Object) }, required: ["request"] });
+      expect(ask.messages[0]).toEqual({ type: "request-start", content: "One moment." });
+      expect(doIt.function.name).toBe(MEETING_DO_TOOL_NAME);
+      expect(doIt.function.parameters.required).toEqual(["request"]);
+      expect(doIt.messages).toEqual([{ type: "request-start", content: MEETING_DO_LINE }]);
+      expect(JSON.stringify(doIt)).not.toContain("One moment");
+      expect(doIt.server.url).toBe(ask.server.url);
+      expect(move.function.name).toBe(MEETING_MOVE_TOOL_NAME);
       const prompt = member.assistant.model.messages[0].content as string;
-      expect(prompt).toContain('When Jo Park gives an instruction or says yes to something to do (not a question), call ask_on_my_board with do_it true');
-      expect(prompt).toContain('"Okay, I\'ll take care of it. Let me know if you need anything else.", and say nothing more until Jo Park speaks to you again.');
+      expect(prompt).toContain("- For any question about work (your update, customers, bookings, the team, anything to check or find out), call ask_on_my_board");
+      expect(prompt).toContain(`When Jo Park gives an instruction or says yes to something to do (not a question), call do_on_my_board with their words and what it's for. It says "${MEETING_DO_LINE}" for you`);
+      expect(prompt).toContain("say nothing more until Jo Park speaks to you again.");
+      expect(prompt).not.toContain("do_it");
       expect(prompt).toContain('A "Meeting note" can also say a recorded update has finished, with the question it ended on: Jo Park\'s next words are the answer, for that teammate');
     }
-    expect(doingItText({ place: "the Payroll board" })).toContain("it's being done on the Payroll board now, and the result will be posted there");
+    expect(doingItText({ place: "the Payroll board" })).toBe(`Passed on: it's being done on the Payroll board now, and the result will be posted there. "${MEETING_DO_LINE}" has been said already: say nothing.`);
   });
 
   it("the screen tells the call the update's last question when it ends, and a teammate handed the call answers at once", () => {

@@ -32,6 +32,11 @@ export const MEETING_MAX_SECONDS = 20 * 60;
 export const MEETING_ANSWER_WAIT_MS = 200_000;
 export const MEETING_TOOL_TIMEOUT_SECONDS = 240;
 export const MEETING_TOOL_NAME = "ask_on_my_board";
+/** An instruction or a yes (owner-approved 2026-12-21, "have it respond first, go quiet and then do the thing"): its own
+ *  tool, so the line is said the moment it starts and the call never waits for the work, which is done on the board. */
+export const MEETING_DO_TOOL_NAME = "do_on_my_board";
+/** The owner's words (2026-12-21): the whole reply to an instruction, with no "One moment" before it. */
+export const MEETING_DO_LINE = "Okay, I'll take care of it. Let me know if you need anything else.";
 export const MEETING_ROUTE = "/api/vapi/meeting";
 /** ElevenLabs' fastest model for live talk: the voices start speaking sooner (owner, 2026-12-20). */
 export const MEETING_VOICE_MODEL = "eleven_flash_v2_5";
@@ -171,12 +176,12 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `Your board is ${boardName(member)}: your morning update is posted there, with the full write-up as a PDF, and so are your answers here. Say so when it helps, for example "it's on ${boardName(member)}". "The board" on its own means yours, or the one being talked about.`,
     `This morning you gave this update:\n${sayDatesAndTimes(member.update)}`,
     `How to answer:`,
-    `- For any question or request about work (your update, customers, bookings, the team, anything to check, find out or do), call ${MEETING_TOOL_NAME} with ${pass.person}'s words, then say what it returns, in your own words, short and natural for speech. Do not answer work questions from memory, and do not say you did something unless the result says so.`,
+    `- For any question about work (your update, customers, bookings, the team, anything to check or find out), call ${MEETING_TOOL_NAME} with ${pass.person}'s words, then say what it returns, in your own words, short and natural for speech. Do not answer work questions from memory, and do not say you did something unless the result says so.`,
     `- Your morning update plays from your recording when ${pass.person} calls on you; live, you are here for follow-ups. Never ask in general what ${pass.person} needs or how you can help.`,
     // Owner-approved 2026-12-20: "they should at least offer something if it's within their capability".
-    `- When you talk about a problem you could fix with your tools on your board, offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?". Answers from your board often end with such an offer: say it. When ${pass.person} says yes, call ${MEETING_TOOL_NAME} with their yes and what it's for. Never do it without their yes, and don't offer again what they turned down.`,
+    `- When you talk about a problem you could fix with your tools on your board, offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?". Answers from your board often end with such an offer: say it. When ${pass.person} says yes, call ${MEETING_DO_TOOL_NAME} with their yes and what it's for. Never do it without their yes, and don't offer again what they turned down.`,
     // Owner-approved 2026-12-21: "respond first, go quiet and then do the thing" (not "do the thing and then say ok done").
-    `- When ${pass.person} gives an instruction or says yes to something to do (not a question), call ${MEETING_TOOL_NAME} with do_it true: it's done on your board while the meeting goes on. Then say one short line, for example "Okay, I'll take care of it. Let me know if you need anything else.", and say nothing more until ${pass.person} speaks to you again.`,
+    `- When ${pass.person} gives an instruction or says yes to something to do (not a question), call ${MEETING_DO_TOOL_NAME} with their words and what it's for. It says "${MEETING_DO_LINE}" for you and it's done on your board while the meeting goes on: say nothing more until ${pass.person} speaks to you again.`,
     `- When ${pass.person} hands the floor to someone or moves the meeting along, in whatever words, call ${MEETING_MOVE_TOOL_NAME} and say nothing at all: the recording plays by itself.`,
     // Owner-approved 2026-12-20 ("when i call people they start with morning rohan instead of knowing it is their turn"):
     // calling on someone is always move_meeting, never a transfer; no greetings; carry_on never when a name is called.
@@ -193,7 +198,7 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- Say dates and times the way people say them out loud ("December 19th", "Tuesday the 22nd", "8:30 in the morning", "2 in the afternoon"), never short month names like "Dec", 24-hour times like "14:00" or dates written in numbers.`,
     `- If ${pass.person} cuts in, stop and listen; don't go back to what you were saying unless they ask. If an answer comes back after the conversation has moved on, give it in one short sentence, or leave it out if it no longer matters.`,
     `- Never read out links, IDs or long lists; give the gist and say the full detail is on ${boardName(member)} (in a PDF when the answer says one is attached).`,
-    `- If ${pass.person} asks you to post or share something on a board (yours or another), call ${MEETING_TOOL_NAME} with their words: you can post on any board from there.`,
+    `- If ${pass.person} asks you to post or share something on a board (yours or another), call ${MEETING_DO_TOOL_NAME} with their words: you can post on any board from there.`,
     `- The team's recorded morning updates may be playing in the room. If what you hear is one of those updates (someone giving their morning update) and not ${pass.person} talking to you, don't answer it.`,
   ].join("\n");
 }
@@ -216,16 +221,23 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
               function: {
                 name: MEETING_TOOL_NAME,
                 description: `Pass ${pass.person}'s question or request to you on your board, where you have all your records and tools. Returns your answer.`,
-                parameters: { type: "object", properties: {
-                  request: { type: "string", description: `${pass.person}'s question or request, in their words.` },
-                  do_it: { type: "boolean", description: `true for an instruction or a yes to something to do (not a question): it's done on your board while the meeting goes on, and you reply at once.` },
-                }, required: ["request"] },
+                parameters: { type: "object", properties: { request: { type: "string", description: `${pass.person}'s question or request, in their words.` } }, required: ["request"] },
               },
               messages: [
                 { type: "request-start", content: "One moment." },
                 { type: "request-response-delayed", timingMilliseconds: 20_000, content: "Still on it." },
               ],
               server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },
+            }, {
+              type: "function",
+              function: {
+                name: MEETING_DO_TOOL_NAME,
+                description: `${pass.person} gave you an instruction or said yes to something to do (not a question): it's done on your board, where you have all your records and tools, and the result is posted there. "${MEETING_DO_LINE}" is said as it starts.`,
+                parameters: { type: "object", properties: { request: { type: "string", description: `What ${pass.person} wants done, in their words, and what a yes is for.` } }, required: ["request"] },
+              },
+              // The whole reply, said at once (no "One moment"); the call doesn't wait for the work.
+              messages: [{ type: "request-start", content: MEETING_DO_LINE }],
+              server: { url, timeoutSeconds: 20 },
             }, {
               type: "function",
               function: { name: MEETING_MOVE_TOOL_NAME, description: moveDescription(pass), parameters: moveParameters(pass) },
@@ -281,7 +293,7 @@ async function threadFor(db: Db, member: MeetingMember): Promise<number | null> 
 
 /** Posts the request as the person, has the teammate answer it as in chat, and returns their answer. */
 /** doIt (owner-approved 2026-12-21, "respond first, go quiet and then do the thing"): an instruction or a yes is posted and
- *  done on the board as usual, but the call doesn't wait for it: the voice replies at once and the result goes on the board. */
+ *  done on the board as usual, but the call doesn't wait for it: the line was already said and the result goes on the board. */
 export async function relayToAgent(db: Db, pass: MeetingPass, member: MeetingMember, text: string, deps: RelayDeps, options: { doIt?: boolean } = {}): Promise<string> {
   const request = text.trim().slice(0, 3500);
   if (!request) return "I didn't catch that.";
@@ -408,7 +420,7 @@ export function spokenText(body: string): string {
 
 // ── The call's requests (POST /api/vapi/meeting) ─────────────────────────────────────────────────────────────────────
 
-export type ToolCall = { id: string; name: string; request: string; to: string; doIt: boolean };
+export type ToolCall = { id: string; name: string; request: string; to: string };
 
 /** Both shapes Vapi sends ({id, name, parameters} and {id, function: {name, arguments}}), as vapiWebhook.ts reads them. */
 export function readToolCalls(message: unknown): ToolCall[] {
@@ -422,8 +434,8 @@ export function readToolCalls(message: unknown): ToolCall[] {
     const name = typeof item.name === "string" ? item.name : typeof item.function?.name === "string" ? item.function.name : "";
     let args: unknown = item.parameters ?? item.arguments ?? item.function?.arguments ?? {};
     if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = {}; } }
-    const { request, to, do_it: doIt } = (args ?? {}) as { request?: unknown; to?: unknown; do_it?: unknown };
-    return [{ id, name, request: typeof request === "string" ? request : "", to: typeof to === "string" ? to : "", doIt: doIt === true }];
+    const { request, to } = (args ?? {}) as { request?: unknown; to?: unknown };
+    return [{ id, name, request: typeof request === "string" ? request : "", to: typeof to === "string" ? to : "" }];
   });
 }
 
@@ -438,16 +450,16 @@ export async function answerMeetingCall(input: { pass: unknown; agent: unknown; 
     if (!pass || !member) { results.push({ toolCallId: call.id, result: "This meeting has ended. Ask them to start the meeting again." }); continue; }
     // The meeting screen plays the recording (it gets the same call); nothing to do here.
     if (call.name === MEETING_MOVE_TOOL_NAME) { results.push({ toolCallId: call.id, result: MOVE_DONE }); continue; }
-    if (call.name !== MEETING_TOOL_NAME) { results.push({ toolCallId: call.id, result: "That isn't available here." }); continue; }
+    if (call.name !== MEETING_TOOL_NAME && call.name !== MEETING_DO_TOOL_NAME) { results.push({ toolCallId: call.id, result: "That isn't available here." }); continue; }
     const db = await getDb();
     if (!db) { results.push({ toolCallId: call.id, result: "The records aren't available right now." }); continue; }
-    results.push({ toolCallId: call.id, result: await relayToAgent(db, pass, member, call.request, deps, { doIt: call.doIt }) });
+    results.push({ toolCallId: call.id, result: await relayToAgent(db, pass, member, call.request, deps, { doIt: call.name === MEETING_DO_TOOL_NAME }) });
   }
   return { results };
 }
 
 export function doingItText(member: Pick<MeetingMember, "place">): string {
-  return `Passed on: it's being done on ${boardName(member)} now, and the result will be posted there. Say one short line, for example "Okay, I'll take care of it. Let me know if you need anything else.", then nothing more.`;
+  return `Passed on: it's being done on ${boardName(member)} now, and the result will be posted there. "${MEETING_DO_LINE}" has been said already: say nothing.`;
 }
 
 export const MOVE_DONE = "Done: the meeting screen is playing it now. Say nothing.";
