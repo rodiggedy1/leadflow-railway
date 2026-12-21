@@ -165,17 +165,19 @@ describe("board page", async () => {
     expect(boardTeam("same-day-operations").map((member) => member.name)).toEqual(["Maya", "Felix", "Mabel"]);
     expect(boardTeam("payments").map((member) => member.role)).toContain("Accountant");
     expect(boardTeam("command")).toEqual([]);
-    expect(boardTeam("outbound-sales").map(({ name, role }) => `${name}: ${role}`)).toEqual(["Amara: Hiring", "Diego: Payroll"]);
+    // Owner, 2026-12-21: Maya sits on every board as its manager, after the board's own team.
+    expect(boardTeam("outbound-sales").map(({ name, role }) => `${name}: ${role}`)).toEqual(["Amara: Hiring", "Diego: Payroll", "Maya: Manager"]);
     const teams = keys.map((key) => boardTeam(key).map((member) => member.name).sort().join(","));
     expect(new Set(teams).size).toBe(keys.length);
     for (const key of keys) {
       const team = boardTeam(key);
       // Outbound Sales became Human resources with two agents (owner-approved 2026-12-20).
-      const size = key === "outbound-sales" ? 2 : 3;
+      const size = key === "same-day-operations" || key === "outbound-sales" ? 3 : 4;
       expect(team, key).toHaveLength(size);
       expect(new Set(team.map((member) => member.name)).size, key).toBe(size);
       for (const member of team) expect(member.photo, `${key} ${member.name}`).toBeTruthy();
-      if (key !== "same-day-operations") for (const name of ["Maya", "Felix", "Mabel"]) expect(team.map((member) => member.name), key).not.toContain(name);
+      if (key !== "same-day-operations") for (const name of ["Felix", "Mabel"]) expect(team.map((member) => member.name), key).not.toContain(name);
+      if (key !== "same-day-operations") expect(team.at(-1)?.name, key).toBe("Maya");
     }
     // The same person always has the same picture.
     const photoByName = new Map<string, string>();

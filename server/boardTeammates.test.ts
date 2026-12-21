@@ -20,13 +20,15 @@ describe("who is on each board", () => {
   it("every board has its three teammates, and the board pages show exactly the same ones", () => {
     expect(Object.keys(BOARD_TEAM_ROSTER).sort()).toEqual([...BOARD_ROOM_KEYS].sort());
     for (const key of BOARD_ROOM_KEYS) {
-      expect(boardTeammates(key)).toHaveLength(key === "outbound-sales" ? 2 : 3);
+      // Owner, 2026-12-21: Maya sits on every board as its manager, after the board's own team.
+      expect(boardTeammates(key)).toHaveLength(key === "same-day-operations" || key === "outbound-sales" ? 3 : 4);
+      if (key !== "same-day-operations") expect(boardTeammates(key).at(-1)).toEqual({ name: "Maya", role: "Manager" });
       expect(boardTeam(key).map(({ name, role }) => ({ name, role }))).toEqual(boardTeammates(key).map(({ name, role }) => ({ name, role })));
       expect(BOARD_TEAMS[key].every((member) => member.photo)).toBe(true);
     }
-    expect(names(boardChatTeammates("sales"))).toEqual(["Rafael", "Scarlett", "Bloom"]);
+    expect(names(boardChatTeammates("sales"))).toEqual(["Rafael", "Scarlett", "Bloom", "Maya"]);
     // Outbound Sales became Human resources (owner-approved 2026-12-20): two agents, hiring and payroll.
-    expect(BOARD_TEAM_ROSTER["outbound-sales"]).toEqual({ label: "Human resources", team: [{ name: "Amara", role: "Hiring" }, { name: "Diego", role: "Payroll" }] });
+    expect(BOARD_TEAM_ROSTER["outbound-sales"]).toEqual({ label: "Human resources", team: [{ name: "Amara", role: "Hiring" }, { name: "Diego", role: "Payroll" }, { name: "Maya", role: "Manager" }] });
     expect(boardChatTeammates("outbound-sales")[1]).toEqual({ name: "Diego", role: "Payroll", channel: "outbound-sales", place: "the Human resources board" });
     expect(boardChatTeammates("sales")[0]).toEqual({ name: "Rafael", role: "Sales lead", channel: "sales", place: "the Sales board" });
     expect(boardChatTeammates("command")).toEqual([]);
@@ -45,8 +47,9 @@ describe("who answers on a board", () => {
     expect(names(teammatesToAnswer(row({ body: "and Friday?", threadParentId: 3 }), { threadParent: row({ id: 3 }), previousInThread: ai("Rafael") }))).toEqual(["Rafael"]);
     expect(names(teammatesToAnswer(row({ body: "ok", threadParentId: 5 }), { threadParent: ai("Scarlett"), previousInThread: row({ id: 8, authorName: "Ana" }) }))).toEqual(["Scarlett"]);
   });
-  it("only the teammates of that board: Maya and other boards' teammates don't answer there", () => {
-    expect(teammatesToAnswer(row({ body: "@Maya hi" }), {})).toEqual([]);
+  it("only the teammates of that board (Maya, the manager, is on every board); other boards' teammates don't answer there", () => {
+    expect(names(teammatesToAnswer(row({ body: "@Maya hi" }), {}))).toEqual(["Maya"]);
+    expect(teammatesToAnswer(row({ body: "@Maya hi" }), {})[0]?.role).toBe("Manager");
     expect(teammatesToAnswer(row({ body: "@Felix hi" }), {})).toEqual([]);
     expect(names(teammatesToAnswer(row({ channel: "same-day-operations", body: "@Maya @Felix hi" }), {}))).toEqual(["Maya", "Felix"]);
     expect(teammatesToAnswer(row({ body: "ok", replyToId: 5 }), { repliedTo: ai("Felix") })).toEqual([]);
@@ -89,6 +92,18 @@ describe("what they're told and how they answer", () => {
     expect(MAYA_INSTRUCTIONS).toContain("Do it only once they say yes (a yes to your offer counts as being told to).");
     expect(lines[lines.length - 1]).toBe("Your voice: Confident and quick.");
     expect(text).not.toMatch(/\bMaya\b/);
+  });
+  it("Maya on a board she manages is told so, with that board's teammates; on Same day operations she isn't", () => {
+    // Owner, 2026-12-21 ("Maya just being on every board sort of like the manager").
+    const maya = boardChatTeammates("schedule").find((mate) => mate.name === "Maya")!;
+    const lines = teammateInstructions(maya, { role: "customer care", voice: "Warm." }).split("\n");
+    expect(lines[0]).toBe("You are Maya, an AI teammate at Maids in Black, a home cleaning company. You handle customer care.");
+    expect(lines[1]).toContain("You are on the Schedule board");
+    expect(lines[2]).toBe("You are also the manager on this board: you oversee the work of its AI teammates (Grant, Kai, Sofia) and can be asked about anything on it.");
+    expect(lines.slice(3, -1)).toEqual(MAYA_INSTRUCTIONS.split("\n").slice(2, -1));
+    const sameDay = boardChatTeammates("same-day-operations").find((mate) => mate.name === "Maya")!;
+    expect(teammateInstructions(sameDay, { role: "customer care", voice: "Warm." })).not.toContain("manager on this board");
+    expect(teammateInstructions(rafael, null)).not.toContain("manager on this board");
   });
   it("without a written persona: their board job and a plain friendly voice", () => {
     const text = teammateInstructions(boardChatTeammates("payments")[0], null);

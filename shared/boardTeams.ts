@@ -8,17 +8,25 @@ export type BoardTeammate = { name: string; role: string };
 const mate = (name: string, role: string): BoardTeammate => ({ name, role });
 
 /** Board key (its chat channel) → its name and its AI teammates (three, or two on Human resources), in the owner's order. */
+/**
+ * Owner, 2026-12-21 ("Maya just being on every board sort of like the manager" ... "let's do step 1"): Maya sits on every
+ * board as its manager, after the board's own team (so the board's lead stays first). She is already on Same day
+ * operations as customer success.
+ */
+export const MANAGER_ROLE = "Manager";
+const MANAGER = mate("Maya", MANAGER_ROLE);
+
 export const BOARD_TEAM_ROSTER: Record<string, { label: string; team: readonly BoardTeammate[] }> = {
-  "announcements": { label: "Announcements", team: [mate("Vivian", "Company updates"), mate("Desmond", "Operations news"), mate("Leela", "Team news")] },
+  "announcements": { label: "Announcements", team: [mate("Vivian", "Company updates"), mate("Desmond", "Operations news"), mate("Leela", "Team news"), MANAGER] },
   "same-day-operations": { label: "Same day operations", team: [mate("Maya", "Customer success"), mate("Felix", "Operations"), mate("Mabel", "Invoicing")] },
-  "sales": { label: "Sales", team: [mate("Rafael", "Sales lead"), mate("Scarlett", "Marketing"), mate("Bloom", "New inquiries")] },
-  "renewals": { label: "Renewals", team: [mate("Marcus", "Customer success"), mate("Diego", "Renewal offers"), mate("Zuri", "Win-back ideas")] },
-  "payments": { label: "Payments", team: [mate("Elena", "Finance lead"), mate("Arjun", "Accountant"), mate("Sofia", "Payment reports")] },
-  "schedule": { label: "Schedule", team: [mate("Grant", "Scheduling lead"), mate("Kai", "Route planning"), mate("Sofia", "Schedule numbers")] },
+  "sales": { label: "Sales", team: [mate("Rafael", "Sales lead"), mate("Scarlett", "Marketing"), mate("Bloom", "New inquiries"), MANAGER] },
+  "renewals": { label: "Renewals", team: [mate("Marcus", "Customer success"), mate("Diego", "Renewal offers"), mate("Zuri", "Win-back ideas"), MANAGER] },
+  "payments": { label: "Payments", team: [mate("Elena", "Finance lead"), mate("Arjun", "Accountant"), mate("Sofia", "Payment reports"), MANAGER] },
+  "schedule": { label: "Schedule", team: [mate("Grant", "Scheduling lead"), mate("Kai", "Route planning"), mate("Sofia", "Schedule numbers"), MANAGER] },
   // Owner, 2026-12-20: "change outbound sales to human resources - and make it about hiring and payroll and that will be
   // two agents" (same key and address, so the board keeps its history).
-  "outbound-sales": { label: "Human resources", team: [mate("Amara", "Hiring"), mate("Diego", "Payroll")] },
-  "office": { label: "Quality control", team: [mate("Nia", "Quality lead"), mate("Leela", "Customer complaints"), mate("Desmond", "Team standards")] },
+  "outbound-sales": { label: "Human resources", team: [mate("Amara", "Hiring"), mate("Diego", "Payroll"), MANAGER] },
+  "office": { label: "Quality control", team: [mate("Nia", "Quality lead"), mate("Leela", "Customer complaints"), mate("Desmond", "Team standards"), MANAGER] },
 };
 
 /** The AI teammates who answer on a board's chat (none for an unknown channel; Command Chat has Maya, see server/maya). */

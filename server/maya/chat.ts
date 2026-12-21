@@ -18,7 +18,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { and, asc, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { agents, opsChatMessages } from "../../drizzle/schema";
-import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
+import { BOARD_TEAM_ROSTER, MANAGER_ROLE } from "../../shared/boardTeams";
 import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan, type AgentPlan } from "./plans";
 import type { CardPick } from "./meetingCards";
 import type { AgentTimer } from "./timers";
@@ -197,12 +197,20 @@ export const MAYA_INSTRUCTIONS = [
  * "maya's skills as a baseline"). Maya in Command Chat keeps her instructions word for word. `persona` is the teammate's
  * job and voice where one was written (AGENT_PERSONAS in server/boardAgentLines.ts); otherwise their job on the board.
  */
+/** Maya on a board she manages (owner, 2026-12-21): one sentence saying so, naming that board's own AI teammates. */
+function managerLine(teammate: Teammate): string[] {
+  if (teammate.role !== MANAGER_ROLE) return [];
+  const others = boardChatTeammates(teammate.channel).filter((mate) => mate.name !== teammate.name).map((mate) => mate.name);
+  return [`You are also the manager on this board: you oversee the work of its AI teammates${others.length ? ` (${others.join(", ")})` : ""} and can be asked about anything on it.`];
+}
+
 export function teammateInstructions(teammate: Teammate, persona?: { role: string; voice: string } | null): string {
   if (teammate.name === MAYA_NAME && teammate.channel === COMMAND) return MAYA_INSTRUCTIONS;
   const shared = MAYA_INSTRUCTIONS.split("\n").slice(2, -1);
   return [
     `You are ${teammate.name}, an AI teammate at Maids in Black, a home cleaning company. ${persona ? `You handle ${persona.role}.` : `Your job: ${teammate.role}.`}`,
     `You are on ${teammate.place}, one of the office team's group chats. Someone on the team tagged you or replied to you. Answer them the way a sharp, friendly coworker would in a group chat.`,
+    ...managerLine(teammate),
     ...shared,
     `Your voice: ${persona?.voice ?? "Friendly, clear and to the point."}`,
   ].join("\n");

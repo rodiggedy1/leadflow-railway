@@ -23,14 +23,15 @@ describe("1. only an agent on the board posts its cards", () => {
     expect(boardPoster("same-day-operations", MAYA).name).toBe("Maya");
     expect(boardPoster("same-day-operations", MABEL).name).toBe("Mabel");
   });
-  it("every board other than Same day operations: the poster is always one of that board's own team", () => {
+  it("every board other than Same day operations: Felix's and Mabel's cards come from the board's lead; Maya, the manager on every board, keeps hers", () => {
     for (const key of ["announcements", "sales", "renewals", "payments", "schedule", "outbound-sales", "office"]) {
       const team = boardTeam(key).map((member) => member.name);
-      for (const usual of [FELIX, MAYA, MABEL]) {
+      for (const usual of [FELIX, MABEL]) {
         const who = boardPoster(key, usual);
         expect(team).toContain(who.name);
         expect(who.name).toBe(team[0]);
       }
+      expect(boardPoster(key, MAYA).name).toBe("Maya");
     }
   });
   it("Command Chat and the old page keep the usual agent", () => {
