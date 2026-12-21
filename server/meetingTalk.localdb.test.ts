@@ -14,7 +14,7 @@ vi.mock("./sms/appendCsOutboundMessage", () => ({ appendCsOutboundMessage: vi.fn
 vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
 import { answerAsMaya, type MayaClient, type MayaDeps } from "./maya/chat";
-import { answerMeetingCall, createMeetingPass, doingItText, MEETING_DO_TOOL_NAME, MEETING_TOOL_NAME, meetingMembers, relayToAgent } from "./maya/meeting";
+import { answerMeetingCall, createMeetingPass, doingItText, MEETING_DO_LINE, MEETING_DO_TOOL_NAME, MEETING_TOOL_NAME, meetingMembers, relayToAgent } from "./maya/meeting";
 
 const url = process.env.AGENT_PLANS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -78,8 +78,8 @@ run("morning meeting talk-back on a real local TiDB", () => {
     expect(fakes.sendSms).not.toHaveBeenCalled();
   });
 
-  it("through the call: the request for Amara (no update today) goes on her board and her answer is the call's result", async () => {
-    const pass = createMeetingPass("Jo Park", meetingMembers(agents(), ["outbound-sales:Diego", "outbound-sales:Amara"]), NOW);
+  it("through the call: the request for Amara (no update today, on the line) goes on her board and her answer is the call's result", async () => {
+    const pass = createMeetingPass("Jo Park", meetingMembers(agents(), ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
     script.push(said("Three applicants are waiting on an interview."));
     const result = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Amara",
       message: { type: "tool-calls", toolCalls: [{ id: "call-1", function: { name: MEETING_TOOL_NAME, arguments: JSON.stringify({ request: "Who is stuck in hiring?" }) } }] } },
@@ -128,14 +128,33 @@ run("morning meeting talk-back on a real local TiDB", () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     script.push(said("Done: texted the customer."));
-    const slow = { answer: async (id: number) => { await held; await answerAsMaya(db, id, chatDeps); }, broadcast: vi.fn() };
-    const message = { type: "tool-calls", toolCallList: [{ id: "d1", name: MEETING_DO_TOOL_NAME, parameters: { request: "yes, text her" } }] };
+    // The meeting says the owner's line through the call's control address (faked here) once the request is checked.
+    const spoken: unknown[] = [];
+    const floor = { send: async (_url: string, body: Record<string, unknown>) => { spoken.push(body); return { ok: true, status: 200, error: "" }; }, controlWaitMs: 0 };
+    const slow = { answer: async (id: number) => { await held; await answerAsMaya(db, id, chatDeps); }, broadcast: vi.fn(), floor };
+    const message = { type: "tool-calls", call: { id: "call-1", monitor: { controlUrl: "https://invented.vapi.ai/call-1/control" } },
+      toolCallList: [{ id: "d1", name: MEETING_DO_TOOL_NAME, parameters: { request: "yes, text her" } }] };
     const result = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Amara", message }, async () => db as any, slow, NOW);
     expect(result).toEqual({ results: [{ toolCallId: "d1", result: doingItText(pass.members[0]) }] });
+    expect(spoken).toEqual([{ type: "say", content: MEETING_DO_LINE }]);
     expect((await messages()).some((row) => row.body === "@Amara yes, text her")).toBe(true);
     expect((await messages()).some((row) => row.body === "Done: texted the customer.")).toBe(false);
     release();
     await vi.waitFor(async () => { expect((await messages()).some((row) => row.body === "Done: texted the customer.")).toBe(true); });
+    expect(fakes.sendSms).not.toHaveBeenCalled();
+  });
+
+  // Owner-approved 2026-12-21: only the teammate with the floor acts.
+  it("a request from a teammate without the floor: nothing posted on any board, nothing said, nothing done", async () => {
+    const pass = createMeetingPass("Jo Park", meetingMembers(agents(), ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
+    const before = (await messages()).length;
+    const spoken: any[] = [];
+    const floor = { send: async (_url: string, body: Record<string, unknown>) => { spoken.push(body); return { ok: true, status: 200, error: "" }; }, controlWaitMs: 0, confirmMs: 20 };
+    const message = { type: "tool-calls", call: { id: "call-1" }, toolCallList: [{ id: "w1", name: MEETING_DO_TOOL_NAME, parameters: { request: "approve the pay change" } }] };
+    const result = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Diego", message }, async () => db as any, { ...relayDeps, floor }, NOW);
+    expect(result.results[0].result).toContain("Say nothing.");
+    expect((await messages()).length).toBe(before);
+    expect(spoken.filter((one) => one.type === "say")).toEqual([]);
     expect(fakes.sendSms).not.toHaveBeenCalled();
   });
 });

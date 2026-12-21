@@ -7,7 +7,8 @@ import { getDb } from "./db";
 import { ENV } from "./_core/env";
 import { opsChatProcedure, router } from "./_core/trpc";
 import { elevenLabsSpeech, morningToday, voiceFor } from "./maya/morning";
-import { addressedMember, buildMeetingSquad, createMeetingPass, endMeetingPass, liveMoveDecider, liveRelayDeps, meetingFeed, meetingMembers, meetingOrigin, relayToAgent, typedMove, usePass } from "./maya/meeting";
+import { addressedMember, buildMeetingSquad, createMeetingPass, endMeetingPass, liveFloorDeps, liveMoveDecider, liveRelayDeps, meetingFeed, meetingMembers, meetingOrigin, relayToAgent, typedMove, usePass } from "./maya/meeting";
+import { giveFloor } from "./maya/meetingFloor";
 
 export const morningUpdateRouter = router({
   today: opsChatProcedure.query(async () => {
@@ -71,6 +72,14 @@ export const morningUpdateRouter = router({
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
     return { ended: false as const, ...await meetingFeed(db, pass, Date.now()) };
+  }),
+  // A teammate's update started in the meeting (owner-approved 2026-12-21): the server gives them the floor and hands
+  // them the live call itself, then waits for Vapi to show them on the line. ok false: the handover couldn't be confirmed.
+  meetingFloor: opsChatProcedure.input(z.object({ pass: z.string().max(200), key: z.string().max(200) })).mutation(async ({ input }) => {
+    const pass = usePass(input.pass, Date.now());
+    if (!pass) return { ok: false as const, text: null };
+    const result = await giveFloor(pass, input.key, null, liveFloorDeps(pass));
+    return { ok: result.ok, text: result.text };
   }),
   meetingEnd: opsChatProcedure.input(z.object({ pass: z.string().max(200) })).mutation(({ input }) => {
     endMeetingPass(input.pass);

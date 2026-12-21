@@ -49,9 +49,9 @@ function writeHeard(keys: Iterable<string>) {
  * update plays its ElevenLabs clip, falling back to the browser voice if there is no clip or it won't play; "heard"
  * is remembered in this browser so the new-updates count stays right after a reload.
  */
-/** onFinished: an update played to the end (the morning meeting tells the live call; owner-approved 2026-12-21). */
+/** onStarted: an update started playing (the morning meeting gives that teammate the floor; owner-approved 2026-12-21). */
 function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[], cardKeys: string[], initiallyHeard: readonly string[], remember: boolean,
-  onFinished?: (key: string) => void) {
+  onStarted?: (key: string) => void) {
   const [briefingIndex, setBriefingIndex] = useState(0);
   const [activeUpdate, setActiveUpdate] = useState<string | null>(null);
   const [voicePaused, setVoicePaused] = useState(false);
@@ -68,8 +68,8 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
   const levelWatch = useRef<(() => void) | null>(null);
   /** Paused by the meeting (hold), not by hand. */
   const held = useRef(false);
-  const latest = useRef({ sources, order, cardKeys, onFinished });
-  latest.current = { sources, order, cardKeys, onFinished };
+  const latest = useRef({ sources, order, cardKeys, onStarted });
+  latest.current = { sources, order, cardKeys, onStarted };
 
   const setActive = (key: string | null) => { active.current = key; setActiveUpdate(key); };
   const setPaused = (value: boolean) => { paused.current = value; setVoicePaused(value); };
@@ -108,6 +108,7 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
     const text = source?.text;
     if (!text) { setQueue(false); return; }
     setActive(key);
+    latest.current.onStarted?.(key);
     const index = latest.current.cardKeys.indexOf(key);
     if (index >= 0) setBriefingIndex(index);
     const finished = () => {
@@ -116,7 +117,6 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
       setHeard((current) => new Set(current).add(key));
       setActive(null);
       setPaused(false);
-      latest.current.onFinished?.(key);
       if (queueOn.current && queue.current.length) { play(queue.current.shift()!, true); return; }
       setQueue(false);
     };
@@ -251,10 +251,10 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
       ...(opening ? { [opening.key]: { text: opening.text, audio: opening.audio, seconds: opening.seconds } } : {}) }
     : SAMPLE_SOURCES;
   const order = live ? cards.flatMap((card) => (card.voiceKey && card.text ? [card.voiceKey] : [])) : allUpdateKeys();
-  /** An update played to the end: set below, once the meeting's live call exists. */
-  const updateEnded = useRef<(key: string) => void>(() => undefined);
+  /** An update started: set below, once the meeting's live call exists. */
+  const updateStarted = useRef<(key: string) => void>(() => undefined);
   const voice = useBriefingVoice(sources, order, cards.map((card) => card.voiceKey ?? card.key), live ? readHeard() : INITIALLY_HEARD, Boolean(live),
-    (key) => updateEnded.current(key));
+    (key) => updateStarted.current(key));
   const [meeting, setMeeting] = useState<MeetingSession | null>(null);
   /** The open meeting has today's real updates (talking back works), not the prototype's sample. */
   const [meetingLive, setMeetingLive] = useState(false);
@@ -308,7 +308,7 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
     hold: () => voice.hold(),
     onCommand: moveMeeting,
   });
-  updateEnded.current = (key) => talk.finished(key, sources[key]?.text ?? null);
+  updateStarted.current = (key) => talk.started(key);
   const endMeeting = () => { if (live) { voice.stopAll(); talk.end(); } setMeeting(null); };
   const briefing = cards[Math.min(voice.briefingIndex, cards.length - 1)];
   const briefingVoice = briefing.voiceKey && voice.sources[briefing.voiceKey] ? briefing.voiceKey : null;

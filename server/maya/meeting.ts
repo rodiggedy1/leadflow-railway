@@ -23,6 +23,7 @@ import { MORNING_VOICE_SPEED, voiceFor, type MorningReport } from "./morning";
 import { sayDatesAndTimes } from "../../shared/morningVoice";
 import { buildCards, cleanCardPicks, type CardPick, type MeetingCard } from "./meetingCards";
 import { activePlanFor } from "./plans";
+import { checkRequest, MEETING_ASK_LINE, MEETING_PASS_TOOL_NAME, newCallState, observeCall, passToTeammate, sayInCall, type FloorDeps, type MeetingCallState } from "./meetingFloor";
 
 type Db = any;
 
@@ -56,7 +57,9 @@ export type MeetingMember = Teammate & { key: string; update: string; messageId:
 /** requests: the ids of the messages the meeting posted on the boards (their answers' cards and work show on the screen). */
 export type MeetingPass = { token: string; person: string; members: MeetingMember[]; lastKey: string | null; usedAt: number; requests?: number[];
   /** The live cards looked up lately (the screen asks every few seconds; records are looked up again after CARD_CACHE_MS). */
-  cardCache?: Map<string, { at: number; cards: MeetingCard[] }> };
+  cardCache?: Map<string, { at: number; cards: MeetingCard[] }>;
+  /** The live call and who has the floor (owner-approved 2026-12-21, ./meetingFloor): on the server only, in memory. */
+  call?: MeetingCallState };
 
 // ── The meeting pass ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -64,7 +67,8 @@ const passes = new Map<string, MeetingPass>();
 
 export function createMeetingPass(person: string, members: MeetingMember[], nowMs: number): MeetingPass {
   for (const [token, pass] of Array.from(passes.entries())) if (!passLive(pass, nowMs)) passes.delete(token);
-  const pass: MeetingPass = { token: randomBytes(24).toString("base64url"), person, members, lastKey: null, usedAt: nowMs, requests: [] };
+  const pass: MeetingPass = { token: randomBytes(24).toString("base64url"), person, members, lastKey: null, usedAt: nowMs, requests: [],
+    call: newCallState(members[0]?.key ?? "", nowMs) };
   passes.set(pass.token, pass);
   return pass;
 }
@@ -189,10 +193,8 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- If you were just handed this call and ${pass.person}'s last words called on you to speak or give your update, call ${MEETING_MOVE_TOOL_NAME} with your own name at once and say nothing: no greeting, no "good morning".`,
     `- Use "carry_on" only when ${pass.person} asks for the update that was paused to continue, never when ${pass.person} names a teammate.`,
     `- The meeting is already under way: never greet ${pass.person} or say good morning; go straight to the point.`,
-    `- If ${pass.person} asks someone else in the meeting a question or request about work by name, transfer to them right away without saying anything.`,
-    `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next asks a question; if ${pass.person} calls on someone to speak instead, call ${MEETING_MOVE_TOOL_NAME} with that name.`,
-    // Owner-approved 2026-12-21: "keep listening after it asks its question".
-    `- A "Meeting note" can also say a recorded update has finished, with the question it ended on: ${pass.person}'s next words are the answer, for that teammate (a "yes" means yes to that question). If that isn't you, transfer to them without saying anything.`,
+    // Owner-approved 2026-12-21: the meeting (the server) hands the call over, never the voices themselves.
+    `- If ${pass.person} asks or tells another teammate in the meeting something by name (not calling on them to speak), call ${MEETING_PASS_TOOL_NAME} with their first name and ${pass.person}'s words, and say nothing: the meeting hands it to them.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
     // Owner, 2026-12-20: the team was saying "Dec 19" and 24-hour times.
     `- Say dates and times the way people say them out loud ("December 19th", "Tuesday the 22nd", "8:30 in the morning", "2 in the afternoon"), never short month names like "Dec", 24-hour times like "14:00" or dates written in numbers.`,
@@ -203,73 +205,96 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
   ].join("\n");
 }
 
-/** The squad for the call: everyone in the meeting, the first one listening first. */
+/** The squad for the call: everyone in the meeting, the first one listening first. The meeting hands the call from one
+ *  to another itself (./meetingFloor), so the voices have no transfers of their own (owner-approved 2026-12-21). */
 export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<string, unknown> {
+  (pass.call ??= newCallState(pass.members[0]?.key ?? "", pass.usedAt)).origin = origin;
+  return { name: "Morning meeting", members: pass.members.map((member) => ({ assistant: meetingAssistant(pass, member, origin) })) };
+}
+
+/** One teammate's voice in the call. */
+export function meetingAssistant(pass: MeetingPass, member: MeetingMember, origin: string): Record<string, unknown> {
+  const url = meetingToolUrl(origin, pass.token, member.key);
   return {
-    name: "Morning meeting",
-    members: pass.members.map((member) => {
-      const url = meetingToolUrl(origin, pass.token, member.key);
-      return {
-        assistant: {
-          name: member.name,
-          firstMessageMode: "assistant-waits-for-user",
-          model: {
-            provider: "openai", model: "gpt-4o", temperature: 0.4,
-            messages: [{ role: "system", content: voicePrompt(member, pass) }],
-            tools: [{
-              type: "function",
-              function: {
-                name: MEETING_TOOL_NAME,
-                description: `Pass ${pass.person}'s question or request to you on your board, where you have all your records and tools. Returns your answer.`,
-                parameters: { type: "object", properties: { request: { type: "string", description: `${pass.person}'s question or request, in their words.` } }, required: ["request"] },
-              },
-              messages: [
-                { type: "request-start", content: "One moment." },
-                { type: "request-response-delayed", timingMilliseconds: 20_000, content: "Still on it." },
-              ],
-              server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },
-            }, {
-              type: "function",
-              function: {
-                name: MEETING_DO_TOOL_NAME,
-                description: `${pass.person} gave you an instruction or said yes to something to do (not a question): it's done on your board, where you have all your records and tools, and the result is posted there. "${MEETING_DO_LINE}" is said as it starts.`,
-                parameters: { type: "object", properties: { request: { type: "string", description: `What ${pass.person} wants done, in their words, and what a yes is for.` } }, required: ["request"] },
-              },
-              // The whole reply, said at once (no "One moment"); the call doesn't wait for the work.
-              messages: [{ type: "request-start", content: MEETING_DO_LINE }],
-              server: { url, timeoutSeconds: 20 },
-            }, {
-              type: "function",
-              function: { name: MEETING_MOVE_TOOL_NAME, description: moveDescription(pass), parameters: moveParameters(pass) },
-              messages: [],
-              server: { url, timeoutSeconds: 10 },
-            }],
-          },
-          voice: { provider: "11labs", model: MEETING_VOICE_MODEL, voiceId: voiceFor(member.name), stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: MORNING_VOICE_SPEED },
-          // The teammates' names as words to listen for, and Deepgram's setting for short replies, so a name said on its
-          // own is heard the first time (owner, 2026-12-20). Deepgram's newer model, Nova-3, with its name hints ("keyterm",
-          // which replaces Nova-2's "keywords") (owner, 2026-12-20: "let's just try 1").
-          transcriber: { provider: "deepgram", model: MEETING_TRANSCRIBER_MODEL, language: "en-US", keyterm: meetingKeywords(pass), endpointing: MEETING_TRANSCRIBER_ENDPOINTING_MS },
-          // Smoother talk (owner, 2026-12-20): wait until the person has really finished (smart end-of-sentence detection,
-          // not any short pause); one interruption stops them cleanly; background noise filtered, as on Madison's calls.
-          startSpeakingPlan: MEETING_START_SPEAKING,
-          stopSpeakingPlan: MEETING_STOP_SPEAKING,
-          backgroundSpeechDenoisingPlan: { smartDenoisingPlan: { enabled: true } },
-          // Only the tool calls go to this server, to the meeting's own address (never to Madison's call webhook).
-          server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },
-          serverMessages: ["tool-calls"],
-          // The meeting screen pauses the morning update playing while someone talks or an answer is looked up.
-          clientMessages: ["transcript", "transfer-update", "speech-update", "status-update", "tool-calls", "tool-calls-result"],
-          maxDurationSeconds: MEETING_MAX_SECONDS,
-          silenceTimeoutSeconds: 300,
-          backgroundSound: "off",
+    name: member.name,
+    firstMessageMode: "assistant-waits-for-user",
+    model: {
+      provider: "openai", model: "gpt-4o", temperature: 0.4,
+      messages: [{ role: "system", content: voicePrompt(member, pass) }],
+      tools: [{
+        type: "function",
+        function: {
+          name: MEETING_TOOL_NAME,
+          description: `Pass ${pass.person}'s question or request to you on your board, where you have all your records and tools. Returns your answer.`,
+          parameters: { type: "object", properties: { request: { type: "string", description: `${pass.person}'s question or request, in their words.` } }, required: ["request"] },
         },
-        assistantDestinations: pass.members.filter((other) => other.key !== member.key).map((other) => ({
-          type: "assistant", assistantName: other.name, message: "", transferMode: "swap-system-message-in-history",
-          description: `Transfer when ${pass.person} asks ${other.name} (${other.role}) a question or request about work. Not when ${pass.person} calls on ${other.name} to speak or give their update: call ${MEETING_MOVE_TOOL_NAME} with their name for that.`,
-        })),
-      };
-    }),
+        // "One moment." is said by the meeting once the request is checked (./meetingFloor), so nothing here at the start.
+        messages: [
+          { type: "request-start", content: "" },
+          { type: "request-response-delayed", timingMilliseconds: 20_000, content: "Still on it." },
+        ],
+        server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },
+      }, {
+        type: "function",
+        function: {
+          name: MEETING_DO_TOOL_NAME,
+          description: `${pass.person} gave you an instruction or said yes to something to do (not a question): it's done on your board, where you have all your records and tools, and the result is posted there. "${MEETING_DO_LINE}" is said as it starts.`,
+          parameters: { type: "object", properties: { request: { type: "string", description: `What ${pass.person} wants done, in their words, and what a yes is for.` } }, required: ["request"] },
+        },
+        // The whole reply is said by the meeting once the request is checked (no "One moment"); the call doesn't wait for
+        // the work. Nothing here at the start.
+        messages: [{ type: "request-start", content: "" }],
+        server: { url, timeoutSeconds: 20 },
+      }, {
+        type: "function",
+        function: { name: MEETING_MOVE_TOOL_NAME, description: moveDescription(pass), parameters: moveParameters(pass) },
+        messages: [],
+        server: { url, timeoutSeconds: 10 },
+      }, {
+        type: "function",
+        function: { name: MEETING_PASS_TOOL_NAME, description: passDescription(pass), parameters: passParameters(pass) },
+        messages: [{ type: "request-start", content: "" }],
+        server: { url, timeoutSeconds: 10 },
+      }],
+    },
+    voice: { provider: "11labs", model: MEETING_VOICE_MODEL, voiceId: voiceFor(member.name), stability: 0.5, similarityBoost: 0.75, style: 0.3, useSpeakerBoost: true, speed: MORNING_VOICE_SPEED },
+    // The teammates' names as words to listen for, and Deepgram's setting for short replies, so a name said on its
+    // own is heard the first time (owner, 2026-12-20). Deepgram's newer model, Nova-3, with its name hints ("keyterm",
+    // which replaces Nova-2's "keywords") (owner, 2026-12-20: "let's just try 1").
+    transcriber: { provider: "deepgram", model: MEETING_TRANSCRIBER_MODEL, language: "en-US", keyterm: meetingKeywords(pass), endpointing: MEETING_TRANSCRIBER_ENDPOINTING_MS },
+    // Smoother talk (owner, 2026-12-20): wait until the person has really finished (smart end-of-sentence detection,
+    // not any short pause); one interruption stops them cleanly; background noise filtered, as on Madison's calls.
+    startSpeakingPlan: MEETING_START_SPEAKING,
+    stopSpeakingPlan: MEETING_STOP_SPEAKING,
+    backgroundSpeechDenoisingPlan: { smartDenoisingPlan: { enabled: true } },
+    // The tool calls, and what the meeting needs to know who has the floor (the call's control address, and which voice
+    // Vapi started), go to this server, to the meeting's own address (never to Madison's call webhook).
+    server: { url, timeoutSeconds: MEETING_TOOL_TIMEOUT_SECONDS },
+    serverMessages: ["tool-calls", "status-update", "assistant.started"],
+    // The meeting screen pauses the morning update playing while someone talks or an answer is looked up.
+    clientMessages: ["transcript", "transfer-update", "speech-update", "status-update", "tool-calls", "tool-calls-result", "assistant.started"],
+    // Commands to the call's control address need the public key (owner-approved 2026-12-21).
+    monitorPlan: { controlAuthenticationEnabled: true },
+    maxDurationSeconds: MEETING_MAX_SECONDS,
+    silenceTimeoutSeconds: 300,
+    backgroundSound: "off",
+  };
+}
+
+/** pass_to_teammate (owner-approved 2026-12-21): a question or request for another teammate goes through the meeting. */
+export function passDescription(pass: Pick<MeetingPass, "person">): string {
+  return `Use when ${pass.person} asks or tells another teammate in the meeting something by name (not calling on them to speak: that's ${MEETING_MOVE_TOOL_NAME}). The meeting hands them the call and gives them ${pass.person}'s words.`;
+}
+
+export function passParameters(pass: Pick<MeetingPass, "person" | "members">): Record<string, unknown> {
+  const names = pass.members.map((member) => member.name).join(", ");
+  return {
+    type: "object",
+    properties: {
+      to: { type: "string", description: `The first name of the teammate it's for: ${names}.` },
+      request: { type: "string", description: `${pass.person}'s words to them, exactly as said.` },
+    },
+    required: ["to", "request"],
   };
 }
 
@@ -280,6 +305,8 @@ export type RelayDeps = {
   answer(messageId: number): Promise<void>;
   broadcast(event: string, data: Record<string, unknown>): void;
   waitMs?: number;
+  /** The live call's control (./meetingFloor): the acknowledgement and handovers. Without it nothing is said by the meeting. */
+  floor?: FloorDeps;
 };
 
 /** Where the meeting's requests go: in the thread of the teammate's update today (so they see it), else on their board. */
@@ -442,18 +469,32 @@ export function readToolCalls(message: unknown): ToolCall[] {
 export async function answerMeetingCall(input: { pass: unknown; agent: unknown; message: unknown }, getDb: () => Promise<Db>, deps: RelayDeps, nowMs: number):
   Promise<{ results: Array<{ toolCallId: string; result: string }> }> {
   const calls = readToolCalls(input.message);
-  if (!calls.length) return { results: [] };
   const pass = usePass(input.pass, nowMs);
   const member = pass?.members.find((one) => one.key === input.agent) ?? null;
+  const floor = deps.floor ?? NO_CONTROL;
+  // Every message from the call tells the meeting who is on the line (./meetingFloor). From another call: ignored.
+  const sameCall = pass && member ? observeCall(pass, member.key, input.message, floor) : false;
+  if (!calls.length) return { results: [] };
   const results: Array<{ toolCallId: string; result: string }> = [];
   for (const call of calls) {
     if (!pass || !member) { results.push({ toolCallId: call.id, result: "This meeting has ended. Ask them to start the meeting again." }); continue; }
+    if (!sameCall) { results.push({ toolCallId: call.id, result: NOT_THIS_CALL }); continue; }
     // The meeting screen plays the recording (it gets the same call); nothing to do here.
     if (call.name === MEETING_MOVE_TOOL_NAME) { results.push({ toolCallId: call.id, result: MOVE_DONE }); continue; }
+    // A question for another teammate: the meeting hands them the call and their question (owner-approved 2026-12-21).
+    if (call.name === MEETING_PASS_TOOL_NAME) { results.push({ toolCallId: call.id, result: passToTeammate(pass, member.key, call.id, call.to, call.request, input.message, floor) }); continue; }
     if (call.name !== MEETING_TOOL_NAME && call.name !== MEETING_DO_TOOL_NAME) { results.push({ toolCallId: call.id, result: "That isn't available here." }); continue; }
+    // Only the teammate with the floor, handover confirmed, and not a request already handled or from before their turn
+    // (owner-approved 2026-12-21). Anyone else: nothing said, posted or done; the words go to the floor holder.
+    const checked = checkRequest(pass, member.key, call.id, call.request, input.message, floor);
+    if (!checked.ok) { results.push({ toolCallId: call.id, result: checked.result }); continue; }
     const db = await getDb();
     if (!db) { results.push({ toolCallId: call.id, result: "The records aren't available right now." }); continue; }
-    results.push({ toolCallId: call.id, result: await relayToAgent(db, pass, member, call.request, deps, { doIt: call.name === MEETING_DO_TOOL_NAME }) });
+    const doIt = call.name === MEETING_DO_TOOL_NAME;
+    // The acknowledgement, in their voice, only now that the request is theirs.
+    const said = await sayInCall(pass, doIt ? MEETING_DO_LINE : MEETING_ASK_LINE, floor);
+    const answer = await relayToAgent(db, pass, member, call.request, deps, { doIt });
+    results.push({ toolCallId: call.id, result: doIt && !said ? sayItYourselfText(member) : answer });
   }
   return { results };
 }
@@ -462,7 +503,15 @@ export function doingItText(member: Pick<MeetingMember, "place">): string {
   return `Passed on: it's being done on ${boardName(member)} now, and the result will be posted there. "${MEETING_DO_LINE}" has been said already: say nothing.`;
 }
 
+/** The meeting couldn't say the line (no control of the call): the voice says it. */
+export function sayItYourselfText(member: Pick<MeetingMember, "place">): string {
+  return `Passed on: it's being done on ${boardName(member)} now, and the result will be posted there. Say exactly "${MEETING_DO_LINE}" and nothing more.`;
+}
+
 export const MOVE_DONE = "Done: the meeting screen is playing it now. Say nothing.";
+export const NOT_THIS_CALL = "This isn't the meeting's call. Say nothing.";
+/** No live call control (tests, or the typed box): nothing can be said or handed over by the meeting. */
+const NO_CONTROL: FloorDeps = { send: async () => ({ ok: false, status: 0, error: "No live call control." }), controlWaitMs: 0 };
 
 // ── A typed message: moving the meeting along, or a question? (the same decision the live voices make) ───────────────
 
@@ -499,10 +548,27 @@ export async function liveMoveDecider(): Promise<MoveDecider | null> {
 }
 
 /** The live app's way of answering: the board chat's own (./live). */
-export function liveRelayDeps(): RelayDeps {
+export function liveRelayDeps(pass?: MeetingPass | null): RelayDeps {
   return {
     answer: async (messageId) => { const { answerCommandMessage } = await import("./live"); await answerCommandMessage(messageId); },
     broadcast: (event, data) => { void import("../sseBroadcast").then(({ broadcastOpsUpdate }) => broadcastOpsUpdate(event as never, data as never)).catch(() => {}); },
+    floor: liveFloorDeps(pass ?? null),
+  };
+}
+
+/** The live call's control address (owner-approved 2026-12-21): commands with Vapi's public key, from this server only. */
+export function liveFloorDeps(pass: MeetingPass | null): FloorDeps {
+  return {
+    send: async (url, body) => {
+      try {
+        const response = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${process.env.VAPI_PUBLIC_KEY ?? ""}`, "Content-Type": "application/json" },
+          body: JSON.stringify(body), signal: AbortSignal.timeout(5_000) });
+        return { ok: response.ok, status: response.status, error: response.ok ? "" : (await response.text().catch(() => "")).slice(0, 300) };
+      } catch (error) {
+        return { ok: false, status: 0, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    assistantFor: (member) => (pass?.call?.origin ? meetingAssistant(pass, member, pass.call.origin) : null),
   };
 }
 
@@ -510,7 +576,7 @@ export function registerMeetingCallRoute(app: Express): void {
   app.post(MEETING_ROUTE, async (req: Request, res: Response) => {
     try {
       const { getDb } = await import("../db");
-      const answer = await answerMeetingCall({ pass: req.query.pass, agent: req.query.agent, message: req.body?.message }, getDb, liveRelayDeps(), Date.now());
+      const answer = await answerMeetingCall({ pass: req.query.pass, agent: req.query.agent, message: req.body?.message }, getDb, liveRelayDeps(usePass(req.query.pass, Date.now())), Date.now());
       res.status(200).json(answer);
     } catch (error) {
       console.error("[Meeting] request stopped:", error instanceof Error ? error.message : error);

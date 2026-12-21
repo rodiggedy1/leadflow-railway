@@ -7,10 +7,12 @@
 // 2026-12-20). The AI decides when the owner hands the floor over or moves the meeting along, in any words: the live
 // voice calls move_meeting (or, typed, the server decides) and onCommand plays that update. The live voice is muted
 // while it plays, until the owner speaks again, so it can't talk over or pause the recording.
+// Who has the floor (owner-approved 2026-12-21): the server decides and hands the live call over itself when an update
+// starts (started → meetingFloor); this screen only tells it which update started.
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { closingQuestion, finishedNote, floorNote, HANDED_OVER, meetingMove, meetingMovesIn, type MeetingCommand } from "./morningMeeting";
+import { meetingMove, meetingMovesIn, type MeetingCommand } from "./morningMeeting";
 import { meetingAgentKey, meetingOrder, type MeetingLineView } from "./morningUpdate";
 import { setVoiceLevel } from "./talkingVoice";
 
@@ -38,6 +40,7 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const start = trpc.morningUpdate.meetingStart.useMutation();
   const askMutation = trpc.morningUpdate.meetingAsk.useMutation();
   const endMutation = trpc.morningUpdate.meetingEnd.useMutation();
+  const floorMutation = trpc.morningUpdate.meetingFloor.useMutation();
   const [status, setStatus] = useState<"off" | "connecting" | "on">("off");
   const [speaking, setSpeaking] = useState<string | null>(null);
   const [asking, setAsking] = useState(0);
@@ -64,12 +67,8 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
     muted.current = value;
     control(vapi.current, { type: "control", control: value ? "mute-assistant" : "unmute-assistant" });
   };
-  /** Plays what the AI moved the meeting to, and tells the live call whose update it is (their follow-ups go to them). */
-  const moved = (command: MeetingCommand) => {
-    const key = latest.current.onCommand(command);
-    const name = key ? latest.current.members.find((member) => member.key === key)?.name : null;
-    if (name) control(vapi.current, { type: "add-message", message: { role: "system", content: floorNote(name) }, triggerResponseEnabled: false });
-  };
+  /** Plays what the AI moved the meeting to (the update starting gives that teammate the floor: started). */
+  const moved = (command: MeetingCommand) => { latest.current.onCommand(command); };
 
   const newPass = async (first: string | null) => {
     const started = await start.mutateAsync({ keys: agentKeys(first), previous: pass.current ?? undefined });
@@ -131,8 +130,12 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
         if (message.type === "transfer-update") {
           const to = message.toAssistant?.name ?? message.destination?.assistantName;
           if (typeof to === "string") answering.current = to;
-          // The teammate it was handed to answers what was just said, instead of waiting to be spoken to again.
-          control(call, { type: "add-message", message: { role: "system", content: HANDED_OVER }, triggerResponseEnabled: true });
+          return;
+        }
+        // The server handed the call to a teammate: their name on what they say.
+        if (message.type === "assistant.started") {
+          const to = message.newAssistant?.name;
+          if (typeof to === "string" && byName(to)) answering.current = to;
           return;
         }
         if (message.type === "transcript" && message.transcriptType === "final" && typeof message.transcript === "string" && message.transcript.trim()) {
@@ -161,12 +164,15 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
     else stopCall();
   };
 
-  /** A recorded update played to the end (owner-approved 2026-12-21): the live call is told the question it ended on, so
-   *  the answer goes to that teammate. Nothing else changes: the live voice is unmuted when the owner talks, as before. */
-  const finished = (key: string, text: string | null) => {
-    const name = latest.current.members.find((member) => member.key === key)?.name;
-    if (!name) return;
-    control(vapi.current, { type: "add-message", message: { role: "system", content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });
+  /** A teammate's recorded update started (owner-approved 2026-12-21): with the live call on, the server gives them the
+   *  floor and hands them the call. If it can't, the meeting says so; the mic stays as it is. */
+  const started = (key: string) => {
+    const call = vapi.current;
+    const token = pass.current;
+    if (!call || !token || !latest.current.members.some((member) => member.key === key)) return;
+    void floorMutation.mutateAsync({ pass: token, key: meetingAgentKey(key) })
+      .then((result) => { if (!result.ok && result.text && vapi.current === call) toast.message(result.text); })
+      .catch((error) => console.warn("[Meeting] floor:", error));
   };
 
   /** A typed question's answer, out loud. */
@@ -229,5 +235,5 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   // Leaving Home ends the call.
   useEffect(() => () => { vapi.current?.stop(); clip.current?.pause(); }, []);
 
-  return { status, speaking, asking: asking > 0, toggleMic, ask, end, follow, finished, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
+  return { status, speaking, asking: asking > 0, toggleMic, ask, end, follow, started, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
 }
