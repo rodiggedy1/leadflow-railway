@@ -13,7 +13,9 @@ const CSS = read("client/src/baseboard/baseboard-emails.css");
 
 describe("Baseboard Emails — page", () => {
   it("has its own route; the old Emails page keeps its route", () => {
-    expect(APP).toContain('const BaseboardEmails = lazy(() => import("./pages/BaseboardEmails"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(APP).toContain('const BaseboardEmails = SidebarEmailsPage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarEmailsPage = preloadableLazy(() => import("@/pages/BaseboardEmails"));');
     expect(APP).toContain('<Route path={"/admin/emails-board"} component={BaseboardEmails} />');
     expect(APP).toContain('<Route path={"/admin/emails"} component={AdminEmailsExactLiveRoute} />');
   });

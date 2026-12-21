@@ -8,7 +8,7 @@
 // Display only: nothing here saves anything.
 import { flushSync } from "react-dom";
 import { preloadableLazy } from "@/lib/preloadableLazy";
-import { BB_BOARDS } from "./shellModel";
+import { BB_BOARDS, BB_NAV_ITEMS, type BbNavKey } from "./shellModel";
 
 export const BOARD_PATH_PREFIX = "/admin/boards/";
 export const COMMAND_BOARD_PATH = "/admin/boards/mib-command";
@@ -42,6 +42,61 @@ export function inAppBoardPath(click: BoardClick, link: BoardLink, origin: strin
 export function preloadBoardPage(path: string): Promise<unknown> {
   const page = new URL(path, "https://board.invalid").pathname === COMMAND_BOARD_PATH ? BoardCommandPage : BoardRoomPage;
   return page.preload().catch(() => undefined);
+}
+
+// Smooth pages (owner-approved 2026-12-21: "can you try that for the pages as well?"). The sidebar pages switch the same
+// way as the boards: inside the app, loaded ahead when the mouse rests on them, with the same short cross-fade.
+// Settings and the older pages in the workspace menu keep opening with a normal page load.
+export const SidebarHomePage = preloadableLazy(() => import("@/pages/BaseboardHome"));
+export const SidebarMetricsPage = preloadableLazy(() => import("@/pages/Metrics"));
+export const SidebarInboxPage = preloadableLazy(() => import("@/pages/Inbox"));
+export const SidebarTasksPage = preloadableLazy(() => import("@/pages/BaseboardTasks"));
+export const SidebarLeadsPage = preloadableLazy(() => import("@/pages/BaseboardLeads"));
+export const SidebarCustomersPage = preloadableLazy(() => import("@/pages/BaseboardCustomers"));
+export const SidebarCallsPage = preloadableLazy(() => import("@/pages/BaseboardCalls"));
+export const SidebarEmailsPage = preloadableLazy(() => import("@/pages/BaseboardEmails"));
+export const SidebarSchedulePage = preloadableLazy(() => import("@/pages/BaseboardSchedule"));
+export const SidebarBookingsPage = preloadableLazy(() => import("@/pages/BaseboardBookings"));
+export const SidebarInvoicesPage = preloadableLazy(() => import("@/pages/BaseboardInvoices"));
+export const SidebarPayrollPage = preloadableLazy(() => import("@/pages/BaseboardPayroll"));
+export const SidebarPages: Record<BbNavKey, ReturnType<typeof preloadableLazy>> = {
+  home: SidebarHomePage,
+  metrics: SidebarMetricsPage,
+  inbox: SidebarInboxPage,
+  tasks: SidebarTasksPage,
+  leads: SidebarLeadsPage,
+  customers: SidebarCustomersPage,
+  calls: SidebarCallsPage,
+  emails: SidebarEmailsPage,
+  schedule: SidebarSchedulePage,
+  bookings: SidebarBookingsPage,
+  invoices: SidebarInvoicesPage,
+  payroll: SidebarPayrollPage,
+};
+
+/** The sidebar page a path opens (Home, Metrics, Inbox…), or null. */
+export function sidebarPageForPath(pathname: string): BbNavKey | null {
+  const path = pathname.replace(/\/$/, "") || "/";
+  return BB_NAV_ITEMS.find((item) => item.href === path)?.key ?? null;
+}
+
+/** Like inAppBoardPath, for the boards and the sidebar pages: where a click should go inside the app, or null. */
+export function inAppPath(click: BoardClick, link: BoardLink, origin: string): string | null {
+  const board = inAppBoardPath(click, link, origin);
+  if (board) return board;
+  if (click.defaultPrevented || click.button !== 0 || click.metaKey || click.ctrlKey || click.shiftKey || click.altKey) return null;
+  if (link.download || (link.target && link.target !== "_self")) return null;
+  let url: URL;
+  try { url = new URL(link.href, origin); } catch { return null; }
+  if (url.origin !== origin || !sidebarPageForPath(url.pathname)) return null;
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/** Loads the page code a board or sidebar page needs (instantly done once loaded). */
+export function preloadAppPage(path: string): Promise<unknown> {
+  const page = sidebarPageForPath(new URL(path, "https://board.invalid").pathname);
+  if (!page) return preloadBoardPage(path);
+  return SidebarPages[page].preload().catch(() => undefined);
 }
 
 type ViewTransitionDocument = Document & { startViewTransition?: (update: () => void) => unknown };

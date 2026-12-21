@@ -13,7 +13,9 @@ const shell = read("client/src/baseboard/shellModel.ts");
 
 describe("Baseboard Home", () => {
   it("has its own address and the Baseboard menu's Home link points to it", () => {
-    expect(app).toContain('const BaseboardHome = lazy(() => import("./pages/BaseboardHome"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(app).toContain('const BaseboardHome = SidebarHomePage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarHomePage = preloadableLazy(() => import("@/pages/BaseboardHome"));');
     expect(app).toContain('<Route path={"/admin/home"} component={BaseboardHome} />');
     expect(shell).toContain('export const HOME_HREF = "/admin/home";');
     expect(shell).toContain('{ key: "home", label: "Home", href: HOME_HREF, glyph: "⌂" }');

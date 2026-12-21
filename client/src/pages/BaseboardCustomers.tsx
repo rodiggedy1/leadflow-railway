@@ -7,6 +7,7 @@ import { useLocation, useSearch } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import { easternIsoDate } from "@/baseboard/metricsToday";
 import {
   CUSTOMERS_HREF, customerHref, displayPhone, initialsOf, isRecurring, matchesCustomerFilter, normalizedPhone, upcomingCount,
@@ -73,7 +74,7 @@ function CustomerList() {
             ))}
           </tbody>
         </table>
-        {directory.isLoading ? <p className="bb-crmempty">Loading customer records…</p>
+        {directory.isLoading ? <BbLoadingRows label="Loading customer records…" />
           : directory.isError ? <p className="bb-crmempty">Customer records could not be loaded. Try again from this page.</p>
           : !customers.length ? <p className="bb-crmempty">No customer records match that search.</p> : null}
       </div>

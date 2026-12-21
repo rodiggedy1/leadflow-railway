@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, CreditCard, Loader2, Plus, X } from "lucide-react";
 import AdminPageGuard from "@/components/AdminPageGuard";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import { useAgentPermissions } from "@/hooks/useAgentPermissions";
 import NativeBookingsWorkspace from "@/components/NativeBookingsWorkspace";
 import { BookingCrmSearch } from "@/components/BookingCrmSearch";
@@ -183,7 +184,7 @@ function BaseboardBookingsView({ model }: { model: any }) {
           </div>
           <div className="bb-book-rows">
             {loading ? (
-              <div className="bb-book-empty"><Loader2 className="animate-spin" /><h3>Loading {view}</h3></div>
+              <BbLoadingRows label={`Loading ${view}`} />
             ) : loadError ? (
               <div className="bb-book-empty"><X /><h3>Could not load {view}</h3><p>{model.listQuery.error?.message ?? model.funnelListQuery.error?.message ?? model.leadflowJobsQuery.error?.message}</p></div>
             ) : rows.length ? (

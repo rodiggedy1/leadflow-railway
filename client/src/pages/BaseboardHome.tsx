@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import AdminPageGuard from "@/components/AdminPageGuard";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import { COMMAND_CHAT_HREF } from "@/baseboard/shellModel";
 import {
   BRIEFINGS, HUMAN_TEAM, HUMAN_UPDATES, INITIALLY_HEARD, NAMES, PORTRAITS, PRESENCE_LABEL,
@@ -413,7 +414,7 @@ function HomeBriefing() {
     },
     onError: (error) => toast.error(error.message || "The check couldn't start."),
   });
-  if (today.isLoading) return <section className="bb-homepage bb-briefing"><div className="bb-homedate">Loading your team’s updates…</div></section>;
+  if (today.isLoading) return <section className="bb-homepage bb-briefing"><BbLoadingRows label="Loading your team’s updates…" rows={4} /></section>;
   const data = today.data as MorningTodayView | undefined;
   const live = data && data.agents.length ? data : null;
   return (

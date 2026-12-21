@@ -880,3 +880,15 @@
   .bb-root .bb-calltop, .bb-root .bb-calllayout { flex: none; }
   .bb-root .bb-meetfeed { min-height: 360px; }
 }
+
+/* Smooth pages (owner-approved 2026-12-21): grey outline rows while a page's list loads for the first time (BbLoadingRows.tsx),
+   the same soft grey and gentle shimmer as the boards' card outlines. */
+.bb-root .bb-loadrows { display: grid; gap: 10px; width: 100%; padding: 14px 4px; }
+.bb-root .bb-loadrow { display: grid; grid-template-columns: 34px 1fr; grid-template-rows: auto auto; column-gap: 12px; row-gap: 8px; align-items: center; padding: 12px 14px; border: 1px solid #eceae5; border-radius: 12px; background: #fff; }
+.bb-root .bb-loadrow i { display: block; height: 10px; border-radius: 6px; background: linear-gradient(90deg, #efeee9 0%, #f7f6f2 50%, #efeee9 100%); background-size: 200% 100%; animation: bb-loadshine 1.4s ease-in-out infinite; }
+.bb-root .bb-loadrow i:nth-child(1) { grid-row: 1 / span 2; width: 34px; height: 34px; border-radius: 50%; }
+.bb-root .bb-loadrow i:nth-child(2) { width: 38%; }
+.bb-root .bb-loadrow i:nth-child(3) { width: 72%; }
+.bb-root .bb-loadrow:nth-child(even) i:nth-child(3) { width: 56%; }
+@keyframes bb-loadshine { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .bb-root .bb-loadrow i { animation: none; } }

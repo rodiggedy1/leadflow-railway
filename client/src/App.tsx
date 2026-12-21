@@ -14,6 +14,10 @@ import AdminPageGuard from "./components/AdminPageGuard";
 import PublicBookingHeader from "./components/PublicBookingHeader";
 import "./components/public-booking-cohesion.css";
 import { BoardCommandPage, BoardRoomPage } from "./baseboard/boardNav";
+import {
+  SidebarBookingsPage, SidebarCallsPage, SidebarCustomersPage, SidebarEmailsPage, SidebarHomePage, SidebarInboxPage, SidebarInvoicesPage,
+  SidebarLeadsPage, SidebarMetricsPage, SidebarPayrollPage, SidebarSchedulePage, SidebarTasksPage,
+} from "./baseboard/boardNav";
 
 // Route-level code splitting — each page loads only when its route is visited.
 const Home = lazy(() => import("./pages/Home"));
@@ -60,28 +64,28 @@ const MissedCalls = lazy(() => import("./pages/MissedCalls"));
 const PayrollSummary = lazy(() => import("./pages/PayrollSummary"));
 const PayrollSummaryExactLive = lazy(() => import("./pages/PayrollSummaryExactLive"));
 const Performance = lazy(() => import("./pages/Performance"));
-const Metrics = lazy(() => import("./pages/Metrics"));
+const Metrics = SidebarMetricsPage; // smooth pages: loads ahead of time (boardNav.ts)
 // Baseboard Home (owner, 2026-12-17): the prototype's daily briefing. /admin/dashboard is unchanged.
-const BaseboardHome = lazy(() => import("./pages/BaseboardHome"));
+const BaseboardHome = SidebarHomePage; // smooth pages: loads ahead of time (boardNav.ts)
 // Baseboard Leads (owner, 2026-12-17): the prototype's Leads page with the Command Chat Leads column's functions.
 // /admin/leads (the old Leads CRM page) and Command Chat are unchanged.
-const BaseboardLeads = lazy(() => import("./pages/BaseboardLeads"));
+const BaseboardLeads = SidebarLeadsPage; // smooth pages: loads ahead of time (boardNav.ts)
 // Smooth boards (owner-approved 2026-12-20): the two board pages load ahead of time and switch without the loading spinner.
 const BaseboardBoard = BoardCommandPage;
 const BaseboardRoom = BoardRoomPage;
-const BaseboardCalls = lazy(() => import("./pages/BaseboardCalls"));
-const BaseboardEmails = lazy(() => import("./pages/BaseboardEmails"));
-const BaseboardSchedule = lazy(() => import("./pages/BaseboardSchedule"));
-const BaseboardBookings = lazy(() => import("./pages/BaseboardBookings"));
+const BaseboardCalls = SidebarCallsPage; // smooth pages: loads ahead of time (boardNav.ts)
+const BaseboardEmails = SidebarEmailsPage; // smooth pages: loads ahead of time (boardNav.ts)
+const BaseboardSchedule = SidebarSchedulePage; // smooth pages: loads ahead of time (boardNav.ts)
+const BaseboardBookings = SidebarBookingsPage; // smooth pages: loads ahead of time (boardNav.ts)
 // Baseboard Payroll (owner, 2026-12-17): the prototype's Payroll page with the live Payroll Summary's functions.
 // /admin/payroll-summary-live and /admin/payroll-summary are unchanged.
-const BaseboardPayroll = lazy(() => import("./pages/BaseboardPayroll"));
+const BaseboardPayroll = SidebarPayrollPage; // smooth pages: loads ahead of time (boardNav.ts)
 // Baseboard Invoices (owner, 2026-12-17): prototype design + Group invoice popup; /admin/invoices/collect and /admin/invoices are unchanged.
-const BaseboardInvoices = lazy(() => import("./pages/BaseboardInvoices"));
+const BaseboardInvoices = SidebarInvoicesPage; // smooth pages: loads ahead of time (boardNav.ts)
 // Baseboard Tasks and Customers (owner, 2026-12-18): the utility bar's Tasks and Customers buttons open these.
 // Command Chat's Tasks tab and /admin/customer-profile are unchanged.
-const BaseboardTasks = lazy(() => import("./pages/BaseboardTasks"));
-const BaseboardCustomers = lazy(() => import("./pages/BaseboardCustomers"));
+const BaseboardTasks = SidebarTasksPage; // smooth pages: loads ahead of time (boardNav.ts)
+const BaseboardCustomers = SidebarCustomersPage; // smooth pages: loads ahead of time (boardNav.ts)
 const LeadNurturing = lazy(() => import("./pages/LeadNurturing"));
 const EmailInbox = lazy(() => import("./pages/EmailInbox"));
 const SenderPoliciesPage = lazy(() => import("./pages/SenderPoliciesPage"));
@@ -106,7 +110,7 @@ const CsInbox2 = lazy(() => import("./components/CsInbox2"));
 const TeamExactLive = lazy(() => import("./pages/TeamExactLive"));
 const DayBoardExactLive = lazy(() => import("./pages/DayBoardExactLive"));
 // Baseboard Inbox replaces the SMS board on /admin/sms. The previous page (./pages/SmsExactLive) stays in the repo for rollback.
-const Inbox = lazy(() => import("./pages/Inbox"));
+const Inbox = SidebarInboxPage; // smooth pages: loads ahead of time (boardNav.ts)
 const EmailsExactLive = lazy(() => import("./pages/EmailsExactLive"));
 const LeadflowScheduleCRMExactLive = lazy(() => import("./pages/LeadflowScheduleCRMExactLive"));
 const LeadsCRMExactLive = lazy(() => import("./pages/LeadsCRMExactLive"));

@@ -108,6 +108,7 @@ describe("preloadableLazy", () => {
 describe("wiring", () => {
   it("App routes use the preloadable board pages; routes unchanged", () => {
     const app = read("client/src/App.tsx");
+    // Smooth pages (2026-12-21) added SidebarPages to the same import.
     expect(app).toContain('import { BoardCommandPage, BoardRoomPage } from "./baseboard/boardNav";');
     expect(app).toContain("const BaseboardBoard = BoardCommandPage;");
     expect(app).toContain("const BaseboardRoom = BoardRoomPage;");
@@ -116,7 +117,8 @@ describe("wiring", () => {
   });
   it("the sidebar switches boards in the app, warms a board on hover/focus and keeps its scroll and open list", () => {
     const shell = read("client/src/baseboard/BbShell.tsx");
-    expect(shell).toContain('import { inAppBoardPath, preloadBoardPage, showBoard } from "./boardNav";');
+    // Smooth pages (2026-12-21): the same click handler also switches the sidebar pages (inAppPath covers the boards too).
+    expect(shell).toContain('import { inAppPath, preloadAppPage, preloadBoardPage, showBoard } from "./boardNav";');
     expect(shell).toContain("onClick={onShellClick}");
     expect(shell).toContain("onMouseEnter={() => warmBoard(board)} onFocus={() => warmBoard(board)}");
     expect(shell).toContain("utils.opsChat.listChannelMessages.prefetch(");

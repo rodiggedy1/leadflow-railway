@@ -62,7 +62,9 @@ const ROWS = [
 
 describe("Baseboard Invoices page", () => {
   it("has its own address behind the invoices permission and keeps the old invoice pages", () => {
-    expect(APP).toContain('const BaseboardInvoices = lazy(() => import("./pages/BaseboardInvoices"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(APP).toContain('const BaseboardInvoices = SidebarInvoicesPage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarInvoicesPage = preloadableLazy(() => import("@/pages/BaseboardInvoices"));');
     expect(APP).toContain('<Route path={"/admin/invoices-board"} component={AdminBaseboardInvoicesRoute} />');
     expect(APP).toContain('return <AdminPageGuard pageId="invoices"><BaseboardInvoices /></AdminPageGuard>;');
     expect(APP).toContain('<Route path={"/admin/invoices/collect"} component={() => <AdminPageGuard pageId="invoices"><InvoiceCollection /></AdminPageGuard>} />');

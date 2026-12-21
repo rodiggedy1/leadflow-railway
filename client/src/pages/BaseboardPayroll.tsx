@@ -11,6 +11,7 @@ import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Download, FileSprea
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import {
   filterPayrollTeams, payrollCountLabel, payrollInitials, payrollStats, payrollTotals, payrollWeekLabel,
 } from "@/baseboard/payrollBoard";
@@ -236,7 +237,7 @@ function BaseboardPayrollView() {
       </div>
 
       <section className="bb-pay-tablewrap" aria-label="LeadFlow Payroll Summary table">
-        {isLoading ? <div className="bb-pay-state"><Loader2 size={16} className="animate-spin" />Loading LeadFlow payroll data…</div>
+        {isLoading ? <BbLoadingRows label="Loading LeadFlow payroll data…" />
           : error ? <div className="bb-pay-state is-error">Failed to load LeadFlow payroll data.</div>
           : rows.length === 0 ? <div className="bb-pay-state">No payable LeadFlow bookings were found for this period.</div>
           : (

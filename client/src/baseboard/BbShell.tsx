@@ -1,7 +1,7 @@
 // Baseboard shell: left sidebar, top utility bar and scrolling content area (prototype v33.2).
 // Read-only: every count comes from an existing query; nothing here changes data except "Sign out" (the existing
 // agents.logout endpoint) and the Notifications "Mark all read" (your own read markers; see BbUtility.tsx).
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { navigate } from "wouter/use-browser-location";
 import { trpc } from "@/lib/trpc";
 import { NAV_ENTRIES } from "@/components/AdminHeader";
@@ -21,7 +21,9 @@ import {
 } from "./shellModel";
 import { forgetBoardFeeds } from "./boardFeedStore";
 import { BoardReminderPopup } from "./BoardReminderPopup";
-import { inAppBoardPath, preloadBoardPage, showBoard } from "./boardNav";
+import { inAppPath, preloadAppPage, preloadBoardPage, showBoard } from "./boardNav";
+import { forgetSavedPages, seedSavedPages, startSavedPages } from "./savedPages";
+import { QueryClientContext } from "@tanstack/react-query";
 import "./baseboard.css";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
@@ -145,16 +147,18 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
   const sidebarRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => { if (sidebarRef.current) sidebarRef.current.scrollTop = sidebarScrollTop; }, []);
 
-  // Board links switch the page inside the app (no browser reload); every other link works as before.
+  // Board links and the sidebar pages switch inside the app (no browser reload); every other link works as before.
   const utils = trpc.useUtils();
+  // Read without requiring a provider, so the shell still renders where none is set up (page previews and tests).
+  const queryClient = useContext(QueryClientContext);
   const onShellClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
     if (!anchor) return;
-    const to = inAppBoardPath(event, { href: anchor.href, target: anchor.target, download: anchor.hasAttribute("download") }, window.location.origin);
+    const to = inAppPath(event, { href: anchor.href, target: anchor.target, download: anchor.hasAttribute("download") }, window.location.origin);
     if (!to) return;
     event.preventDefault();
     if (to === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
-    void preloadBoardPage(to).then(() => showBoard(to, (path) => navigate(path)));
+    void preloadAppPage(to).then(() => { seedSavedPages(); showBoard(to, (path) => navigate(path)); });
   };
   // Resting on a board in the sidebar loads its page and its team chat before the click (read only).
   const warmBoard = (board: { key: string; href: string }) => {
@@ -162,6 +166,8 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
     if (board.key === "command") return;
     void utils.opsChat.listChannelMessages.prefetch({ channel: board.key as never }, { staleTime: WARM_FOR_MS, trpc: { context: { batch: "none" } } }).catch(() => undefined);
   };
+  // Resting on a sidebar page loads its page code before the click (its saved data is already in this tab).
+  const warmPage = (href: string) => { void preloadAppPage(href); };
   const toggleNarrow = () => setNarrow((value) => {
     const next = !value;
     try { window.localStorage.setItem(NARROW_KEY, next ? "1" : "0"); } catch { /* per-viewer convenience only */ }
@@ -182,6 +188,13 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
   ) : aside;
 
   const me = trpc.agents.me.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
+  // Saved page data (owner, 2026-12-21): shown at once for the person signed in; removed when nobody is signed in.
+  const meId = (me.data as { id?: number | string } | null | undefined)?.id;
+  const signedOut = me.isSuccess && !me.data;
+  useEffect(() => {
+    if (meId !== undefined && meId !== null) { if (queryClient) startSavedPages(queryClient, String(meId)); }
+    else if (signedOut) void forgetSavedPages();
+  }, [meId, signedOut, queryClient]);
   const inbox = trpc.leads.getUnansweredCsCount.useQuery(undefined, { ...QUIET, staleTime: 60_000, refetchInterval: 60_000 });
   const overview = trpc.leadflowJobs.dashboardOverview.useQuery({ date: easternIsoDate() }, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   const emails = trpc.gmail.getUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 60_000 });
@@ -215,7 +228,8 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
         <WorkspaceSwitcher active={active} />
         <nav aria-label="Pages">
           {BB_SIDEBAR_ITEMS.map((item) => (
-            <a key={item.key} href={item.href} className={`bb-nav${item.key === active ? " is-active" : ""}`} aria-current={item.key === active ? "page" : undefined}>
+            <a key={item.key} href={item.href} className={`bb-nav${item.key === active ? " is-active" : ""}`} aria-current={item.key === active ? "page" : undefined}
+              onMouseEnter={() => warmPage(item.href)} onFocus={() => warmPage(item.href)}>
               {item.icon ? <BbIcon name={item.icon} /> : <span className="bb-nav-glyph" aria-hidden="true">{item.glyph}</span>}
               <span className="bb-nav-label">{item.label}</span>
               {counts[item.key] ? <span className="bb-nav-count">{counts[item.key]}</span> : null}

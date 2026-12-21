@@ -5,6 +5,7 @@
 // - Cleared when you sign out, and when the page finds you are signed out.
 // - Used by the boards only; the old Command Chat page never reads it.
 // Every storage call is wrapped: if the browser blocks storage (private window, full disk), boards load as before.
+import { forgetSavedPages } from "./savedPages";
 
 const DB_NAME = "leadflow-board-feed";
 const STORE = "feeds";
@@ -102,9 +103,11 @@ export function saveBoardFeed(userId: string, channel: string, messages: readonl
   }));
 }
 
-/** Removes every saved feed from this browser (sign-out, or signed out). Never takes longer than FORGET_WAIT_MS. */
+/** Removes every saved feed from this browser (sign-out, or signed out), and the saved page data (savedPages.ts).
+ *  Never takes longer than FORGET_WAIT_MS. */
 export function forgetBoardFeeds(): Promise<void> {
   latest = Promise.resolve([]);
+  const pages = forgetSavedPages();
   const cleared = openDb().then((db) => new Promise<void>((resolve) => {
     if (!db) { resolve(); return; }
     try {
@@ -117,5 +120,5 @@ export function forgetBoardFeeds(): Promise<void> {
       resolve();
     }
   }));
-  return Promise.race([cleared, new Promise<void>((resolve) => setTimeout(resolve, FORGET_WAIT_MS))]);
+  return Promise.race([Promise.all([cleared, pages]).then(() => undefined), new Promise<void>((resolve) => setTimeout(resolve, FORGET_WAIT_MS))]);
 }

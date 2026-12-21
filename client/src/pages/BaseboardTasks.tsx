@@ -5,6 +5,7 @@
 import { useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import { ClaudeCustomerTasksProvider, CustomerTaskPopup, customerTaskIsMine, useCustomerTasks } from "@/components/ClaudeCustomerTasks";
 import { latestTaskText, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { COMMAND_CHAT_HREF } from "@/baseboard/shellModel";
@@ -119,7 +120,7 @@ function TasksBody() {
           {TASK_FILTERS.map((item) => <button type="button" key={item.key} className={filter === item.key ? "is-on" : ""} aria-pressed={filter === item.key} onClick={() => setFilter(item.key)}>{item.label}</button>)}
           <label className="bb-taskmine"><input type="checkbox" checked={mineOnly} onChange={(event) => setMineOnly(event.target.checked)} />Only mine</label>
         </div>
-        {context.loading ? <p className="bb-taskempty">Loading tasks…</p>
+        {context.loading ? <BbLoadingRows label="Loading tasks…" />
           : shown.length ? <div className="bb-tasklist">{shown.map((row) => <TaskRowButton key={row.task.id} row={row} onOpen={() => setOpenId(row.task.id)} />)}</div>
           : <p className="bb-taskempty">{filter === "all" && !day && channel === "all" && !mineOnly ? "No tasks yet." : "No tasks match these filters."}</p>}
       </> : <>

@@ -127,7 +127,9 @@ describe("Baseboard Inbox — same rules and same server calls as the previous p
     expect(NEW).toContain('sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox", ...(claudeDraftSource ? { claudeDraftSource } : {}) });');
     // The previous page stays in the repo for rollback; /admin/sms now opens the new page.
     const app = read("client/src/App.tsx");
-    expect(app).toContain('const Inbox = lazy(() => import("./pages/Inbox"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(app).toContain('const Inbox = SidebarInboxPage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarInboxPage = preloadableLazy(() => import("@/pages/Inbox"));');
     expect(app).toMatch(/function AdminSmsExactLiveRoute\(\) \{\n\s+return <Inbox \/>;/);
     expect(app).toContain('<Route path={"/admin/sms"} component={AdminSmsExactLiveRoute} />');
   });

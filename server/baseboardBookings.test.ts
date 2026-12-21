@@ -25,7 +25,9 @@ const selectorsOf = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "").replac
 
 describe("Baseboard Bookings page", () => {
   it("has its own address and keeps the old Bookings page", () => {
-    expect(APP).toContain('const BaseboardBookings = lazy(() => import("./pages/BaseboardBookings"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(APP).toContain('const BaseboardBookings = SidebarBookingsPage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarBookingsPage = preloadableLazy(() => import("@/pages/BaseboardBookings"));');
     expect(APP).toContain('<Route path={"/admin/bookings-board"} component={BaseboardBookings} />');
     expect(APP).toContain('<Route path={"/admin/bookings"}');
   });

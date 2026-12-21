@@ -9,6 +9,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import AdminPageGuard from "@/components/AdminPageGuard";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import { useBaseboardLeads, type CommandLead } from "@/baseboard/useBaseboardLeads";
 import {
   FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, LeadFollowUpStrip, LeadLostUndoBar, followUpStream, leadCardTone,
@@ -277,7 +278,7 @@ function BaseboardLeadsPage() {
           </button>;
         })}
       </div>
-      {data.leadsLoading && !leads.length ? <p className="bb-leads-muted">Loading leads…</p>
+      {data.leadsLoading && !leads.length ? <BbLoadingRows label="Loading leads…" />
         : data.leadsError && !leads.length ? <p className="bb-leads-muted" role="alert">Leads could not be loaded. <button type="button" className="bb-leads-btn" onClick={data.retryLeads}>Try again</button></p>
         : !data.isAuthenticated ? <p className="bb-leads-muted">Sign in to see leads. <a href="/admin/command-chat">Open Command Chat to sign in</a>.</p>
         : visible.length ? <div className="bb-leads-rows">
