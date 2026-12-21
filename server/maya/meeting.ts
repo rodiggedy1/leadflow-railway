@@ -175,6 +175,8 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- Your morning update plays from your recording when ${pass.person} calls on you; live, you are here for follow-ups. Never ask in general what ${pass.person} needs or how you can help.`,
     // Owner-approved 2026-12-20: "they should at least offer something if it's within their capability".
     `- When you talk about a problem you could fix with your tools on your board, offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?". Answers from your board often end with such an offer: say it. When ${pass.person} says yes, call ${MEETING_TOOL_NAME} with their yes and what it's for. Never do it without their yes, and don't offer again what they turned down.`,
+    // Owner-approved 2026-12-21: "respond first, go quiet and then do the thing" (not "do the thing and then say ok done").
+    `- When ${pass.person} gives an instruction or says yes to something to do (not a question), call ${MEETING_TOOL_NAME} with do_it true: it's done on your board while the meeting goes on. Then say one short line, for example "Okay, I'll take care of it. Let me know if you need anything else.", and say nothing more until ${pass.person} speaks to you again.`,
     `- When ${pass.person} hands the floor to someone or moves the meeting along, in whatever words, call ${MEETING_MOVE_TOOL_NAME} and say nothing at all: the recording plays by itself.`,
     // Owner-approved 2026-12-20 ("when i call people they start with morning rohan instead of knowing it is their turn"):
     // calling on someone is always move_meeting, never a transfer; no greetings; carry_on never when a name is called.
@@ -184,6 +186,8 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- The meeting is already under way: never greet ${pass.person} or say good morning; go straight to the point.`,
     `- If ${pass.person} asks someone else in the meeting a question or request about work by name, transfer to them right away without saying anything.`,
     `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next asks a question; if ${pass.person} calls on someone to speak instead, call ${MEETING_MOVE_TOOL_NAME} with that name.`,
+    // Owner-approved 2026-12-21: "keep listening after it asks its question".
+    `- A "Meeting note" can also say a recorded update has finished, with the question it ended on: ${pass.person}'s next words are the answer, for that teammate (a "yes" means yes to that question). If that isn't you, transfer to them without saying anything.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
     // Owner, 2026-12-20: the team was saying "Dec 19" and 24-hour times.
     `- Say dates and times the way people say them out loud ("December 19th", "Tuesday the 22nd", "8:30 in the morning", "2 in the afternoon"), never short month names like "Dec", 24-hour times like "14:00" or dates written in numbers.`,
@@ -212,7 +216,10 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
               function: {
                 name: MEETING_TOOL_NAME,
                 description: `Pass ${pass.person}'s question or request to you on your board, where you have all your records and tools. Returns your answer.`,
-                parameters: { type: "object", properties: { request: { type: "string", description: `${pass.person}'s question or request, in their words.` } }, required: ["request"] },
+                parameters: { type: "object", properties: {
+                  request: { type: "string", description: `${pass.person}'s question or request, in their words.` },
+                  do_it: { type: "boolean", description: `true for an instruction or a yes to something to do (not a question): it's done on your board while the meeting goes on, and you reply at once.` },
+                }, required: ["request"] },
               },
               messages: [
                 { type: "request-start", content: "One moment." },
@@ -273,7 +280,9 @@ async function threadFor(db: Db, member: MeetingMember): Promise<number | null> 
 }
 
 /** Posts the request as the person, has the teammate answer it as in chat, and returns their answer. */
-export async function relayToAgent(db: Db, pass: MeetingPass, member: MeetingMember, text: string, deps: RelayDeps): Promise<string> {
+/** doIt (owner-approved 2026-12-21, "respond first, go quiet and then do the thing"): an instruction or a yes is posted and
+ *  done on the board as usual, but the call doesn't wait for it: the voice replies at once and the result goes on the board. */
+export async function relayToAgent(db: Db, pass: MeetingPass, member: MeetingMember, text: string, deps: RelayDeps, options: { doIt?: boolean } = {}): Promise<string> {
   const request = text.trim().slice(0, 3500);
   if (!request) return "I didn't catch that.";
   pass.lastKey = member.key;
@@ -289,6 +298,7 @@ export async function relayToAgent(db: Db, pass: MeetingPass, member: MeetingMem
   if (requestId) (pass.requests ??= []).push(requestId);
   deps.broadcast("new_message", { channel: member.channel, threadParentId: threadParentId ?? undefined });
   const finished = deps.answer(requestId).then(() => true, () => true);
+  if (options.doIt) return doingItText(member);
   const waited = await Promise.race([finished, new Promise<false>((resolve) => setTimeout(() => resolve(false), deps.waitMs ?? MEETING_ANSWER_WAIT_MS))]);
   if (!waited) return "That's taking a while. I'll post the answer on my board.";
   const [reply] = await db.select({ body: opsChatMessages.body, authorRole: opsChatMessages.authorRole, quickAction: opsChatMessages.quickAction, mediaUrl: opsChatMessages.mediaUrl })
@@ -398,7 +408,7 @@ export function spokenText(body: string): string {
 
 // ── The call's requests (POST /api/vapi/meeting) ─────────────────────────────────────────────────────────────────────
 
-export type ToolCall = { id: string; name: string; request: string; to: string };
+export type ToolCall = { id: string; name: string; request: string; to: string; doIt: boolean };
 
 /** Both shapes Vapi sends ({id, name, parameters} and {id, function: {name, arguments}}), as vapiWebhook.ts reads them. */
 export function readToolCalls(message: unknown): ToolCall[] {
@@ -412,8 +422,8 @@ export function readToolCalls(message: unknown): ToolCall[] {
     const name = typeof item.name === "string" ? item.name : typeof item.function?.name === "string" ? item.function.name : "";
     let args: unknown = item.parameters ?? item.arguments ?? item.function?.arguments ?? {};
     if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = {}; } }
-    const { request, to } = (args ?? {}) as { request?: unknown; to?: unknown };
-    return [{ id, name, request: typeof request === "string" ? request : "", to: typeof to === "string" ? to : "" }];
+    const { request, to, do_it: doIt } = (args ?? {}) as { request?: unknown; to?: unknown; do_it?: unknown };
+    return [{ id, name, request: typeof request === "string" ? request : "", to: typeof to === "string" ? to : "", doIt: doIt === true }];
   });
 }
 
@@ -431,9 +441,13 @@ export async function answerMeetingCall(input: { pass: unknown; agent: unknown; 
     if (call.name !== MEETING_TOOL_NAME) { results.push({ toolCallId: call.id, result: "That isn't available here." }); continue; }
     const db = await getDb();
     if (!db) { results.push({ toolCallId: call.id, result: "The records aren't available right now." }); continue; }
-    results.push({ toolCallId: call.id, result: await relayToAgent(db, pass, member, call.request, deps) });
+    results.push({ toolCallId: call.id, result: await relayToAgent(db, pass, member, call.request, deps, { doIt: call.doIt }) });
   }
   return { results };
+}
+
+export function doingItText(member: Pick<MeetingMember, "place">): string {
+  return `Passed on: it's being done on ${boardName(member)} now, and the result will be posted there. Say one short line, for example "Okay, I'll take care of it. Let me know if you need anything else.", then nothing more.`;
 }
 
 export const MOVE_DONE = "Done: the meeting screen is playing it now. Say nothing.";

@@ -2,12 +2,13 @@
 // pass, the call's requests and who a typed question is for. Offline; invented teammates and updates.
 import { describe, expect, it, vi } from "vitest";
 import {
-  attachedPdfNames,
+  attachedPdfNames, doingItText,
   addressedMember, answerMeetingCall, buildMeetingSquad, createMeetingPass, endMeetingPass, MEETING_MAX_SECONDS, MEETING_MOVE_TOOL_NAME, MEETING_TOOL_NAME,
   meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, readToolCalls, spokenText, typedMove, updateText, usePass, type MeetingMember,
 } from "./maya/meeting";
 import { AGENT_VOICES } from "./maya/morning";
 import { meetingAgentKey, meetingOrder } from "../client/src/baseboard/morningUpdate";
+import { closingQuestion, finishedNote, HANDED_OVER } from "../client/src/baseboard/morningMeeting";
 
 const NOW = Date.parse("2026-12-20T13:00:00Z");
 const report = (name: string, channel: string) => ({
@@ -123,11 +124,15 @@ describe("the call's voices", () => {
 describe("the call's requests", () => {
   it("reads both shapes Vapi sends; anything else is ignored", () => {
     expect(readToolCalls({ type: "tool-calls", toolCallList: [{ id: "c1", name: MEETING_TOOL_NAME, parameters: { request: "check payroll" } }] }))
-      .toEqual([{ id: "c1", name: MEETING_TOOL_NAME, request: "check payroll", to: "" }]);
+      .toEqual([{ id: "c1", name: MEETING_TOOL_NAME, request: "check payroll", to: "", doIt: false }]);
     expect(readToolCalls({ type: "tool-calls", toolCalls: [{ id: "c2", function: { name: MEETING_TOOL_NAME, arguments: "{\"request\":\"who applied?\"}" } }] }))
-      .toEqual([{ id: "c2", name: MEETING_TOOL_NAME, request: "who applied?", to: "" }]);
+      .toEqual([{ id: "c2", name: MEETING_TOOL_NAME, request: "who applied?", to: "", doIt: false }]);
     expect(readToolCalls({ type: "tool-calls", toolCalls: [{ id: "c3", function: { name: MEETING_MOVE_TOOL_NAME, arguments: "{\"to\":\"Diego\"}" } }] }))
-      .toEqual([{ id: "c3", name: MEETING_MOVE_TOOL_NAME, request: "", to: "Diego" }]);
+      .toEqual([{ id: "c3", name: MEETING_MOVE_TOOL_NAME, request: "", to: "Diego", doIt: false }]);
+    // Owner-approved 2026-12-21: an instruction or a yes is marked do_it, so the voice replies at once.
+    expect(readToolCalls({ type: "tool-calls", toolCallList: [{ id: "c4", name: MEETING_TOOL_NAME, parameters: { request: "yes, text her", do_it: true } }] }))
+      .toEqual([{ id: "c4", name: MEETING_TOOL_NAME, request: "yes, text her", to: "", doIt: true }]);
+    expect(readToolCalls({ type: "tool-calls", toolCallList: [{ id: "c5", name: MEETING_TOOL_NAME, parameters: { request: "x", do_it: "true" } }] })[0].doIt).toBe(false);
     expect(readToolCalls({ type: "end-of-call-report" })).toEqual([]);
     expect(readToolCalls(null)).toEqual([]);
   });
@@ -364,5 +369,42 @@ describe("updates keep playing with the mic on", () => {
     const css = readFileSync("client/src/baseboard/baseboard.css", "utf8");
     expect(css).toContain(".bb-root .bb-callspeaking .bb-vwave i { animation: bb-voicewave");
     expect(css).not.toMatch(/\.bb-callstatus \{ position: absolute/);
+  });
+});
+
+// Owner-approved 2026-12-21: "1. keep listening after it asks its question. 2. respond and take care of what i say ...
+// 3. it can go quiet and then i can call the next person." and "have it respond first go quiet and then do the thing".
+describe("the meeting hears the answer, replies first, then goes quiet", () => {
+  const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
+  const squad = buildMeetingSquad(pass, "https://quote.example.invalid") as any;
+
+  it("an instruction or a yes is marked do_it; the voice replies at once and then says nothing more", () => {
+    for (const member of squad.members) {
+      const tool = member.assistant.model.tools[0];
+      expect(tool.function.parameters.properties.do_it.type).toBe("boolean");
+      expect(tool.function.parameters.required).toEqual(["request"]);
+      expect(tool.messages[0]).toEqual({ type: "request-start", content: "One moment." });
+      const prompt = member.assistant.model.messages[0].content as string;
+      expect(prompt).toContain('When Jo Park gives an instruction or says yes to something to do (not a question), call ask_on_my_board with do_it true');
+      expect(prompt).toContain('"Okay, I\'ll take care of it. Let me know if you need anything else.", and say nothing more until Jo Park speaks to you again.');
+      expect(prompt).toContain('A "Meeting note" can also say a recorded update has finished, with the question it ended on: Jo Park\'s next words are the answer, for that teammate');
+    }
+    expect(doingItText({ place: "the Payroll board" })).toContain("it's being done on the Payroll board now, and the result will be posted there");
+  });
+
+  it("the screen tells the call the update's last question when it ends, and a teammate handed the call answers at once", () => {
+    expect(finishedNote("Sofia", closingQuestion("Two jobs need a team. Want me to text the customer?"))).toBe(
+      'Meeting note: Sofia\'s recorded update has finished. It ended by asking: "Want me to text the customer?" The next words are the answer, for Sofia.');
+    expect(finishedNote("Sofia", closingQuestion("All teams confirmed."))).toBe("Meeting note: Sofia's recorded update has finished. The next words are for Sofia.");
+    const talk = readFileSync("client/src/baseboard/useMeetingTalk.ts", "utf8");
+    expect(talk).toContain('content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });');
+    expect(talk).toContain('control(call, { type: "add-message", message: { role: "system", content: HANDED_OVER }, triggerResponseEnabled: true });');
+    expect(HANDED_OVER).toBe("You now have the call. Reply to what was just said to you.");
+    const home = readFileSync("client/src/pages/BaseboardHome.tsx", "utf8");
+    expect(home).toContain("latest.current.onFinished?.(key);");
+    expect(home).toContain("updateEnded.current = (key) => talk.finished(key, sources[key]?.text ?? null);");
+    // Not changed: the live voice is unmuted when the owner talks, as before (the end of a recording doesn't unmute it).
+    expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
+    expect(talk.match(/setMuted\(false\)/g)?.length).toBe(1);
   });
 });

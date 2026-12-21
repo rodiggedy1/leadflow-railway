@@ -100,3 +100,23 @@ export function meetingMovesIn(message: unknown, members: ReadonlyArray<{ key: s
 export function floorNote(name: string): string {
   return `Meeting note: ${name}'s recorded update is playing now, so ${name} has the floor.`;
 }
+
+// Owner-approved 2026-12-21 ("keep listening after it asks its question"): when a recording ends, the live call is told,
+// with the question it ended on, so the answer goes to that teammate. It isn't asked to reply to this note.
+/** Told to the live call when someone's recorded update has played to the end. */
+export function finishedNote(name: string, question: string | null): string {
+  return question
+    ? `Meeting note: ${name}'s recorded update has finished. It ended by asking: "${question}" The next words are the answer, for ${name}.`
+    : `Meeting note: ${name}'s recorded update has finished. The next words are for ${name}.`;
+}
+
+/** The question a recorded update ended on (its last sentence, when that's a question). */
+export function closingQuestion(text: string | null | undefined): string | null {
+  const sentences = (text ?? "").trim().match(/[^.!?]+[.!?]+["”’]?/g) ?? [];
+  const last = sentences[sentences.length - 1]?.trim() ?? "";
+  return last.endsWith("?") ? last : null;
+}
+
+/** Sent when the call is handed to a teammate: Vapi has them wait for the person to talk again, so they're asked to answer
+ *  what was just said (owner, 2026-12-21: the answer to an update's question got silence). */
+export const HANDED_OVER = "You now have the call. Reply to what was just said to you.";

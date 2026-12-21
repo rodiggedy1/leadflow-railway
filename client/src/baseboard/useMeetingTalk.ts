@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { floorNote, meetingMove, meetingMovesIn, type MeetingCommand } from "./morningMeeting";
+import { closingQuestion, finishedNote, floorNote, HANDED_OVER, meetingMove, meetingMovesIn, type MeetingCommand } from "./morningMeeting";
 import { meetingAgentKey, meetingOrder, type MeetingLineView } from "./morningUpdate";
 import { setVoiceLevel } from "./talkingVoice";
 
@@ -131,6 +131,8 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
         if (message.type === "transfer-update") {
           const to = message.toAssistant?.name ?? message.destination?.assistantName;
           if (typeof to === "string") answering.current = to;
+          // The teammate it was handed to answers what was just said, instead of waiting to be spoken to again.
+          control(call, { type: "add-message", message: { role: "system", content: HANDED_OVER }, triggerResponseEnabled: true });
           return;
         }
         if (message.type === "transcript" && message.transcriptType === "final" && typeof message.transcript === "string" && message.transcript.trim()) {
@@ -157,6 +159,14 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const toggleMic = () => {
     if (status === "off") void startCall();
     else stopCall();
+  };
+
+  /** A recorded update played to the end (owner-approved 2026-12-21): the live call is told the question it ended on, so
+   *  the answer goes to that teammate. Nothing else changes: the live voice is unmuted when the owner talks, as before. */
+  const finished = (key: string, text: string | null) => {
+    const name = latest.current.members.find((member) => member.key === key)?.name;
+    if (!name) return;
+    control(vapi.current, { type: "add-message", message: { role: "system", content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });
   };
 
   /** A typed question's answer, out loud. */
@@ -219,5 +229,5 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   // Leaving Home ends the call.
   useEffect(() => () => { vapi.current?.stop(); clip.current?.pause(); }, []);
 
-  return { status, speaking, asking: asking > 0, toggleMic, ask, end, follow, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
+  return { status, speaking, asking: asking > 0, toggleMic, ask, end, follow, finished, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
 }
