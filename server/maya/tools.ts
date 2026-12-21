@@ -59,6 +59,7 @@ import { documentsMedia, MAX_DOCUMENTS_PER_MESSAGE, storeDocument, type Document
 import { cleanCardPicks, MAX_CARDS, SHOW_RECORDS_TOOL, type CardPick } from "./meetingCards";
 import { AGENT_TIMER_MAX_DAYS, cancelTimer, easternTime, messagesWithWaitingTimers, newTimer, timersFromMetadata, type AgentTimer } from "./timers";
 import { allowedHrChecks, boardPages, notOnBoard, toolAllowed, toolsForBoard } from "./pageAccess";
+import { BOOKING_NOTES_TOOL, SCHEDULE_WEEK_TOOL } from "./pageReaders";
 import { BOARD_HISTORY_TOOL, searchBoardHistory } from "./boardMemory";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -204,6 +205,9 @@ export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
       range: { type: "string", enum: ["today", "7d", "30d", "90d", "12m"], description: "The period. Left out: 12m." },
     } } },
   BOARD_HISTORY_TOOL as unknown as Anthropic.Tool,
+  // Phase 2, Batch A (owner-approved 2026-12-21, ./pageReaders): read-only.
+  BOOKING_NOTES_TOOL as unknown as Anthropic.Tool,
+  SCHEDULE_WEEK_TOOL as unknown as Anthropic.Tool,
 ];
 const BOOKINGS_REPORT_MAX_DAYS = 92;
 const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`));
@@ -729,6 +733,17 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const overview = await metricsOverview(db, range);
         return { output: { range, ...overview, note: "Revenue is from completed jobs; leads and booked are from lead conversations, as on the Metrics page." } };
       }
+      case "booking_notes": {
+        const bookingId = Number(input.bookingId);
+        const phone = input.phone == null || input.phone === "" ? null : await phoneOf(input.phone);
+        if (input.phone && !phone && !(bookingId > 0)) return { output: { error: "That isn't a US phone number." } };
+        const [{ bookingNotesFor }, { getEasternBusinessDate }] = await Promise.all([import("./pageReaders"), import("../leadflowJobsService")]);
+        return { output: await bookingNotesFor(db, { phone, bookingId: bookingId > 0 ? bookingId : null }, getEasternBusinessDate(new Date(now()))) };
+      }
+      case "schedule_week": {
+        const [{ scheduleWeek }, { getEasternBusinessDate }] = await Promise.all([import("./pageReaders"), import("../leadflowJobsService")]);
+        return { output: await scheduleWeek(db, input, getEasternBusinessDate(new Date(now())), now()) };
+      }
       case "board_history": {
         // A teammate searches their own board; Maya in Command Chat (who reads every page) can search any board.
         const own = deps.teammate?.channel ?? "command";
@@ -846,7 +861,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history"];
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.

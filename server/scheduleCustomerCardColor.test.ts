@@ -337,7 +337,17 @@ const approvedBaseboardScheduleChanges: Record<string, Array<[string, string]>> 
   ]
  ]
 };
-const withoutApprovedChanges = (relativePath: string, source: string) => [approvedBaseboardScheduleChanges, approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
+/** AI teammates' week schedule (owner-approved 2026-12-21, server/maya/pageReaders.ts): the page's own team availability is
+ * reused (marked "export", nothing else changed). Undone first, before every earlier change. */
+const approvedAgentScheduleWeekChanges: Record<string, Array<[string, string]>> = {
+ "server/leadflowScheduleRouter.ts": [
+  [
+   "/** Exported (unchanged) so the AI teammates' week schedule reads the same team availability as this page. Read-only. */\nexport async function loadAvailability(",
+   "async function loadAvailability("
+  ]
+ ]
+};
+const withoutApprovedChanges = (relativePath: string, source: string) => [approvedAgentScheduleWeekChanges, approvedBaseboardScheduleChanges, approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
   expect(text.split(now).length - 1, `${relativePath}: approved change present exactly once`).toBe(1);
   return text.replace(now, () => before);
 }, current), source);
