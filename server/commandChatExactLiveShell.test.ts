@@ -281,7 +281,8 @@ describe("Command Chat exact live shell", () => {
     expect(page).toContain('import CommandChatEmailDetail from "./CommandChatEmailDetail";');
     expect(page).toContain('function ExactEmailWorkspaceOverlay({ threadId, onClose }');
     expect(page).toContain('<CommandChatEmailDetail initialThreadId={threadId} onCloseDetail={onClose} detailOnly />');
-    expect(page).toContain('selectedEmailThreadId && <ExactEmailWorkspaceOverlay');
+    // Board email panel (owner-approved 2026-12-21): the old page keeps this window; the new boards use BoardEmailPanel.
+    expect(page).toContain('selectedEmailThreadId && layout !== "board" ? <ExactEmailWorkspaceOverlay');
     expect(page).not.toContain('function EmailConversationDrawer({ threadId, onClose }');
     expect(page).not.toContain('trpc.gmail.getStoredThread.useQuery');
     expect(page).not.toContain('trpc.gmail.sendReply.useMutation');
