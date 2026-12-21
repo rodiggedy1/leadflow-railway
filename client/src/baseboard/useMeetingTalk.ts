@@ -202,7 +202,7 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
 
   /** A recorded update played to the end (owner, 2026-12-21: it asked "want me to text the customer" and then didn't hear
    *  the answer): the live voice is told the question it ended on, so the answer goes to them. The lock comes off as the
-   *  recording ends (no update playing); after a move, Vapi no longer asks the AI to reply, so nothing is left to hear. */
+   *  recording ends (no update playing); what the live voice said during the recording wasn't heard. */
   const finished = (key: string, text: string | null) => {
     const name = latest.current.members.find((member) => member.key === key)?.name;
     if (!name) return;

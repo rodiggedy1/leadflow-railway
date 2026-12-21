@@ -230,8 +230,8 @@ describe("updates keep playing with the mic on", () => {
     for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
       const tool = member.assistant.model.tools[1];
       expect(tool.function.name).toBe(MEETING_MOVE_TOOL_NAME);
-      // Silence after a move is Vapi's own rule, not a request to the AI (owner-approved 2026-12-21).
-      expect(tool.messages).toEqual([{ type: "request-start", content: "" }, { type: "request-complete", content: " " }]);
+      // Owner, 2026-12-21 ("stuck on listening"; "i don't mind 'one moment'"): no Vapi messages on the move, as before.
+      expect(tool.messages).toEqual([]);
       expect(tool.server.url).toBe(member.assistant.model.tools[0].server.url);
       expect(tool.function.parameters.required).toEqual(["to"]);
       expect(tool.function.parameters.properties.to.description).toContain("Amara (Hiring), Diego (Payroll)");
@@ -262,7 +262,7 @@ describe("updates keep playing with the mic on", () => {
     expect(meetingKeywords({ members: [{ name: "Zuri" }, { name: "Kai O'Neil" }, { name: "Zuri" }] as any })).toEqual(["Zuri", "Kai"]);
   });
 
-  it("the call's move_meeting is answered at once, and Vapi doesn't ask the AI to reply; nothing is posted", async () => {
+  it("the call's move_meeting is answered at once; Vapi's filler and the AI's reply are left as usual; nothing is posted", async () => {
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara"]), NOW);
     const answer = vi.fn(async () => undefined);
     const getDb = vi.fn(async () => ({}));
@@ -270,9 +270,9 @@ describe("updates keep playing with the mic on", () => {
     const result = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Amara", message }, getDb, { answer, broadcast: vi.fn() }, NOW);
     expect(result).toEqual({ results: [{ toolCallId: "m1", result: MOVE_DONE }] });
     expect(MOVE_DONE).toBe("Done: the meeting screen is playing it.");
-    // Vapi: with a request-complete message the model isn't asked to respond; a single space speaks nothing.
-    expect(MOVE_TOOL_MESSAGES).toEqual([{ type: "request-start", content: "" }, { type: "request-complete", content: " " }]);
-    expect(MOVE_TOOL_MESSAGES.find((entry) => entry.type === "request-complete")).not.toHaveProperty("role");
+    // Owner, 2026-12-21: a silent request-complete left the meeting stuck on "Listening"; "One moment" is wanted.
+    expect(MOVE_TOOL_MESSAGES).toEqual([]);
+    expect(JSON.stringify(buildMeetingSquad(pass, "https://quote.example.invalid"))).not.toContain("request-complete");
     expect(answer).not.toHaveBeenCalled();
     expect(getDb).not.toHaveBeenCalled();
   });

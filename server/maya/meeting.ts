@@ -444,15 +444,11 @@ export async function answerMeetingCall(input: { pass: unknown; agent: unknown; 
 
 export const MOVE_DONE = "Done: the meeting screen is playing it.";
 
-/** Silence after a move, set in Vapi's own rules rather than asked of the AI (owner-approved 2026-12-21, after the live
- *  voice said "no reply, Sofia's recorded update is playing"). Vapi: with a "request-complete" message, "only this message
- *  will be spoken and the model will not be requested to come up with a response"; without one, the AI is always asked
- *  to reply. Its content is a single space, which speaks nothing (as in Vapi's IVR guide). An empty "request-start"
- *  stops Vapi's default filler ("One moment", "Hold on a sec") when the tool starts. */
-export const MOVE_TOOL_MESSAGES = [
-  { type: "request-start", content: "" },
-  { type: "request-complete", content: " " },
-];
+/** move_meeting's Vapi messages: none, as before 2026-12-21 (owner-approved 2026-12-21). Vapi's own "One moment" can play
+ *  (the owner wants to hear the AI is working) and the AI is asked to reply after the move as usual. A silent
+ *  "request-complete" left the meeting stuck on "Listening" after the owner answered. While a recording plays, the
+ *  meeting screen keeps the live voice from being heard (useMeetingTalk). */
+export const MOVE_TOOL_MESSAGES: Array<{ type: string; content: string }> = [];
 
 // ── A typed message: moving the meeting along, or a question? (the same decision the live voices make) ───────────────
 
