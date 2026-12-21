@@ -35,6 +35,16 @@ export const MAYA_FAILED_TEXT = "Maya couldn't answer this one (her AI call fail
 const COMMAND = "command";
 /** The salesperson's own limit for one AI answer (its agent.ts), reused unchanged. */
 const MAX_TOKENS = 4000;
+/**
+ * Size limit for one request (owner-approved 2026-12-21, after "read customer text messages ... for tomorrow" failed):
+ * everything one request holds (instructions, tool list, the conversation and every lookup result so far), in
+ * characters, about half of what the AI can take in. When the next lookup results would pass it, they are not added;
+ * the teammate is told to answer with what they have and say what they didn't get to, instead of the request failing.
+ */
+export const MAYA_REQUEST_CHAR_LIMIT = 400_000;
+/** The tool result that replaces lookups past the size limit. */
+export const SIZE_LIMIT_RESULT = "Not read: this request already holds as much as you can take in at once. Answer now with what you have, "
+  + "and say clearly which part you did not get to (the person can ask again about fewer customers or a shorter period).";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -250,8 +260,10 @@ export async function runMayaTurn(input: { client: MayaClient; model: string; sy
   const usage = { inputTokens: 0, outputTokens: 0 };
   if (!messages.length || messages[messages.length - 1].role !== "user") return { ok: false, reason: "nothing to answer", steps: 0, actions };
   const system: Anthropic.TextBlockParam[] = [{ type: "text", text: input.system, cache_control: { type: "ephemeral" } }];
+  const fixedSize = input.system.length + JSON.stringify(input.tools).length;
+  let atSizeLimit = false;
   for (let step = 0; ; step++) {
-    const toolsOff = step > maxSteps;
+    const toolsOff = step > maxSteps || atSizeLimit;
     let response: Anthropic.Message;
     try {
       response = await input.client.create({
@@ -292,6 +304,17 @@ export async function runMayaTurn(input: { client: MayaClient; model: string; sy
       const failed = Boolean(result.output && typeof result.output === "object" && "error" in (result.output as Record<string, unknown>));
       results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(result.output ?? null), ...(failed ? { is_error: true } : {}) });
     }
+    // The size limit: lookups whose results would pass it are not added (see MAYA_REQUEST_CHAR_LIMIT).
+    let size = fixedSize + JSON.stringify(messages).length;
+    for (let i = 0; i < results.length; i++) {
+      const length = JSON.stringify(results[i]).length;
+      if (atSizeLimit || size + length > MAYA_REQUEST_CHAR_LIMIT) {
+        atSizeLimit = true;
+        results[i] = { type: "tool_result", tool_use_id: results[i]!.tool_use_id, is_error: true, content: SIZE_LIMIT_RESULT };
+      }
+      size += JSON.stringify(results[i]).length;
+    }
+    if (atSizeLimit) console.warn(`[Maya] size limit reached after ${step + 1} steps; answering with what was read`);
     messages.push({ role: "user", content: results });
   }
 }
@@ -387,17 +410,31 @@ export async function postMayaMessage(db: Db, message: ChatRow, body: string, de
 }
 
 /** The note under the message when her AI failed (a system note, never written as if Maya said it). */
-export async function postMayaFailure(db: Db, message: ChatRow, deps: MayaPostDeps, teammate: Teammate = MAYA_TEAMMATE): Promise<void> {
+export async function postMayaFailure(db: Db, message: ChatRow, deps: MayaPostDeps, teammate: Teammate = MAYA_TEAMMATE, reason?: string): Promise<void> {
   await db.insert(opsChatMessages).values({
-    channel: teammate.channel, authorName: teammate.name, authorRole: "system", body: failedText(teammate), quickAction: MAYA_FAILED_ACTION,
+    channel: teammate.channel, authorName: teammate.name, authorRole: "system", body: failedText(teammate, reason), quickAction: MAYA_FAILED_ACTION,
     threadParentId: message.threadParentId ?? null, replyToId: message.id, replyToBody: message.body.slice(0, 512), replyToAuthor: message.authorName,
   });
   deps.broadcast("new_message", { channel: teammate.channel, threadParentId: message.threadParentId ?? undefined });
 }
 
-/** Maya's note word for word; a board teammate's says their name. */
-export function failedText(teammate: Teammate): string {
+/** Maya's note word for word; a board teammate's says their name. When the reason is a known one, the note says it in
+ * plain words (owner-approved 2026-12-21); otherwise it is unchanged. */
+export function failedText(teammate: Teammate, reason?: string): string {
+  const plain = plainFailureReason(reason);
+  if (plain) return `${teammate.name} couldn't answer this one (${plain}).`;
   return teammate.name === MAYA_NAME ? MAYA_FAILED_TEXT : `${teammate.name} couldn't answer this one (the AI call failed).`;
+}
+
+/** The reasons a person can act on, in plain words; null for any other reason (the note stays as it was). */
+export function plainFailureReason(reason: string | undefined): string | null {
+  if (!reason) return null;
+  if (/prompt is too long|too many tokens|context (window|length)|request_too_large|request too large|\b413\b/i.test(reason)) {
+    return "the request was too big: ask about fewer customers or a shorter period";
+  }
+  if (reason === "the answer was cut off") return "the answer was too long to finish: ask for a shorter answer or a PDF";
+  if (reason === "the AI declined to answer") return "the AI declined to answer";
+  return null;
 }
 
 export async function mayaSwitchOn(read?: (key: string, fallback: string) => Promise<string>): Promise<boolean> {
@@ -557,7 +594,7 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   const fail = async (reason: string, actions: MayaActionRecord[] = []) => {
     console.warn(`${who} could not answer message ${message.id}: ${reason}${actions.length ? `; done before that: ${actions.map((a) => `${a.tool}:${a.ok ? "ok" : "failed"}`).join(", ")}` : ""}`);
     stopTyping();
-    await postMayaFailure(db, message, deps, teammate).catch((error) => console.error(`${who} failure note not saved:`, error));
+    await postMayaFailure(db, message, deps, teammate, reason).catch((error) => console.error(`${who} failure note not saved:`, error));
     return "failed" as const;
   };
   const client = deps.client();
@@ -605,7 +642,7 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
     if (!result.ok) {
       console.warn(`${who} could not carry on after the call: ${result.reason}`);
       stopTyping();
-      await postMayaFailure(db, message, deps, teammate).catch(() => undefined);
+      await postMayaFailure(db, message, deps, teammate, result.reason).catch(() => undefined);
       await after();
       return "failed";
     }

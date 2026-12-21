@@ -47,7 +47,9 @@ describe("reading stays separate from acting", () => {
   const READS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "team_availability",
     "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
     // Batch B (owner-approved 2026-12-21), also read-only; see agentLookupsB.test.ts.
-    "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report"];
+    "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report",
+    // A day's customers' texts and complaints (owner-approved 2026-12-21), also read-only; see agentDayTexts.test.ts.
+    "day_texts"];
   it("every board has the two new lookups, and nothing else changed: the same actions as before", async () => {
     for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) {
       const names = (await toolsFor(channel, queuedDb([]))).definitions.map((tool) => tool.name);

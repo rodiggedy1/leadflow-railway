@@ -45,6 +45,7 @@ export const READ_TOOL_PAGES: Readonly<Record<string, Page>> = {
   team_availability: "schedule",
   schedule_week: "schedule",
   inbox_list: "inbox",
+  day_texts: "inbox",
   calls_list: "calls",
   emails_list: "emails",
   invoices_list: "payments",
