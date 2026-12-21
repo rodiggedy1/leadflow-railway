@@ -190,6 +190,17 @@ export function escalationIntro(input: { name: string | null; by: string | null;
   return { fromAi: false, line: `Sending ${whose} to management.`, detail: reason };
 }
 
+/**
+ * Owner-approved 2026-12-21 (a 10:46 AM "Needs a manager" card sat under a 3:07 PM card): the manager card sits under the
+ * conversation's newest card, so it shows that card's time, and says when it was first raised once the conversation has
+ * moved on. Its line is written again for the new moment (a new line id), so it speaks to where things stand now.
+ */
+export function escalationTiming(key: string, raisedAt: number, newestAt: number | null | undefined): { shownAt: number; movedOn: boolean; lineId: string } {
+  const shownAt = Math.max(raisedAt, newestAt ?? raisedAt);
+  const movedOn = shownAt - raisedAt >= 60_000;
+  return { shownAt, movedOn, lineId: movedOn ? `escalation:${key}:${raisedAt}:${shownAt}` : `escalation:${key}:${raisedAt}` };
+}
+
 /** How a conversation the AI couldn't place reads on Command Chat. */
 export function unsortedIntro(name: string | null): string {
   const first = firstNameOf(name);

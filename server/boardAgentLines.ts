@@ -71,6 +71,8 @@ export const LINE_INSTRUCTIONS = [
   "Never invent names, times, prices, addresses or promises. Use first names only. No phone numbers, emails, IDs or links.",
   "One or two short sentences. Casual and clear. No greetings, no sign-off, no em dashes, no hashtags, at most one emoji.",
   "Do not repeat the task title word for word and do not quote the customer's whole message.",
+  // Owner-approved 2026-12-21: a line on Onilda's card asked the team to close Laura's review, another open task.
+  "Your line is about this card only. Everything else you are given (other open tasks, other conversations, the customer's history) is background to understand this card: never bring up another task or issue unless it is the same problem this card is about.",
 ].join("\n");
 
 /** Each agent's voice (owner, 2026-12-18: "i also love the personality of the agents in these. hope that personality

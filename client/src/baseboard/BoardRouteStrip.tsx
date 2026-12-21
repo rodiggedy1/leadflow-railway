@@ -7,7 +7,7 @@ import { AlertTriangle, Hash } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { AgentNoteLine, BoardCard, CardButton, CardLink, CardPanel, CardRows, CardSlot, firstName } from "./BoardCard";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "./BoardDelivered";
-import { SORTABLE_BOARD_KEYS, boardLabel, escalationIntro, newBookingNotice, unsortedIntro, type RouteControl, type SortableBoardKey } from "./boardFeed";
+import { SORTABLE_BOARD_KEYS, boardLabel, escalationIntro, escalationTiming, newBookingNotice, unsortedIntro, type RouteControl, type SortableBoardKey } from "./boardFeed";
 import { customerProfileHref, telHref } from "./BoardCustomerButtons";
 import { boardDayLabel, displayPhone, emailFromKey, phoneFromKey, visitClock, visitDay, visitLine, visitSlotLabel, type ProfileVisit } from "./cardContext";
 
@@ -59,16 +59,19 @@ export function BoardRouteStrip({ control, onNotice, name = null, sameAsCard = f
     const title = newBookingNotice(control.reason) ? "New booking" : "Needs a manager";
     // Today's visit that has started or finished reads "Today's cleaning · Finished", not "Next cleaning" (owner, 2026-12-18).
     const slot = upcoming ? visitSlotLabel(upcoming, Date.now()) : null;
-    const status = [intro.line, intro.detail, `Customer: ${customer ?? "not on file"}.`,
+    // Owner-approved 2026-12-21: the time matches where the card sits (under the newest card), with when it was first raised.
+    const timing = escalationTiming(control.key, control.at, at);
+    const firstRaised = timing.movedOn ? `${boardDayLabel(control.at, Date.now())} ${feedTime(control.at)}` : null;
+    const status = [intro.line, intro.detail, firstRaised ? `First raised: ${firstRaised}; the conversation has moved on since.` : null, `Customer: ${customer ?? "not on file"}.`,
       upcoming && slot ? `${slot.label}: ${[visitLine(upcoming, Date.now()), slot.state].filter(Boolean).join(" · ")}.` : phone && profile.isSuccess ? "No cleaning booked." : null,
       latest ? `${latest.fromCustomer ? "Their" : "Our"} last text: "${latest.text.slice(0, 300)}"` : null].filter(Boolean).join(" ");
     return (
       <div className="bb-route-card" role="group" aria-label="Escalation">
-        <BoardDelivered name={who.name} photo={who.photo} time={feedTime(control.at)} person={!intro.fromAi}
-          line={intro.fromAi ? <AgentNoteLine subject={title} agent={who.name} status={status} phone={phone} since={control.at} cardId={`escalation:${control.key}:${control.at}`} /> : intro.line}>
+        <BoardDelivered name={who.name} photo={who.photo} time={feedTime(timing.shownAt)} person={!intro.fromAi}
+          line={intro.fromAi ? <AgentNoteLine subject={title} agent={who.name} status={status} phone={phone} since={timing.shownAt} cardId={timing.lineId} /> : intro.line}>
           <BoardCard icon={<AlertTriangle aria-hidden="true" />} title={title} label={title} tagTone="warn"
             tag={intro.fromAi ? `Flagged by ${who.name}` : `Sent up by ${firstName(who.name) || who.name}`}>
-            <CardRows rows={[["Customer", contact]]} />
+            <CardRows rows={[["Customer", contact], firstRaised ? ["First raised", firstRaised] : null]} />
             <CardPanel>
               {intro.detail && <><div className="bcd-label">{intro.fromAi ? "Why I flagged it" : "Why"}</div><p className="bcd-why">{intro.detail}</p></>}
               {intro.detail && said ? <div className="bcd-split" /> : null}

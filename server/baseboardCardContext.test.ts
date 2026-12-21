@@ -161,7 +161,8 @@ describe("markup: buttons and scoping", () => {
   it("'Needs a manager' card shows the customer, the next cleaning, their latest text, Text / Call / Customer profile and Resolve", () => {
     expect(strip).toContain("trpc.leadflowJobs.customerProfile.useQuery");
     // Card redesign (owner-approved 2026-12-18): same facts and buttons in the shared card frame.
-    expect(strip).toContain('<CardRows rows={[["Customer", contact]]} />');
+    // Owner-approved 2026-12-21: a "First raised" row follows once the conversation has moved on (boardCardTriggers.test.ts).
+    expect(strip).toContain('<CardRows rows={[["Customer", contact], firstRaised ? ["First raised", firstRaised] : null]} />');
     // "Next cleaning", or "Today's cleaning" once today's visit has started or finished (owner-approved 2026-12-18).
     expect(strip).toContain("label: slot.label");
     expect(strip).toContain("const slot = upcoming ? visitSlotLabel(upcoming, Date.now()) : null;");
