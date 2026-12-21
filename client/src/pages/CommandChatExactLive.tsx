@@ -93,6 +93,7 @@ import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardSta
 import { systemIntro, teammateReminder } from "@/baseboard/systemIntro";
 import { AWAY_MS, awayLabel, confirmationReplyThreads, confirmationThreadKey, coveredByTask, taskRefFromMessage } from "@/baseboard/boardHandled";
 import { readBoardCardState } from "@shared/boardCardState";
+import { SMS_TRANSLATE_MAX_CHARS, looksSpanish } from "@shared/smsTranslate";
 import { customerProfileHref, telHref } from "@/baseboard/BoardCustomerButtons";
 import { boardDayLabel, callIntroLine, confirmationIntro, displayMentionPattern, displayPhone, visitClock, easternDay, phoneFromKey, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
@@ -3234,6 +3235,21 @@ function EmailInboxRow({ thread, onOpen }: { thread: EmailInboxThread; onOpen: (
   </button>;
 }
 
+/** English line under Spanish texts (owner-approved 2026-12-21): the English of an incoming Spanish text, shown under it.
+ *  Asks only when the text looks Spanish, so English texts cost nothing. Display only: nothing is saved or sent. */
+function SmsEnglishLine({ text }: { text: string | null | undefined }) {
+  const source = (text ?? "").trim().slice(0, SMS_TRANSLATE_MAX_CHARS);
+  const spanish = looksSpanish(source);
+  const translation = trpc.commandCenter.translateTextToEnglish.useQuery({ text: source || " " }, {
+    enabled: spanish, retry: false, throwOnError: false, refetchOnWindowFocus: false, staleTime: Infinity, gcTime: 60 * 60_000,
+  });
+  if (!spanish) return null;
+  if (translation.isLoading) return <span className="ccc-sms-english is-loading" aria-live="polite">Translating…</span>;
+  const english = translation.data?.english?.trim();
+  if (!english) return null;
+  return <span className="ccc-sms-english" lang="en"><b>English</b><span>{english}</span></span>;
+}
+
 function TeamSmsFeedMessage({ event, conversation, onOpen }: { event: TeamSmsStreamEvent; conversation?: SmsInboxConversation; onOpen: () => void }) {
   const { body, ts: timestamp } = event;
   // The team's own name (its cleaner profile), the same one the text list and the drawer show.
@@ -3243,10 +3259,11 @@ function TeamSmsFeedMessage({ event, conversation, onOpen }: { event: TeamSmsStr
   // blue bubble, the number it came from, and Reply, which opens the text drawer.
   if (boardLook) return <BoardDelivered person name={name} photo={customerPortraitFor(name)} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team bb-team-text"
     tag={<span className="bb-team-text-tag"><MessageSquare aria-hidden="true" />Text</span>}>
+    <SmsEnglishLine text={body} />
     {conversation?.leadPhone && <small className="bb-team-text-from">From {displayPhone(conversation.leadPhone)}</small>}
     <div><button type="button" className="bb-feed-button bb-team-text-reply" onClick={onOpen} aria-label={`Reply to ${name}`}><Reply aria-hidden="true" />Reply</button></div>
   </BoardDelivered>;
-  return <article className="ccc-group-message ccc-group-message-team ccc-group-message-left ccc-live-team-sms-message"><span className="ccc-group-avatar ccc-group-avatar-team"><Users /></span><div><div className="ccc-message-meta"><strong>{name}</strong><time>{formatTime(timestamp)}</time></div><button type="button" className="ccc-live-team-sms-card" onClick={onOpen} aria-label={`Open and reply to ${name}`}><p>{renderMessageBody(body)}</p><span className="ccc-live-team-reply-hint"><MessageSquare />Reply</span></button><div className="ccc-live-team-sms-reactions" aria-label="Team message reactions"><span><Heart fill="currentColor" /> <b>3</b></span><span><Users /></span></div></div></article>;
+  return <article className="ccc-group-message ccc-group-message-team ccc-group-message-left ccc-live-team-sms-message"><span className="ccc-group-avatar ccc-group-avatar-team"><Users /></span><div><div className="ccc-message-meta"><strong>{name}</strong><time>{formatTime(timestamp)}</time></div><button type="button" className="ccc-live-team-sms-card" onClick={onOpen} aria-label={`Open and reply to ${name}`}><p>{renderMessageBody(body)}</p><SmsEnglishLine text={body} /><span className="ccc-live-team-reply-hint"><MessageSquare />Reply</span></button><div className="ccc-live-team-sms-reactions" aria-label="Team message reactions"><span><Heart fill="currentColor" /> <b>3</b></span><span><Users /></span></div></div></article>;
 }
 
 /** A normal person-written message (not a notice, task card, call card or confirmation), so it can be grouped. */
@@ -4171,7 +4188,7 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
         && parsedProvenance.data.mode === "automatic" && message.opMsgId === parsedProvenance.data.providerMessageId;
       const senderPhotoUrl = automaticSender ? null : photoMap[senderName] ?? (senderName === callerName ? callerPhotoUrl : null);
       const attachments = smsMessageMedia(message);
-      return <Fragment key={`${message.ts ?? index}-${message.content}`}><article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
+      return <Fragment key={`${message.ts ?? index}-${message.content}`}><article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}{!outgoing && <SmsEnglishLine text={message.content} />}{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
     })}</ClaudeSmsConversationTasks></div>
   ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,
     callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors]);

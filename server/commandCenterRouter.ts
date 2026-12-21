@@ -15,6 +15,7 @@ import { z } from "zod";
 import { adminAgentProcedure, agentPageProcedure, agentProcedure, router } from "./_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
+import { translateSmsToEnglish } from "./smsTranslate";
 import {
   conversationSessions,
   bookings,
@@ -548,6 +549,14 @@ export const commandCenterRouter = router({
       };
     }),
 
+
+  /**
+   * English line under Spanish texts (owner-approved 2026-12-21): the English of one incoming text, for display under
+   * it in Command Chat. Read-only: nothing is saved and nothing is sent. Answers are kept in memory.
+   */
+  translateTextToEnglish: agentProcedure
+    .input(z.object({ text: z.string().min(1).max(4000) }))
+    .query(async ({ input }) => ({ english: await translateSmsToEnglish(input.text) })),
 
   /**
    * Read-only event source for Command Chat's middle timeline. The client

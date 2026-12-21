@@ -188,6 +188,8 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
     InstinctCustomerCard: () => null,
     // Command chat's AI switch (owner, 2026-12-02): its own bar, rendered as nothing in this drawer test.
     InstinctPauseBar: () => null,
+    // English line under Spanish texts (owner-approved 2026-12-21): its own query, rendered as nothing in this drawer test.
+    SmsEnglishLine: () => null,
     // Photos in texts (owner-approved 2026-12-12): the actual photo helpers and components.
     ...actualSmsMedia,
     claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSchema, getCsInboxReplyPhoneNumberIdForSelectedConversation,
