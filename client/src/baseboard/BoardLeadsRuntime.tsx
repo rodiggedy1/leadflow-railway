@@ -27,7 +27,7 @@ import { trpc } from "@/lib/trpc";
 import { BB_SIDEBAR_ITEMS } from "./shellModel";
 import { teammatePhoto } from "./boardRoom";
 import {
-  clockText, clockTone, hideAlarmLead, leadDueAt, leadInitials, leadOpenForAlarm, leadReceivedAt, leadSourceTone,
+  clockText, clockTone, hideAlarmLead, leadCameIn, leadDueAt, leadInitials, leadOpenForAlarm, leadReceivedAt, leadSourceTone,
   leadsButtonCount, leadsPanelLists, personPhoto, readLastRing, readNewLeadAlarm, shouldRing, updateNewLeadAlarm,
   writeLastRing, writeNewLeadAlarm, type LeadsPanelTab, type NewLeadAlarmMemory,
 } from "./leadsPanelModel";
@@ -136,7 +136,9 @@ function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, photoFor, 
     : mode === "coming" ? <small>{followUpWhen(leadDueAt(lead, entry), now)}</small>
     : <small>{formatRelative(leadReceivedAt(lead))}</small>;
   const what = leadWhat(lead);
-  const facts = [lead.phone ? formatPhoneDisplay(lead.phone) : null, lead.requestedDates, homeSize(lead), `Received ${formatRelative(leadReceivedAt(lead))} ago`].filter(Boolean) as string[];
+  // Opened card (owner-approved 2026-12-21, demo "Lead card"): plain info line, one Claim (top right), one even button row.
+  // The home size is already on the line under the name; the dates stay here because that line can be cut off.
+  const facts = [lead.requestedDates, leadCameIn(leadReceivedAt(lead), now)].filter(Boolean) as string[];
   const quote = lead.summary || lead.description || "";
   return (
     <li className={`bb-tp-item bb-lp-item${rowClaim ? " has-claim" : ""}${expanded ? " is-open" : ""}`}>
@@ -164,13 +166,17 @@ function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, photoFor, 
       {rowClaim ? <button type="button" className="bb-tp-claim" disabled={data.claimPending} title={`Claim ${lead.name}`} onClick={() => data.claimLead(lead)}>Claim</button> : null}
       {expanded ? (
         <div className="bb-tp-detail">
-          {quote ? <blockquote>{quote.length > 400 ? `${quote.slice(0, 400).trimEnd()}…` : quote}</blockquote> : null}
-          {facts.length ? <div className="bb-lp-facts">{facts.map((fact) => <span key={fact}>{fact}</span>)}</div> : null}
-          {entry ? <div className="bb-leads-strip"><LeadFollowUpStrip entry={entry} lead={lead} onSaved={data.refreshBoard} onNotice={data.showNotice} onLost={onLost} /></div> : null}
-          <div className="bb-tp-acts">
-            <button type="button" className={lead.claimedBy ? undefined : "is-primary"} disabled={data.claimPending}
+          <div className="bb-lp-info">
+            {lead.phone ? <span><Phone aria-hidden="true" />{formatPhoneDisplay(lead.phone)}</span> : null}
+            {facts.map((fact) => <span key={fact}>{fact}</span>)}
+            {/* Claim lives top right; this link unclaims (or claims a booked lead, which has no top-right Claim). */}
+            {lead.claimedBy || !rowClaim ? <button type="button" className="bb-lp-claimlink" disabled={data.claimPending}
               title={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"}
-              onClick={() => lead.claimedBy ? void data.unclaimLead(lead) : data.claimLead(lead)}>{lead.claimedBy ? `✓ ${mine ? "You" : firstName(lead.claimedBy)} · Unclaim` : "Claim"}</button>
+              onClick={() => lead.claimedBy ? void data.unclaimLead(lead) : data.claimLead(lead)}>{lead.claimedBy ? `✓ ${mine ? "You" : firstName(lead.claimedBy)} · Unclaim` : "Claim"}</button> : null}
+          </div>
+          {quote ? <blockquote>{quote.length > 400 ? `${quote.slice(0, 400).trimEnd()}…` : quote}</blockquote> : null}
+          {entry ? <div className="bb-leads-strip"><LeadFollowUpStrip entry={entry} lead={lead} onSaved={data.refreshBoard} onNotice={data.showNotice} onLost={onLost} /></div> : null}
+          <div className="bb-tp-acts bb-lp-acts">
             {lead.phone ? <button type="button" className={mine ? "is-primary" : undefined} disabled={data.callPending} aria-label={`Call ${lead.name} through office`} onClick={() => void data.callLead(lead)}><Phone aria-hidden="true" />{data.callPending ? "Starting…" : "Call"}</button> : null}
             {lead.phone ? <button type="button" onClick={() => data.openText(lead)}><MessageSquare aria-hidden="true" />Text</button> : null}
             <button type="button" disabled={data.bookingPending || !lead.sessionId} title={lead.isBooked ? "Unbook this lead" : lead.sessionId ? "Mark booked" : "This lead has no conversation yet, so it cannot be booked here"}

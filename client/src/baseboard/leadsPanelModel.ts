@@ -13,6 +13,20 @@ export function leadReceivedAt(lead: Pick<PanelLead, "ts" | "receivedAt">): numb
   return lead.receivedAt ?? lead.ts;
 }
 
+/** "Came in today 9:14 AM" / "Came in yesterday 9:14 AM" / "Came in Mon, Dec 15, 9:14 AM" for the opened lead card
+ * (owner-approved 2026-12-21, demo "Lead card"). Empty when the time is unknown. */
+export function leadCameIn(receivedMs: number, nowMs: number): string {
+  if (!Number.isFinite(receivedMs) || receivedMs <= 0) return "";
+  const when = new Date(receivedMs);
+  const now = new Date(nowMs);
+  const time = when.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
+  if (receivedMs >= startOfToday) return `Came in today ${time}`;
+  if (receivedMs >= startOfYesterday) return `Came in yesterday ${time}`;
+  return `Came in ${when.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}, ${time}`;
+}
+
 /** The due time of a follow-up: callback, follow-up, next call, else when it started waiting. */
 export function leadDueAt(lead: Pick<PanelLead, "ts">, entry: LeadBoardEntry | null | undefined): number {
   return entry?.callbackAtMs ?? entry?.followUp?.dueAtMs ?? entry?.nextCall?.dueAtMs ?? entry?.waitingSinceMs ?? lead.ts;

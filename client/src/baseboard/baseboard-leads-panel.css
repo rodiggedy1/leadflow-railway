@@ -54,6 +54,40 @@
 .bb-root .bb-lp-item .bb-tp-detail .bb-leads-strip .ccc-lead-followup { margin: 0; }
 .bb-root .bb-lp-item .bb-tp-acts button svg { animation: none; }
 
+/* Opened lead card (owner-approved 2026-12-21, demo "Lead card"): one card with one background, Claim solid at the top
+   right, a plain info line, the call box in white, and Call · Text · Book · Details in one even row. Side panel only. */
+.bb-root .bb-lp-item.is-open { border-radius: 14px; background: #f4f3ee; box-shadow: inset 0 0 0 1px #e8e6de; }
+.bb-root .bb-lp-item.is-open .bb-tp-row,
+.bb-root .bb-lp-item.is-open .bb-tp-row:hover { background: transparent; }
+.bb-root .bb-lp-item.is-open .bb-tp-claim { border-color: #315a49; background: #315a49; color: #ffffff; }
+.bb-root .bb-lp-item.is-open .bb-tp-claim:hover:not(:disabled) { background: #284a3c; }
+.bb-root .bb-lp-item .bb-tp-detail { gap: 12px; margin: 0; padding: 0 12px 12px; }
+.bb-root .bb-lp-info { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; padding-left: 50px; color: #6c6d68; font-size: 12.5px; }
+.bb-root .bb-lp-info > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.bb-root .bb-lp-info svg { flex: 0 0 auto; width: 13px; height: 13px; }
+.bb-root .bb-lp-claimlink { padding: 0; border: 0; background: none; color: #6c6d68; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.bb-root .bb-lp-claimlink:hover:not(:disabled) { color: #315a49; }
+.bb-root .bb-lp-claimlink:disabled { opacity: 0.6; cursor: default; }
+.bb-root .bb-lp-item .bb-tp-detail blockquote { background: #fbfaf7; }
+/* Call box: white unless it is flagged (waiting reply, missed call, follow-up), which keeps its colour. */
+.bb-root .bb-lp-item .bb-tp-detail .bb-leads-strip .ccc-lead-followup { gap: 8px; padding: 10px 12px; border-radius: 12px; }
+.bb-root .bb-lp-item .bb-tp-detail .bb-leads-strip .ccc-lead-followup:not(.is-act_now):not(.is-follow_up) { border-color: #e7e5dd; background: #ffffff; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-line { display: grid; grid-template-columns: auto minmax(0, 1fr); justify-content: start; align-items: center; gap: 3px 8px; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-line strong { grid-column: 1 / -1; font-size: 13px; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-dots i { width: 7px; height: 7px; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-count { display: block; color: #6c6d68; font-size: 12px; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-line + p { padding-top: 8px; border-top: 1px solid #efeee8; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-actions { align-items: center; margin-top: 0; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-log,
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-log.is-follow-up,
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-log.is-done { border-color: #deded9; color: #292a28; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-log.is-lost { margin-left: auto; padding: 7px 4px; border: 0; background: none; color: #8a8a85; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-log.is-lost:hover:not(:disabled) { background: none; color: #a3402f; }
+/* Buttons: one even row, whatever is shown (no phone = Book and Details only). */
+.bb-root .bb-lp-item .bb-tp-acts.bb-lp-acts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.bb-root .bb-lp-item .bb-lp-acts button { justify-content: center; min-height: 38px; padding: 4px 8px; border-color: #dddcd5; border-radius: 10px; line-height: 1.2; text-align: center; }
+.bb-root .bb-lp-item .bb-lp-acts button.is-primary { border-color: #315a49; }
+
 /* ---- New-lead alert: drops in at the top centre of the screen and stays until the lead is claimed ---- */
 .bb-root .bb-lp-alert { position: fixed; top: 58px; left: 50%; z-index: 65; width: min(560px, calc(100vw - 24px)); transform: translateX(-50%); animation: bb-lp-drop 0.25s ease; color: #242522; font-family: var(--bb-font); }
 @keyframes bb-lp-drop { from { opacity: 0; transform: translate(-50%, -14px); } to { opacity: 1; transform: translate(-50%, 0); } }

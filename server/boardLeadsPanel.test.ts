@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { followUpStream, newestFirst, withoutLostLeads, type LeadBoardEntry } from "../client/src/components/leadFollowUpModel";
 import {
-  clockText, clockTone, hideAlarmLead, leadOpenForAlarm, leadSourceTone, leadsButtonCount, leadsPanelLists, personPhoto, readNewLeadAlarm,
+  clockText, clockTone, hideAlarmLead, leadCameIn, leadOpenForAlarm, leadSourceTone, leadsButtonCount, leadsPanelLists, personPhoto, readNewLeadAlarm,
   shouldRing, updateNewLeadAlarm, writeNewLeadAlarm, type AlarmLead,
 } from "../client/src/baseboard/leadsPanelModel";
 
@@ -239,5 +239,46 @@ describe("tight rows and teammate photos (owner, 2026-12-21: \"tighten up the th
     expect(CSS).toContain(".bb-root .bb-lp-item .bb-tp-line { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }");
     expect(CSS).toContain(".bb-root .bb-lp-item .bb-lp-sub { flex-wrap: nowrap; margin-top: 1px; overflow: hidden; }");
     expect(read("client/src/baseboard/baseboard-tasks-panel.css")).not.toContain("bb-lp-item");
+  });
+});
+
+// Opened lead card (owner-approved 2026-12-21, demo "Lead card": "seems a little unfinished"). Layout only: same buttons,
+// same actions, one Claim, plain info line, one even button row.
+describe("opened lead card: one card, one Claim, one even button row", () => {
+  it("'came in' reads today / yesterday / a date, and nothing when the time is unknown", () => {
+    const now = new Date(2026, 11, 21, 13, 0).getTime();
+    expect(leadCameIn(new Date(2026, 11, 21, 9, 14).getTime(), now)).toBe("Came in today 9:14 AM");
+    expect(leadCameIn(new Date(2026, 11, 20, 18, 5).getTime(), now)).toBe("Came in yesterday 6:05 PM");
+    expect(leadCameIn(new Date(2026, 11, 15, 8, 0).getTime(), now)).toBe("Came in Tue, Dec 15, 8:00 AM");
+    expect(leadCameIn(0, now)).toBe("");
+    expect(leadCameIn(Number.NaN, now)).toBe("");
+  });
+
+  it("the button row has Call, Text, Book, Details and no second Claim; Claim stays top right, Unclaim is a link", () => {
+    const acts = RUNTIME.slice(RUNTIME.indexOf('<div className="bb-tp-acts bb-lp-acts">'), RUNTIME.indexOf("Details</button>") + 16);
+    expect(acts).toContain("void data.callLead(lead)");
+    expect(acts).toContain("data.openText(lead)");
+    expect(acts).toContain("data.requestLeadBooked(lead)");
+    expect(acts).toContain("onDetails(lead)");
+    expect(acts).not.toContain("claimLead");
+    expect(RUNTIME).toContain('{rowClaim ? <button type="button" className="bb-tp-claim" disabled={data.claimPending} title={`Claim ${lead.name}`} onClick={() => data.claimLead(lead)}>Claim</button> : null}');
+    expect(RUNTIME).toContain('{lead.claimedBy || !rowClaim ? <button type="button" className="bb-lp-claimlink" disabled={data.claimPending}');
+    expect(RUNTIME).toContain('onClick={() => lead.claimedBy ? void data.unclaimLead(lead) : data.claimLead(lead)}>{lead.claimedBy ? `✓ ${mine ? "You" : firstName(lead.claimedBy)} · Unclaim` : "Claim"}</button> : null}');
+    expect(RUNTIME).toContain('<div className="bb-lp-info">');
+    expect(RUNTIME).not.toContain("bb-lp-facts");
+  });
+
+  it("styles: one background, solid Claim when open, white call box unless flagged, even row; side panel only", () => {
+    expect(CSS).toContain(".bb-root .bb-lp-item.is-open { border-radius: 14px; background: #f4f3ee; box-shadow: inset 0 0 0 1px #e8e6de; }");
+    expect(CSS).toContain(".bb-root .bb-lp-item.is-open .bb-tp-claim { border-color: #315a49; background: #315a49; color: #ffffff; }");
+    expect(CSS).toContain(".ccc-lead-followup:not(.is-act_now):not(.is-follow_up) { border-color: #e7e5dd; background: #ffffff; }");
+    expect(CSS).toContain(".bb-root .bb-lp-item .bb-tp-acts.bb-lp-acts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }");
+    expect(CSS).toContain(".bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-count { display: block;");
+  });
+
+  it("the call-count line is hidden everywhere else (Command Chat and the Leads page look unchanged)", () => {
+    expect(read("client/src/components/lead-follow-up.css")).toContain(".ccc-lead-followup-count{display:none}");
+    expect(read("client/src/components/LeadFollowUp.tsx")).toContain('<small className="ccc-lead-followup-count" aria-hidden="true">{entry.callCount} of {LEAD_PLAN_CALLS} calls made</small>');
+    expect(read("client/src/baseboard/baseboard-leads-reuse.css")).not.toContain("ccc-lead-followup-count");
   });
 });
