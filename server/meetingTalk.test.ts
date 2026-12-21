@@ -341,7 +341,8 @@ describe("updates keep playing with the mic on", () => {
     expect(talk).toContain("const moves = meetingMovesIn(message, latest.current.members);");
     expect(talk).toContain("setMuted(true);");
     expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
-    expect(talk).toContain('control: value ? "mute-assistant" : "unmute-assistant"');
+    // Vapi's server mute isn't used (owner, 2026-12-21: "now it's stuck on listening"); the page's lock is.
+    expect(talk).not.toContain("mute-assistant");
     expect(talk).toContain("if (vapi.current !== call || muted.current) return;");
     expect(talk).toContain('{ type: "add-message", message: { role: "system", content: turn.playing ? floorNote(name) : heardNote(name) }, triggerResponseEnabled: false }');
     expect(talk).toContain("if (answer.move) {");
@@ -397,8 +398,8 @@ describe("after a recorded update: the answer is heard, and calling the name doe
     // The screen: when an update ends in the meeting, the live voice is told, and stays muted until the owner speaks
     // (owner, 2026-12-21: unmuting at the end let a leftover "no reply, the update is playing" be heard).
     expect(talk).toContain("if (!call) return;\n    control(call, { type: \"add-message\", message: { role: \"system\", content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });");
-    const finishedBody = talk.slice(talk.indexOf("const finished = "), talk.indexOf("/** A typed question's answer"));
-    expect(finishedBody).not.toContain("setMuted(");
+    // The lock comes off as the recording ends, fails or stops: no update playing.
+    expect(talk).toContain("useEffect(() => { if (!current) setMuted(false); }, [current]);");
     expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
     expect(home).toContain("latest.current.onFinished?.(key);");
     expect(home).toContain("meetingPlayed.current.add(key);\n    talk.finished(key, sources[key]?.text ?? null);");
@@ -448,5 +449,15 @@ describe("the page's own lock on the live voice's sound (owner-approved 2026-12-
     expect(talk).toContain("muted.current = value;\n    silence(value);");
     expect(talk).toContain("muted.current = false;\n    silence(false);");
     expect(talk).toContain("lock.current?.disconnect(); vapi.current?.stop();");
+  });
+
+  it("the lock follows the recording, so the live voice is never left silent (owner, 2026-12-21: stuck on listening)", () => {
+    expect(talk).not.toContain("mute-assistant");
+    // Off when no update is playing (ended, failed, stopped), when an answer is looked up, and when the owner talks:
+    // Vapi's talking signal, or the owner's words in the transcript as a backup.
+    expect(talk).toContain("useEffect(() => { if (!current) setMuted(false); }, [current]);");
+    expect(talk).toContain("if (!moves.length) { setMuted(false); latest.current.hold(); return; }");
+    expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
+    expect(talk).toContain('if (message.type === "transcript" && message.role === "user" && muted.current && typeof message.transcript === "string" && message.transcript.trim()) {\n          setMuted(false);\n          latest.current.hold();');
   });
 });

@@ -5,8 +5,8 @@
 // Either way the teammate answers on their board as in chat; the meeting shows and speaks the answer.
 // The update playing pauses while someone talks. Nothing carries on or moves to the next person by itself (owner,
 // 2026-12-20). The AI decides when the owner hands the floor over or moves the meeting along, in any words: the live
-// voice calls move_meeting (or, typed, the server decides) and onCommand plays that update. The live voice is muted
-// while it plays, until the owner speaks again, so it can't talk over or pause the recording.
+// voice calls move_meeting (or, typed, the server decides) and onCommand plays that update. The live voice can't be
+// heard while it plays (the page's own lock), so it can't talk over or pause the recording.
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -55,7 +55,7 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const [floor, setFloor] = useState<string | null>(null);
   const giveFloor = (key: string) => { lastKey.current = key; setFloor(key); };
   const clip = useRef<HTMLAudioElement | null>(null);
-  /** The live voice is muted while a recording it handed over to plays (until the owner speaks again). */
+  /** The page's lock is on: a recording the live voice handed over to is playing. */
   const muted = useRef(false);
   const latest = useRef({ members, onLine, hold, onCommand });
   latest.current = { members, onLine, hold, onCommand };
@@ -83,11 +83,14 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
       lock.current.observe(document.body, { childList: true });
     }
   };
+  // Owner, 2026-12-21 ("now it's stuck on listening after she asks a question"): the lock follows the recording itself.
+  // On while a recording plays; off as soon as it ends, fails or stops (no update playing), it pauses for a question,
+  // or the owner talks (Vapi's talking signal or the owner's words in the transcript, whichever comes first). Vapi's
+  // server mute isn't used any more: it isn't confirmed and other users report it staying muted.
   const setMuted = (value: boolean) => {
     if (muted.current === value) return;
     muted.current = value;
     silence(value);
-    control(vapi.current, { type: "control", control: value ? "mute-assistant" : "unmute-assistant" });
   };
   /** Plays what the AI moved the meeting to, and tells the live call whose turn it is (their follow-ups go to them).
    *  True when a recording is playing now. */
@@ -153,7 +156,7 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
         }
         if (message.type === "tool-calls") {
           const moves = meetingMovesIn(message, latest.current.members);
-          if (!moves.length) { latest.current.hold(); return; }
+          if (!moves.length) { setMuted(false); latest.current.hold(); return; }
           setMuted(true);
           // Nothing playing (their update already played): they listen at once (owner-approved 2026-12-21).
           if (!moved(moves[0])) setMuted(false);
@@ -163,6 +166,12 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
           const to = message.toAssistant?.name ?? message.destination?.assistantName;
           if (typeof to === "string") answering.current = to;
           return;
+        }
+        // The owner's words, even part-way through: they're talking, so the lock comes off (in case the talking signal
+        // didn't come) and the update pauses, as for that signal.
+        if (message.type === "transcript" && message.role === "user" && muted.current && typeof message.transcript === "string" && message.transcript.trim()) {
+          setMuted(false);
+          latest.current.hold();
         }
         if (message.type === "transcript" && message.transcriptType === "final" && typeof message.transcript === "string" && message.transcript.trim()) {
           const text = message.transcript.trim();
@@ -192,8 +201,8 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   };
 
   /** A recorded update played to the end (owner, 2026-12-21: it asked "want me to text the customer" and then didn't hear
-   *  the answer): the live voice is told the question it ended on, so the answer goes to them. It stays muted until the
-   *  owner speaks (owner, 2026-12-21: unmuting here let a leftover "no reply, the update is playing" be heard). */
+   *  the answer): the live voice is told the question it ended on, so the answer goes to them. The lock comes off as the
+   *  recording ends (no update playing); after a move, Vapi no longer asks the AI to reply, so nothing is left to hear. */
   const finished = (key: string, text: string | null) => {
     const name = latest.current.members.find((member) => member.key === key)?.name;
     if (!name) return;
@@ -259,6 +268,9 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
     following.current = true;
     void newPass(current ?? lastKey.current).catch((error) => console.warn("[Meeting] cards unavailable:", error)).finally(() => { following.current = false; });
   };
+
+  // No update playing any more (it ended, failed or was stopped): the live voice can be heard again.
+  useEffect(() => { if (!current) setMuted(false); }, [current]);
 
   // Leaving Home ends the call.
   useEffect(() => () => { lock.current?.disconnect(); vapi.current?.stop(); clip.current?.pause(); }, []);
