@@ -76,6 +76,19 @@ export function UtilityTasksLink({ onOpen, active = false }: { onOpen: () => voi
   );
 }
 
+/** The "Leads" button beside Tasks (owner-approved 2026-12-21, demo "Leads side panel"): opens the leads panel beside the
+ *  page. The number is new leads nobody has claimed plus follow-ups that need someone now; a red dot pulses while a new
+ *  lead is waiting to be claimed. */
+export function UtilityLeadsButton({ onOpen, active = false, count, ringing }: { onOpen: () => void; active?: boolean; count: number; ringing: boolean }) {
+  const label = `Leads${count ? `, ${count} need someone` : ""}${ringing ? ", a new lead is waiting to be claimed" : ""}`;
+  return (
+    <button type="button" className={`bb-tasksbtn bb-leadsbtn${active ? " is-active" : ""}`} title="Leads" aria-label={label} aria-expanded={active} aria-controls="bb-leads-panel" onClick={onOpen}>
+      <BbIcon name="leads" /><span>Leads</span>{count ? <b>{count > 99 ? "99+" : count}</b> : null}
+      {ringing ? <i className="bb-leadsbtn-ring" aria-hidden="true" /> : null}
+    </button>
+  );
+}
+
 /** AI Calls and team availability, first in the top bar on every page (owner, 2026-12-19: "the header on command chat is
  *  the same throughout the site"). The same link and the same team availability button Command Chat showed. */
 export function UtilityCallsAndAvailability() {

@@ -1,0 +1,87 @@
+/* Leads side panel and new-lead alert (owner-approved 2026-12-21, demo "Leads side panel"). The panel reuses the Tasks
+   panel's look (baseboard-tasks-panel.css); these are only its extra parts. Every rule is scoped to .bb-root (the
+   Baseboard shell), so no other page changes. */
+
+/* ---- Leads button in the top bar (beside Tasks): red dot that pulses while a new lead waits for someone to claim it ---- */
+.bb-root .bb-leadsbtn { position: relative; }
+.bb-root .bb-leadsbtn-ring { position: absolute; top: -4px; right: -4px; width: 11px; height: 11px; border: 2px solid #ffffff; border-radius: 50%; background: #e0493d; animation: bb-lp-pulse 1.6s infinite; }
+@keyframes bb-lp-pulse { 0% { box-shadow: 0 0 0 0 rgba(224, 73, 61, 0.55); } 70% { box-shadow: 0 0 0 9px rgba(224, 73, 61, 0); } 100% { box-shadow: 0 0 0 0 rgba(224, 73, 61, 0); } }
+
+/* ---- Panel extras ---- */
+.bb-root .bb-lp-pagelink { margin-right: 4px; color: #315a49; font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.bb-root .bb-lp-pagelink:hover { text-decoration: underline; }
+.bb-root .bb-leads-side .bb-tp-seg button span.is-hot { display: inline-grid; place-items: center; min-width: 20px; height: 19px; padding: 0 6px; border-radius: 999px; background: #b8322a; color: #ffffff; font-size: 11.5px; font-weight: 700; }
+.bb-root .bb-leads-side .bb-tp-seg button span.is-due { color: #a2620a; font-weight: 700; }
+.bb-root .bb-lp-hint { margin: 0 18px 4px; color: #8a8a85; font-size: 12.5px; }
+.bb-root .bb-lp-undo { margin: 4px 14px 0; }
+.bb-root .bb-lp-later { color: #5f605b; }
+
+/* Row: round picture by source, name with badge and source, what · when · price, area and text status, Claim + clock. */
+.bb-root .bb-lp-av { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #e9ece6; color: #315a49; font-size: 13px; font-weight: 700; }
+.bb-root .bb-lp-av.is-tt { background: #e7f1f6; color: #2a6a8c; }
+.bb-root .bb-lp-av.is-web { background: #f2ece3; color: #7a5520; }
+.bb-root .bb-lp-av.is-bark { background: #efeaf3; color: #6a4a86; }
+.bb-root .bb-lp-av.is-big { width: 52px; height: 52px; border-radius: 14px; font-size: 16px; }
+.bb-root .bb-lp-src { padding: 1px 7px; border-radius: 6px; background: #f1f0eb; color: #5f605b; font-size: 11.5px; font-weight: 600; }
+.bb-root .bb-lp-badge { padding: 1px 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; }
+.bb-root .bb-lp-badge.is-hot { background: #fbe9e7; color: #b8322a; }
+.bb-root .bb-lp-badge.is-due { background: #fbf0dc; color: #a2620a; }
+.bb-root .bb-lp-badge.is-new { background: #fdeee3; color: #b0561a; }
+.bb-root .bb-lp-badge.is-coming { background: #e7f0f7; color: #2a6a8c; }
+.bb-root .bb-lp-badge.is-booked { background: #e8efea; color: #315a49; }
+.bb-root .bb-lp-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 5px; color: #6c6d68; font-size: 12.5px; }
+.bb-root .bb-lp-sub span { white-space: nowrap; }
+.bb-root .bb-lp-sub svg { flex: 0 0 auto; width: 14px; height: 14px; }
+.bb-root .bb-lp-clock { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.bb-root .bb-lp-clock::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.bb-root .bb-lp-clock.is-ok { background: #e8f3ec; color: #2f7a55; }
+.bb-root .bb-lp-clock.is-warn { background: #fbf0dc; color: #a2620a; }
+.bb-root .bb-lp-clock.is-late { background: #fbe9e7; color: #b8322a; }
+.bb-root .bb-lp-facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.bb-root .bb-lp-facts span { padding: 3px 9px; border-radius: 999px; background: #f3f3ef; color: #4a4b47; font-size: 12px; }
+.bb-root .bb-lp-item .bb-tp-detail .bb-leads-strip .ccc-lead-followup { margin: 0; }
+.bb-root .bb-lp-item .bb-tp-acts button svg { animation: none; }
+
+/* ---- New-lead alert: drops in at the top centre of the screen and stays until the lead is claimed ---- */
+.bb-root .bb-lp-alert { position: fixed; top: 58px; left: 50%; z-index: 65; width: min(560px, calc(100vw - 24px)); transform: translateX(-50%); animation: bb-lp-drop 0.25s ease; color: #242522; font-family: var(--bb-font); }
+@keyframes bb-lp-drop { from { opacity: 0; transform: translate(-50%, -14px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.bb-root .bb-lp-acard { overflow: hidden; border-radius: 18px; background: #ffffff; box-shadow: 0 24px 60px rgba(20, 30, 25, 0.28), 0 0 0 1px rgba(49, 90, 73, 0.18); }
+.bb-root .bb-lp-atop { display: flex; align-items: center; gap: 10px; padding: 11px 16px; background: #315a49; color: #ffffff; }
+.bb-root .bb-lp-atop strong { flex: 1; font-size: 14px; font-weight: 650; }
+.bb-root .bb-lp-bell { position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: rgba(255, 255, 255, 0.16); }
+.bb-root .bb-lp-bell svg { width: 17px; height: 17px; transform-origin: 50% 10%; animation: bb-lp-shake 1.4s ease-in-out infinite; }
+.bb-root .bb-lp-bell::after { content: ""; position: absolute; inset: 0; border-radius: 50%; animation: bb-lp-pulse2 1.4s infinite; }
+@keyframes bb-lp-shake { 0%, 50%, 100% { transform: rotate(0); } 10% { transform: rotate(16deg); } 20% { transform: rotate(-14deg); } 30% { transform: rotate(10deg); } 40% { transform: rotate(-6deg); } }
+@keyframes bb-lp-pulse2 { 0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.5); } 80% { box-shadow: 0 0 0 12px rgba(255, 255, 255, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); } }
+.bb-root .bb-lp-more { padding: 3px 10px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.18); color: #ffffff; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.bb-root .bb-lp-abody { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; padding: 16px 18px 6px; }
+.bb-root .bb-lp-acopy { min-width: 0; }
+.bb-root .bb-lp-aname { font-size: 21px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.bb-root .bb-lp-awhat { margin-top: 3px; color: #3c3d3a; font-size: 15px; }
+.bb-root .bb-lp-ameta { margin-top: 6px; color: #6c6d68; font-size: 13px; }
+.bb-root .bb-lp-await { text-align: right; }
+.bb-root .bb-lp-await small { display: block; margin-bottom: 4px; color: #8a8a85; font-size: 11.5px; }
+.bb-root .bb-lp-await .bb-lp-clock { padding: 4px 10px; font-size: 15px; }
+.bb-root .bb-lp-abtns { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px 16px; }
+.bb-root .bb-lp-abtns button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 16px; border: 1px solid #deded9; border-radius: 11px; background: #ffffff; color: #292a28; font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; }
+.bb-root .bb-lp-abtns button svg { width: 16px; height: 16px; }
+.bb-root .bb-lp-abtns button.is-primary { border-color: #315a49; background: #315a49; color: #ffffff; }
+.bb-root .bb-lp-abtns button.is-ghost { margin-left: auto; border-color: transparent; color: #6c6d68; }
+.bb-root .bb-lp-abtns button:disabled { opacity: 0.6; cursor: default; }
+.bb-root .bb-lp-abtns button:focus-visible,
+.bb-root .bb-lp-more:focus-visible { outline: 3px solid #7fb39b; outline-offset: 2px; }
+.bb-root .bb-lp-afoot { padding: 0 18px 12px; color: #8a8a85; font-size: 12px; }
+.bb-root .bb-lp-taken { display: flex; align-items: center; gap: 12px; padding: 22px 18px; font-size: 16px; font-weight: 650; }
+.bb-root .bb-lp-taken .bb-tp-ini { width: 36px; height: 36px; border-radius: 50%; font-size: 13px; }
+
+@media (max-width: 720px) {
+  .bb-root .bb-leadsbtn-ring { top: -3px; right: -3px; }
+  .bb-root .bb-lp-abody { grid-template-columns: 44px minmax(0, 1fr); }
+  .bb-root .bb-lp-abody .bb-lp-av.is-big { width: 44px; height: 44px; }
+  .bb-root .bb-lp-await { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; text-align: left; }
+  .bb-root .bb-lp-await small { margin: 0; }
+  .bb-root .bb-lp-abtns button.is-ghost { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bb-root .bb-lp-alert, .bb-root .bb-lp-bell svg, .bb-root .bb-lp-bell::after, .bb-root .bb-leadsbtn-ring { animation: none; }
+}

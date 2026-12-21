@@ -1,13 +1,14 @@
 // Baseboard shell: left sidebar, top utility bar and scrolling content area (prototype v33.2).
 // Read-only: every count comes from an existing query; nothing here changes data except "Sign out" (the existing
 // agents.logout endpoint) and the Notifications "Mark all read" (your own read markers; see BbUtility.tsx).
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { navigate } from "wouter/use-browser-location";
 import { trpc } from "@/lib/trpc";
 import { NAV_ENTRIES } from "@/components/AdminHeader";
 import { BbIcon } from "./BbIcon";
 import { easternIsoDate } from "./metricsToday";
-import { UtilityCallsAndAvailability, UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtility";
+import { UtilityCallsAndAvailability, UtilityLeadsButton, UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtility";
+import type { LeadsSummary } from "./BoardLeadsRuntime";
 import { BoardTasksPanel } from "./BoardTasksPanel";
 import { taskConversationHref } from "./utilityModel";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
@@ -123,6 +124,9 @@ function OwnerMenu({ name }: { name: string }) {
 }
 
 const NO_TEAMS: ReadonlyMap<string, string> = new Map();
+/** Leads panel and new-lead alert (owner-approved 2026-12-21): loaded after the page has shown, for the person signed in. */
+const BoardLeadsRuntime = lazy(() => import("./BoardLeadsRuntime"));
+const NO_LEADS: LeadsSummary = { count: 0, ringing: false };
 
 /** A task's "open conversation" from the tasks panel on a page other than Command Chat: go to that customer's messages
  *  (or the Emails page), the same place the Tasks page sends you. */
@@ -133,7 +137,7 @@ function openTaskConversation(task: CustomerTask) {
 
 /** `aside` is an optional full-height pane to the right of the page (the Inbox conversation view). */
 /** `activeBoard` highlights a board in the sidebar (the MIB Command board page); `active` is null there. */
-export function BbShell({ active, activeBoard, children, aside, utilitySearch, onOpenTasks, tasksOpen }: {
+export function BbShell({ active, activeBoard, children, aside: pageAside, utilitySearch, onOpenTasks, tasksOpen }: {
   active: BbNavKey | null; activeBoard?: string; children: ReactNode; aside?: ReactNode;
   /** The boards run their own tasks panel (it shares the board's task list and team tags). Every other page leaves these
    *  out and the shell opens the same panel itself (owner, 2026-12-19: "click on tasks from any page"). */
@@ -181,6 +185,35 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
   const toggleOwnTasks = useCallback(() => setOwnTasksOpen((value) => !value), []);
   const pageRunsTasks = Boolean(onOpenTasks);
   const tasksActive = pageRunsTasks ? Boolean(tasksOpen) : ownTasksOpen;
+
+  // Leads panel beside the page, on every page (owner-approved 2026-12-21). Still one right-hand pane at a time: opening
+  // Leads closes Tasks and the other way round; the page's own pane (a board thread, the Inbox conversation) comes back
+  // when Leads closes, and opening a new one closes Leads.
+  const [leadsOpen, setLeadsOpen] = useState(false);
+  const [leadsSummary, setLeadsSummary] = useState<LeadsSummary>(NO_LEADS);
+  const tasksOpenRef = useRef(tasksActive);
+  tasksOpenRef.current = tasksActive;
+  const openLeads = useCallback(() => {
+    setOwnTasksOpen(false);
+    if (onOpenTasks && tasksOpenRef.current) onOpenTasks();
+    setLeadsOpen(true);
+  }, [onOpenTasks]);
+  const closeLeads = useCallback(() => setLeadsOpen(false), []);
+  const toggleLeads = () => { if (leadsOpen) closeLeads(); else openLeads(); };
+  // Opening Tasks (the board's or the page's own) closes Leads.
+  const tasksWereOpen = useRef(tasksActive);
+  useEffect(() => {
+    if (tasksActive && !tasksWereOpen.current) setLeadsOpen(false);
+    tasksWereOpen.current = tasksActive;
+  }, [tasksActive]);
+  const hasPageAside = Boolean(pageAside);
+  const hadPageAside = useRef(hasPageAside);
+  useEffect(() => {
+    if (hasPageAside && !hadPageAside.current && !tasksOpenRef.current) setLeadsOpen(false);
+    hadPageAside.current = hasPageAside;
+  }, [hasPageAside]);
+  // While Leads is open it takes the place of the page's own pane.
+  const aside = leadsOpen ? null : pageAside;
   const shownAside = !pageRunsTasks && ownTasksOpen ? (
     <ClaudeCustomerTasksProvider callerId="" onOpenConversation={openTaskConversation}>
       <BoardTasksPanel onClose={closeOwnTasks} teams={NO_TEAMS} />
@@ -188,6 +221,7 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
   ) : aside;
 
   const me = trpc.agents.me.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
+  const signedIn = Boolean((me.data as { id?: number | string } | null | undefined)?.id);
   // Saved page data (owner, 2026-12-21): shown at once for the person signed in; removed when nobody is signed in.
   const meId = (me.data as { id?: number | string } | null | undefined)?.id;
   const signedOut = me.isSuccess && !me.data;
@@ -219,7 +253,7 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
   // Task popups opened from any Baseboard page use the light look (owner, 2026-12-18: "Restyle task popup").
   return (
     <TaskPopupLookContext.Provider value="light">
-    <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${shownAside ? " bb-has-aside" : ""}`} onClick={onShellClick}>
+    <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${shownAside ? " bb-has-aside" : ""}${!shownAside && leadsOpen ? " bb-has-aside" : ""}`} onClick={onShellClick}>
       <aside className="bb-sidebar" aria-label="Main navigation" ref={sidebarRef} onScroll={(event) => { sidebarScrollTop = event.currentTarget.scrollTop; }}>
         <div className="bb-brand">
           <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">✣</span> Baseboard</a>
@@ -289,6 +323,8 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
               Customers and Tasks are also in the left menu. Owner, 2026-12-19: the same top bar on every page, as on
               Command Chat: AI Calls, team availability, the Tasks button (opens the tasks panel), search, notifications. */}
           <UtilityCallsAndAvailability />
+          {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
+          {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} /> : null}
           <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
           {utilitySearch ?? <UtilitySearch />}
           <UtilityNotifications myName={myName} />
@@ -296,6 +332,11 @@ export function BbShell({ active, activeBoard, children, aside, utilitySearch, o
         <div className="bb-feed">{children}</div>
       </div>
       {shownAside}
+      {signedIn ? (
+        <Suspense fallback={leadsOpen ? <aside className="bb-tasks-side" aria-label="Leads"><p className="bb-tp-empty">Loading leads…</p></aside> : null}>
+          <BoardLeadsRuntime open={leadsOpen} onOpen={openLeads} onClose={closeLeads} onSummary={setLeadsSummary} />
+        </Suspense>
+      ) : null}
       <BoardReminderPopup />
     </div>
     </TaskPopupLookContext.Provider>

@@ -54,7 +54,7 @@ function matchesSearch(lead: CommandLead, term: string) {
   return haystack.includes(term) || (digits.length >= 3 && (lead.phone ?? "").replace(/\D/g, "").includes(digits));
 }
 
-function BookingAmountDialog({ lead, amount, error, pending, onAmount, onClose, onSubmit }: { lead: CommandLead; amount: string; error: string; pending: boolean; onAmount: (value: string) => void; onClose: () => void; onSubmit: () => void }) {
+export function BookingAmountDialog({ lead, amount, error, pending, onAmount, onClose, onSubmit }: { lead: CommandLead; amount: string; error: string; pending: boolean; onAmount: (value: string) => void; onClose: () => void; onSubmit: () => void }) {
   return <div className="bb-leads-modal-backdrop" onMouseDown={onClose}>
     <section className="bb-leads-modal" role="dialog" aria-modal="true" aria-label="Confirm booking" onMouseDown={(event) => event.stopPropagation()}>
       <header><div><strong>Confirm booking</strong><small>{lead.name}</small></div><button type="button" className="bb-leads-close" onClick={onClose} aria-label="Close booking amount prompt">×</button></header>
@@ -66,7 +66,7 @@ function BookingAmountDialog({ lead, amount, error, pending, onAmount, onClose, 
   </div>;
 }
 
-function LeadPanel({ lead, entry, smsInbox, hasCalls, claimPending, bookingPending, bridgePending, onClose, onClaim, onUnclaim, onBook, onUnbook, onText, onBridge, onOpenNotes, onSaved, onNotice, onLost }: {
+export function LeadPanel({ lead, entry, smsInbox, hasCalls, claimPending, bookingPending, bridgePending, onClose, onClaim, onUnclaim, onBook, onUnbook, onText, onBridge, onOpenNotes, onSaved, onNotice, onLost }: {
   lead: CommandLead; entry: LeadBoardEntry | null; smsInbox: Parameters<typeof leadCardStatus>[1]; hasCalls: boolean | null;
   claimPending: boolean; bookingPending: boolean; bridgePending: boolean;
   onClose: () => void; onClaim: (lead: CommandLead) => void; onUnclaim: (lead: CommandLead) => void; onBook: (lead: CommandLead) => void; onUnbook: (lead: CommandLead) => void;
