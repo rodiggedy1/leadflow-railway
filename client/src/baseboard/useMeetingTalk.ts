@@ -51,6 +51,9 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const feedQuery = trpc.morningUpdate.meetingFeed.useQuery({ pass: passToken ?? "" }, { enabled: Boolean(passToken), refetchInterval: 4000 });
   const answering = useRef<string | null>(null);
   const lastKey = useRef<string | null>(null);
+  /** Who has the floor (owner-approved 2026-12-21, "Quiet tiles"): their tile says Listening while the mic is on. */
+  const [floor, setFloor] = useState<string | null>(null);
+  const giveFloor = (key: string) => { lastKey.current = key; setFloor(key); };
   const clip = useRef<HTMLAudioElement | null>(null);
   /** The live voice is muted while a recording it handed over to plays (until the owner speaks again). */
   const muted = useRef(false);
@@ -71,7 +74,7 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
     const turn = latest.current.onCommand(command);
     const name = turn ? latest.current.members.find((member) => member.key === turn.key)?.name : null;
     if (!turn || !name) return false;
-    lastKey.current = turn.key;
+    giveFloor(turn.key);
     control(vapi.current, { type: "add-message", message: { role: "system", content: turn.playing ? floorNote(name) : heardNote(name) }, triggerResponseEnabled: false });
     return turn.playing;
   };
@@ -142,7 +145,8 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
         if (message.type === "transcript" && message.transcriptType === "final" && typeof message.transcript === "string" && message.transcript.trim()) {
           const text = message.transcript.trim();
           const who = message.role === "user" ? "You" : answering.current ?? "Team";
-          if (message.role !== "user") lastKey.current = byName(answering.current ?? undefined)?.key ?? lastKey.current;
+          const answered = message.role !== "user" ? byName(answering.current ?? undefined)?.key : null;
+          if (answered) giveFloor(answered);
           latest.current.onLine({ who, text });
         }
       });
@@ -170,7 +174,7 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const finished = (key: string, text: string | null) => {
     const name = latest.current.members.find((member) => member.key === key)?.name;
     if (!name) return;
-    lastKey.current = key;
+    giveFloor(key);
     const call = vapi.current;
     if (!call) return;
     setMuted(false);
@@ -209,7 +213,7 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
         return;
       }
       const tile = latest.current.members.find((member) => meetingAgentKey(member.key) === answer.key);
-      if (tile) lastKey.current = tile.key;
+      if (tile) giveFloor(tile.key);
       latest.current.onLine({ who: answer.name ?? "Team", text: answer.text });
       if (status === "off") say(answer.text, answer.audio);
     } catch (error) {
@@ -237,5 +241,5 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   // Leaving Home ends the call.
   useEffect(() => () => { vapi.current?.stop(); clip.current?.pause(); }, []);
 
-  return { status, speaking, asking: asking > 0, toggleMic, ask, end, follow, finished, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
+  return { status, speaking, listening: status === "on" ? floor : null, asking: asking > 0, toggleMic, ask, end, follow, finished, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
 }

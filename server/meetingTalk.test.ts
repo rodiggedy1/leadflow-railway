@@ -357,10 +357,15 @@ describe("updates keep playing with the mic on", () => {
     expect(home).toContain("speaking={live ? (opening && voice.activeUpdate === opening.key ? mayaTile : voice.activeUpdate) : null}");
   });
 
-  it("speaking is a moving voice wave beside the name; Standing by stays; nothing covers the picture", () => {
+  // Quiet tiles (owner-approved 2026-12-21: "i don't like the ugly standby tag"): nothing when idle; Listening on their turn.
+  it("speaking is a moving voice wave beside the name and a green ring; idle tiles are quiet; nothing covers the picture", () => {
     expect(screen).toContain('className="bb-callstatus bb-callspeaking" role="status" aria-label="Speaking"');
-    expect(screen).toContain('<span className="bb-callstatus">Standing by</span>');
-    expect(screen).toContain('<span className="bb-callwave">·······</span>');
+    expect(screen).not.toContain("Standing by");
+    expect(screen).not.toContain('<span className="bb-callwave">·······</span>');
+    expect(screen).toContain('? <span className="bb-calllistening" role="status"><i aria-hidden="true" />Listening</span>');
+    expect(screen).toContain('className={`bb-calltile${speakingNow === member.key ? " bb-tilespeaking" : ""}`}');
+    expect(talk).toContain('listening: status === "on" ? floor : null');
+    expect(talk).toContain("if (tile) giveFloor(tile.key);");
     const css = readFileSync("client/src/baseboard/baseboard.css", "utf8");
     expect(css).toContain(".bb-root .bb-callspeaking .bb-vwave i { animation: bb-voicewave");
     expect(css).not.toMatch(/\.bb-callstatus \{ position: absolute/);
