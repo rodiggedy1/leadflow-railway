@@ -82,7 +82,7 @@ import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, Lea
 import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
-import { CurrentBoard } from "@/baseboard/boardLead";
+import { CurrentBoard, boardPoster } from "@/baseboard/boardLead";
 import { AiSpark, COMMAND_AI_TEAM, MAYA_FAILED_ACTION, mentionOptions, type AiTeammate } from "@/baseboard/aiTeammates";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
 import { AgentCallResult, agentCallFromMetadata } from "@/baseboard/AgentCallResult";
@@ -91,7 +91,8 @@ import { AgentPlanSteps, agentMorningFromMetadata, agentPlanDoneFromMetadata, ag
 import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
 import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardStatus } from "@/baseboard/BoardSystemCards";
 import { systemIntro, teammateReminder } from "@/baseboard/systemIntro";
-import { AWAY_MS, awayLabel, coveredByTask, taskRefFromMessage } from "@/baseboard/boardHandled";
+import { AWAY_MS, awayLabel, confirmationReplyThreads, confirmationThreadKey, coveredByTask, taskRefFromMessage } from "@/baseboard/boardHandled";
+import { readBoardCardState } from "@shared/boardCardState";
 import { customerProfileHref, telHref } from "@/baseboard/BoardCustomerButtons";
 import { boardDayLabel, callIntroLine, confirmationIntro, displayMentionPattern, displayPhone, visitClock, easternDay, phoneFromKey, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
@@ -1615,15 +1616,29 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const latestTimelineTimestamp = commandTimeline.at(-1)?.ts ?? 0;
   // Boards (owner, 2026-12-18): a confirmation reply that Maya's task card on this board already covers (same customer,
   // same text) shows as the customer's own text only, without the extra Confirmation reply card.
+  // Owner-approved 2026-12-21: replies to the same confirmation make one card (the newest lists every reply in order); the
+  // older ones show as the customer's own text, like a covered reply. A claimed or done card is never folded into.
+  const confirmationThreads = useMemo(() => {
+    if (!boardKey) return { folded: new Set<number>(), replies: new Map<number, string[]>() };
+    return confirmationReplyThreads(visibleRootMessages.flatMap((message) => {
+      const reply = confirmationReplyFromMessage(message);
+      if (!reply) return [];
+      const state = readBoardCardState(message.metadata ?? null);
+      return [{ id: message.id, ts: message.ts, key: confirmationThreadKey(message.metadata, reply.phone, reply.serviceDate), text: reply.replyText,
+        closed: Boolean(state.claimedBy || state.doneBy) }];
+    }));
+  }, [boardKey, visibleRootMessages]);
   const coveredConfirmationIds = useMemo<ReadonlySet<number>>(() => {
     if (!boardKey) return new Set();
+    const covered = new Set(confirmationThreads.folded);
     const tasks = visibleRootMessages.flatMap((message) => { const ref = taskRefFromMessage(message); return ref ? [ref] : []; });
-    if (!tasks.length) return new Set();
-    return new Set(visibleRootMessages.filter((message) => {
+    if (!tasks.length) return covered;
+    for (const message of visibleRootMessages) {
       const reply = confirmationReplyFromMessage(message);
-      return reply !== null && coveredByTask(tasks, { phone: reply.phone, ts: message.ts });
-    }).map((message) => message.id));
-  }, [boardKey, visibleRootMessages]);
+      if (reply !== null && coveredByTask(tasks, { phone: reply.phone, ts: message.ts })) covered.add(message.id);
+    }
+    return covered;
+  }, [boardKey, confirmationThreads, visibleRootMessages]);
   const effectiveMentionNames = useMemo(() => new Set([callerName, profile?.name].filter((name): name is string => Boolean(name))), [callerName, profile?.name]);
   const mentionPattern = useMemo(() => {
     if (!effectiveMentionNames.size) return null;
@@ -2523,7 +2538,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const conversationStream = <>
               {jumpUnreadOpen && unreadSinceCount > 0 && <JumpToUnread count={unreadSinceCount} onJump={jumpToUnread} onDismiss={() => setJumpUnreadOpen(false)} label={layout === "board" ? awayLabel(unreadSinceCount) : undefined} />}
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
-                <CurrentBoard.Provider value={roomChannel}><BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CoveredConfirmations.Provider value={coveredConfirmationIds}><CommandTimelineFeed messagesLoading={feedLoading || boardChatStillComing}renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={drawnTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} loadingCards={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} teamSmsConversations={teamSmsConversations} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></CoveredConfirmations.Provider></BoardConversationOpener.Provider></CurrentBoard.Provider>
+                <CurrentBoard.Provider value={roomChannel}><BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CoveredConfirmations.Provider value={coveredConfirmationIds}><ConfirmationReplies.Provider value={confirmationThreads.replies}><CommandTimelineFeed messagesLoading={feedLoading || boardChatStillComing}renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={drawnTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} loadingCards={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} teamSmsConversations={teamSmsConversations} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></ConfirmationReplies.Provider></CoveredConfirmations.Provider></BoardConversationOpener.Provider></CurrentBoard.Provider>
               </div>
               {layout === "board" && <BoardScrollPill streamRef={messageStreamRef} />}
               {layout === "board" && boardNewBelow > 0 && <button type="button" className="ccc-live-new-command-message bb-board-new-below" onClick={showBoardNewBelow}><ChevronDown />{boardNewBelow === 1 ? "1 new message" : `${boardNewBelow} new messages`}</button>}
@@ -2744,6 +2759,9 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   const { pinnedMessageIds } = useCommandChatExtras();
   // Baseboard board (owner, 2026-12-18): automated cards arrive as messages from an AI employee (display only).
   const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
+  // On a board, an agent who isn't on its team never posts there: the board's lead does (owner-approved 2026-12-21).
+  const hereBoard = useContext(CurrentBoard);
+  const poster = (usual: { name: string; photo: string | null }) => boardPoster(hereBoard, usual);
   const mine = message.from === callerName;
   const team = message.role === "agent" && !mine;
   const system = message.role === "system";
@@ -2779,19 +2797,22 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
     if (message.quickAction === "payment_recovery") {
       // Card redesign (owner-approved 2026-12-18): Mabel's AI writes her line from the card; the new card frame below.
-      return wrap(BOARD_PERSONAS.mabel, <AgentLine messageId={message.id} agent="Mabel" status={paymentCardStatus(message.metadata)} />, <BoardPaymentCard message={message} />);
+      const who = poster(BOARD_PERSONAS.mabel);
+      return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={paymentCardStatus(message.metadata)} />, <BoardPaymentCard message={message} />);
     }
     // Lockouts (owner-approved 2026-12-18): Felix (operations) reports what was done and asks before any call.
-    if (message.quickAction === "lockout_case") return wrap(BOARD_PERSONAS.felix, <AgentLine messageId={message.id} agent="Felix" status={lockoutIntro(message.body)} />, <LockoutCaseCard messageId={message.id} />);
+    if (message.quickAction === "lockout_case") { const who = poster(BOARD_PERSONAS.felix); return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={lockoutIntro(message.body)} />, <LockoutCaseCard messageId={message.id} />); }
     if (message.quickAction === "launch27_change") {
-      return wrap(BOARD_PERSONAS.felix, <AgentLine messageId={message.id} agent="Felix" status={launch27CardStatus(message.metadata)} />, <BoardLaunch27Card message={message} />);
+      const who = poster(BOARD_PERSONAS.felix);
+      return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={launch27CardStatus(message.metadata)} />, <BoardLaunch27Card message={message} />);
     }
     if (confirmationReply) return <div id={`ccc-command-message-${message.id}`}><BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} messageId={message.id} metadata={message.metadata ?? null} /></div>;
     if (resolvedCallHandoff) {
       // Owner, 2026-12-18: Maya says what the call was about, from the call's own summary, outcome and length.
       const line = callIntroLine({ name: resolvedCallHandoff.callerName, summary: voiceEvidence?.summary || voiceEvidence?.endedReason || null, outcome: resolvedCallHandoff.outcome, durationSeconds: resolvedCallHandoff.durationSeconds, ts: message.ts, now: Date.now() });
       // Card redesign (owner-approved 2026-12-18): Maya's AI writes the line from the call; the card gets the shared frame.
-      return wrap(BOARD_PERSONAS.maya, <AgentLine messageId={message.id} agent="Maya" status={line} />, <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence ?? null} timestamp={message.ts} claimMessage={{ id: message.id, metadata: message.metadata ?? null }} />);
+      const who = poster(BOARD_PERSONAS.maya);
+      return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={line} />, <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence ?? null} timestamp={message.ts} claimMessage={{ id: message.id, metadata: message.metadata ?? null }} />);
     }
     const boardAlert = system ? systemAlertView(message.body) : null;
     // Owner, 2026-12-18: every automatic alert is introduced by an AI teammate in the first person (display only).
@@ -2804,14 +2825,14 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     // agent's line is written by the agent's AI from the alert (never a fixed line).
     if (intro) {
       const person = intro.persona === "person";
-      const who = person ? { name: message.from, photo: photoMap[message.from] ?? null } : BOARD_PERSONAS[intro.persona as "maya" | "felix" | "mabel"];
+      const who = person ? { name: message.from, photo: photoMap[message.from] ?? null } : poster(BOARD_PERSONAS[intro.persona as "maya" | "felix" | "mabel"]);
       const card = intro.keepBody ? <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} /> : null;
       const line = person ? intro.line : <AgentLine messageId={message.id} agent={who.name} status={intro.line} />;
       return wrap(who, line, card, person);
     }
-    if (boardAlert) return wrap(BOARD_PERSONAS.felix, <AgentLine messageId={message.id} agent="Felix" status={boardAlert.title} />,
+    if (boardAlert) return wrap(poster(BOARD_PERSONAS.felix), <AgentLine messageId={message.id} agent={poster(BOARD_PERSONAS.felix).name} status={boardAlert.title} />,
       <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} />);
-    if (!boardAlert && system) return wrap(BOARD_PERSONAS.felix, renderMessageBody(message.body), null);
+    if (!boardAlert && system) return wrap(poster(BOARD_PERSONAS.felix), renderMessageBody(message.body), null);
   }
   if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return <div id={`ccc-command-message-${message.id}`}><ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} /></div>;
   // Payment declined card (owner-approved 2026-12-16): Retry and the card link, in this page's alert-card style.
@@ -3104,6 +3125,8 @@ function BoardSuperAlertBody({ body, mentionPattern }: { body: string; mentionPa
 const BoardConversationOpener = createContext<((phone: string, name: string | null) => void) | null>(null);
 /** Boards (owner, 2026-12-18): confirmation replies Maya's task card already covers (same text): shown as the customer's own text only. */
 const CoveredConfirmations = createContext<ReadonlySet<number>>(new Set());
+/** Boards (owner-approved 2026-12-21): every reply to the same confirmation, in order, for the one card that shows them. */
+const ConfirmationReplies = createContext<ReadonlyMap<number, string[]>>(new Map());
 
 // Baseboard board (owner, 2026-12-18: "these are employees we need full context on the card and in the conversation from
 // the ai agent"): Felix explains the customer's reply to a confirmation, and the card shows who, which cleaning (time,
@@ -3113,6 +3136,9 @@ function BoardConfirmationReply({ alert, timestamp, messageId, metadata }: { ale
   const isCancellation = alert.intent === "cancellation";
   const openConversation = useContext(BoardConversationOpener);
   const covered = useContext(CoveredConfirmations).has(messageId);
+  // Owner-approved 2026-12-21: the board's own agent posts it, and one card holds every reply to the same confirmation.
+  const who = boardPoster(useContext(CurrentBoard), BOARD_PERSONAS.felix);
+  const allReplies = useContext(ConfirmationReplies).get(messageId) ?? null;
   const claim = useBoardCardClaim(messageId, metadata);
   const phone = alert.phone ?? null;
   const profile = trpc.leadflowJobs.customerProfile.useQuery({ phone: phone ?? "" }, { enabled: Boolean(phone), staleTime: 60_000, refetchOnWindowFocus: false });
@@ -3130,18 +3156,23 @@ function BoardConfirmationReply({ alert, timestamp, messageId, metadata }: { ale
   // cleaning it's about under it (amber when they want to cancel), the conversation and profile links, Call, Claim / Mark done.
   const first = cardFirstName(name) && !/^(customer|unknown)/i.test(name) ? cardFirstName(name) : null;
   const done = Boolean(claim.state.doneBy);
-  const status = [confirmationIntro({ name, intent: alert.intent, replyText: alert.replyText, serviceDate: alert.serviceDate, isLink: Boolean(alert.replyUrl), now: timestamp }),
+  const replyLine = (text: string) => /^https?:\/\/\S+$/i.test(text) ? `Sent a link · ${(() => { try { return new URL(text).hostname.replace(/^www\./, ""); } catch { return "external attachment"; } })()}` : text;
+  const repliesText = allReplies && allReplies.length > 1 ? allReplies.map((text) => `"${text}"`).join(", then ") : null;
+  const status = [repliesText ? `${first ?? "The customer"} sent ${allReplies!.length} replies to the confirmation: ${repliesText}.` : null,
+    confirmationIntro({ name, intent: alert.intent, replyText: alert.replyText, serviceDate: alert.serviceDate, isLink: Boolean(alert.replyUrl), now: timestamp }),
     visit ? `The cleaning: ${visitLine(visit, timestamp)}${visit.address ? ` at ${visit.address}` : ""}.` : null].filter(Boolean).join(" ");
   const slot = visit || alert.serviceDate ? <CardSlot visit slot={{ label: first ? `The cleaning ${first} means` : "The cleaning", tone: isCancellation ? "gone" : "plain",
     day: visit ? visitDay(visit.date, timestamp) : visitDay(alert.serviceDate!, timestamp),
     time: [visitClock(visit?.serviceDateTime), visit?.address?.trim() || null].filter(Boolean).join(" · ") || undefined,
     team: [visit?.serviceName?.trim() || null, visit?.teamName?.trim() || null].filter(Boolean).join(" · ") || undefined }} /> : null;
-  return <BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(timestamp)} line={<AgentLine messageId={messageId} agent="Felix" status={status} />}>
+  return <BoardDelivered name={who.name} photo={who.photo} time={feedTime(timestamp)} line={<AgentLine messageId={messageId} agent={who.name} status={status} />}>
     <BoardCard icon={<TextBubbleIcon />} title="Confirmation reply" label={`Confirmation reply from ${name}`}
       tag={done ? undefined : isCancellation ? "Cancellation request" : "Needs clarification"} tagTone={isCancellation ? "warn" : "info"}>
       <CardRows rows={[["From", [name, displayPhone(phone)].filter(Boolean).join(" · ")]]} />
       <CardPanel label={`${first ?? "They"} replied`}>
-        <p className="bcd-quote">{alert.replyUrl ? <>Sent a link · {attachmentHost}</> : alert.replyText}</p>
+        {allReplies && allReplies.length > 1
+          ? allReplies.map((text, index) => <p key={index} className="bcd-quote">{replyLine(text)}</p>)
+          : <p className="bcd-quote">{alert.replyUrl ? <>Sent a link · {attachmentHost}</> : alert.replyText}</p>}
         {!done && slot}
         {phone && <div className="bcd-links">
           {openConversation && <CardLink onClick={() => openConversation(phone, name)}>Open the conversation</CardLink>}

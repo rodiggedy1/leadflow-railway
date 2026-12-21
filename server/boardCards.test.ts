@@ -180,11 +180,12 @@ describe("board-only wiring (the old Command Chat page keeps its look and its ×
   const router = read("server/opsChatRouter.ts");
 
   it("board cards use the shared frame and AI lines; no fixed agent lines are left on the board", () => {
-    expect(page).toContain('agent="Mabel" status={paymentCardStatus(message.metadata)} />, <BoardPaymentCard message={message} />');
-    expect(page).toContain('agent="Felix" status={launch27CardStatus(message.metadata)} />, <BoardLaunch27Card message={message} />');
-    expect(page).toContain('agent="Felix" status={lockoutIntro(message.body)} />, <LockoutCaseCard messageId={message.id} />');
-    expect(page).toContain('<AgentLine messageId={message.id} agent="Maya" status={line} />');
-    expect(page).toContain("<AgentLine messageId={messageId} agent=\"Felix\" status={status} />");
+    // Owner-approved 2026-12-21: the card's agent posts only on boards whose team they are on, else the board's lead.
+    expect(page).toContain('agent={who.name} status={paymentCardStatus(message.metadata)} />, <BoardPaymentCard message={message} />');
+    expect(page).toContain('agent={who.name} status={launch27CardStatus(message.metadata)} />, <BoardLaunch27Card message={message} />');
+    expect(page).toContain('agent={who.name} status={lockoutIntro(message.body)} />, <LockoutCaseCard messageId={message.id} />');
+    expect(page).toContain('<AgentLine messageId={message.id} agent={who.name} status={line} />');
+    expect(page).toContain("<AgentLine messageId={messageId} agent={who.name} status={status} />");
     expect(page).not.toContain("card was declined 😕 I can retry it");
     expect(page).not.toContain("FYI, ${who} just ${what} in Launch27.");
     expect(route).toContain('<AgentNoteLine subject="Which board?" agent="Felix" status={status} phone={phone} since={at ?? null} cardId={`sort:${control.key}`} />');

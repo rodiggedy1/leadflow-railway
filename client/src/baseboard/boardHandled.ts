@@ -42,6 +42,46 @@ export function coveredByTask(tasks: readonly TaskRef[], text: { phone: string |
     || (task.ts >= text.ts - 2 * 60_000 && task.ts <= text.ts + TASK_AFTER_MS)));
 }
 
+/**
+ * Which confirmation a reply card is about (owner-approved 2026-12-21: "double posting cards based on just one word"):
+ * the confirmation call it answers, else the customer's phone and the cleaning's date. null when neither is known.
+ */
+export function confirmationThreadKey(metadata: string | null | undefined, phone: string | null | undefined, serviceDate: string | null): string | null {
+  try {
+    const value = JSON.parse(metadata ?? "null") as { confirmationCallId?: unknown } | null;
+    if (typeof value?.confirmationCallId === "number" && Number.isFinite(value.confirmationCallId)) return `call:${value.confirmationCallId}`;
+  } catch { /* fall back to the phone and date */ }
+  const number = digits(phone);
+  return number.length >= 10 && serviceDate ? `phone:${number}:${serviceDate}` : null;
+}
+
+export type ConfirmationReplyRef = { id: number; ts: number; key: string | null; text: string; closed: boolean };
+
+/**
+ * Replies to the same confirmation make one card on the boards: the newest card lists every reply in order and the older
+ * cards show only the customer's text. Once a card is claimed or marked done, a later reply starts a new card, so a new
+ * reply is never hidden under a handled one. Display only.
+ */
+export function confirmationReplyThreads(refs: readonly ConfirmationReplyRef[]): { folded: Set<number>; replies: Map<number, string[]> } {
+  const folded = new Set<number>();
+  const replies = new Map<number, string[]>();
+  const open = new Map<string, ConfirmationReplyRef[]>();
+  const groups: ConfirmationReplyRef[][] = [];
+  for (const ref of [...refs].sort((a, b) => a.ts - b.ts || a.id - b.id)) {
+    if (!ref.key) continue;
+    const group = open.get(ref.key);
+    if (group && !group[group.length - 1]!.closed) group.push(ref);
+    else { const fresh = [ref]; open.set(ref.key, fresh); groups.push(fresh); }
+  }
+  for (const group of groups) {
+    if (group.length < 2) continue;
+    const newest = group[group.length - 1]!;
+    for (const ref of group.slice(0, -1)) folded.add(ref.id);
+    replies.set(newest.id, group.map((ref) => ref.text));
+  }
+  return { folded, replies };
+}
+
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name.trim();
 /** "Jane Doe at 12 Oak St" → "Jane Doe" (the handled-work notes name the place this way). */
 const personAt = (place: string) => place.split(" at ")[0]!.trim();

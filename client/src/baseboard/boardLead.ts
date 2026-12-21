@@ -11,3 +11,14 @@ export const CurrentBoard = createContext<string | null>(null);
 export function boardLead(key: string | null | undefined): RoomBot | null {
   return boardTeam(key ?? undefined)[0] ?? null;
 }
+
+/**
+ * Who posts an automatic card on this board (owner-approved 2026-12-21: "agents crossposting cards in boards they don't
+ * have access to"). The card's usual agent posts it when they are on this board's team; otherwise the board's lead does.
+ * Command Chat (no board team) keeps the usual agent. Display only.
+ */
+export function boardPoster<T extends { name: string; photo: string | null }>(key: string | null | undefined, usual: T): T | RoomBot {
+  const team = boardTeam(key ?? undefined);
+  if (!team.length) return usual;
+  return team.find((member) => member.name === usual.name) ?? team[0]!;
+}
