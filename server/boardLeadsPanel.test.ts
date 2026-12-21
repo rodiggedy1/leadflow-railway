@@ -228,6 +228,9 @@ describe("tight rows and teammate photos (owner, 2026-12-21: \"tighten up the th
     expect(RUNTIME).toContain("trpc.opsChat.getAllAgentPhotoMap.useQuery");
     expect(RUNTIME).toContain("<PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} />");
     expect(RUNTIME).toContain("<PersonFace name={taken.who} photoFor={photoFor} />");
+    // Photo only beside the lead, no name text (owner, 2026-12-21: "don't put the name"); the name shows on hover.
+    expect(RUNTIME).toContain('<span className="bb-tp-whoname" title={mine ? "You" : lead.claimedBy}');
+    expect(RUNTIME).not.toContain('<span>{mine ? "You" : firstName(lead.claimedBy)}</span>');
     expect(UTILITY).toContain("trpc.opsChat.getAllAgentPhotoMap.useQuery");
   });
 

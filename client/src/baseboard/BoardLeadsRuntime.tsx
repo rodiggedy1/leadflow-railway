@@ -156,7 +156,7 @@ function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, photoFor, 
           </span> : null}
         </span>
         <span className="bb-tp-who">
-          {lead.claimedBy ? <span className="bb-tp-whoname"><PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} /><span>{mine ? "You" : firstName(lead.claimedBy)}</span></span>
+          {lead.claimedBy ? <span className="bb-tp-whoname" title={mine ? "You" : lead.claimedBy} aria-label={`Claimed by ${mine ? "you" : lead.claimedBy}`}><PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} /></span>
             : rowClaim ? <span className="bb-tp-claimspace" aria-hidden="true" /> : null}
           {right}
         </span>
