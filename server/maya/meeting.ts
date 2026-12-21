@@ -145,14 +145,14 @@ export function meetingKeywords(pass: Pick<MeetingPass, "members">): string[] {
 
 /** What move_meeting is for: the AI decides from what the person says, in any words. */
 export function moveDescription(pass: Pick<MeetingPass, "person">): string {
-  return `Use when ${pass.person} hands the floor to someone or moves the meeting along, in any words: calling on a teammate to give their update, asking for the next person, asking for the update that was playing to carry on, or asking to hear an update again. Calling on a teammate by name is always this, never a transfer. Not for questions or requests about work.`;
+  return `Use when ${pass.person} hands the floor to someone or moves the meeting along, in any words: calling on a teammate to give their update, asking for the next person, or asking for the update that was playing to carry on. Calling on a teammate by name is always this, never a transfer. Not for questions or requests about work.`;
 }
 
 export function moveParameters(pass: Pick<MeetingPass, "members">): Record<string, unknown> {
   const names = pass.members.map((member) => `${member.name} (${member.role})`).join(", ");
   return {
     type: "object",
-    properties: { to: { type: "string", description: `"next" for the next person, "carry_on" to carry on with the update that was playing (only when asked to continue it, never when a teammate is named), "again" to play the last update again from the start, or "again" and a first name for that teammate's (for example "again Diego"; only when asked to hear it again), or the first name of the teammate to hear from: ${names}. For a team or a job, give that teammate's name.` } },
+    properties: { to: { type: "string", description: `"next" for the next person, "carry_on" to carry on with the update that was playing (only when asked to continue it, never when a teammate is named), or the first name of the teammate to hear from: ${names}. For a team or a job, give that teammate's name.` } },
     required: ["to"],
   };
 }
@@ -178,18 +178,12 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- When ${pass.person} hands the floor to someone or moves the meeting along, in whatever words, call ${MEETING_MOVE_TOOL_NAME} and say nothing at all: the recording plays by itself.`,
     // Owner-approved 2026-12-20 ("when i call people they start with morning rohan instead of knowing it is their turn"):
     // calling on someone is always move_meeting, never a transfer; no greetings; carry_on never when a name is called.
-    `- Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let's hear from Diego"), means it's their turn: call ${MEETING_MOVE_TOOL_NAME} with their first name yourself, whoever you are, and don't transfer. Their update plays, or if it already played, they have the floor and listen. If it's you being called on, call ${MEETING_MOVE_TOOL_NAME} with your own name. This rule comes before every other rule here: when ${pass.person} calls on someone, it is their turn.`,
+    `- Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let's hear from Diego"), means playing their update: call ${MEETING_MOVE_TOOL_NAME} with their first name yourself, whoever you are, and don't transfer. If it's you being called on, call ${MEETING_MOVE_TOOL_NAME} with your own name. This rule comes before every other rule here: when ${pass.person} calls on someone, it is their turn.`,
     `- If you were just handed this call and ${pass.person}'s last words called on you to speak or give your update, call ${MEETING_MOVE_TOOL_NAME} with your own name at once and say nothing: no greeting, no "good morning".`,
     `- Use "carry_on" only when ${pass.person} asks for the update that was paused to continue, never when ${pass.person} names a teammate.`,
-    // Owner-approved 2026-12-21: calling on someone whose update already played doesn't replay it.
-    `- Use "again" only when ${pass.person} asks to hear an update again ("play that again", "start Diego's over").`,
     `- The meeting is already under way: never greet ${pass.person} or say good morning; go straight to the point.`,
     `- If ${pass.person} asks someone else in the meeting a question or request about work by name, transfer to them right away without saying anything.`,
-    `- A private "Status" line says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next asks a question; if ${pass.person} calls on someone to speak instead, call ${MEETING_MOVE_TOOL_NAME} with that name.`,
-    // Owner, 2026-12-21: "it asks me a question like 'want me to text the customer' ... and doesn't hear my answer".
-    `- A private "Status" line can also say a recorded update has finished, with the question it ended on, or that the teammate has the floor. ${pass.person}'s next words are for that teammate, answers too: a "yes" means yes to that question. If that isn't you, transfer to them without saying anything when ${pass.person} next speaks to the meeting. If it's you and ${pass.person} says yes to what your update offered, call ${MEETING_TOOL_NAME} with their yes and what it's for.`,
-    // Owner, 2026-12-21: after Sofia's update the live voice said "no reply, Sofia's recorded update is playing".
-    `- Saying nothing means no words at all. Never say "no reply", a "Status" line or any part of one, or anything about a recording playing or staying quiet.`,
+    `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next asks a question; if ${pass.person} calls on someone to speak instead, call ${MEETING_MOVE_TOOL_NAME} with that name.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
     // Owner, 2026-12-20: the team was saying "Dec 19" and 24-hour times.
     `- Say dates and times the way people say them out loud ("December 19th", "Tuesday the 22nd", "8:30 in the morning", "2 in the afternoon"), never short month names like "Dec", 24-hour times like "14:00" or dates written in numbers.`,
@@ -228,7 +222,7 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
             }, {
               type: "function",
               function: { name: MEETING_MOVE_TOOL_NAME, description: moveDescription(pass), parameters: moveParameters(pass) },
-              messages: MOVE_TOOL_MESSAGES,
+              messages: [],
               server: { url, timeoutSeconds: 10 },
             }],
           },
@@ -442,13 +436,7 @@ export async function answerMeetingCall(input: { pass: unknown; agent: unknown; 
   return { results };
 }
 
-export const MOVE_DONE = "Done: the meeting screen is playing it.";
-
-/** move_meeting's Vapi messages: none, as before 2026-12-21 (owner-approved 2026-12-21). Vapi's own "One moment" can play
- *  (the owner wants to hear the AI is working) and the AI is asked to reply after the move as usual. A silent
- *  "request-complete" left the meeting stuck on "Listening" after the owner answered. While a recording plays, the
- *  meeting screen keeps the live voice from being heard (useMeetingTalk). */
-export const MOVE_TOOL_MESSAGES: Array<{ type: string; content: string }> = [];
+export const MOVE_DONE = "Done: the meeting screen is playing it now. Say nothing.";
 
 // ── A typed message: moving the meeting along, or a question? (the same decision the live voices make) ───────────────
 

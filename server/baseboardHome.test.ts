@@ -98,7 +98,7 @@ describe("Morning meeting (owner, 2026-12-18)", () => {
   });
 
   it("has every prototype control: Go to thread, Minimize, End, Mic, Captions, Ask the team, Return to call", () => {
-    for (const label of ["Go to thread", "Minimize", "End", "Mic off", "Mic on", "Captions ", "Captions are off.", "Ask the team…", "Return to call", "Listening", "Board call"]) {
+    for (const label of ["Go to thread", "Minimize", "End", "Mic off", "Mic on", "Captions ", "Captions are off.", "Ask the team…", "Return to call", "Standing by", "Board call"]) {
       expect(meeting, label).toContain(label);
     }
   });

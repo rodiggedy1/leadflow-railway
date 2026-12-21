@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   attachedPdfNames,
   addressedMember, answerMeetingCall, buildMeetingSquad, createMeetingPass, endMeetingPass, MEETING_MAX_SECONDS, MEETING_MOVE_TOOL_NAME, MEETING_TOOL_NAME,
-  meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, MOVE_TOOL_MESSAGES, readToolCalls, spokenText, typedMove, updateText, usePass, type MeetingMember,
+  meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, readToolCalls, spokenText, typedMove, updateText, usePass, type MeetingMember,
 } from "./maya/meeting";
 import { AGENT_VOICES } from "./maya/morning";
 import { meetingAgentKey, meetingOrder } from "../client/src/baseboard/morningUpdate";
@@ -160,7 +160,7 @@ describe("member type", () => {
 // Owner's changes, 2026-12-20: updates keep playing with the mic on, everyone fits on screen, a moving voice wave,
 // each person introduces themselves and signs off.
 import { morningIntro, morningSignOff, morningSpeech } from "../shared/morningVoice";
-import { closingQuestion, finishedNote, fitTiles, floorNote, heardNote, MEETING_MOVE_TOOL_NAME as SCREEN_MOVE_TOOL, meetingMove, meetingMovesIn } from "../client/src/baseboard/morningMeeting";
+import { fitTiles, floorNote, MEETING_MOVE_TOOL_NAME as SCREEN_MOVE_TOOL, meetingMove, meetingMovesIn } from "../client/src/baseboard/morningMeeting";
 import { meetingOpening, withOpening } from "../client/src/baseboard/morningUpdate";
 import { readFileSync } from "node:fs";
 
@@ -220,7 +220,7 @@ describe("updates keep playing with the mic on", () => {
       .toEqual([{ kind: "next" }]);
     expect(meetingMovesIn({ type: "tool-calls", toolCallList: [{ id: "c", function: { name: MEETING_TOOL_NAME, arguments: { request: "who's next on the schedule?" } } }] }, team)).toEqual([]);
     expect(meetingMovesIn({ type: "transcript" }, team)).toEqual([]);
-    expect(floorNote("Diego")).toBe("Status (private, never said aloud): Diego has the floor. Diego's recorded update: playing.");
+    expect(floorNote("Diego")).toBe("Meeting note: Diego's recorded update is playing now, so Diego has the floor.");
     const meetingScreen = readFileSync("client/src/baseboard/morningMeeting.ts", "utf8");
     expect(meetingScreen).not.toMatch(/meetingCommand|who\(\?:'s|carry on\|continue/);
   });
@@ -230,7 +230,6 @@ describe("updates keep playing with the mic on", () => {
     for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
       const tool = member.assistant.model.tools[1];
       expect(tool.function.name).toBe(MEETING_MOVE_TOOL_NAME);
-      // Owner, 2026-12-21 ("stuck on listening"; "i don't mind 'one moment'"): no Vapi messages on the move, as before.
       expect(tool.messages).toEqual([]);
       expect(tool.server.url).toBe(member.assistant.model.tools[0].server.url);
       expect(tool.function.parameters.required).toEqual(["to"]);
@@ -241,10 +240,10 @@ describe("updates keep playing with the mic on", () => {
       expect(prompt).toContain('offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?"');
       expect(prompt).toContain("When Jo Park says yes, call ask_on_my_board with their yes and what it's for. Never do it without their yes");
       expect(prompt).toContain("When Jo Park hands the floor to someone or moves the meeting along, in whatever words, call move_meeting and say nothing at all");
-      expect(prompt).toContain('A private "Status" line says whose recorded update is playing');
+      expect(prompt).toContain('A "Meeting note" says whose recorded update is playing');
       expect(prompt).not.toContain("only moving the meeting along");
       // Owner, 2026-12-20: "when i call people they start with morning rohan instead of knowing it is their turn".
-      expect(prompt).toContain('Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let\'s hear from Diego"), means it\'s their turn: call move_meeting with their first name yourself, whoever you are, and don\'t transfer. Their update plays, or if it already played, they have the floor and listen.');
+      expect(prompt).toContain('Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let\'s hear from Diego"), means playing their update: call move_meeting with their first name yourself, whoever you are, and don\'t transfer.');
       expect(prompt).toContain("If you were just handed this call and Jo Park's last words called on you to speak or give your update, call move_meeting with your own name at once and say nothing: no greeting");
       expect(prompt).toContain('Use "carry_on" only when Jo Park asks for the update that was paused to continue, never when Jo Park names a teammate.');
       expect(prompt).toContain("This rule comes before every other rule here: when Jo Park calls on someone, it is their turn.");
@@ -262,17 +261,14 @@ describe("updates keep playing with the mic on", () => {
     expect(meetingKeywords({ members: [{ name: "Zuri" }, { name: "Kai O'Neil" }, { name: "Zuri" }] as any })).toEqual(["Zuri", "Kai"]);
   });
 
-  it("the call's move_meeting is answered at once; Vapi's filler and the AI's reply are left as usual; nothing is posted", async () => {
+  it("the call's move_meeting is answered at once with 'say nothing'; nothing is posted", async () => {
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara"]), NOW);
     const answer = vi.fn(async () => undefined);
     const getDb = vi.fn(async () => ({}));
     const message = { type: "tool-calls", toolCallList: [{ id: "m1", function: { name: MEETING_MOVE_TOOL_NAME, arguments: { to: "next" } } }] };
     const result = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Amara", message }, getDb, { answer, broadcast: vi.fn() }, NOW);
     expect(result).toEqual({ results: [{ toolCallId: "m1", result: MOVE_DONE }] });
-    expect(MOVE_DONE).toBe("Done: the meeting screen is playing it.");
-    // Owner, 2026-12-21: a silent request-complete left the meeting stuck on "Listening"; "One moment" is wanted.
-    expect(MOVE_TOOL_MESSAGES).toEqual([]);
-    expect(JSON.stringify(buildMeetingSquad(pass, "https://quote.example.invalid"))).not.toContain("request-complete");
+    expect(MOVE_DONE).toContain("Say nothing");
     expect(answer).not.toHaveBeenCalled();
     expect(getDb).not.toHaveBeenCalled();
   });
@@ -341,10 +337,9 @@ describe("updates keep playing with the mic on", () => {
     expect(talk).toContain("const moves = meetingMovesIn(message, latest.current.members);");
     expect(talk).toContain("setMuted(true);");
     expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
-    // Vapi's server mute isn't used (owner, 2026-12-21: "now it's stuck on listening"); the page's lock is.
-    expect(talk).not.toContain("mute-assistant");
+    expect(talk).toContain('control: value ? "mute-assistant" : "unmute-assistant"');
     expect(talk).toContain("if (vapi.current !== call || muted.current) return;");
-    expect(talk).toContain('{ type: "add-message", message: { role: "system", content: turn.playing ? floorNote(name) : heardNote(name) }, triggerResponseEnabled: false }');
+    expect(talk).toContain('{ type: "add-message", message: { role: "system", content: floorNote(name) }, triggerResponseEnabled: false }');
     expect(talk).toContain("if (answer.move) {");
   });
 
@@ -362,102 +357,12 @@ describe("updates keep playing with the mic on", () => {
     expect(home).toContain("speaking={live ? (opening && voice.activeUpdate === opening.key ? mayaTile : voice.activeUpdate) : null}");
   });
 
-  // Quiet tiles (owner-approved 2026-12-21: "i don't like the ugly standby tag"): nothing when idle; Listening on their turn.
-  it("speaking is a moving voice wave beside the name and a green ring; idle tiles are quiet; nothing covers the picture", () => {
+  it("speaking is a moving voice wave beside the name; Standing by stays; nothing covers the picture", () => {
     expect(screen).toContain('className="bb-callstatus bb-callspeaking" role="status" aria-label="Speaking"');
-    expect(screen).not.toContain("Standing by");
-    expect(screen).not.toContain('<span className="bb-callwave">·······</span>');
-    expect(screen).toContain('? <span className="bb-calllistening" role="status"><i aria-hidden="true" />Listening</span>');
-    expect(screen).toContain('className={`bb-calltile${speakingNow === member.key ? " bb-tilespeaking" : ""}`}');
-    expect(talk).toContain('listening: status === "on" ? floor : null');
-    expect(talk).toContain("if (tile) giveFloor(tile.key);");
+    expect(screen).toContain('<span className="bb-callstatus">Standing by</span>');
+    expect(screen).toContain('<span className="bb-callwave">·······</span>');
     const css = readFileSync("client/src/baseboard/baseboard.css", "utf8");
     expect(css).toContain(".bb-root .bb-callspeaking .bb-vwave i { animation: bb-voicewave");
     expect(css).not.toMatch(/\.bb-callstatus \{ position: absolute/);
-  });
-});
-
-// Owner, 2026-12-21: "it asks me a question like 'want me to text the customer' ... then it goes back on standby and doesn't
-// hear my answer and then i have to call the name again ... and then it just starts the audio playing again".
-describe("after a recorded update: the answer is heard, and calling the name doesn't replay it", () => {
-  const team = [{ key: "payroll:Diego@1", name: "Diego" }, { key: "outbound-sales:Amara@1", name: "Amara" }];
-  const talk = readFileSync("client/src/baseboard/useMeetingTalk.ts", "utf8");
-  const home = readFileSync("client/src/pages/BaseboardHome.tsx", "utf8");
-
-  it("the question an update ended on is passed to the live call, and that teammate has the floor", () => {
-    expect(closingQuestion("Quick one from me. Two leads went quiet on Friday. Want me to text them at 8:30 in the morning?")).toBe("Want me to text them at 8:30 in the morning?");
-    expect(closingQuestion("All quiet on payroll today.")).toBeNull();
-    expect(closingQuestion("")).toBeNull();
-    expect(closingQuestion(null)).toBeNull();
-    expect(finishedNote("Diego", "Want me to text the customer?"))
-      .toBe('Status (private, never said aloud): Diego has the floor. Diego\'s recorded update: finished. Its last question: "Want me to text the customer?" Next words: for Diego, most likely the answer.');
-    expect(finishedNote("Diego", null)).toBe("Status (private, never said aloud): Diego has the floor. Diego's recorded update: finished. Next words: for Diego.");
-    expect(heardNote("Diego")).toBe("Status (private, never said aloud): Diego has the floor. Diego's recorded update: already played, not played again. Next words: for Diego.");
-    // Short state lines, not sentences that read like speech.
-    for (const note of [floorNote("Diego"), finishedNote("Diego", null), heardNote("Diego")]) expect(note).not.toContain("Meeting note");
-    // The screen: when an update ends in the meeting, the live voice is told, and stays muted until the owner speaks
-    // (owner, 2026-12-21: unmuting at the end let a leftover "no reply, the update is playing" be heard).
-    expect(talk).toContain("if (!call) return;\n    control(call, { type: \"add-message\", message: { role: \"system\", content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });");
-    // The lock comes off as the recording ends, fails or stops: no update playing.
-    expect(talk).toContain("useEffect(() => { if (!current) setMuted(false); }, [current]);");
-    expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
-    expect(home).toContain("latest.current.onFinished?.(key);");
-    expect(home).toContain("meetingPlayed.current.add(key);\n    talk.finished(key, sources[key]?.text ?? null);");
-    expect(home).toContain("if (!meeting || !meetingLive) return;");
-  });
-
-  it("calling on someone never restarts their update; 'again' replays only when asked", () => {
-    expect(meetingMove("again", team)).toEqual({ kind: "again", key: null });
-    expect(meetingMove("again Diego", team)).toEqual({ kind: "again", key: "payroll:Diego@1" });
-    expect(meetingMove("again_amara", team)).toEqual({ kind: "again", key: "outbound-sales:Amara@1" });
-    expect(meetingMove("again Felix", team)).toBeNull();
-    expect(meetingMove("Diego", team)).toEqual({ kind: "person", key: "payroll:Diego@1" });
-    // Playing now (or paused): it carries on; already played in this meeting: they listen; else it plays.
-    expect(home).toContain("if (voice.activeUpdate === command.key) { voice.carryOn(); return { key: command.key, playing: true }; }");
-    expect(home).toContain("if (meetingPlayed.current.has(command.key)) return { key: command.key, playing: false };");
-    expect(home).toContain("const key = command.key ?? meetingAt.current;");
-    expect(home).toContain("meetingPlayed.current = new Set();");
-    // Not playing: the live voice isn't kept quiet.
-    expect(talk).toContain("if (!moved(moves[0])) setMuted(false);");
-  });
-
-  it("the voices know: a yes after an update is for that teammate; again only when asked", () => {
-    const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
-    for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
-      const prompt = member.assistant.model.messages[0].content as string;
-      expect(prompt).toContain('A private "Status" line can also say a recorded update has finished, with the question it ended on, or that the teammate has the floor.');
-      expect(prompt).toContain('a "yes" means yes to that question. If that isn\'t you, transfer to them without saying anything when Jo Park next speaks to the meeting.');
-      expect(prompt).toContain("If it's you and Jo Park says yes to what your update offered, call ask_on_my_board with their yes and what it's for.");
-      expect(prompt).toContain('Use "again" only when Jo Park asks to hear an update again');
-      expect(prompt).toContain('Saying nothing means no words at all. Never say "no reply", a "Status" line or any part of one, or anything about a recording playing or staying quiet.');
-      const move = member.assistant.model.tools[1].function;
-      expect(move.description).toContain("or asking to hear an update again");
-      expect(move.parameters.properties.to.description).toContain('"again" to play the last update again from the start');
-    }
-  });
-});
-
-describe("the page's own lock on the live voice's sound (owner-approved 2026-12-21)", () => {
-  const talk = readFileSync("client/src/baseboard/useMeetingTalk.ts", "utf8");
-  it("mutes every Vapi audio player and its track while a recording plays, new ones too, and unlocks with the mute", () => {
-    expect(talk).toContain('document.querySelectorAll<HTMLAudioElement>("audio[data-participant-id]")');
-    expect(talk).toContain("player.muted = off;");
-    expect(talk).toContain("stream.getAudioTracks().forEach((track) => { track.enabled = !off; });");
-    expect(talk).toContain("lock.current = new MutationObserver(apply);");
-    expect(talk).toContain("lock.current.observe(document.body, { childList: true });");
-    // Locked and unlocked exactly when the live voice is muted and unmuted (a recording plays / the owner speaks).
-    expect(talk).toContain("muted.current = value;\n    silence(value);");
-    expect(talk).toContain("muted.current = false;\n    silence(false);");
-    expect(talk).toContain("lock.current?.disconnect(); vapi.current?.stop();");
-  });
-
-  it("the lock follows the recording, so the live voice is never left silent (owner, 2026-12-21: stuck on listening)", () => {
-    expect(talk).not.toContain("mute-assistant");
-    // Off when no update is playing (ended, failed, stopped), when an answer is looked up, and when the owner talks:
-    // Vapi's talking signal, or the owner's words in the transcript as a backup.
-    expect(talk).toContain("useEffect(() => { if (!current) setMuted(false); }, [current]);");
-    expect(talk).toContain("if (!moves.length) { setMuted(false); latest.current.hold(); return; }");
-    expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
-    expect(talk).toContain('if (message.type === "transcript" && message.role === "user" && muted.current && typeof message.transcript === "string" && message.transcript.trim()) {\n          setMuted(false);\n          latest.current.hold();');
   });
 });

@@ -119,22 +119,19 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
         <div className="bb-callstage">
           <div className="bb-calltiles" ref={stage}>
             {members.map((member) => (
-              <div key={member.key} className={`bb-calltile${speakingNow === member.key ? " bb-tilespeaking" : ""}`} data-meet-tile={meetingAgentKey(member.key)} style={side ? { width: side } : undefined}>
+              <div key={member.key} className="bb-calltile" data-meet-tile={meetingAgentKey(member.key)} style={side ? { width: side } : undefined}>
                 {/* Talking photo (owner-approved 2026-12-20): the photo talks while this teammate speaks. */}
                 {member.portrait ? <TalkingPortrait src={member.portrait} name={member.name} alt={member.name} talking={speakingNow === member.key} /> : null}
                 <div className="bb-calltilefoot">
                   <div><strong>{member.name}</strong><small>{member.role}</small></div>
                   <div className="bb-calltileside">
-                    {/* Speaking: a moving voice wave (owner, 2026-12-20), beside the name so it never covers the picture.
-                        Quiet tiles (owner-approved 2026-12-21, replaces the idle tag): nothing when idle; the teammate whose
-                        turn it is says Listening while the mic is on. */}
+                    {/* Speaking: a moving voice wave (owner, 2026-12-20), beside the name so it never covers the picture. */}
                     {speakingNow === member.key
                       ? <span className="bb-callstatus bb-callspeaking" role="status" aria-label="Speaking" title="Speaking">
                           <span className="bb-vwave">{SPEAKING_WAVE.map((height, index) => <i key={index} style={{ ["--h" as string]: `${height}px`, ["--d" as string]: `${index * 0.09}s` }} />)}</span>
                         </span>
-                      : talk?.listening === member.key
-                        ? <span className="bb-calllistening" role="status"><i aria-hidden="true" />Listening</span>
-                        : null}
+                      : <span className="bb-callstatus">Standing by</span>}
+                    <span className="bb-callwave">·······</span>
                   </div>
                 </div>
               </div>
