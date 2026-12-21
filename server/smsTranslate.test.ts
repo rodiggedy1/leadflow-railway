@@ -128,7 +128,9 @@ describe("read-only wiring", () => {
   it("shows under team texts on the board (both looks) and under incoming texts only in the text drawer", () => {
     expect(PAGE).toContain("tag={<span className=\"bb-team-text-tag\"><MessageSquare aria-hidden=\"true\" />Text</span>}>\n    <SmsEnglishLine text={body} />");
     expect(PAGE).toContain("<p>{renderMessageBody(body)}</p><SmsEnglishLine text={body} />");
-    expect(PAGE).toContain("<p>{renderMessageBody(message.content)}</p>}{!outgoing && <SmsEnglishLine text={message.content} />}");
+    // Drawer: under incoming AND outgoing texts (owner, 2026-12-21: "also need it in outbound sms when instinct writes in spanish").
+    expect(PAGE).toContain("<p>{renderMessageBody(message.content)}</p>}<SmsEnglishLine text={message.content} />");
+    expect(PAGE).not.toContain("!outgoing && <SmsEnglishLine");
     expect(PAGE.match(/<SmsEnglishLine /g)).toHaveLength(3);
   });
 });
