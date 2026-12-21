@@ -357,7 +357,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
     { key: "follow", label: "Follow-ups", count: lists.loaded ? needNow : null, cls: needNow ? "is-due" : "" },
     { key: "all", label: "All", count: lists.all.length, cls: "" },
   ];
-  const hint = tab === "new" ? "Not called yet · longest waiting first" : tab === "follow" ? "Overdue, then due now, then coming up" : "Every lead, newest first";
+  const hint = tab === "new" ? "Not called yet · newest first" : tab === "follow" ? "Overdue, then due now, then coming up" : "Every lead, newest first";
   const allShown = lists.all.slice(0, shownCount);
   const showNotice = Boolean(data.notice) && (open || Boolean(details) || Date.now() - lastActionAt.current < 8_000);
 

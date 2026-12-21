@@ -27,7 +27,7 @@ export function leadDueAt(lead: Pick<PanelLead, "ts">, entry: LeadBoardEntry | n
 const isHot = (entry: LeadBoardEntry | null | undefined) => entry?.actNowReason === "replied" || entry?.actNowReason === "missed_call";
 
 /**
- * The three tabs. New: leads nobody has called yet (the Leads page's "New" rule), longest waiting first. Follow-ups:
+ * The three tabs. New: leads nobody has called yet (the Leads page's "New" rule), newest first (owner, 2026-12-21). Follow-ups:
  * the Leads page's "Needs you now", split into Overdue (due before today, Eastern Time) and Due now (replied and called
  * us first, as today), then "Coming up". All: every lead, newest first (lost leads leave the list, as today).
  */
@@ -35,8 +35,7 @@ export function leadsPanelLists<T extends PanelLead>(leads: T[], board: Map<stri
   const all = newestFirst(withoutLostLeads(leads, board));
   if (!board) return { all, fresh: [] as T[], overdue: [] as T[], dueNow: [] as T[], comingUp: [] as T[], loaded: false };
   const entryOf = (lead: T) => board.get(String(lead.id));
-  const fresh = all.filter((lead) => entryOf(lead)?.actNowReason === "new_not_called" && !lead.isBooked)
-    .sort((a, b) => leadWaitingSince(a, entryOf(a)) - leadWaitingSince(b, entryOf(b)) || a.id - b.id);
+  const fresh = all.filter((lead) => entryOf(lead)?.actNowReason === "new_not_called" && !lead.isBooked);
   const stream = followUpStream(all, board);
   const today = easternDayKey(now);
   const late = (lead: T) => !isHot(entryOf(lead)) && easternDayKey(leadDueAt(lead, entryOf(lead))) < today;

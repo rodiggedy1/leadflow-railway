@@ -32,7 +32,7 @@ function lead(over: Partial<{ id: number; ts: number; receivedAt: number; isBook
 }
 
 describe("leads panel lists", () => {
-  it("New: leads nobody has called yet, longest waiting first; booked and lost leads are not there", () => {
+  it("New: leads nobody has called yet, newest first (owner, 2026-12-21); booked and lost leads are not there", () => {
     const a = lead({ ts: NOW - 2 * MIN }), b = lead({ ts: NOW - 30 * MIN }), booked = lead({ isBooked: true }), lost = lead(), called = lead();
     const board = new Map<string, LeadBoardEntry>([
       [String(a.id), entry({ waitingSinceMs: NOW - 2 * MIN })],
@@ -42,7 +42,7 @@ describe("leads panel lists", () => {
       [String(called.id), entry({ group: "follow_up", actNowReason: null, callbackAtMs: NOW + 60 * MIN })],
     ]);
     const lists = leadsPanelLists([a, b, booked, lost, called], board, NOW);
-    expect(lists.fresh.map((item) => item.id)).toEqual([b.id, a.id]);
+    expect(lists.fresh.map((item) => item.id)).toEqual([a.id, b.id]);
     expect(lists.all.map((item) => item.id)).not.toContain(lost.id);
     expect(lists.comingUp.map((item) => item.id)).toEqual([called.id]);
     expect(lists.loaded).toBe(true);
