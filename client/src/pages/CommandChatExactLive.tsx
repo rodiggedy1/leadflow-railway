@@ -1799,7 +1799,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // always asked again when the board opens (as a page reload did) and the "New messages" line waits for that answer.
   const commandReadQuery = trpc.opsChat.commandReadState.useQuery(undefined, { enabled: backgroundReady && Boolean(chatIdentity), refetchOnMount: "always", refetchInterval: 20_000, refetchIntervalInBackground: false, ...background });
   const { data: commandReadState } = commandReadQuery;
-  const markCommandRead = trpc.opsChat.markCommandRead.useMutation();
+  // Board numbers (owner-approved 2026-12-21): the sidebar's Command Chat number updates as soon as it is saved as seen.
+  const markCommandRead = trpc.opsChat.markCommandRead.useMutation({ onSuccess: () => { void utils.opsChat.boardUnreadCounts.invalidate(); } });
   const [unreadAnchorId, setUnreadAnchorId] = useState<number | null>(null);
   const [jumpUnreadOpen, setJumpUnreadOpen] = useState(false);
   const unreadAnchorSetRef = useRef(false);
@@ -1842,15 +1843,23 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const markCommandReadAsync = markCommandRead.mutateAsync;
   const markBoardRead = trpc.opsChat.markBoardRead.useMutation({ onSuccess: () => { void utils.opsChat.boardUnreadCounts.invalidate(); } });
   const markBoardReadAsync = markBoardRead.mutateAsync;
+  // Board numbers (owner-approved 2026-12-21): opening a board counts as seeing it (once its "New messages" line is fixed,
+  // so the line still shows where you left off), even if you don't scroll down. After that, new messages count as seen
+  // only while you are scrolled to the newest one. The old Command Chat page is unchanged.
+  const openedSeenRef = useRef(false);
   const markCommandReadIfSeen = useCallback(() => {
-    if (!chatIdentity || !latestRootId || latestRootId <= markedCommandReadRef.current) return;
-    if (document.visibilityState !== "visible" || !document.hasFocus() || !centerFeedNearBottomRef.current) return;
+    if (!chatIdentity || !latestRootId) return;
+    if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+    const openingBoard = layout === "board" && !openedSeenRef.current && unreadAnchorSetRef.current;
+    if (openingBoard) openedSeenRef.current = true;
+    if (latestRootId <= markedCommandReadRef.current) return;
+    if (!centerFeedNearBottomRef.current && !openingBoard) return;
     markedCommandReadRef.current = latestRootId;
     const saved = roomChannel
       ? markBoardReadAsync({ channel: roomChannel as Parameters<typeof markBoardReadAsync>[0]["channel"], lastMessageId: latestRootId })
       : markCommandReadAsync({ lastMessageId: latestRootId });
-    void saved.catch(() => { markedCommandReadRef.current = 0; });
-  }, [chatIdentity, latestRootId, markBoardReadAsync, markCommandReadAsync, roomChannel]);
+    void saved.catch(() => { markedCommandReadRef.current = 0; if (openingBoard) openedSeenRef.current = false; });
+  }, [chatIdentity, latestRootId, layout, markBoardReadAsync, markCommandReadAsync, roomChannel]);
   useEffect(() => {
     if (!backgroundReady) return;
     const soon = window.setTimeout(markCommandReadIfSeen, 1_500);

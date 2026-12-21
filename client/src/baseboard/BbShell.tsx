@@ -25,6 +25,8 @@ import { BoardReminderPopup } from "./BoardReminderPopup";
 import { inAppPath, preloadAppPage, preloadBoardPage, showBoard } from "./boardNav";
 import { forgetSavedPages, seedSavedPages, startSavedPages } from "./savedPages";
 import { QueryClientContext } from "@tanstack/react-query";
+import { useOpsStream } from "@/hooks/useOpsStream";
+import { createThrottledRefresh, shownBoardNumber, signalChangesBoardNumbers } from "./boardNumbersRefresh";
 import "./baseboard.css";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
@@ -234,7 +236,20 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, utili
   const emails = trpc.gmail.getUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 60_000 });
   const missed = trpc.missedCalls.getPendingCount.useQuery(undefined, { ...QUIET, staleTime: 55_000, refetchInterval: 60_000 });
   // New messages per board for the signed-in person (owner, 2026-12-18: "put the numbers next to the boards").
-  const boardUnread = trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...QUIET, staleTime: 20_000, refetchInterval: 30_000 });
+  // Board numbers update right away (owner-approved 2026-12-21): they also refresh when you come back to the tab, and on
+  // the live "new message" signal (at most once every 3 seconds). The 30-second check stays as a safety net.
+  const boardUnread = trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...QUIET, staleTime: 20_000, refetchInterval: 30_000, refetchOnWindowFocus: true });
+  const refreshBoardNumbers = useRef<ReturnType<typeof createThrottledRefresh> | null>(null);
+  if (!refreshBoardNumbers.current) refreshBoardNumbers.current = createThrottledRefresh(() => { void utils.opsChat.boardUnreadCounts.invalidate(); });
+  useEffect(() => () => refreshBoardNumbers.current?.cancel(), []);
+  useOpsStream({
+    onNewMessage: (channel, _jobId, threadParentId) => { if (signalChangesBoardNumbers(channel, threadParentId)) refreshBoardNumbers.current?.request(); },
+    onConnected: () => refreshBoardNumbers.current?.request(),
+  }, { enabled: signedIn, label: "BoardNumbers" });
+  // Opening a board clears its number at once (it is saved as seen on the board itself).
+  const clearBoardNumber = (boardKey: string) => {
+    utils.opsChat.boardUnreadCounts.setData(undefined, (counts) => counts ? { ...(counts as Record<string, number>), [boardKey]: 0 } : counts);
+  };
   const dms = trpc.opsChat.directMessageInbox.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   const statuses = trpc.opsChat.getAgentStatusList.useQuery(undefined, { ...QUIET, staleTime: 60_000, refetchInterval: 60_000 });
 
@@ -278,10 +293,10 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, utili
         {boardsOpen ? (
           <div>
             {BB_BOARDS.map((board) => {
-              const unread = badge(unreadByBoard[board.key]);
+              const unread = badge(shownBoardNumber(board.key, activeBoard, unreadByBoard));
               return (
                 <a key={board.key} href={board.href} className={`bb-room${unread ? " has-unread" : ""}${board.key === activeBoard ? " is-active" : ""}`} aria-current={board.key === activeBoard ? "page" : undefined}
-                  onMouseEnter={() => warmBoard(board)} onFocus={() => warmBoard(board)}>
+                  onMouseEnter={() => warmBoard(board)} onFocus={() => warmBoard(board)} onClick={(event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey) clearBoardNumber(board.key); }}>
                   {/* The eight boards show two of their own AI team (owner, 2026-12-18); Command Chat keeps its faces. */}
                   <span className="bb-stack" aria-hidden="true">{(boardTeam(board.key).length ? boardTeam(board.key).slice(0, 2).map((member) => member.photo) : board.faces.map((face) => PORTRAITS[face])).map((photo, index) => <img key={index} src={photo} alt="" />)}</span>
                   <span className="bb-room-name">{board.label}</span>

@@ -222,7 +222,10 @@ describe("\"New messages\" and \"Jump to unread\"", () => {
   });
   it("fixes the line once, moves your read position only while you can see the newest message, and clears it when you send", () => {
     expect(page).toContain("if (unreadAnchorSetRef.current || !readPosition || !chatIdentity || feedLoading) return;");
-    expect(page).toContain('if (document.visibilityState !== "visible" || !document.hasFocus() || !centerFeedNearBottomRef.current) return;');
+    expect(page).toContain('if (document.visibilityState !== "visible" || !document.hasFocus()) return;');
+    // Board numbers (owner-approved 2026-12-21): opening a board counts as seen once; afterwards only at the newest message.
+    expect(page).toContain("if (!centerFeedNearBottomRef.current && !openingBoard) return;");
+    expect(page).toContain('const openingBoard = layout === "board" && !openedSeenRef.current && unreadAnchorSetRef.current;');
     expect(page).toContain("{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message}");
     const addPending = page.slice(page.indexOf("const addPendingOutgoingMessage = useCallback"), page.indexOf("const restoreFailedOutgoingMessage"));
     expect(addPending).toContain("setUnreadAnchorId(null);");
