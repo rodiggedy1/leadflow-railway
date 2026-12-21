@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import type { LeadBoardEntry } from "../client/src/components/leadFollowUpModel";
+import { followUpStream, newestFirst, withoutLostLeads, type LeadBoardEntry } from "../client/src/components/leadFollowUpModel";
 import {
   clockText, clockTone, hideAlarmLead, leadOpenForAlarm, leadSourceTone, leadsButtonCount, leadsPanelLists, readNewLeadAlarm,
   shouldRing, updateNewLeadAlarm, writeNewLeadAlarm, type AlarmLead,
@@ -31,47 +31,55 @@ function lead(over: Partial<{ id: number; ts: number; receivedAt: number; isBook
   return { id, ts: NOW - 10 * MIN, receivedAt: undefined as number | undefined, isBooked: false, claimedBy: null as string | null, ...over };
 }
 
-describe("leads panel lists", () => {
-  it("New: leads nobody has called yet, newest first (owner, 2026-12-21); booked and lost leads are not there", () => {
-    const a = lead({ ts: NOW - 2 * MIN }), b = lead({ ts: NOW - 30 * MIN }), booked = lead({ isBooked: true }), lost = lead(), called = lead();
+describe("leads panel lists (exactly Command Chat's lead column, owner 2026-12-21)", () => {
+  const CHAT = read("client/src/pages/CommandChatExactLive.tsx");
+  it("All leads: every lead newest first, lost leads left out; Follow-ups: Needs you now then Coming up, same order as Command Chat", () => {
+    const a = lead({ ts: NOW - 2 * MIN }), b = lead({ ts: NOW - 6 * 24 * 60 * MIN }), booked = lead({ isBooked: true, ts: NOW - 5 * MIN }), lost = lead(), called = lead({ ts: NOW - 40 * MIN }), replied = lead({ ts: NOW - 90 * MIN });
     const board = new Map<string, LeadBoardEntry>([
       [String(a.id), entry({ waitingSinceMs: NOW - 2 * MIN })],
-      [String(b.id), entry({ waitingSinceMs: NOW - 30 * MIN })],
-      [String(booked.id), entry()],
+      [String(b.id), entry({ waitingSinceMs: NOW - 6 * 24 * 60 * MIN })],
+      [String(booked.id), entry({ group: "done", actNowReason: null, doneReason: "booked" })],
       [String(lost.id), entry({ group: "done", actNowReason: null, doneReason: "lost" })],
       [String(called.id), entry({ group: "follow_up", actNowReason: null, callbackAtMs: NOW + 60 * MIN })],
+      [String(replied.id), entry({ actNowReason: "replied", waitingSinceMs: NOW - 30 * MIN })],
     ]);
-    const lists = leadsPanelLists([a, b, booked, lost, called], board, NOW);
-    expect(lists.fresh.map((item) => item.id)).toEqual([a.id, b.id]);
-    expect(lists.all.map((item) => item.id)).not.toContain(lost.id);
-    expect(lists.comingUp.map((item) => item.id)).toEqual([called.id]);
+    const leads = [b, called, a, booked, lost, replied];
+    const lists = leadsPanelLists(leads, board);
+    const ordered = newestFirst(withoutLostLeads(leads, board));
+    const stream = followUpStream(ordered, board);
+    expect(lists.all).toEqual(ordered);
+    expect(lists.all.map((item) => item.id)).toEqual([a.id, booked.id, called.id, replied.id, b.id]);
+    expect(lists.now).toEqual(stream.now);
+    expect(lists.upcoming).toEqual(stream.upcoming);
     expect(lists.loaded).toBe(true);
+    // Command Chat builds its column the same way.
+    expect(CHAT).toContain("const orderedLeads = newestFirst(withoutLostLeads(leads, board));");
+    expect(CHAT).toContain("const followUps = board ? followUpStream(orderedLeads, board) : null;");
   });
 
-  it("Follow-ups: Overdue (due before today, Eastern) apart from Due now; replies and missed calls are never overdue", () => {
-    const yesterday = NOW - 26 * 60 * MIN;
-    const late = lead(), today = lead(), replied = lead();
-    const board = new Map<string, LeadBoardEntry>([
-      [String(late.id), entry({ actNowReason: "callback_due", callbackAtMs: yesterday })],
-      [String(today.id), entry({ actNowReason: "call_due", nextCall: { number: 2, dueAtMs: NOW - 20 * MIN } })],
-      [String(replied.id), entry({ actNowReason: "replied", waitingSinceMs: yesterday })],
-    ]);
-    const lists = leadsPanelLists([late, today, replied], board, NOW);
-    expect(lists.overdue.map((item) => item.id)).toEqual([late.id]);
-    expect(lists.dueNow.map((item) => item.id)).toEqual([replied.id, today.id]);
-  });
-
-  it("All: every lead, newest first; before calls and follow-ups load only All is filled", () => {
+  it("before calls and follow-ups load, only All leads is filled", () => {
     const old = lead({ ts: NOW - 60 * MIN }), fresh = lead({ ts: NOW - MIN });
-    const lists = leadsPanelLists([old, fresh], null, NOW);
+    const lists = leadsPanelLists([old, fresh], null);
     expect(lists.all.map((item) => item.id)).toEqual([fresh.id, old.id]);
-    expect(lists.fresh).toEqual([]);
+    expect(lists.now).toEqual([]);
     expect(lists.loaded).toBe(false);
   });
 
-  it("the Leads button counts unclaimed new leads plus follow-ups that need someone now", () => {
-    const one = lead(), mine = lead({ claimedBy: "Dana" }), due = lead();
-    expect(leadsButtonCount({ fresh: [one, mine], overdue: [due], dueNow: [] })).toBe(2);
+  it("the Leads button shows the same number as Command Chat's Leads tab (follow-ups that need someone now)", () => {
+    const one = lead(), two = lead();
+    expect(leadsButtonCount({ now: [one, two] })).toBe(2);
+    expect(CHAT).toContain("followUpStream(leadQueueLeads, leadBoard).now.length");
+  });
+
+  it("the panel has Command Chat's two tabs and wording; All leads opens first", () => {
+    expect(RUNTIME).toContain('useState<LeadsPanelTab>("all")');
+    expect(RUNTIME).toContain('label: "All leads"');
+    expect(RUNTIME).toContain('label: "Follow-ups"');
+    expect(RUNTIME).not.toContain('label: "New"');
+    expect(RUNTIME).toContain("Newest first · Follow-ups: replies, missed calls and calls due");
+    expect(RUNTIME).toContain("coming up later");
+    expect(RUNTIME).toContain("Needs you now");
+    expect(RUNTIME).toContain("No replies, missed calls, follow-ups or calls due right now.");
   });
 });
 

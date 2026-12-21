@@ -27,7 +27,7 @@ import { trpc } from "@/lib/trpc";
 import { BB_SIDEBAR_ITEMS } from "./shellModel";
 import {
   clockText, clockTone, hideAlarmLead, leadDueAt, leadInitials, leadOpenForAlarm, leadReceivedAt, leadSourceTone,
-  leadWaitingSince, leadsButtonCount, leadsPanelLists, readLastRing, readNewLeadAlarm, shouldRing, updateNewLeadAlarm,
+  leadsButtonCount, leadsPanelLists, readLastRing, readNewLeadAlarm, shouldRing, updateNewLeadAlarm,
   writeLastRing, writeNewLeadAlarm, type LeadsPanelTab, type NewLeadAlarmMemory,
 } from "./leadsPanelModel";
 import "@/baseboard/baseboard-leads-reuse.css";
@@ -111,7 +111,7 @@ function SourceFace({ lead, big = false }: { lead: CommandLead; big?: boolean })
   return <span className={`bb-lp-av is-${leadSourceTone(lead.sourceLabel)}${big ? " is-big" : ""}`} aria-hidden="true">{leadInitials(lead.name)}</span>;
 }
 
-type RowMode = "new" | "follow" | "late" | "coming" | "all";
+type RowMode = "follow" | "coming" | "all";
 
 function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, data, onDetails, onLost }: {
   lead: CommandLead; entry: LeadBoardEntry | null; mode: RowMode; expanded: boolean; onToggle: () => void; callerName: string;
@@ -123,9 +123,7 @@ function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, data, onDe
   const mine = Boolean(lead.claimedBy) && lead.claimedBy === callerName;
   const rowClaim = !lead.claimedBy && !lead.isBooked;
   const now = Date.now();
-  const right = mode === "new" ? <WaitClock since={leadWaitingSince(lead, entry)} />
-    : mode === "late" ? <small className="is-late">Due {followUpWhen(leadDueAt(lead, entry), now)}</small>
-    : mode === "follow" ? <small>{entry?.actNowReason === "replied" || entry?.actNowReason === "missed_call"
+  const right = mode === "follow" ? <small>{entry?.actNowReason === "replied" || entry?.actNowReason === "missed_call"
       ? `waiting ${waitingLabel(entry.waitingSinceMs ?? leadReceivedAt(lead), now)}` : `Due ${followUpWhen(leadDueAt(lead, entry), now)}`}</small>
     : mode === "coming" ? <small>{followUpWhen(leadDueAt(lead, entry), now)}</small>
     : <small>{formatRelative(leadReceivedAt(lead))}</small>;
@@ -225,12 +223,12 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
 }) {
   const data = useBaseboardLeads();
   const { leads, board, callerName } = data;
-  const lists = useMemo(() => leadsPanelLists(leads, board, Date.now()), [board, leads]);
+  const lists = useMemo(() => leadsPanelLists(leads, board), [board, leads]);
   const count = leadsButtonCount(lists);
   const entryOf = useCallback((lead: CommandLead) => board?.get(String(lead.id)) ?? null, [board]);
 
   // ── Panel state ────────────────────────────────────────────────────────────────────────────────────────
-  const [tab, setTab] = useState<LeadsPanelTab>("new");
+  const [tab, setTab] = useState<LeadsPanelTab>("all");
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [shownCount, setShownCount] = useState(LEADS_PAGE_SIZE);
   const [lostUndo, setLostUndo] = useState<LeadLostUndo | null>(null);
@@ -266,7 +264,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
     if (result.fresh.length && ringOnce(result.fresh.length, result.ringing.length)) {
       for (const key of result.fresh.slice(0, 3)) {
         const lead = leads.find((item) => String(item.id) === key);
-        if (lead) notifyDesktop({ title: "New lead", body: [lead.name, lead.sourceLabel, leadWhat(lead)].filter(Boolean).join(" · "), tag: `cmd-lead-${lead.id}`, onClick: () => { setTab("new"); setExpandedId(lead.id); onOpen(); } });
+        if (lead) notifyDesktop({ title: "New lead", body: [lead.name, lead.sourceLabel, leadWhat(lead)].filter(Boolean).join(" · "), tag: `cmd-lead-${lead.id}`, onClick: () => { setTab("all"); setExpandedId(lead.id); onOpen(); } });
       }
     }
   }, [board, data.isAuthenticated, data.leadsLoading, leads, notifyDesktop, onOpen]);
@@ -321,8 +319,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
     setRingingKeys((current) => current.filter((item) => item !== key));
   };
   const focusLead = (lead: CommandLead) => {
-    const inNew = lists.fresh.some((item) => item.id === lead.id);
-    setTab(inNew ? "new" : "all");
+    setTab("all");
     setExpandedId(lead.id);
     onOpen();
   };
@@ -350,14 +347,12 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
     <LeadRow key={lead.id} lead={lead} entry={entryOf(lead)} mode={mode} expanded={expandedId === lead.id} callerName={callerName} data={data}
       onToggle={() => setExpandedId((current) => current === lead.id ? null : lead.id)} onDetails={(item) => setDetailsId(item.id)} onLost={setLostUndo} />
   );
-  const needNow = lists.overdue.length + lists.dueNow.length;
-  const unclaimedNew = lists.fresh.filter((lead) => !lead.claimedBy).length;
+  // Same tabs, numbers and wording as Command Chat's lead column (owner, 2026-12-21: "it should be exactly the same").
   const tabs: Array<{ key: LeadsPanelTab; label: string; count: number | null; cls: string }> = [
-    { key: "new", label: "New", count: lists.loaded ? lists.fresh.length : null, cls: unclaimedNew ? "is-hot" : "" },
-    { key: "follow", label: "Follow-ups", count: lists.loaded ? needNow : null, cls: needNow ? "is-due" : "" },
-    { key: "all", label: "All", count: lists.all.length, cls: "" },
+    { key: "all", label: "All leads", count: lists.all.length, cls: "" },
+    { key: "followups", label: "Follow-ups", count: lists.loaded ? lists.now.length : null, cls: lists.now.length ? "is-due" : "" },
   ];
-  const hint = tab === "new" ? "Not called yet · newest first" : tab === "follow" ? "Overdue, then due now, then coming up" : "Every lead, newest first";
+  const hint = lists.loaded ? "Newest first · Follow-ups: replies, missed calls and calls due" : "Quote forms and Thumbtack · newest first";
   const allShown = lists.all.slice(0, shownCount);
   const showNotice = Boolean(data.notice) && (open || Boolean(details) || Date.now() - lastActionAt.current < 8_000);
 
@@ -378,17 +373,17 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
           ))}
         </div>
         <p className="bb-lp-hint">{hint}</p>
+        {lists.upcoming.length > 0 ? <p className="bb-lp-hint">+{lists.upcoming.length} follow-up{lists.upcoming.length === 1 ? "" : "s"} coming up later</p> : null}
         {lostUndo ? <div className="bb-lp-undo"><LeadLostUndoBar key={lostUndo.sessionId} undo={lostUndo} onClose={() => setLostUndo(null)} onSaved={data.refreshBoard} onNotice={data.showNotice} /></div> : null}
         <div className="bb-tp-list">
           {data.leadsLoading && !leads.length ? <p className="bb-tp-empty">Loading leads…</p>
             : data.leadsError && !leads.length ? <p className="bb-tp-empty">Leads could not be loaded. <button type="button" className="bb-tp-link" onClick={data.retryLeads}>Try again</button></p>
             : tab !== "all" && !lists.loaded ? <p className="bb-tp-empty">Loading calls and follow-ups…</p>
-            : tab === "new" ? (lists.fresh.length ? <ul>{lists.fresh.map(row("new"))}</ul> : <p className="bb-tp-empty">No new leads waiting.</p>)
-            : tab === "follow" ? (needNow || lists.comingUp.length ? <>
-              {lists.overdue.length ? <><div className="bb-tp-grp is-late"><i className="bb-tp-dot" aria-hidden="true" />Overdue <span>{lists.overdue.length}</span></div><ul>{lists.overdue.map(row("late"))}</ul></> : null}
-              {lists.dueNow.length ? <><div className="bb-tp-grp">Due now <span>{lists.dueNow.length}</span></div><ul>{lists.dueNow.map(row("follow"))}</ul></> : null}
-              {lists.comingUp.length ? <><div className="bb-tp-grp bb-lp-later">Coming up <span>{lists.comingUp.length}</span></div><ul>{lists.comingUp.map(row("coming"))}</ul></> : null}
-            </> : <p className="bb-tp-empty">Nothing due right now.</p>)
+            : tab === "followups" ? <>
+              <div className="bb-tp-grp">Needs you now <span>{lists.now.length}</span></div>
+              {lists.now.length ? <ul>{lists.now.map(row("follow"))}</ul> : <p className="bb-tp-empty">No replies, missed calls, follow-ups or calls due right now.</p>}
+              {lists.upcoming.length ? <><div className="bb-tp-grp bb-lp-later">Coming up <span>{lists.upcoming.length}</span></div><ul>{lists.upcoming.map(row("coming"))}</ul></> : null}
+            </>
             : lists.all.length ? <>
               <ul>{allShown.map(row("all"))}</ul>
               {lists.all.length > allShown.length ? <p className="bb-tp-more">Showing {allShown.length} of {lists.all.length}. <button type="button" className="bb-tp-link" onClick={() => setShownCount((value) => value + LEADS_PAGE_SIZE)}>Show more</button></p> : null}
@@ -402,7 +397,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
       onClaimCall={(lead) => { claimFromAlert(lead); focusLead(lead); if (lead.phone) void data.callLead(lead); }}
       onClaimText={(lead) => { claimFromAlert(lead); focusLead(lead); data.openText(lead); }}
       onView={(lead) => { hideForMe(lead); focusLead(lead); }}
-      onHide={(lead) => { acted(); hideForMe(lead); data.showNotice(`Hidden for you. ${lead.name} is still in New.`); }} /> : null}
+      onHide={(lead) => { acted(); hideForMe(lead); data.showNotice(`Hidden for you. ${lead.name} is still in Leads.`); }} /> : null}
 
     {details ? <LeadPanel lead={details} entry={entryOf(details)} smsInbox={data.smsInbox} hasCalls={detailsHasCalls}
       claimPending={data.claimPending} bookingPending={data.bookingPending} bridgePending={data.callPending}

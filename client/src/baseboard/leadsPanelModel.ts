@@ -1,11 +1,10 @@
 // Leads side panel and the new-lead alert (owner-approved 2026-12-21, demo "Leads side panel"). Pure rules only: no React,
-// no network. The lists reuse the Leads page and Command Chat rules (followUpStream, newestFirst, withoutLostLeads,
-// leadCardTone); what is new here is the New tab order, the Overdue / Due now split, the waiting clock colours and
-// when the new-lead alert rings.
+// no network. The lists are exactly the Command Chat "All leads" column's (owner, 2026-12-21: "it should be exactly the
+// same"): All leads newest first, Follow-ups = "Needs you now" then "Coming up" (followUpStream, newestFirst,
+// withoutLostLeads, unchanged). What is new here is the waiting clock colours and when the new-lead alert rings.
 import { NEW_LEAD_ALERT_MAX_AGE_MS, followUpStream, isRealLeadPhone, newestFirst, withoutLostLeads, type LeadBoardEntry } from "@/components/leadFollowUpModel";
-import { easternDayKey } from "./boardTasksModel";
 
-export type LeadsPanelTab = "new" | "follow" | "all";
+export type LeadsPanelTab = "all" | "followups";
 
 type PanelLead = { id: number; ts: number; receivedAt?: number | null; isBooked: boolean; claimedBy: string | null };
 
@@ -14,43 +13,25 @@ export function leadReceivedAt(lead: Pick<PanelLead, "ts" | "receivedAt">): numb
   return lead.receivedAt ?? lead.ts;
 }
 
-/** How long a new lead has waited: from when it started waiting (the lead list's own time), else from when it came in. */
-export function leadWaitingSince(lead: Pick<PanelLead, "ts" | "receivedAt">, entry: LeadBoardEntry | null | undefined): number {
-  return entry?.waitingSinceMs ?? leadReceivedAt(lead);
-}
-
 /** The due time of a follow-up: callback, follow-up, next call, else when it started waiting. */
 export function leadDueAt(lead: Pick<PanelLead, "ts">, entry: LeadBoardEntry | null | undefined): number {
   return entry?.callbackAtMs ?? entry?.followUp?.dueAtMs ?? entry?.nextCall?.dueAtMs ?? entry?.waitingSinceMs ?? lead.ts;
 }
 
-const isHot = (entry: LeadBoardEntry | null | undefined) => entry?.actNowReason === "replied" || entry?.actNowReason === "missed_call";
-
 /**
- * The three tabs. New: leads nobody has called yet (the Leads page's "New" rule), newest first (owner, 2026-12-21). Follow-ups:
- * the Leads page's "Needs you now", split into Overdue (due before today, Eastern Time) and Due now (replied and called
- * us first, as today), then "Coming up". All: every lead, newest first (lost leads leave the list, as today).
+ * The two tabs, the same as Command Chat's lead column: All leads (every lead, newest first; lost leads leave the list)
+ * and Follow-ups ("Needs you now", then "Coming up"), in the same order Command Chat shows them.
  */
-export function leadsPanelLists<T extends PanelLead>(leads: T[], board: Map<string, LeadBoardEntry> | null, now: number) {
+export function leadsPanelLists<T extends PanelLead>(leads: T[], board: Map<string, LeadBoardEntry> | null) {
   const all = newestFirst(withoutLostLeads(leads, board));
-  if (!board) return { all, fresh: [] as T[], overdue: [] as T[], dueNow: [] as T[], comingUp: [] as T[], loaded: false };
-  const entryOf = (lead: T) => board.get(String(lead.id));
-  const fresh = all.filter((lead) => entryOf(lead)?.actNowReason === "new_not_called" && !lead.isBooked);
+  if (!board) return { all, now: [] as T[], upcoming: [] as T[], loaded: false };
   const stream = followUpStream(all, board);
-  const today = easternDayKey(now);
-  const late = (lead: T) => !isHot(entryOf(lead)) && easternDayKey(leadDueAt(lead, entryOf(lead))) < today;
-  return {
-    all, fresh,
-    overdue: stream.now.filter(late),
-    dueNow: stream.now.filter((lead) => !late(lead)),
-    comingUp: stream.upcoming,
-    loaded: true,
-  };
+  return { all, now: stream.now, upcoming: stream.upcoming, loaded: true };
 }
 
-/** The number on the Leads button: new leads nobody has claimed, plus follow-ups that need someone now. */
-export function leadsButtonCount(lists: Pick<ReturnType<typeof leadsPanelLists>, "fresh" | "overdue" | "dueNow">): number {
-  return lists.fresh.filter((lead) => !lead.claimedBy).length + lists.overdue.length + lists.dueNow.length;
+/** The number on the Leads button: the same as Command Chat's Leads tab number (follow-ups that need someone now). */
+export function leadsButtonCount(lists: Pick<ReturnType<typeof leadsPanelLists>, "now">): number {
+  return lists.now.length;
 }
 
 /** Waiting clock colour: green under 5 minutes, amber up to 15, red after (lead response guidance: first 5 minutes). */
