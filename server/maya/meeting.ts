@@ -188,6 +188,8 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next asks a question; if ${pass.person} calls on someone to speak instead, call ${MEETING_MOVE_TOOL_NAME} with that name.`,
     // Owner, 2026-12-21: "it asks me a question like 'want me to text the customer' ... and doesn't hear my answer".
     `- A "Meeting note" can also say a recorded update has finished, with the question it ended on, or that the teammate has the floor. ${pass.person}'s next words are for that teammate, answers too: a "yes" means yes to that question. If that isn't you, transfer to them without saying anything when ${pass.person} next speaks to the meeting. If it's you and ${pass.person} says yes to what your update offered, call ${MEETING_TOOL_NAME} with their yes and what it's for.`,
+    // Owner, 2026-12-21: after Sofia's update the live voice said "no reply, Sofia's recorded update is playing".
+    `- Saying nothing means no words at all. Never say "no reply" or anything about these notes, a recording playing or staying quiet.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
     // Owner, 2026-12-20: the team was saying "Dec 19" and 24-hour times.
     `- Say dates and times the way people say them out loud ("December 19th", "Tuesday the 22nd", "8:30 in the morning", "2 in the afternoon"), never short month names like "Dec", 24-hour times like "14:00" or dates written in numbers.`,

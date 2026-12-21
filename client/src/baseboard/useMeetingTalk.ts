@@ -170,14 +170,14 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   };
 
   /** A recorded update played to the end (owner, 2026-12-21: it asked "want me to text the customer" and then didn't hear
-   *  the answer): the live voice listens again at once and is told the question it ended on, so the answer goes to them. */
+   *  the answer): the live voice is told the question it ended on, so the answer goes to them. It stays muted until the
+   *  owner speaks (owner, 2026-12-21: unmuting here let a leftover "no reply, the update is playing" be heard). */
   const finished = (key: string, text: string | null) => {
     const name = latest.current.members.find((member) => member.key === key)?.name;
     if (!name) return;
     giveFloor(key);
     const call = vapi.current;
     if (!call) return;
-    setMuted(false);
     control(call, { type: "add-message", message: { role: "system", content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });
   };
 

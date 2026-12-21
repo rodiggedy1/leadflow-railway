@@ -388,8 +388,12 @@ describe("after a recorded update: the answer is heard, and calling the name doe
       .toBe('Meeting note: Diego\'s recorded update has finished. It ended by asking: "Want me to text the customer?" Diego has the floor: the next words are for Diego, most likely the answer.');
     expect(finishedNote("Diego", null)).toBe("Meeting note: Diego's recorded update has finished. Diego has the floor: the next words are for Diego.");
     expect(heardNote("Diego")).toBe("Meeting note: Diego's recorded update already played, so it isn't played again. Diego has the floor: the next words are for Diego.");
-    // The screen: when an update ends in the meeting, the live voice listens again at once and is told.
-    expect(talk).toContain("setMuted(false);\n    control(call, { type: \"add-message\", message: { role: \"system\", content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });");
+    // The screen: when an update ends in the meeting, the live voice is told, and stays muted until the owner speaks
+    // (owner, 2026-12-21: unmuting at the end let a leftover "no reply, the update is playing" be heard).
+    expect(talk).toContain("if (!call) return;\n    control(call, { type: \"add-message\", message: { role: \"system\", content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });");
+    const finishedBody = talk.slice(talk.indexOf("const finished = "), talk.indexOf("/** A typed question's answer"));
+    expect(finishedBody).not.toContain("setMuted(");
+    expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
     expect(home).toContain("latest.current.onFinished?.(key);");
     expect(home).toContain("meetingPlayed.current.add(key);\n    talk.finished(key, sources[key]?.text ?? null);");
     expect(home).toContain("if (!meeting || !meetingLive) return;");
@@ -418,6 +422,7 @@ describe("after a recorded update: the answer is heard, and calling the name doe
       expect(prompt).toContain('a "yes" means yes to that question. If that isn\'t you, transfer to them without saying anything when Jo Park next speaks to the meeting.');
       expect(prompt).toContain("If it's you and Jo Park says yes to what your update offered, call ask_on_my_board with their yes and what it's for.");
       expect(prompt).toContain('Use "again" only when Jo Park asks to hear an update again');
+      expect(prompt).toContain('Saying nothing means no words at all. Never say "no reply" or anything about these notes, a recording playing or staying quiet.');
       const move = member.assistant.model.tools[1].function;
       expect(move.description).toContain("or asking to hear an update again");
       expect(move.parameters.properties.to.description).toContain('"again" to play the last update again from the start');
