@@ -6,14 +6,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./_core/llm", () => ({ invokeLLM: vi.fn() }));
+const create = vi.fn();
+vi.mock("@anthropic-ai/sdk", () => ({ default: vi.fn().mockImplementation(() => ({ messages: { create } })) }));
 
-import { invokeLLM } from "./_core/llm";
 import { SMS_TRANSLATE_MAX_CHARS, looksSpanish } from "@shared/smsTranslate";
-import { clearSmsTranslateCache, translateSmsToEnglish } from "./smsTranslate";
+import { SMS_TRANSLATE_MODEL, clearSmsTranslateCache, translateSmsToEnglish } from "./smsTranslate";
 
-const mockLLM = vi.mocked(invokeLLM);
-const answer = (content: string) => ({ choices: [{ message: { content } }] }) as never;
+const mockLLM = create;
+const answer = (text: string) => ({ content: [{ type: "text", text }] });
 const read = (path: string) => readFileSync(resolve(__dirname, "..", path), "utf8");
 
 describe("looksSpanish", () => {
@@ -49,6 +49,7 @@ describe("translateSmsToEnglish", () => {
   beforeEach(() => {
     mockLLM.mockReset();
     clearSmsTranslateCache();
+    process.env.ANTHROPIC_API_KEY = "test-key";
   });
 
   it("returns the AI's English and asks only once for the same text", async () => {
@@ -57,9 +58,11 @@ describe("translateSmsToEnglish", () => {
     expect(await translateSmsToEnglish(text)).toBe("Send information, I can't work tomorrow, my baby is sick");
     expect(await translateSmsToEnglish(`  ${text} `)).toBe("Send information, I can't work tomorrow, my baby is sick");
     expect(mockLLM).toHaveBeenCalledTimes(1);
-    const call = mockLLM.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> };
-    expect(call.messages[0].content).toContain("Reply with only the English translation");
-    expect(call.messages[1]).toEqual({ role: "user", content: text });
+    const call = mockLLM.mock.calls[0][0] as { model: string; system: string; messages: Array<{ role: string; content: string }> };
+    expect(call.model).toBe(SMS_TRANSLATE_MODEL);
+    expect(SMS_TRANSLATE_MODEL).toBe("claude-haiku-5-5");
+    expect(call.system).toContain("Reply with only the English translation");
+    expect(call.messages).toEqual([{ role: "user", content: text }]);
   });
 
   it("two looks at the same text at once share one AI call", async () => {
@@ -90,9 +93,20 @@ describe("translateSmsToEnglish", () => {
     mockLLM.mockResolvedValue(answer("long"));
     await translateSmsToEnglish("a".repeat(SMS_TRANSLATE_MAX_CHARS + 500));
     const call = mockLLM.mock.calls[0][0] as { messages: Array<{ content: string }> };
-    expect(call.messages[1].content).toHaveLength(SMS_TRANSLATE_MAX_CHARS);
+    expect(call.messages[0].content).toHaveLength(SMS_TRANSLATE_MAX_CHARS);
     expect(await translateSmsToEnglish("   ")).toBeNull();
     expect(mockLLM).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Claude key", () => {
+  it("without a Claude key it shows nothing and asks nothing", async () => {
+    clearSmsTranslateCache();
+    mockLLM.mockReset();
+    const saved = process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    try { expect(await translateSmsToEnglish("No puedo hoy")).toBeNull(); } finally { if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved; }
+    expect(mockLLM).not.toHaveBeenCalled();
   });
 });
 
@@ -102,7 +116,7 @@ describe("read-only wiring", () => {
   const PAGE = read("client/src/pages/CommandChatExactLive.tsx");
 
   it("the translator saves nothing and sends nothing", () => {
-    expect(SERVER).not.toMatch(/getDb|from "\.\/db"|drizzle|sendSms|openphone|insert\(|update\(/);
+    expect(SERVER).not.toMatch(/getDb|from "\.\/db"|drizzle|sendSms|openphone|insert\(|update\(|invokeLLM/);
     expect(ROUTER).toContain("translateTextToEnglish: agentProcedure\n    .input(z.object({ text: z.string().min(1).max(4000) }))\n    .query(async ({ input }) => ({ english: await translateSmsToEnglish(input.text) })),");
   });
 
