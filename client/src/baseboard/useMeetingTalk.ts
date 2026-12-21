@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { floorNote, meetingMove, meetingMovesIn, type MeetingCommand } from "./morningMeeting";
+import { closingQuestion, finishedNote, floorNote, heardNote, meetingMove, meetingMovesIn, type MeetingCommand, type MeetingMoved } from "./morningMeeting";
 import { meetingAgentKey, meetingOrder, type MeetingLineView } from "./morningUpdate";
 import { setVoiceLevel } from "./talkingVoice";
 
@@ -32,8 +32,9 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   onLine: (line: MeetingLineView) => void;
   /** Pauses the update playing (someone is talking). */
   hold: () => void;
-  /** The AI's hand-off (the next person, carry on, or a teammate by name); returns the update it started playing, if any. */
-  onCommand: (command: MeetingCommand) => string | null;
+  /** The AI's hand-off (the next person, carry on, a teammate by name, or again); returns whose turn it is and whether
+   *  their update is playing (an update that already played isn't played again unless asked: owner-approved 2026-12-21). */
+  onCommand: (command: MeetingCommand) => MeetingMoved;
 }) {
   const start = trpc.morningUpdate.meetingStart.useMutation();
   const askMutation = trpc.morningUpdate.meetingAsk.useMutation();
@@ -64,11 +65,15 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
     muted.current = value;
     control(vapi.current, { type: "control", control: value ? "mute-assistant" : "unmute-assistant" });
   };
-  /** Plays what the AI moved the meeting to, and tells the live call whose update it is (their follow-ups go to them). */
+  /** Plays what the AI moved the meeting to, and tells the live call whose turn it is (their follow-ups go to them).
+   *  True when a recording is playing now. */
   const moved = (command: MeetingCommand) => {
-    const key = latest.current.onCommand(command);
-    const name = key ? latest.current.members.find((member) => member.key === key)?.name : null;
-    if (name) control(vapi.current, { type: "add-message", message: { role: "system", content: floorNote(name) }, triggerResponseEnabled: false });
+    const turn = latest.current.onCommand(command);
+    const name = turn ? latest.current.members.find((member) => member.key === turn.key)?.name : null;
+    if (!turn || !name) return false;
+    lastKey.current = turn.key;
+    control(vapi.current, { type: "add-message", message: { role: "system", content: turn.playing ? floorNote(name) : heardNote(name) }, triggerResponseEnabled: false });
+    return turn.playing;
   };
 
   const newPass = async (first: string | null) => {
@@ -125,7 +130,8 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
           const moves = meetingMovesIn(message, latest.current.members);
           if (!moves.length) { latest.current.hold(); return; }
           setMuted(true);
-          moved(moves[0]);
+          // Nothing playing (their update already played): they listen at once (owner-approved 2026-12-21).
+          if (!moved(moves[0])) setMuted(false);
           return;
         }
         if (message.type === "transfer-update") {
@@ -157,6 +163,18 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const toggleMic = () => {
     if (status === "off") void startCall();
     else stopCall();
+  };
+
+  /** A recorded update played to the end (owner, 2026-12-21: it asked "want me to text the customer" and then didn't hear
+   *  the answer): the live voice listens again at once and is told the question it ended on, so the answer goes to them. */
+  const finished = (key: string, text: string | null) => {
+    const name = latest.current.members.find((member) => member.key === key)?.name;
+    if (!name) return;
+    lastKey.current = key;
+    const call = vapi.current;
+    if (!call) return;
+    setMuted(false);
+    control(call, { type: "add-message", message: { role: "system", content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });
   };
 
   /** A typed question's answer, out loud. */
@@ -219,5 +237,5 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   // Leaving Home ends the call.
   useEffect(() => () => { vapi.current?.stop(); clip.current?.pause(); }, []);
 
-  return { status, speaking, asking: asking > 0, toggleMic, ask, end, follow, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
+  return { status, speaking, asking: asking > 0, toggleMic, ask, end, follow, finished, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
 }

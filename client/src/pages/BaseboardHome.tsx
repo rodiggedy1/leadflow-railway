@@ -14,7 +14,7 @@ import {
   allUpdateKeys, updateText,
 } from "@/baseboard/homeBriefing";
 import { MorningMeeting, startMeeting, type MeetingSession } from "@/baseboard/MorningMeeting";
-import type { MeetingCommand } from "@/baseboard/morningMeeting";
+import type { MeetingCommand, MeetingMoved } from "@/baseboard/morningMeeting";
 import { useMeetingTalk } from "@/baseboard/useMeetingTalk";
 import { setVoiceQuiet, watchClipLevel } from "@/baseboard/talkingVoice";
 import {
@@ -49,7 +49,9 @@ function writeHeard(keys: Iterable<string>) {
  * update plays its ElevenLabs clip, falling back to the browser voice if there is no clip or it won't play; "heard"
  * is remembered in this browser so the new-updates count stays right after a reload.
  */
-function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[], cardKeys: string[], initiallyHeard: readonly string[], remember: boolean) {
+/** onFinished: an update played to the end (the morning meeting tells the live call; owner-approved 2026-12-21). */
+function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[], cardKeys: string[], initiallyHeard: readonly string[], remember: boolean,
+  onFinished?: (key: string) => void) {
   const [briefingIndex, setBriefingIndex] = useState(0);
   const [activeUpdate, setActiveUpdate] = useState<string | null>(null);
   const [voicePaused, setVoicePaused] = useState(false);
@@ -66,8 +68,8 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
   const levelWatch = useRef<(() => void) | null>(null);
   /** Paused by the meeting (hold), not by hand. */
   const held = useRef(false);
-  const latest = useRef({ sources, order, cardKeys });
-  latest.current = { sources, order, cardKeys };
+  const latest = useRef({ sources, order, cardKeys, onFinished });
+  latest.current = { sources, order, cardKeys, onFinished };
 
   const setActive = (key: string | null) => { active.current = key; setActiveUpdate(key); };
   const setPaused = (value: boolean) => { paused.current = value; setVoicePaused(value); };
@@ -114,6 +116,7 @@ function useBriefingVoice(sources: Record<string, VoiceSource>, order: string[],
       setHeard((current) => new Set(current).add(key));
       setActive(null);
       setPaused(false);
+      latest.current.onFinished?.(key);
       if (queueOn.current && queue.current.length) { play(queue.current.shift()!, true); return; }
       setQueue(false);
     };
@@ -248,7 +251,10 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
       ...(opening ? { [opening.key]: { text: opening.text, audio: opening.audio, seconds: opening.seconds } } : {}) }
     : SAMPLE_SOURCES;
   const order = live ? cards.flatMap((card) => (card.voiceKey && card.text ? [card.voiceKey] : [])) : allUpdateKeys();
-  const voice = useBriefingVoice(sources, order, cards.map((card) => card.voiceKey ?? card.key), live ? readHeard() : INITIALLY_HEARD, Boolean(live));
+  /** An update played to the end: set below, once the meeting's live call exists. */
+  const updateEnded = useRef<(key: string) => void>(() => undefined);
+  const voice = useBriefingVoice(sources, order, cards.map((card) => card.voiceKey ?? card.key), live ? readHeard() : INITIALLY_HEARD, Boolean(live),
+    (key) => updateEnded.current(key));
   const [meeting, setMeeting] = useState<MeetingSession | null>(null);
   /** The open meeting has today's real updates (talking back works), not the prototype's sample. */
   const [meetingLive, setMeetingLive] = useState(false);
@@ -256,17 +262,29 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
   /** The meeting's updates in page order, and the one that played last. */
   const meetingSpeakers = liveMeeting ? liveMeeting.team.map((member) => member.key).filter((key) => sources[key]?.text) : [];
   const meetingAt = useRef<string | null>(null);
+  /** The updates that played to the end in this meeting (calling on them again doesn't replay them). */
+  const meetingPlayed = useRef(new Set<string>());
   /** Maya's tile shows her speaking while her opening plays. */
   const mayaTile = liveMeeting?.team.find((member) => member.name === "Maya")?.key ?? null;
   const addMeetingLine = (line: { who: string; text: string }) => setMeeting((open) => (open ? { ...open, lines: [...open.lines, line] } : open));
-  const playInMeeting = (key: string) => { meetingAt.current = key; voice.playList([key]); return key; };
+  const playInMeeting = (key: string): MeetingMoved => { meetingAt.current = key; voice.playList([key]); return { key, playing: true }; };
   /** The AI's hand-off (useMeetingTalk): next → the next update on the page; a name → that person's; carry on → the paused
-   *  update (else the next). Returns the update it started, if any. */
-  const moveMeeting = (command: MeetingCommand): string | null => {
+   *  update (else the next); again → the update asked for (else the last one) from the start. Returns whose turn it is.
+   *  Owner-approved 2026-12-21: calling on someone never restarts their update. Paused, it carries on; already played in this
+   *  meeting, it isn't played again (only when asked to hear it again) and they listen. */
+  const moveMeeting = (command: MeetingCommand): MeetingMoved => {
     if (command.kind === "resume" && voice.carryOn()) return null;
+    if (command.kind === "again") {
+      const key = command.key ?? meetingAt.current;
+      return key && sources[key]?.text ? playInMeeting(key) : null;
+    }
     if (command.kind === "person") {
       const member = liveMeeting?.team.find((entry) => entry.key === command.key);
-      if (sources[command.key]?.text) return playInMeeting(command.key);
+      if (sources[command.key]?.text) {
+        if (voice.activeUpdate === command.key) { voice.carryOn(); return { key: command.key, playing: true }; }
+        if (meetingPlayed.current.has(command.key)) return { key: command.key, playing: false };
+        return playInMeeting(command.key);
+      }
       if (member) addMeetingLine({ who: "Meeting", text: `${member.name} has no update today.` });
       return null;
     }
@@ -280,6 +298,7 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
   const openMeeting = () => {
     if (meeting) { setMeeting({ ...meeting, minimized: false }); return; }
     setMeetingLive(Boolean(liveMeeting && liveMeeting.team.length));
+    meetingPlayed.current = new Set();
     if (liveMeeting && liveMeeting.team.length) {
       setMeeting(startMeeting(Date.now(), withOpening(liveMeeting.lines, opening)));
       // Maya opens the meeting (owner-approved 2026-12-20); then nothing plays until the owner calls on someone or says
@@ -302,6 +321,12 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
     hold: () => voice.hold(),
     onCommand: moveMeeting,
   });
+  // An update that played to the end in the meeting: remembered, and the live call listens for the answer to its question.
+  updateEnded.current = (key) => {
+    if (!meeting || !meetingLive) return;
+    meetingPlayed.current.add(key);
+    talk.finished(key, sources[key]?.text ?? null);
+  };
   const endMeeting = () => { if (live) { voice.stopAll(); talk.end(); } setMeeting(null); };
   const briefing = cards[Math.min(voice.briefingIndex, cards.length - 1)];
   const briefingVoice = briefing.voiceKey && voice.sources[briefing.voiceKey] ? briefing.voiceKey : null;

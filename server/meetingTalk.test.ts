@@ -160,7 +160,7 @@ describe("member type", () => {
 // Owner's changes, 2026-12-20: updates keep playing with the mic on, everyone fits on screen, a moving voice wave,
 // each person introduces themselves and signs off.
 import { morningIntro, morningSignOff, morningSpeech } from "../shared/morningVoice";
-import { fitTiles, floorNote, MEETING_MOVE_TOOL_NAME as SCREEN_MOVE_TOOL, meetingMove, meetingMovesIn } from "../client/src/baseboard/morningMeeting";
+import { closingQuestion, finishedNote, fitTiles, floorNote, heardNote, MEETING_MOVE_TOOL_NAME as SCREEN_MOVE_TOOL, meetingMove, meetingMovesIn } from "../client/src/baseboard/morningMeeting";
 import { meetingOpening, withOpening } from "../client/src/baseboard/morningUpdate";
 import { readFileSync } from "node:fs";
 
@@ -243,7 +243,7 @@ describe("updates keep playing with the mic on", () => {
       expect(prompt).toContain('A "Meeting note" says whose recorded update is playing');
       expect(prompt).not.toContain("only moving the meeting along");
       // Owner, 2026-12-20: "when i call people they start with morning rohan instead of knowing it is their turn".
-      expect(prompt).toContain('Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let\'s hear from Diego"), means playing their update: call move_meeting with their first name yourself, whoever you are, and don\'t transfer.');
+      expect(prompt).toContain('Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let\'s hear from Diego"), means it\'s their turn: call move_meeting with their first name yourself, whoever you are, and don\'t transfer. Their update plays, or if it already played, they have the floor and listen.');
       expect(prompt).toContain("If you were just handed this call and Jo Park's last words called on you to speak or give your update, call move_meeting with your own name at once and say nothing: no greeting");
       expect(prompt).toContain('Use "carry_on" only when Jo Park asks for the update that was paused to continue, never when Jo Park names a teammate.');
       expect(prompt).toContain("This rule comes before every other rule here: when Jo Park calls on someone, it is their turn.");
@@ -339,7 +339,7 @@ describe("updates keep playing with the mic on", () => {
     expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
     expect(talk).toContain('control: value ? "mute-assistant" : "unmute-assistant"');
     expect(talk).toContain("if (vapi.current !== call || muted.current) return;");
-    expect(talk).toContain('{ type: "add-message", message: { role: "system", content: floorNote(name) }, triggerResponseEnabled: false }');
+    expect(talk).toContain('{ type: "add-message", message: { role: "system", content: turn.playing ? floorNote(name) : heardNote(name) }, triggerResponseEnabled: false }');
     expect(talk).toContain("if (answer.move) {");
   });
 
@@ -364,5 +364,58 @@ describe("updates keep playing with the mic on", () => {
     const css = readFileSync("client/src/baseboard/baseboard.css", "utf8");
     expect(css).toContain(".bb-root .bb-callspeaking .bb-vwave i { animation: bb-voicewave");
     expect(css).not.toMatch(/\.bb-callstatus \{ position: absolute/);
+  });
+});
+
+// Owner, 2026-12-21: "it asks me a question like 'want me to text the customer' ... then it goes back on standby and doesn't
+// hear my answer and then i have to call the name again ... and then it just starts the audio playing again".
+describe("after a recorded update: the answer is heard, and calling the name doesn't replay it", () => {
+  const team = [{ key: "payroll:Diego@1", name: "Diego" }, { key: "outbound-sales:Amara@1", name: "Amara" }];
+  const talk = readFileSync("client/src/baseboard/useMeetingTalk.ts", "utf8");
+  const home = readFileSync("client/src/pages/BaseboardHome.tsx", "utf8");
+
+  it("the question an update ended on is passed to the live call, and that teammate has the floor", () => {
+    expect(closingQuestion("Quick one from me. Two leads went quiet on Friday. Want me to text them at 8:30 in the morning?")).toBe("Want me to text them at 8:30 in the morning?");
+    expect(closingQuestion("All quiet on payroll today.")).toBeNull();
+    expect(closingQuestion("")).toBeNull();
+    expect(closingQuestion(null)).toBeNull();
+    expect(finishedNote("Diego", "Want me to text the customer?"))
+      .toBe('Meeting note: Diego\'s recorded update has finished. It ended by asking: "Want me to text the customer?" Diego has the floor: the next words are for Diego, most likely the answer.');
+    expect(finishedNote("Diego", null)).toBe("Meeting note: Diego's recorded update has finished. Diego has the floor: the next words are for Diego.");
+    expect(heardNote("Diego")).toBe("Meeting note: Diego's recorded update already played, so it isn't played again. Diego has the floor: the next words are for Diego.");
+    // The screen: when an update ends in the meeting, the live voice listens again at once and is told.
+    expect(talk).toContain("setMuted(false);\n    control(call, { type: \"add-message\", message: { role: \"system\", content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });");
+    expect(home).toContain("latest.current.onFinished?.(key);");
+    expect(home).toContain("meetingPlayed.current.add(key);\n    talk.finished(key, sources[key]?.text ?? null);");
+    expect(home).toContain("if (!meeting || !meetingLive) return;");
+  });
+
+  it("calling on someone never restarts their update; 'again' replays only when asked", () => {
+    expect(meetingMove("again", team)).toEqual({ kind: "again", key: null });
+    expect(meetingMove("again Diego", team)).toEqual({ kind: "again", key: "payroll:Diego@1" });
+    expect(meetingMove("again_amara", team)).toEqual({ kind: "again", key: "outbound-sales:Amara@1" });
+    expect(meetingMove("again Felix", team)).toBeNull();
+    expect(meetingMove("Diego", team)).toEqual({ kind: "person", key: "payroll:Diego@1" });
+    // Playing now (or paused): it carries on; already played in this meeting: they listen; else it plays.
+    expect(home).toContain("if (voice.activeUpdate === command.key) { voice.carryOn(); return { key: command.key, playing: true }; }");
+    expect(home).toContain("if (meetingPlayed.current.has(command.key)) return { key: command.key, playing: false };");
+    expect(home).toContain("const key = command.key ?? meetingAt.current;");
+    expect(home).toContain("meetingPlayed.current = new Set();");
+    // Not playing: the live voice isn't kept quiet.
+    expect(talk).toContain("if (!moved(moves[0])) setMuted(false);");
+  });
+
+  it("the voices know: a yes after an update is for that teammate; again only when asked", () => {
+    const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
+    for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
+      const prompt = member.assistant.model.messages[0].content as string;
+      expect(prompt).toContain('A "Meeting note" can also say a recorded update has finished, with the question it ended on, or that the teammate has the floor.');
+      expect(prompt).toContain('a "yes" means yes to that question. If that isn\'t you, transfer to them without saying anything when Jo Park next speaks to the meeting.');
+      expect(prompt).toContain("If it's you and Jo Park says yes to what your update offered, call ask_on_my_board with their yes and what it's for.");
+      expect(prompt).toContain('Use "again" only when Jo Park asks to hear an update again');
+      const move = member.assistant.model.tools[1].function;
+      expect(move.description).toContain("or asking to hear an update again");
+      expect(move.parameters.properties.to.description).toContain('"again" to play the last update again from the start');
+    }
   });
 });

@@ -62,7 +62,11 @@ export function fitTiles(count: number, width: number, height: number, gap = 18,
 // owner hands the floor over or moves the meeting along, in whatever words ("why are we hardcoding the handover, this
 // is ai"): the live voices call move_meeting (server/maya/meeting.ts) and a typed message is decided the same way on the
 // server. Its answer is "next", "carry_on" or a teammate's first name.
-export type MeetingCommand = { kind: "next" } | { kind: "resume" } | { kind: "person"; key: string };
+// "again" (owner-approved 2026-12-21): calling on someone whose update already played doesn't replay it; only asking to
+// hear it again does ("again" = the last one, or "again Diego").
+export type MeetingCommand = { kind: "next" } | { kind: "resume" } | { kind: "person"; key: string } | { kind: "again"; key: string | null };
+/** What a move did: whose turn it is now, and whether their recording is playing (false: it already played, they listen). */
+export type MeetingMoved = { key: string; playing: boolean } | null;
 
 export const MEETING_MOVE_TOOL_NAME = "move_meeting";
 
@@ -75,6 +79,12 @@ export function meetingMove(to: unknown, members: ReadonlyArray<{ key: string; n
   if (!said) return null;
   if (said === "next") return { kind: "next" };
   if (said === "carry_on") return { kind: "resume" };
+  const again = /^again(?:_(.+))?$/.exec(said);
+  if (again) {
+    if (!again[1]) return { kind: "again", key: null };
+    const named = members.find((entry) => firstName(entry.name) === firstName(again[1].replace(/_/g, " ")));
+    return named ? { kind: "again", key: named.key } : null;
+  }
   const wanted = firstName(to);
   const member = members.find((entry) => firstName(entry.name) === wanted);
   return member ? { kind: "person", key: member.key } : null;
@@ -99,4 +109,25 @@ export function meetingMovesIn(message: unknown, members: ReadonlyArray<{ key: s
 /** Told to the live call when someone's recorded update starts: their follow-up questions go to them. */
 export function floorNote(name: string): string {
   return `Meeting note: ${name}'s recorded update is playing now, so ${name} has the floor.`;
+}
+
+// Owner, 2026-12-21: "it asks me a question like 'want me to text the customer' ... then it goes back on standby and
+// doesn't hear my answer". When a recording ends, the live call is told, with the question it ended on.
+/** Told to the live call when someone's recorded update has played to the end. */
+export function finishedNote(name: string, question: string | null): string {
+  return question
+    ? `Meeting note: ${name}'s recorded update has finished. It ended by asking: "${question}" ${name} has the floor: the next words are for ${name}, most likely the answer.`
+    : `Meeting note: ${name}'s recorded update has finished. ${name} has the floor: the next words are for ${name}.`;
+}
+
+/** Told to the live call when someone whose update already played is called on: it isn't played again, they listen. */
+export function heardNote(name: string): string {
+  return `Meeting note: ${name}'s recorded update already played, so it isn't played again. ${name} has the floor: the next words are for ${name}.`;
+}
+
+/** The question a recorded update ended on (its last sentence, when that's a question). */
+export function closingQuestion(text: string | null | undefined): string | null {
+  const sentences = (text ?? "").trim().match(/[^.!?]+[.!?]+["”’]?/g) ?? [];
+  const last = sentences[sentences.length - 1]?.trim() ?? "";
+  return last.endsWith("?") ? last : null;
 }
