@@ -1,16 +1,26 @@
 /**
  * English line under Spanish texts (owner-approved 2026-12-21; moved to Claude 2026-12-21 when the OpenAI account ran out
- * of credits). Asks Claude for the English of one incoming text so
+ * of credits, through the salesperson's proven call). Asks Claude for the English of one incoming text so
  * Command Chat can show it under the Spanish. Read-only: nothing is saved to the database and nothing is sent to
  * anyone. Answers are kept in memory so the same text is only translated once per server run.
  */
 import { SMS_TRANSLATE_MAX_CHARS } from "@shared/smsTranslate";
+import { runInitialLeadDraftOn } from "./instinct/claudeAgentClient";
 
 const CACHE_LIMIT = 1000;
 const cache = new Map<string, string | null>();
 const inFlight = new Map<string, Promise<string | null>>();
 
-const ALREADY_ENGLISH = "ALREADY_ENGLISH";
+const TRANSLATE_INSTRUCTIONS =
+  "You translate text messages sent to a house cleaning company into plain English. " +
+  "Put only the English translation in \"english\". Keep names, numbers, times and addresses as written. " +
+  "If the message is already in English, set \"alreadyEnglish\" to true and \"english\" to an empty string.";
+const TRANSLATE_SCHEMA = {
+  type: "object",
+  properties: { english: { type: "string" }, alreadyEnglish: { type: "boolean" } },
+  required: ["english", "alreadyEnglish"],
+  additionalProperties: false,
+} as const;
 
 function remember(key: string, value: string | null) {
   if (cache.has(key)) cache.delete(key);
@@ -35,24 +45,20 @@ export async function translateSmsToEnglish(text: string): Promise<string | null
   if (cache.has(source)) return cache.get(source) ?? null;
   const pending = inFlight.get(source);
   if (pending) return pending;
-  const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
-  if (!apiKey) return null;
   const work = (async () => {
     try {
-      // The same Claude client and model Instinct and Maya use (server/instinct/salesAgent/agent.ts), loaded the way Maya loads them.
-      const { createSalesAgentClient, SALES_AGENT_MODEL } = await import("./instinct/salesAgent/agent");
-      const message = await createSalesAgentClient(apiKey).create({
-        model: SALES_AGENT_MODEL,
-        max_tokens: 1024,
-        system:
-          "You translate text messages sent to a house cleaning company into plain English. " +
-          "Reply with only the English translation, nothing else. Keep names, numbers, times and addresses as written. " +
-          `If the message is already in English, reply with exactly ${ALREADY_ENGLISH}.`,
-        messages: [{ role: "user", content: source }],
+      // The salesperson's own proven Claude call, unchanged (server/instinct/claudeAgentClient.ts: same model, settings,
+      // answer format and error handling), as the board agent lines use it (.claude/skills/ai-implementation rule 2).
+      const result = await runInitialLeadDraftOn("messages_api", {
+        systemPrompt: TRANSLATE_INSTRUCTIONS,
+        userPrompt: source,
+        outputSchema: TRANSLATE_SCHEMA as unknown as Record<string, unknown>,
       });
-      const english = (message.content as Array<{ type: string; text?: string }>)
-        .filter((part) => part.type === "text").map((part) => part.text ?? "").join("").trim();
-      const value = !english || english === ALREADY_ENGLISH || english.toLowerCase() === source.toLowerCase() ? null : english;
+      let parsed: { english?: unknown; alreadyEnglish?: unknown } | null = null;
+      try { parsed = JSON.parse(result.finalSmsText); } catch { parsed = null; }
+      if (!parsed || typeof parsed.english !== "string") throw new Error("SMS_TRANSLATE_UNREADABLE");
+      const english = parsed.english.trim();
+      const value = parsed.alreadyEnglish === true || !english || english.toLowerCase() === source.toLowerCase() ? null : english;
       remember(source, value);
       return value;
     } catch (error) {

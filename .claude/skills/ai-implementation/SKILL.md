@@ -1,6 +1,6 @@
 ---
 name: ai-implementation
-description: Required before planning, building or changing anything in LeadFlow that calls an AI model (Claude or any other), including agent lines, board sorting, drafts, replies, summaries, memory, classifiers, and any new "the agent does X" feature. Also required before changing a model name, effort, max_tokens, thinking, answer format, or what the AI is given to read. Discuss first, reuse the proven AI call, never pick an untested model.
+description: Required before planning, building or changing anything in LeadFlow that calls an AI model (Claude, OpenAI or any other), including agent lines, board sorting, translation, drafts, replies, summaries, memory, classifiers, and any new "the agent does X" feature. Also required before choosing, naming, copying or changing a model, or switching a feature from one AI provider to another (for example when OpenAI fails), and before changing effort, max_tokens, thinking, answer format, or what the AI is given to read. Discuss first, reuse the proven AI call, never pick an untested model.
 ---
 
 # AI work: discuss first, reuse what works, never an untested model
@@ -18,6 +18,29 @@ and earlier the same day: "yes reuse what we already fucking have man", "stop ma
 - The first "fix" (more tokens) was a guess that was never tested against the real AI.
 - The real fix was to reuse the salesperson's call, which already works on production.
 - `server/boardRouting.ts` (board sorting) was built the same way, on the same untested model.
+- 2026-12-21, the Spanish translation line: the OpenAI account ran out of credits, so it was moved to Claude. This skill
+  was not read. The model was first copied from board sorting (`claude-haiku-5-5`, the one this skill says does not
+  work), then from Maya's own client. The owner, 2026-12-21: "make sure it's the same model you don't know if it's haiku
+  model", "it's not haiku model i'm sure you fucked that up", "make a skill for this so you choose the right models
+  always going forward". Fixed by moving it onto the proven call (rule 2), like the board agent lines.
+
+## Which model, where (checked in the code 2026-12-21; re-check with the grep in rule 3 before relying on it)
+| What | How it calls the AI | Model | Use for new work? |
+|---|---|---|---|
+| Instinct texts, board agent lines, Spanish translation line | `runInitialLeadDraftOn("messages_api", …)` in `server/instinct/claudeAgentClient.ts` | `SESSION_MODEL_ID` (`claude-sonnet-5-5`) | **Yes: the default for every new AI call** |
+| Sales agent, Maya (live, meeting) | own tool loop: `createSalesAgentClient` + `SALES_AGENT_MODEL` in `server/instinct/salesAgent/agent.ts` | `claude-sonnet-5-5` | Only for an agent that uses tools, and only with the owner's OK |
+| Board sorting | its own call in `server/boardRouting.ts` | `BOARD_SORT_MODEL` (`claude-haiku-5-5`) | **Never copy it.** Not proven on production (open item below) |
+| ~47 older features (lead webhooks, follow-ups, Live Text Monitor, call transcripts, language detection…) | `invokeLLM` in `server/_core/llm.ts` (OpenAI) | `gpt-4o` | **No.** The OpenAI account ran out of credits on 2026-12-21; the owner chose Claude for new work |
+| Manus leftovers (csReplyStream, csElevateStream, csDraftEnrichment) | Forge LLM | Manus | No. Don't touch without a ticket (CLAUDE.md) |
+
+How to choose:
+1. Start from the first row. New code calls `runInitialLeadDraftOn("messages_api", { systemPrompt, userPrompt, outputSchema })`
+   and reads `result.finalSmsText`. It never names a model.
+2. Never copy a model name or model constant from a neighbouring file, from memory, or from a list of "latest models".
+   The model is whatever the proven call uses.
+3. If the owner says the model is wrong, don't argue from memory. Show the exact lines from the code (file and line),
+   then fix it the way this skill says.
+4. Say in the plan, in plain words, which row of the table the feature uses.
 
 ## The rules
 1. **Discuss before building.** For any AI feature or change, first write a short plain-language proposal and wait for
@@ -52,7 +75,11 @@ and earlier the same day: "yes reuse what we already fucking have man", "stop ma
 ## Checklist before saying an AI change is ready
 - [ ] The owner agreed to the proposal (rule 1), and their words are quoted in the release notes.
 - [ ] The call goes through `runInitialLeadDraftOn("messages_api", …)`, or the owner approved an exception.
-- [ ] No new model name anywhere: `git diff origin/main -- server | grep -n "claude-"` shows nothing new.
+- [ ] No new model name, model constant or own AI client anywhere:
+      `git diff origin/main -- server | grep -nE "claude-|gpt-|_MODEL|new Anthropic|createSalesAgentClient|invokeLLM"`
+      shows nothing new (except with the owner's written OK).
+- [ ] A test pins that the new code calls `runInitialLeadDraftOn("messages_api", …)` and names no model (example:
+      `server/smsTranslate.test.ts`).
 - [ ] No fallback text, and no "typing…" without an end.
 - [ ] Every limit is listed in the release notes (the `release-restrictions` skill).
 - [ ] The report says the real AI was not called offline and gives the post-release check.

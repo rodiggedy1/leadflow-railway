@@ -20,6 +20,9 @@ one step at a time, and wait for approval before acting.
 - Do not fix the ~582 pre-existing TypeScript errors or the pre-existing failing tests unless asked;
   never add new ones (see docs/claude/BASELINE.md).
 - Never read, print or expose credentials or secret values.
+- Any AI work (a new AI call, choosing or changing a model, or moving a feature to another AI provider): read
+  `.claude/skills/ai-implementation/SKILL.md` first and follow it. New AI calls reuse
+  `runInitialLeadDraftOn("messages_api", …)` and never name a model (owner, 2026-12-21).
 - Keep Manus fully operational and its workflow unchanged; do not remove Manus-dependent code without an approved ticket.
 - Never create or duplicate a Railway environment with production credentials, the production database,
   live webhooks or active scheduled jobs.

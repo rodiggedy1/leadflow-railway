@@ -6,15 +6,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const create = vi.fn();
-// Instinct's own Claude client and model (server/instinct/salesAgent/agent.ts), faked so nothing goes online.
-vi.mock("./instinct/salesAgent/agent", () => ({ SALES_AGENT_MODEL: "instinct-model", createSalesAgentClient: vi.fn(() => ({ create })) }));
+const { create } = vi.hoisted(() => ({ create: vi.fn() }));
+// The salesperson's proven Claude call (server/instinct/claudeAgentClient.ts), faked so nothing goes online.
+vi.mock("./instinct/claudeAgentClient", () => ({ runInitialLeadDraftOn: create }));
 
 import { SMS_TRANSLATE_MAX_CHARS, looksSpanish } from "@shared/smsTranslate";
 import { clearSmsTranslateCache, translateSmsToEnglish } from "./smsTranslate";
 
 const mockLLM = create;
-const answer = (text: string) => ({ content: [{ type: "text", text }] });
+const answer = (english: string, alreadyEnglish = false) => ({ finalSmsText: JSON.stringify({ english, alreadyEnglish }) });
 const read = (path: string) => readFileSync(resolve(__dirname, "..", path), "utf8");
 
 describe("looksSpanish", () => {
@@ -50,7 +50,6 @@ describe("translateSmsToEnglish", () => {
   beforeEach(() => {
     mockLLM.mockReset();
     clearSmsTranslateCache();
-    process.env.ANTHROPIC_API_KEY = "test-key";
   });
 
   it("returns the AI's English and asks only once for the same text", async () => {
@@ -59,11 +58,13 @@ describe("translateSmsToEnglish", () => {
     expect(await translateSmsToEnglish(text)).toBe("Send information, I can't work tomorrow, my baby is sick");
     expect(await translateSmsToEnglish(`  ${text} `)).toBe("Send information, I can't work tomorrow, my baby is sick");
     expect(mockLLM).toHaveBeenCalledTimes(1);
-    const call = mockLLM.mock.calls[0][0] as { model: string; system: string; messages: Array<{ role: string; content: string }> };
-    // Exactly the model Instinct and Maya use, whatever it is set to.
-    expect(call.model).toBe("instinct-model");
-    expect(call.system).toContain("Reply with only the English translation");
-    expect(call.messages).toEqual([{ role: "user", content: text }]);
+    const [transport, options] = mockLLM.mock.calls[0] as [string, { systemPrompt: string; userPrompt: string; outputSchema: unknown }];
+    // The salesperson's own direct call: its model, settings and error handling are used unchanged.
+    expect(transport).toBe("messages_api");
+    expect(options.systemPrompt).toContain("Put only the English translation");
+    expect(options.userPrompt).toBe(text);
+    expect(options.outputSchema).toEqual({ type: "object", properties: { english: { type: "string" }, alreadyEnglish: { type: "boolean" } },
+      required: ["english", "alreadyEnglish"], additionalProperties: false });
   });
 
   it("two looks at the same text at once share one AI call", async () => {
@@ -74,7 +75,7 @@ describe("translateSmsToEnglish", () => {
   });
 
   it("shows nothing when the text is already English or comes back unchanged", async () => {
-    mockLLM.mockResolvedValueOnce(answer("ALREADY_ENGLISH"));
+    mockLLM.mockResolvedValueOnce(answer("", true));
     expect(await translateSmsToEnglish("See you at 2")).toBeNull();
     mockLLM.mockResolvedValueOnce(answer("gracias amigo"));
     expect(await translateSmsToEnglish("Gracias amigo")).toBeNull();
@@ -82,32 +83,23 @@ describe("translateSmsToEnglish", () => {
     expect(await translateSmsToEnglish("Hola hola")).toBeNull();
   });
 
-  it("a failed translation shows nothing and is tried again next time", async () => {
+  it("a failed or unreadable translation shows nothing and is tried again next time", async () => {
     mockLLM.mockRejectedValueOnce(new Error("offline"));
+    expect(await translateSmsToEnglish("No puedo hoy")).toBeNull();
+    mockLLM.mockResolvedValueOnce({ finalSmsText: "not json" });
     expect(await translateSmsToEnglish("No puedo hoy")).toBeNull();
     mockLLM.mockResolvedValueOnce(answer("I can't today"));
     expect(await translateSmsToEnglish("No puedo hoy")).toBe("I can't today");
-    expect(mockLLM).toHaveBeenCalledTimes(2);
+    expect(mockLLM).toHaveBeenCalledTimes(3);
   });
 
   it("cuts long texts and ignores empty ones", async () => {
     mockLLM.mockResolvedValue(answer("long"));
     await translateSmsToEnglish("a".repeat(SMS_TRANSLATE_MAX_CHARS + 500));
-    const call = mockLLM.mock.calls[0][0] as { messages: Array<{ content: string }> };
-    expect(call.messages[0].content).toHaveLength(SMS_TRANSLATE_MAX_CHARS);
+    const options = mockLLM.mock.calls[0][1] as { userPrompt: string };
+    expect(options.userPrompt).toHaveLength(SMS_TRANSLATE_MAX_CHARS);
     expect(await translateSmsToEnglish("   ")).toBeNull();
     expect(mockLLM).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("Claude key", () => {
-  it("without a Claude key it shows nothing and asks nothing", async () => {
-    clearSmsTranslateCache();
-    mockLLM.mockReset();
-    const saved = process.env.ANTHROPIC_API_KEY;
-    delete process.env.ANTHROPIC_API_KEY;
-    try { expect(await translateSmsToEnglish("No puedo hoy")).toBeNull(); } finally { if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved; }
-    expect(mockLLM).not.toHaveBeenCalled();
   });
 });
 
@@ -116,10 +108,10 @@ describe("read-only wiring", () => {
   const ROUTER = read("server/commandCenterRouter.ts");
   const PAGE = read("client/src/pages/CommandChatExactLive.tsx");
 
-  it("uses Instinct's own Claude client and model, not a copy and not OpenAI", () => {
-    expect(SERVER).toContain('const { createSalesAgentClient, SALES_AGENT_MODEL } = await import("./instinct/salesAgent/agent");');
-    expect(SERVER).toContain("model: SALES_AGENT_MODEL,");
-    expect(SERVER).not.toMatch(/claude-haiku|claude-sonnet|claude-opus|gpt-/);
+  it("uses the salesperson's proven Claude call: no model name, no own Claude client, not OpenAI (.claude/skills/ai-implementation)", () => {
+    expect(SERVER).toContain('import { runInitialLeadDraftOn } from "./instinct/claudeAgentClient";');
+    expect(SERVER).toContain('runInitialLeadDraftOn("messages_api", {');
+    expect(SERVER).not.toMatch(/claude-haiku|claude-sonnet|claude-opus|gpt-|new Anthropic|@anthropic-ai|createSalesAgentClient|_MODEL/);
   });
 
   it("the translator saves nothing and sends nothing", () => {
