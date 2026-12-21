@@ -1,6 +1,7 @@
 import { Fragment, FormEvent, createContext, memo, type ReactNode, type UIEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import CommandChatEmailDetail from "./CommandChatEmailDetail";
+import { NewSiteSwitchButton, NewSiteSwitchPopup } from "@/components/NewSiteSwitch";
 import {
   Activity,
   AlertTriangle,
@@ -2618,6 +2619,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     <CommandChatSlackProvider identity={chatIdentity} onNotice={showNotice}>
     <CommandChatExtrasProvider value={chatExtras}>
     <main className="ccc-app ccc-widget-app ccc-live" aria-label="MIB Command workspace">
+      {/* Switch to new site (owner-approved 2026-12-21): Command Chat page only, never on the new site's board. */}
+      <NewSiteSwitchPopup />
       <section className="ccc-workspace">
         <div className="ccc-command-grid">
           <aside className="ccc-command-panel ccc-left-panel">
@@ -2642,7 +2645,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
           </aside>
 
           <section className="ccc-command-panel ccc-center-panel">
-            <div className="ccc-reference-chat-header"><div className="ccc-reference-chat-top"><div className="ccc-reference-chat-identity"><span className="ccc-command-glyph"><MessageSquare /></span><div className="ccc-reference-command-info"><strong>{CHANNELS.find((item) => item.key === channel)?.label || "MIB Command"}</strong>{headerMetrics}</div></div><div className="ccc-reference-chat-actions">{headerTools}{presenceFaces}</div></div></div>
+            <div className="ccc-reference-chat-header"><div className="ccc-reference-chat-top"><div className="ccc-reference-chat-identity"><span className="ccc-command-glyph"><MessageSquare /></span><div className="ccc-reference-command-info"><strong>{CHANNELS.find((item) => item.key === channel)?.label || "MIB Command"}</strong>{headerMetrics}</div></div><NewSiteSwitchButton /><div className="ccc-reference-chat-actions">{headerTools}{presenceFaces}</div></div></div>
             <>
               {conversationTop}
               <div className="ccc-day-divider"><span>Live channel · {dateLabel(Date.now())}</span></div>
