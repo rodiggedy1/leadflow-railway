@@ -63,9 +63,30 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const byName = (name: string | undefined) => latest.current.members.find((member) => member.name === name) ?? null;
   const agentKeys = (first: string | null) => meetingOrder(latest.current.members.map((member) => member.key), first).map(meetingAgentKey);
   const control = (call: VapiLike | null, message: unknown) => { if (call) { try { call.send(message); } catch { /* call ending */ } } };
+  /** The page's own lock on the live voice's sound (owner-approved 2026-12-21: Vapi's server mute didn't stop the voice
+   *  being heard). The Vapi SDK plays the voice through <audio data-participant-id> players it adds to the page, and adds
+   *  a new, unmuted one each time the voice's audio restarts; while locked, every such player is muted and its track
+   *  switched off, including new ones as they appear. Whatever the voice says, nothing is heard until it's unlocked. */
+  const lock = useRef<MutationObserver | null>(null);
+  const silence = (off: boolean) => {
+    if (typeof document === "undefined") return;
+    const apply = () => document.querySelectorAll<HTMLAudioElement>("audio[data-participant-id]").forEach((player) => {
+      player.muted = off;
+      const stream = player.srcObject;
+      if (typeof MediaStream !== "undefined" && stream instanceof MediaStream) stream.getAudioTracks().forEach((track) => { track.enabled = !off; });
+    });
+    lock.current?.disconnect();
+    lock.current = null;
+    apply();
+    if (off && typeof MutationObserver !== "undefined") {
+      lock.current = new MutationObserver(apply);
+      lock.current.observe(document.body, { childList: true });
+    }
+  };
   const setMuted = (value: boolean) => {
     if (muted.current === value) return;
     muted.current = value;
+    silence(value);
     control(vapi.current, { type: "control", control: value ? "mute-assistant" : "unmute-assistant" });
   };
   /** Plays what the AI moved the meeting to, and tells the live call whose turn it is (their follow-ups go to them).
@@ -90,6 +111,7 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
     const call = vapi.current;
     vapi.current = null;
     muted.current = false;
+    silence(false);
     setStatus("off");
     setSpeaking(null);
     if (call) { try { call.stop(); } catch { /* already ended */ } }
@@ -239,7 +261,7 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   };
 
   // Leaving Home ends the call.
-  useEffect(() => () => { vapi.current?.stop(); clip.current?.pause(); }, []);
+  useEffect(() => () => { lock.current?.disconnect(); vapi.current?.stop(); clip.current?.pause(); }, []);
 
   return { status, speaking, listening: status === "on" ? floor : null, asking: asking > 0, toggleMic, ask, end, follow, finished, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
 }

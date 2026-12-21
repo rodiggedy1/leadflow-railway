@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   attachedPdfNames,
   addressedMember, answerMeetingCall, buildMeetingSquad, createMeetingPass, endMeetingPass, MEETING_MAX_SECONDS, MEETING_MOVE_TOOL_NAME, MEETING_TOOL_NAME,
-  meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, readToolCalls, spokenText, typedMove, updateText, usePass, type MeetingMember,
+  meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, MOVE_TOOL_MESSAGES, readToolCalls, spokenText, typedMove, updateText, usePass, type MeetingMember,
 } from "./maya/meeting";
 import { AGENT_VOICES } from "./maya/morning";
 import { meetingAgentKey, meetingOrder } from "../client/src/baseboard/morningUpdate";
@@ -220,7 +220,7 @@ describe("updates keep playing with the mic on", () => {
       .toEqual([{ kind: "next" }]);
     expect(meetingMovesIn({ type: "tool-calls", toolCallList: [{ id: "c", function: { name: MEETING_TOOL_NAME, arguments: { request: "who's next on the schedule?" } } }] }, team)).toEqual([]);
     expect(meetingMovesIn({ type: "transcript" }, team)).toEqual([]);
-    expect(floorNote("Diego")).toBe("Meeting note: Diego's recorded update is playing now, so Diego has the floor.");
+    expect(floorNote("Diego")).toBe("Status (private, never said aloud): Diego has the floor. Diego's recorded update: playing.");
     const meetingScreen = readFileSync("client/src/baseboard/morningMeeting.ts", "utf8");
     expect(meetingScreen).not.toMatch(/meetingCommand|who\(\?:'s|carry on\|continue/);
   });
@@ -230,7 +230,8 @@ describe("updates keep playing with the mic on", () => {
     for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
       const tool = member.assistant.model.tools[1];
       expect(tool.function.name).toBe(MEETING_MOVE_TOOL_NAME);
-      expect(tool.messages).toEqual([]);
+      // Silence after a move is Vapi's own rule, not a request to the AI (owner-approved 2026-12-21).
+      expect(tool.messages).toEqual([{ type: "request-start", content: "" }, { type: "request-complete", content: " " }]);
       expect(tool.server.url).toBe(member.assistant.model.tools[0].server.url);
       expect(tool.function.parameters.required).toEqual(["to"]);
       expect(tool.function.parameters.properties.to.description).toContain("Amara (Hiring), Diego (Payroll)");
@@ -240,7 +241,7 @@ describe("updates keep playing with the mic on", () => {
       expect(prompt).toContain('offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?"');
       expect(prompt).toContain("When Jo Park says yes, call ask_on_my_board with their yes and what it's for. Never do it without their yes");
       expect(prompt).toContain("When Jo Park hands the floor to someone or moves the meeting along, in whatever words, call move_meeting and say nothing at all");
-      expect(prompt).toContain('A "Meeting note" says whose recorded update is playing');
+      expect(prompt).toContain('A private "Status" line says whose recorded update is playing');
       expect(prompt).not.toContain("only moving the meeting along");
       // Owner, 2026-12-20: "when i call people they start with morning rohan instead of knowing it is their turn".
       expect(prompt).toContain('Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let\'s hear from Diego"), means it\'s their turn: call move_meeting with their first name yourself, whoever you are, and don\'t transfer. Their update plays, or if it already played, they have the floor and listen.');
@@ -261,14 +262,17 @@ describe("updates keep playing with the mic on", () => {
     expect(meetingKeywords({ members: [{ name: "Zuri" }, { name: "Kai O'Neil" }, { name: "Zuri" }] as any })).toEqual(["Zuri", "Kai"]);
   });
 
-  it("the call's move_meeting is answered at once with 'say nothing'; nothing is posted", async () => {
+  it("the call's move_meeting is answered at once, and Vapi doesn't ask the AI to reply; nothing is posted", async () => {
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara"]), NOW);
     const answer = vi.fn(async () => undefined);
     const getDb = vi.fn(async () => ({}));
     const message = { type: "tool-calls", toolCallList: [{ id: "m1", function: { name: MEETING_MOVE_TOOL_NAME, arguments: { to: "next" } } }] };
     const result = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Amara", message }, getDb, { answer, broadcast: vi.fn() }, NOW);
     expect(result).toEqual({ results: [{ toolCallId: "m1", result: MOVE_DONE }] });
-    expect(MOVE_DONE).toContain("Say nothing");
+    expect(MOVE_DONE).toBe("Done: the meeting screen is playing it.");
+    // Vapi: with a request-complete message the model isn't asked to respond; a single space speaks nothing.
+    expect(MOVE_TOOL_MESSAGES).toEqual([{ type: "request-start", content: "" }, { type: "request-complete", content: " " }]);
+    expect(MOVE_TOOL_MESSAGES.find((entry) => entry.type === "request-complete")).not.toHaveProperty("role");
     expect(answer).not.toHaveBeenCalled();
     expect(getDb).not.toHaveBeenCalled();
   });
@@ -385,9 +389,11 @@ describe("after a recorded update: the answer is heard, and calling the name doe
     expect(closingQuestion("")).toBeNull();
     expect(closingQuestion(null)).toBeNull();
     expect(finishedNote("Diego", "Want me to text the customer?"))
-      .toBe('Meeting note: Diego\'s recorded update has finished. It ended by asking: "Want me to text the customer?" Diego has the floor: the next words are for Diego, most likely the answer.');
-    expect(finishedNote("Diego", null)).toBe("Meeting note: Diego's recorded update has finished. Diego has the floor: the next words are for Diego.");
-    expect(heardNote("Diego")).toBe("Meeting note: Diego's recorded update already played, so it isn't played again. Diego has the floor: the next words are for Diego.");
+      .toBe('Status (private, never said aloud): Diego has the floor. Diego\'s recorded update: finished. Its last question: "Want me to text the customer?" Next words: for Diego, most likely the answer.');
+    expect(finishedNote("Diego", null)).toBe("Status (private, never said aloud): Diego has the floor. Diego's recorded update: finished. Next words: for Diego.");
+    expect(heardNote("Diego")).toBe("Status (private, never said aloud): Diego has the floor. Diego's recorded update: already played, not played again. Next words: for Diego.");
+    // Short state lines, not sentences that read like speech.
+    for (const note of [floorNote("Diego"), finishedNote("Diego", null), heardNote("Diego")]) expect(note).not.toContain("Meeting note");
     // The screen: when an update ends in the meeting, the live voice is told, and stays muted until the owner speaks
     // (owner, 2026-12-21: unmuting at the end let a leftover "no reply, the update is playing" be heard).
     expect(talk).toContain("if (!call) return;\n    control(call, { type: \"add-message\", message: { role: \"system\", content: finishedNote(name, closingQuestion(text)) }, triggerResponseEnabled: false });");
@@ -418,14 +424,29 @@ describe("after a recorded update: the answer is heard, and calling the name doe
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
     for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
       const prompt = member.assistant.model.messages[0].content as string;
-      expect(prompt).toContain('A "Meeting note" can also say a recorded update has finished, with the question it ended on, or that the teammate has the floor.');
+      expect(prompt).toContain('A private "Status" line can also say a recorded update has finished, with the question it ended on, or that the teammate has the floor.');
       expect(prompt).toContain('a "yes" means yes to that question. If that isn\'t you, transfer to them without saying anything when Jo Park next speaks to the meeting.');
       expect(prompt).toContain("If it's you and Jo Park says yes to what your update offered, call ask_on_my_board with their yes and what it's for.");
       expect(prompt).toContain('Use "again" only when Jo Park asks to hear an update again');
-      expect(prompt).toContain('Saying nothing means no words at all. Never say "no reply" or anything about these notes, a recording playing or staying quiet.');
+      expect(prompt).toContain('Saying nothing means no words at all. Never say "no reply", a "Status" line or any part of one, or anything about a recording playing or staying quiet.');
       const move = member.assistant.model.tools[1].function;
       expect(move.description).toContain("or asking to hear an update again");
       expect(move.parameters.properties.to.description).toContain('"again" to play the last update again from the start');
     }
+  });
+});
+
+describe("the page's own lock on the live voice's sound (owner-approved 2026-12-21)", () => {
+  const talk = readFileSync("client/src/baseboard/useMeetingTalk.ts", "utf8");
+  it("mutes every Vapi audio player and its track while a recording plays, new ones too, and unlocks with the mute", () => {
+    expect(talk).toContain('document.querySelectorAll<HTMLAudioElement>("audio[data-participant-id]")');
+    expect(talk).toContain("player.muted = off;");
+    expect(talk).toContain("stream.getAudioTracks().forEach((track) => { track.enabled = !off; });");
+    expect(talk).toContain("lock.current = new MutationObserver(apply);");
+    expect(talk).toContain("lock.current.observe(document.body, { childList: true });");
+    // Locked and unlocked exactly when the live voice is muted and unmuted (a recording plays / the owner speaks).
+    expect(talk).toContain("muted.current = value;\n    silence(value);");
+    expect(talk).toContain("muted.current = false;\n    silence(false);");
+    expect(talk).toContain("lock.current?.disconnect(); vapi.current?.stop();");
   });
 });

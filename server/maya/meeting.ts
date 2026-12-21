@@ -185,11 +185,11 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- Use "again" only when ${pass.person} asks to hear an update again ("play that again", "start Diego's over").`,
     `- The meeting is already under way: never greet ${pass.person} or say good morning; go straight to the point.`,
     `- If ${pass.person} asks someone else in the meeting a question or request about work by name, transfer to them right away without saying anything.`,
-    `- A "Meeting note" says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next asks a question; if ${pass.person} calls on someone to speak instead, call ${MEETING_MOVE_TOOL_NAME} with that name.`,
+    `- A private "Status" line says whose recorded update is playing: ${pass.person}'s next questions are for that teammate. If that isn't you, transfer to them without saying anything when ${pass.person} next asks a question; if ${pass.person} calls on someone to speak instead, call ${MEETING_MOVE_TOOL_NAME} with that name.`,
     // Owner, 2026-12-21: "it asks me a question like 'want me to text the customer' ... and doesn't hear my answer".
-    `- A "Meeting note" can also say a recorded update has finished, with the question it ended on, or that the teammate has the floor. ${pass.person}'s next words are for that teammate, answers too: a "yes" means yes to that question. If that isn't you, transfer to them without saying anything when ${pass.person} next speaks to the meeting. If it's you and ${pass.person} says yes to what your update offered, call ${MEETING_TOOL_NAME} with their yes and what it's for.`,
+    `- A private "Status" line can also say a recorded update has finished, with the question it ended on, or that the teammate has the floor. ${pass.person}'s next words are for that teammate, answers too: a "yes" means yes to that question. If that isn't you, transfer to them without saying anything when ${pass.person} next speaks to the meeting. If it's you and ${pass.person} says yes to what your update offered, call ${MEETING_TOOL_NAME} with their yes and what it's for.`,
     // Owner, 2026-12-21: after Sofia's update the live voice said "no reply, Sofia's recorded update is playing".
-    `- Saying nothing means no words at all. Never say "no reply" or anything about these notes, a recording playing or staying quiet.`,
+    `- Saying nothing means no words at all. Never say "no reply", a "Status" line or any part of one, or anything about a recording playing or staying quiet.`,
     `- Small talk: answer briefly yourself. Keep every answer short; this is a spoken meeting.`,
     // Owner, 2026-12-20: the team was saying "Dec 19" and 24-hour times.
     `- Say dates and times the way people say them out loud ("December 19th", "Tuesday the 22nd", "8:30 in the morning", "2 in the afternoon"), never short month names like "Dec", 24-hour times like "14:00" or dates written in numbers.`,
@@ -228,7 +228,7 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
             }, {
               type: "function",
               function: { name: MEETING_MOVE_TOOL_NAME, description: moveDescription(pass), parameters: moveParameters(pass) },
-              messages: [],
+              messages: MOVE_TOOL_MESSAGES,
               server: { url, timeoutSeconds: 10 },
             }],
           },
@@ -442,7 +442,17 @@ export async function answerMeetingCall(input: { pass: unknown; agent: unknown; 
   return { results };
 }
 
-export const MOVE_DONE = "Done: the meeting screen is playing it now. Say nothing.";
+export const MOVE_DONE = "Done: the meeting screen is playing it.";
+
+/** Silence after a move, set in Vapi's own rules rather than asked of the AI (owner-approved 2026-12-21, after the live
+ *  voice said "no reply, Sofia's recorded update is playing"). Vapi: with a "request-complete" message, "only this message
+ *  will be spoken and the model will not be requested to come up with a response"; without one, the AI is always asked
+ *  to reply. Its content is a single space, which speaks nothing (as in Vapi's IVR guide). An empty "request-start"
+ *  stops Vapi's default filler ("One moment", "Hold on a sec") when the tool starts. */
+export const MOVE_TOOL_MESSAGES = [
+  { type: "request-start", content: "" },
+  { type: "request-complete", content: " " },
+];
 
 // ── A typed message: moving the meeting along, or a question? (the same decision the live voices make) ───────────────
 

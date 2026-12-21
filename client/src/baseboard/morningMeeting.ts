@@ -106,9 +106,13 @@ export function meetingMovesIn(message: unknown, members: ReadonlyArray<{ key: s
   });
 }
 
+/** The live call's private status lines (owner-approved 2026-12-21): short state, not sentences, so the voice doesn't
+ *  read them out as it read "Meeting note: Leela's recorded update is playing now…". */
+const STATUS = "Status (private, never said aloud):";
+
 /** Told to the live call when someone's recorded update starts: their follow-up questions go to them. */
 export function floorNote(name: string): string {
-  return `Meeting note: ${name}'s recorded update is playing now, so ${name} has the floor.`;
+  return `${STATUS} ${name} has the floor. ${name}'s recorded update: playing.`;
 }
 
 // Owner, 2026-12-21: "it asks me a question like 'want me to text the customer' ... then it goes back on standby and
@@ -116,13 +120,13 @@ export function floorNote(name: string): string {
 /** Told to the live call when someone's recorded update has played to the end. */
 export function finishedNote(name: string, question: string | null): string {
   return question
-    ? `Meeting note: ${name}'s recorded update has finished. It ended by asking: "${question}" ${name} has the floor: the next words are for ${name}, most likely the answer.`
-    : `Meeting note: ${name}'s recorded update has finished. ${name} has the floor: the next words are for ${name}.`;
+    ? `${STATUS} ${name} has the floor. ${name}'s recorded update: finished. Its last question: "${question}" Next words: for ${name}, most likely the answer.`
+    : `${STATUS} ${name} has the floor. ${name}'s recorded update: finished. Next words: for ${name}.`;
 }
 
 /** Told to the live call when someone whose update already played is called on: it isn't played again, they listen. */
 export function heardNote(name: string): string {
-  return `Meeting note: ${name}'s recorded update already played, so it isn't played again. ${name} has the floor: the next words are for ${name}.`;
+  return `${STATUS} ${name} has the floor. ${name}'s recorded update: already played, not played again. Next words: for ${name}.`;
 }
 
 /** The question a recorded update ended on (its last sentence, when that's a question). */
