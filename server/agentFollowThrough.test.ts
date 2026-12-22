@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
-  cardDetails, cardToolDefinitions, FINISH_CARD_TOOL, FOLLOW_THROUGH_AGENTS, FOLLOW_THROUGH_LEAVE_FOR_PERSON, FOLLOW_THROUGH_PLAYBOOK, followKey,
+  cardDetails, cardToolDefinitions, FINISH_CARD_TOOL, FOLLOW_THROUGH_AGENTS, FOLLOW_THROUGH_BATCH, FOLLOW_THROUGH_LEAVE_FOR_PERSON, FOLLOW_THROUGH_PLAYBOOK, followKey,
   followThroughNote, followThroughTeammate, needsFollowThrough, readFollowKey,
 } from "./maya/followThrough";
 import { emailThreadOf, portalJobOf } from "./maya/followThroughTools";
@@ -43,6 +43,21 @@ describe("which cards are picked up", () => {
     expect(needsFollowThrough(card("possible_noshow", { boardCard: { doneBy: "Jo Park", doneAt: 1, v: 1 } }))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", { status: "claimed" }))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", { status: "done" }))).toBe(false);
+  });
+  it("task cards in their real format ({ taskId, task }): only unclaimed ones Instinct hasn't already handled", () => {
+    const task = (status: string, items: unknown[]) => ({ taskId: 5, task: { id: 5, status, items } });
+    const open = { id: "item-1", completedBy: null, completedAt: null };
+    const byAi = { id: "item-1", completedBy: { id: "leadflow-ai", name: "LeadFlow AI" }, completedAt: 1 };
+    const byPerson = { id: "item-2", completedBy: { id: "staff-7", name: "Jo Park" }, completedAt: 1 };
+    expect(needsFollowThrough(card("claude_customer_task", task("unclaimed", [open])))).toBe(true);
+    expect(needsFollowThrough(card("claude_customer_task", task("unclaimed", [byAi, open])))).toBe(true);
+    expect(needsFollowThrough(card("claude_customer_task", task("unclaimed", [byAi])))).toBe(false);
+    expect(needsFollowThrough(card("claude_customer_task", task("unclaimed", [byAi, byPerson])))).toBe(true);
+    expect(needsFollowThrough(card("claude_customer_task", task("claimed", [open])))).toBe(false);
+    expect(needsFollowThrough(card("claude_customer_task", task("done", [byPerson])))).toBe(false);
+  });
+  it("one card at a time per server", () => {
+    expect(FOLLOW_THROUGH_BATCH).toBe(1);
   });
   it("thread messages: only a later portal message under the booking's card", () => {
     expect(needsFollowThrough(card("customer_portal_message", { leadflowJobId: 4 }, { threadParentId: 9 }))).toBe(true);
@@ -107,6 +122,9 @@ describe("the tools on a card", () => {
     expect(emailThreadOf({ metadata: JSON.stringify({ email: { threadId: "T1", recipientEmail: "dana@example.invalid", subject: "Receipt", rfcMessageId: "<m@x>" } }) }))
       .toEqual({ threadId: "T1", to: "dana@example.invalid", subject: "Receipt", rfcMessageId: "<m@x>" });
     expect(emailThreadOf({ metadata: JSON.stringify({ customerPhone: "+1302" }) })).toBeNull();
+    // A real email task card keeps the email on its task.
+    expect(emailThreadOf({ metadata: JSON.stringify({ taskId: 3, task: { email: { threadId: "T2", recipientEmail: "lee@example.invalid", subject: "Invoice", rfcMessageId: "<n@x>" } } }) }))
+      .toEqual({ threadId: "T2", to: "lee@example.invalid", subject: "Invoice", rfcMessageId: "<n@x>" });
   });
 });
 

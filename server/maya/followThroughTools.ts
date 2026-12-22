@@ -40,7 +40,10 @@ export function portalJobOf(card: Pick<ChatRow, "metadata">): number | null {
 
 /** The email thread an email task card answers (null for any other card). */
 export function emailThreadOf(card: Pick<ChatRow, "metadata">): { threadId: string; to: string; subject: string; rfcMessageId: string | null } | null {
-  const email = meta(card).email as Record<string, unknown> | undefined;
+  // A task card's metadata is { taskId, task }: the email is on the task.
+  const value = meta(card);
+  const task = value.task && typeof value.task === "object" ? value.task as Record<string, unknown> : null;
+  const email = (task?.email ?? value.email) as Record<string, unknown> | undefined;
   if (!email || typeof email !== "object") return null;
   const threadId = text(email.threadId);
   const to = text(email.recipientEmail) || text(email.replyToEmail) || text(email.fromEmail);

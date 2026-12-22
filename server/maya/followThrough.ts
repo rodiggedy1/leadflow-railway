@@ -18,6 +18,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { and, asc, eq, gte, inArray, isNull, like, lte, or } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
+import { bookingActionKey, LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
 import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, type ChatRow, type MayaDeps, type MayaToolRunner, type Teammate } from "./chat";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -63,7 +64,8 @@ export const FOLLOW_THROUGH_AGENTS: Readonly<Record<string, { name: string; boar
 export const FOLLOW_THROUGH_MIN_AGE_MS = 45_000;
 export const FOLLOW_THROUGH_MAX_AGE_MS = 30 * 60_000;
 /** How many cards one check starts (the rest wait for the next minute). */
-export const FOLLOW_THROUGH_BATCH = 4;
+/** One card at a time per server (owner, 2026-12-22: errors after release; fewer AI calls and screen refreshes at once). */
+export const FOLLOW_THROUGH_BATCH = 1;
 export const FOLLOW_KEY_PREFIX = "follow:";
 
 export type FollowThroughState = "working" | "handled" | "needs_you" | "checked" | "failed";
@@ -102,7 +104,20 @@ export function needsFollowThrough(row: Pick<ChatRow, "quickAction" | "metadata"
   const meta = parse(row.metadata);
   const board = readBoardCardState(meta);
   if (board.claimedBy || board.doneBy) return false;
-  if (row.quickAction === "claude_customer_task" && (meta.status === "done" || meta.status === "claimed")) return false;
+  if (row.quickAction === "claude_customer_task" && !taskNeedsFollowThrough(meta)) return false;
+  return true;
+}
+
+/**
+ * An Instinct task card (its row's metadata is { taskId, task }): only one nobody has claimed or finished, and not one
+ * Instinct already handled (every item ticked by LeadFlow AI: the "Handled" card). Owner, 2026-12-22: a confirmed
+ * appointment showed "Handled · Grant" and "Handled by Maya" on the same card.
+ */
+export function taskNeedsFollowThrough(meta: Record<string, unknown>): boolean {
+  const task = (meta.task && typeof meta.task === "object" ? meta.task : meta) as { status?: unknown; items?: unknown };
+  if (task.status !== "unclaimed") return false;
+  const items = Array.isArray(task.items) ? task.items as Array<{ completedBy?: { id?: unknown } | null; completedAt?: unknown }> : [];
+  if (items.length && items.every((item) => item?.completedBy?.id === LEADFLOW_AI_ACTOR.id && item.completedAt != null)) return false;
   return true;
 }
 
@@ -247,7 +262,14 @@ export async function cardsToFollowThrough(db: Db, nowMs: number): Promise<CardR
     gte(opsChatMessages.createdAt, new Date(nowMs - FOLLOW_THROUGH_MAX_AGE_MS - 10 * 60_000)),
   )) as Array<{ key: string | null }>;
   const done = new Set((Array.isArray(taken) ? taken : []).map((row) => readFollowKey(row.key)).filter((id): id is number => typeof id === "number"));
-  return candidates.filter((row) => !done.has(row.id));
+  const left = candidates.filter((row) => !done.has(row.id));
+  // A task with a booking change of its own (waiting for Approve, or already made by autopilot) stays with that flow.
+  const taskIds = left.filter((row) => row.quickAction === "claude_customer_task").map((row) => row.id);
+  if (!taskIds.length) return left;
+  const changes = await db.select({ key: opsChatMessages.activeDedupKey }).from(opsChatMessages)
+    .where(inArray(opsChatMessages.activeDedupKey, taskIds.map(bookingActionKey))) as Array<{ key: string | null }>;
+  const withChange = new Set((Array.isArray(changes) ? changes : []).map((row) => row.key));
+  return left.filter((row) => row.quickAction !== "claude_customer_task" || !withChange.has(bookingActionKey(row.id)));
 }
 
 function insertId(result: unknown): number {
@@ -299,8 +321,8 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
   if (!replyId) return "taken";
   const channel = card.channel ?? COMMAND;
   const threadParentId = card.threadParentId ?? card.id;
+  // One screen refresh per card, when it's finished (every refresh reloads the task list on every open screen).
   const refresh = () => { try { deps.broadcast("new_message", { channel, threadParentId }); } catch { /* screen refresh only */ } };
-  refresh();
   const fail = async (reason: string) => {
     console.warn(`[After the card] ${teammate.name} could not finish card ${card.id}: ${reason}`);
     await finishCard(db, replyId, card, { state: "failed", text: "I couldn't finish this one, so it's waiting for a person.", summary: reason.slice(0, 200) }).catch(() => undefined);

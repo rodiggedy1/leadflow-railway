@@ -177,6 +177,45 @@ run("after the card, on a real local TiDB", () => {
     expect((await thread(id))[0]).toMatchObject({ authorName: "Maya", activeDedupKey: `follow:${id}` });
   });
 
+  it("task cards in their real format: claimed, finished, handled by Instinct, or with a booking change are left alone", async () => {
+    const make = async (phone: string) => {
+      const [session]: any = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, ?, ?)", [phone, "Ebony Bard", "[]"]);
+      const stamp = Date.now();
+      const id = await db.transaction(async (tx) => (await createClaudeCustomerTaskPersistence().createTask(tx, { sessionId: Number(session.insertId), customerName: "Ebony Bard",
+        customerPhone: phone, sourceMessageId: `FT-${stamp}-${Math.random()}`, sourceText: "Yes, flexible", receivedAt: stamp, receivingPhoneNumberId: "PN-line-2",
+        receivingPhoneNumber: "+13025550100" }, { replyText: "Thanks, you're confirmed!", task: { title: "Appointment confirmed by text", items: [{ title: "Record the confirmation", evidenceQuote: "Yes, flexible" }] } }, `ft-real:${stamp}:${Math.random()}`))!) as number;
+      await pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE id = ?", [new Date(NOW - 2 * 60_000), id]);
+      return id;
+    };
+    const open = await make("+13025550161");
+    expect(await cardRow(open)).not.toBeNull();
+
+    // Instinct already did it: every item ticked by LeadFlow AI (the green "Handled" card).
+    const handled = await make("+13025550162");
+    const [[stored]]: any = await pool.query("SELECT metadata FROM ops_chat_messages WHERE id = ?", [handled]);
+    const value = JSON.parse(stored.metadata);
+    value.task.items = value.task.items.map((item: any) => ({ ...item, completedBy: { id: "leadflow-ai", name: "LeadFlow AI" }, completedAt: NOW - 60_000 }));
+    await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(value), handled]);
+    expect(await cardRow(handled)).toBeNull();
+
+    // A person claimed it.
+    const claimed = await make("+13025550163");
+    await createClaudeCustomerTasksStore(db).claimTask(claimed, { id: "staff-7", name: "Jo Park" });
+    expect(await cardRow(claimed)).toBeNull();
+
+    // A booking change waits for Approve (or autopilot made it): that flow owns the card.
+    const withChange = await make("+13025550164");
+    await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, activeDedupKey) VALUES ('command', 'LeadFlow AI', 'system', 'Booking change', ?)",
+      [`claude-booking-action:v1:${withChange}`]);
+    expect(await cardRow(withChange)).toBeNull();
+
+    // Only the open one is worked; one card at a time.
+    script.push(toolUse("finish_card", { outcome: "handled", summary: "Checked." }), said("Checked it."));
+    expect(await followThroughNewCards(db, deps, NOW)).toBe(1);
+    await vi.waitFor(async () => expect((await thread(open))[0]?.body).toBe("Checked it."));
+    for (const id of [handled, claimed, withChange]) expect(await thread(id)).toHaveLength(0);
+  });
+
   it("portal: one card per booking, repeats add nothing, a later message under it is picked up and shows on the card", async () => {
     const base = { customerName: "Dana Reyes", customerPhone: "+13025550144", jobDate: "2026-12-23", officeMessage: "Customer portal message\nDana Reyes\nMessage: The key is under the mat" };
     const first = await postPortalMessageCard(db, { ...base, leadflowJobId: 41, body: "The key is under the mat" }, NOW);
