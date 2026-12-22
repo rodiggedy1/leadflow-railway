@@ -73,6 +73,7 @@ import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
 import { openTextConversation, readOpenText, withoutOpenText, type BoardTextConversation } from "@/baseboard/boardTextsModel";
 import { useSearch } from "wouter";
+import { usePreloadTextHistory } from "@/baseboard/textHistory";
 import { phoneKey } from "@/baseboard/boardTasksModel";
 import { BoardRouteStrip } from "@/baseboard/BoardRouteStrip";
 import { BOARD_TEAMS, boardTeam, roomPlaceholder, teammatePhoto } from "@/baseboard/boardRoom";
@@ -3222,11 +3223,12 @@ function ThreadPanel({ thread, callerName, draft, pending, photoMap, onDraft, on
 }
 
 function SmsInboxRow({ conversation, onOpen }: { conversation: SmsInboxConversation; onOpen: () => void }) {
+  const textHistory = usePreloadTextHistory();
   const name = smsConversationName(conversation);
   const timestamp = smsInboxTimestamp(conversation);
   const preview = conversation.aiSummary?.trim() || conversation.lastMessageText?.trim() || "No message preview available.";
   const time = timestamp && Date.now() - timestamp < 86_400_000 ? formatTime(timestamp) : timestamp ? dateLabel(timestamp) : "";
-  return <button type="button" className="ccc-live-sms-row" onClick={onOpen}>
+  return <button type="button" className="ccc-live-sms-row" onClick={onOpen} onPointerEnter={() => textHistory.preload(conversation.id)} onPointerLeave={textHistory.cancel} onFocus={() => textHistory.preload(conversation.id)}>
     {conversation.personType === "team" ? <span className="ccc-live-sms-team-avatar"><img src={customerPortraitFor(name)} alt={`Team portrait illustration for ${name}`} /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}
     <span className="ccc-live-sms-row-copy"><strong>{name}</strong><small>{preview}</small></span>
     <span className="ccc-live-sms-row-meta"><time>{time}</time><i className={conversation.hasUnanswered ? "is-unread" : ""} /></span>
@@ -3809,7 +3811,9 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
   const claudeDraftMountedRef = useRef(true);
   const { data: detail, isLoading: historyLoading, isError: historyError } = trpc.leads.getCsConversation.useQuery(
     { sessionId: conversation.id },
-    { enabled: conversation.id > 0, staleTime: 0, refetchOnWindowFocus: false, refetchInterval: 30_000 },
+    // Instant texts (owner-approved 2026-12-22): fetched on its own so it never waits for the profile lookups, and kept
+    // for 30 minutes so opening it again shows at once while it refreshes (same as TEXT_HISTORY_OPTIONS in textHistory.ts).
+    { enabled: conversation.id > 0, staleTime: 0, refetchOnWindowFocus: false, refetchInterval: 30_000, gcTime: 30 * 60_000, trpc: { context: { batch: "none" } } },
   );
   // Native intro-only sessions may be absent from the inbox. Read their saved
   // history for display only; keep the existing draft/send conversation identity.
@@ -4186,6 +4190,13 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
   // only when the conversation itself changes (a text arrives or is sent, history loads, or a task appears).
   // Text reply box (owner-approved 2026-12-22): one name per run of texts from the same sender, one time under the last,
   // and a day line ("Today", "Yesterday") — shown on the light boards/Leads look only (sms-reply-box.css).
+  // Instant texts (owner-approved 2026-12-22): while the history loads, the last text the list already has is shown (with
+  // the reply box ready), instead of a spinner. Display only; the AI draft and tasks still read the real history.
+  const previewMessage = useMemo<SmsInboxMessage | null>(() => {
+    const text = conversation.lastMessageText?.trim();
+    if (!text || displayMessages.length > 0 || !displayHistoryLoading) return null;
+    return { role: conversation.lastSenderRole === "user" ? "user" : "assistant", content: text, ts: (conversation.lastMsgTs ?? conversation.lastMessageTs) || undefined };
+  }, [conversation, displayMessages.length, displayHistoryLoading]);
   const smsGroups = useMemo(() => smsGroupFlags(displayMessages.map((message) => ({
     sender: message.role === "user" ? "in" : `out:${smsSenderLabel(message, callerName)}`,
     ts: message.ts,
@@ -4206,7 +4217,9 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
   };
   const claudeDraftIdle = !currentClaudeDraft && !claudeDraftPending && !claudeDraftError && !claudeInitialPhoneMismatch;
   const messageList = useMemo(() => (
-    <div className="ccc-live-sms-messages" ref={messageListRef}><ClaudeSmsConversationTasks sessionId={conversation.id} key={conversation.id}>{afterMessage => displayMessages.length === 0 && (conversation.id > 0 || thumbtackHistorySessionId > 0) && displayHistoryLoading
+    <div className="ccc-live-sms-messages" ref={messageListRef}><ClaudeSmsConversationTasks sessionId={conversation.id} key={conversation.id}>{afterMessage => previewMessage
+      ? <><div className="ccc-live-sms-day" role="status"><Loader2 className="animate-spin" />Loading earlier texts…</div><article className={`ccc-live-sms-message is-group-start is-group-end${previewMessage.role === "user" ? "" : " is-outgoing"}`}><small>{previewMessage.role === "user" ? conversation.personType === "team" ? name : "Customer" : "Last text sent"}{previewMessage.ts ? ` · ${formatTime(previewMessage.ts)}` : ""}</small><p>{renderMessageBody(previewMessage.content)}</p></article></>
+      : displayMessages.length === 0 && (conversation.id > 0 || thumbtackHistorySessionId > 0) && displayHistoryLoading
       ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading text history…</div>
       : displayMessages.length === 0 && (conversation.id > 0 || thumbtackHistorySessionId > 0) && displayHistoryError
         ? <div className="ccc-live-empty" role="status">Text history could not be loaded.</div>
@@ -4222,7 +4235,7 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
       const group = smsGroups[index];
       return <Fragment key={`${message.ts ?? index}-${message.content}`}>{group?.day && <div className="ccc-live-sms-day" role="separator">{group.day}</div>}<article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}${outgoing && (automaticSender || senderName === "Instinct") ? " is-ai" : ""}${group?.start === false ? "" : " is-group-start"}${group?.end === false ? "" : " is-group-end"}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}<SmsEnglishLine text={message.content} />{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}{group && group.end && !group.start && message.ts ? <time className="ccc-live-sms-time">{formatTime(message.ts)}</time> : null}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
     })}</ClaudeSmsConversationTasks></div>
-  ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,
+  ), [conversation.id, conversation.personType, previewMessage, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,
     callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups]);
   return <div className="ccc-live-sms-backdrop" onMouseDown={onClose}><aside className="ccc-live-sms-drawer" onMouseDown={(event) => event.stopPropagation()}>
     <header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team"><img src={customerPortraitFor(name)} alt={`Team portrait illustration for ${name}`} /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}<span><strong>{name}{!isTeamConversation && <em className="ccc-live-sms-drawer-source">{lead?.sourceLabel || displayLeadSource(conversation.leadSource)}</em>}</strong><small>{isTeamConversation ? "Team text conversation" : conversation.leadPhone ? <button type="button" className="ccc-live-sms-copy" title="Copy number" onClick={() => copyCustomerPhone(conversation.leadPhone!)}>{conversation.leadPhone}</button> : "Text conversation"}</small>{todayVisit && todayLine && <small className={`ccc-live-sms-drawer-today ${teamRouteStatusClass(todayVisit.jobStatus)}`} aria-label={`Today's cleaning: ${todayLine}`} title={todayLine}><TeamRouteStatusIcon status={todayVisit.jobStatus} />{todayLine}</small>}</span></div><div className="ccc-live-sms-drawer-header-actions">{!isTeamConversation && <button type="button" className="ccc-live-sms-drawer-quote" aria-label={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} title={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} aria-busy={prepareQuoteAssistant.isPending} onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}>{prepareQuoteAssistant.isPending ? <Loader2 className="animate-spin" /> : <CircleDollarSign />}<span className="ccc-live-sms-drawer-btn-label">Quote</span></button>}{!isTeamConversation && lead && <button type="button" className="ccc-live-sms-drawer-detail" aria-label={`View lead details for ${name}`} title="View lead details" onClick={() => onOpenLeadDetails(lead)}><Eye /><span className="ccc-live-sms-drawer-btn-label">Lead</span></button>}<button type="button" aria-label="Close text conversation" onClick={onClose}><X /></button></div></header>

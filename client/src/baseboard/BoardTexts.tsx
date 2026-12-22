@@ -13,6 +13,7 @@ import {
   type BoardTextConversation, type DeepSearchRow,
 } from "./boardTextsModel";
 import { customerPortraitFor } from "./inboxModel";
+import { usePreloadTextHistory } from "./textHistory";
 import { goToRows, isSearchShortcut, shortcutHint, type GoToRow } from "./commandBarModel";
 import { customerHref, displayPhone } from "./utilityModel";
 import "./baseboard-texts.css";
@@ -63,6 +64,8 @@ export function CommandSearch({ texts: boardTexts, onSearchMessages, shortcut = 
     return { conversations, onOpen: (conversation) => navigate(openTextHref(conversation)), portraitFor: customerPortraitFor };
   }, [boardTexts, pageTexts.data]);
   const [active, setActive] = useState(0);
+  // Instant texts (owner-approved 2026-12-22): the highlighted text is loaded ahead, so it is ready when picked.
+  const { preload: preloadText, cancel: cancelPreload } = usePreloadTextHistory();
   const [now, setNow] = useState(() => Date.now());
   const [pastTerm, setPastTerm] = useState("");
   const boxRef = useRef<HTMLDivElement>(null);
@@ -132,6 +135,11 @@ export function CommandSearch({ texts: boardTexts, onSearchMessages, shortcut = 
   const searching = open && term.length >= 2 && (!settled || people.isFetching || (Boolean(texts) && term.length >= 3 && past.isFetching));
 
   useEffect(() => { setActive(0); }, [term]);
+  const highlighted = open ? rows[active] : undefined;
+  const highlightedTextId = highlighted?.kind === "text" ? highlighted.conversation.id : 0;
+  useEffect(() => {
+    if (highlightedTextId > 0) preloadText(highlightedTextId); else cancelPreload();
+  }, [highlightedTextId, preloadText, cancelPreload]);
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);

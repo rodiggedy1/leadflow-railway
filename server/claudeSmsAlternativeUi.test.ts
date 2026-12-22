@@ -799,9 +799,10 @@ describe("actual SMS drawer history display states — offline", () => {
   });
   it("shows loading only while the existing positive-session history query is loading, then replaces it with saved texts", () => {
     const work = workspace({ noDetail: true });
-    expect(text(work.render())).toContain("Loading text history…");
+    // Instant texts (owner-approved 2026-12-22): while loading, the list's last text shows instead of a spinner.
+    expect(text(work.render())).toContain("Loading earlier texts…");
     work.setDetail({ sessionId: 42, leadPhone: "+13015550123", messageHistory: history() });
-    expect(text(work.render())).not.toContain("Loading text history…"); expect(text(work.render())).toContain("Please confirm Friday.");
+    expect(text(work.render())).not.toContain("Loading earlier texts…"); expect(text(work.render())).not.toContain("Loading text history…"); expect(text(work.render())).toContain("Please confirm Friday.");
     work.dispose();
   });
   it.each(["empty", "missing"] as const)("shows an empty state when a completed history read is %s", state => {
@@ -869,7 +870,7 @@ describe("SMS tasks in the actual conversation timeline — offline", () => {
     expect(flow(w.render())).toEqual(["Request", "Bound task"]);
     w.setDetail({ sessionId: 43, leadPhone: "+13015550123", messageHistory: JSON.stringify(messages) });
     expect(flow(w.render())).toEqual(["Request"]);
-    w.setDetail(undefined); expect(text(w.render())).toContain("Loading text history…");
+    w.setDetail(undefined); expect(text(w.render())).toContain("Loading earlier texts…"); // instant texts (owner-approved 2026-12-22)
     expect(elements(w.render()).filter(node => node.props["data-synthetic-task-source"])).toHaveLength(0);
     w.dispose();
   });
@@ -937,7 +938,7 @@ describe("typing speed: the drawn text history is kept while a reply is typed (o
     w.render();
     expect(messageList(w.drawn())).toBe(drawn);
     expect(source).toContain("  const messageList = useMemo(() => (\n    <div className=\"ccc-live-sms-messages\" ref={messageListRef}>");
-    expect(source).toContain("  ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,\n    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups]);");
+    expect(source).toContain("  ), [conversation.id, conversation.personType, previewMessage, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,\n    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups]);");
     // Text reply box (owner-approved 2026-12-22): grouping is display-only (no fold: owner, 2026-12-22) and never change on a keystroke.
     expect(source).toContain("    {messageList}\n");
     w.dispose();
