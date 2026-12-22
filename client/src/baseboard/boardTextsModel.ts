@@ -145,3 +145,43 @@ export function pastTextResults(
   }
   return found;
 }
+
+/** Texts on every page (owner, 2026-12-22: "put texts on everything"). On a page without the boards' text list, a text
+ *  picked in the top bar search opens on the Command board, in the same reply drawer, through this link. */
+export const OPEN_TEXT_PARAM = "openText";
+const OPEN_TEXT_KEYS = [OPEN_TEXT_PARAM, "phone", "name"] as const;
+
+export function openTextHref(conversation: Pick<BoardTextConversation, "id" | "leadPhone" | "leadName">): string {
+  const params = new URLSearchParams({ [OPEN_TEXT_PARAM]: String(conversation.id) });
+  if (conversation.leadPhone) params.set("phone", conversation.leadPhone);
+  if (conversation.leadName) params.set("name", conversation.leadName);
+  return `/admin/boards/mib-command?${params.toString()}`;
+}
+
+export type OpenTextRequest = { id: number; phone: string | null; name: string | null };
+
+export function readOpenText(search: string): OpenTextRequest | null {
+  const params = new URLSearchParams(search);
+  const raw = params.get(OPEN_TEXT_PARAM);
+  if (raw === null) return null;
+  const id = Number(raw);
+  return { id: Number.isInteger(id) && id > 0 ? id : 0, phone: params.get("phone"), name: params.get("name") };
+}
+
+/** The address without the link's words, once the text is open. */
+export function withoutOpenText(search: string): string {
+  const params = new URLSearchParams(search);
+  for (const key of OPEN_TEXT_KEYS) params.delete(key);
+  const rest = params.toString();
+  return rest ? `?${rest}` : "";
+}
+
+/** The conversation to open: the loaded one with that number (else that id), else the past text the link describes. */
+export function openTextConversation(loaded: readonly BoardTextConversation[], request: OpenTextRequest): BoardTextConversation | null {
+  const ten = phoneTen(request.phone);
+  const found = (ten ? loaded.find((conversation) => phoneTen(conversation.leadPhone) === ten) : undefined)
+    ?? (request.id ? loaded.find((conversation) => conversation.id === request.id) : undefined);
+  if (found) return found;
+  if (!request.phone) return null;
+  return deepResultConversation({ id: request.id, leadPhone: request.phone, leadName: request.name, lastMessageText: null, lastMessageTs: null, leadSource: null, csQueue: null });
+}

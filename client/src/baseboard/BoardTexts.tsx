@@ -6,11 +6,13 @@
 // existing message search. Nothing here sends a text, saves anything or changes a conversation.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Hash, LayoutGrid, MessageSquareText, Search, UserRound, X } from "lucide-react";
+import { navigate } from "wouter/use-browser-location";
 import { trpc } from "@/lib/trpc";
 import {
-  highlightParts, pastTextResults, searchTexts, textName, textPreview, textStatus, textTime, timeLabel,
+  highlightParts, openTextHref, pastTextResults, searchTexts, textName, textPreview, textStatus, textTime, timeLabel,
   type BoardTextConversation, type DeepSearchRow,
 } from "./boardTextsModel";
+import { customerPortraitFor } from "./inboxModel";
 import { goToRows, isSearchShortcut, shortcutHint, type GoToRow } from "./commandBarModel";
 import { customerHref, displayPhone } from "./utilityModel";
 import "./baseboard-texts.css";
@@ -27,7 +29,8 @@ export type CommandSearchTexts = {
 };
 
 type Props = {
-  /** The texts list, on the boards (Command Chat's own text list). Other pages search customers, boards and pages. */
+  /** The texts list, on the boards (Command Chat's own text list). Other pages load the same list when the search opens
+   *  (owner, 2026-12-22: "put texts on everything"); a text picked there opens on the Command board. */
   texts?: CommandSearchTexts;
   /** On a board: opens the board's existing message search with these words. */
   onSearchMessages?: (words: string) => void;
@@ -48,9 +51,17 @@ function Highlight({ text, query }: { text: string; query: string }) {
   return <>{parts[0]}<mark>{parts[1]}</mark>{parts[2]}</>;
 }
 
-export function CommandSearch({ texts, onSearchMessages, shortcut = true }: Props) {
+export function CommandSearch({ texts: boardTexts, onSearchMessages, shortcut = true }: Props) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  // Not on a board: the same text list as the boards (read only), loaded when the search opens.
+  const pageTexts = trpc.commandCenter.listCommandChatInbox.useQuery(undefined, { ...QUIET, enabled: !boardTexts && open, staleTime: 30_000 });
+  const texts = useMemo<CommandSearchTexts | undefined>(() => {
+    if (boardTexts) return boardTexts;
+    if (!pageTexts.data) return undefined;
+    const conversations = (pageTexts.data as unknown as BoardTextConversation[]).filter((conversation) => Boolean(conversation.leadPhone));
+    return { conversations, onOpen: (conversation) => navigate(openTextHref(conversation)), portraitFor: customerPortraitFor };
+  }, [boardTexts, pageTexts.data]);
   const [active, setActive] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [pastTerm, setPastTerm] = useState("");

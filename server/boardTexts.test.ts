@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  LATE_AFTER_MS, RECENT_LIMIT, deepResultConversation, highlightParts, isWaiting, matchesText, pastTextResults, phoneTen,
-  searchTexts, textName, textStatus, timeLabel, waitLabel, type BoardTextConversation, type DeepSearchRow,
+  LATE_AFTER_MS, RECENT_LIMIT, deepResultConversation, highlightParts, isWaiting, matchesText, openTextConversation, openTextHref,
+  pastTextResults, phoneTen, readOpenText, searchTexts, textName, textStatus, timeLabel, waitLabel, withoutOpenText,
+  type BoardTextConversation, type DeepSearchRow,
 } from "../client/src/baseboard/boardTextsModel";
 
 const root = resolve(import.meta.dirname, "..");
@@ -132,5 +133,43 @@ describe("wiring", () => {
     expect(selectors.filter((s) => !s.startsWith(".bb-root"))).toEqual([]);
     expect(css).toMatch(/\.bb-root \.bb-textsearch \{[^}]*width: 100%;/);
     expect(read("client/src/baseboard/baseboard-utility.css")).toContain(".bb-root .bb-utility > .bb-textsearch { grid-column: 2; }");
+  });
+});
+
+describe("texts on every page (owner, 2026-12-22: \"put texts on everything\")", () => {
+  const component = read("client/src/baseboard/BoardTexts.tsx");
+  const page = read("client/src/pages/CommandChatExactLive.tsx");
+
+  it("off the boards, the search loads the boards' own text list (read only) when it opens", () => {
+    expect(component).toContain("trpc.commandCenter.listCommandChatInbox.useQuery(undefined, { ...QUIET, enabled: !boardTexts && open");
+    expect(component).toContain("if (boardTexts) return boardTexts;");
+    expect(component).toContain("onOpen: (conversation) => navigate(openTextHref(conversation))");
+    expect(component).not.toMatch(/useMutation|sendSms|\.mutate\(/);
+  });
+
+  it("a picked text links to the Command board, which opens it in the same reply drawer", () => {
+    const href = openTextHref(convo(7, { leadPhone: "(555) 555-0107", leadName: "Ana & Bo" }));
+    expect(href.startsWith("/admin/boards/mib-command?")).toBe(true);
+    const request = readOpenText(href.slice(href.indexOf("?")));
+    expect(request).toEqual({ id: 7, phone: "(555) 555-0107", name: "Ana & Bo" });
+    const loaded = [convo(3), convo(7, { leadPhone: "555-555-0107" })];
+    expect(openTextConversation(loaded, request!)).toBe(loaded[1]);
+    const effect = page.slice(page.indexOf("const locationSearch = useSearch();"), page.indexOf("const openSmsDrawerFromLead"));
+    expect(effect).toContain("openSmsFromBoardTexts(conversation)");
+    expect(effect).toContain("window.history.replaceState");
+    expect(effect).not.toMatch(/mutate|send/i);
+  });
+
+  it("someone not in the loaded list still opens by phone; a link without a phone or match opens nothing", () => {
+    const past = openTextConversation([convo(1)], { id: 0, phone: "(555) 555-0199", name: "Past" });
+    expect(past?.leadPhone).toBe("(555) 555-0199");
+    expect(past?.leadName).toBe("Past");
+    expect(openTextConversation([convo(1)], { id: 99, phone: null, name: null })).toBeNull();
+    expect(readOpenText("?tab=x")).toBeNull();
+  });
+
+  it("the link's words come off the address afterwards; other words stay", () => {
+    expect(withoutOpenText("?openText=7&phone=555&name=A")).toBe("");
+    expect(withoutOpenText("?tab=leads&openText=7&phone=555")).toBe("?tab=leads");
   });
 });

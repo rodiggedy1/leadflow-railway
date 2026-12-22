@@ -71,7 +71,8 @@ import { SAVED_TEAM_CONVERSATIONS, SAVED_TEAM_TEXTS, forgetBoardFeeds, keepAllRo
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
-import type { BoardTextConversation } from "@/baseboard/boardTextsModel";
+import { openTextConversation, readOpenText, withoutOpenText, type BoardTextConversation } from "@/baseboard/boardTextsModel";
+import { useSearch } from "wouter";
 import { phoneKey } from "@/baseboard/boardTasksModel";
 import { BoardRouteStrip } from "@/baseboard/BoardRouteStrip";
 import { BOARD_TEAMS, boardTeam, roomPlaceholder, teammatePhoto } from "@/baseboard/boardRoom";
@@ -2162,6 +2163,16 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null);
     setSelectedSmsConversation(conversation as SmsInboxConversation);
   }, []);
+  // A text picked in the top bar search on another page (owner, 2026-12-22: "put texts on everything") arrives as a link
+  // and opens here in the same reply drawer once the text list has loaded; the link's words are then taken off the address.
+  const locationSearch = useSearch();
+  useEffect(() => {
+    const request = readOpenText(locationSearch);
+    if (!request || !smsInboxData) return;
+    const conversation = openTextConversation(smsInbox, request);
+    if (conversation) openSmsFromBoardTexts(conversation);
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${withoutOpenText(window.location.search)}${window.location.hash}`);
+  }, [locationSearch, smsInboxData, smsInbox, openSmsFromBoardTexts]);
   const openSmsDrawerFromLead = useCallback((lead: CommandLead) => {
     const phone = normalizedLeadPhone(lead.phone);
     const inboxConversation = phone
