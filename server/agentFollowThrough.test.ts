@@ -1,0 +1,156 @@
+// After the card (owner-approved 2026-12-22): the rules, offline. The full flow on a real local database is in
+// agentFollowThrough.localdb.test.ts. Invented names only.
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import {
+  cardDetails, cardToolDefinitions, FINISH_CARD_TOOL, FOLLOW_THROUGH_AGENTS, FOLLOW_THROUGH_LEAVE_FOR_PERSON, FOLLOW_THROUGH_PLAYBOOK, followKey,
+  followThroughNote, followThroughTeammate, needsFollowThrough, readFollowKey,
+} from "./maya/followThrough";
+import { emailThreadOf, portalJobOf } from "./maya/followThroughTools";
+import { portalWords } from "./customerPortalCard";
+import { followThroughByCard, followThroughText } from "../client/src/baseboard/followThroughLine";
+import { boardChatTeammates } from "./maya/chat";
+
+const card = (quickAction: string, metadata: Record<string, unknown> | null = {}, extra: Record<string, unknown> = {}) =>
+  ({ quickAction, metadata: metadata ? JSON.stringify(metadata) : null, dmThread: null, threadParentId: null, cardStatus: "active", ...extra });
+
+describe("which teammate picks up which card (the approved list)", () => {
+  it("each kind goes to the named teammate, who is on that board", () => {
+    for (const [kind, who] of Object.entries(FOLLOW_THROUGH_AGENTS)) {
+      const mate = followThroughTeammate(kind);
+      expect(mate?.name, kind).toBe(who.name);
+      if (who.board !== "command") expect(boardChatTeammates(who.board).map((m) => m.name), kind).toContain(who.name);
+    }
+    expect(followThroughTeammate("possible_noshow")).toMatchObject({ name: "Felix", channel: "same-day-operations" });
+    expect(followThroughTeammate("customer_portal_reschedule_request")).toMatchObject({ name: "Grant", channel: "schedule" });
+    expect(followThroughTeammate("payment_recovery")).toMatchObject({ name: "Elena", channel: "payments" });
+    expect(followThroughTeammate("claude_customer_task")).toMatchObject({ name: "Maya", channel: "command" });
+    expect(followThroughTeammate("madison_sms_draft")).toBeNull();
+    expect(followThroughTeammate(null)).toBeNull();
+  });
+});
+
+describe("which cards are picked up", () => {
+  it("a new card of a known kind, nobody on it", () => {
+    expect(needsFollowThrough(card("possible_noshow"))).toBe(true);
+    expect(needsFollowThrough(card("claude_customer_task", { status: "unclaimed" }))).toBe(true);
+  });
+  it("not: unknown kinds, private messages, dismissed, claimed or done by a person, claimed or done tasks", () => {
+    expect(needsFollowThrough(card("madison_sms_draft"))).toBe(false);
+    expect(needsFollowThrough(card("possible_noshow", {}, { dmThread: "a:b" }))).toBe(false);
+    expect(needsFollowThrough(card("possible_noshow", {}, { cardStatus: "dismissed" }))).toBe(false);
+    expect(needsFollowThrough(card("possible_noshow", { boardCard: { claimedBy: "Jo Park", claimedAt: 1, v: 1 } }))).toBe(false);
+    expect(needsFollowThrough(card("possible_noshow", { boardCard: { doneBy: "Jo Park", doneAt: 1, v: 1 } }))).toBe(false);
+    expect(needsFollowThrough(card("claude_customer_task", { status: "claimed" }))).toBe(false);
+    expect(needsFollowThrough(card("claude_customer_task", { status: "done" }))).toBe(false);
+  });
+  it("thread messages: only a later portal message under the booking's card", () => {
+    expect(needsFollowThrough(card("customer_portal_message", { leadflowJobId: 4 }, { threadParentId: 9 }))).toBe(true);
+    expect(needsFollowThrough(card("possible_noshow", {}, { threadParentId: 9 }))).toBe(false);
+  });
+});
+
+describe("the claim key", () => {
+  it("follow:<card id>, the same before and after (so never taken twice)", () => {
+    expect(followKey(12)).toBe("follow:12");
+    expect(readFollowKey("follow:12")).toBe(12);
+    expect(readFollowKey("follow:12:handled")).toBeNull();
+    expect(readFollowKey("sms:+1302:active")).toBeNull();
+    expect(readFollowKey(null)).toBeNull();
+  });
+});
+
+describe("what the teammate is told", () => {
+  const note = followThroughNote({ id: 77, quickAction: "customer_portal_message", authorName: "Customer Portal", body: "Customer portal message\nDana Reyes\nMessage: the key is under the mat",
+    metadata: JSON.stringify({ leadflowJobId: 5, boardCard: { claimedBy: null } }), createdAt: new Date("2026-12-22T15:00:00Z") }, [{ authorName: "Jo Park", body: "on my list" }], followThroughTeammate("customer_portal_message")!);
+  it("the card, its details, the thread, and that the card is the request", () => {
+    expect(note).toContain("card id 77");
+    expect(note).toContain("the key is under the mat");
+    expect(note).toContain("\"leadflowJobId\":5");
+    expect(note).not.toContain("boardCard");
+    expect(note).toContain("Jo Park: on my list");
+    expect(note).toContain("PERMISSION FOR THIS CARD");
+    expect(note).toContain("LOOK FIRST");
+    expect(note).toContain("finish_card");
+  });
+  it("all 39 items of the owner's list, and what stays with a person", () => {
+    for (let item = 1; item <= 39; item++) expect(FOLLOW_THROUGH_PLAYBOOK, `item ${item}`).toMatch(new RegExp(`(^|\\n)${item}\\. `));
+    expect(FOLLOW_THROUGH_PLAYBOOK).toMatch(/key under the mat[^\n]*If the cleaning is today, text the team/);
+    for (const kept of ["refunds", "credits", "discounts", "charging a card", "free touch-up", "stopping a customer's service for good", "complaints about a specific cleaner", "damage claims", "switching which team"])
+      expect(FOLLOW_THROUGH_LEAVE_FOR_PERSON).toContain(kept);
+    expect(note).toContain(FOLLOW_THROUGH_PLAYBOOK);
+    expect(note).toContain(FOLLOW_THROUGH_LEAVE_FOR_PERSON);
+  });
+  it("card details leave out the big and private parts", () => {
+    expect(cardDetails(JSON.stringify({ a: 1, transcript: "long", bodyHtml: "<p>" }))).toBe("{\"a\":1}");
+    expect(cardDetails("not json")).toBe("{}");
+  });
+});
+
+describe("the tools on a card", () => {
+  const definitions = [
+    { name: "text_customer", description: "Text a customer. Only when the person in the chat asked.", input_schema: { type: "object" as const, properties: { text: { type: "string", description: "x" } } } },
+    { name: "change_booking", description: "Change a booking.", input_schema: { type: "object" as const, properties: { textCustomer: { type: "boolean", description: "only when asked" } } } },
+    { name: "read_customer", description: "Read.", input_schema: { type: "object" as const, properties: {} } },
+  ];
+  it("the card counts as the request on the ones that act; read-only ones unchanged; the originals untouched", () => {
+    const changed = cardToolDefinitions(definitions);
+    expect(changed[0]!.description).toContain("the card is the request");
+    expect((changed[1]!.input_schema as any).properties.textCustomer.description).toContain("picked up on your own");
+    expect(changed[2]).toBe(definitions[2]);
+    expect(definitions[0]!.description).not.toContain("card");
+    expect(FINISH_CARD_TOOL.name).toBe("finish_card");
+  });
+  it("portal reply only for a card with a booking; email reply only for an email task card", () => {
+    expect(portalJobOf({ metadata: JSON.stringify({ leadflowJobId: 7 }) })).toBe(7);
+    expect(portalJobOf({ metadata: "{}" })).toBeNull();
+    expect(emailThreadOf({ metadata: JSON.stringify({ email: { threadId: "T1", recipientEmail: "dana@example.invalid", subject: "Receipt", rfcMessageId: "<m@x>" } }) }))
+      .toEqual({ threadId: "T1", to: "dana@example.invalid", subject: "Receipt", rfcMessageId: "<m@x>" });
+    expect(emailThreadOf({ metadata: JSON.stringify({ customerPhone: "+1302" }) })).toBeNull();
+  });
+});
+
+describe("one portal card per booking: the customer's words", () => {
+  it("from the card's Message line or a reply under it", () => {
+    expect(portalWords("Customer portal message\nDana\nMessage: key under\nthe mat")).toBe("key under\nthe mat");
+    expect(portalWords("Dana wrote again: thanks!")).toBe("thanks!");
+  });
+});
+
+describe("the line on the card (board)", () => {
+  const reply = (cardId: number, state: string, at: number, from = "Felix", summary: string | null = null) =>
+    ({ threadParentId: cardId, role: "agent", from, ts: at, metadata: JSON.stringify({ agentFollowThrough: { cardId, state, summary, at } }) });
+  it("the latest follow-through on each card; other messages ignored", () => {
+    const map = followThroughByCard([
+      reply(5, "handled", 100, "Felix", "Texted Krystle"),
+      reply(5, "working", 50),
+      reply(6, "needs_you", 10, "Grant", "No free team Friday"),
+      { threadParentId: 5, role: "office", from: "Jo", ts: 200, metadata: JSON.stringify({ agentFollowThrough: { cardId: 5, state: "failed", at: 200 } }) },
+      { threadParentId: null, role: "agent", from: "Maya", ts: 1, metadata: null },
+      { threadParentId: 7, role: "agent", from: "Maya", ts: 1, metadata: "not json agentFollowThrough" },
+    ]);
+    expect(map.get(5)).toEqual({ name: "Felix", state: "handled", summary: "Texted Krystle", at: 100 });
+    expect(map.get(6)?.state).toBe("needs_you");
+    expect(map.has(7)).toBe(false);
+  });
+  it("what it says", () => {
+    expect(followThroughText({ name: "Felix", state: "handled", summary: null, at: 1 })).toEqual({ label: "Handled by Felix", tone: "ok" });
+    expect(followThroughText({ name: "Grant", state: "needs_you", summary: null, at: 1 })).toEqual({ label: "Grant: needs you", tone: "warn" });
+    expect(followThroughText({ name: "Maya", state: "working", summary: null, at: 1 }).tone).toBe("busy");
+    expect(followThroughText({ name: "Maya", state: "failed", summary: null, at: 1 }).label).toContain("couldn't finish");
+  });
+});
+
+describe("wiring (pinned)", () => {
+  it("the every-minute AI teammate job also starts the card pickup; the portal uses one card per booking", () => {
+    const cron = readFileSync(new URL("./internalCron.ts", import.meta.url), "utf8");
+    const job = cron.slice(cron.indexOf("AI teammate timers: every minute"), cron.indexOf("Ops Reminder fire: every minute"));
+    expect(job).toContain("fireDueAgentTimersLive");
+    expect(job).toContain("followThroughLive");
+    const portal = readFileSync(new URL("./customerPortalRouter.ts", import.meta.url), "utf8");
+    expect(portal).toContain("postPortalMessageCard(db,");
+    // The office text and the cleaner's text are unchanged.
+    expect(portal).toContain("await sendSms({ to: CS_OFFICE_SMS_NUMBER, content: officeMessage })");
+    expect(portal).toContain("sent you a response: ${input.body}");
+  });
+});

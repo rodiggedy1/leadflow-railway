@@ -1,0 +1,369 @@
+/**
+ * After the card (owner-approved 2026-12-22: "i like how they create the task and have a blurb explaining the task. do not
+ * change that. this is about what happens next ... get as close to 100% as possible. things like the key is under the mat,
+ * add the notes, and then text the team and let them know if it's same day").
+ *
+ * - A card (or task) is created exactly as before. Shortly after (the AI teammates' every-minute check), the AI teammate who
+ *   covers that kind of card picks it up on their own: they read it and the customer's records, do the work with their tools
+ *   (the owner's 39-item list, FOLLOW_THROUGH_PLAYBOOK), tick off the task's items, and post what they did in the card's
+ *   thread. The card shows "Handled by …", or "Needs you" with what is left for a person.
+ * - Exactly once per card: the teammate's message in the card's thread is saved first with a unique key (follow:<card id>),
+ *   so two servers, or two checks, can never both pick up the same card. The key never changes afterwards (how it went is
+ *   saved on the message itself), so a card is never picked up a second time.
+ * - Only new cards (between 45 seconds and 30 minutes old; the wait lets Instinct's own automatic changes finish first). Cards
+ *   a person already claimed or finished, and finished tasks, are left alone. It follows the AI teammates' on/off switch.
+ * - No new table and no change to the cards themselves: the state lives in the teammate's thread message.
+ */
+import type Anthropic from "@anthropic-ai/sdk";
+import { and, asc, eq, gte, inArray, isNull, like, lte, or } from "drizzle-orm";
+import { opsChatMessages } from "../../drizzle/schema";
+import { readBoardCardState } from "../../shared/boardCardState";
+import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, type ChatRow, type MayaDeps, type MayaToolRunner, type Teammate } from "./chat";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = any;
+
+const COMMAND = "command";
+/** Which AI teammate picks up each kind of card (the owner's approved list), by name and board. */
+export const FOLLOW_THROUGH_AGENTS: Readonly<Record<string, { name: string; board: string }>> = {
+  // Customer care (Maya, Command Chat): Instinct's tasks from texts, emails and calls; portal messages; missed or failed texts.
+  claude_customer_task: { name: "Maya", board: COMMAND },
+  customer_portal_message: { name: "Maya", board: COMMAND },
+  missed_call: { name: "Maya", board: COMMAND },
+  sms_undelivered: { name: "Maya", board: COMMAND },
+  unanswered_alarm: { name: "Maya", board: COMMAND },
+  // System cards: she can't fix them, she explains them once (item 39).
+  gmail_reauth_required: { name: "Maya", board: COMMAND },
+  gmail_watch_expiring: { name: "Maya", board: COMMAND },
+  cron_error: { name: "Maya", board: COMMAND },
+  cron_failure: { name: "Maya", board: COMMAND },
+  sync_mismatch: { name: "Maya", board: COMMAND },
+  // Schedule (Grant).
+  customer_portal_reschedule_request: { name: "Grant", board: "schedule" },
+  customer_portal_add_extras_request: { name: "Grant", board: "schedule" },
+  launch27_change: { name: "Grant", board: "schedule" },
+  checkin_availability: { name: "Grant", board: "schedule" },
+  schedule_escalation_flag: { name: "Grant", board: "schedule" },
+  // Same day (Felix).
+  possible_noshow: { name: "Felix", board: "same-day-operations" },
+  noshow_alert: { name: "Felix", board: "same-day-operations" },
+  stale_eta: { name: "Felix", board: "same-day-operations" },
+  post_start_overdue: { name: "Felix", board: "same-day-operations" },
+  eta_call_result: { name: "Felix", board: "same-day-operations" },
+  lockout_case: { name: "Felix", board: "same-day-operations" },
+  // Payments (Elena), ratings (Marcus), sales (Bloom), hiring (Amara).
+  payment_recovery: { name: "Elena", board: "payments" },
+  low_rating: { name: "Marcus", board: "renewals" },
+  review_confirmed: { name: "Marcus", board: "renewals" },
+  new_lead: { name: "Bloom", board: "sales" },
+  new_application: { name: "Amara", board: "outbound-sales" },
+};
+
+/** New cards only: picked up 45 seconds after they arrive (Instinct's own changes finish first), and up to 30 minutes. */
+export const FOLLOW_THROUGH_MIN_AGE_MS = 45_000;
+export const FOLLOW_THROUGH_MAX_AGE_MS = 30 * 60_000;
+/** How many cards one check starts (the rest wait for the next minute). */
+export const FOLLOW_THROUGH_BATCH = 4;
+export const FOLLOW_KEY_PREFIX = "follow:";
+
+export type FollowThroughState = "working" | "handled" | "needs_you" | "checked" | "failed";
+export const FOLLOW_THROUGH_STATES: readonly FollowThroughState[] = ["working", "handled", "needs_you", "checked", "failed"];
+
+/** The unique key of the teammate's message on a card: follow:<card id>. It never changes, so the card is never taken twice. */
+export function followKey(cardId: number): string {
+  return `${FOLLOW_KEY_PREFIX}${cardId}`;
+}
+
+/** The card id in a follow key (null for any other key). */
+export function readFollowKey(key: string | null | undefined): number | null {
+  const match = typeof key === "string" ? /^follow:(\d+)$/.exec(key) : null;
+  return match ? Number(match[1]) : null;
+}
+
+/** The teammate for a kind of card (Maya when that board's teammate can't be found). */
+export function followThroughTeammate(quickAction: string | null | undefined): Teammate | null {
+  const who = quickAction ? FOLLOW_THROUGH_AGENTS[quickAction] : undefined;
+  if (!who) return null;
+  if (who.board === COMMAND) return MAYA_TEAMMATE;
+  return boardChatTeammates(who.board).find((mate) => mate.name === who.name) ?? MAYA_TEAMMATE;
+}
+
+function parse(metadata: string | null | undefined): Record<string, unknown> {
+  if (!metadata) return {};
+  try { const value = JSON.parse(metadata); return value && typeof value === "object" ? value as Record<string, unknown> : {}; } catch { return {}; }
+}
+
+/** Whether a card still needs picking up: a known kind, not dismissed, nobody has claimed or finished it, not a finished task. */
+export function needsFollowThrough(row: Pick<ChatRow, "quickAction" | "metadata" | "dmThread" | "threadParentId"> & { cardStatus?: string | null }): boolean {
+  if (!row.quickAction || !FOLLOW_THROUGH_AGENTS[row.quickAction] || row.dmThread) return false;
+  // A later portal message on the booking's open card (one card per booking) is picked up too; other thread messages aren't.
+  if (row.threadParentId && row.quickAction !== "customer_portal_message") return false;
+  if (row.cardStatus === "dismissed") return false;
+  const meta = parse(row.metadata);
+  const board = readBoardCardState(meta);
+  if (board.claimedBy || board.doneBy) return false;
+  if (row.quickAction === "claude_customer_task" && (meta.status === "done" || meta.status === "claimed")) return false;
+  return true;
+}
+
+/** What the card holds, for the teammate to read (the big or private parts left out). */
+export function cardDetails(metadata: string | null | undefined): string {
+  const meta = parse(metadata);
+  const drop = new Set(["boardCard", "activity", "snapshot", "sourceSnapshot", "html", "bodyHtml", "transcript", "rawTranscript"]);
+  const kept = Object.fromEntries(Object.entries(meta).filter(([key]) => !drop.has(key)));
+  const json = JSON.stringify(kept);
+  return json.length > 4000 ? `${json.slice(0, 4000)}…` : json;
+}
+
+/** The owner's list (approved 2026-12-22): what the teammate does for each kind of work, and what stays with a person. */
+export const FOLLOW_THROUGH_PLAYBOOK = [
+  "NOTES AND ACCESS (from texts, calls, emails and the portal):",
+  "1. Gate code, lockbox, alarm code, key under the mat: save it on the cleaning's instructions (change_booking, instructions; this visit or every visit, as the customer said). If the cleaning is today, text the team the access info (text_team).",
+  "2. Pets (dog will be home, don't let the cat out): save it on the instructions; text the team if it's today.",
+  "3. Parking or building access (doorman, buzzer, where to park): same as above.",
+  "4. \"Skip the basement\", \"focus on the kitchen\", \"no bleach\": save it on the instructions, this visit or every visit as they said; text the team if it's today.",
+  "5. \"I won't be home, door will be unlocked\" / \"I'm working from home\": save it; text the team if it's today.",
+  "6. Supplies (out of paper towels, use my vacuum, bring a ladder): save it and text the team.",
+  "7. Moved, or a new address for one visit: update the address (update_customer_details for the booking, or the visit's instructions for one visit), confirm with the customer, text the team if it's today.",
+  "8. New email or name spelling: update_customer_details. A new phone number: leave for a person.",
+  "SAME DAY:",
+  "9. \"Where are they?\" / running late: get_eta with textCustomer true (the customer gets the team's answer).",
+  "10. Possible no-show / no check-in: text the team (text_team); if they don't answer, call them (call_person). Tell the customer if they'll be late. Set a timer for 10 minutes (set_timer): if there's still no answer then, say it needs a person.",
+  "11. Stale ETA or overdue job: check in with the team, then update the customer.",
+  "12. Lockout: the lockout steps already run on their own. Once someone got in, save the access info that worked on the cleaning's instructions so it doesn't happen again.",
+  "13. Customer says something was missed after the team finished: if the team is still nearby (today, just finished), text them to go back. If not, leave the free touch-up offer for a person (the owner decides those).",
+  "14. A cleaner says they're running late or sick: tell the customer (running late) or, for sick, look for another free team (team_availability, schedule_for_day) and leave the switch for a person with the options.",
+  "15. \"Team, call me when you're 15 minutes out\": save it on the instructions and text the team.",
+  "BOOKINGS AND SCHEDULE:",
+  "16. Portal reschedule request: move the cleaning (change_booking, reschedule) with textCustomer true, the same way Instinct does; the team is told by LeadFlow. If there's no slot or a clash, leave it for a person with what you found.",
+  "17. Portal add-extras request: add the extras (change_booking, extras) with textCustomer true so they get the new price.",
+  "18. Skip a week, pause, or change how often: do it (change_booking) and confirm. Stopping service for good stays with a person.",
+  "19. \"An extra cleaning before my party\": book it (book_cleaning with textCustomer true: confirmation and payment link).",
+  "20. Same cleaner as last time / not that cleaner: save it as a team request (change_booking, team request). Switching the team on the schedule stays with a person.",
+  "21. Arrival time change: do it (change_booking) and confirm.",
+  "22. Launch27 change cards: compare with LeadFlow (upcoming_visits, read_customer). If they match, say so; if not, say exactly what's different.",
+  "23. A cleaner is off on some dates: list the cleanings affected, find free teams (team_availability), and leave the moves for a person to approve.",
+  "PAYMENTS AND INVOICES:",
+  "24. Card failed or expired: send_payment_link (the link to update their card). Set a timer for tomorrow to check if they added it; if not, remind them once.",
+  "25. \"Send me a receipt\": write them a short receipt from their records (date, cleaning, amount, card ending) by text, or by email (reply_by_email) if they wrote by email. A formal company invoice stays with a person.",
+  "26. \"What do I owe?\" / \"Was I charged twice?\": look it up (read_customer) and answer. A real double charge stays with a person.",
+  "27. Tip for the cleaner: send the tip link if their records have one; otherwise add a note on the booking for payroll (add_note) and thank them.",
+  "CUSTOMER CARE AND QUALITY:",
+  "28. Portal messages: answer in the portal (reply_in_portal; it also reaches them by text) and save notes as in 1-8. The cleaner already got the message, so don't text them the same thing again.",
+  "29. Low rating: text the customer to apologise and ask what went wrong; add a note on the booking for the quality record. A free touch-up visit, refund or credit stays with a person.",
+  "30. Good rating or kind words: thank the customer and pass the praise to the team (text_team).",
+  "31. Lost or forgotten item: ask the team (text_team) and tell the customer what they said (set a timer to check their answer).",
+  "32. Damage report: ask the customer for photos, ask the team what happened, then leave it for a person with both sides.",
+  "33. \"Text me back\" / missed call: call or text them back and handle what they wanted.",
+  "34. Text that failed to deliver: try their other number on file, or email them.",
+  "35. Customer emails: do the same as for a text, and answer by email (reply_by_email).",
+  "SALES AND HIRING:",
+  "36. New lead: if the salesperson AI hasn't answered them yet, answer with a price the way it does (get_price; text_customer). If it already answered, nothing to do.",
+  "37. \"Call me for a quote\": call them back (call_person) with the price.",
+  "38. New job application: the applicant already gets the automatic hiring text; don't text them again. Read the application and say in one line whether they look like a fit.",
+  "SYSTEM CARDS:",
+  "39. Gmail sign-in expired, sync error, job error: you can't fix these. Write one plain line on what broke and what a person needs to do, once.",
+].join("\n");
+
+export const FOLLOW_THROUGH_LEAVE_FOR_PERSON = "ALWAYS LEAVE FOR A PERSON (do the parts you can, then say what's left): refunds, credits, discounts and charging a card; a free touch-up visit; stopping a customer's service for good; complaints about a specific cleaner; damage claims; switching which team is on the schedule; a new phone number; anything you're not sure about.";
+
+export function easternTime(ms: number): string {
+  return new Date(ms).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+/** What the teammate is told when they pick up a card. */
+export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body" | "metadata" | "createdAt">, thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate): string {
+  const at = card.createdAt instanceof Date ? card.createdAt.getTime() : new Date(card.createdAt).getTime();
+  return [
+    `[A new card came in. Nobody asked you: you're picking it up on your own, as ${teammate.name}, the way a great office teammate would. The card and its blurb stay as they are; your job is what happens next.]`,
+    `THE CARD (card id ${card.id}, kind ${card.quickAction}, from ${card.authorName}, ${Number.isFinite(at) ? easternTime(at) : "just now"}):`,
+    card.body.slice(0, 3000),
+    `Card details: ${cardDetails(card.metadata)}`,
+    ...(thread.length ? ["Already in the card's thread:", ...thread.slice(-8).map((row) => `${row.authorName}: ${row.body.slice(0, 600)}`)] : []),
+    "",
+    "PERMISSION FOR THIS CARD: the owner approved that for cards like this one, the card itself is the request. So for this card's work you may text the customer (text_customer), text the team or a cleaner (text_team), call (call_person), send a payment link, get an ETA with textCustomer true, make the booking change with textCustomer true, book with textCustomer true, answer in the portal (reply_in_portal) or by email (reply_by_email), even though no person asked you. Do only what this card needs.",
+    "LOOK FIRST: read the customer's records (read_customer: their texts, calls, bookings; open_tasks) and the card's thread before you act. Instinct (the texting AI) may already have answered, made the change or told the team. Never send a text the customer already got, never make a change twice, never contradict what Instinct told them. If it's already handled, say so and finish.",
+    "",
+    FOLLOW_THROUGH_PLAYBOOK,
+    "",
+    FOLLOW_THROUGH_LEAVE_FOR_PERSON,
+    "",
+    "A TASK CARD (Instinct's task with a checklist): claim it first (claim_task, task id = the card id), then work through each item; tick each one you finished (complete_task_item); when every item is done, complete_task. Leave the others open (a person can take the task over from you).",
+    "WHEN YOU'RE DONE: call finish_card once: outcome \"handled\" when everything is done, \"needs_you\" when a person still has to do something (say what in the summary). Then write your message: it goes under the card. One to three short sentences: what you did (who you texted or called, what you changed or saved) and what's left for a person, if anything. No greetings.",
+  ].join("\n");
+}
+
+/** The teammate's tools for a card: the "only when the person in the chat asked" limits lifted (the card is the request). */
+const CARD_MAY_ACT = new Set(["text_customer", "text_team", "call_person", "send_payment_link", "get_eta", "change_booking", "book_cleaning", "set_timer"]);
+const CARD_PERMISSION = " For a card you picked up on your own (owner-approved): the card is the request, so you may do this when the card's work needs it.";
+export function cardToolDefinitions(definitions: Anthropic.Tool[]): Anthropic.Tool[] {
+  return definitions.map((tool) => {
+    if (!CARD_MAY_ACT.has(tool.name)) return tool;
+    const schema = tool.input_schema as { properties?: Record<string, { description?: string }> };
+    const properties = schema.properties ? Object.fromEntries(Object.entries(schema.properties).map(([key, value]) => [key,
+      key === "textCustomer" && value && typeof value === "object"
+        ? { ...value, description: "true to text the customer (for a card you picked up on your own, when the card's work needs the customer told). Otherwise leave it out." }
+        : value])) : undefined;
+    return { ...tool, description: `${tool.description ?? ""}${CARD_PERMISSION}`, input_schema: { ...tool.input_schema, ...(properties ? { properties } : {}) } as Anthropic.Tool["input_schema"] };
+  });
+}
+
+/** finish_card: how the card ended, shown on it ("Handled by …" / "Needs you"). */
+export const FINISH_CARD_TOOL: Anthropic.Tool = {
+  name: "finish_card",
+  description: "Say how this card ended, once, after doing the work: \"handled\" when everything is done, \"needs_you\" when a person still has to do something. The card shows it.",
+  input_schema: { type: "object", properties: {
+    outcome: { type: "string", enum: ["handled", "needs_you"], description: "handled or needs_you." },
+    summary: { type: "string", description: "One short line: what you did, or what a person still needs to do." },
+  }, required: ["outcome", "summary"] },
+};
+
+export type FollowThroughDeps = MayaDeps & {
+  /** The card-only tools (portal reply, email reply, customer details) for this card. */
+  cardTools?(card: ChatRow, teammate: Teammate): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner }>;
+};
+
+const ROW = {
+  id: opsChatMessages.id, channel: opsChatMessages.channel, cleanerJobId: opsChatMessages.cleanerJobId, dmThread: opsChatMessages.dmThread,
+  authorName: opsChatMessages.authorName, authorRole: opsChatMessages.authorRole, body: opsChatMessages.body, quickAction: opsChatMessages.quickAction,
+  replyToId: opsChatMessages.replyToId, threadParentId: opsChatMessages.threadParentId, createdAt: opsChatMessages.createdAt,
+  metadata: opsChatMessages.metadata, cardStatus: opsChatMessages.cardStatus,
+};
+type CardRow = ChatRow & { cardStatus: string | null };
+
+/** New cards waiting to be picked up, oldest first. */
+export async function cardsToFollowThrough(db: Db, nowMs: number): Promise<CardRow[]> {
+  const kinds = Object.keys(FOLLOW_THROUGH_AGENTS);
+  const rows = await db.select(ROW).from(opsChatMessages).where(and(
+    inArray(opsChatMessages.quickAction, kinds), isNull(opsChatMessages.dmThread),
+    gte(opsChatMessages.createdAt, new Date(nowMs - FOLLOW_THROUGH_MAX_AGE_MS)),
+    lte(opsChatMessages.createdAt, new Date(nowMs - FOLLOW_THROUGH_MIN_AGE_MS)),
+    or(isNull(opsChatMessages.threadParentId), eq(opsChatMessages.quickAction, "customer_portal_message")),
+  )).orderBy(asc(opsChatMessages.id)).limit(50) as CardRow[];
+  const candidates = (Array.isArray(rows) ? rows : []).filter(needsFollowThrough);
+  if (!candidates.length) return [];
+  const taken = await db.select({ key: opsChatMessages.activeDedupKey }).from(opsChatMessages).where(and(
+    like(opsChatMessages.activeDedupKey, `${FOLLOW_KEY_PREFIX}%`),
+    gte(opsChatMessages.createdAt, new Date(nowMs - FOLLOW_THROUGH_MAX_AGE_MS - 10 * 60_000)),
+  )) as Array<{ key: string | null }>;
+  const done = new Set((Array.isArray(taken) ? taken : []).map((row) => readFollowKey(row.key)).filter((id): id is number => typeof id === "number"));
+  return candidates.filter((row) => !done.has(row.id));
+}
+
+function insertId(result: unknown): number {
+  const first = Array.isArray(result) ? result[0] : result;
+  return Number((first as { insertId?: number })?.insertId ?? 0);
+}
+
+/** Takes the card: saves the teammate's "on it" message in its thread with the card's unique key. Null when it's taken. */
+export async function claimCard(db: Db, card: CardRow, teammate: Teammate): Promise<number | null> {
+  try {
+    const result = await db.insert(opsChatMessages).values({
+      channel: card.channel ?? COMMAND, authorName: teammate.name, authorRole: "agent", body: "On it…",
+      threadParentId: card.threadParentId ?? card.id, activeDedupKey: followKey(card.id),
+      metadata: JSON.stringify({ agentFollowThrough: { cardId: card.threadParentId ?? card.id, triggerId: card.id, state: "working", at: Date.now() } }),
+    });
+    const id = insertId(result);
+    return id > 0 ? id : null;
+  } catch {
+    // The unique key is taken: someone else picked it up.
+    return null;
+  }
+}
+
+/** Saves how it went on the teammate's message (its text, the actions, how it ended). `card` is what they picked up:
+ * the card, or a later portal message under it (the line on the card shows the latest). */
+export async function finishCard(db: Db, replyId: number, card: Pick<ChatRow, "id" | "threadParentId">, input: { state: FollowThroughState; text: string; summary: string | null;
+  actions?: unknown[]; timers?: unknown[] }): Promise<void> {
+  const metadata: Record<string, unknown> = { agentFollowThrough: { cardId: card.threadParentId ?? card.id, triggerId: card.id, state: input.state, summary: input.summary, at: Date.now() } };
+  if (input.actions?.length) metadata.mayaActions = input.actions;
+  if (input.timers?.length) metadata.agentTimers = input.timers;
+  await db.update(opsChatMessages).set({ body: input.text.slice(0, 8000), metadata: JSON.stringify(metadata) })
+    .where(eq(opsChatMessages.id, replyId));
+}
+
+async function threadSoFar(db: Db, card: CardRow): Promise<Array<Pick<ChatRow, "authorName" | "body">>> {
+  const parentId = card.threadParentId ?? card.id;
+  const rows = await db.select({ id: opsChatMessages.id, authorName: opsChatMessages.authorName, body: opsChatMessages.body })
+    .from(opsChatMessages).where(eq(opsChatMessages.threadParentId, parentId)).orderBy(asc(opsChatMessages.id)).limit(40);
+  const parent = card.threadParentId ? await db.select({ authorName: opsChatMessages.authorName, body: opsChatMessages.body })
+    .from(opsChatMessages).where(eq(opsChatMessages.id, parentId)).limit(1) : [];
+  return [...(Array.isArray(parent) ? parent : []), ...(Array.isArray(rows) ? rows : []).filter((row: { id: number; body: string }) => row.id !== card.id && row.body !== "On it…")];
+}
+
+/** One card: claim, wake the teammate, save how it went. Never throws. */
+export async function followThroughCard(db: Db, card: CardRow, deps: FollowThroughDeps): Promise<FollowThroughState | "taken" | "skipped"> {
+  const teammate = followThroughTeammate(card.quickAction);
+  if (!teammate) return "skipped";
+  const replyId = await claimCard(db, card, teammate);
+  if (!replyId) return "taken";
+  const channel = card.channel ?? COMMAND;
+  const threadParentId = card.threadParentId ?? card.id;
+  const refresh = () => { try { deps.broadcast("new_message", { channel, threadParentId }); } catch { /* screen refresh only */ } };
+  refresh();
+  const fail = async (reason: string) => {
+    console.warn(`[After the card] ${teammate.name} could not finish card ${card.id}: ${reason}`);
+    await finishCard(db, replyId, card, { state: "failed", text: "I couldn't finish this one, so it's waiting for a person.", summary: reason.slice(0, 200) }).catch(() => undefined);
+    refresh();
+    return "failed" as const;
+  };
+  try {
+    const client = deps.client();
+    if (!client) return await fail("no Claude key is set");
+    const system = await deps.system(teammate);
+    // The tools work as if the card's own author asked, in the card's thread: a timer or a call the teammate starts wakes
+    // them later in that thread (where their message is), not in the board's main chat.
+    const request: ChatRow = { ...card, id: replyId, threadParentId: card.threadParentId ?? card.id, quickAction: null, metadata: null, replyToId: null };
+    const base = await deps.tools(request, teammate);
+    const extra = deps.cardTools ? await deps.cardTools(card, teammate) : { definitions: [], run: async () => ({ output: { error: "Unknown tool." } }) };
+    let finished: { outcome: "handled" | "needs_you"; summary: string } | null = null;
+    const extraNames = new Set(extra.definitions.map((tool) => tool.name));
+    const runTool: MayaToolRunner = async (name, input) => {
+      if (name === "finish_card") {
+        const outcome = input.outcome === "handled" ? "handled" : "needs_you";
+        const summary = typeof input.summary === "string" ? input.summary.trim().slice(0, 300) : "";
+        finished = { outcome, summary };
+        return { output: { saved: true }, action: { tool: name, ok: true, summary: outcome === "handled" ? `Handled: ${summary}` : `Needs a person: ${summary}` } };
+      }
+      return extraNames.has(name) ? extra.run(name, input) : base.run(name, input);
+    };
+    const thread = await threadSoFar(db, card);
+    const context = deps.boardContext ? await deps.boardContext(card, teammate, [card]).catch(() => null) : null;
+    const note = followThroughNote(card, thread, teammate);
+    const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${note}` : note }];
+    const result = await runMayaTurn({ client, model: deps.model, system, tools: [...cardToolDefinitions(base.definitions), ...extra.definitions, FINISH_CARD_TOOL], conversation, runTool });
+    const after = async () => { try { await base.afterReply?.(); } catch (error) { console.error(`[After the card] ${teammate.name} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
+    if (!result.ok) { const failed = await fail(result.reason); await after(); return failed; }
+    const outcome = finished as { outcome: "handled" | "needs_you"; summary: string } | null;
+    const state: FollowThroughState = outcome?.outcome ?? "checked";
+    const timers = base.timers?.();
+    await finishCard(db, replyId, card, { state, text: result.text, summary: outcome?.summary ?? null, actions: result.actions, timers });
+    if (timers?.length && deps.armTimers) { try { deps.armTimers(replyId, timers); } catch { /* the minute check is the safety net */ } }
+    refresh();
+    await after();
+    console.info(`[After the card] ${teammate.name} ${state} card ${card.id} (${card.quickAction}) with ${result.actions.length} actions`);
+    return state;
+  } catch (error) {
+    return await fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** Cards this server is working on now (a teammate can take a minute or two; the next check doesn't wait for them). */
+const inFlight = new Set<number>();
+/** The every-minute check: starts the new cards waiting, a few at a time, and returns how many it started. The work runs
+ * in the background (each card is claimed first, so a card is never picked up twice). Never throws. */
+export async function followThroughNewCards(db: Db, deps: FollowThroughDeps, nowMs: number): Promise<number> {
+  try {
+    if (inFlight.size >= FOLLOW_THROUGH_BATCH) return 0;
+    if (!await deps.switchOn()) return 0;
+    const cards = (await cardsToFollowThrough(db, nowMs)).filter((card) => !inFlight.has(card.id)).slice(0, FOLLOW_THROUGH_BATCH - inFlight.size);
+    for (const card of cards) {
+      inFlight.add(card.id);
+      void followThroughCard(db, card, deps).catch(() => "failed" as const).finally(() => { inFlight.delete(card.id); });
+    }
+    return cards.length;
+  } catch (error) {
+    console.error("[After the card] check stopped:", error instanceof Error ? error.message : error);
+    return 0;
+  }
+}

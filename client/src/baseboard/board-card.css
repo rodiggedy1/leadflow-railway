@@ -164,3 +164,15 @@
 .bb-root .bcd-card button.bcd-link:disabled { color: var(--bcd-label); }
 .bb-root .bcd-card button.bcd-board { padding: 0 13px; border: 1px solid var(--bcd-border); background: #fff; color: var(--bcd-text); }
 .bb-root .bcd-card button.bcd-board.is-picked { background: #edf3ee; border-color: #b9d3c1; color: var(--bcd-green); }
+
+/* After the card (owner-approved 2026-12-22): how the AI teammate who picked up a card got on. */
+.bb-follow-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 8px 0 0; padding: 0; border: 0; background: none;
+  font: inherit; font-size: 14px; color: var(--bcd-label, #6b7280); text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+button.bb-follow-line { cursor: pointer; }
+button.bb-follow-line:hover b { text-decoration: underline; }
+.bb-follow-line > svg { width: 16px; height: 16px; flex: none; }
+.bb-follow-line .bcd-face { width: 20px; height: 20px; font-size: 9px; }
+.bb-follow-line b { font-weight: 600; color: var(--bcd-text, #111827); }
+.bb-follow-line.is-ok > svg { color: var(--bcd-green, #15803d); }
+.bb-follow-line.is-warn > svg, .bb-follow-line.is-warn b { color: var(--bcd-amber, #b45309); }
+.bb-follow-summary { min-width: 0; }

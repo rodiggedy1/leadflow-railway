@@ -89,6 +89,7 @@ import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
 import { CurrentBoard, boardPoster } from "@/baseboard/boardLead";
+import { FollowThroughCards, FollowThroughLine, followThroughByCard } from "@/baseboard/followThroughLine";
 import { AiSpark, COMMAND_AI_TEAM, MAYA_FAILED_ACTION, mentionOptions, type AiTeammate } from "@/baseboard/aiTeammates";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
 import { AgentCallResult, agentCallFromMetadata } from "@/baseboard/AgentCallResult";
@@ -1487,6 +1488,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     { enabled: isAuthenticated && selectedAgentPerformanceId !== null && selectedAgentPerformanceId > 0 && Boolean(selectedAgentPerformanceName), staleTime: 30_000, refetchInterval: 60_000 },
   );
   const rootMessages = useMemo(() => (channelMessages as ChannelMessage[]).filter((message) => !message.threadParentId), [channelMessages]);
+  // After the card (owner-approved 2026-12-22): how the AI teammate who picked up each card got on (from its thread).
+  const followThroughCards = useMemo(() => followThroughByCard(channelMessages as ChannelMessage[]), [channelMessages]);
   const roomRootMessages = useMemo(() => roomMessages.filter((message) => !message.threadParentId), [roomMessages]);
   const roomMessageIds = useMemo(() => new Set(roomRootMessages.map((message) => message.id)), [roomRootMessages]);
   const pendingRootMessages = useMemo(
@@ -2574,7 +2577,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const conversationStream = <>
               {jumpUnreadOpen && unreadSinceCount > 0 && <JumpToUnread count={unreadSinceCount} onJump={jumpToUnread} onDismiss={() => setJumpUnreadOpen(false)} label={layout === "board" ? awayLabel(unreadSinceCount) : undefined} />}
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
-                <CurrentBoard.Provider value={roomChannel}><BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CoveredConfirmations.Provider value={coveredConfirmationIds}><ConfirmationReplies.Provider value={confirmationThreads.replies}><CommandTimelineFeed messagesLoading={feedLoading || boardChatStillComing}renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={drawnTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} loadingCards={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} teamSmsConversations={teamSmsConversations} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></ConfirmationReplies.Provider></CoveredConfirmations.Provider></BoardConversationOpener.Provider></CurrentBoard.Provider>
+                <CurrentBoard.Provider value={roomChannel}><FollowThroughCards.Provider value={followThroughCards}><BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CoveredConfirmations.Provider value={coveredConfirmationIds}><ConfirmationReplies.Provider value={confirmationThreads.replies}><CommandTimelineFeed messagesLoading={feedLoading || boardChatStillComing}renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={drawnTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} loadingCards={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} teamSmsConversations={teamSmsConversations} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></ConfirmationReplies.Provider></CoveredConfirmations.Provider></BoardConversationOpener.Provider></FollowThroughCards.Provider></CurrentBoard.Provider>
               </div>
               {layout === "board" && <BoardScrollPill streamRef={messageStreamRef} />}
               {layout === "board" && boardNewBelow > 0 && <button type="button" className="ccc-live-new-command-message bb-board-new-below" onClick={showBoardNewBelow}><ChevronDown />{boardNewBelow === 1 ? "1 new message" : `${boardNewBelow} new messages`}</button>}
@@ -2806,7 +2809,7 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {
     const at = feedTime(message.ts);
     const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false) => <div id={`ccc-command-message-${message.id}`}>
-      <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>{card}</BoardDelivered></div>;
+      <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>{card}<FollowThroughLine cardId={message.id} onOpen={onThread} /></BoardDelivered></div>;
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
     if (message.quickAction === "payment_recovery") {
       // Card redesign (owner-approved 2026-12-18): Mabel's AI writes her line from the card; the new card frame below.

@@ -119,6 +119,27 @@ export async function fireDueAgentTimersLive(): Promise<number> {
   }
 }
 
+/** After the card (owner-approved 2026-12-22, ./followThrough): the every-minute check starts the AI teammate who covers
+ * each new card, with the card-only tools (portal reply, email reply, customer details). Never throws. */
+export async function followThroughLive(): Promise<number> {
+  try {
+    const live = await liveMayaDeps();
+    if (!live) return 0;
+    const [{ followThroughNewCards }, { createCardTools }, { refreshNativeOperations }] = await Promise.all([
+      import("./followThrough"), import("./followThroughTools"), import("../nativeOperationsRefresh")]);
+    const db = live.db;
+    return await followThroughNewCards(db, {
+      ...live.deps,
+      cardTools: (card, teammate) => createCardTools(db, card, teammate, {
+        refreshBooking: async (bookingId) => { await refreshNativeOperations({ bookingIds: [bookingId] }, "booking change", { upcomingOnly: true }); },
+      }),
+    }, Date.now());
+  } catch (error) {
+    console.error("[After the card] minute check stopped:", error instanceof Error ? error.message : error);
+    return 0;
+  }
+}
+
 /**
  * The morning update (owner-approved 2026-12-19, ./morning): the teammates with duties check them with the same AI call,
  * instructions and lookups as in their chat, post in their chat, and the update is spoken with ElevenLabs and stored like

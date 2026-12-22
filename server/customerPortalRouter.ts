@@ -21,6 +21,7 @@ import { CUSTOMER_PORTAL_LATE_RESCHEDULE_FEE_CENTS, formatCustomerPortalLateResc
 import { formatCustomerPortalExtrasEstimate, resolveCustomerPortalExtrasRequest } from "../shared/customerPortalExtrasRequest";
 import { isPastVisitDate, PAST_VISIT_MESSAGE } from "./pastVisitLock";
 import { broadcastOpsUpdate } from "./sseBroadcast";
+import { postPortalMessageCard } from "./customerPortalCard";
 
 const CS_OFFICE_SMS_NUMBER = "+12028885362";
 
@@ -159,16 +160,10 @@ export const customerPortalRouter = router({
       `Message: ${input.body}`,
     ].filter((line): line is string => Boolean(line)).join("\n");
     try {
-      await db.insert(opsChatMessages).values({
-        channel: "command",
-        cleanerJobId: null,
-        authorName: "Customer Portal",
-        authorRole: "system",
-        body: officeMessage,
-        quickAction: "customer_portal_message",
-        metadata: JSON.stringify({ leadflowJobId: job.id, customerName: job.customerName, customerPhone: account.customerPhone, jobDate: job.jobDate }),
-      });
-      broadcastOpsUpdate("new_message", { channel: "command" });
+      // One card per booking (owner-approved 2026-12-22, ./customerPortalCard): a further message within 24 hours goes under
+      // the booking's open card; an exact repeat adds nothing. The texts below are unchanged.
+      const posted = await postPortalMessageCard(db, { leadflowJobId: job.id, customerName: job.customerName, customerPhone: account.customerPhone, jobDate: job.jobDate, officeMessage, body: input.body });
+      broadcastOpsUpdate("new_message", posted.kind === "card" ? { channel: "command" } : { channel: "command", threadParentId: posted.cardId });
     } catch (error) {
       console.error("[CustomerPortalMessages] Command Chat office notice failed:", error);
     }

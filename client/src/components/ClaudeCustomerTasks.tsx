@@ -15,6 +15,7 @@ import "./claude-customer-tasks.css";
 import "./task-popup-light.css";
 import { useTaskPopupLook } from "./taskPopupLook";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
+import { FollowThroughLine } from "@/baseboard/followThroughLine";
 import { BoardCard, CardButton, CardLink, CardPanel, CardRows, DoneLine, GmailIcon, HasIt, TextBubbleIcon, NoLineYet } from "@/baseboard/BoardCard";
 import { BoardBookingChange } from "@/baseboard/BoardBookingChange";
 import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
@@ -552,6 +553,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       {bookingView && <BoardBookingChange task={task} view={bookingView} manual={manual} onEdit={open} />}
       {boardFoot}
     </BoardCard>
+    <FollowThroughLine cardId={task.id} />
   </BoardDelivered> : null;
   return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}${slim ? " cct-card-slim" : ""}${boardFeed ? " bb-task-delivered" : ""}`} {...look} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
     {boardCard ? boardCard

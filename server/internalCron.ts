@@ -584,6 +584,15 @@ export function startInternalCron(): void {
     } catch (err) {
       console.error("[InternalCron] AI teammate timers failed:", err);
     }
+    // After the card (owner-approved 2026-12-22, server/maya/followThrough.ts): the AI teammate who covers each new card
+    // picks it up and does the work. Follows the AI teammates' switch; each card is claimed first, so never twice.
+    try {
+      const { followThroughLive } = await import("./maya/live");
+      const started = await followThroughLive();
+      if (started > 0) console.log(`[InternalCron] AI teammates picked up new cards: ${started}`);
+    } catch (err) {
+      console.error("[InternalCron] AI teammate card pickup failed:", err);
+    }
   }, { timezone: "America/New_York" });
 
   // ── Ops Reminder fire: every minute ────────────────────────────────────────

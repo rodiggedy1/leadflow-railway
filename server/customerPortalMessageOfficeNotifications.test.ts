@@ -17,10 +17,13 @@ describe("customer portal message office notifications", () => {
     expect(reply).toContain('ne(leadflowJobs.bookingStatus, "missing_from_launch27")');
     expect(reply).toContain("db.insert(leadflowBookingMessages).values");
     expect(reply).toContain("const officeMessage");
-    expect(reply).toContain('channel: "command"');
-    expect(reply).toContain('authorName: "Customer Portal"');
-    expect(reply).toContain('quickAction: "customer_portal_message"');
-    expect(reply).toContain('broadcastOpsUpdate("new_message", { channel: "command" })');
+    // One card per booking (owner-approved 2026-12-22): the Command Chat card is posted by server/customerPortalCard.ts with
+    // the same channel, author and kind; a later message within 24 hours goes under the booking's open card.
+    expect(reply).toContain("postPortalMessageCard(db, { leadflowJobId: job.id, customerName: job.customerName, customerPhone: account.customerPhone, jobDate: job.jobDate, officeMessage, body: input.body })");
+    expect(reply).toContain('broadcastOpsUpdate("new_message", posted.kind === "card" ? { channel: "command" } : { channel: "command", threadParentId: posted.cardId })');
+    const card = await readFile(path.resolve(root, "server/customerPortalCard.ts"), "utf8");
+    expect(card).toContain('channel: "command", cleanerJobId: null, authorName: "Customer Portal", authorRole: "system", body: input.officeMessage');
+    expect(card).toContain('export const PORTAL_MESSAGE_ACTION = "customer_portal_message"');
     expect(reply).toContain("sendSms({ to: CS_OFFICE_SMS_NUMBER, content: officeMessage })");
     expect(reply).toContain("sendSms({ to: cleaner.phone, content })");
     expect(reply).not.toContain("db.update(leadflowJobs)");
