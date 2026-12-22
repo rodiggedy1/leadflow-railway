@@ -449,24 +449,6 @@ export async function routeFeed(db: any, input: { messageIds: readonly number[];
   return { refs };
 }
 
-/**
- * Texts on the boards (owner-approved 2026-12-22): which board each text conversation shows on right now, for the texts
- * dock's "This board" switch. Read-only: unlike routeFeed it never saves a first board, opens an escalation or queues
- * sorting. Answers by the last ten phone digits; a number with no saved board (and no cleaning today) answers null.
- */
-export async function boardsForPhones(db: any, phones: readonly string[], now = Date.now()): Promise<Record<string, string | null>> {
-  const keys = Array.from(new Set(phones.map((phone) => phoneKey(phone)).filter((key): key is string => Boolean(key)))).slice(0, 400);
-  if (!keys.length) return {};
-  const [rows, today] = await Promise.all([loadRows(db, keys), loadToday(db, now)]);
-  const boards: Record<string, string | null> = {};
-  for (const key of keys) {
-    const row = rows.get(key) ?? null;
-    const sameDay = today.sameDay.has(key);
-    boards[key.slice(-10)] = row || sameDay ? displayBoard(row, sameDay, "schedule") : null;
-  }
-  return boards;
-}
-
 async function openEscalation(db: any, key: string, escalation: { atMs: number; by: string; reason: string | null }, now: number) {
   await db.execute(sql`UPDATE conversation_boards SET escalatedAtMs = ${escalation.atMs}, escalatedBy = ${clip(escalation.by, 64)},
     escalationReason = ${clip(escalation.reason, 255)}, resolvedAtMs = NULL, resolvedBy = NULL, updatedAtMs = ${now}

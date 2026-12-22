@@ -139,13 +139,15 @@ function openTaskConversation(task: CustomerTask) {
 
 /** `aside` is an optional full-height pane to the right of the page (the Inbox conversation view). */
 /** `activeBoard` highlights a board in the sidebar (the MIB Command board page); `active` is null there. */
-export function BbShell({ active, activeBoard, children, aside: pageAside, utilitySearch, onOpenTasks, tasksOpen }: {
+export function BbShell({ active, activeBoard, children, aside: pageAside, utilitySearch, utilityStart, onOpenTasks, tasksOpen }: {
   active: BbNavKey | null; activeBoard?: string; children: ReactNode; aside?: ReactNode;
   /** The boards run their own tasks panel (it shares the board's task list and team tags). Every other page leaves these
    *  out and the shell opens the same panel itself (owner, 2026-12-19: "click on tasks from any page"). */
   onOpenTasks?: () => void; tasksOpen?: boolean;
   /** A page's own search icon in place of the customer search (the board searches its messages). */
   utilitySearch?: ReactNode;
+  /** Shown at the left end of the top bar (the boards' texts search bar, owner-approved 2026-12-22). */
+  utilityStart?: ReactNode;
 }) {
   const [narrow, setNarrow] = useState(readNarrow);
   const [boardsOpen, setBoardsOpenState] = useState(() => boardsListOpen);
@@ -337,6 +339,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, utili
           {/* Owner, 2026-12-18: "top icons should just be notifications, search, phone, team availability, and tasks";
               Customers and Tasks are also in the left menu. Owner, 2026-12-19: the same top bar on every page, as on
               Command Chat: AI Calls, team availability, the Tasks button (opens the tasks panel), search, notifications. */}
+          {utilityStart}
           <UtilityCallsAndAvailability />
           {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
           {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} /> : null}

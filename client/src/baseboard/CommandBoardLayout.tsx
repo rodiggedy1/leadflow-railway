@@ -12,7 +12,7 @@ import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
 import { boardRoom, boardTeam } from "./boardRoom";
 import { BoardTasksPanel } from "./BoardTasksPanel";
-import { useBoardTexts } from "./BoardTexts";
+import { TextsSearchBar } from "./BoardTexts";
 import type { BoardTextConversation } from "./boardTextsModel";
 import "./baseboard-leads-text.css";
 import "./baseboard-board.css";
@@ -42,19 +42,14 @@ type Props = {
   onAskTeammate?: (name: string) => void;
   /** Team text numbers (last ten digits → team name), so the tasks panel marks a cleaning team's task with its portrait and Team tag. */
   teamPhones?: ReadonlyMap<string, string>;
-  /** Texts on the boards (owner-approved 2026-12-22): Command Chat's text list, and opening one in its existing reply drawer. */
+  /** Texts search bar in the top bar (owner-approved 2026-12-22): Command Chat's text list, and opening one in its
+   *  existing reply drawer. */
   texts?: {
     conversations: readonly BoardTextConversation[];
     onOpen: (conversation: BoardTextConversation) => void;
     portraitFor: (name: string) => string;
-    /** A reply drawer (or another pop-up) is open on the right. */
-    drawerOpen: boolean;
   };
 };
-
-const NO_TEXTS: readonly BoardTextConversation[] = [];
-const NO_PORTRAIT = () => "";
-const NO_OPEN = () => {};
 
 const NO_TEAMS: ReadonlyMap<string, string> = new Map();
 
@@ -115,18 +110,18 @@ function BoardBody(props: Props) {
   const closeTasks = useCallback(() => setTasksOpen(false), []);
   const toggleTasks = useCallback(() => setTasksOpen((value) => !value), []);
   const teams = props.teamPhones ?? NO_TEAMS;
-  // Texts on the boards: waiting strip under the title, texts dock on the right edge (T) and quick find (⌘K / Ctrl K).
-  const texts = useBoardTexts({
-    conversations: props.texts?.conversations ?? NO_TEXTS, boardKey: room?.key ?? "command", onOpen: props.texts?.onOpen ?? NO_OPEN,
-    portraitFor: props.texts?.portraitFor ?? NO_PORTRAIT, edgeHidden: tasksOpen || hasSidePanel || Boolean(props.texts?.drawerOpen),
-  });
+  // Owner, 2026-12-22 ("Approve search bar"): a texts search bar on the left of the top bar; picking a text opens the
+  // existing reply drawer. It sits beside this board's message search (the search icon), which is unchanged.
+  const textsSearch = props.texts
+    ? <TextsSearchBar conversations={props.texts.conversations} onOpen={props.texts.onOpen} portraitFor={props.texts.portraitFor} />
+    : null;
   return (
     <>
       {/* Owner, 2026-12-18 ("let's fix the header"): AI Calls and team availability are in the top bar (every page's, since
           2026-12-19), whose search icon
           opens this board's message search; the numbers row, desktop-alerts switch, Alerts button and Tasks tab are not
           shown. Tasks open in the panel beside the board (top-bar Tasks button); the Tasks page stays in the left menu. */}
-      <BbShell active={null} activeBoard={room?.key ?? "command"} utilitySearch={props.utilitySearch}
+      <BbShell active={null} activeBoard={room?.key ?? "command"} utilitySearch={props.utilitySearch} utilityStart={textsSearch}
         onOpenTasks={toggleTasks} tasksOpen={tasksOpen} aside={tasksOpen ? (
         <BoardTasksPanel onClose={closeTasks} teams={teams} />
       ) : props.sidePanel ? (
@@ -162,7 +157,6 @@ function BoardBody(props: Props) {
             </header>
           )}
           {/* Only a person's performance (opened by clicking a face) shows here; the other numbers are hidden in CSS. */}
-          {props.texts ? texts.strip : null}
           <div className="bb-board-metrics ccc-reference-chat-header">{props.headerMetrics}</div>
           {/* No "Conversation" row or line under the header (owner, 2026-12-19: "we really don't need that line and
               conversation we can use up more of that space for scroll"). Jump to unread floats over the top of the
@@ -184,7 +178,6 @@ function BoardBody(props: Props) {
         </div>,
         document.body,
       )}
-      {props.texts ? createPortal(<div className="bb-root bb-texts-layer">{texts.layer}</div>, document.body) : null}
     </>
   );
 }

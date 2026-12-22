@@ -1,5 +1,6 @@
-// Texts on the boards (owner-approved 2026-12-22, "Approve board texts"): the rules behind the waiting strip, the texts
-// dock and quick find. Display only: nothing here sends a text, saves anything or changes a conversation.
+// Texts search bar on the boards (owner-approved 2026-12-22, "Approve search bar"; the waiting strip, texts tab and ⌘K
+// pop-up were dropped at the owner's request). The rules behind the list. Display only: nothing here sends a text, saves
+// anything or changes a conversation.
 
 /** The fields the boards read from a Command Chat text conversation (commandCenter.listCommandChatInbox). */
 export type BoardTextConversation = {
@@ -15,17 +16,10 @@ export type BoardTextConversation = {
   teamName?: string | null;
 };
 
-export type TextsTab = "waiting" | "team" | "all";
-export type TextsScope = "board" | "all";
-export type WaitTone = "fresh" | "amber" | "red";
-export type StripMode = "waiting" | "caught-up" | "quiet";
-
-/** The strip only shows people waiting from the last day; older ones stay in the dock's Waiting list. */
-export const STRIP_WINDOW_MS = 24 * 60 * 60_000;
-export const AMBER_AFTER_MS = 5 * 60_000;
-export const RED_AFTER_MS = 15 * 60_000;
-/** How long "All caught up" is spelled out before it fades to a small check. */
-export const CAUGHT_UP_SHOW_MS = 6_000;
+/** The status pill turns red after this long waiting. */
+export const LATE_AFTER_MS = 15 * 60_000;
+/** How many texts the list shows before anything is typed (everyone waiting is always shown). */
+export const RECENT_LIMIT = 30;
 
 export function textTime(conversation: Pick<BoardTextConversation, "lastMsgTs" | "lastMessageTs">): number {
   return conversation.lastMsgTs ?? conversation.lastMessageTs ?? 0;
@@ -40,16 +34,20 @@ export function textPreview(conversation: Pick<BoardTextConversation, "aiSummary
   return conversation.aiSummary?.trim() || conversation.lastMessageText?.trim() || "No message preview available.";
 }
 
-/** A customer is waiting on us when they texted last (the same blue dot as the old Command Chat list). Team texts are
- *  shown in their own Team tab, not as waiting customers. */
+/** A customer is waiting on us when they texted last (the same blue dot as the old Command Chat list). Team texts get a
+ *  Team tag instead. */
 export function isWaiting(conversation: Pick<BoardTextConversation, "hasUnanswered" | "personType">): boolean {
   return conversation.hasUnanswered && conversation.personType !== "team";
 }
 
-export function waitTone(waitedMs: number): WaitTone {
-  if (waitedMs >= RED_AFTER_MS) return "red";
-  if (waitedMs >= AMBER_AFTER_MS) return "amber";
-  return "fresh";
+export type TextStatus = { kind: "waiting" | "late"; label: string } | { kind: "replied"; label: "Replied" } | null;
+
+/** The pill under each row: "Waiting 8m" (red from 15 minutes), "Replied", or nothing for team texts. */
+export function textStatus(conversation: BoardTextConversation, now: number): TextStatus {
+  if (conversation.personType === "team") return null;
+  if (!conversation.hasUnanswered) return { kind: "replied", label: "Replied" };
+  const waited = Math.max(0, now - textTime(conversation));
+  return { kind: waited >= LATE_AFTER_MS ? "late" : "waiting", label: `Waiting ${waitLabel(waited)}` };
 }
 
 /** Short wait label: "now", "4m", "1h 5m", "2d". */
@@ -62,15 +60,15 @@ export function waitLabel(waitedMs: number): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
-/** "just now", "4 min ago", "2 hr ago", "yesterday", "3 days ago". */
-export function agoLabel(ms: number): string {
+/** Time on the right of a row: "now", "8 min", "2 h", "1 day", "9 days". */
+export function timeLabel(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
+  if (hours < 24) return `${hours} h`;
   const days = Math.floor(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
+  return days === 1 ? "1 day" : `${days} days`;
 }
 
 const digits = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "");
@@ -102,72 +100,23 @@ export function highlightParts(text: string, query: string): [string, string, st
   return [text.slice(0, at), text.slice(at, at + words.length), text.slice(at + words.length)];
 }
 
-/** Which board each conversation is on (opsChat.textBoards), by its last ten phone digits. Missing = unknown. */
-export type BoardOf = Readonly<Record<string, string | null>>;
-
-/** Keeps conversations on this board, or all of them. With no board answer yet, "This board" shows nothing rather
- *  than guessing. */
-export function inScope(conversation: BoardTextConversation, scope: TextsScope, boardKey: string, boards: BoardOf | null): boolean {
-  if (scope === "all") return true;
-  const ten = phoneTen(conversation.leadPhone);
-  return Boolean(ten && boards && boards[ten] === boardKey);
+/** The list under the search bar: customers waiting on us first (longest wait first), then everything else newest first.
+ *  With nothing typed, everyone waiting plus the newest texts up to RECENT_LIMIT. */
+export function searchTexts(conversations: readonly BoardTextConversation[], query: string): BoardTextConversation[] {
+  const matching = conversations.filter((conversation) => matchesText(conversation, query));
+  const waiting = matching.filter(isWaiting).sort((left, right) => textTime(left) - textTime(right));
+  const rest = matching.filter((conversation) => !isWaiting(conversation)).sort((left, right) => textTime(right) - textTime(left));
+  return query.trim() ? [...waiting, ...rest] : [...waiting, ...rest.slice(0, Math.max(0, RECENT_LIMIT - waiting.length))];
 }
 
-export type TextsGroups = { waiting: BoardTextConversation[]; team: BoardTextConversation[]; all: BoardTextConversation[] };
-
-/** Waiting (longest wait first), Team and All (newest first). */
-export function groupTexts(conversations: readonly BoardTextConversation[]): TextsGroups {
-  const all = [...conversations].sort((left, right) => textTime(right) - textTime(left));
-  return {
-    waiting: all.filter(isWaiting).sort((left, right) => textTime(left) - textTime(right)),
-    team: all.filter((conversation) => conversation.personType === "team"),
-    all,
-  };
-}
-
-/** The strip's people: waiting within the last day, longest wait first. */
-export function stripPeople(conversations: readonly BoardTextConversation[], now: number): BoardTextConversation[] {
-  return groupTexts(conversations).waiting.filter((conversation) => now - textTime(conversation) <= STRIP_WINDOW_MS);
-}
-
-/** Newest moment a conversation was answered or handled (the last conversation that is not waiting). */
-export function lastReplyAt(conversations: readonly BoardTextConversation[]): number | null {
-  let newest = 0;
-  for (const conversation of conversations) if (!conversation.hasUnanswered) newest = Math.max(newest, textTime(conversation));
-  return newest || null;
-}
-
-/** Full strip while someone waits; "All caught up" spelled out for a few seconds after the last one is answered (or on
- *  arrival); then just a quiet check. */
-export function stripMode(waitingCount: number, caughtUpSinceMs: number | null, now: number): StripMode {
-  if (waitingCount > 0) return "waiting";
-  if (caughtUpSinceMs !== null && now - caughtUpSinceMs < CAUGHT_UP_SHOW_MS) return "caught-up";
-  return "quiet";
-}
-
-/** Ids that are waiting now but were not a moment ago (each gets one soft pulse). */
-export function newlyWaiting(before: ReadonlySet<number> | null, now: readonly BoardTextConversation[]): number[] {
-  if (!before) return [];
-  return now.filter((conversation) => !before.has(conversation.id)).map((conversation) => conversation.id);
-}
-
-/** A key press that should open the dock (T) — never while typing, and never with a modifier. */
-export function isDockKey(event: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean }, typing: boolean): boolean {
-  return !typing && !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === "t" || event.key === "T");
-}
-
-/** ⌘K / Ctrl K opens quick find. */
-export function isFindKey(event: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean {
-  return (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && (event.key === "k" || event.key === "K");
-}
-
-/** A result from the deeper search of past texts (leads.searchCsInbox), shaped for the reply drawer when the person is not
- *  in the loaded list (for example a resolved conversation). */
+/** A result from the search of past texts (leads.searchCsInbox, the old inbox's search). */
 export type DeepSearchRow = {
   id: number; leadPhone: string | null; leadName: string | null; lastMessageText: string | null; lastMessageTs: number | null;
   leadSource: string | null; csQueue: string | null;
 };
 
+/** Shapes a past-text result for the reply drawer when the person is not in the loaded list (for example a resolved
+ *  conversation). */
 export function deepResultConversation(row: DeepSearchRow) {
   return {
     id: row.id, leadName: row.leadName, leadPhone: row.leadPhone, leadSource: row.leadSource, lastMessageText: row.lastMessageText,
@@ -175,4 +124,21 @@ export function deepResultConversation(row: DeepSearchRow) {
     personType: (row.csQueue === "Teams" ? "team" : "customer") as "team" | "customer", teamName: null, lastInboundPhoneNumberId: null,
     receivedAt: row.lastMessageTs ?? 0, calledAt: null,
   };
+}
+
+/** "Found in past texts": people from the past-text search who are not already in the list. Someone in the loaded list
+ *  (but not shown) opens with their loaded conversation. One row per phone number. */
+export function pastTextResults(
+  shown: readonly BoardTextConversation[], loaded: readonly BoardTextConversation[], rows: readonly DeepSearchRow[],
+): BoardTextConversation[] {
+  const seen = new Set(shown.map((conversation) => phoneTen(conversation.leadPhone)).filter(Boolean));
+  const known = new Map(loaded.map((conversation) => [phoneTen(conversation.leadPhone), conversation] as const));
+  const found: BoardTextConversation[] = [];
+  for (const row of rows) {
+    const ten = phoneTen(row.leadPhone);
+    if (!ten || seen.has(ten)) continue;
+    seen.add(ten);
+    found.push(known.get(ten) ?? deepResultConversation(row));
+  }
+  return found;
 }

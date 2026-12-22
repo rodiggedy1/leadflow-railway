@@ -2152,8 +2152,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     setSelectedSmsConversation(conversation);
   }, [showNotice, smsInbox]);
 
-  // Texts on the boards (owner-approved 2026-12-22): a text picked from the waiting strip, the texts dock or quick find opens
-  // in the same reply drawer as a row of the SMS list above (same send, same AI draft, same AI pause).
+  // Texts search bar on the boards (owner-approved 2026-12-22): a text picked there opens in the same reply drawer as a row
+  // of the SMS list above (same send, same AI draft, same AI pause).
   const openSmsFromBoardTexts = useCallback((conversation: BoardTextConversation) => {
     setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null);
     setSelectedSmsConversation(conversation as SmsInboxConversation);
@@ -2633,7 +2633,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     headerMetrics={headerMetrics} utilitySearch={boardSearch} presenceFaces={presenceFaces} onAskTeammate={(name) => setAiMentionRequest({ name, at: Date.now() })} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
     unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} teamPhones={teamPhones}
-    texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor, drawerOpen: Boolean(selectedSmsConversation || selectedLeadDetail || selectedEmailThreadId) }} /></BoardPeople.Provider>;
+    texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor }} /></BoardPeople.Provider>;
 
   return (
     <ClaudeCustomerTasksProvider callerId={String(agentMe.id)} onOpenConversation={openSmsDrawerFromTask}>

@@ -388,15 +388,6 @@ export const opsChatRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
       return boardRouting.routeFeed(db, input);
     }),
-  // Texts on the boards (owner-approved 2026-12-22): which board each text conversation is on, for the texts dock's
-  // "This board" switch. Read-only: reads the saved board choices and today's cleanings; saves nothing.
-  textBoards: opsChatProcedure
-    .input(z.object({ phones: z.array(z.string().max(40)).max(400) }))
-    .query(async ({ input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
-      return { boards: await boardRouting.boardsForPhones(db, input.phones) };
-    }),
   // Maya's line (owner, 2026-12-18): a small AI writes the line above each board task card. It never changes a task or sends
   // anything; null while the line is being written. Written once and saved in board_agent_lines (owner-approved 2026-12-19).
   boardAgentLine: opsChatProcedure
