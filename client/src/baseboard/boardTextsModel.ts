@@ -100,13 +100,16 @@ export function highlightParts(text: string, query: string): [string, string, st
   return [text.slice(0, at), text.slice(at, at + words.length), text.slice(at + words.length)];
 }
 
-/** The list under the search bar: customers waiting on us first (longest wait first), then everything else newest first.
- *  With nothing typed, everyone waiting plus the newest texts up to RECENT_LIMIT. */
+/** The list under the search bar, newest first (owner-approved 2026-12-22: waiting-first put months-old texts on top).
+ *  The same people as before: with nothing typed, everyone waiting plus the newest texts up to RECENT_LIMIT; anyone
+ *  waiting keeps their Waiting tag. */
 export function searchTexts(conversations: readonly BoardTextConversation[], query: string): BoardTextConversation[] {
   const matching = conversations.filter((conversation) => matchesText(conversation, query));
-  const waiting = matching.filter(isWaiting).sort((left, right) => textTime(left) - textTime(right));
-  const rest = matching.filter((conversation) => !isWaiting(conversation)).sort((left, right) => textTime(right) - textTime(left));
-  return query.trim() ? [...waiting, ...rest] : [...waiting, ...rest.slice(0, Math.max(0, RECENT_LIMIT - waiting.length))];
+  const newest = (left: BoardTextConversation, right: BoardTextConversation) => textTime(right) - textTime(left);
+  if (query.trim()) return [...matching].sort(newest);
+  const waiting = matching.filter(isWaiting);
+  const rest = matching.filter((conversation) => !isWaiting(conversation)).sort(newest);
+  return [...waiting, ...rest.slice(0, Math.max(0, RECENT_LIMIT - waiting.length))].sort(newest);
 }
 
 /** A result from the search of past texts (leads.searchCsInbox, the old inbox's search). */

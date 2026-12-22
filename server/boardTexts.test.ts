@@ -47,9 +47,12 @@ describe("status pill", () => {
 });
 
 describe("the list", () => {
-  it("with nothing typed: everyone waiting first (longest wait first), then the newest texts, capped", () => {
+  it("with nothing typed: newest first (owner-approved 2026-12-22), everyone waiting kept, then the newest texts, capped", () => {
     const list = [convo(2, { hasUnanswered: true }), convo(9, { hasUnanswered: true }), convo(4, { personType: "team", teamName: "Team Rosa" }), convo(1)];
-    expect(searchTexts(list, "").map((c) => c.id)).toEqual([9, 2, 1, 4]);
+    expect(searchTexts(list, "").map((c) => c.id)).toEqual([1, 2, 4, 9]);
+    // A months-old text still marked waiting no longer jumps above today's texts; it keeps its place by time.
+    const old = convo(500, { hasUnanswered: true });
+    expect(searchTexts([old, convo(1), convo(3)], "").map((c) => c.id)).toEqual([1, 3, 500]);
     const many = Array.from({ length: 60 }, (_, i) => convo(i + 1));
     expect(searchTexts(many, "")).toHaveLength(RECENT_LIMIT);
     const waitingMany = Array.from({ length: 40 }, (_, i) => convo(i + 1, { hasUnanswered: true }));
