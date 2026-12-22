@@ -31,7 +31,8 @@ describe("the meeting's notes to the voices are never spoken", () => {
   it("in the call's requests, every note goes out with nothing to say; only real answers are left to the voice", () => {
     expect(ANSWER).toContain("results.push(spokenAs(call.id, MEETING_ENDED, MEETING_ENDED))");
     expect(ANSWER).toContain("results.push(spokenAs(call.id, NOT_THIS_CALL))");
-    expect(ANSWER).toContain("results.push(spokenAs(call.id, MOVE_DONE))");
+    // All live (owner-approved 2026-12-22): a move gives the turn (./maya/meeting moveResult, tested in meetingAllLive).
+    expect(ANSWER).toContain("results.push(moveResult(pass, member.key, call, floor))");
     expect(ANSWER).toContain("results.push(passResult(call.id, passToTeammate(");
     expect(ANSWER).toContain("results.push(spokenAs(call.id, checked.result))");
     expect(ANSWER).toContain('spokenAs(call.id, said ? answer : sayItYourselfText(member), said ? "" : MEETING_DO_LINE)');
@@ -47,8 +48,8 @@ describe("the meeting's notes to the voices are never spoken", () => {
     expect(FLOOR).not.toContain("just said this to you");
   });
 
-  it("the voices' own rules are unchanged (the prompt still tells them to say nothing after a move)", () => {
-    expect(MEETING).toContain("call ${MEETING_MOVE_TOOL_NAME} and say nothing at all: the recording plays by itself.");
+  it("the voices still say nothing else after a move: the meeting gives the turn (all live, owner-approved 2026-12-22)", () => {
+    expect(MEETING).toContain("call ${MEETING_MOVE_TOOL_NAME} and say nothing else: the meeting gives the turn, and tells you if it's yours.");
   });
 });
 
@@ -67,7 +68,7 @@ describe("the teammate whose turn it is never looks like standby", () => {
     expect(meetingTileState({ ...base, speaking: "leela" })).toBe("idle");
   });
   it("the screen follows the call: whose turn, checking until the answer or their voice, and a dropped call is said", () => {
-    expect(HOOK).toContain("if (!moves.length) { latest.current.hold(); setChecking(true); return; }");
+    expect(HOOK).toContain("if (!meetingMovesIn(message, latest.current.members).length) setChecking(true);");
     expect(HOOK).toContain('if (message.type === "tool-calls-result") { setChecking(false); return; }');
     expect(HOOK).toContain('if (typeof to === "string" && byName(to)) setAnswering(to);');
     expect(HOOK).toContain('toast.message("The live call ended. Press Mic to talk again.")');

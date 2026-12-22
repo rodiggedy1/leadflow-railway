@@ -1,6 +1,5 @@
-// Morning meeting, no echo + tags on the photo (owner-approved 2026-12-22): while a saved recording plays out loud, the
-// live voice is muted, so a teammate can't say their update over their own recording; interrupting still works (the
-// recording pauses and the voice speaks again at once). The voices are also told never to give their update themselves.
+// Morning meeting, no echo + tags on the photo (owner-approved 2026-12-22). Since the all-live change (owner-approved
+// 2026-12-22) the meeting plays no recordings, so there is nothing to echo: the voices give their updates themselves.
 // The Listening / Checking / Speaking / Standing by tag sits on the bottom edge of the photo, not beside the name.
 // Offline; invented teammates.
 import { readFileSync } from "node:fs";
@@ -23,30 +22,31 @@ const agents = [
   { key: "outbound-sales:Diego", name: "Diego", role: "Payroll", channel: "outbound-sales", report: report("Diego"), messageId: 42 },
 ];
 
-describe("no echo while a saved recording plays", () => {
-  it("every voice is told never to give its update itself, and still answers questions about it", () => {
+// All live (owner-approved 2026-12-22, "why cant it all be live?"): there are no recordings in the meeting any more, so
+// nothing can echo. The voices give their updates themselves, and there is nothing left to mute or pause.
+describe("no echo: the meeting plays no recordings (all live)", () => {
+  it("every voice gives its update itself, live, when it's its turn (no recording rules left)", () => {
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
     const squad = buildMeetingSquad(pass, "https://example.test") as any;
     for (const member of squad.members) {
       const prompt: string = member.assistant.model.messages[0].content;
-      expect(prompt).toContain("- Never give or read out your morning update yourself: the recording of it is played in the meeting. If Jo Park asks about it, answer the question.");
-      // Unchanged: they still know their update, and still ignore the recordings playing in the room.
+      expect(prompt).not.toContain("Never give or read out your morning update yourself");
+      expect(prompt).not.toMatch(/recording/i);
+      expect(prompt).toContain("give your morning update yourself, live");
+      expect(prompt).toContain("Keep every name, number, amount, date and time exactly as in your update.");
+      // Unchanged: they still know their update.
       expect(prompt).toContain("This morning you gave this update:");
-      expect(prompt).toContain("The team's recorded morning updates may be playing in the room.");
     }
   });
 
-  it("the live voice is muted exactly while a recording plays out loud (playing and not paused), with the call on", () => {
-    expect(HOME).toContain("recordingPlaying: Boolean(voice.activeUpdate) && !voice.voicePaused,");
-    expect(HOOK).toContain("useMeetingTalk({ members, current, recordingPlaying = false, onLine, hold, onCommand }");
-    expect(HOOK).toContain('useEffect(() => { if (status === "on") setMuted(recordingPlaying); }, [recordingPlaying, status]);');
+  it("the live voice is never muted and nothing is paused or resumed by the meeting", () => {
+    expect(HOOK).toContain("useMeetingTalk({ members, first = null, opening = null, onLine }");
+    expect(HOOK).not.toMatch(/mute-assistant|unmute-assistant|setMuted|recordingPlaying|\.hold\(|onCommand/);
+    expect(HOME).not.toMatch(/recordingPlaying|voice\.hold\(\)|voice\.carryOn\(\)|onCommand|talk\.started/);
   });
 
-  it("interrupting still works: you talking pauses the recording and unmutes the voice (unchanged)", () => {
-    expect(HOOK).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
-    // The pause makes recordingPlaying false, so the new rule agrees: the voice stays unmuted to answer.
-    expect(HOME).toContain("const hold = () => {");
-    expect(HOME).toMatch(/const hold = \(\) => \{[\s\S]*?setPaused\(true\);/);
+  it("opening the meeting stops any update playing on Home and starts the live call", () => {
+    expect(HOME).toMatch(/voice\.stopAll\(\);\s*setMeeting\(startMeeting\(Date\.now\(\), \[\]\)\);\s*void talk\.start\(\);/);
   });
 });
 
@@ -77,7 +77,6 @@ describe("the tag sits on the bottom edge of the photo", () => {
 
 // "Sorry, an unexpected error occurred" said as each update started (owner, 2026-12-22; fix owner-approved 2026-12-22):
 // the hand-over ends the AI's move request, Vapi counts that as failed and, with no failure message, says its own line.
-// And a new voice on the call starts unmuted, so it was heard over the recording.
 describe("nothing said when a hand-over cuts a request off", () => {
   const squad = () => buildMeetingSquad(createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW), "https://example.test") as any;
   const tool = (member: any, name: string) => member.assistant.model.tools.find((one: any) => one.function?.name === name);
@@ -92,7 +91,7 @@ describe("nothing said when a hand-over cuts a request off", () => {
     }
   });
 
-  it("a new voice handed the call while a recording plays is muted again at once", () => {
-    expect(HOOK).toMatch(/message\.type === "assistant\.started"\) \{\s*\/\/[^\n]*\n[^\n]*\n\s*if \(muted\.current\) control\(call, \{ type: "control", control: "mute-assistant" \}\);/);
+  it("a new voice handed the call just takes the turn (nothing to mute: no recordings)", () => {
+    expect(HOOK).toMatch(/message\.type === "assistant\.started"\) \{\s*const to = message\.newAssistant\?\.name;/);
   });
 });
