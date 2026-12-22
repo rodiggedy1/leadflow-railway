@@ -125,13 +125,15 @@ function settle(state: MeetingCallState, confirmed: boolean): void {
   for (const waiter of waiting) waiter.done(confirmed && waiter.seq === state.floor.seq);
 }
 
-/** Told to the new holder once the handover is confirmed: what the person said, so they don't have to repeat it. */
-export function carryNote(person: string, words: string): string {
-  return `${person} just said this to you: "${words}". Reply to it now, following your rules.`;
+/** Given to the new holder once the handover is confirmed: what the person said, so they don't have to repeat it.
+ *  As the person's own words (owner-approved 2026-12-22: "i can hear their instructions to themselves"): a note about
+ *  them could be read out; their words are simply answered. */
+export function carryMessage(words: string): { role: "user"; content: string } {
+  return { role: "user", content: words };
 }
 
 async function giveCarry(pass: MeetingPass, words: string, deps: FloorDeps): Promise<void> {
-  const sent = await command(pass, { type: "add-message", message: { role: "system", content: carryNote(pass.person, words) }, triggerResponseEnabled: true }, deps);
+  const sent = await command(pass, { type: "add-message", message: carryMessage(words), triggerResponseEnabled: true }, deps);
   if (!sent.ok) console.warn(`[Meeting] couldn't give the waiting words to the floor holder (${sent.status}): ${sent.error.slice(0, 200)}`);
 }
 

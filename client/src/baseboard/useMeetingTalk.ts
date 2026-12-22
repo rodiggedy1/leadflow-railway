@@ -44,6 +44,10 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   const [status, setStatus] = useState<"off" | "connecting" | "on">("off");
   const [speaking, setSpeaking] = useState<string | null>(null);
   const [asking, setAsking] = useState(0);
+  // Whose turn it is on the live call, and whether they're checking something (owner-approved 2026-12-22): the tile shows
+  // "Listening" or "Checking…" so they never look like they've gone back to standby.
+  const [floor, setFloor] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   const vapi = useRef<VapiLike | null>(null);
   const pass = useRef<string | null>(null);
   /** The pass the screen's live cards follow (the latest one). */
@@ -60,6 +64,8 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   latest.current = { members, onLine, hold, onCommand };
 
   const byName = (name: string | undefined) => latest.current.members.find((member) => member.name === name) ?? null;
+  /** Checking clears when the answer comes back, they start talking, the turn moves on or the call ends. */
+  const setAnswering = (name: string | null) => { answering.current = name; setFloor(byName(name ?? undefined)?.key ?? null); setChecking(false); };
   const agentKeys = (first: string | null) => meetingOrder(latest.current.members.map((member) => member.key), first).map(meetingAgentKey);
   const control = (call: VapiLike | null, message: unknown) => { if (call) { try { call.send(message); } catch { /* call ending */ } } };
   const setMuted = (value: boolean) => {
@@ -83,6 +89,8 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
     muted.current = false;
     setStatus("off");
     setSpeaking(null);
+    setFloor(null);
+    setChecking(false);
     if (call) { try { call.stop(); } catch { /* already ended */ } }
   };
 
@@ -99,13 +107,15 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
       const { default: Vapi } = await import("@vapi-ai/web");
       const call = new Vapi(started.live.publicKey) as unknown as VapiLike;
       vapi.current = call;
-      answering.current = started.members[0]?.name ?? null;
+      setAnswering(started.members[0]?.name ?? null);
       call.on("call-start", () => { if (vapi.current === call) setStatus("on"); });
-      call.on("call-end", () => { if (vapi.current === call) stopCall(); });
+      // Ended by the call itself (not by Mic or End): say so, so a silent screen is never mistaken for listening.
+      call.on("call-end", () => { if (vapi.current === call) { stopCall(); toast.message("The live call ended. Press Mic to talk again."); } });
       call.on("speech-start", () => {
         // Muted (a recording it handed over to is playing): nothing is heard, so it doesn't pause the recording.
         if (vapi.current !== call || muted.current) return;
         latest.current.hold();
+        setChecking(false);
         setSpeaking(byName(answering.current ?? undefined)?.key ?? null);
       });
       call.on("speech-end", () => { if (vapi.current === call) setSpeaking(null); });
@@ -122,20 +132,21 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
         }
         if (message.type === "tool-calls") {
           const moves = meetingMovesIn(message, latest.current.members);
-          if (!moves.length) { latest.current.hold(); return; }
+          if (!moves.length) { latest.current.hold(); setChecking(true); return; }
           setMuted(true);
           moved(moves[0]);
           return;
         }
+        if (message.type === "tool-calls-result") { setChecking(false); return; }
         if (message.type === "transfer-update") {
           const to = message.toAssistant?.name ?? message.destination?.assistantName;
-          if (typeof to === "string") answering.current = to;
+          if (typeof to === "string") setAnswering(to);
           return;
         }
         // The server handed the call to a teammate: their name on what they say.
         if (message.type === "assistant.started") {
           const to = message.newAssistant?.name;
-          if (typeof to === "string" && byName(to)) answering.current = to;
+          if (typeof to === "string" && byName(to)) setAnswering(to);
           return;
         }
         if (message.type === "transcript" && message.transcriptType === "final" && typeof message.transcript === "string" && message.transcript.trim()) {
@@ -235,5 +246,5 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
   // Leaving Home ends the call.
   useEffect(() => () => { vapi.current?.stop(); clip.current?.pause(); }, []);
 
-  return { status, speaking, asking: asking > 0, toggleMic, ask, end, follow, started, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
+  return { status, speaking, floor, checking, asking: asking > 0, toggleMic, ask, end, follow, started, pass: passToken, feed: passToken ? feedQuery.data ?? null : null };
 }

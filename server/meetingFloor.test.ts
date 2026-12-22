@@ -3,9 +3,9 @@
 // recovers when a handover can't be confirmed. Offline: Vapi's control address is a fake that records the commands.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { answerMeetingCall, createMeetingPass, doingItText, liveFloorDeps, MEETING_DO_LINE, MEETING_DO_TOOL_NAME, MEETING_TOOL_NAME, meetingMembers, NOT_THIS_CALL,
+import { answerMeetingCall, createMeetingPass, doingItText, spokenAs, liveFloorDeps, MEETING_DO_LINE, MEETING_DO_TOOL_NAME, MEETING_TOOL_NAME, meetingMembers, NOT_THIS_CALL,
   sayItYourselfText, type MeetingPass } from "./maya/meeting";
-import { carryNote, FLOOR_HANDOFF_TRIES, giveFloor, MEETING_PASS_TOOL_NAME, NOT_FOR_YOU, observeCall, passedOnText, safeControlUrl, type FloorDeps } from "./maya/meetingFloor";
+import { carryMessage, FLOOR_HANDOFF_TRIES, giveFloor, MEETING_PASS_TOOL_NAME, NOT_FOR_YOU, observeCall, passedOnText, safeControlUrl, type FloorDeps } from "./maya/meetingFloor";
 
 const NOW = Date.parse("2026-12-21T13:00:00Z");
 const CONTROL = "https://phone-call-websocket.aws-us-west-2-backend-production1.vapi.ai/call-1/control";
@@ -106,7 +106,7 @@ describe("only the teammate with the floor acts (owner-approved 2026-12-21)", ()
     await tick();
     const records = board();
     const result = await ask(pass, SOFIA, toolCall("s1", MEETING_DO_TOOL_NAME, { request: "move Sadie to 10:30" }), deps, records);
-    expect(result.results).toEqual([{ toolCallId: "s1", result: passedOnText("Leela") }]);
+    expect(result.results).toEqual([spokenAs("s1", passedOnText("Leela"))]);
     expect(records.getDb).not.toHaveBeenCalled();
     expect(records.posted).toEqual([]);
     expect(records.answer).not.toHaveBeenCalled();
@@ -114,7 +114,7 @@ describe("only the teammate with the floor acts (owner-approved 2026-12-21)", ()
     observeCall(pass, LEELA, started("Leela"), deps);
     await handing;
     await tick();
-    expect(sent.at(-1)).toEqual({ url: CONTROL, type: "add-message", message: { role: "system", content: carryNote("Jo Park", "move Sadie to 10:30") }, triggerResponseEnabled: true });
+    expect(sent.at(-1)).toEqual({ url: CONTROL, type: "add-message", message: carryMessage("move Sadie to 10:30"), triggerResponseEnabled: true });
   });
 
   it("the holder's instruction: the owner's line is said by the meeting first, then it's done on their board, and the call doesn't wait", async () => {
@@ -128,7 +128,7 @@ describe("only the teammate with the floor acts (owner-approved 2026-12-21)", ()
     expect(posted).toBe(0);
     expect(records.posted).toEqual([expect.objectContaining({ channel: "sales", body: "@Sofia yes, text the customer" })]);
     expect(records.answer).toHaveBeenCalledTimes(1);
-    expect(result.results).toEqual([{ toolCallId: "d1", result: doingItText(pass.members[0]) }]);
+    expect(result.results).toEqual([spokenAs("d1", doingItText(pass.members[0]))]);
   });
 
   it("the holder's question: \"One moment.\" is said by the meeting, then the answer is the result", async () => {
@@ -146,7 +146,7 @@ describe("only the teammate with the floor acts (owner-approved 2026-12-21)", ()
     const message = toolCall("dup", MEETING_DO_TOOL_NAME, { request: "send it" });
     await ask(pass, SOFIA, message, deps, records);
     const again = await ask(pass, SOFIA, message, deps, records);
-    expect(again.results).toEqual([{ toolCallId: "dup", result: NOT_FOR_YOU }]);
+    expect(again.results).toEqual([spokenAs("dup", NOT_FOR_YOU)]);
     expect(records.posted).toHaveLength(1);
   });
 
@@ -155,7 +155,7 @@ describe("only the teammate with the floor acts (owner-approved 2026-12-21)", ()
     const pass = meeting(deps);
     const records = board();
     const result = await ask(pass, SOFIA, toolCall("old", MEETING_DO_TOOL_NAME, { request: "send it" }, { timestamp: NOW - 60_000 }), deps, records);
-    expect(result.results).toEqual([{ toolCallId: "old", result: NOT_FOR_YOU }]);
+    expect(result.results).toEqual([spokenAs("old", NOT_FOR_YOU)]);
     expect(records.posted).toEqual([]);
   });
 
@@ -164,7 +164,7 @@ describe("only the teammate with the floor acts (owner-approved 2026-12-21)", ()
     const pass = meeting(deps);
     const records = board();
     const result = await ask(pass, SOFIA, { ...toolCall("x1", MEETING_DO_TOOL_NAME, { request: "send it" }), call: { id: "call-2" } }, deps, records);
-    expect(result.results).toEqual([{ toolCallId: "x1", result: NOT_THIS_CALL }]);
+    expect(result.results).toEqual([spokenAs("x1", NOT_THIS_CALL)]);
     expect(records.posted).toEqual([]);
     expect(sent).toEqual([]);
   });
@@ -174,13 +174,13 @@ describe("only the teammate with the floor acts (owner-approved 2026-12-21)", ()
     const pass = meeting(deps);
     const records = board();
     const result = await ask(pass, DIEGO, toolCall("w1", MEETING_DO_TOOL_NAME, { request: "approve the pay change" }), deps, records);
-    expect(result.results).toEqual([{ toolCallId: "w1", result: passedOnText("Sofia") }]);
+    expect(result.results).toEqual([spokenAs("w1", passedOnText("Sofia"))]);
     expect(records.posted).toEqual([]);
     await tick();
     expect(sent[0]).toMatchObject({ type: "handoff", destination: { assistantName: "Sofia" } });
     observeCall(pass, SOFIA, started("Sofia"), deps);
     await tick();
-    expect(sent.at(-1)).toMatchObject({ type: "add-message", message: { content: carryNote("Jo Park", "approve the pay change") } });
+    expect(sent.at(-1)).toMatchObject({ type: "add-message", message: carryMessage("approve the pay change") });
   });
 });
 
@@ -194,7 +194,7 @@ describe("a question for another teammate goes through the meeting (owner-approv
     await toLeela;
     sent.length = 0;
     const passed = await ask(pass, LEELA, toolCall("p1", MEETING_PASS_TOOL_NAME, { to: "Diego", request: "how's payroll?" }), deps);
-    expect(passed.results).toEqual([{ toolCallId: "p1", result: "Passed to Diego. Say nothing." }]);
+    expect(passed.results).toEqual([spokenAs("p1", "Passed to Diego. Say nothing.")]);
     await tick();
     expect(sent).toEqual([{ url: CONTROL, type: "handoff", destination: { type: "assistant", assistantName: "Diego", contextEngineeringPlan: { type: "all" } } }]);
     // Leela, still on the line until the handover lands, can't answer it.
@@ -202,7 +202,7 @@ describe("a question for another teammate goes through the meeting (owner-approv
     expect((await ask(pass, LEELA, toolCall("l2", MEETING_TOOL_NAME, { request: "how's payroll?" }), deps, records)).results[0].result).toBe(NOT_FOR_YOU);
     observeCall(pass, DIEGO, started("Diego"), deps);
     await tick();
-    expect(sent.at(-1)).toEqual({ url: CONTROL, type: "add-message", message: { role: "system", content: carryNote("Jo Park", "how's payroll?") }, triggerResponseEnabled: true });
+    expect(sent.at(-1)).toEqual({ url: CONTROL, type: "add-message", message: carryMessage("how's payroll?"), triggerResponseEnabled: true });
     const answered = await ask(pass, DIEGO, toolCall("d2", MEETING_TOOL_NAME, { request: "how's payroll?" }), deps, records);
     expect(answered.results[0].result).toBe("Payroll is on track.");
     expect(records.posted).toEqual([expect.objectContaining({ channel: "payroll", body: "@Diego how's payroll?" })]);
@@ -258,7 +258,7 @@ describe("a handover that can't be confirmed recovers (owner-approved 2026-12-21
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, [SOFIA, LEELA]), NOW);
     const records = board();
     const result = await ask(pass, SOFIA, { type: "tool-calls", call: { id: "call-1" }, toolCallList: [{ id: "d9", name: MEETING_DO_TOOL_NAME, parameters: { request: "send it" } }] }, deps, records);
-    expect(result.results).toEqual([{ toolCallId: "d9", result: sayItYourselfText(pass.members[0]) }]);
+    expect(result.results).toEqual([spokenAs("d9", sayItYourselfText(pass.members[0]), MEETING_DO_LINE)]);
     expect(records.posted).toHaveLength(1);
   });
 });

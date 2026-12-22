@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   attachedPdfNames, doingItText,
   addressedMember, answerMeetingCall, buildMeetingSquad, createMeetingPass, endMeetingPass, MEETING_DO_LINE, MEETING_DO_TOOL_NAME, MEETING_MAX_SECONDS, MEETING_MOVE_TOOL_NAME, MEETING_TOOL_NAME,
-  meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, readToolCalls, spokenText, typedMove, updateText, usePass, type MeetingMember,
+  meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, MEETING_ENDED, readToolCalls, spokenAs, spokenText, typedMove, updateText, usePass, type MeetingMember,
 } from "./maya/meeting";
 import { MEETING_PASS_TOOL_NAME } from "./maya/meetingFloor";
 import { AGENT_VOICES } from "./maya/morning";
@@ -149,7 +149,8 @@ describe("the call's requests", () => {
     const getDb = vi.fn(async () => ({}));
     const message = { type: "tool-calls", toolCallList: [{ id: "c1", name: MEETING_TOOL_NAME, parameters: { request: "hi" } }] };
     const refused = await answerMeetingCall({ pass: "invented", agent: "outbound-sales:Amara", message }, getDb, { answer, broadcast: vi.fn() }, NOW);
-    expect(refused).toEqual({ results: [{ toolCallId: "c1", result: "This meeting has ended. Ask them to start the meeting again." }] });
+    // Said as is (owner-approved 2026-12-22): the voice doesn't get a note it could read out.
+    expect(refused).toEqual({ results: [spokenAs("c1", MEETING_ENDED, MEETING_ENDED)] });
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara"]), NOW);
     const stranger = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Diego", message }, getDb, { answer, broadcast: vi.fn() }, NOW);
     expect(stranger.results[0].result).toContain("This meeting has ended");
@@ -273,7 +274,8 @@ describe("updates keep playing with the mic on", () => {
     const getDb = vi.fn(async () => ({}));
     const message = { type: "tool-calls", toolCallList: [{ id: "m1", function: { name: MEETING_MOVE_TOOL_NAME, arguments: { to: "next" } } }] };
     const result = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Amara", message }, getDb, { answer, broadcast: vi.fn() }, NOW);
-    expect(result).toEqual({ results: [{ toolCallId: "m1", result: MOVE_DONE }] });
+    // Nothing is said (owner-approved 2026-12-22): the note stays a note.
+    expect(result).toEqual({ results: [spokenAs("m1", MOVE_DONE)] });
     expect(MOVE_DONE).toContain("Say nothing");
     expect(answer).not.toHaveBeenCalled();
     expect(getDb).not.toHaveBeenCalled();

@@ -466,8 +466,22 @@ export function readToolCalls(message: unknown): ToolCall[] {
   });
 }
 
+/** What the call says after a tool (Vapi's "request-complete" message, role assistant): exactly this, and the voice
+ *  isn't asked to reply to the result (owner-approved 2026-12-22: "i can hear their instructions to themselves").
+ *  Empty: nothing is said. */
+export type MeetingSpoken = { type: "request-complete"; role: "assistant"; content: string };
+export type MeetingToolResult = { toolCallId: string; result: string; message?: MeetingSpoken };
+/** The meeting's notes to the voices ("Say nothing", "Passed to…") are never spoken: the call says `say` instead. */
+export function spokenAs(toolCallId: string, result: string, say = ""): MeetingToolResult {
+  return { toolCallId, result, message: { type: "request-complete", role: "assistant", content: say } };
+}
+/** A note from the meeting to the voice, not something to say (see spokenAs). */
+export function isMeetingNote(result: string): boolean {
+  return /\bsay nothing\b/i.test(result);
+}
+
 export async function answerMeetingCall(input: { pass: unknown; agent: unknown; message: unknown }, getDb: () => Promise<Db>, deps: RelayDeps, nowMs: number):
-  Promise<{ results: Array<{ toolCallId: string; result: string }> }> {
+  Promise<{ results: MeetingToolResult[] }> {
   const calls = readToolCalls(input.message);
   const pass = usePass(input.pass, nowMs);
   const member = pass?.members.find((one) => one.key === input.agent) ?? null;
@@ -475,28 +489,38 @@ export async function answerMeetingCall(input: { pass: unknown; agent: unknown; 
   // Every message from the call tells the meeting who is on the line (./meetingFloor). From another call: ignored.
   const sameCall = pass && member ? observeCall(pass, member.key, input.message, floor) : false;
   if (!calls.length) return { results: [] };
-  const results: Array<{ toolCallId: string; result: string }> = [];
+  const results: MeetingToolResult[] = [];
   for (const call of calls) {
-    if (!pass || !member) { results.push({ toolCallId: call.id, result: "This meeting has ended. Ask them to start the meeting again." }); continue; }
-    if (!sameCall) { results.push({ toolCallId: call.id, result: NOT_THIS_CALL }); continue; }
+    if (!pass || !member) { results.push(spokenAs(call.id, MEETING_ENDED, MEETING_ENDED)); continue; }
+    if (!sameCall) { results.push(spokenAs(call.id, NOT_THIS_CALL)); continue; }
     // The meeting screen plays the recording (it gets the same call); nothing to do here.
-    if (call.name === MEETING_MOVE_TOOL_NAME) { results.push({ toolCallId: call.id, result: MOVE_DONE }); continue; }
+    if (call.name === MEETING_MOVE_TOOL_NAME) { results.push(spokenAs(call.id, MOVE_DONE)); continue; }
     // A question for another teammate: the meeting hands them the call and their question (owner-approved 2026-12-21).
-    if (call.name === MEETING_PASS_TOOL_NAME) { results.push({ toolCallId: call.id, result: passToTeammate(pass, member.key, call.id, call.to, call.request, input.message, floor) }); continue; }
+    if (call.name === MEETING_PASS_TOOL_NAME) { results.push(passResult(call.id, passToTeammate(pass, member.key, call.id, call.to, call.request, input.message, floor))); continue; }
     if (call.name !== MEETING_TOOL_NAME && call.name !== MEETING_DO_TOOL_NAME) { results.push({ toolCallId: call.id, result: "That isn't available here." }); continue; }
     // Only the teammate with the floor, handover confirmed, and not a request already handled or from before their turn
     // (owner-approved 2026-12-21). Anyone else: nothing said, posted or done; the words go to the floor holder.
     const checked = checkRequest(pass, member.key, call.id, call.request, input.message, floor);
-    if (!checked.ok) { results.push({ toolCallId: call.id, result: checked.result }); continue; }
+    if (!checked.ok) { results.push(spokenAs(call.id, checked.result)); continue; }
     const db = await getDb();
     if (!db) { results.push({ toolCallId: call.id, result: "The records aren't available right now." }); continue; }
     const doIt = call.name === MEETING_DO_TOOL_NAME;
     // The acknowledgement, in their voice, only now that the request is theirs.
     const said = await sayInCall(pass, doIt ? MEETING_DO_LINE : MEETING_ASK_LINE, floor);
     const answer = await relayToAgent(db, pass, member, call.request, deps, { doIt });
-    results.push({ toolCallId: call.id, result: doIt && !said ? sayItYourselfText(member) : answer });
+    // An instruction: the line was said by the meeting (or, if it couldn't be, is said now), then quiet; the work goes on
+    // on the board. A question: the voice says the answer in its own words, as before.
+    results.push(doIt ? spokenAs(call.id, said ? answer : sayItYourselfText(member), said ? "" : MEETING_DO_LINE) : { toolCallId: call.id, result: answer });
   }
   return { results };
+}
+
+/** pass_to_teammate's results: passed on or not for this voice, nothing is said; not in the meeting, said plainly; for
+ *  this voice itself, it answers as usual. */
+function passResult(toolCallId: string, result: string): MeetingToolResult {
+  const missing = /^(.*) isn't in this meeting\. Say so in a few words\.$/.exec(result);
+  if (missing) return spokenAs(toolCallId, result, `${missing[1]} isn't in this meeting.`);
+  return isMeetingNote(result) ? spokenAs(toolCallId, result) : { toolCallId, result };
 }
 
 export function doingItText(member: Pick<MeetingMember, "place">): string {
@@ -509,6 +533,7 @@ export function sayItYourselfText(member: Pick<MeetingMember, "place">): string 
 }
 
 export const MOVE_DONE = "Done: the meeting screen is playing it now. Say nothing.";
+export const MEETING_ENDED = "This meeting has ended. Please start it again.";
 export const NOT_THIS_CALL = "This isn't the meeting's call. Say nothing.";
 /** No live call control (tests, or the typed box): nothing can be said or handed over by the meeting. */
 const NO_CONTROL: FloorDeps = { send: async () => ({ ok: false, status: 0, error: "No live call control." }), controlWaitMs: 0 };

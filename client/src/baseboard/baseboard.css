@@ -734,6 +734,14 @@
 /* Speaking / Standing by sits beside the name, never over the picture; speaking is a moving voice wave (2026-12-20). */
 .bb-root .bb-callstatus { display: inline-flex; align-items: center; background: var(--bb-page); border: 1px solid rgb(233, 233, 230); border-radius: 22px; padding: 5px 9px; font-size: 12px; color: var(--bb-text-2); white-space: nowrap; }
 .bb-root .bb-callspeaking { color: rgb(57, 132, 94); border-color: rgba(57, 132, 94, 0.35); }
+/* Their turn in the live meeting (owner-approved 2026-12-22): a soft green ring on the tile, and "Listening, go ahead"
+   with a gently pulsing dot, or "Checking…", so they never look like they've gone back to standby. */
+.bb-root .bb-calltile.bb-calltile-turn { box-shadow: 0 0 0 3px rgba(57, 132, 94, 0.55); }
+.bb-root .bb-calllistening { gap: 6px; color: rgb(57, 132, 94); border-color: rgba(57, 132, 94, 0.45); background: rgb(237, 246, 240); font-weight: 600; }
+.bb-root .bb-calllistening i { width: 7px; height: 7px; border-radius: 50%; background: rgb(57, 132, 94); animation: bb-listenpulse 1.4s ease-in-out infinite; }
+.bb-root .bb-callchecking { color: rgb(120, 98, 40); border-color: rgba(176, 140, 50, 0.45); background: rgb(250, 245, 232); font-weight: 600; }
+@keyframes bb-listenpulse { 0%, 100% { opacity: 0.35; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.15); } }
+@media (prefers-reduced-motion: reduce) { .bb-root .bb-calllistening i { animation: none; } }
 .bb-root .bb-callspeaking .bb-vwave { display: flex; align-items: center; gap: 2px; height: 15px; }
 .bb-root .bb-callspeaking .bb-vwave i { animation: bb-voicewave 0.7s ease-in-out var(--d) infinite alternate; }
 @media (prefers-reduced-motion: reduce) {
@@ -869,6 +877,7 @@
   .bb-root .bb-calltile { max-width: 145px; }
   .bb-root .bb-calltilefoot { padding: 8px; }
   .bb-root .bb-callstatus { font-size: 10px; }
+  .bb-root .bb-calllistening .bb-callgoahead { display: none; }
   .bb-root .bb-transcriptline { grid-template-columns: 65px 1fr; gap: 10px; }
   .bb-root .bb-callbottom { padding: 8px 0; }
 }

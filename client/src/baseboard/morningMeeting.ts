@@ -95,3 +95,12 @@ export function meetingMovesIn(message: unknown, members: ReadonlyArray<{ key: s
     return command ? [command] : [];
   });
 }
+
+/** What a teammate's tile shows in the live meeting (owner-approved 2026-12-22: "we need a clearer way to know that they
+ *  are still engaged"). The teammate whose turn it is never looks idle: speaking, checking something, or listening. */
+export type MeetingTileState = "speaking" | "checking" | "listening" | "idle";
+export function meetingTileState(input: { member: string; speaking: string | null; floor: string | null; callOn: boolean; checking: boolean }): MeetingTileState {
+  if (input.speaking === input.member) return "speaking";
+  if (!input.callOn || input.floor !== input.member || input.speaking) return "idle";
+  return input.checking ? "checking" : "listening";
+}

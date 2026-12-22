@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { COMMAND_CHAT_HREF } from "./shellModel";
 import { PORTRAITS } from "./homeBriefing";
-import { MEETING_TEAM, askTheTeam, callClock, fitTiles, meetingLabel, openingLines, type MeetingLine } from "./morningMeeting";
+import { MEETING_TEAM, askTheTeam, callClock, fitTiles, meetingLabel, meetingTileState, openingLines, type MeetingLine } from "./morningMeeting";
 import type { MeetingTalk } from "./useMeetingTalk";
 import { TalkingPortrait } from "./TalkingPortrait";
 import { meetingAgentKey } from "./morningUpdate";
@@ -102,6 +102,7 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
     else onChange({ ...session, lines: askTheTeam(session.lines, typed) });
     setTyped("");
   };
+  const tileState = (key: string) => meetingTileState({ member: key, speaking: speakingNow ?? null, floor: talk?.floor ?? null, callOn: talk?.status === "on", checking: Boolean(talk?.checking) });
   const micLabel = talk ? (talk.status === "on" ? "Mic on" : talk.status === "connecting" ? "Connecting…" : "Mic off") : session.muted ? "Mic off" : "Mic on";
 
   return (
@@ -119,7 +120,7 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
         <div className="bb-callstage">
           <div className="bb-calltiles" ref={stage}>
             {members.map((member) => (
-              <div key={member.key} className="bb-calltile" data-meet-tile={meetingAgentKey(member.key)} style={side ? { width: side } : undefined}>
+              <div key={member.key} className={`bb-calltile${tileState(member.key) === "listening" || tileState(member.key) === "checking" ? " bb-calltile-turn" : ""}`} data-meet-tile={meetingAgentKey(member.key)} style={side ? { width: side } : undefined}>
                 {/* Talking photo (owner-approved 2026-12-20): the photo talks while this teammate speaks. */}
                 {member.portrait ? <TalkingPortrait src={member.portrait} name={member.name} alt={member.name} talking={speakingNow === member.key} /> : null}
                 <div className="bb-calltilefoot">
@@ -130,7 +131,12 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
                       ? <span className="bb-callstatus bb-callspeaking" role="status" aria-label="Speaking" title="Speaking">
                           <span className="bb-vwave">{SPEAKING_WAVE.map((height, index) => <i key={index} style={{ ["--h" as string]: `${height}px`, ["--d" as string]: `${index * 0.09}s` }} />)}</span>
                         </span>
-                      : <span className="bb-callstatus">Standing by</span>}
+                      // Their turn (owner-approved 2026-12-22): listening for you, or checking something; never "Standing by".
+                      : tileState(member.key) === "listening"
+                        ? <span className="bb-callstatus bb-calllistening" role="status" aria-label={`${member.name} is listening`}><i aria-hidden="true" />Listening<span className="bb-callgoahead">, go ahead</span></span>
+                        : tileState(member.key) === "checking"
+                          ? <span className="bb-callstatus bb-callchecking" role="status" aria-label={`${member.name} is checking`}>Checking…</span>
+                          : <span className="bb-callstatus">Standing by</span>}
                     <span className="bb-callwave">·······</span>
                   </div>
                 </div>
