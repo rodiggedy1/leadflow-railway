@@ -11,6 +11,8 @@ import { CommandChatSlackProvider } from "@/components/CommandChatSlack";
 import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
 import { boardRoom, boardTeam } from "./boardRoom";
+import { TextsSearchBar } from "./BoardTexts";
+import type { BoardTextConversation } from "./boardTextsModel";
 import "./baseboard-leads-text.css";
 import "./baseboard-board.css";
 import "./baseboard-room.css";
@@ -36,6 +38,13 @@ type Props = {
   onJumpToUnread: () => void;
   /** Board routing (owner-approved 2026-12-18): "command", or one of the eight department boards (same page, its own cards). */
   boardKey?: string;
+  /** Texts search bar in the top bar (owner-approved 2026-12-22): Command Chat's text list, and opening one in its
+   *  existing reply drawer. */
+  texts?: {
+    conversations: readonly BoardTextConversation[];
+    onOpen: (conversation: BoardTextConversation) => void;
+    portraitFor: (name: string) => string;
+  };
 };
 
 export function CommandBoardLayout(props: Props) {
@@ -82,12 +91,15 @@ function BoardBody(props: Props) {
   // A department board shows its three AI teammates and its name; Command Chat shows the people here now.
   const room = props.boardKey && props.boardKey !== "command" ? boardRoom(props.boardKey) : null;
   const team = room ? boardTeam(room.key) : [];
+  const textsSearch = props.texts
+    ? <TextsSearchBar conversations={props.texts.conversations} onOpen={props.texts.onOpen} portraitFor={props.texts.portraitFor} />
+    : null;
   return (
     <>
       {/* Owner, 2026-12-18 ("let's fix the header"): AI Calls and team availability are in the top bar, whose search icon
           opens this board's message search; the numbers row, desktop-alerts switch, Alerts button and Tasks tab are not
           shown (tasks are on the Tasks page, in the left menu and the top bar). */}
-      <BbShell active={null} activeBoard={room?.key ?? "command"} utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch} aside={props.sidePanel ? (
+      <BbShell active={null} activeBoard={room?.key ?? "command"} utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch} utilityStart={textsSearch} aside={props.sidePanel ? (
         <aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread or private message">
           <div className="ccc-command-panel ccc-right-panel ccc-right-panel-thread-open">{props.sidePanel}</div>
         </aside>
