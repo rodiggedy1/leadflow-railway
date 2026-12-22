@@ -9,6 +9,7 @@ import { claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSche
 import { THUMBTACK_FIRST_RESPONSE_PROMPT, buildThumbtackLeadDraftContext, claudeInitialLeadInputSchema, claudeInitialLeadResultSchema, type ClaudeInitialLeadFacts, type ClaudeInitialLeadInput, type ClaudeInitialLeadResult } from "../shared/claudeInitialLead";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "../shared/csInboxPhoneNumberRouting";
 import { claudeDraftSourceSchema, reviewedClaudeSmsProvenance, smsSenderLabel, smsSenderProvenanceSchema } from "../shared/smsSenderProvenance";
+import { isLongSms, smsCountLabel, smsGroupFlags } from "../client/src/components/smsReplyBox";
 import { actualSmsTaskMessageAnchors, expandSmsTaskTimeline } from "./smsTaskTimelineUiHarness";
 import { actualSmsMedia } from "./smsMediaUiHarness";
 
@@ -188,6 +189,8 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
     InstinctCustomerCard: () => null,
     // Command chat's AI switch (owner, 2026-12-02): its own bar, rendered as nothing in this drawer test.
     InstinctPauseBar: () => null,
+    // Text reply box look (owner-approved 2026-12-22): the real display helpers (grouping, text count, long-text fold).
+    smsGroupFlags, smsCountLabel, isLongSms,
     // English line under Spanish texts (owner-approved 2026-12-21): its own query, rendered as nothing in this drawer test.
     SmsEnglishLine: () => null,
     // Photos in texts (owner-approved 2026-12-12): the actual photo helpers and components.
@@ -934,7 +937,8 @@ describe("typing speed: the drawn text history is kept while a reply is typed (o
     w.render();
     expect(messageList(w.drawn())).toBe(drawn);
     expect(source).toContain("  const messageList = useMemo(() => (\n    <div className=\"ccc-live-sms-messages\" ref={messageListRef}>");
-    expect(source).toContain("  ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,\n    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors]);");
+    expect(source).toContain("  ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,\n    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups, expandedSms]);");
+    // Text reply box (owner-approved 2026-12-22): grouping and the long-text fold are display-only and never change on a keystroke.
     expect(source).toContain("    {messageList}\n");
     w.dispose();
   });
