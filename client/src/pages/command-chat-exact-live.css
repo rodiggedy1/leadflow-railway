@@ -643,3 +643,5 @@
 .ccc-sms-english.is-loading{border-left-color:transparent;font-style:italic;opacity:.65}
 .ccc-live-sms-message .ccc-sms-english{margin:5px 2px 0;color:#b9c3cc;font-size:11px}
 .ccc-live .ccc-live-team-sms-card .ccc-sms-english{margin:-4px 16px 12px;color:#bfe6d5;font-size:13px}
+/* Instant send (owner-approved 2026-12-22): "Not sent" in red under a text that could not be sent. */
+.ccc-live-sms-message .ccc-live-sms-send-state.is-failed{color:#ff6b6b;font-weight:600}

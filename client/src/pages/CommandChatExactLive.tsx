@@ -67,6 +67,7 @@ import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEdi
 import { BOARD_DRAW_MORE, BOARD_DRAW_MORE_AT_PX, BOARD_FIRST_DRAW, boardDrawStart, savedBoardSpot, useBoardOpenPosition } from "@/baseboard/boardScroll";
 import { rememberBoardRoutes, rememberedBoardRoutes } from "@/baseboard/boardRouteMemory";
 import { BoardScrollPill } from "@/baseboard/BoardScrollPill";
+import { newSentText, NOT_SENT_NOTICE, restoreDraft, SEND_STATE_LABEL, sendOutcome, sendStateFor, withSendResult, type SentText } from "@/baseboard/sendingTexts";
 import { SAVED_TEAM_CONVERSATIONS, SAVED_TEAM_TEXTS, forgetBoardFeeds, keepAllRows, saveBoardFeed, savedBoardFeed } from "@/baseboard/boardFeedStore";
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
@@ -3791,6 +3792,8 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
   if (!smsDraftAttributionRef.current) smsDraftAttributionRef.current = createSmsDraftAttributionController();
   const smsDraftAttribution = smsDraftAttributionRef.current;
   const [confirmedOutgoing, setConfirmedOutgoing] = useState<SmsInboxMessage[]>([]);
+  // Instant send (owner-approved 2026-12-22): texts on their way ("Sending…") or not sent, per conversation.
+  const [sends, setSends] = useState<SentText[]>([]);
   const [smsPhotoViewer, setSmsPhotoViewer] = useState<{ urls: string[]; index: number } | null>(null);
   useEffect(() => { setSmsPhotoViewer(null); }, [conversation.id]);
   const [quoteAssistantOpen, setQuoteAssistantOpen] = useState(false);
@@ -4143,48 +4146,68 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
     });
     return () => cancelAnimationFrame(animationFrame);
   }, [conversation.id, detail, verifiedThumbtackHistory, displayMessages.length]);
+  // Instant send (owner-approved 2026-12-22, @/baseboard/sendingTexts): the text shows and the box empties the moment
+  // Send is pressed; the send carries on in the background and its answer settles "Sending…". Nothing about the send
+  // itself changed: the same two calls with the same details.
+  const sendsInFlight = useRef(new Map<object, { id: string; ts: number; sentIn: string; target: string; claudeDraftSource: ClaudeDraftSource | null }>());
+  const composerIdentity = useRef(smsComposerIdentityKey);
+  composerIdentity.current = smsComposerIdentityKey;
+  const draftNow = useRef(draft);
+  draftNow.current = draft;
+  const finishSend = (variables: { message: string }, outcome: "sent" | "failed", duplicate = false) => {
+    const sent = sendsInFlight.current.get(variables);
+    if (!sent) return;
+    sendsInFlight.current.delete(variables);
+    setSends((current) => withSendResult(current, sent.id, outcome));
+    // The same words were already sent seconds ago: that first one is on its way, so this copy goes.
+    if (duplicate) setConfirmedOutgoing((current) => current.filter((item) => !(item.content === variables.message && item.ts === sent.ts)));
+    if (outcome === "failed") {
+      // The words go back in an empty box in the same conversation, still marked as a Claude draft if they were one.
+      if (composerIdentity.current === sent.sentIn && restoreDraft(draftNow.current, variables.message) === variables.message) {
+        if (sent.claudeDraftSource) smsDraftAttribution.select(sent.claudeDraftSource, sent.target);
+        setDraft(variables.message);
+      }
+      onNotice(NOT_SENT_NOTICE);
+    }
+  };
   const sendReply = trpc.leads.sendMessage.useMutation({
     onSuccess: (result, variables) => {
-      smsDraftAttribution.clear();
-      setDraft("");
-      if (!result.duplicate) {
-        scrollAfterSendRef.current = true;
-        const smsProvenance = reviewedClaudeSmsProvenance(variables.claudeDraftSource, callerName);
-        setConfirmedOutgoing((current) => [...current, { role: "assistant", content: variables.message, senderName: callerName, ts: Date.now(), ...(smsProvenance ? { smsProvenance } : {}) }]);
-      }
+      finishSend(variables, sendOutcome(result), Boolean(result.duplicate));
       void utils.commandCenter.listCommandChatInbox.invalidate();
       void utils.leads.getCsConversation.invalidate({ sessionId: conversation.id });
     },
+    onError: (_error, variables) => finishSend(variables, "failed"),
   });
   const sendWorkspaceMessage = trpc.leads.sendWorkspaceMessage.useMutation({
     onSuccess: (result, variables) => {
-      smsDraftAttribution.clear();
-      setDraft("");
-      scrollAfterSendRef.current = true;
-      const smsProvenance = result.success ? reviewedClaudeSmsProvenance(variables.claudeDraftSource, callerName) : null;
-      setConfirmedOutgoing((current) => [...current, { role: "assistant", content: variables.message, senderName: callerName, ts: Date.now(), ...(smsProvenance ? { smsProvenance } : {}) }]);
+      finishSend(variables, sendOutcome(result));
       void utils.commandCenter.listCommandChatInbox.invalidate();
       void utils.leads.getCsConversation.invalidate({ sessionId: conversation.id });
       if (leadCardPhone && result.sessionId > 0) onSessionResolved(result.sessionId);
-      if (!result.success) onNotice("Message was not sent.");
     },
-    onError: (error) => onNotice(error.message || "Message could not be sent."),
+    onError: (_error, variables) => finishSend(variables, "failed"),
   });
   const submit = () => {
     const message = draft.trim();
     if (!message) return;
     const claudeDraftSource = smsDraftAttribution.forSend(smsDraftTargetKey);
+    const sent = newSentText(smsComposerIdentityKey, message, Date.now());
+    const smsProvenance = reviewedClaudeSmsProvenance(claudeDraftSource, callerName);
+    // On the screen at once, the box empty and ready for the next text.
+    smsDraftAttribution.clear();
+    setDraft("");
+    scrollAfterSendRef.current = true;
+    setSends((current) => [...current, sent]);
+    setConfirmedOutgoing((current) => [...current, { role: "assistant", content: message, senderName: callerName, ts: sent.ts, ...(smsProvenance ? { smsProvenance } : {}) }]);
     if (leadCardPhone) {
-      sendWorkspaceMessage.mutate({ phone: leadCardPhone, message, name: conversation.leadName ?? undefined, ...(claudeDraftSource ? { claudeDraftSource } : {}) });
+      const variables = { phone: leadCardPhone, message, name: conversation.leadName ?? undefined, ...(claudeDraftSource ? { claudeDraftSource } : {}) };
+      sendsInFlight.current.set(variables, { id: sent.id, ts: sent.ts, sentIn: smsComposerIdentityKey, target: smsDraftTargetKey, claudeDraftSource });
+      sendWorkspaceMessage.mutate(variables);
       return;
     }
-    sendReply.mutate({
-      sessionId: conversation.id,
-      message,
-      fromNumberId: getCsInboxReplyPhoneNumberIdForSelectedConversation(conversation, conversations),
-      source: "cs_inbox",
-      ...(claudeDraftSource ? { claudeDraftSource } : {}),
-    });
+    const variables = { sessionId: conversation.id, message, fromNumberId: getCsInboxReplyPhoneNumberIdForSelectedConversation(conversation, conversations), source: "cs_inbox" as const, ...(claudeDraftSource ? { claudeDraftSource } : {}) };
+    sendsInFlight.current.set(variables, { id: sent.id, ts: sent.ts, sentIn: smsComposerIdentityKey, target: smsDraftTargetKey, claudeDraftSource });
+    sendReply.mutate(variables);
   };
   // Typing speed (owner-approved 2026-12-12): the drawn text history is kept while a reply is typed and is redrawn
   // only when the conversation itself changes (a text arrives or is sent, history loads, or a task appears).
@@ -4233,10 +4256,11 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
       const senderPhotoUrl = automaticSender ? null : photoMap[senderName] ?? (senderName === callerName ? callerPhotoUrl : null);
       const attachments = smsMessageMedia(message);
       const group = smsGroups[index];
-      return <Fragment key={`${message.ts ?? index}-${message.content}`}>{group?.day && <div className="ccc-live-sms-day" role="separator">{group.day}</div>}<article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}${outgoing && (automaticSender || senderName === "Instinct") ? " is-ai" : ""}${group?.start === false ? "" : " is-group-start"}${group?.end === false ? "" : " is-group-end"}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}<SmsEnglishLine text={message.content} />{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}{group && group.end && !group.start && message.ts ? <time className="ccc-live-sms-time">{formatTime(message.ts)}</time> : null}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
+      const sendState = outgoing ? sendStateFor(sends, smsComposerIdentityKey, message) : null;
+      return <Fragment key={`${message.ts ?? index}-${message.content}`}>{group?.day && <div className="ccc-live-sms-day" role="separator">{group.day}</div>}<article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}${outgoing && (automaticSender || senderName === "Instinct") ? " is-ai" : ""}${group?.start === false ? "" : " is-group-start"}${group?.end === false ? "" : " is-group-end"}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}<SmsEnglishLine text={message.content} />{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}{sendState && <small className={`ccc-live-sms-send-state is-${sendState}`} role="status">{SEND_STATE_LABEL[sendState]}</small>}{group && group.end && !group.start && message.ts ? <time className="ccc-live-sms-time">{formatTime(message.ts)}</time> : null}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
     })}</ClaudeSmsConversationTasks></div>
   ), [conversation.id, conversation.personType, previewMessage, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,
-    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups]);
+    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups, sends, smsComposerIdentityKey]);
   return <div className="ccc-live-sms-backdrop" onMouseDown={onClose}><aside className="ccc-live-sms-drawer" onMouseDown={(event) => event.stopPropagation()}>
     <header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team"><img src={customerPortraitFor(name)} alt={`Team portrait illustration for ${name}`} /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}<span><strong>{name}{!isTeamConversation && <em className="ccc-live-sms-drawer-source">{lead?.sourceLabel || displayLeadSource(conversation.leadSource)}</em>}</strong><small>{isTeamConversation ? "Team text conversation" : conversation.leadPhone ? <button type="button" className="ccc-live-sms-copy" title="Copy number" onClick={() => copyCustomerPhone(conversation.leadPhone!)}>{conversation.leadPhone}</button> : "Text conversation"}</small>{todayVisit && todayLine && <small className={`ccc-live-sms-drawer-today ${teamRouteStatusClass(todayVisit.jobStatus)}`} aria-label={`Today's cleaning: ${todayLine}`} title={todayLine}><TeamRouteStatusIcon status={todayVisit.jobStatus} />{todayLine}</small>}</span></div><div className="ccc-live-sms-drawer-header-actions">{!isTeamConversation && <button type="button" className="ccc-live-sms-drawer-quote" aria-label={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} title={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} aria-busy={prepareQuoteAssistant.isPending} onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}>{prepareQuoteAssistant.isPending ? <Loader2 className="animate-spin" /> : <CircleDollarSign />}<span className="ccc-live-sms-drawer-btn-label">Quote</span></button>}{!isTeamConversation && lead && <button type="button" className="ccc-live-sms-drawer-detail" aria-label={`View lead details for ${name}`} title="View lead details" onClick={() => onOpenLeadDetails(lead)}><Eye /><span className="ccc-live-sms-drawer-btn-label">Lead</span></button>}<button type="button" aria-label="Close text conversation" onClick={onClose}><X /></button></div></header>
     {/* What Instinct knows (owner, 2026-12-01): the AI's own booking information for this customer, read-only. */}
@@ -4255,7 +4279,7 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
           {currentClaudeDraft && <><button type="button" className="ccc-live-sms-ai-draft-insert" disabled={!allowClaudeUse} onClick={useClaudeReply}><Pencil />Use reply</button><button type="button" className="ccc-live-sms-ai-draft-regenerate" onClick={() => setClaudeDraft(null)}>Discard</button></>}
         </div></article>}
       {instinctPausePhone && <InstinctPauseBar phone={instinctPausePhone} hasDraft={draft.trim().length > 0} />}
-      <div className="ccc-live-sms-composer"><textarea ref={smsComposerRef} value={draft} onBeforeInput={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onPaste={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onCut={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onChange={(event) => { smsDraftAttribution.edit(event.target.value); setDraft(event.target.value); }} onInput={(event) => resizeSmsComposer(event.currentTarget)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } else if (event.key === "Backspace" || event.key === "Delete" || (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)) { smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd); } }} placeholder="Write a text reply…" /><button type="button" disabled={!draft.trim() || sendReply.isPending || sendWorkspaceMessage.isPending} aria-label="Send text reply" onClick={submit}>{sendReply.isPending || sendWorkspaceMessage.isPending ? <Loader2 className="animate-spin" /> : <Send />}</button></div>
+      <div className="ccc-live-sms-composer"><textarea ref={smsComposerRef} value={draft} onBeforeInput={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onPaste={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onCut={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onChange={(event) => { smsDraftAttribution.edit(event.target.value); setDraft(event.target.value); }} onInput={(event) => resizeSmsComposer(event.currentTarget)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } else if (event.key === "Backspace" || event.key === "Delete" || (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)) { smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd); } }} placeholder="Write a text reply…" /><button type="button" disabled={!draft.trim()} aria-label="Send text reply" onClick={submit}><Send /></button></div>
       {/* Text reply box (owner-approved 2026-12-22): Claude draft shortcut and the characters/texts count under the typing box (light look only). */}
       <div className="ccc-live-sms-tools">{claudeDraftVisible && claudeDraftIdle && <button type="button" className="ccc-live-sms-claude-quick" title="Optional · review only" disabled={!claudeDraftEligible || claudeDraftPending} onClick={() => void generateClaudeDraft()}><Sparkles />Claude draft</button>}{draft && <span className="ccc-live-sms-count">{smsCountLabel(draft)}</span>}</div>
     </footer>

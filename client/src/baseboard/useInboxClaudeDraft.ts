@@ -213,6 +213,8 @@ export function useInboxClaudeDraft<C extends object>({ conversation, liveClaude
     forSend: () => smsDraftAttribution.forSend(smsDraftTargetKey),
     /** Any other way the reply box is filled or emptied ends the Claude-draft marking, as in Command chat. */
     clear: () => smsDraftAttribution.clear(),
+    /** Instant send (owner-approved 2026-12-22): a Claude draft that couldn't be sent goes back in the box still marked. */
+    restore: (source: unknown) => smsDraftAttribution.select(source, smsDraftTargetKey),
     composer: {
       onBeforeInput: (event: { currentTarget: HTMLTextAreaElement }) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd),
       onPaste: (event: { currentTarget: HTMLTextAreaElement }) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd),

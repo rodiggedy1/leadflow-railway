@@ -38,6 +38,7 @@ import { INBOX_PAGE_SIZE, readInboxCache, writeInboxCache } from "@/baseboard/in
 // Same speed and look as the text window on the boards and Leads (owner, 2026-12-22, "Approve option B"): the history
 // loads on its own, the last text shows at once, hovering a row loads it ahead, and texts are grouped like the text window.
 import { TEXT_HISTORY_OPTIONS, usePreloadTextHistory } from "@/baseboard/textHistory";
+import { newSentText, NOT_SENT_NOTICE, restoreDraft, SEND_STATE_LABEL, sendOutcome, sendStateFor, withSendResult, type SentText } from "@/baseboard/sendingTexts";
 import { smsGroupFlags } from "@/components/smsReplyBox";
 import "@/baseboard/baseboard-inbox-thread.css";
 import {
@@ -413,25 +414,46 @@ export default function Inbox() {
   // The reply box grows with its text (up to the CSS max-height), like the prototype's single-line pill.
   useEffect(() => { const box = composeRef.current; if (!box) return; box.style.height = "22px"; if (compose) box.style.height = `${Math.min(box.scrollHeight, 140)}px`; }, [compose, selected?.id]);
 
+  // Instant send (owner-approved 2026-12-22, @/baseboard/sendingTexts): the text shows in the thread and the box empties
+  // the moment Send is pressed; the send carries on in the background. Nothing about the send itself changed.
+  const [sends, setSends] = useState<SentText[]>([]);
+  const sendsInFlight = useRef(new Map<object, string>());
+  const composeNow = useRef(compose);
+  composeNow.current = compose;
+  const finishSend = (variables: { sessionId: number; message: string; claudeDraftSource?: unknown }, outcome: "sent" | "failed", duplicate = false) => {
+    const sentId = sendsInFlight.current.get(variables);
+    if (!sentId) return;
+    sendsInFlight.current.delete(variables);
+    setSends(current => withSendResult(current, sentId, outcome));
+    // The same words were already sent seconds ago: reload so only the first copy shows.
+    if (duplicate) void utils.leads.getCsConversation.invalidate({ sessionId: variables.sessionId });
+    if (outcome === "failed") {
+      // The words go back in an empty box in the same conversation, still marked as a Claude draft if they were one.
+      if (selectedIdRef.current === variables.sessionId && restoreDraft(composeNow.current, variables.message) === variables.message) {
+        if (variables.claudeDraftSource) claudeDraft.restore(variables.claudeDraftSource);
+        setCompose(variables.message);
+      }
+      toast.error(NOT_SENT_NOTICE);
+    }
+  };
   const sendMessage = trpc.leads.sendMessage.useMutation({
-    onSuccess: (_result, variables) => {
-      claudeDraft.clear();
-      setCompose("");
-      const timestamp = Date.now();
-      utils.leads.listCsInbox.setData(listInput, old => old?.map(row => {
-        if (row.id !== variables.sessionId) return row;
-        const rowWithHistory = row as typeof row & { messageHistory?: string };
-        return {
-          ...row,
-          messageHistory: JSON.stringify([...(JSON.parse(rowWithHistory.messageHistory ?? "[]") as RawMessage[]), { role: "assistant", content: variables.message, ts: timestamp }]),
-          hasUnanswered: false,
-          lastSenderRole: "assistant",
-          lastMsgTs: timestamp,
-        } as unknown as typeof row;
-      }));
-      utils.leads.getCsConversation.setData({ sessionId: variables.sessionId }, old => old ? { ...old, messageHistory: JSON.stringify([...(JSON.parse(old.messageHistory ?? "[]") as RawMessage[]), { role: "assistant", content: variables.message, ts: timestamp }]) } : old);
-    },
+    onSuccess: (result, variables) => finishSend(variables, sendOutcome(result), Boolean(result.duplicate)),
+    onError: (_error, variables) => finishSend(variables, "failed"),
   });
+  const showSentText = (sessionId: number, message: string, timestamp: number) => {
+    utils.leads.listCsInbox.setData(listInput, old => old?.map(row => {
+      if (row.id !== sessionId) return row;
+      const rowWithHistory = row as typeof row & { messageHistory?: string };
+      return {
+        ...row,
+        messageHistory: JSON.stringify([...(JSON.parse(rowWithHistory.messageHistory ?? "[]") as RawMessage[]), { role: "assistant", content: message, ts: timestamp }]),
+        hasUnanswered: false,
+        lastSenderRole: "assistant",
+        lastMsgTs: timestamp,
+      } as unknown as typeof row;
+    }));
+    utils.leads.getCsConversation.setData({ sessionId }, old => old ? { ...old, messageHistory: JSON.stringify([...(JSON.parse(old.messageHistory ?? "[]") as RawMessage[]), { role: "assistant", content: message, ts: timestamp }]) } : old);
+  };
   const saveNote = trpc.opsChat.addCsInbox2Note.useMutation({
     onSuccess: (result, variables) => {
       claudeDraft.clear(); setCompose(""); setComposeMode("reply");
@@ -447,7 +469,17 @@ export default function Inbox() {
     const fromNumberId = getCsInboxReplyPhoneNumberIdForSelectedConversation(selected, conversations);
     // A reply taken from "Use reply" is sent marked as a reviewed Claude draft, exactly as Command chat sends it.
     const claudeDraftSource = claudeDraft.forSend();
-    sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox", ...(claudeDraftSource ? { claudeDraftSource } : {}) });
+    const sessionId = selected.id;
+    const message = compose.trim();
+    const sent = newSentText(String(sessionId), message, Date.now());
+    // On the screen at once, the box empty and ready for the next text.
+    claudeDraft.clear();
+    setCompose("");
+    setSends(current => [...current, sent]);
+    showSentText(sessionId, message, sent.ts);
+    const variables = { sessionId, message, fromNumberId, source: "cs_inbox" as const, ...(claudeDraftSource ? { claudeDraftSource } : {}) };
+    sendsInFlight.current.set(variables, sent.id);
+    sendMessage.mutate(variables);
   };
   const saveCurrentNote = () => { if (selected && compose.trim()) saveNote.mutate({ sessionId: selected.id, note: compose.trim() }); };
 
@@ -584,11 +616,13 @@ export default function Inbox() {
             const automatic = out && label.endsWith("· Automatic");
             const faceName = automatic ? "Claude AI" : message.senderName?.trim() || label;
             const time = message.ts ? clockTime(message.ts) : message.time;
+            const sendState = out ? sendStateFor(sends, String(selected.id), { content: message.text, ts: message.ts }) : null;
             return [divider,
               <article className={`bb-msg${out ? " bb-out" : ""}${out && (automatic || message.senderName === "Instinct") ? " bb-ai" : ""}${group?.start === false ? "" : " bb-gstart"}${group?.end === false ? "" : " bb-gend"}`} key={`message-${index}`}>
                 <small>{out ? <span className="bb-msg-sender"><SenderFace name={faceName} photoUrl={automatic ? null : agentPhotoMap[faceName] ?? null} />{label}</span> : label}{time ? ` · ${time}` : ""}</small>
                 {message.text.trim() && <p className="bb-bubble-text">{message.text}</p>}
                 {message.media?.length ? <div className="bb-media">{message.media.map(url => isVideoMedia(url) ? <video controls preload="metadata" key={url} src={mediaDisplayUrl(url)}>Your browser cannot play this video.</video> : <button type="button" key={url} onClick={() => { const photos = imageMediaUrls(message.media ?? []); setMmsLightbox({ urls: photos, index: photos.indexOf(url) }); }} title="Click to enlarge"><img src={mediaDisplayUrl(url)} alt="MMS photo" /></button>)}</div> : null}
+                {sendState && <small className={`bb-send-state${sendState === "failed" ? " bb-failed" : ""}`} role="status">{SEND_STATE_LABEL[sendState]}</small>}
                 {group && group.end && !group.start && time ? <time>{time}</time> : null}
               </article>,
             ];
@@ -626,7 +660,7 @@ export default function Inbox() {
         <form className={`bb-composer${composeMode === "note" ? " bb-note-mode" : ""}`} onSubmit={event => { event.preventDefault(); if (composeMode === "note") saveCurrentNote(); else sendCurrent(); }}>
           <button type="button" className="bb-composer-plus" title="More options" aria-label="More options" aria-expanded={plusOpen} onClick={() => setPlusOpen(open => !open)}>+</button>
           <textarea ref={composeRef} aria-label={composeMode === "note" ? "Internal note" : "Reply"} rows={1} value={compose} onBeforeInput={claudeDraft.composer.onBeforeInput} onPaste={claudeDraft.composer.onPaste} onCut={claudeDraft.composer.onCut} onChange={event => { claudeDraft.composer.onEdit(event.target.value); setCompose(event.target.value); }} placeholder={composeMode === "note" ? "Add an internal note…" : `Reply to ${firstName}…`} onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (composeMode === "note") saveCurrentNote(); else sendCurrent(); } else claudeDraft.composer.onKeyDown(event); }} />
-          <button type="submit" className="bb-composer-send" title={composeMode === "note" ? "Save note" : "Send reply"} aria-label={composeMode === "note" ? "Save note" : "Send reply"} disabled={composeMode === "note" ? saveNote.isPending || !compose.trim() : sendMessage.isPending || !compose.trim()}>{(composeMode === "note" ? saveNote.isPending : sendMessage.isPending) ? "…" : "↑"}</button>
+          <button type="submit" className="bb-composer-send" title={composeMode === "note" ? "Save note" : "Send reply"} aria-label={composeMode === "note" ? "Save note" : "Send reply"} disabled={composeMode === "note" ? saveNote.isPending || !compose.trim() : !compose.trim()}>{composeMode === "note" && saveNote.isPending ? "…" : "↑"}</button>
         </form>
       </div>
     </section>

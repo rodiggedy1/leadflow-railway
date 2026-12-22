@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import * as ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import * as sendingTexts from "../client/src/baseboard/sendingTexts";
 import { claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSchema, type ClaudeSmsAlternativeGenerateInput, type ClaudeSmsAlternativeResult } from "../shared/claudeSmsAlternative";
 import { THUMBTACK_FIRST_RESPONSE_PROMPT, buildThumbtackLeadDraftContext, claudeInitialLeadInputSchema, claudeInitialLeadResultSchema, type ClaudeInitialLeadFacts, type ClaudeInitialLeadInput, type ClaudeInitialLeadResult } from "../shared/claudeInitialLead";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "../shared/csInboxPhoneNumberRouting";
@@ -191,6 +192,8 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
     InstinctPauseBar: () => null,
     // Text reply box look (owner-approved 2026-12-22): the real display helpers (grouping, text count, long-text fold).
     smsGroupFlags, smsCountLabel,
+    // Instant send (owner-approved 2026-12-22): the real sending-text helpers.
+    ...sendingTexts,
     // English line under Spanish texts (owner-approved 2026-12-21): its own query, rendered as nothing in this drawer test.
     SmsEnglishLine: () => null,
     // Photos in texts (owner-approved 2026-12-12): the actual photo helpers and components.
@@ -232,6 +235,8 @@ function workspace(options: { selected?: Partial<Conversation>; leadCardPhone?: 
   return { render, settle, html: () => renderToStaticMarkup(render()), edit, generate, claudeResponse, generateInitial, initialResponse, uuid, fetchMock, fallbackUseMutation, fallback, send, workspaceSend,
     historyQuery: trpc.leads.getCsConversation.useQuery, drawn: () => drawnTree, renderMessageBody,
     sendSucceeded: (message: string) => sendCallbacks.onSuccess?.({ duplicate: false }, { message }),
+    // Instant send (owner-approved 2026-12-22): presses Send, as the office does; the server has not answered yet.
+    pressSend: () => (elements(render()).find(node => node.props?.["aria-label"] === "Send text reply")!.props.onClick as () => void)(),
     setDetail: (value: Detail | null | undefined) => { detail = value; }, setLive: (value: Conversation[]) => { live = value; }, setSelected: (value: Conversation) => { selected = value; },
     setThumbtackHistory: (value: Detail | null | undefined) => { thumbtackHistory = value; },
     setSnapshot: (value: LeadSnapshot | null) => { snapshot = value; }, setPhone: (value: string | undefined) => { leadCardPhone = value; },
@@ -248,12 +253,14 @@ describe("optional Claude alternative actual SMS drawer", () => {
     expect(drawerSource).not.toContain("ccc-live-sms-ai-draft-toggle");
     expect(drawerSource).toContain('aria-label="Optional Claude draft"');
     // Typing speed (2026-12-12): the memoized message list now sits between these seams; the bytes up to it are unchanged.
-    expect(hash(between("  const sendReply = trpc.leads.sendMessage.useMutation", "  // Typing speed (owner-approved 2026-12-12)"))).toBe("489f0ebb858b6f609a900911679158d3b22202047fd1783293e3350e1848c3eb");
+    // Instant send (owner-approved 2026-12-22): the text shows before Quo answers and Send no longer locks, so both seams
+    // were re-pinned; the calls, number choice, source and Claude-draft marking are checked in instantSend.test.ts.
+    expect(hash(between("  const sendReply = trpc.leads.sendMessage.useMutation", "  // Typing speed (owner-approved 2026-12-12)"))).toBe("32737648cd2be118a7f840640ff2c4e9c73238b6431fae0bd9c2ed4d7a3cbfb3");
     const composer = source.split(/(?<=\n)/).find((line) => line.includes('<div className="ccc-live-sms-composer"><textarea'))!;
     expect(composer).toContain('placeholder="Write a text reply…"');
     expect(composer).not.toContain("smsAutoDraftLoading");
     expect(hash(composer.replace('placeholder="Write a text reply…"', 'placeholder={smsAutoDraftLoading ? "" : "Write a text reply…"}')))
-      .toBe("9408525778f9b572916a792f7de5e48c3b0091fe204428473d3e8c2dc19b8c07");
+      .toBe("a685f3f5e85da1298d59bc0dd3526e71046cf623c82c8f5743c10e029be35e98");
   });
 
   it("keeps Claude optional and off team/lead-only drawers, with no Gemini or OpenAI hook/fallback on open", async () => {
@@ -905,14 +912,17 @@ describe("typing speed: the drawn text history is kept while a reply is typed (o
     expect(textarea(tree).props.value).toBe("Half typed");
     w.dispose();
   });
+  // Instant send (owner-approved 2026-12-22): the text shows and the box empties the moment Send is pressed.
   it("redraws at once when the office sends a text, and clears the typing box", () => {
     const w = workspace();
     w.edit("See you Friday!");
     const drawn = messageList(w.drawn());
-    w.sendSucceeded("See you Friday!");
+    w.pressSend();
     const tree = w.render();
+    expect(w.send).toHaveBeenCalledTimes(1);
     expect(messageList(w.drawn())).not.toBe(drawn);
     expect(text(messageList(tree))).toContain("See you Friday!");
+    expect(text(messageList(tree))).toContain("Sending…");
     expect(textarea(tree).props.value).toBe("");
     w.dispose();
   });
@@ -938,7 +948,7 @@ describe("typing speed: the drawn text history is kept while a reply is typed (o
     w.render();
     expect(messageList(w.drawn())).toBe(drawn);
     expect(source).toContain("  const messageList = useMemo(() => (\n    <div className=\"ccc-live-sms-messages\" ref={messageListRef}>");
-    expect(source).toContain("  ), [conversation.id, conversation.personType, previewMessage, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,\n    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups]);");
+    expect(source).toContain("  ), [conversation.id, conversation.personType, previewMessage, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,\n    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups, sends, smsComposerIdentityKey]);");
     // Text reply box (owner-approved 2026-12-22): grouping is display-only (no fold: owner, 2026-12-22) and never change on a keystroke.
     expect(source).toContain("    {messageList}\n");
     w.dispose();
