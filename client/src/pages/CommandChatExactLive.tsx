@@ -71,6 +71,7 @@ import { SAVED_TEAM_CONVERSATIONS, SAVED_TEAM_TEXTS, forgetBoardFeeds, keepAllRo
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
+import type { BoardTextConversation } from "@/baseboard/boardTextsModel";
 import { phoneKey } from "@/baseboard/boardTasksModel";
 import { BoardRouteStrip } from "@/baseboard/BoardRouteStrip";
 import { BOARD_TEAMS, boardTeam, roomPlaceholder, teammatePhoto } from "@/baseboard/boardRoom";
@@ -2151,6 +2152,12 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     setSelectedSmsConversation(conversation);
   }, [showNotice, smsInbox]);
 
+  // Texts on the boards (owner-approved 2026-12-22): a text picked from the waiting strip, the texts dock or quick find opens
+  // in the same reply drawer as a row of the SMS list above (same send, same AI draft, same AI pause).
+  const openSmsFromBoardTexts = useCallback((conversation: BoardTextConversation) => {
+    setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null);
+    setSelectedSmsConversation(conversation as SmsInboxConversation);
+  }, []);
   const openSmsDrawerFromLead = useCallback((lead: CommandLead) => {
     const phone = normalizedLeadPhone(lead.phone);
     const inboxConversation = phone
@@ -2625,7 +2632,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   if (layout === "board") return <BoardPeople.Provider value={boardPeople}><CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
     headerMetrics={headerMetrics} utilitySearch={boardSearch} presenceFaces={presenceFaces} onAskTeammate={(name) => setAiMentionRequest({ name, at: Date.now() })} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
-    unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} teamPhones={teamPhones} /></BoardPeople.Provider>;
+    unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} teamPhones={teamPhones}
+    texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor, drawerOpen: Boolean(selectedSmsConversation || selectedLeadDetail || selectedEmailThreadId) }} /></BoardPeople.Provider>;
 
   return (
     <ClaudeCustomerTasksProvider callerId={String(agentMe.id)} onOpenConversation={openSmsDrawerFromTask}>
