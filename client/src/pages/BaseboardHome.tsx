@@ -302,6 +302,7 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
   const talk = useMeetingTalk({
     members: liveMeeting ? liveMeeting.team : [],
     current: voice.activeUpdate,
+    recordingPlaying: Boolean(voice.activeUpdate) && !voice.voicePaused,
     onLine: addMeetingLine,
     // Turning the mic on doesn't stop the updates (owner, 2026-12-20): they pause while someone talks, and move on only
     // when the owner moves the meeting along, in any words (the AI decides).

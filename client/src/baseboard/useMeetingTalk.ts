@@ -26,11 +26,13 @@ type VapiLike = {
 
 export type MeetingTalk = ReturnType<typeof useMeetingTalk>;
 
-export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
+export function useMeetingTalk({ members, current, recordingPlaying = false, onLine, hold, onCommand }: {
   /** The meeting's tiles (key = the update's player key). */
   members: TalkMember[];
   /** The update playing now, if any: they listen first. */
   current: string | null;
+  /** A saved recording is playing out loud right now (not paused). */
+  recordingPlaying?: boolean;
   onLine: (line: MeetingLineView) => void;
   /** Pauses the update playing (someone is talking). */
   hold: () => void;
@@ -242,6 +244,11 @@ export function useMeetingTalk({ members, current, onLine, hold, onCommand }: {
     following.current = true;
     void newPass(current ?? lastKey.current).catch((error) => console.warn("[Meeting] cards unavailable:", error)).finally(() => { following.current = false; });
   };
+
+  // No echo (owner-approved 2026-12-22): while a saved recording plays out loud, the live voice is muted, so the teammate
+  // can't say their update over their own recording. It speaks again as soon as the recording pauses (you start talking)
+  // or ends.
+  useEffect(() => { if (status === "on") setMuted(recordingPlaying); }, [recordingPlaying, status]);
 
   // Leaving Home ends the call.
   useEffect(() => () => { vapi.current?.stop(); clip.current?.pause(); }, []);

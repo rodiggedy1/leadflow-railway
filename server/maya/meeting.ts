@@ -202,6 +202,7 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- Never read out links, IDs or long lists; give the gist and say the full detail is on ${boardName(member)} (in a PDF when the answer says one is attached).`,
     `- If ${pass.person} asks you to post or share something on a board (yours or another), call ${MEETING_DO_TOOL_NAME} with their words: you can post on any board from there.`,
     `- The team's recorded morning updates may be playing in the room. If what you hear is one of those updates (someone giving their morning update) and not ${pass.person} talking to you, don't answer it.`,
+    `- Never give or read out your morning update yourself: the recording of it is played in the meeting. If ${pass.person} asks about it, answer the question.`,
   ].join("\n");
 }
 
