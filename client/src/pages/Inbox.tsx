@@ -35,9 +35,14 @@ import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import { useInboxClaudeDraft } from "@/baseboard/useInboxClaudeDraft";
 // Faster Inbox (owner, 2026-12-18): newest 50 first, load more, search on the server, instant open from a browser copy.
 import { INBOX_PAGE_SIZE, readInboxCache, writeInboxCache } from "@/baseboard/inboxCache";
+// Same speed and look as the text window on the boards and Leads (owner, 2026-12-22, "Approve option B"): the history
+// loads on its own, the last text shows at once, hovering a row loads it ahead, and texts are grouped like the text window.
+import { TEXT_HISTORY_OPTIONS, usePreloadTextHistory } from "@/baseboard/textHistory";
+import { smsGroupFlags } from "@/components/smsReplyBox";
+import "@/baseboard/baseboard-inbox-thread.css";
 import {
   INBOX_FILTERS, QUOTE_BASE_PRICE, QUOTE_BATH_OPTIONS, QUOTE_BATH_PRICE, QUOTE_EXTRA_KEYS, QUOTE_SERVICE_SURCHARGES, QUOTE_SERVICE_TYPES,
-  callDurationLabel, customerPortraitFor, dayLabel, getLane, imageMediaUrls, isActiveConversation, isTeamMember, isVideoMedia,
+  callDurationLabel, customerPortraitFor, getLane, imageMediaUrls, isActiveConversation, isTeamMember, isVideoMedia,
   matchesFilter, matchesSearch, mediaDisplayUrl, rowStatus, rowTime, sortConversations, tierLabel, toConversation, toThreadMessages,
   type CallEntry, type CustomerMission, type InboxFilter, type LiveConversation, type PaymentLinkConfirmCard, type RawMessage, type ThreadMessage,
 } from "@/baseboard/inboxModel";
@@ -49,6 +54,15 @@ function InboxAvatar({ conversation, small = false }: { conversation: LiveConver
   if (!isTeamMember(conversation)) return <span className={className}><img src={customerPortraitFor(conversation.name)} alt="" /></span>;
   return <span className={`${className} bb-team`} aria-hidden="true">{conversation.initials}</span>;
 }
+
+/** The sender's photo (or initials) beside a sent text's name, as in the text window. */
+function SenderFace({ name, photoUrl }: { name: string; photoUrl?: string | null }) {
+  const [failed, setFailed] = useState(false);
+  const initials = name.split(/\s+/).filter(Boolean).map(word => word[0]).join("").slice(0, 2).toUpperCase() || "?";
+  return photoUrl && !failed ? <img className="bb-msg-face" src={photoUrl} alt="" onError={() => setFailed(true)} /> : <span className="bb-msg-face" aria-hidden="true">{initials}</span>;
+}
+
+const clockTime = (ts: number) => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 function AgentLabel({ name, photoUrl }: { name?: string | null; photoUrl?: string | null }) {
   const [failed, setFailed] = useState(false);
@@ -330,7 +344,8 @@ export default function Inbox() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id, selected?.phone]);
 
-  const { data: detail, isLoading: detailLoading, isError: detailError } = trpc.leads.getCsConversation.useQuery({ sessionId: selected?.id ?? 0 }, { enabled: !!selected, staleTime: 0, refetchOnWindowFocus: false, refetchInterval: 30_000 });
+  const { data: detail, isLoading: detailLoading, isError: detailError } = trpc.leads.getCsConversation.useQuery({ sessionId: selected?.id ?? 0 }, { enabled: !!selected, staleTime: 0, refetchOnWindowFocus: false, refetchInterval: 30_000, ...TEXT_HISTORY_OPTIONS });
+  const textHistory = usePreloadTextHistory();
   const { data: clientProfile } = trpc.leadflowJobs.smsCustomerContext.useQuery({ phone: selected?.phone ?? "" }, { enabled: !!selected && !isTeamMember(selected), staleTime: 60_000, refetchOnWindowFocus: false });
   const detailMessages = useMemo(() => {
     const detailWithHistory = detail as (typeof detail & { messageHistory?: string }) | undefined;
@@ -372,7 +387,20 @@ export default function Inbox() {
     ...calls.map(call => ({ type: "call" as const, timestamp: call.createdAt, call })),
   ].sort((a, b) => a.timestamp - b.timestamp), [detailMessages, calls]);
   const renderableTimeline = useMemo(() => timeline.filter(entry => entry.type === "call" || Boolean(entry.message.text.trim()) || Boolean(entry.message.media?.length)), [timeline]);
-  useEffect(() => { if (threadRef.current) threadRef.current.scrollTop = threadRef.current.scrollHeight; }, [renderableTimeline, selected?.id, showDetails]);
+  // While the history loads, the conversation's last text (already in the list) shows at once. Display only: the AI
+  // drafts, the tools and sending use the real history (detailMessages), never this preview.
+  const previewMessage = selected && detailLoading && !renderableTimeline.length && selected.lastMessage.trim()
+    ? { out: selected.lastSenderRole !== "user", text: selected.lastMessage, ts: selected.lastMsgTs }
+    : null;
+  // Name and time once per run of texts from one sender, and a line for each new day (same helper as the text window).
+  const timelineGroups = useMemo(() => smsGroupFlags(renderableTimeline.map((entry, index) => entry.type === "call"
+    ? { sender: `call:${index}`, ts: entry.timestamp || undefined }
+    : {
+      sender: entry.message.sender === "client" ? "in"
+        : entry.message.sender === "agent" ? `out:${entry.message.senderLabel ?? entry.message.senderName ?? "Agent"}` : `${entry.message.sender}:${index}`,
+      ts: entry.message.ts,
+    }), Date.now()), [renderableTimeline]);
+  useEffect(() => { if (threadRef.current) threadRef.current.scrollTop = threadRef.current.scrollHeight; }, [renderableTimeline, selected?.id, showDetails, previewMessage?.text]);
   // The "+" menu closes on Escape or a click outside the reply area.
   useEffect(() => {
     if (!plusOpen) return;
@@ -513,7 +541,7 @@ export default function Inbox() {
   const jobContext = clientProfile?.todayJob ? `${clientProfile.todayJob.serviceType ?? "Service"}\n${clientProfile.todayJob.jobAddress ?? ""}` : "";
 
   const thread = selected ? (
-    <section className="bb-thread" aria-label="Message thread">
+    <section className="bb-thread bb-inbox-thread" aria-label="Message thread">
       <header className="bb-thread-head">
         <strong>{selected.name}<small>{selected.phone} · {isTeamMember(selected) ? "Team member" : "Customer"}</small></strong>
         <button type="button" className="bb-thread-iconbtn" onClick={openTools} title="Conversation actions" aria-label="Conversation actions">···</button>
@@ -531,10 +559,12 @@ export default function Inbox() {
         <div className="bb-thread-feed">{isTeamMember(selected) ? <TeamDetails conversation={selected} openTools={openTools} /> : <CustomerDetails conversation={selected} openTools={openTools} activeMission={activeMission} setActiveMission={setActiveMission} />}</div>
       ) : (
         <div className="bb-thread-feed" ref={threadRef}>
-          {renderableTimeline.map((entry, index) => {
-            const previous = renderableTimeline[index - 1];
-            const day = dayLabel(entry.timestamp || undefined, now);
-            const divider = !previous || dayLabel(previous.timestamp || undefined, now) !== day ? <div className="bb-date" key={`day-${index}`}><span>{day}</span></div> : null;
+          {previewMessage ? <>
+            <div className="bb-msg-day" role="status"><Loader2 size={13} className="animate-spin" />Loading earlier texts…</div>
+            <article className={`bb-msg bb-gstart bb-gend${previewMessage.out ? " bb-out" : ""}`}><small>{previewMessage.out ? "Last text sent" : isTeamMember(selected) ? selected.name : "Customer"}{previewMessage.ts ? ` · ${clockTime(previewMessage.ts)}` : ""}</small><p className="bb-bubble-text">{previewMessage.text}</p></article>
+          </> : renderableTimeline.map((entry, index) => {
+            const group = timelineGroups[index];
+            const divider = group?.day ? <div className="bb-msg-day" role="separator" key={`day-${index}`}>{group.day}</div> : null;
             if (entry.type === "call") {
               const call = entry.call;
               const open = expandedCalls.has(call.id);
@@ -550,16 +580,21 @@ export default function Inbox() {
             const message = entry.message;
             if (message.sender === "note") return [divider, <article className="bb-note-card" key={`message-${index}`}><header><Lock size={12} />Internal note · {message.senderName ?? "Agent"}<time>{message.time}</time></header>{message.text.trim() && <p>{message.text}</p>}</article>];
             const out = message.sender === "agent";
+            const label = out ? message.senderLabel ?? message.senderName ?? "Agent" : message.sender === "client" ? isTeamMember(selected) ? selected.name : "Customer" : message.senderName ?? "System";
+            const automatic = out && label.endsWith("· Automatic");
+            const faceName = automatic ? "Claude AI" : message.senderName?.trim() || label;
+            const time = message.ts ? clockTime(message.ts) : message.time;
             return [divider,
-              <div className={`bb-bubble ${out ? "bb-out" : "bb-in"}`} key={`message-${index}`}>
-                {message.text.trim() && <span className="bb-bubble-text">{message.text}</span>}
+              <article className={`bb-msg${out ? " bb-out" : ""}${out && (automatic || message.senderName === "Instinct") ? " bb-ai" : ""}${group?.start === false ? "" : " bb-gstart"}${group?.end === false ? "" : " bb-gend"}`} key={`message-${index}`}>
+                <small>{out ? <span className="bb-msg-sender"><SenderFace name={faceName} photoUrl={automatic ? null : agentPhotoMap[faceName] ?? null} />{label}</span> : label}{time ? ` · ${time}` : ""}</small>
+                {message.text.trim() && <p className="bb-bubble-text">{message.text}</p>}
                 {message.media?.length ? <div className="bb-media">{message.media.map(url => isVideoMedia(url) ? <video controls preload="metadata" key={url} src={mediaDisplayUrl(url)}>Your browser cannot play this video.</video> : <button type="button" key={url} onClick={() => { const photos = imageMediaUrls(message.media ?? []); setMmsLightbox({ urls: photos, index: photos.indexOf(url) }); }} title="Click to enlarge"><img src={mediaDisplayUrl(url)} alt="MMS photo" /></button>)}</div> : null}
-              </div>,
-              <div className={`bb-stamp ${out ? "bb-out" : "bb-in"}`} key={`stamp-${index}`}>{out ? `${message.senderLabel ?? message.senderName ?? "Agent"} · ` : ""}{message.ts ? new Date(message.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : message.time}</div>,
+                {group && group.end && !group.start && time ? <time>{time}</time> : null}
+              </article>,
             ];
           })}
           {/* Same history states as Command chat: loading, could not load, or empty. */}
-          {!renderableTimeline.length && (detailLoading ? <BbLoadingRows label="Loading text history…" rows={4} /> : detailError ? <p className="bb-empty bb-thread-empty" role="status">Text history could not be loaded.</p> : <p className="bb-empty bb-thread-empty">No messages yet.</p>)}
+          {!renderableTimeline.length && !previewMessage && (detailLoading ? <BbLoadingRows label="Loading text history…" rows={4} /> : detailError ? <p className="bb-empty bb-thread-empty" role="status">Text history could not be loaded.</p> : <p className="bb-empty bb-thread-empty">No messages yet.</p>)}
         </div>
       )}
       <FAQPanel open={faqOpen} onClose={() => setFaqOpen(false)} context="CS Chat" />
@@ -615,7 +650,8 @@ export default function Inbox() {
             const agent = lastAgentNameBySessionId[conversation.id] ?? null;
             const isCall = conversation.latestInteractionType === "call";
             return (
-              <button type="button" key={conversation.id} className={`bb-inbox-row${selected?.id === conversation.id ? " bb-selected" : ""}`} onClick={() => selectConversation(conversation)}>
+              <button type="button" key={conversation.id} className={`bb-inbox-row${selected?.id === conversation.id ? " bb-selected" : ""}`} onClick={() => selectConversation(conversation)}
+                onPointerEnter={() => textHistory.preload(conversation.id)} onPointerLeave={textHistory.cancel} onFocus={() => textHistory.preload(conversation.id)}>
                 <InboxAvatar conversation={conversation} />
                 <span className="bb-inbox-copy">
                   <span className="bb-inbox-name">{conversation.name}{conversation.hasUnanswered ? <i className="bb-inbox-dot" title="Waiting for a reply" /> : null}</span>

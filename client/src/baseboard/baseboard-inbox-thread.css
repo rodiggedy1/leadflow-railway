@@ -1,0 +1,62 @@
+/* Inbox conversation (/admin/sms), owner-approved 2026-12-22 ("Approve option B"): the same look as the text window on
+   the boards and Leads (client/src/components/sms-reply-box.css). Look only: every Inbox tool, send path and wording is
+   unchanged. Scoped to .bb-inbox-thread so nothing else moves. The colours and sizes are the text window's; a test
+   (server/inboxTexts.test.ts) checks the two files keep matching. */
+
+/* ---------- Header ---------- */
+.bb-root .bb-inbox-thread .bb-thread-head { min-height: 72px; height: auto; padding: 12px 20px; border-bottom: 1px solid #ecece9; background: #ffffff; }
+.bb-root .bb-inbox-thread .bb-thread-head strong { font-size: 16px; font-weight: 650; }
+.bb-root .bb-inbox-thread .bb-thread-head small { color: #666666; font-size: 12.5px; }
+
+/* ---------- Thread (name and time once per run of texts; the last time again under a longer run) ---------- */
+.bb-root .bb-inbox-thread .bb-thread-feed { gap: 12px; padding: 16px 20px 14px; border-bottom: 1px solid #ecece9; background: #fafaf9; }
+.bb-root .bb-inbox-thread .bb-msg-day { display: flex; align-items: center; gap: 10px; align-self: stretch; margin: 6px 0 2px; color: #888888; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }
+.bb-root .bb-inbox-thread .bb-msg-day::before,
+.bb-root .bb-inbox-thread .bb-msg-day::after { content: ""; flex: 1; height: 1px; background: #e5e5e1; }
+.bb-root .bb-inbox-thread .bb-msg-day svg { flex: 0 0 auto; }
+
+.bb-root .bb-inbox-thread .bb-msg { display: flex; flex-direction: column; align-items: flex-start; align-self: flex-start; max-width: 80%; }
+.bb-root .bb-inbox-thread .bb-msg.bb-out { align-items: flex-end; align-self: flex-end; }
+.bb-root .bb-inbox-thread .bb-msg:not(.bb-gstart) { margin-top: -8px; }
+.bb-root .bb-inbox-thread .bb-msg:not(.bb-gstart) > small { display: none; }
+.bb-root .bb-inbox-thread .bb-msg > small { display: block; margin: 0 6px 4px; color: #666666; font-size: 12px; font-weight: 600; }
+.bb-root .bb-inbox-thread .bb-msg.bb-out > small { text-align: right; }
+.bb-root .bb-inbox-thread .bb-msg p { margin: 0; padding: 9px 13px; border-radius: 16px; background: #efefec; color: #292a28; font-size: 14.5px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bb-root .bb-inbox-thread .bb-msg.bb-gend:not(.bb-out) p { border-bottom-left-radius: 5px; }
+.bb-root .bb-inbox-thread .bb-msg.bb-out p { background: #315a49; color: #ffffff; }
+.bb-root .bb-inbox-thread .bb-msg.bb-out.bb-gend p { border-bottom-right-radius: 5px; }
+.bb-root .bb-inbox-thread .bb-msg.bb-out.bb-ai p { background: #e5ede7; color: #242522; }
+.bb-root .bb-inbox-thread .bb-msg > time { display: block; margin: 4px 6px 0; color: #888888; font-size: 11.5px; }
+.bb-root .bb-inbox-thread .bb-msg .bb-media { margin-top: 6px; }
+.bb-root .bb-inbox-thread .bb-msg.bb-out .bb-media { justify-content: flex-end; }
+.bb-root .bb-inbox-thread .bb-msg-sender { display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; }
+.bb-root .bb-inbox-thread .bb-msg-face { display: grid; place-items: center; width: 22px; height: 22px; flex: 0 0 22px; overflow: hidden; border: 1px solid #dce7dc; border-radius: 50%; background: #f5f8f5; color: #315a49; font-size: 9px; font-weight: 800; object-fit: cover; }
+.bb-root .bb-inbox-thread .bb-call-card,
+.bb-root .bb-inbox-thread .bb-note-card { margin: 0; }
+
+/* ---------- Claude alternative: the text window's purple card ---------- */
+.bb-root .bb-inbox-thread .bb-claude-draft { margin-top: 10px; padding: 11px 13px; border-color: #e3e0f1; border-radius: 14px; background: #f6f5fb; }
+.bb-root .bb-inbox-thread .bb-claude-draft header span { color: #4c4683; font-size: 13px; }
+.bb-root .bb-inbox-thread .bb-claude-draft header span svg { color: #6d64b8; }
+.bb-root .bb-inbox-thread .bb-claude-draft p { margin: 2px 0 8px; font-size: 14px; line-height: 20px; }
+.bb-root .bb-inbox-thread .bb-claude-draft .bb-btn { height: 32px; padding: 0 12px; border: 1px solid #dcd8ec; border-radius: 8px; background: #ffffff; color: #4c4683; font-size: 13px; font-weight: 600; }
+.bb-root .bb-inbox-thread .bb-claude-draft .bb-btn-primary { border-color: #4c4683; background: #4c4683; color: #ffffff; }
+.bb-root .bb-inbox-thread .bb-claude-draft .bb-btn:disabled { opacity: .55; }
+
+/* ---------- Typing box: the text window's rounded card (green edge while typing) ---------- */
+.bb-root .bb-inbox-thread .bb-composewrap { padding: 8px 16px 12px; }
+.bb-root .bb-inbox-thread .bb-composer { align-items: flex-end; gap: 8px; padding: 8px; border: 1px solid #e5e5e1; border-radius: 14px; box-shadow: none; transition: border-color .15s; }
+.bb-root .bb-inbox-thread .bb-composer:focus-within { border-color: #9fb5a6; }
+.bb-root .bb-inbox-thread .bb-composer.bb-note-mode { border-color: #d9c48d; background: #fffcf3; }
+.bb-root .bb-inbox-thread .bb-composer textarea { margin-bottom: 6px; font-size: 14.5px; line-height: 20px; }
+.bb-root .bb-inbox-thread .bb-composer-plus { width: 34px; height: 34px; flex: 0 0 34px; border-color: #e5e5e1; border-radius: 9px; font-size: 20px; color: #55574f; }
+.bb-root .bb-inbox-thread .bb-composer-send { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; background: #315a49; color: #ffffff; }
+.bb-root .bb-inbox-thread .bb-composer-send:not(:disabled):hover { background: #23463a; }
+.bb-root .bb-inbox-thread .bb-composer-send:disabled { background: #e5e5e1; color: #9a9a95; }
+
+@media (max-width: 560px) {
+  .bb-root .bb-inbox-thread .bb-thread-head { padding: 10px 12px; }
+  .bb-root .bb-inbox-thread .bb-thread-feed { padding: 12px 12px 10px; }
+  .bb-root .bb-inbox-thread .bb-msg { max-width: 86%; }
+  .bb-root .bb-inbox-thread .bb-composewrap { padding: 8px 10px 10px; }
+}
