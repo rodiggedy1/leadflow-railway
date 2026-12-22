@@ -154,7 +154,9 @@ describe("tasks panel wiring", () => {
     expect(LAYOUT).not.toContain("BoardTasksTab");
     expect(PANEL).not.toContain("bb-tp-edge");
     expect(UTILITY).toContain('<button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`}');
-    expect(UTILITY).toContain('<BbIcon name="tasks" /><span>Tasks</span>{open ? <b>{open > 99 ? "99+" : open}</b> : null}');
+    // Command bar (owner, 2026-12-22): a counter pill ("3 tasks", red dot when one is urgent); the number bubble stays for phones.
+    expect(UTILITY).toContain('<i className={`bb-counter-dot${urgent ? " is-urgent" : ""}`} aria-hidden="true" /><BbIcon name="tasks" />');
+    expect(UTILITY).toContain('<span>{counterLabel(open, "task", "tasks")}</span>{open ? <b>{open > 99 ? "99+" : open}</b> : null}');
     // One tasks control: the shell renders a single UtilityTasksLink, always the button. The boards (Command Chat and the
     // eight department boards) run the panel themselves; every other page lets the shell open it.
     expect(SHELL.match(/<UtilityTasksLink/g)).toHaveLength(1);

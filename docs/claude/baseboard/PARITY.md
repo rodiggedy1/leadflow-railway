@@ -47,7 +47,7 @@ Command Chat's right-hand panel, or is new on the board.
 | Typing box: mentions, photos and files, reply-to quote, send | Kept |
 | Quick actions: away status, start new SMS, open issue, set reminder, pin a note, announce booking, broadcast | Kept |
 | Team faces with presence, and each person's performance (today, this week, this month) | Kept |
-| Top bar: search team chat (the page's one search icon), AI Calls, team availability | Kept |
+| Top bar: search team chat (now a row in the one search bar, owner 2026-12-22), AI Calls, team availability | Kept |
 | Pinned notes bar and search results | Kept |
 | Unread line, jump to unread, new-message button, who is typing, seen by | Kept |
 | Pop-ups: SMS conversation, lead details, email, all threads, photo viewer, super alert, lead booking amount, issue / reminder / pin / booking forms, issue engine, Madison, notices | Kept |

@@ -2,16 +2,21 @@
    Every rule is scoped to .bb-root (the Baseboard shell), so no other page changes. */
 
 /* ---- Tasks button in the top bar (owner, 2026-12-19: demo option 6 "Header button"; replaces the edge tab and the
-   top-bar Tasks icon on Command Chat). Green while the panel is open. ---- */
+   top-bar Tasks icon on Command Chat). Green while the panel is open. Command bar (owner-approved 2026-12-22): a rounded
+   counter, "9 tasks", with a dot that is red only when something is urgent; the icon and number bubble are for phones. ---- */
 .bb-root .bb-tasksbtn {
-  display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 1px solid #deded9;
-  border-radius: 10px; background: #ffffff; color: #292a28; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border: 1px solid #e0e0db;
+  border-radius: 999px; background: #ffffff; color: #3b3b38; font: inherit; font-size: 13.5px; font-weight: 600; white-space: nowrap; cursor: pointer;
 }
+.bb-root .bb-counter-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: #a6a6a0; }
+.bb-root .bb-counter-dot.is-urgent { background: #d4483b; }
+.bb-root .bb-tasksbtn.is-active .bb-counter-dot:not(.is-urgent) { background: #cfe0d6; }
 .bb-root .bb-tasksbtn:hover { background: #f7f7f4; }
 .bb-root .bb-tasksbtn:focus-visible { outline: 3px solid #7fb39b; outline-offset: 2px; }
 .bb-root .bb-tasksbtn svg { width: 17px; height: 17px; }
 .bb-root .bb-tasksbtn b { display: grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 999px; background: #b8322a; color: #ffffff; font-size: 12px; font-weight: 700; }
 .bb-root .bb-tasksbtn.is-active { border-color: #315a49; background: #315a49; color: #ffffff; }
+.bb-root .bb-tasksbtn > svg, .bb-root .bb-tasksbtn > b { display: none; }
 
 /* ---- Panel (BbShell aside) ---- */
 .bb-root .bb-tasks-side {
@@ -103,7 +108,9 @@
 @media (max-width: 720px) {
   /* Phone: same footprint as the other top-bar icons, the count as a small bubble. */
   .bb-root .bb-tasksbtn { position: relative; justify-content: center; width: 34px; min-height: 34px; padding: 0; border: 0; border-radius: 8px; background: transparent; }
-  .bb-root .bb-tasksbtn > span { display: none; }
+  .bb-root .bb-tasksbtn > span, .bb-root .bb-tasksbtn > .bb-counter-dot { display: none; }
+  .bb-root .bb-tasksbtn > svg { display: block; }
+  .bb-root .bb-tasksbtn > b { display: grid; }
   .bb-root .bb-tasksbtn b { position: absolute; top: -4px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; font-size: 11px; }
   .bb-root.bb-has-aside:has(> .bb-tasks-side) .bb-main { display: flex; }
   .bb-root .bb-tasks-side { position: fixed; top: 0; right: 0; bottom: 0; z-index: 50; width: min(420px, 100vw); min-width: 0; box-shadow: -12px 0 30px rgba(0, 0, 0, 0.12); }

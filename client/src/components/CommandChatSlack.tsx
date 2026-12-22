@@ -316,9 +316,9 @@ function whenLabel(ts: number) {
 }
 
 /** `title` / `subtitle`: the Baseboard board shows the panel as the prototype's "Search" side panel (owner, 2026-12-18). */
-export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle }: { onClose: () => void; onOpenResult: (result: TeamChatSearchResult) => void; title?: string; subtitle?: string }) {
-  const [query, setQuery] = useState("");
-  const [term, setTerm] = useState("");
+export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle, startWords = "" }: { onClose: () => void; onOpenResult: (result: TeamChatSearchResult) => void; title?: string; subtitle?: string; /** Words typed in the top bar search before opening this (command bar, 2026-12-22). */ startWords?: string }) {
+  const [query, setQuery] = useState(startWords);
+  const [term, setTerm] = useState(startWords.trim());
   useEffect(() => {
     const timer = setTimeout(() => setTerm(query.trim()), 250);
     return () => clearTimeout(timer);

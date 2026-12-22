@@ -1087,6 +1087,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const [dmFocusId, setDmFocusId] = useState<number | null>(null);
   const [threadFocusId, setThreadFocusId] = useState<number | null>(null);
   const [teamSearchOpen, setTeamSearchOpen] = useState(false);
+  // Command bar (owner-approved 2026-12-22): the top bar search's "Search board messages" row opens this search with its words.
+  const [teamSearchWords, setTeamSearchWords] = useState("");
   const [issueEngineOpen, setIssueEngineOpen] = useState(false);
   const [issueEngineInitialId, setIssueEngineInitialId] = useState<number | null>(null);
   const [unreadMentionIds, setUnreadMentionIds] = useState<number[]>([]);
@@ -2546,15 +2548,14 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   </span>}
 </span>}<span className="ccc-header-metric-money"><CircleDollarSign /><b>${todayRevenue.toLocaleString()}</b> Today</span><button type="button" className="ccc-header-metric-control ccc-header-metric-issues" onClick={() => openIssueEngine()}><AlertTriangle /><b>{openIssues.length}</b> Issues</button><button type="button" className="ccc-header-metric-control ccc-header-metric-mentions" disabled={!metrics.mentions} aria-label="Open next unread mention" onClick={focusNextMention}><Bell /><b>{metrics.mentions}</b></button></div>;
   const headerTools = <><button type="button" className={`ccc-header-tool-button ${teamSearchOpen ? "is-on" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search team chat" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>{desktopAlerts.supported && <button type="button" className={`ccc-header-tool-button ${desktopAlerts.enabled ? "is-on" : ""}`} aria-pressed={desktopAlerts.enabled} aria-label={desktopAlerts.enabled ? "Turn desktop alerts off" : "Turn desktop alerts on"} title={desktopAlerts.enabled ? "Desktop alerts are on" : "Desktop alerts are off"} onClick={() => void desktopAlerts.toggle()}>{desktopAlerts.enabled ? <BellRing /> : <BellOff />}</button>}<a className="ccc-header-call-link" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><TeamAvailabilityButton /></>;
-  // Baseboard board top bar (owner, 2026-12-18: "top icons should just be notifications, search, phone, team availability,
-  // and tasks"): AI Calls and team availability sit in the page's top bar, and its search icon opens this board's message
-  // search (one search).
-  const boardSearch = <button type="button" className={`bb-iconbtn${teamSearchOpen ? " is-active" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>;
+  // Baseboard board top bar (owner, 2026-12-18: one search; command bar, owner-approved 2026-12-22): the top bar's one
+  // search has a "Search board messages" row that opens this board's message search with the typed words.
+  const searchBoardMessages = (words: string) => { setTeamSearchWords(words); setTeamSearchOpen(true); };
   // Command Chat on the board (owner-approved demo, 2026-12-19): Maya first, in the same tile as the team, with a small spark
   // where staff have their presence dot, and a thin line before the team.
   const presenceFaces = <div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{commandAiTeam.map((member) => <span className="ccc-live-presence-agent bb-ai-face" key={`ai-${member.name}`} title={`${member.name} · ${member.role}`}><button type="button" className="ccc-live-presence-trigger" aria-label={`Ask ${member.name}`} onClick={() => setAiMentionRequest({ name: member.name, at: Date.now() })}><img src={member.photo} alt={member.name} className="ccc-presence-portrait" /></button><i className="bb-ai-face-spark" aria-hidden="true"><AiSpark /></i></span>)}{commandAiTeam.length > 0 && <span className="bb-ai-face-divider" aria-hidden="true" />}{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div>;
   const conversationTop = <>
-              {teamSearchOpen && <TeamChatSearchPanel onClose={() => setTeamSearchOpen(false)} onOpenResult={openSearchResult} {...(layout === "board" ? { title: "Search", subtitle: "Find a message" } : {})} />}
+              {teamSearchOpen && <TeamChatSearchPanel key={teamSearchWords} startWords={teamSearchWords} onClose={() => { setTeamSearchOpen(false); setTeamSearchWords(""); }} onOpenResult={openSearchResult} {...(layout === "board" ? { title: "Search", subtitle: "Find a message" } : {})} />}
               {commandPins.length > 0 ? <PinsBar pins={commandPins as ChatPin[]} removingId={removeCommandPin.isPending ? removeCommandPin.variables?.pinId ?? null : null} onJump={focusCommandMessage} onRemove={(pinId) => removeCommandPin.mutate({ pinId })} /> : activePin && <div className="ccc-pin"><Pin /><div><strong>Pinned by {activePin.authorName}</strong><span>{activePin.body}</span></div><button type="button" aria-label="Remove pinned note" disabled={dismissPin.isPending} onClick={() => dismissPin.mutate({ channel })}><X /></button></div>}
             </>;
   const conversationStream = <>
@@ -2632,7 +2633,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       {showNewMessage && <LiveNewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void utils.commandCenter.listCommandChatInbox.invalidate(); }} />}
     </>;
   if (layout === "board") return <BoardPeople.Provider value={boardPeople}><CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
-    headerMetrics={headerMetrics} utilitySearch={boardSearch} presenceFaces={presenceFaces} onAskTeammate={(name) => setAiMentionRequest({ name, at: Date.now() })} people={headerAgentPresence}
+    headerMetrics={headerMetrics} onSearchMessages={searchBoardMessages} presenceFaces={presenceFaces} onAskTeammate={(name) => setAiMentionRequest({ name, at: Date.now() })} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
     unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} teamPhones={teamPhones}
     texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor }} /></BoardPeople.Provider>;

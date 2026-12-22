@@ -107,12 +107,11 @@ describe("wiring", () => {
     expect(page).toContain("{selectedSmsConversation && <SmsConversationDrawer conversation={selectedSmsConversation}");
   });
 
-  it("the bar sits in the top bar beside the board's message search; the strip, texts tab and ⌘K pop-up are gone", () => {
-    expect(layout).toContain("<TextsSearchBar conversations={props.texts.conversations}");
-    expect(layout).toContain("utilitySearch={props.utilitySearch} utilityStart={textsSearch}");
+  it("the texts are in the top bar's one search (owner, 2026-12-22); the strip, texts tab and ⌘K pop-up are gone", () => {
+    expect(layout).toContain("searchTexts={props.texts} onSearchMessages={props.onSearchMessages}");
     const shell = read("client/src/baseboard/BbShell.tsx");
-    expect(shell.indexOf("{utilityStart}")).toBeGreaterThan(shell.indexOf('<header className="bb-utility">'));
-    expect(shell.indexOf("{utilityStart}")).toBeLessThan(shell.indexOf("<UtilityCallsAndAvailability />"));
+    expect(shell.indexOf("<CommandSearch texts={searchTexts}")).toBeGreaterThan(shell.indexOf('<header className="bb-utility">'));
+    expect(shell.indexOf("<CommandSearch texts={searchTexts}")).toBeLessThan(shell.indexOf("<UtilityCallsAndAvailability />"));
     for (const gone of ["texts.strip", "bb-texts-layer", "useBoardTexts", "edgeHidden"]) expect(layout).not.toContain(gone);
     for (const gone of ["bb-texts-strip", "bb-texts-dock", "bb-texts-tab", "isFindKey", "metaKey"]) expect(component).not.toContain(gone);
   });
@@ -122,12 +121,13 @@ describe("wiring", () => {
     expect(read("server/boardRouting.ts")).not.toContain("boardsForPhones");
   });
 
-  it("every search bar style is scoped under .bb-root and the bar sits at the left of the top bar", () => {
+  it("every search bar style is scoped under .bb-root and the bar sits in the middle of the top bar", () => {
     const css = read("client/src/baseboard/baseboard-texts.css").replace(/\/\*[\s\S]*?\*\//g, "");
     const heads = Array.from(css.matchAll(/([^{}]+)\{/g)).map((m) => m[1].trim()).filter((h) => !h.startsWith("@") && !/^(from|to|\d+%)/.test(h));
     const selectors = heads.flatMap((h) => h.split(",").map((s) => s.trim()));
     expect(selectors.length).toBeGreaterThan(20);
     expect(selectors.filter((s) => !s.startsWith(".bb-root"))).toEqual([]);
-    expect(css).toMatch(/\.bb-root \.bb-textsearch \{[^}]*margin-right: auto;/);
+    expect(css).toMatch(/\.bb-root \.bb-textsearch \{[^}]*width: 100%;/);
+    expect(read("client/src/baseboard/baseboard-utility.css")).toContain(".bb-root .bb-utility > .bb-textsearch { grid-column: 2; }");
   });
 });

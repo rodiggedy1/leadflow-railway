@@ -7,7 +7,9 @@ import { trpc } from "@/lib/trpc";
 import { NAV_ENTRIES } from "@/components/AdminHeader";
 import { BbIcon } from "./BbIcon";
 import { easternIsoDate } from "./metricsToday";
-import { UtilityCallsAndAvailability, UtilityLeadsButton, UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtility";
+import { UtilityCallsAndAvailability, UtilityLeadsButton, UtilityNotifications, UtilityTasksLink } from "./BbUtility";
+import { CommandSearch, type CommandSearchTexts } from "./BoardTexts";
+import { shortcutOnPage } from "./commandBarModel";
 import type { LeadsSummary } from "./BoardLeadsRuntime";
 import { BoardTasksPanel } from "./BoardTasksPanel";
 import { taskConversationHref } from "./utilityModel";
@@ -101,20 +103,28 @@ function WorkspaceSwitcher({ active }: { active: BbNavKey | null }) {
   );
 }
 
-function OwnerMenu({ name }: { name: string }) {
+/** The owner menu: at the bottom of the sidebar, and (command bar, owner-approved 2026-12-22) as the initials circle at
+ *  the right of the top bar, `compact`. Both are the same menu with the same three items. */
+function OwnerMenu({ name, compact = false }: { name: string; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useOutsideClose(open, () => setOpen(false));
   // Signing out also removes the saved board feed from this browser (boardFeedStore.ts); it never holds up signing out.
   const logout = trpc.agents.logout.useMutation({ onSettled: () => { void forgetBoardFeeds().finally(() => { window.location.href = AGENT_WORKSPACE_HREF; }); } });
   return (
-    <div className="bb-owner" ref={ref}>
-      <button type="button" className="bb-footbtn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="bb-owner-avatar">{initials(name)}<span className="bb-presence" /></span>
-        <span className="bb-owner-text"><strong>{name || "Signed in"}</strong> <small>Workspace owner</small></span>
-        <BbIcon name="chevrons" />
-      </button>
+    <div className={`bb-owner${compact ? " bb-owner-compact" : ""}`} ref={ref}>
+      {compact ? (
+        <button type="button" className="bb-owner-chip" aria-haspopup="menu" aria-expanded={open} aria-label={`${name || "Signed in"}: account menu`} title={name || "Account"} onClick={() => setOpen((value) => !value)}>
+          <span className="bb-owner-avatar">{initials(name)}</span>
+        </button>
+      ) : (
+        <button type="button" className="bb-footbtn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          <span className="bb-owner-avatar">{initials(name)}<span className="bb-presence" /></span>
+          <span className="bb-owner-text"><strong>{name || "Signed in"}</strong> <small>Workspace owner</small></span>
+          <BbIcon name="chevrons" />
+        </button>
+      )}
       {open ? (
-        <div className="bb-menu bb-menu-owner" role="menu">
+        <div className={`bb-menu ${compact ? "bb-menu-owner-top" : "bb-menu-owner"}`} role="menu">
           <a role="menuitem" href={SETTINGS_HREF}>Account settings</a>
           <a role="menuitem" href={AGENT_WORKSPACE_HREF}>Agent workspace</a>
           <hr />
@@ -139,15 +149,16 @@ function openTaskConversation(task: CustomerTask) {
 
 /** `aside` is an optional full-height pane to the right of the page (the Inbox conversation view). */
 /** `activeBoard` highlights a board in the sidebar (the MIB Command board page); `active` is null there. */
-export function BbShell({ active, activeBoard, children, aside: pageAside, utilitySearch, utilityStart, onOpenTasks, tasksOpen }: {
+export function BbShell({ active, activeBoard, children, aside: pageAside, searchTexts, onSearchMessages, onOpenTasks, tasksOpen }: {
   active: BbNavKey | null; activeBoard?: string; children: ReactNode; aside?: ReactNode;
   /** The boards run their own tasks panel (it shares the board's task list and team tags). Every other page leaves these
    *  out and the shell opens the same panel itself (owner, 2026-12-19: "click on tasks from any page"). */
   onOpenTasks?: () => void; tasksOpen?: boolean;
-  /** A page's own search icon in place of the customer search (the board searches its messages). */
-  utilitySearch?: ReactNode;
-  /** Shown at the left end of the top bar (the boards' texts search bar, owner-approved 2026-12-22). */
-  utilityStart?: ReactNode;
+  /** The boards' texts, for the top bar's one search (owner-approved 2026-12-22). Other pages search customers, boards
+   *  and pages only. */
+  searchTexts?: CommandSearchTexts;
+  /** On a board: the search's "Search board messages" row opens the board's own message search with the typed words. */
+  onSearchMessages?: (words: string) => void;
 }) {
   const [narrow, setNarrow] = useState(readNarrow);
   const [boardsOpen, setBoardsOpenState] = useState(() => boardsListOpen);
@@ -334,18 +345,20 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, utili
 
       <div className="bb-main">
         <header className="bb-utility">
-          {/* Prototype utility bar (owner, 2026-12-18): Customers page, Tasks page with the real open-task count,
-              the Search side panel and the Notifications popover. */}
-          {/* Owner, 2026-12-18: "top icons should just be notifications, search, phone, team availability, and tasks";
-              Customers and Tasks are also in the left menu. Owner, 2026-12-19: the same top bar on every page, as on
-              Command Chat: AI Calls, team availability, the Tasks button (opens the tasks panel), search, notifications. */}
-          {utilityStart}
-          <UtilityCallsAndAvailability />
-          {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
-          {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} /> : null}
-          <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
-          {utilitySearch ?? <UtilitySearch />}
-          <UtilityNotifications myName={myName} />
+          {/* Command bar (owner-approved 2026-12-22, "Build option B"; no page name, owner 2026-12-22): one search in the
+              middle (texts, customers, boards and pages; on a board, its messages too, which replaces the old search
+              icon), your work on the right: the Leads and Tasks counters (same panels), AI Calls, team availability,
+              notifications and your account menu. Every button opens what it opened before. */}
+          <CommandSearch texts={searchTexts} onSearchMessages={onSearchMessages} shortcut={shortcutOnPage(active)} />
+          <div className="bb-utility-end">
+            {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
+            {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} /> : null}
+            <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
+            <span className="bb-utility-divider" aria-hidden="true" />
+            <UtilityCallsAndAvailability />
+            <UtilityNotifications myName={myName} />
+            <OwnerMenu name={myName} compact />
+          </div>
         </header>
         <div className="bb-feed">{children}</div>
       </div>

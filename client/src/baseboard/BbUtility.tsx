@@ -1,89 +1,49 @@
 // Baseboard utility bar pieces in the prototype design (owner, 2026-12-18): the Search side panel, the Notifications
 // popover and the live task count. Read-only except "Mark all read", which uses the same two read markers Command
 // Chat already uses (the mention marker in this browser, and opsChat.markAllActiveThreadsRead for threads).
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PhoneCall } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { TeamAvailabilityButton } from "@/pages/CommandChatTeamAvailability";
 import { BbIcon } from "./BbIcon";
-import { BB_BOARDS, COMMAND_CHAT_HREF } from "./shellModel";
+import { COMMAND_CHAT_HREF } from "./shellModel";
+import { taskUrgency } from "./boardTasksModel";
+import { counterLabel } from "./commandBarModel";
 import "./baseboard-utility.css";
 import {
-  AI_CALLS_HREF, buildNotices, customerHref, displayPhone, filterNotices, initialsOf, mentionSeenKey, shortWhen,
+  AI_CALLS_HREF, buildNotices, filterNotices, initialsOf, mentionSeenKey, shortWhen,
   type NoticeFilter,
 } from "./utilityModel";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
 
-/** The prototype's right-hand panel: white, 350px, title + close, a muted line under the title. */
-export function BbSidePanel({ title, subtitle, label, onClose, children }: { title: string; subtitle?: string; label: string; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <section className="bb-sidepanel" role="dialog" aria-label={label}>
-      <header className="bb-sidepanel-head"><h3>{title}</h3><button type="button" className="bb-sidepanel-close" aria-label="Close" onClick={onClose}>×</button></header>
-      {subtitle ? <p className="bb-sidepanel-sub">{subtitle}</p> : null}
-      {children}
-    </section>
-  );
-}
-
-/** Search (prototype "Find a room or message"): boards by name and customers (the same customer search as before). */
-export function UtilitySearch() {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const term = query.trim();
-  const { data, isFetching } = trpc.opsChat.searchCustomers.useQuery({ query: term }, { ...QUIET, enabled: open && term.length >= 2, staleTime: 30_000 });
-  const customers = ((data as { customers?: Array<{ phone: string; name: string; address: string | null }> } | undefined)?.customers ?? []).slice(0, 8);
-  const rooms = term ? BB_BOARDS.filter((board) => board.label.toLowerCase().includes(term.toLowerCase().replace(/^#/, ""))) : BB_BOARDS;
-  return (
-    <>
-      <button type="button" className={`bb-iconbtn${open ? " is-active" : ""}`} title="Search" aria-label="Search" aria-expanded={open} onClick={() => setOpen((value) => !value)}><BbIcon name="search" /></button>
-      {open ? (
-        <BbSidePanel title="Search" subtitle="Find a room or customer" label="Search" onClose={() => setOpen(false)}>
-          <input className="bb-sidepanel-input" autoFocus value={query} maxLength={80} onChange={(event) => setQuery(event.target.value)} placeholder="Search" aria-label="Search rooms and customers" />
-          <div className="bb-sidepanel-results">
-            {rooms.map((room) => <a className="bb-sidepanel-action" key={room.key} href={room.href}>#{room.label}</a>)}
-            {term.length >= 2 ? (customers.length
-              ? customers.map((customer) => (
-                <a className="bb-sidepanel-action" key={`${customer.phone}-${customer.name}`} href={customerHref(customer.phone, customer.name)}>
-                  {customer.name || displayPhone(customer.phone)}<small>{customer.address || displayPhone(customer.phone)}</small>
-                </a>
-              ))
-              : <p className="bb-sidepanel-note">{isFetching ? "Searching…" : "No matching customers"}</p>)
-              : <p className="bb-sidepanel-note">Type 2 letters to search customers.</p>}
-          </div>
-        </BbSidePanel>
-      ) : null}
-    </>
-  );
-}
-
-/** The "Tasks" button with the real number of open tasks (the Command Chat task list's "Open" count). It opens the tasks
+/** The "Tasks" counter with the real number of open tasks (the Command Chat task list's "Open" count). It opens the tasks
  *  panel beside the page, on every page (owner, 2026-12-19: "click on tasks from any page and get the task bar opening");
- *  the Tasks page stays in the left menu. */
+ *  the Tasks page stays in the left menu. Command bar (owner-approved 2026-12-22): "9 tasks" with a dot that is red only
+ *  while an open task is marked Urgent (the same "Urgent" rule as the tasks panel), grey otherwise. */
 export function UtilityTasksLink({ onOpen, active = false }: { onOpen: () => void; active?: boolean }) {
   const list = trpc.claudeCustomerTasks.list.useQuery({}, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
-  const open = (list.data ?? []).filter((task) => task.status !== "done").length;
-  const label = `Tasks and approvals${open ? `, ${open} open` : ""}`;
+  const openTasks = (list.data ?? []).filter((task) => task.status !== "done");
+  const open = openTasks.length;
+  const urgent = openTasks.some((task) => taskUrgency(task.title ?? "").urgent);
+  const label = `Tasks and approvals${open ? `, ${open} open` : ""}${urgent ? ", some urgent" : ""}`;
   return (
     <button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`} title="Tasks and approvals" aria-label={label} aria-expanded={active} onClick={onOpen}>
-      <BbIcon name="tasks" /><span>Tasks</span>{open ? <b>{open > 99 ? "99+" : open}</b> : null}
+      <i className={`bb-counter-dot${urgent ? " is-urgent" : ""}`} aria-hidden="true" /><BbIcon name="tasks" />
+      <span>{counterLabel(open, "task", "tasks")}</span>{open ? <b>{open > 99 ? "99+" : open}</b> : null}
     </button>
   );
 }
 
-/** The "Leads" button beside Tasks (owner-approved 2026-12-21, demo "Leads side panel"): opens the leads panel beside the
- *  page. The number is new leads nobody has claimed plus follow-ups that need someone now; a red dot pulses while a new
- *  lead is waiting to be claimed. */
+/** The "Leads" counter beside Tasks (owner-approved 2026-12-21, demo "Leads side panel"): opens the leads panel beside the
+ *  page. The number is new leads nobody has claimed plus follow-ups that need someone now; while a new lead is waiting to
+ *  be claimed the dot is red and pulses (grey otherwise). */
 export function UtilityLeadsButton({ onOpen, active = false, count, ringing }: { onOpen: () => void; active?: boolean; count: number; ringing: boolean }) {
   const label = `Leads${count ? `, ${count} need someone` : ""}${ringing ? ", a new lead is waiting to be claimed" : ""}`;
   return (
     <button type="button" className={`bb-tasksbtn bb-leadsbtn${active ? " is-active" : ""}`} title="Leads" aria-label={label} aria-expanded={active} aria-controls="bb-leads-panel" onClick={onOpen}>
-      <BbIcon name="leads" /><span>Leads</span>{count ? <b>{count > 99 ? "99+" : count}</b> : null}
+      <i className={`bb-counter-dot${ringing ? " is-urgent" : ""}`} aria-hidden="true" /><BbIcon name="leads" />
+      <span>{counterLabel(count, "lead", "leads")}</span>{count ? <b>{count > 99 ? "99+" : count}</b> : null}
       {ringing ? <i className="bb-leadsbtn-ring" aria-hidden="true" /> : null}
     </button>
   );

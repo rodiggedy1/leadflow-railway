@@ -5,6 +5,9 @@
 /* ---- Leads button in the top bar (beside Tasks): red dot that pulses while a new lead waits for someone to claim it ---- */
 .bb-root .bb-leadsbtn { position: relative; }
 .bb-root .bb-leadsbtn-ring { position: absolute; top: -4px; right: -4px; width: 11px; height: 11px; border: 2px solid #ffffff; border-radius: 50%; background: #e0493d; animation: bb-lp-pulse 1.6s infinite; }
+/* Command bar (2026-12-22): on wide screens the counter's own dot pulses red instead; the corner ring is for phones. */
+.bb-root .bb-leadsbtn .bb-leadsbtn-ring { display: none; }
+.bb-root .bb-leadsbtn .bb-counter-dot.is-urgent { animation: bb-lp-pulse 1.6s infinite; }
 @keyframes bb-lp-pulse { 0% { box-shadow: 0 0 0 0 rgba(224, 73, 61, 0.55); } 70% { box-shadow: 0 0 0 9px rgba(224, 73, 61, 0); } 100% { box-shadow: 0 0 0 0 rgba(224, 73, 61, 0); } }
 
 /* ---- Panel extras ---- */
@@ -171,7 +174,7 @@
 .bb-root .bb-lp-taken > img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; font-size: 13px; }
 
 @media (max-width: 720px) {
-  .bb-root .bb-leadsbtn-ring { top: -3px; right: -3px; }
+  .bb-root .bb-leadsbtn .bb-leadsbtn-ring { display: block; top: -3px; right: -3px; }
   .bb-root .bb-lp-abody { grid-template-columns: 44px minmax(0, 1fr); }
   .bb-root .bb-lp-abody .bb-lp-av.is-big { width: 44px; height: 44px; }
   .bb-root .bb-lp-await { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; text-align: left; }
@@ -179,5 +182,5 @@
   .bb-root .bb-lp-abtns button.is-ghost { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .bb-root .bb-lp-alert, .bb-root .bb-lp-bell svg, .bb-root .bb-lp-bell::after, .bb-root .bb-leadsbtn-ring { animation: none; }
+  .bb-root .bb-lp-alert, .bb-root .bb-lp-bell svg, .bb-root .bb-lp-bell::after, .bb-root .bb-leadsbtn-ring, .bb-root .bb-leadsbtn .bb-counter-dot.is-urgent { animation: none; }
 }

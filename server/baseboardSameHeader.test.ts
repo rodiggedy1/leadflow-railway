@@ -13,8 +13,9 @@ const UTILITY = read("client/src/baseboard/BbUtility.tsx");
 const header = SHELL.slice(SHELL.indexOf('<header className="bb-utility">'), SHELL.indexOf("</header>"));
 
 describe("same top bar on every Baseboard page", () => {
-  it("the shell draws AI Calls, team availability, Tasks, search and notifications, in that order, for every page", () => {
-    const order = ["<UtilityCallsAndAvailability />", "<UtilityTasksLink ", "{utilitySearch ?? <UtilitySearch />}", "<UtilityNotifications "];
+  it("the shell draws the search, Leads, Tasks, AI Calls, team availability, notifications and account menu, in that order, for every page", () => {
+    // Command bar (owner-approved 2026-12-22): one search in the middle, your work on the right, no page name.
+    const order = ["<CommandSearch ", "<UtilityLeadsButton ", "<UtilityTasksLink ", "<UtilityCallsAndAvailability />", "<UtilityNotifications ", "<OwnerMenu name={myName} compact />"];
     const at = order.map((part) => header.indexOf(part));
     expect(at.every((index) => index >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);

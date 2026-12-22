@@ -22,3 +22,30 @@
 .bb-root .bb-board-utility .ccc-team-availability-panel blockquote { border-left-color: #e5e5e1; background: #f7f7f5; color: #3a3b38; }
 .bb-root .bb-board-utility .ccc-team-availability-panel ol li.is-done { color: #2f7a55; }
 .bb-root .bb-board-utility .ccc-team-availability-panel ol li.is-open { color: #9a6326; }
+
+/* Command bar (owner-approved 2026-12-22, "Build option B"; no page name, owner): the search in the middle column
+   (styles in baseboard-texts.css), and on the right the Leads and Tasks counters, a thin divider, AI Calls, team availability,
+   notifications and the account menu (the same menu as at the bottom of the sidebar). */
+.bb-root .bb-utility > .bb-textsearch { grid-column: 2; }
+.bb-root .bb-utility-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.bb-root .bb-utility-end .bb-tasksbtn + .bb-tasksbtn { margin-left: 2px; }
+.bb-root .bb-utility-divider { width: 1px; height: 20px; margin: 0 6px; background: var(--bb-divider); }
+.bb-root .bb-owner-compact { margin-left: 6px; }
+.bb-root .bb-owner-chip { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: #315a49; color: #ffffff; font: inherit; cursor: pointer; }
+.bb-root .bb-owner-chip:hover { background: #274a3c; }
+.bb-root .bb-owner-chip:focus-visible { outline: 3px solid #7fb39b; outline-offset: 2px; }
+.bb-root .bb-owner-chip .bb-owner-avatar { width: auto; height: auto; font-size: 12px; font-weight: 650; letter-spacing: .02em; }
+.bb-root .bb-menu-owner-top { top: calc(100% + 8px); right: 0; }
+
+@media (max-width: 720px) {
+  /* Phone: the sidebar stays open, so the bar has about 200px: a round search button and slightly smaller icons. */
+  .bb-root .bb-main > .bb-utility { display: flex; justify-content: flex-end; gap: 2px; padding: 0 6px; }
+  .bb-root .bb-utility-end .bb-iconbtn, .bb-root .bb-utility-end .bb-bell-slot, .bb-root .bb-utility-end .bb-bell-slot > button,
+  .bb-root .bb-utility-end .bb-tasksbtn, .bb-root .bb-utility-end .ccc-team-availability-button { width: 28px; min-width: 28px; }
+  .bb-root .bb-utility-end .bb-board-utility { gap: 0; }
+  .bb-root .bb-utility-divider { display: none; }
+  .bb-root .bb-utility-end { flex: 0 0 auto; gap: 2px; }
+}
+@media (max-width: 480px) {
+  .bb-root .bb-owner-compact { display: none; }
+}
