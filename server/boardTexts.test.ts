@@ -173,3 +173,14 @@ describe("texts on every page (owner, 2026-12-22: \"put texts on everything\")",
     expect(withoutOpenText("?tab=leads&openText=7&phone=555")).toBe("?tab=leads");
   });
 });
+
+describe("Chrome's saved-address popup stays off the search box (owner, 2026-12-22)", () => {
+  it("uses an autocomplete value Chrome does not recognise (it ignores \"off\" for addresses) and opts out of password managers", () => {
+    const input = read("client/src/baseboard/BoardTexts.tsx").match(/<input ref=\{inputRef\}[\s\S]*?\/>/)?.[0] ?? "";
+    expect(input).toContain('autoComplete="bb-no-autofill"');
+    expect(input).not.toContain('autoComplete="off"');
+    expect(input).toContain('name="bb-command-search"');
+    for (const mark of ['data-lpignore="true"', 'data-1p-ignore="true"', 'data-form-type="other"']) expect(input).toContain(mark);
+    expect(input).toContain('role="combobox"');
+  });
+});

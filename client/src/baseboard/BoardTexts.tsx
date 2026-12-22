@@ -233,7 +233,11 @@ export function CommandSearch({ texts: boardTexts, onSearchMessages, shortcut = 
       <label className="bb-textsearch-field">
         <Search aria-hidden="true" />
         <input ref={inputRef} value={query} placeholder="Search or jump to anything…" aria-label="Search texts, customers, boards and pages"
-          role="combobox" aria-expanded={open} aria-controls="bb-textsearch-list" autoComplete="off" spellCheck={false}
+          role="combobox" aria-expanded={open} aria-controls="bb-textsearch-list" spellCheck={false}
+          // Chrome ignores autocomplete="off" for its saved-address popup, which covered the list (owner, 2026-12-22).
+          // A value Chrome does not recognise makes it leave the box alone; the other marks keep password managers out.
+          name="bb-command-search" autoComplete="bb-no-autofill" autoCorrect="off" autoCapitalize="off"
+          data-lpignore="true" data-1p-ignore="true" data-form-type="other"
           onFocus={() => setOpen(true)} onChange={(event) => { setQuery(event.target.value); setOpen(true); }} onKeyDown={onKeyDown} />
         {query ? (
           <button type="button" className="bb-textsearch-clear" aria-label="Clear search"
