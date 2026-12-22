@@ -8,7 +8,7 @@ import * as provenance from "../shared/smsSenderProvenance";
 import { claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSchema } from "../shared/claudeSmsAlternative";
 import { claudeInitialLeadInputSchema, claudeInitialLeadResultSchema } from "../shared/claudeInitialLead";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "../shared/csInboxPhoneNumberRouting";
-import { isLongSms, smsCountLabel, smsGroupFlags } from "../client/src/components/smsReplyBox";
+import { smsCountLabel, smsGroupFlags } from "../client/src/components/smsReplyBox";
 import { actualSmsTaskMessageAnchors, expandSmsTaskTimeline } from "./smsTaskTimelineUiHarness";
 import { actualSmsMedia } from "./smsMediaUiHarness";
 
@@ -85,7 +85,7 @@ function workspace(options: { initial?: boolean; history?: unknown[] } = {}) {
     // Command chat's AI switch (owner, 2026-12-02): its own bar, rendered as nothing in this drawer test.
     InstinctPauseBar: () => null,
     // Text reply box look (owner-approved 2026-12-22): the real display helpers (grouping, text count, long-text fold).
-    smsGroupFlags, smsCountLabel, isLongSms,
+    smsGroupFlags, smsCountLabel,
     // English line under Spanish texts (owner-approved 2026-12-21): its own query, rendered as nothing in this drawer test.
     SmsEnglishLine: () => null,
     // Photos in texts (owner-approved 2026-12-12): the actual photo helpers and components.

@@ -96,9 +96,3 @@ export function smsCountLabel(text: string): string {
   if (!chars) return "";
   return `${chars} character${chars === 1 ? "" : "s"} · ${parts} text${parts === 1 ? "" : "s"}`;
 }
-
-/** Long texts (Thumbtack intros, pasted notices) fold to a few lines with "Show full message". */
-export function isLongSms(text: string | null | undefined): boolean {
-  const value = text ?? "";
-  return value.length > 420 || value.split("\n").length > 8;
-}

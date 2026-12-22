@@ -2,7 +2,7 @@
 // of the reply drawer, change nothing about sending, and leave the old dark Command Chat look as it was. Offline only.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { isLongSms, smsCountLabel, smsDayLabel, smsGroupFlags, smsSegments } from "../client/src/components/smsReplyBox";
+import { smsCountLabel, smsDayLabel, smsGroupFlags, smsSegments } from "../client/src/components/smsReplyBox";
 
 const PAGE = readFileSync(new URL("../client/src/pages/CommandChatExactLive.tsx", import.meta.url), "utf8");
 const CSS = readFileSync(new URL("../client/src/components/sms-reply-box.css", import.meta.url), "utf8");
@@ -46,12 +46,6 @@ describe("text reply box helpers", () => {
     expect(smsCountLabel("")).toBe("");
   });
 
-  it("folds only long texts", () => {
-    expect(isLongSms("Tuesday works!")).toBe(false);
-    expect(isLongSms("x".repeat(421))).toBe(true);
-    expect(isLongSms("a\nb\nc\nd\ne\nf\ng\nh\ni")).toBe(true);
-    expect(isLongSms(null)).toBe(false);
-  });
 
   it("the helpers are display only (no server, no sending)", () => {
     expect(HELPERS).not.toMatch(/trpc|fetch\(|import /);
@@ -75,12 +69,14 @@ describe("text reply box keeps every function", () => {
     expect(DRAWER).toContain("ccc-live-sms-team-schedule");
   });
 
-  it("thread: same text, English line, photos, tasks, and the new day line / grouping / fold", () => {
+  it("thread: same text, English line, photos, tasks, and the new day line / grouping; every text shown in full", () => {
     expect(DRAWER).toContain("<p>{renderMessageBody(message.content)}</p>}<SmsEnglishLine text={message.content} />");
     expect(DRAWER).toContain("<SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />");
     expect(DRAWER).toContain("afterMessage(");
     expect(DRAWER).toContain('<div className="ccc-live-sms-day" role="separator">{group.day}</div>');
-    expect(DRAWER).toContain('"Show less" : "Show full message"');
+    // No folding (owner, 2026-12-22: "remove the truncation of messages in sms i never asked for this").
+    expect(DRAWER).not.toMatch(/Show full message|is-long|ccc-live-sms-more/);
+    expect(CSS).not.toMatch(/line-clamp: 4|is-long|ccc-live-sms-more/);
     expect(DRAWER).toContain('className="ccc-live-sms-jump" onClick={jumpToLatest}');
     // Instinct's texts (saved as "Instinct") and automatic first replies get the AI look; nothing else changes.
     expect(DRAWER).toContain('outgoing && (automaticSender || senderName === "Instinct") ? " is-ai" : ""');
@@ -105,7 +101,7 @@ describe("text reply box styles", () => {
   const rules = CSS.replace(/\/\*[\s\S]*?\*\//g, "").split("}").map(rule => rule.trim()).filter(rule => rule && !rule.startsWith("@media"));
   it("the new look applies only to the light boards/Leads drawer", () => {
     const [darkHide, darkCopy, ...light] = rules;
-    expect(darkHide.replace(/\s+/g, " ")).toBe(".ccc-live-sms-day, .ccc-live-sms-time, .ccc-live-sms-tools, .ccc-live-sms-claude-quick, .ccc-live-sms-jump, .ccc-live-sms-more, .ccc-live-sms-drawer-btn-label { display: none;");
+    expect(darkHide.replace(/\s+/g, " ")).toBe(".ccc-live-sms-day, .ccc-live-sms-time, .ccc-live-sms-tools, .ccc-live-sms-claude-quick, .ccc-live-sms-jump, .ccc-live-sms-drawer-btn-label { display: none;");
     expect(darkCopy.startsWith(".ccc-live-sms-drawer > header .ccc-live-sms-copy {")).toBe(true);
     for (const rule of light) {
       const selectors = rule.slice(0, rule.indexOf("{")).split(",").map(s => s.trim()).filter(Boolean);
