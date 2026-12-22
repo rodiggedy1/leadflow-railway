@@ -207,7 +207,7 @@ export type CommandLead = {
 export type NativeThumbtackLead = Omit<CommandLead, "id" | "sourceLabel" | "detail" | "priceLabel" | "ts" | "queue">;
 
 type ConfirmationReplyAlert = {
-  intent: "cancellation" | "unclear";
+  intent: "cancellation" | "reschedule" | "unclear";
   customerName: string;
   serviceDate: string | null;
   replyText: string;
@@ -610,10 +610,10 @@ function confirmationReplyFromMessage(message: ChannelMessage): ConfirmationRepl
   } catch {
     return null;
   }
-  const intent = metadata.intent === "cancellation" ? "cancellation" : metadata.intent === "unclear" ? "unclear" : null;
+  const intent = metadata.intent === "cancellation" ? "cancellation" : metadata.intent === "reschedule" ? "reschedule" : metadata.intent === "unclear" ? "unclear" : null;
   if (!intent) return null;
-  const titleLine = message.body.split("\n").find((line) => /\*\*(?:Cancellation Request|Unclear SMS Reply)\*\*/i.test(line));
-  const subject = titleLine?.match(/\*\*(?:Cancellation Request|Unclear SMS Reply)\*\*\s*—\s*(.*)$/i)?.[1]?.trim() || "Customer";
+  const titleLine = message.body.split("\n").find((line) => /\*\*(?:Cancellation Request|Reschedule Request|Unclear SMS Reply)\*\*/i.test(line));
+  const subject = titleLine?.match(/\*\*(?:Cancellation Request|Reschedule Request|Unclear SMS Reply)\*\*\s*—\s*(.*)$/i)?.[1]?.trim() || "Customer";
   const dateMatch = subject.match(/\s+\((\d{4}-\d{2}-\d{2})\)\s*$/);
   const customerName = (dateMatch ? subject.slice(0, dateMatch.index) : subject).trim() || "Customer";
   const replyText = message.body.split("\n").find((line) => line.trim().startsWith(">"))?.replace(/^\s*>\s*/, "").replace(/^"|"$/g, "").trim() || "No reply text recorded.";
@@ -3119,7 +3119,7 @@ function ConfirmationReplyCard({ alert, timestamp }: { alert: ConfirmationReplyA
   const attachmentHost = alert.replyUrl ? (() => {
     try { return new URL(alert.replyUrl).hostname.replace(/^www\./, ""); } catch { return "external attachment"; }
   })() : null;
-  const status = isCancellation ? "Cancellation request" : "Needs clarification";
+  const status = isCancellation ? "Cancellation request" : alert.intent === "reschedule" ? "Wants to reschedule" : "Needs clarification";
   return <article className={`ccc-group-message ccc-group-message-left ccc-live-confirmation-message ${isCancellation ? "is-cancellation" : "is-unclear"}`}>
     <span className={`ccc-group-avatar ccc-live-confirmation-avatar ${isCancellation ? "is-cancellation" : "is-unclear"}`}><Phone /></span>
     <div>
@@ -3183,7 +3183,7 @@ function BoardConfirmationReply({ alert, timestamp, messageId, metadata }: { ale
     team: [visit?.serviceName?.trim() || null, visit?.teamName?.trim() || null].filter(Boolean).join(" · ") || undefined }} /> : null;
   return <BoardDelivered name={who.name} photo={who.photo} time={feedTime(timestamp)} line={<AgentLine messageId={messageId} agent={who.name} status={status} />}>
     <BoardCard icon={<TextBubbleIcon />} title="Confirmation reply" label={`Confirmation reply from ${name}`}
-      tag={done ? undefined : isCancellation ? "Cancellation request" : "Needs clarification"} tagTone={isCancellation ? "warn" : "info"}>
+      tag={done ? undefined : isCancellation ? "Cancellation request" : alert.intent === "reschedule" ? "Wants to reschedule" : "Needs clarification"} tagTone={isCancellation || alert.intent === "reschedule" ? "warn" : "info"}>
       <CardRows rows={[["From", [name, displayPhone(phone)].filter(Boolean).join(" · ")]]} />
       <CardPanel label={`${first ?? "They"} replied`}>
         {allReplies && allReplies.length > 1

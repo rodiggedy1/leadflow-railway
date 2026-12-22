@@ -95,6 +95,10 @@ describe("a customer's reply to a confirmation text", () => {
     expect(confirmationIntro({ name: "Customer", intent: "cancellation", replyText: "cancel", serviceDate: null, isLink: false, now: NOW }))
       .toBe("The customer wants to cancel the cleaning that's coming up. Can someone take care of it?");
   });
+  it("a reply Claude reads as a reschedule says they want to move it (owner, 2026-12-22)", () => {
+    expect(confirmationIntro({ name: "Ilona Stark", intent: "reschedule", replyText: "Can I postpone", serviceDate: "2026-12-19", isLink: false, now: NOW }))
+      .toBe("Ilona wants to move the cleaning tomorrow (Sat, Dec 19) (“Can I postpone”). Can someone text Ilona to pick a new day?");
+  });
   it("shortens a long reply", () => {
     const line = confirmationIntro({ name: "Whitney Moore", intent: "unclear", replyText: "a".repeat(200), serviceDate: null, isLink: false, now: NOW });
     expect(line).toContain(`“${"a".repeat(87)}…”`);
