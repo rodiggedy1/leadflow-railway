@@ -102,6 +102,8 @@ import "./command-chat-bubble-composition.css";
 import "./command-chat-reference-composition.css";
 import "./command-chat-header-composition.css";
 import "./command-chat-exact-live.css";
+import "@/components/sms-reply-box.css";
+import { isLongSms, smsCountLabel, smsGroupFlags } from "@/components/smsReplyBox";
 
 type ModalKind = "issue" | "reminder" | "pin" | "booking" | null;
 type ChannelKey = "command" | "urgent" | "dispatch" | "general" | "cleaners";
@@ -3785,6 +3787,28 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
   };
   // Typing speed (owner-approved 2026-12-12): the drawn text history is kept while a reply is typed and is redrawn
   // only when the conversation itself changes (a text arrives or is sent, history loads, or a task appears).
+  // Text reply box (owner-approved 2026-12-22): one name per run of texts from the same sender, one time under the last,
+  // and a day line ("Today", "Yesterday") — shown on the light boards/Leads look only (sms-reply-box.css).
+  const smsGroups = useMemo(() => smsGroupFlags(displayMessages.map((message) => ({
+    sender: message.role === "user" ? "in" : `out:${smsSenderLabel(message, callerName)}`,
+    ts: message.ts,
+  })), Date.now()), [displayMessages, callerName]);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  // Long texts (Thumbtack intros, pasted notices) fold to four lines on the light look; words unchanged.
+  const [expandedSms, setExpandedSms] = useState<Record<string, boolean>>({});
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  useEffect(() => {
+    const list = messageListRef.current;
+    if (!list) return;
+    const onScroll = () => setShowJumpToLatest(list.scrollHeight - list.scrollTop - list.clientHeight > 240);
+    list.addEventListener("scroll", onScroll, { passive: true });
+    return () => list.removeEventListener("scroll", onScroll);
+  }, [conversation.id]);
+  const jumpToLatest = () => messageListRef.current?.scrollTo({ top: messageListRef.current.scrollHeight, behavior: "smooth" });
+  const copyCustomerPhone = (phone: string) => {
+    void navigator.clipboard?.writeText(phone).then(() => onNotice("Number copied"), () => onNotice("Could not copy the number"));
+  };
+  const claudeDraftIdle = !currentClaudeDraft && !claudeDraftPending && !claudeDraftError && !claudeInitialPhoneMismatch;
   const messageList = useMemo(() => (
     <div className="ccc-live-sms-messages" ref={messageListRef}><ClaudeSmsConversationTasks sessionId={conversation.id} key={conversation.id}>{afterMessage => displayMessages.length === 0 && (conversation.id > 0 || thumbtackHistorySessionId > 0) && displayHistoryLoading
       ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading text history…</div>
@@ -3799,20 +3823,24 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
         && parsedProvenance.data.mode === "automatic" && message.opMsgId === parsedProvenance.data.providerMessageId;
       const senderPhotoUrl = automaticSender ? null : photoMap[senderName] ?? (senderName === callerName ? callerPhotoUrl : null);
       const attachments = smsMessageMedia(message);
-      return <Fragment key={`${message.ts ?? index}-${message.content}`}><article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
+      const group = smsGroups[index];
+      const messageKey = `${message.ts ?? index}-${message.content}`;
+      const longText = isLongSms(message.content);
+      return <Fragment key={`${message.ts ?? index}-${message.content}`}>{group?.day && <div className="ccc-live-sms-day" role="separator">{group.day}</div>}<article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}${outgoing && (automaticSender || senderName === "Instinct") ? " is-ai" : ""}${group?.start === false ? "" : " is-group-start"}${group?.end === false ? "" : " is-group-end"}${longText ? ` is-long${expandedSms[messageKey] ? " is-open" : ""}` : ""}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}{longText && <button type="button" className="ccc-live-sms-more" aria-expanded={Boolean(expandedSms[messageKey])} onClick={() => setExpandedSms((current) => ({ ...current, [messageKey]: !current[messageKey] }))}>{expandedSms[messageKey] ? "Show less" : "Show full message"}</button>}{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}{group && group.end && !group.start && message.ts ? <time className="ccc-live-sms-time">{formatTime(message.ts)}</time> : null}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
     })}</ClaudeSmsConversationTasks></div>
   ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,
-    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors]);
+    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups, expandedSms]);
   return <div className="ccc-live-sms-backdrop" onMouseDown={onClose}><aside className="ccc-live-sms-drawer" onMouseDown={(event) => event.stopPropagation()}>
-    <header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team"><Users /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}<span><strong>{name}{!isTeamConversation && <em className="ccc-live-sms-drawer-source">{lead?.sourceLabel || displayLeadSource(conversation.leadSource)}</em>}</strong><small>{isTeamConversation ? "Team text conversation" : conversation.leadPhone || "Text conversation"}</small>{todayVisit && todayLine && <small className={`ccc-live-sms-drawer-today ${teamRouteStatusClass(todayVisit.jobStatus)}`} aria-label={`Today's cleaning: ${todayLine}`} title={todayLine}><TeamRouteStatusIcon status={todayVisit.jobStatus} />{todayLine}</small>}</span></div><div className="ccc-live-sms-drawer-header-actions">{!isTeamConversation && <button type="button" className="ccc-live-sms-drawer-quote" aria-label={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} title={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} aria-busy={prepareQuoteAssistant.isPending} onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}>{prepareQuoteAssistant.isPending ? <Loader2 className="animate-spin" /> : <CircleDollarSign />}</button>}{!isTeamConversation && lead && <button type="button" className="ccc-live-sms-drawer-detail" aria-label={`View lead details for ${name}`} title="View lead details" onClick={() => onOpenLeadDetails(lead)}><Eye /></button>}<button type="button" aria-label="Close text conversation" onClick={onClose}><X /></button></div></header>
+    <header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team"><Users /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}<span><strong>{name}{!isTeamConversation && <em className="ccc-live-sms-drawer-source">{lead?.sourceLabel || displayLeadSource(conversation.leadSource)}</em>}</strong><small>{isTeamConversation ? "Team text conversation" : conversation.leadPhone ? <button type="button" className="ccc-live-sms-copy" title="Copy number" onClick={() => copyCustomerPhone(conversation.leadPhone!)}>{conversation.leadPhone}</button> : "Text conversation"}</small>{todayVisit && todayLine && <small className={`ccc-live-sms-drawer-today ${teamRouteStatusClass(todayVisit.jobStatus)}`} aria-label={`Today's cleaning: ${todayLine}`} title={todayLine}><TeamRouteStatusIcon status={todayVisit.jobStatus} />{todayLine}</small>}</span></div><div className="ccc-live-sms-drawer-header-actions">{!isTeamConversation && <button type="button" className="ccc-live-sms-drawer-quote" aria-label={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} title={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} aria-busy={prepareQuoteAssistant.isPending} onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}>{prepareQuoteAssistant.isPending ? <Loader2 className="animate-spin" /> : <CircleDollarSign />}<span className="ccc-live-sms-drawer-btn-label">Quote</span></button>}{!isTeamConversation && lead && <button type="button" className="ccc-live-sms-drawer-detail" aria-label={`View lead details for ${name}`} title="View lead details" onClick={() => onOpenLeadDetails(lead)}><Eye /><span className="ccc-live-sms-drawer-btn-label">Lead</span></button>}<button type="button" aria-label="Close text conversation" onClick={onClose}><X /></button></div></header>
     {/* What Instinct knows (owner, 2026-12-01): the AI's own booking information for this customer, read-only. */}
     {!isTeamConversation && conversation.id > 0 && <InstinctCustomerCard sessionId={conversation.id} />}
     {isTeamConversation && activeScheduleTeam && <section className="ccc-live-sms-team-schedule" aria-label={`${activeScheduleTeam.name} schedule for today`}><header><span><CalendarClock />Today&apos;s schedule</span><b>{teamRoute.length} {teamRoute.length === 1 ? "stop" : "stops"}</b></header>{teamRoute.length ? <ol>{teamRoute.slice(0, 4).map((job) => { const etaLabel = teamRouteEtaLabel(job.jobStatus, job.etaTimestamp); return <li key={job.id}><time>{scheduleTimeLabel(job.serviceDateTime)}</time><strong>{job.customerName || "Customer"}</strong><span className={`ccc-live-sms-job-status ${teamRouteStatusClass(job.jobStatus)}`}><TeamRouteStatusIcon status={job.jobStatus} /><b>{teamRouteStatusLabel(job.jobStatus)}</b>{etaLabel && <small>{etaLabel}</small>}</span></li>; })}</ol> : <p>No scheduled stops today.</p>}{teamRoute.length > 4 && <a href="/admin/schedule">View all {teamRoute.length} stops <ChevronRight /></a>}</section>}
-    {conversation.aiSummary?.trim() && <div className="ccc-live-sms-summary"><Sparkles /><span><b>AI summary</b><small>{conversation.aiSummary}</small></span></div>}
+    {conversation.aiSummary?.trim() && <div className={`ccc-live-sms-summary${summaryOpen ? " is-open" : ""}`} role="button" tabIndex={0} aria-expanded={summaryOpen} onClick={() => setSummaryOpen((value) => !value)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSummaryOpen((value) => !value); } }}><Sparkles /><span><b>AI summary</b><small>{conversation.aiSummary}</small></span></div>}
     {messageList}
     {smsPhotoViewer && <SmsPhotoViewer viewer={smsPhotoViewer} onChange={(index) => setSmsPhotoViewer(current => current && { ...current, index })} onClose={() => setSmsPhotoViewer(null)} />}
     <footer>
-      {claudeDraftVisible && <article className="ccc-live-sms-ai-draft-card" aria-label="Optional Claude draft"><header><span><Sparkles />Claude alternative</span><small>Optional · review only</small></header>
+      {showJumpToLatest && <button type="button" className="ccc-live-sms-jump" onClick={jumpToLatest}><ChevronDown />Latest message</button>}
+      {claudeDraftVisible && <article className={`ccc-live-sms-ai-draft-card${claudeDraftIdle ? " is-idle" : ""}`} aria-label="Optional Claude draft"><header><span><Sparkles />Claude alternative</span><small>Optional · review only</small></header>
         {currentClaudeDraft && <><small>{currentClaudeDraft.kind === "initial_lead" ? `First lead reply · ${currentClaudeDraft.customerPhone}` : `Reply on ${currentClaudeDraft.receivingPhoneNumber}`}</small><p>{currentClaudeDraft.replyText}</p></>}
         {claudeInitialPhoneMismatch && <p role="status">The linked conversation has a different phone. Claude will draft from this lead card only; replies still go to the card's phone.</p>}
         {claudeDraftError && <p role="status">{claudeDraftError}</p>}
@@ -3821,6 +3849,8 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
         </div></article>}
       {instinctPausePhone && <InstinctPauseBar phone={instinctPausePhone} hasDraft={draft.trim().length > 0} />}
       <div className="ccc-live-sms-composer"><textarea ref={smsComposerRef} value={draft} onBeforeInput={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onPaste={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onCut={(event) => smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)} onChange={(event) => { smsDraftAttribution.edit(event.target.value); setDraft(event.target.value); }} onInput={(event) => resizeSmsComposer(event.currentTarget)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } else if (event.key === "Backspace" || event.key === "Delete" || (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)) { smsDraftAttribution.beforeReplace(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd); } }} placeholder="Write a text reply…" /><button type="button" disabled={!draft.trim() || sendReply.isPending || sendWorkspaceMessage.isPending} aria-label="Send text reply" onClick={submit}>{sendReply.isPending || sendWorkspaceMessage.isPending ? <Loader2 className="animate-spin" /> : <Send />}</button></div>
+      {/* Text reply box (owner-approved 2026-12-22): Claude draft shortcut and the characters/texts count under the typing box (light look only). */}
+      <div className="ccc-live-sms-tools">{claudeDraftVisible && claudeDraftIdle && <button type="button" className="ccc-live-sms-claude-quick" title="Optional · review only" disabled={!claudeDraftEligible || claudeDraftPending} onClick={() => void generateClaudeDraft()}><Sparkles />Claude draft</button>}{draft && <span className="ccc-live-sms-count">{smsCountLabel(draft)}</span>}</div>
     </footer>
     {quoteAssistantOpen && quoteAssistantFields && <QuoteAssistantModal
       customerName={name}

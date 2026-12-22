@@ -1,0 +1,112 @@
+/* Text reply box (owner-approved 2026-12-22, "make it worldclass"): the light look of the text reply drawer on the
+   boards and Leads (.bb-root.bb-leads-text). Look only: sending, AI pause, Claude drafts and wording are unchanged.
+   The old dark Command Chat page keeps its look: the new pieces are hidden there (first block). */
+
+/* ---------- Old Command Chat look: unchanged ---------- */
+.ccc-live-sms-day, .ccc-live-sms-time, .ccc-live-sms-tools, .ccc-live-sms-claude-quick, .ccc-live-sms-jump,
+.ccc-live-sms-more, .ccc-live-sms-drawer-btn-label { display: none; }
+.ccc-live-sms-drawer > header .ccc-live-sms-copy { display: inline; width: auto; height: auto; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; cursor: copy; }
+
+/* ---------- Header ---------- */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > header { min-height: 72px; padding: 12px 20px; border-bottom: 1px solid #ecece9; background: #ffffff; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer header strong { font-size: 16px; font-weight: 650; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > header .ccc-live-sms-copy { display: inline; width: auto; height: auto; padding: 0; border: 0; border-radius: 0; background: none; color: #666666; font-size: 12.5px; cursor: copy; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > header .ccc-live-sms-copy:hover { color: #315a49; text-decoration: underline; text-underline-offset: 2px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-drawer-header-actions { gap: 6px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-drawer-header-actions button { width: 32px; height: 32px; border-radius: 9px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-quote,
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-detail { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 0 11px; font-size: 13px; font-weight: 600; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-drawer-header-actions button svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-drawer-btn-label { display: inline; }
+
+/* ---------- Context rows (What Instinct knows, AI summary) ---------- */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-summary { margin: 8px 16px 0; padding: 9px 13px; border-radius: 12px; cursor: pointer; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-summary:hover { border-color: #d6dcd6; background: #fbfcfb; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-summary:not(.is-open) small { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-summary:focus-visible { outline: 2px solid #71917d; outline-offset: 2px; }
+
+/* ---------- Thread (name and time once per run of texts; the last time again under a longer run) ---------- */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-messages { gap: 12px; padding: 16px 20px 14px; background: #fafaf9; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-day { display: flex; align-items: center; gap: 10px; align-self: stretch; margin: 6px 0 2px; color: #888888; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-day::before,
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-day::after { content: ""; flex: 1; height: 1px; background: #e5e5e1; }
+
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message { max-width: 80%; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message:not(.is-group-start) { margin-top: -8px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message:not(.is-group-start) > small { display: none; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message > small { margin: 0 6px 4px; color: #666666; font-size: 12px; font-weight: 600; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message p { padding: 9px 13px; border-radius: 16px; background: #efefec; color: #292a28; font-size: 14.5px; line-height: 20px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-group-end:not(.is-outgoing) p { border-bottom-left-radius: 5px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing p { background: #315a49; color: #ffffff; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing p a { color: inherit; text-decoration: underline; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing.is-group-end p { border-bottom-right-radius: 5px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing.is-ai p { background: #e5ede7; color: #242522; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing.is-ai p a { color: #315a49; }
+/* Four lines, cut cleanly: the space above and below the words is a see-through border, so the cut never shows half a line. */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-long:not(.is-open) > p { display: -webkit-box; overflow: hidden; padding-top: 0; padding-bottom: 0; border-top: 9px solid transparent; border-bottom: 9px solid transparent; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-more { display: block; margin: 4px 6px 0; padding: 0; border: 0; background: none; color: #315a49; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing .ccc-live-sms-more { margin-left: auto; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-more:hover { text-decoration: underline; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-time { display: block; margin: 4px 6px 0; color: #888888; font-size: 11.5px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing .ccc-live-sms-time { text-align: right; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message .ccc-sms-english { margin: 5px 6px 0; font-size: 13.5px; }
+
+/* ---------- Bottom: one typing card (AI line, Claude draft, typing box, tools) ---------- */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer { position: relative; display: flex; flex-direction: column; gap: 0; padding: 10px 16px 12px; border-top: 1px solid #ecece9; background: #ffffff; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer::after { content: "Enter sends · Shift + Enter for a new line"; order: 4; margin: 6px 4px 0; color: #999994; font-size: 11.5px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-jump { position: absolute; top: -44px; left: 50%; z-index: 2; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 13px; border: 1px solid #e5e5e1; border-radius: 999px; background: #ffffff; color: #315a49; font-size: 12.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(0, 0, 0, .08); transform: translateX(-50%); cursor: pointer; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-jump svg { width: 14px; height: 14px; }
+
+/* One card: the parts below share a border (green while typing) and round only at the card's top and bottom. */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer { --sms-card-border: #e5e5e1; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer:has(.ccc-live-sms-composer textarea:focus) { --sms-card-border: #9fb5a6; }
+
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer > * { margin-top: 0; margin-bottom: 0; }
+
+/* AI line on top of the card */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer .ipb { order: 1; margin: 0; padding: 7px 8px 7px 12px; border: 1px solid var(--sms-card-border); border-bottom: 0; border-radius: 14px 14px 0 0; background: #fafaf9; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer .ipb.ipb-paused { background: #fbf5ec; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer .ipb-text > b { font-size: 12.5px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer .ipb-text > small { font-size: 11.5px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer .ipb button { height: 28px; padding: 0 10px; font-size: 12px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer .ipb .ipb-resume { color: #ffffff; }
+
+/* Claude draft in the middle of the card */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-ai-draft-card { order: 2; margin: 0; padding: 11px 13px; border: 1px solid var(--sms-card-border); border-bottom: 0; border-radius: 14px 14px 0 0; background: #f6f5fb; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer:has(.ipb) .ccc-live-sms-ai-draft-card { border-top-color: #e3e0f1; border-radius: 0; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-ai-draft-card.is-idle { display: none; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-ai-draft-card > header > span { color: #4c4683; font-size: 13px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-ai-draft-card > header > span svg { color: #6d64b8; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-ai-draft-card > p { margin: 2px 0; font-size: 14px; line-height: 20px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-ai-draft-card > div > button { height: 32px; padding: 0 12px; border: 1px solid #dcd8ec; border-radius: 8px; background: #ffffff; color: #4c4683; font-size: 13px; font-weight: 600; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-ai-draft-card > div > button:nth-child(2) { border-color: #4c4683; background: #4c4683; color: #ffffff; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-ai-draft-card > div > button:disabled { opacity: .55; }
+
+/* Typing box */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-composer { order: 3; align-items: flex-end; gap: 8px; padding: 10px 10px 4px 14px; border: 1px solid var(--sms-card-border); border-bottom: 0; border-radius: 14px 14px 0 0; box-shadow: none; transition: border-color .15s; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer:has(.ipb) .ccc-live-sms-composer,
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer:has(.ccc-live-sms-ai-draft-card:not(.is-idle)) .ccc-live-sms-composer { border-top-color: #efefeb; border-radius: 0; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-composer > textarea { min-height: 24px; font-size: 14.5px; line-height: 20px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-composer > button { width: 34px; height: 34px; flex: 0 0 34px; }
+
+/* Tools row at the bottom of the card */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-tools { order: 4; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 2px 12px 8px; border: 1px solid var(--sms-card-border); border-top: 0; border-radius: 0 0 14px 14px; background: #ffffff; transition: border-color .15s; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-claude-quick { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid #e3e0f1; border-radius: 8px; background: #ffffff; color: #4c4683; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-claude-quick:hover:not(:disabled) { background: #f6f5fb; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-claude-quick:disabled { opacity: .55; cursor: default; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-claude-quick svg { width: 14px; height: 14px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-count { margin-left: auto; color: #999994; font-size: 11.5px; white-space: nowrap; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-tools:empty { display: none; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer:has(.ccc-live-sms-tools:empty) .ccc-live-sms-composer { padding-bottom: 10px; border-bottom: 1px solid var(--sms-card-border); border-bottom-right-radius: 14px; border-bottom-left-radius: 14px; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer::after { order: 5; }
+
+@media (max-width: 560px) {
+  .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > header { padding: 10px 12px; }
+  .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-drawer-btn-label { display: none; }
+  .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-quote,
+  .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-drawer-header-actions .ccc-live-sms-drawer-detail { justify-content: center; width: 32px; padding: 0; }
+  .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-messages { padding: 12px 12px 10px; }
+  .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message { max-width: 86%; }
+  .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer { padding: 8px 10px 10px; }
+  .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer::after { display: none; }
+}
