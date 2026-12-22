@@ -213,6 +213,10 @@ export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<str
   return { name: "Morning meeting", members: pass.members.map((member) => ({ assistant: meetingAssistant(pass, member, origin) })) };
 }
 
+/** For the tools that hand the call over (owner-approved 2026-12-22): if the hand-over ends the request, nothing is said
+ *  (Vapi's own fallback is "Sorry, an unexpected error occurred"). */
+export const SILENT_IF_CUT_OFF = { type: "request-failed", content: "" } as const;
+
 /** One teammate's voice in the call. */
 export function meetingAssistant(pass: MeetingPass, member: MeetingMember, origin: string): Record<string, unknown> {
   const url = meetingToolUrl(origin, pass.token, member.key);
@@ -249,12 +253,15 @@ export function meetingAssistant(pass: MeetingPass, member: MeetingMember, origi
       }, {
         type: "function",
         function: { name: MEETING_MOVE_TOOL_NAME, description: moveDescription(pass), parameters: moveParameters(pass) },
-        messages: [],
+        // Nothing said if it's cut off: the meeting hands the call over as the update starts, which ends this request, and
+        // without this Vapi says "Sorry, an unexpected error occurred" (owner-approved 2026-12-22).
+        messages: [SILENT_IF_CUT_OFF],
         server: { url, timeoutSeconds: 10 },
       }, {
         type: "function",
         function: { name: MEETING_PASS_TOOL_NAME, description: passDescription(pass), parameters: passParameters(pass) },
-        messages: [{ type: "request-start", content: "" }],
+        // Also hands the call over, so nothing said if it's cut off (as above).
+        messages: [{ type: "request-start", content: "" }, SILENT_IF_CUT_OFF],
         server: { url, timeoutSeconds: 10 },
       }],
     },

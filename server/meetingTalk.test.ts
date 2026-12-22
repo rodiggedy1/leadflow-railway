@@ -123,7 +123,8 @@ describe("the call's voices", () => {
       expect(JSON.stringify(member)).not.toContain("transferMode");
       const pass = member.assistant.model.tools.find((tool: any) => tool.function.name === MEETING_PASS_TOOL_NAME);
       expect(pass.function.parameters.required).toEqual(["to", "request"]);
-      expect(pass.messages).toEqual([{ type: "request-start", content: "" }]);
+      // Nothing said at the start, nor if the hand-over cuts it off (owner-approved 2026-12-22, ./meetingNoEcho.test.ts).
+      expect(pass.messages).toEqual([{ type: "request-start", content: "" }, { type: "request-failed", content: "" }]);
       expect(pass.server.url).toBe(member.assistant.server.url);
     }
   });
@@ -242,7 +243,8 @@ describe("updates keep playing with the mic on", () => {
     for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
       const tool = member.assistant.model.tools.find((one: any) => one.function.name === MEETING_MOVE_TOOL_NAME);
       expect(tool.function.name).toBe(MEETING_MOVE_TOOL_NAME);
-      expect(tool.messages).toEqual([]);
+      // Silent, also if the hand-over cuts it off (owner-approved 2026-12-22, ./meetingNoEcho.test.ts).
+      expect(tool.messages).toEqual([{ type: "request-failed", content: "" }]);
       expect(tool.server.url).toBe(member.assistant.model.tools[0].server.url);
       expect(tool.function.parameters.required).toEqual(["to"]);
       expect(tool.function.parameters.properties.to.description).toContain("Amara (Hiring), Diego (Payroll)");

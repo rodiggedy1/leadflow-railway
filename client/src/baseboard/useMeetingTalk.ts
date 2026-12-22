@@ -147,6 +147,9 @@ export function useMeetingTalk({ members, current, recordingPlaying = false, onL
         }
         // The server handed the call to a teammate: their name on what they say.
         if (message.type === "assistant.started") {
+          // A new voice on the call starts unmuted: while a recording is playing, it's muted again at once
+          // (owner-approved 2026-12-22), so it can't speak over the recording.
+          if (muted.current) control(call, { type: "control", control: "mute-assistant" });
           const to = message.newAssistant?.name;
           if (typeof to === "string" && byName(to)) setAnswering(to);
           return;

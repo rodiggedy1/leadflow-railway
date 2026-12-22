@@ -5,7 +5,8 @@
 // Offline; invented teammates.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildMeetingSquad, createMeetingPass, meetingMembers } from "./maya/meeting";
+import { buildMeetingSquad, createMeetingPass, MEETING_DO_TOOL_NAME, MEETING_MOVE_TOOL_NAME, MEETING_TOOL_NAME, meetingMembers } from "./maya/meeting";
+import { MEETING_PASS_TOOL_NAME } from "./maya/meetingFloor";
 
 const HOOK = readFileSync(new URL("../client/src/baseboard/useMeetingTalk.ts", import.meta.url), "utf8");
 const HOME = readFileSync(new URL("../client/src/pages/BaseboardHome.tsx", import.meta.url), "utf8");
@@ -71,5 +72,27 @@ describe("the tag sits on the bottom edge of the photo", () => {
     expect(CSS).toContain(".bb-root .bb-calltilephoto { position: relative; }");
     expect(CSS).toContain(".bb-root .bb-calltilephoto-on .bb-calltiletag { position: absolute; left: 0; right: 0; bottom: 10px; padding: 0 8px; pointer-events: none; }");
     expect(CSS).toContain(".bb-root .bb-calltiletag { display: flex; justify-content: center; padding: 10px 10px 0; }");
+  });
+});
+
+// "Sorry, an unexpected error occurred" said as each update started (owner, 2026-12-22; fix owner-approved 2026-12-22):
+// the hand-over ends the AI's move request, Vapi counts that as failed and, with no failure message, says its own line.
+// And a new voice on the call starts unmuted, so it was heard over the recording.
+describe("nothing said when a hand-over cuts a request off", () => {
+  const squad = () => buildMeetingSquad(createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW), "https://example.test") as any;
+  const tool = (member: any, name: string) => member.assistant.model.tools.find((one: any) => one.function?.name === name);
+
+  it("the two tools that hand the call over say nothing if cut off; the others are unchanged", () => {
+    for (const member of squad().members) {
+      expect(tool(member, MEETING_MOVE_TOOL_NAME).messages).toEqual([{ type: "request-failed", content: "" }]);
+      expect(tool(member, MEETING_PASS_TOOL_NAME).messages).toEqual([{ type: "request-start", content: "" }, { type: "request-failed", content: "" }]);
+      // A real failure on a question or an instruction is still explained out loud (no silent failure message there).
+      expect(tool(member, MEETING_TOOL_NAME).messages.some((one: any) => one.type === "request-failed")).toBe(false);
+      expect(tool(member, MEETING_DO_TOOL_NAME).messages.some((one: any) => one.type === "request-failed")).toBe(false);
+    }
+  });
+
+  it("a new voice handed the call while a recording plays is muted again at once", () => {
+    expect(HOOK).toMatch(/message\.type === "assistant\.started"\) \{\s*\/\/[^\n]*\n[^\n]*\n\s*if \(muted\.current\) control\(call, \{ type: "control", control: "mute-assistant" \}\);/);
   });
 });
