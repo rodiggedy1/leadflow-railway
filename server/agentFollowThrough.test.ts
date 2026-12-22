@@ -56,6 +56,16 @@ describe("which cards are picked up", () => {
     expect(needsFollowThrough(card("claude_customer_task", task("claimed", [open])))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", task("done", [byPerson])))).toBe(false);
   });
+  it("the task copy of a Launch27 change or payment-declined card is left to that card's agent (owner, 2026-12-22)", () => {
+    const open = { id: "item-1", completedBy: null, completedAt: null };
+    const withSource = (sourceMessageId: string) => ({ taskId: 7, task: { id: 7, status: "unclaimed", items: [open], sourceMessageId } });
+    expect(needsFollowThrough(card("claude_customer_task", withSource("launch27-change:812")))).toBe(false);
+    expect(needsFollowThrough(card("claude_customer_task", withSource("payment-recovery:44")))).toBe(false);
+    expect(needsFollowThrough(card("claude_customer_task", withSource("MSG-from-quo-123")))).toBe(true);
+    // The cards themselves are still picked up by Grant and Elena.
+    expect(needsFollowThrough(card("launch27_change"))).toBe(true);
+    expect(needsFollowThrough(card("payment_recovery"))).toBe(true);
+  });
   it("one card at a time per server", () => {
     expect(FOLLOW_THROUGH_BATCH).toBe(1);
   });

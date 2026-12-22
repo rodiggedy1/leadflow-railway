@@ -19,6 +19,7 @@ import { and, asc, eq, gte, inArray, isNull, like, lte, or } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
 import { bookingActionKey, LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
+import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, type ChatRow, type MayaDeps, type MayaToolRunner, type Teammate } from "./chat";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -114,8 +115,11 @@ export function needsFollowThrough(row: Pick<ChatRow, "quickAction" | "metadata"
  * appointment showed "Handled · Grant" and "Handled by Maya" on the same card.
  */
 export function taskNeedsFollowThrough(meta: Record<string, unknown>): boolean {
-  const task = (meta.task && typeof meta.task === "object" ? meta.task : meta) as { status?: unknown; items?: unknown };
+  const task = (meta.task && typeof meta.task === "object" ? meta.task : meta) as { status?: unknown; items?: unknown; sourceMessageId?: unknown };
   if (task.status !== "unclaimed") return false;
+  // The task copy of a "Changed in Launch27" or "Payment declined" card: the card's own agent (Grant, Elena) works it.
+  // Owner, 2026-12-22: one Launch27 change got Grant on the card, Maya on its task and a third card Maya made.
+  if (isLaunch27ChangeTask(task) || isPaymentRecoveryTask(task)) return false;
   const items = Array.isArray(task.items) ? task.items as Array<{ completedBy?: { id?: unknown } | null; completedAt?: unknown }> : [];
   if (items.length && items.every((item) => item?.completedBy?.id === LEADFLOW_AI_ACTOR.id && item.completedAt != null)) return false;
   return true;

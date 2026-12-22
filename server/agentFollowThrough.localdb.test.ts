@@ -216,6 +216,19 @@ run("after the card, on a real local TiDB", () => {
     for (const id of [handled, claimed, withChange]) expect(await thread(id)).toHaveLength(0);
   });
 
+  it("the task copy of a Changed in Launch27 card is not picked up; the card is (owner, 2026-12-22)", async () => {
+    const [session]: any = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, ?, ?)", ["+13025550171", "Lea Orr", "[]"]);
+    const watchCard = await card("launch27_change", 2 * 60_000);
+    const stamp = Date.now();
+    const taskId = await db.transaction(async (tx) => (await createClaudeCustomerTaskPersistence().createTask(tx, { sessionId: Number(session.insertId), customerName: "Lea Orr",
+      customerPhone: "+13025550171", sourceMessageId: `launch27-change:${watchCard}`, sourceText: "Lea Orr moved a cleaning in Launch27.", receivedAt: stamp,
+      receivingPhoneNumberId: "PN-line-2", receivingPhoneNumber: "+13025550100" }, { replyText: "-", task: { title: "Changed in Launch27: Lea Orr",
+      items: [{ title: "Lea Orr moved a cleaning in Launch27.", evidenceQuote: "Lea Orr moved a cleaning in Launch27." }] } }, `l27chg-task:test:${stamp}`))!) as number;
+    await pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE id = ?", [new Date(NOW - 2 * 60_000), taskId]);
+    expect(await cardRow(taskId)).toBeNull();
+    expect(await cardRow(watchCard)).not.toBeNull();
+  });
+
   it("portal: one card per booking, repeats add nothing, a later message under it is picked up and shows on the card", async () => {
     const base = { customerName: "Dana Reyes", customerPhone: "+13025550144", jobDate: "2026-12-23", officeMessage: "Customer portal message\nDana Reyes\nMessage: The key is under the mat" };
     const first = await postPortalMessageCard(db, { ...base, leadflowJobId: 41, body: "The key is under the mat" }, NOW);
