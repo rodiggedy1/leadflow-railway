@@ -1,0 +1,186 @@
+/* Leads side panel and new-lead alert (owner-approved 2026-12-21, demo "Leads side panel"). The panel reuses the Tasks
+   panel's look (baseboard-tasks-panel.css); these are only its extra parts. Every rule is scoped to .bb-root (the
+   Baseboard shell), so no other page changes. */
+
+/* ---- Leads button in the top bar (beside Tasks): red dot that pulses while a new lead waits for someone to claim it ---- */
+.bb-root .bb-leadsbtn { position: relative; }
+.bb-root .bb-leadsbtn-ring { position: absolute; top: -4px; right: -4px; width: 11px; height: 11px; border: 2px solid #ffffff; border-radius: 50%; background: #e0493d; animation: bb-lp-pulse 1.6s infinite; }
+/* Command bar (2026-12-22): on wide screens the counter's own dot pulses red instead; the corner ring is for phones. */
+.bb-root .bb-leadsbtn .bb-leadsbtn-ring { display: none; }
+.bb-root .bb-leadsbtn .bb-counter-dot.is-urgent { animation: bb-lp-pulse 1.6s infinite; }
+@keyframes bb-lp-pulse { 0% { box-shadow: 0 0 0 0 rgba(224, 73, 61, 0.55); } 70% { box-shadow: 0 0 0 9px rgba(224, 73, 61, 0); } 100% { box-shadow: 0 0 0 0 rgba(224, 73, 61, 0); } }
+
+/* ---- Panel extras ---- */
+.bb-root .bb-lp-pagelink { margin-right: 4px; color: #315a49; font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.bb-root .bb-lp-pagelink:hover { text-decoration: underline; }
+.bb-root .bb-leads-side .bb-tp-seg button span.is-hot { display: inline-grid; place-items: center; min-width: 20px; height: 19px; padding: 0 6px; border-radius: 999px; background: #b8322a; color: #ffffff; font-size: 11.5px; font-weight: 700; }
+.bb-root .bb-leads-side .bb-tp-seg button span.is-due { color: #a2620a; font-weight: 700; }
+.bb-root .bb-lp-hint { margin: 0 18px 4px; color: #8a8a85; font-size: 12.5px; }
+.bb-root .bb-lp-undo { margin: 4px 14px 0; }
+.bb-root .bb-lp-later { color: #5f605b; }
+
+/* Row: round picture by source, name with badge and source, what · when · price, area and text status, Claim + clock. */
+.bb-root .bb-lp-av { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #e9ece6; color: #315a49; font-size: 13px; font-weight: 700; }
+.bb-root .bb-lp-av.is-tt { background: #e7f1f6; color: #2a6a8c; }
+.bb-root .bb-lp-av.is-web { background: #f2ece3; color: #7a5520; }
+.bb-root .bb-lp-av.is-bark { background: #efeaf3; color: #6a4a86; }
+.bb-root .bb-lp-av.is-big { width: 52px; height: 52px; border-radius: 14px; font-size: 16px; }
+.bb-root .bb-lp-src { padding: 1px 7px; border-radius: 6px; background: #f1f0eb; color: #5f605b; font-size: 11.5px; font-weight: 600; }
+.bb-root .bb-lp-badge { padding: 1px 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; }
+.bb-root .bb-lp-badge.is-hot { background: #fbe9e7; color: #b8322a; }
+.bb-root .bb-lp-badge.is-due { background: #fbf0dc; color: #a2620a; }
+.bb-root .bb-lp-badge.is-new { background: #fdeee3; color: #b0561a; }
+.bb-root .bb-lp-badge.is-coming { background: #e7f0f7; color: #2a6a8c; }
+.bb-root .bb-lp-badge.is-booked { background: #e8efea; color: #315a49; }
+.bb-root .bb-lp-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 5px; color: #6c6d68; font-size: 12.5px; }
+.bb-root .bb-lp-sub span { white-space: nowrap; }
+.bb-root .bb-lp-sub svg { flex: 0 0 auto; width: 14px; height: 14px; }
+.bb-root .bb-lp-clock { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.bb-root .bb-lp-clock::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.bb-root .bb-lp-clock.is-ok { background: #e8f3ec; color: #2f7a55; }
+.bb-root .bb-lp-clock.is-warn { background: #fbf0dc; color: #a2620a; }
+.bb-root .bb-lp-clock.is-late { background: #fbe9e7; color: #b8322a; }
+.bb-root .bb-lp-facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.bb-root .bb-lp-facts span { padding: 3px 9px; border-radius: 999px; background: #f3f3ef; color: #4a4b47; font-size: 12px; }
+/* Three tight lines per lead (owner, 2026-12-21: "tighten up the three lines"): the name line, the job and the area line
+   each stay on one line and end in "…" when too long. Leads rows only; the Tasks panel keeps its own. */
+.bb-root .bb-lp-item .bb-tp-row { padding-top: 9px; padding-bottom: 9px; }
+.bb-root .bb-lp-item .bb-tp-claim { top: 8px; }
+/* Name line: a label that does not fit drops out whole (it wraps to a hidden second row) instead of being cut. */
+.bb-root .bb-lp-item .bb-tp-title { height: 19px; overflow: hidden; }
+.bb-root .bb-lp-item .bb-tp-titletext { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-lp-item .bb-tp-title > .bb-lp-badge,
+.bb-root .bb-lp-item .bb-tp-title > .bb-lp-src { white-space: nowrap; }
+.bb-root .bb-lp-item .bb-tp-line { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-lp-item .bb-lp-sub { flex-wrap: nowrap; margin-top: 1px; overflow: hidden; }
+.bb-root .bb-lp-item .bb-lp-sub span { overflow: hidden; text-overflow: ellipsis; }
+.bb-root .bb-lp-item .bb-tp-detail .bb-leads-strip .ccc-lead-followup { margin: 0; }
+.bb-root .bb-lp-item .bb-tp-acts button svg { animation: none; }
+
+/* Opened lead card (owner-approved 2026-12-21, demo "Lead card"): one card with one background, Claim solid at the top
+   right, a plain info line, the call box in white, and Call · Text · Book · Details in one even row. Side panel only. */
+.bb-root .bb-lp-item.is-open { border-radius: 14px; background: #f4f3ee; box-shadow: inset 0 0 0 1px #e8e6de; }
+.bb-root .bb-lp-item.is-open .bb-tp-row,
+.bb-root .bb-lp-item.is-open .bb-tp-row:hover { background: transparent; }
+.bb-root .bb-lp-item.is-open .bb-tp-claim { border-color: #315a49; background: #315a49; color: #ffffff; }
+.bb-root .bb-lp-item.is-open .bb-tp-claim:hover:not(:disabled) { background: #284a3c; }
+.bb-root .bb-lp-item .bb-tp-detail { gap: 12px; margin: 0; padding: 0 12px 12px; }
+.bb-root .bb-lp-info { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; padding-left: 50px; color: #6c6d68; font-size: 12.5px; }
+.bb-root .bb-lp-info > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.bb-root .bb-lp-info svg { flex: 0 0 auto; width: 13px; height: 13px; }
+.bb-root .bb-lp-claimlink { padding: 0; border: 0; background: none; color: #6c6d68; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.bb-root .bb-lp-claimlink:hover:not(:disabled) { color: #315a49; }
+.bb-root .bb-lp-claimlink:disabled { opacity: 0.6; cursor: default; }
+.bb-root .bb-lp-item .bb-tp-detail blockquote { background: #fbfaf7; }
+/* Call box: white unless it is flagged (waiting reply, missed call, follow-up), which keeps its colour. */
+.bb-root .bb-lp-item .bb-tp-detail .bb-leads-strip .ccc-lead-followup { gap: 8px; padding: 10px 12px; border-radius: 12px; }
+.bb-root .bb-lp-item .bb-tp-detail .bb-leads-strip .ccc-lead-followup:not(.is-act_now):not(.is-follow_up) { border-color: #e7e5dd; background: #ffffff; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-line { display: grid; grid-template-columns: auto minmax(0, 1fr); justify-content: start; align-items: center; gap: 3px 8px; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-line strong { grid-column: 1 / -1; font-size: 13px; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-dots i { width: 7px; height: 7px; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-count { display: block; color: #6c6d68; font-size: 12px; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-line + p { padding-top: 8px; border-top: 1px solid #efeee8; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-actions { align-items: center; margin-top: 0; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-log,
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-log.is-follow-up,
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-log.is-done { border-color: #deded9; color: #292a28; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-log.is-lost { margin-left: auto; padding: 7px 4px; border: 0; background: none; color: #8a8a85; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
+.bb-root .bb-lp-item .bb-leads-strip .ccc-lead-followup-log.is-lost:hover:not(:disabled) { background: none; color: #a3402f; }
+/* Buttons: one even row, whatever is shown (no phone = Book and Details only). */
+.bb-root .bb-lp-item .bb-tp-acts.bb-lp-acts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.bb-root .bb-lp-item .bb-lp-acts button { justify-content: center; min-height: 38px; padding: 4px 8px; border-color: #dddcd5; border-radius: 10px; line-height: 1.2; text-align: center; }
+.bb-root .bb-lp-item .bb-lp-acts button.is-primary { border-color: #315a49; }
+
+/* ---- "New look" lead rows (owner-approved 2026-12-21: "change the leads design back to this version"), copied from the
+   demo "Leads panel, new look": full-width rows with a thin line between them, a round picture, three lines (name; job;
+   coloured status dot and word · source · town), the time on top right (red only while the lead waits on us and nobody
+   has claimed it) and Claim or the owner's photo and name under it. Side panel only. ---- */
+.bb-root .bb-leads-side .bb-tp-seg { gap: 3px; margin: 0 16px; padding: 3px; border-radius: 11px; background: #f2f2ee; }
+.bb-root .bb-leads-side .bb-tp-seg button { min-height: 36px; color: #62635d; }
+.bb-root .bb-leads-side .bb-tp-seg button span,
+.bb-root .bb-leads-side .bb-tp-seg button[aria-selected="true"] span { color: #9a9b94; font-weight: 600; }
+.bb-root .bb-leads-side .bb-tp-seg button[aria-selected="true"] { color: #1b1c1a; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.03); }
+.bb-root .bb-leads-side .bb-tp-seg button span.is-hot { min-width: 0; height: auto; padding: 1px 7px; background: #c0392b; color: #ffffff; font-size: 12px; }
+.bb-root .bb-leads-side .bb-lp-hint { display: flex; justify-content: space-between; gap: 8px; margin: 10px 20px 2px; color: #8b8c86; font-size: 12.5px; }
+.bb-root .bb-leads-side .bb-lp-hint em { color: #9a5f0c; font-style: normal; font-weight: 550; white-space: nowrap; }
+.bb-root .bb-leads-side .bb-tp-list { padding: 4px 0 18px; }
+.bb-root .bb-leads-side .bb-tp-grp { margin: 12px 20px 6px; }
+.bb-root .bb-leads-side .bb-tp-list > ul > .bb-lp-item + .bb-lp-item { border-top: 1px solid #f0f0ec; }
+.bb-root .bb-lp-item .bb-tp-row { grid-template-columns: 38px minmax(0, 1fr) auto; column-gap: 12px; padding: 13px 20px; border-radius: 0; }
+.bb-root .bb-lp-item .bb-tp-row:hover { background: #fafaf7; }
+.bb-root .bb-lp-item .bb-lp-av { width: 38px; height: 38px; border-radius: 50%; font-size: 13px; font-weight: 650; }
+.bb-root .bb-lp-item .bb-tp-title { height: auto; font-size: 15px; font-weight: 600; line-height: 1.3; }
+.bb-root .bb-lp-item .bb-tp-line { margin-top: 2px; color: #5d5e58; font-size: 13.5px; }
+.bb-root .bb-lp-item .bb-lp-sub { gap: 6px; margin-top: 5px; color: #8a8b84; font-size: 12.5px; white-space: nowrap; }
+.bb-root .bb-lp-st { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; font-weight: 600; }
+.bb-root .bb-lp-st::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.bb-root .bb-lp-st.is-new { color: #b4571b; }
+.bb-root .bb-lp-st.is-replied,
+.bb-root .bb-lp-st.is-follow { color: #2c6a8c; }
+.bb-root .bb-lp-st.is-called { color: #c0392b; }
+.bb-root .bb-lp-st.is-due { color: #9a5f0c; }
+.bb-root .bb-lp-st.is-booked { color: #2f7a55; }
+.bb-root .bb-lp-item .bb-lp-sub .bb-lp-where { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-lp-aiface { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-lp-ai { flex: 0 0 auto; color: #2f7a55; font-weight: 550; }
+.bb-root .bb-lp-item .bb-tp-who { justify-content: space-between; gap: 8px; align-self: stretch; padding-top: 0; }
+.bb-root .bb-lp-time { color: #9a9b94; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.bb-root .bb-lp-time.is-hot { display: inline-flex; align-items: center; gap: 5px; color: #c0392b; font-weight: 600; }
+.bb-root .bb-lp-time.is-hot i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.bb-root .bb-lp-item .bb-tp-whoname { gap: 6px; color: #5d5e58; font-size: 12.5px; }
+.bb-root .bb-lp-item .bb-tp-whoname > img,
+.bb-root .bb-lp-item .bb-tp-whoname > .bb-tp-ini { width: 22px; height: 22px; font-size: 10px; box-shadow: 0 0 0 2px #ffffff; }
+.bb-root .bb-lp-item .bb-tp-whoname > img.is-mine,
+.bb-root .bb-lp-item .bb-tp-whoname > .bb-tp-ini.is-mine { box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px #315a49; }
+.bb-root .bb-lp-item .bb-tp-claim { top: 38px; right: 20px; min-height: 28px; padding: 0 12px; border-color: #cfd8d2; color: #2f5a48; font-weight: 650; }
+.bb-root .bb-lp-item .bb-tp-claim:hover:not(:disabled) { border-color: #2f5a48; background: #2f5a48; color: #ffffff; }
+.bb-root .bb-lp-item.is-open { margin: 4px 8px; }
+.bb-root .bb-lp-item.is-open .bb-tp-row { padding-right: 12px; padding-left: 12px; }
+.bb-root .bb-lp-item.is-open .bb-tp-claim { right: 12px; }
+.bb-root .bb-leads-side .bb-tp-list > ul > .bb-lp-item.is-open + .bb-lp-item,
+.bb-root .bb-leads-side .bb-tp-list > ul > .bb-lp-item + .bb-lp-item.is-open { border-top-color: transparent; }
+
+/* ---- New-lead alert: drops in at the top centre of the screen and stays until the lead is claimed ---- */
+.bb-root .bb-lp-alert { position: fixed; top: 58px; left: 50%; z-index: 65; width: min(560px, calc(100vw - 24px)); transform: translateX(-50%); animation: bb-lp-drop 0.25s ease; color: #242522; font-family: var(--bb-font); }
+@keyframes bb-lp-drop { from { opacity: 0; transform: translate(-50%, -14px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.bb-root .bb-lp-acard { overflow: hidden; border-radius: 18px; background: #ffffff; box-shadow: 0 24px 60px rgba(20, 30, 25, 0.28), 0 0 0 1px rgba(49, 90, 73, 0.18); }
+.bb-root .bb-lp-atop { display: flex; align-items: center; gap: 10px; padding: 11px 16px; background: #315a49; color: #ffffff; }
+.bb-root .bb-lp-atop strong { flex: 1; font-size: 14px; font-weight: 650; }
+.bb-root .bb-lp-bell { position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: rgba(255, 255, 255, 0.16); }
+.bb-root .bb-lp-bell svg { width: 17px; height: 17px; transform-origin: 50% 10%; animation: bb-lp-shake 1.4s ease-in-out infinite; }
+.bb-root .bb-lp-bell::after { content: ""; position: absolute; inset: 0; border-radius: 50%; animation: bb-lp-pulse2 1.4s infinite; }
+@keyframes bb-lp-shake { 0%, 50%, 100% { transform: rotate(0); } 10% { transform: rotate(16deg); } 20% { transform: rotate(-14deg); } 30% { transform: rotate(10deg); } 40% { transform: rotate(-6deg); } }
+@keyframes bb-lp-pulse2 { 0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.5); } 80% { box-shadow: 0 0 0 12px rgba(255, 255, 255, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); } }
+.bb-root .bb-lp-more { padding: 3px 10px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.18); color: #ffffff; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.bb-root .bb-lp-abody { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; padding: 16px 18px 6px; }
+.bb-root .bb-lp-acopy { min-width: 0; }
+.bb-root .bb-lp-aname { font-size: 21px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.bb-root .bb-lp-awhat { margin-top: 3px; color: #3c3d3a; font-size: 15px; }
+.bb-root .bb-lp-ameta { margin-top: 6px; color: #6c6d68; font-size: 13px; }
+.bb-root .bb-lp-await { text-align: right; }
+.bb-root .bb-lp-await small { display: block; margin-bottom: 4px; color: #8a8a85; font-size: 11.5px; }
+.bb-root .bb-lp-await .bb-lp-clock { padding: 4px 10px; font-size: 15px; }
+.bb-root .bb-lp-abtns { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px 16px; }
+.bb-root .bb-lp-abtns button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 16px; border: 1px solid #deded9; border-radius: 11px; background: #ffffff; color: #292a28; font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; }
+.bb-root .bb-lp-abtns button svg { width: 16px; height: 16px; }
+.bb-root .bb-lp-abtns button.is-primary { border-color: #315a49; background: #315a49; color: #ffffff; }
+.bb-root .bb-lp-abtns button.is-ghost { margin-left: auto; border-color: transparent; color: #6c6d68; }
+.bb-root .bb-lp-abtns button:disabled { opacity: 0.6; cursor: default; }
+.bb-root .bb-lp-abtns button:focus-visible,
+.bb-root .bb-lp-more:focus-visible { outline: 3px solid #7fb39b; outline-offset: 2px; }
+.bb-root .bb-lp-afoot { padding: 0 18px 12px; color: #8a8a85; font-size: 12px; }
+.bb-root .bb-lp-taken { display: flex; align-items: center; gap: 12px; padding: 22px 18px; font-size: 16px; font-weight: 650; }
+.bb-root .bb-lp-taken .bb-tp-ini,
+.bb-root .bb-lp-taken > img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; font-size: 13px; }
+
+@media (max-width: 720px) {
+  .bb-root .bb-leadsbtn .bb-leadsbtn-ring { display: block; top: -3px; right: -3px; }
+  .bb-root .bb-lp-abody { grid-template-columns: 44px minmax(0, 1fr); }
+  .bb-root .bb-lp-abody .bb-lp-av.is-big { width: 44px; height: 44px; }
+  .bb-root .bb-lp-await { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; text-align: left; }
+  .bb-root .bb-lp-await small { margin: 0; }
+  .bb-root .bb-lp-abtns button.is-ghost { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bb-root .bb-lp-alert, .bb-root .bb-lp-bell svg, .bb-root .bb-lp-bell::after, .bb-root .bb-leadsbtn-ring, .bb-root .bb-leadsbtn .bb-counter-dot.is-urgent { animation: none; }
+}

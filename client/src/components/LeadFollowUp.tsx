@@ -122,6 +122,8 @@ export function LeadFollowUpStrip({ entry, lead, onSaved, onNotice, onLost }: {
       <span className="ccc-lead-followup-dots" aria-label={`${entry.callCount} of ${LEAD_PLAN_CALLS} calls made`} title={`${entry.callCount} of ${LEAD_PLAN_CALLS} calls made`}>
         {Array.from({ length: LEAD_PLAN_CALLS }, (_, i) => <i key={i} className={i < entry.callCount ? "is-made" : ""} />)}
       </span>
+      {/* Shown only in the Baseboard Leads side panel (owner-approved 2026-12-21, demo "Lead card"); hidden elsewhere by CSS. */}
+      <small className="ccc-lead-followup-count" aria-hidden="true">{entry.callCount} of {LEAD_PLAN_CALLS} calls made</small>
     </div>
     {followUp && <p className={`ccc-lead-followup-fu${followUpDue ? " is-due" : ""}`}>🔔 Follow-up set {callTime(followUp.setAtMs)}{followUpBy(followUp.byName)}</p>}
     {lastCall && <p className="ccc-lead-followup-last">📞 {lastCall.direction === "incoming" ? "Called us" : `Call ${Math.max(1, entry.callCount)}`} · {callSummary(lastCall)}{lastCall.agentName ? ` · ${lastCall.agentName.split(" ")[0]}` : ""} · {callTime(lastCall.startedAtMs)}</p>}

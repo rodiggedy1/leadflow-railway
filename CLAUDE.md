@@ -20,6 +20,9 @@ one step at a time, and wait for approval before acting.
 - Do not fix the ~582 pre-existing TypeScript errors or the pre-existing failing tests unless asked;
   never add new ones (see docs/claude/BASELINE.md).
 - Never read, print or expose credentials or secret values.
+- Any AI work (a new AI call, choosing or changing a model, or moving a feature to another AI provider): read
+  `.claude/skills/ai-implementation/SKILL.md` first and follow it. New AI calls reuse
+  `runInitialLeadDraftOn("messages_api", …)` and never name a model (owner, 2026-12-21).
 - Keep Manus fully operational and its workflow unchanged; do not remove Manus-dependent code without an approved ticket.
 - Never create or duplicate a Railway environment with production credentials, the production database,
   live webhooks or active scheduled jobs.
@@ -48,6 +51,14 @@ Self-test: `node .claude/hooks/guard-selftest.mjs` (all cases must PASS).
 4. The owner tests on the isolated STAGING site (docs/claude/STAGING_SETUP.md) — never on Preview.
 5. Release only via docs/claude/RELEASE_PROCESS.md, by the owner (scripts/push-main-safe.sh on the owner's Mac).
    Staging replaces the Preview step for Claude Code work; never touch the `preview` branch or Preview environment.
+
+## Baseboard pages — never lose a function (owner, 2026-12-17)
+- Central goal when building each Baseboard page: no regression in functionality. Every function of the screen it
+  replaces must stay; where Command chat shows the same kind of record, its functions come along too, or are listed
+  as "Not yet" for the owner.
+- Each page needs a checklist in docs/claude/baseboard/PARITY.md and a parity test (server/baseboard<Page>Parity.test.ts)
+  that fails if a kept function disappears. Its server calls must include all of the old page's; extra calls must be
+  ones Command chat already makes. Report the checklist to the owner with every page.
 
 ## Landmines
 - Preview shares the PRODUCTION database and has some live keys; its public /api/preview-login is open

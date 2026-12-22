@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { getTableName } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it, vi } from "vitest";
-import { CLAUDE_CUSTOMER_REPLY_CAPABILITY as capability, CLAUDE_CUSTOMER_TASK_ACTION as action } from "../../shared/claudeCustomerTasks";
+import { CLAUDE_CUSTOMER_REPLY_CAPABILITY as capability, CLAUDE_CUSTOMER_TASK_ACTION as action, taskLaterMessages } from "../../shared/claudeCustomerTasks";
 import { createClaudeCustomerTasksStore, type CustomerSmsBinding } from "./claudeCustomerTasksStore";
 import { createClaudeCustomerSmsService } from "./claudeCustomerSms";
 import { createClaudeCustomerSmsGenerator } from "./claudeCustomerSmsGeneration";
@@ -52,7 +52,14 @@ function port(options: Parameters<typeof createClaudeCustomerTasksStore>[1] = {}
         if (s.includes("FROM conversation_sessions WHERE id")) return [state.sessions.filter((row: any) => row.id === p[0])];
         if (s.includes("FROM sms_opt_outs")) return [state.optouts];
         if (s.includes("FROM ops_chat_messages WHERE id")) return [state.cards.filter((row: any) => row.id === p[0] && row.quickAction === p[1])];
+        if (s.includes("FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ? AND sessionId = ?")) return [state.cards
+          .filter((row: any) => row.channel === "command" && row.quickAction === p[0] && row.sessionId === p[1]).sort((a: any, b: any) => b.id - a.id)];
+        if (s.includes("FROM ops_chat_messages WHERE activeDedupKey = ?")) return [state.cards.filter((row: any) => row.activeDedupKey === p[0])];
         if (s.includes("FROM ops_chat_messages WHERE quickAction")) return [state.cards.filter((row: any) => row.quickAction === p[0] && row.channel === "command").sort((a: any, b: any) => b.id - a.id)];
+      }
+      if (s.startsWith("UPDATE ops_chat_messages SET createdAt")) {
+        const row = state.cards.find((row: any) => row.id === p[1] && row.quickAction === p[2]);
+        if (!row) return [{ affectedRows: 0 }]; row.createdAt = p[0]; return [{ affectedRows: 1 }];
       }
       if (s.startsWith("UPDATE ops_chat_messages")) {
         const row = state.cards.find((row: any) => row.id === p[2] && row.quickAction === p[3]);
@@ -700,5 +707,63 @@ describe("stale reply superseded by the same person's newer text", () => {
     expect(send).toHaveBeenCalledTimes(1); expect(sent).toEqual(["Reply to inbound-2"]);
     expect(h.state().cards).toHaveLength(0);
     expect(h.state().drafts.find((row: any) => row.inboundOpenPhoneId === "inbound-1").capabilityResult.failureReviewSkipped).toBe("SUPERSEDED_BY_NEWER_TEXT");
+  });
+});
+
+// Owner, 2026-12-19: one task per person. While a person's task is open, work from their later texts goes into it.
+describe("one task per person — later texts join the open task", () => {
+  function laterText(h: ReturnType<typeof port>, id: string, text: string): CustomerSmsBinding {
+    const s = h.state().sessions[0];
+    s.messageHistory = JSON.stringify([...JSON.parse(s.messageHistory), { role: "user", content: text, ts: 200, opMsgId: id }]);
+    return { ...h.binding, providerMessageId: id, inboundText: text, createdAt: 200, receivedAt: 210,
+      historyHash: createHash("sha256").update(s.messageHistory).digest("hex") };
+  }
+  const later = { replyText: "Thanks, noted.", task: { title: "Check the parking pass", items: [{ title: "Leave the parking pass out", evidenceQuote: "parking pass" }] } };
+  it("adds the later text's steps and the text itself to the open card, moves it to the bottom, and makes no new card", async () => {
+    const h = port(); await h.prepared(); const first = h.task();
+    const b2 = laterText(h, "inbound-2", "Also please leave the parking pass out");
+    const c2 = (await h.store.claim(b2))!; expect(await h.store.prepare(c2, later)).toBe(true);
+    expect(h.state().cards).toHaveLength(1);
+    const task = h.task();
+    expect(task.id).toBe(first.id); expect(task.title).toBe(first.title); expect(task.sourceText).toBe(first.sourceText);
+    expect(task.items).toHaveLength(3);
+    expect(task.items[2]).toMatchObject({ title: "Leave the parking pass out", evidenceQuote: b2.inboundText, completedBy: null });
+    expect(taskLaterMessages(task)).toEqual([{ text: b2.inboundText, at: expect.any(Number) }]);
+    // Same stored shape as before this change: no new fields on the task or its steps, so older code still reads the card.
+    expect(Object.keys(task).sort()).toEqual(Object.keys(first).sort());
+    for (const item of task.items) expect(Object.keys(item).sort()).toEqual(["completedAt", "completedBy", "evidenceQuote", "id", "title"]);
+    expect(h.state().cards[0].createdAt).toBeInstanceOf(Date);
+    // The later text's reply has no task of its own, so the open task's reply record is untouched.
+    expect(task.reply).toEqual(first.reply);
+    expect(h.state().drafts[1]).toMatchObject({ status: "SENDING", capabilityResult: { taskId: null } });
+    expect(await h.store.recordAcceptance(c2, "outbound-2")).toBe(true); expect(h.task().reply).toEqual(first.reply);
+  });
+  it("a done task is never reopened: the next text starts a new card", async () => {
+    const h = port(); await h.prepared();
+    const card = h.state().cards[0], done = { ...h.task(), status: "done" };
+    card.metadata = JSON.stringify({ taskId: done.id, task: done });
+    const c2 = (await h.store.claim(laterText(h, "inbound-2", "Also please leave the parking pass out")))!;
+    expect(await h.store.prepare(c2, later)).toBe(true);
+    expect(h.state().cards).toHaveLength(2); expect(JSON.parse(h.state().cards[0].metadata).task.items).toHaveLength(2);
+  });
+  it("a task with a booking change never receives other work", async () => {
+    const h = port(); await h.prepared(); const first = h.task();
+    h.state().cards.push({ id: 999, activeDedupKey: `claude-booking-action:v1:${first.id}`, quickAction: "other", channel: "command" });
+    const c2 = (await h.store.claim(laterText(h, "inbound-2", "Also please leave the parking pass out")))!;
+    expect(await h.store.prepare(c2, later)).toBe(true);
+    expect(h.state().cards.filter((row: any) => row.quickAction === action)).toHaveLength(2);
+    expect(JSON.parse(h.state().cards[0].metadata).task.items).toHaveLength(2);
+  });
+  it("another person's open task is never used", async () => {
+    const h = port(); await h.prepared(); h.state().cards[0].sessionId = 8;
+    const c2 = (await h.store.claim(laterText(h, "inbound-2", "Also please leave the parking pass out")))!;
+    expect(await h.store.prepare(c2, later)).toBe(true);
+    expect(h.state().cards.filter((row: any) => row.quickAction === action)).toHaveLength(2);
+  });
+  it("a reply with no staff work leaves the open card alone", async () => {
+    const h = port(); await h.prepared(); const before = h.state().cards[0].metadata;
+    const c2 = (await h.store.claim(laterText(h, "inbound-2", "Thanks!")))!;
+    expect(await h.store.prepare(c2, { replyText: "You're welcome!", task: null })).toBe(true);
+    expect(h.state().cards).toHaveLength(1); expect(h.state().cards[0].metadata).toBe(before);
   });
 });

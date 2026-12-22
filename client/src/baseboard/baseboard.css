@@ -136,7 +136,8 @@
 .bb-root .bb-menu-owner { left: 0; bottom: calc(100% + 6px); width: 100%; }
 
 .bb-root .bb-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; height: 100%; position: relative; }
-.bb-root .bb-utility { flex: 0 0 48px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 20px; background: var(--bb-page); border-bottom: 1px solid var(--bb-header-line); }
+/* Command bar (owner-approved 2026-12-22): empty | one search in the middle | counters, icons and account menu. */
+.bb-root .bb-utility { flex: 0 0 48px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 520px) minmax(max-content, 1fr); align-items: center; gap: 16px; padding: 0 24px; background: var(--bb-page); border-bottom: 1px solid var(--bb-header-line); }
 .bb-root .bb-iconbtn { position: relative; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; color: #555; }
 .bb-root .bb-iconbtn:hover { background: var(--bb-hover); }
 .bb-root .bb-iconbtn svg { width: 21px; height: 21px; }
@@ -724,11 +725,32 @@
 .bb-root .bb-calltop .bb-endcall { background: var(--bb-danger); color: white; border-color: var(--bb-danger); }
 .bb-root .bb-calllayout { display: flex; flex: 1; min-height: 0; padding: 24px 0 20px; }
 .bb-root .bb-callstage { flex: 1.9; min-width: 0; display: flex; flex-direction: column; padding: 0 30px; }
-.bb-root .bb-calltiles { flex: 1; display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; align-content: center; overflow: auto; }
+.bb-root .bb-calltiles { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; align-content: center; overflow: auto; }
 .bb-root .bb-calltile { width: calc((100% - 36px) / 3); max-width: 310px; border: 1px solid rgb(233, 233, 230); border-radius: 17px; overflow: hidden; background: white; position: relative; }
-.bb-root .bb-calltile img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; object-position: center; }
-.bb-root .bb-callstatus { position: absolute; right: 9px; top: 9px; background: white; border-radius: 22px; padding: 7px 10px; font-size: 12px; color: var(--bb-text-2); }
+.bb-root .bb-calltile img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; object-position: center top; }
+/* Talking photo (2026-12-20): the moving picture sits exactly over the still one while the teammate speaks. */
+.bb-root .bb-talkface { display: block; position: relative; overflow: hidden; }
+.bb-root .bb-talkface canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center top; opacity: 0; transition: opacity 0.12s ease; will-change: transform; }
+.bb-root .bb-talkface canvas.bb-talkface-drawn { opacity: 1; }
+/* Speaking / Standing by sits beside the name, never over the picture; speaking is a moving voice wave (2026-12-20). */
+.bb-root .bb-callstatus { display: inline-flex; align-items: center; background: var(--bb-page); border: 1px solid rgb(233, 233, 230); border-radius: 22px; padding: 5px 9px; font-size: 12px; color: var(--bb-text-2); white-space: nowrap; }
+.bb-root .bb-callspeaking { color: rgb(57, 132, 94); border-color: rgba(57, 132, 94, 0.35); }
+/* Their turn in the live meeting (owner-approved 2026-12-22): a soft green ring on the tile, and "Listening, go ahead"
+   with a gently pulsing dot, or "Checking…", so they never look like they've gone back to standby. */
+.bb-root .bb-calltile.bb-calltile-turn { box-shadow: 0 0 0 3px rgba(57, 132, 94, 0.55); }
+.bb-root .bb-calllistening { gap: 6px; color: rgb(57, 132, 94); border-color: rgba(57, 132, 94, 0.45); background: rgb(237, 246, 240); font-weight: 600; }
+.bb-root .bb-calllistening i { width: 7px; height: 7px; border-radius: 50%; background: rgb(57, 132, 94); animation: bb-listenpulse 1.4s ease-in-out infinite; }
+.bb-root .bb-callchecking { color: rgb(120, 98, 40); border-color: rgba(176, 140, 50, 0.45); background: rgb(250, 245, 232); font-weight: 600; }
+@keyframes bb-listenpulse { 0%, 100% { opacity: 0.35; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.15); } }
+@media (prefers-reduced-motion: reduce) { .bb-root .bb-calllistening i { animation: none; } }
+.bb-root .bb-callspeaking .bb-vwave { display: flex; align-items: center; gap: 2px; height: 15px; }
+.bb-root .bb-callspeaking .bb-vwave i { animation: bb-voicewave 0.7s ease-in-out var(--d) infinite alternate; }
+@media (prefers-reduced-motion: reduce) {
+  .bb-root .bb-callspeaking .bb-vwave i { animation: none; }
+}
+.bb-root .bb-calltileside { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
 .bb-root .bb-calltilefoot { padding: 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bb-root .bb-calltilefoot > div:first-child { min-width: 0; }
 .bb-root .bb-calltilefoot strong { font-size: 17px; }
 .bb-root .bb-calltilefoot small { display: block; color: var(--bb-label); margin-top: 4px; }
 .bb-root .bb-callbottom { display: flex; align-items: center; gap: 18px; padding: 16px 0 0; }
@@ -741,6 +763,105 @@
 .bb-root .bb-transcriptline { display: grid; grid-template-columns: 90px 1fr; gap: 18px; margin-bottom: 30px; font-size: clamp(16px, 1.65vw, 25px); line-height: 1.6; }
 .bb-root .bb-transcriptline strong { font-weight: 550; }
 .bb-root .bb-transcriptline span { overflow-wrap: anywhere; }
+/* Morning meeting live cards (owner-approved 2026-12-20): Live / Transcript / Done, soft cards in the site's colors. */
+.bb-root .bb-meettabs { display: flex; gap: 4px; }
+.bb-root .bb-meettabs button { border: 0; background: transparent; padding: 7px 12px; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 500; color: var(--bb-label); cursor: pointer; }
+.bb-root .bb-meettabs button.on { background: var(--bb-nav-active); color: var(--bb-text-strong); font-weight: 600; }
+.bb-root .bb-meetcount { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 5px; border-radius: 999px; background: var(--bb-soft-green-line); color: var(--bb-green-dark); font-size: 11px; font-weight: 700; text-align: center; }
+.bb-root .bb-meetfeed { flex: 1; overflow: auto; padding: 16px 0; display: flex; flex-direction: column; gap: 12px; }
+.bb-root .bb-meetfeed > .bb-muted { font-size: 14px; line-height: 1.5; }
+.bb-root .bb-meetcard, .bb-root .bb-meetoffer { background: var(--bb-card); border: 1px solid var(--bb-border); border-radius: 14px; padding: 14px 16px; }
+.bb-root .bb-meetcard.focus { border-color: var(--bb-green-light); box-shadow: 0 0 0 3px rgba(113, 145, 125, 0.12), 0 8px 22px rgba(36, 37, 34, 0.06); }
+.bb-root .bb-meetoffer { background: var(--bb-soft-green); border-color: var(--bb-soft-green-line); }
+.bb-root .bb-meetoffer p { margin: 8px 0 0; font-size: 15px; font-weight: 600; color: var(--bb-text-strong); line-height: 1.4; }
+.bb-root .bb-meetoffer ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--bb-text-2); line-height: 1.5; }
+.bb-root .bb-meetfrom { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--bb-label); }
+.bb-root .bb-meetfrom img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-meetfrom strong { color: var(--bb-text-strong); font-weight: 600; }
+.bb-root .bb-meetpill { margin-left: auto; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
+.bb-root .bb-meetpill.now { background: var(--bb-soft-green); color: var(--bb-green-dark); border: 1px solid var(--bb-soft-green-line); }
+.bb-root .bb-meetpill.att { background: #f6eee4; color: var(--bb-amber); }
+.bb-root .bb-meetpill.bad { background: #f8ecea; color: var(--bb-danger); }
+.bb-root .bb-meetcard h3 { margin: 9px 0 3px; font-size: 16px; font-weight: 650; color: var(--bb-text-strong); letter-spacing: -0.2px; }
+.bb-root .bb-meetsub { font-size: 13px; color: var(--bb-text-2); line-height: 1.45; overflow-wrap: anywhere; }
+.bb-root .bb-meetquote { margin-top: 10px; padding: 8px 11px; border-left: 3px solid #d9b98f; background: #fbf7f1; border-radius: 6px; font-size: 13px; color: #5c4a30; line-height: 1.45; overflow-wrap: anywhere; }
+.bb-root .bb-meetfacts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.bb-root .bb-meetfacts > div { background: var(--bb-hover); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+.bb-root .bb-meetfacts small { display: block; font-size: 11px; color: var(--bb-label); }
+.bb-root .bb-meetfacts b { font-size: 13.5px; font-weight: 600; color: var(--bb-text-strong); overflow-wrap: anywhere; }
+.bb-root .bb-meetfacts b.warn { color: var(--bb-amber); }
+.bb-root .bb-meetacts { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.bb-root .bb-meetbtn { font: inherit; font-size: 12.5px; font-weight: 600; border-radius: 8px; padding: 6px 11px; white-space: nowrap; border: 1px solid var(--bb-outline); background: white; color: var(--bb-text); cursor: pointer; }
+.bb-root .bb-meetbtn.primary { background: var(--bb-green-dark); border-color: var(--bb-green-dark); color: white; }
+.bb-root .bb-meetbtn:disabled { opacity: 0.6; cursor: default; }
+.bb-root .bb-meetrows { margin-top: 8px; }
+.bb-root .bb-meetrow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--bb-divider); }
+.bb-root .bb-meetini { width: 32px; height: 32px; border-radius: 50%; background: #eef2ee; color: var(--bb-green-dark); display: grid; place-items: center; font-size: 11.5px; font-weight: 700; flex: 0 0 32px; border: 1px solid var(--bb-soft-green-line); }
+.bb-root .bb-meetrowtext { flex: 1; min-width: 0; }
+.bb-root .bb-meetrowtext b { display: block; font-size: 13.5px; font-weight: 600; color: var(--bb-text-strong); }
+.bb-root .bb-meetrowtext small { font-size: 12px; color: var(--bb-label); }
+.bb-root .bb-meetdone { display: flex; align-items: center; gap: 10px; background: var(--bb-soft-green); border: 1px solid var(--bb-soft-green-line); border-radius: 12px; padding: 9px 13px; font-size: 13px; color: var(--bb-green-dark); line-height: 1.4; }
+.bb-root .bb-meetdone img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; }
+.bb-root .bb-meetdone span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bb-root .bb-meetdone small { color: var(--bb-faint); font-size: 12px; white-space: nowrap; }
+.bb-root .bb-meetlooking { font-size: 13px; }
+/* Story cards (owner, 2026-12-20): the big line first, the teammate's face, soft pill facts, round buttons; cards come in when
+   that person speaks and the earlier ones fold into chips. Site colors only. */
+.bb-root .bb-meetcard.bb-story { padding: 0; overflow: hidden; border-radius: 18px; }
+/* Story cards clip their corners, so they must keep their full height in the scrolling list. */
+.bb-root .bb-meetfeed > .bb-meetcard, .bb-root .bb-meetfeed > .bb-meetoffer, .bb-root .bb-meetfeed > .bb-meetstacks, .bb-root .bb-meetfeed > .bb-meetearlier, .bb-root .bb-meetearlier > * { flex: none; }
+.bb-root .bb-storytop { padding: 14px 16px 16px; background: linear-gradient(135deg, var(--bb-soft-green), var(--bb-hover)); }
+.bb-root .bb-story.bad .bb-storytop { background: linear-gradient(135deg, #f8ecea, var(--bb-hover)); }
+.bb-root .bb-story.att .bb-storytop { background: linear-gradient(135deg, #f6eee4, var(--bb-hover)); }
+.bb-root .bb-story.bb-plain .bb-storytop { background: var(--bb-hover); }
+.bb-root .bb-storyline { margin: 10px 0 0; font-size: 17px; line-height: 1.35; font-weight: 700; color: var(--bb-text-strong); letter-spacing: -0.2px; overflow-wrap: anywhere; }
+.bb-root .bb-storyline.bb-quote::before { content: "\201C"; display: block; font-size: 38px; line-height: 0.55; margin-top: 8px; color: var(--bb-green); }
+.bb-root .bb-story.bad .bb-storyline.bb-quote::before { color: var(--bb-danger); }
+.bb-root .bb-story.att .bb-storyline.bb-quote::before { color: var(--bb-amber); }
+.bb-root .bb-storysaid { margin-top: 5px; font-size: 12px; color: var(--bb-label); }
+.bb-root .bb-storybody { padding: 12px 16px 16px; }
+.bb-root .bb-storyface { display: flex; align-items: center; gap: 10px; }
+.bb-root .bb-storypair { display: flex; flex: none; }
+.bb-root .bb-storypair .bb-meetini { width: 38px; height: 38px; flex-basis: 38px; font-size: 13px; border: 2px solid var(--bb-card); }
+.bb-root .bb-story.bad .bb-storypair .bb-meetini { background: #f8ecea; color: var(--bb-danger); border-color: var(--bb-card); }
+.bb-root .bb-story.att .bb-storypair .bb-meetini { background: #f6eee4; color: var(--bb-amber); border-color: var(--bb-card); }
+.bb-root .bb-storypair img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 2px solid var(--bb-card); margin-left: -10px; }
+.bb-root .bb-storywho { min-width: 0; }
+.bb-root .bb-storywho h3 { margin: 0; }
+.bb-root .bb-storywho small { display: block; font-size: 12px; color: var(--bb-label); }
+.bb-root .bb-storybody > .bb-meetsub { margin-top: 8px; }
+.bb-root .bb-story .bb-meetfacts { display: flex; flex-wrap: wrap; gap: 6px; }
+.bb-root .bb-story .bb-meetfacts > div { display: inline-flex; align-items: baseline; gap: 6px; border-radius: 12px; padding: 6px 10px; }
+.bb-root .bb-story .bb-meetfacts small { display: inline; }
+.bb-root .bb-story .bb-meetbtn { border-radius: 999px; padding: 7px 13px; }
+.bb-root .bb-story.bb-mine .bb-meetacts .bb-meetbtn:not(.primary) { border-color: var(--bb-green-dark); box-shadow: 0 0 0 3px var(--bb-soft-green-line); }
+.bb-root .bb-meetask { margin-top: 12px; border-radius: 14px; padding: 11px 12px; background: var(--bb-soft-green); border: 1px solid var(--bb-soft-green-line); animation: bb-meetrise 0.5s 0.35s both cubic-bezier(.2, 1.25, .35, 1); }
+.bb-root .bb-meetask p { margin: 0; font-size: 14px; font-weight: 600; color: var(--bb-text-strong); line-height: 1.4; }
+.bb-root .bb-meetask .bb-meetacts { margin-top: 8px; }
+.bb-root .bb-meethand { display: flex; align-items: center; gap: 8px; margin-top: 12px; border-radius: 12px; padding: 9px 12px; font-size: 13px; font-weight: 600; line-height: 1.4; }
+.bb-root .bb-meethand.bb-work { background: var(--bb-hover); color: var(--bb-text); }
+.bb-root .bb-meethand.bb-done { background: var(--bb-soft-green); color: var(--bb-green-dark); }
+.bb-root .bb-meetspin { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: bb-meetspin 0.8s linear infinite; }
+.bb-root .bb-meetenter { animation: bb-meetrise 0.6s cubic-bezier(.2, 1.25, .35, 1) both; }
+.bb-root .bb-meetstacks { display: flex; flex-wrap: wrap; gap: 6px; }
+.bb-root .bb-meetstack { display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 13px; font-weight: 600; color: var(--bb-text-strong); background: var(--bb-hover); border: 1px solid var(--bb-border); border-radius: 999px; padding: 3px 11px 3px 3px; cursor: pointer; animation: bb-meetpop 0.4s cubic-bezier(.2, 1.4, .4, 1); }
+.bb-root .bb-meetstack.on { border-color: var(--bb-green-light); background: var(--bb-soft-green); }
+.bb-root .bb-meetstack img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-meetstackn { min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--bb-green-dark); color: white; font-size: 11px; text-align: center; }
+.bb-root .bb-meetearlier { display: flex; flex-direction: column; gap: 10px; padding: 10px; border-radius: 16px; background: var(--bb-hover); }
+.bb-root .bb-meetlistening { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 24px 16px; border: 2px dashed var(--bb-border); border-radius: 16px; }
+.bb-root .bb-meetdots { display: inline-flex; gap: 5px; }
+.bb-root .bb-meetdots i { width: 7px; height: 7px; border-radius: 50%; background: var(--bb-border); animation: bb-meetblink 1.2s infinite; }
+.bb-root .bb-meetdots i:nth-child(2) { animation-delay: 0.2s; }
+.bb-root .bb-meetdots i:nth-child(3) { animation-delay: 0.4s; }
+.bb-root .bb-meetflyer { position: fixed; z-index: 1000; border-radius: 50%; object-fit: cover; pointer-events: none; box-shadow: 0 8px 24px rgba(36, 37, 34, 0.25); }
+@keyframes bb-meetrise { from { transform: translateY(24px) scale(0.95); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes bb-meetpop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes bb-meetspin { to { transform: rotate(360deg); } }
+@keyframes bb-meetblink { 50% { background: var(--bb-green); } }
+@media (prefers-reduced-motion: reduce) {
+  .bb-root .bb-meetenter, .bb-root .bb-meetask, .bb-root .bb-meetstack, .bb-root .bb-meetdots i, .bb-root .bb-meetspin { animation: none; }
+}
 .bb-root .bb-callprompt { display: flex; gap: 8px; border: 1px solid rgb(229, 229, 226); border-radius: 25px; padding: 9px 12px; background: white; }
 .bb-root .bb-callprompt input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; color: inherit; }
 .bb-root .bb-callprompt button { border: 0; background: transparent; cursor: pointer; font-size: 16px; color: var(--bb-text); }
@@ -753,11 +874,31 @@
   .bb-root .bb-transcript { flex: 1; min-height: 160px; border-left: 0; border-top: 1px solid rgb(221, 221, 221); padding: 12px 16px; }
   .bb-root .bb-calltop { padding: 10px; flex-wrap: wrap; }
   .bb-root .bb-calllabel { flex-basis: 100%; }
+  .bb-root .bb-calltiles { flex: none; height: 46vh; }
   .bb-root .bb-calltile { max-width: 145px; }
   .bb-root .bb-calltilefoot { padding: 8px; }
   .bb-root .bb-callstatus { font-size: 10px; }
+  .bb-root .bb-calllistening .bb-callgoahead { display: none; }
   .bb-root .bb-transcriptline { grid-template-columns: 65px 1fr; gap: 10px; }
   .bb-root .bb-callbottom { padding: 8px 0; }
 }
 /* Faster Inbox (2026-12-18): "Load more conversations" under the list. */
 .bb-root .bb-inbox-more { display: block; margin: 12px auto 18px; }
+@media (max-width: 800px) {
+  /* Phones: the meeting screen scrolls, so the cards under the call have room. */
+  .bb-root .bb-callview { overflow-y: auto; }
+  .bb-root .bb-calltop, .bb-root .bb-calllayout { flex: none; }
+  .bb-root .bb-meetfeed { min-height: 360px; }
+}
+
+/* Smooth pages (owner-approved 2026-12-21): grey outline rows while a page's list loads for the first time (BbLoadingRows.tsx),
+   the same soft grey and gentle shimmer as the boards' card outlines. */
+.bb-root .bb-loadrows { display: grid; gap: 10px; width: 100%; padding: 14px 4px; }
+.bb-root .bb-loadrow { display: grid; grid-template-columns: 34px 1fr; grid-template-rows: auto auto; column-gap: 12px; row-gap: 8px; align-items: center; padding: 12px 14px; border: 1px solid #eceae5; border-radius: 12px; background: #fff; }
+.bb-root .bb-loadrow i { display: block; height: 10px; border-radius: 6px; background: linear-gradient(90deg, #efeee9 0%, #f7f6f2 50%, #efeee9 100%); background-size: 200% 100%; animation: bb-loadshine 1.4s ease-in-out infinite; }
+.bb-root .bb-loadrow i:nth-child(1) { grid-row: 1 / span 2; width: 34px; height: 34px; border-radius: 50%; }
+.bb-root .bb-loadrow i:nth-child(2) { width: 38%; }
+.bb-root .bb-loadrow i:nth-child(3) { width: 72%; }
+.bb-root .bb-loadrow:nth-child(even) i:nth-child(3) { width: 56%; }
+@keyframes bb-loadshine { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .bb-root .bb-loadrow i { animation: none; } }

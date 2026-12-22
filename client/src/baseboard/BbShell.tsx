@@ -1,12 +1,20 @@
 // Baseboard shell: left sidebar, top utility bar and scrolling content area (prototype v33.2).
 // Read-only: every count comes from an existing query; nothing here changes data except "Sign out" (the existing
 // agents.logout endpoint) and the Notifications "Mark all read" (your own read markers; see BbUtility.tsx).
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { navigate } from "wouter/use-browser-location";
 import { trpc } from "@/lib/trpc";
 import { NAV_ENTRIES } from "@/components/AdminHeader";
 import { BbIcon } from "./BbIcon";
 import { easternIsoDate } from "./metricsToday";
-import { UtilityNotifications, UtilitySearch, UtilityTasksLink } from "./BbUtility";
+import { UtilityCallsAndAvailability, UtilityLeadsButton, UtilityNotifications, UtilityTasksLink } from "./BbUtility";
+import { CommandSearch, type CommandSearchTexts } from "./BoardTexts";
+import { shortcutOnPage } from "./commandBarModel";
+import type { LeadsSummary } from "./BoardLeadsRuntime";
+import { BoardTasksPanel } from "./BoardTasksPanel";
+import { taskConversationHref } from "./utilityModel";
+import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
+import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import { PORTRAITS } from "./homeBriefing";
 import { boardTeam } from "./boardRoom";
 import { TaskPopupLookContext } from "@/components/taskPopupLook";
@@ -14,10 +22,23 @@ import {
   AGENT_WORKSPACE_HREF, BB_BOARDS, BB_MENU_ITEMS, BB_SIDEBAR_ITEMS, COMMAND_CHAT_HREF, HOME_HREF, SETTINGS_HREF, WORKSPACE_NAME,
   allPagesMenu, badge, initials, isOnline, sortDirectMessages, type BbNavKey,
 } from "./shellModel";
+import { forgetBoardFeeds } from "./boardFeedStore";
+import { BoardReminderPopup } from "./BoardReminderPopup";
+import { inAppPath, preloadAppPage, preloadBoardPage, showBoard } from "./boardNav";
+import { forgetSavedPages, seedSavedPages, startSavedPages } from "./savedPages";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useOpsStream } from "@/hooks/useOpsStream";
+import { createThrottledRefresh, shownBoardNumber, signalChangesBoardNumbers } from "./boardNumbersRefresh";
 import "./baseboard.css";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
 const NARROW_KEY = "bb-sidebar-narrow";
+// Smooth boards (owner-approved 2026-12-20): the sidebar looks the same from board to board. Its scroll position and the
+// open/closed Boards list are kept for this tab while you switch boards (forgotten on reload, as before).
+let sidebarScrollTop = 0;
+let boardsListOpen = true;
+/** A board chat loaded on hover counts as fresh this long, so resting on links does not reload it again and again. */
+const WARM_FOR_MS = 15_000;
 
 function readNarrow(): boolean {
   try { return window.localStorage.getItem(NARROW_KEY) === "1"; } catch { return false; }
@@ -82,19 +103,28 @@ function WorkspaceSwitcher({ active }: { active: BbNavKey | null }) {
   );
 }
 
-function OwnerMenu({ name }: { name: string }) {
+/** The owner menu: at the bottom of the sidebar, and (command bar, owner-approved 2026-12-22) as the initials circle at
+ *  the right of the top bar, `compact`. Both are the same menu with the same three items. */
+function OwnerMenu({ name, compact = false }: { name: string; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useOutsideClose(open, () => setOpen(false));
-  const logout = trpc.agents.logout.useMutation({ onSettled: () => { window.location.href = AGENT_WORKSPACE_HREF; } });
+  // Signing out also removes the saved board feed from this browser (boardFeedStore.ts); it never holds up signing out.
+  const logout = trpc.agents.logout.useMutation({ onSettled: () => { void forgetBoardFeeds().finally(() => { window.location.href = AGENT_WORKSPACE_HREF; }); } });
   return (
-    <div className="bb-owner" ref={ref}>
-      <button type="button" className="bb-footbtn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="bb-owner-avatar">{initials(name)}<span className="bb-presence" /></span>
-        <span className="bb-owner-text"><strong>{name || "Signed in"}</strong> <small>Workspace owner</small></span>
-        <BbIcon name="chevrons" />
-      </button>
+    <div className={`bb-owner${compact ? " bb-owner-compact" : ""}`} ref={ref}>
+      {compact ? (
+        <button type="button" className="bb-owner-chip" aria-haspopup="menu" aria-expanded={open} aria-label={`${name || "Signed in"}: account menu`} title={name || "Account"} onClick={() => setOpen((value) => !value)}>
+          <span className="bb-owner-avatar">{initials(name)}</span>
+        </button>
+      ) : (
+        <button type="button" className="bb-footbtn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          <span className="bb-owner-avatar">{initials(name)}<span className="bb-presence" /></span>
+          <span className="bb-owner-text"><strong>{name || "Signed in"}</strong> <small>Workspace owner</small></span>
+          <BbIcon name="chevrons" />
+        </button>
+      )}
       {open ? (
-        <div className="bb-menu bb-menu-owner" role="menu">
+        <div className={`bb-menu ${compact ? "bb-menu-owner-top" : "bb-menu-owner"}`} role="menu">
           <a role="menuitem" href={SETTINGS_HREF}>Account settings</a>
           <a role="menuitem" href={AGENT_WORKSPACE_HREF}>Agent workspace</a>
           <hr />
@@ -105,32 +135,134 @@ function OwnerMenu({ name }: { name: string }) {
   );
 }
 
+const NO_TEAMS: ReadonlyMap<string, string> = new Map();
+/** Leads panel and new-lead alert (owner-approved 2026-12-21): loaded after the page has shown, for the person signed in. */
+const BoardLeadsRuntime = lazy(() => import("./BoardLeadsRuntime"));
+const NO_LEADS: LeadsSummary = { count: 0, ringing: false };
+
+/** A task's "open conversation" from the tasks panel on a page other than Command Chat: go to that customer's messages
+ *  (or the Emails page), the same place the Tasks page sends you. */
+function openTaskConversation(task: CustomerTask) {
+  const href = taskConversationHref(task);
+  if (href) window.location.href = href;
+}
+
 /** `aside` is an optional full-height pane to the right of the page (the Inbox conversation view). */
 /** `activeBoard` highlights a board in the sidebar (the MIB Command board page); `active` is null there. */
-export function BbShell({ active, activeBoard, children, aside, utilityExtras, utilitySearch, utilityStart }: {
+export function BbShell({ active, activeBoard, children, aside: pageAside, searchTexts, onSearchMessages, onOpenTasks, tasksOpen }: {
   active: BbNavKey | null; activeBoard?: string; children: ReactNode; aside?: ReactNode;
-  /** Extra top-bar icons for one page (the MIB Command board's Issues, AI Calls and team availability). */
-  utilityExtras?: ReactNode;
-  /** A page's own search icon in place of the customer search (the board searches its messages). */
-  utilitySearch?: ReactNode;
-  /** Shown at the left end of the top bar (the boards' texts search bar, owner-approved 2026-12-22). */
-  utilityStart?: ReactNode;
+  /** The boards run their own tasks panel (it shares the board's task list and team tags). Every other page leaves these
+   *  out and the shell opens the same panel itself (owner, 2026-12-19: "click on tasks from any page"). */
+  onOpenTasks?: () => void; tasksOpen?: boolean;
+  /** The boards' texts, for the top bar's one search (owner-approved 2026-12-22). Other pages search customers, boards
+   *  and pages only. */
+  searchTexts?: CommandSearchTexts;
+  /** On a board: the search's "Search board messages" row opens the board's own message search with the typed words. */
+  onSearchMessages?: (words: string) => void;
 }) {
   const [narrow, setNarrow] = useState(readNarrow);
-  const [boardsOpen, setBoardsOpen] = useState(true);
+  const [boardsOpen, setBoardsOpenState] = useState(() => boardsListOpen);
+  const setBoardsOpen = (update: (value: boolean) => boolean) => setBoardsOpenState((value) => { boardsListOpen = update(value); return boardsListOpen; });
+  const sidebarRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { if (sidebarRef.current) sidebarRef.current.scrollTop = sidebarScrollTop; }, []);
+
+  // Board links and the sidebar pages switch inside the app (no browser reload); every other link works as before.
+  const utils = trpc.useUtils();
+  // Read without requiring a provider, so the shell still renders where none is set up (page previews and tests).
+  const queryClient = useContext(QueryClientContext);
+  const onShellClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!anchor) return;
+    const to = inAppPath(event, { href: anchor.href, target: anchor.target, download: anchor.hasAttribute("download") }, window.location.origin);
+    if (!to) return;
+    event.preventDefault();
+    if (to === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
+    void preloadAppPage(to).then(() => { seedSavedPages(); showBoard(to, (path) => navigate(path)); });
+  };
+  // Resting on a board in the sidebar loads its page and its team chat before the click (read only).
+  const warmBoard = (board: { key: string; href: string }) => {
+    void preloadBoardPage(board.href);
+    if (board.key === "command") return;
+    void utils.opsChat.listChannelMessages.prefetch({ channel: board.key as never }, { staleTime: WARM_FOR_MS, trpc: { context: { batch: "none" } } }).catch(() => undefined);
+  };
+  // Resting on a sidebar page loads its page code before the click (its saved data is already in this tab).
+  const warmPage = (href: string) => { void preloadAppPage(href); };
   const toggleNarrow = () => setNarrow((value) => {
     const next = !value;
     try { window.localStorage.setItem(NARROW_KEY, next ? "1" : "0"); } catch { /* per-viewer convenience only */ }
     return next;
   });
 
+  // Tasks panel beside the page, on every page (owner, 2026-12-19). One right-hand pane at a time: while it is open it
+  // takes the place of the page's own pane (the Inbox conversation); closing it brings that back.
+  const [ownTasksOpen, setOwnTasksOpen] = useState(false);
+  const closeOwnTasks = useCallback(() => setOwnTasksOpen(false), []);
+  const toggleOwnTasks = useCallback(() => setOwnTasksOpen((value) => !value), []);
+  const pageRunsTasks = Boolean(onOpenTasks);
+  const tasksActive = pageRunsTasks ? Boolean(tasksOpen) : ownTasksOpen;
+
+  // Leads panel beside the page, on every page (owner-approved 2026-12-21). Still one right-hand pane at a time: opening
+  // Leads closes Tasks and the other way round; the page's own pane (a board thread, the Inbox conversation) comes back
+  // when Leads closes, and opening a new one closes Leads.
+  const [leadsOpen, setLeadsOpen] = useState(false);
+  const [leadsSummary, setLeadsSummary] = useState<LeadsSummary>(NO_LEADS);
+  const tasksOpenRef = useRef(tasksActive);
+  tasksOpenRef.current = tasksActive;
+  const openLeads = useCallback(() => {
+    setOwnTasksOpen(false);
+    if (onOpenTasks && tasksOpenRef.current) onOpenTasks();
+    setLeadsOpen(true);
+  }, [onOpenTasks]);
+  const closeLeads = useCallback(() => setLeadsOpen(false), []);
+  const toggleLeads = () => { if (leadsOpen) closeLeads(); else openLeads(); };
+  // Opening Tasks (the board's or the page's own) closes Leads.
+  const tasksWereOpen = useRef(tasksActive);
+  useEffect(() => {
+    if (tasksActive && !tasksWereOpen.current) setLeadsOpen(false);
+    tasksWereOpen.current = tasksActive;
+  }, [tasksActive]);
+  const hasPageAside = Boolean(pageAside);
+  const hadPageAside = useRef(hasPageAside);
+  useEffect(() => {
+    if (hasPageAside && !hadPageAside.current && !tasksOpenRef.current) setLeadsOpen(false);
+    hadPageAside.current = hasPageAside;
+  }, [hasPageAside]);
+  // While Leads is open it takes the place of the page's own pane.
+  const aside = leadsOpen ? null : pageAside;
+  const shownAside = !pageRunsTasks && ownTasksOpen ? (
+    <ClaudeCustomerTasksProvider callerId="" onOpenConversation={openTaskConversation}>
+      <BoardTasksPanel onClose={closeOwnTasks} teams={NO_TEAMS} />
+    </ClaudeCustomerTasksProvider>
+  ) : aside;
+
   const me = trpc.agents.me.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
+  const signedIn = Boolean((me.data as { id?: number | string } | null | undefined)?.id);
+  // Saved page data (owner, 2026-12-21): shown at once for the person signed in; removed when nobody is signed in.
+  const meId = (me.data as { id?: number | string } | null | undefined)?.id;
+  const signedOut = me.isSuccess && !me.data;
+  useEffect(() => {
+    if (meId !== undefined && meId !== null) { if (queryClient) startSavedPages(queryClient, String(meId)); }
+    else if (signedOut) void forgetSavedPages();
+  }, [meId, signedOut, queryClient]);
   const inbox = trpc.leads.getUnansweredCsCount.useQuery(undefined, { ...QUIET, staleTime: 60_000, refetchInterval: 60_000 });
   const overview = trpc.leadflowJobs.dashboardOverview.useQuery({ date: easternIsoDate() }, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   const emails = trpc.gmail.getUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 60_000 });
   const missed = trpc.missedCalls.getPendingCount.useQuery(undefined, { ...QUIET, staleTime: 55_000, refetchInterval: 60_000 });
   // New messages per board for the signed-in person (owner, 2026-12-18: "put the numbers next to the boards").
-  const boardUnread = trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...QUIET, staleTime: 20_000, refetchInterval: 30_000 });
+  // Board numbers update right away (owner-approved 2026-12-21): they also refresh when you come back to the tab, and on
+  // the live "new message" signal (at most once every 3 seconds). The 30-second check stays as a safety net.
+  const boardUnread = trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...QUIET, staleTime: 20_000, refetchInterval: 30_000, refetchOnWindowFocus: true });
+  const refreshBoardNumbers = useRef<ReturnType<typeof createThrottledRefresh> | null>(null);
+  if (!refreshBoardNumbers.current) refreshBoardNumbers.current = createThrottledRefresh(() => { void utils.opsChat.boardUnreadCounts.invalidate(); });
+  useEffect(() => () => refreshBoardNumbers.current?.cancel(), []);
+  useOpsStream({
+    onNewMessage: (channel, _jobId, threadParentId) => { if (signalChangesBoardNumbers(channel, threadParentId)) refreshBoardNumbers.current?.request(); },
+    onConnected: () => refreshBoardNumbers.current?.request(),
+  }, { enabled: signedIn, label: "BoardNumbers" });
+  // Opening a board clears its number at once (it is saved as seen on the board itself).
+  const clearBoardNumber = (boardKey: string) => {
+    utils.opsChat.boardUnreadCounts.setData(undefined, (counts) => counts ? { ...(counts as Record<string, number>), [boardKey]: 0 } : counts);
+  };
   const dms = trpc.opsChat.directMessageInbox.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   const statuses = trpc.opsChat.getAgentStatusList.useQuery(undefined, { ...QUIET, staleTime: 60_000, refetchInterval: 60_000 });
 
@@ -149,8 +281,8 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
   // Task popups opened from any Baseboard page use the light look (owner, 2026-12-18: "Restyle task popup").
   return (
     <TaskPopupLookContext.Provider value="light">
-    <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${aside ? " bb-has-aside" : ""}`}>
-      <aside className="bb-sidebar" aria-label="Main navigation">
+    <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${shownAside ? " bb-has-aside" : ""}${!shownAside && leadsOpen ? " bb-has-aside" : ""}`} onClick={onShellClick}>
+      <aside className="bb-sidebar" aria-label="Main navigation" ref={sidebarRef} onScroll={(event) => { sidebarScrollTop = event.currentTarget.scrollTop; }}>
         <div className="bb-brand">
           <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">✣</span> Baseboard</a>
           <button type="button" className="bb-brand-toggle" onClick={toggleNarrow} aria-label={narrow ? "Widen sidebar" : "Narrow sidebar"} title={narrow ? "Widen sidebar" : "Narrow sidebar"}>◫</button>
@@ -158,7 +290,8 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
         <WorkspaceSwitcher active={active} />
         <nav aria-label="Pages">
           {BB_SIDEBAR_ITEMS.map((item) => (
-            <a key={item.key} href={item.href} className={`bb-nav${item.key === active ? " is-active" : ""}`} aria-current={item.key === active ? "page" : undefined}>
+            <a key={item.key} href={item.href} className={`bb-nav${item.key === active ? " is-active" : ""}`} aria-current={item.key === active ? "page" : undefined}
+              onMouseEnter={() => warmPage(item.href)} onFocus={() => warmPage(item.href)}>
               {item.icon ? <BbIcon name={item.icon} /> : <span className="bb-nav-glyph" aria-hidden="true">{item.glyph}</span>}
               <span className="bb-nav-label">{item.label}</span>
               {counts[item.key] ? <span className="bb-nav-count">{counts[item.key]}</span> : null}
@@ -173,9 +306,10 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
         {boardsOpen ? (
           <div>
             {BB_BOARDS.map((board) => {
-              const unread = badge(unreadByBoard[board.key]);
+              const unread = badge(shownBoardNumber(board.key, activeBoard, unreadByBoard));
               return (
-                <a key={board.key} href={board.href} className={`bb-room${unread ? " has-unread" : ""}${board.key === activeBoard ? " is-active" : ""}`} aria-current={board.key === activeBoard ? "page" : undefined}>
+                <a key={board.key} href={board.href} className={`bb-room${unread ? " has-unread" : ""}${board.key === activeBoard ? " is-active" : ""}`} aria-current={board.key === activeBoard ? "page" : undefined}
+                  onMouseEnter={() => warmBoard(board)} onFocus={() => warmBoard(board)} onClick={(event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey) clearBoardNumber(board.key); }}>
                   {/* The eight boards show two of their own AI team (owner, 2026-12-18); Command Chat keeps its faces. */}
                   <span className="bb-stack" aria-hidden="true">{(boardTeam(board.key).length ? boardTeam(board.key).slice(0, 2).map((member) => member.photo) : board.faces.map((face) => PORTRAITS[face])).map((photo, index) => <img key={index} src={photo} alt="" />)}</span>
                   <span className="bb-room-name">{board.label}</span>
@@ -211,19 +345,30 @@ export function BbShell({ active, activeBoard, children, aside, utilityExtras, u
 
       <div className="bb-main">
         <header className="bb-utility">
-          {/* Prototype utility bar (owner, 2026-12-18): Customers page, Tasks page with the real open-task count,
-              the Search side panel and the Notifications popover. */}
-          {/* Owner, 2026-12-18: "top icons should just be notifications, search, phone, team availability, and tasks";
-              Customers and Tasks are also in the left menu. */}
-          {utilityStart}
-          {utilityExtras}
-          <UtilityTasksLink />
-          {utilitySearch ?? <UtilitySearch />}
-          <UtilityNotifications myName={myName} />
+          {/* Command bar (owner-approved 2026-12-22, "Build option B"; no page name, owner 2026-12-22): one search in the
+              middle (texts, customers, boards and pages; on a board, its messages too, which replaces the old search
+              icon), your work on the right: the Leads and Tasks counters (same panels), AI Calls, team availability,
+              notifications and your account menu. Every button opens what it opened before. */}
+          <CommandSearch texts={searchTexts} onSearchMessages={onSearchMessages} shortcut={shortcutOnPage(active)} />
+          <div className="bb-utility-end">
+            {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
+            {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} /> : null}
+            <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
+            <span className="bb-utility-divider" aria-hidden="true" />
+            <UtilityCallsAndAvailability />
+            <UtilityNotifications myName={myName} />
+            <OwnerMenu name={myName} compact />
+          </div>
         </header>
         <div className="bb-feed">{children}</div>
       </div>
-      {aside}
+      {shownAside}
+      {signedIn ? (
+        <Suspense fallback={leadsOpen ? <aside className="bb-tasks-side" aria-label="Leads"><p className="bb-tp-empty">Loading leads…</p></aside> : null}>
+          <BoardLeadsRuntime open={leadsOpen} onOpen={openLeads} onClose={closeLeads} onSummary={setLeadsSummary} />
+        </Suspense>
+      ) : null}
+      <BoardReminderPopup />
     </div>
     </TaskPopupLookContext.Provider>
   );

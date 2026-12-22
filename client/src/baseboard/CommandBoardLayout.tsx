@@ -3,7 +3,7 @@
 // cards, quick actions, the typing box, threads, private messages and every pop-up) is the SAME element Command Chat
 // renders, passed in from CommandChatExactLive.tsx, so it saves and behaves exactly the same. Only the arrangement
 // and the look change. The checklist is in docs/claude/baseboard/PARITY.md (server/baseboardBoardParity.test.ts).
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BbShell } from "./BbShell";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
@@ -11,7 +11,7 @@ import { CommandChatSlackProvider } from "@/components/CommandChatSlack";
 import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
 import { boardRoom, boardTeam } from "./boardRoom";
-import { TextsSearchBar } from "./BoardTexts";
+import { BoardTasksPanel } from "./BoardTasksPanel";
 import type { BoardTextConversation } from "./boardTextsModel";
 import "./baseboard-leads-text.css";
 import "./baseboard-board.css";
@@ -25,8 +25,8 @@ type Props = {
   chatExtras: ComponentProps<typeof CommandChatExtrasProvider>["value"];
   people: readonly BoardPerson[];
   headerMetrics: ReactNode;
-  utilityExtras: ReactNode;
-  utilitySearch: ReactNode;
+  /** The top bar search's "Search board messages" row opens this board's message search with the typed words. */
+  onSearchMessages: (words: string) => void;
   presenceFaces: ReactNode;
   conversationTop: ReactNode;
   conversationStream: ReactNode;
@@ -38,7 +38,11 @@ type Props = {
   onJumpToUnread: () => void;
   /** Board routing (owner-approved 2026-12-18): "command", or one of the eight department boards (same page, its own cards). */
   boardKey?: string;
-  /** Texts search bar in the top bar (owner-approved 2026-12-22): Command Chat's text list, and opening one in its
+  /** Clicking one of a board's AI teammates starts a message to them ("@Name "), as Maya's face does on Command Chat. */
+  onAskTeammate?: (name: string) => void;
+  /** Team text numbers (last ten digits → team name), so the tasks panel marks a cleaning team's task with its portrait and Team tag. */
+  teamPhones?: ReadonlyMap<string, string>;
+  /** Texts in the top bar's one search (owner-approved 2026-12-22): Command Chat's text list, and opening one in its
    *  existing reply drawer. */
   texts?: {
     conversations: readonly BoardTextConversation[];
@@ -46,6 +50,8 @@ type Props = {
     portraitFor: (name: string) => string;
   };
 };
+
+const NO_TEAMS: ReadonlyMap<string, string> = new Map();
 
 export function CommandBoardLayout(props: Props) {
   return (
@@ -91,15 +97,29 @@ function BoardBody(props: Props) {
   // A department board shows its three AI teammates and its name; Command Chat shows the people here now.
   const room = props.boardKey && props.boardKey !== "command" ? boardRoom(props.boardKey) : null;
   const team = room ? boardTeam(room.key) : [];
-  const textsSearch = props.texts
-    ? <TextsSearchBar conversations={props.texts.conversations} onOpen={props.texts.onOpen} portraitFor={props.texts.portraitFor} />
-    : null;
+  // Tasks panel (owner-approved 2026-12-19; every board since "click on tasks from any page", 2026-12-19). One right-hand
+  // pane at a time: tasks while open, else the thread / private message. Opening a thread or private message closes
+  // tasks; the top-bar Tasks button brings them back.
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const hasSidePanel = Boolean(props.sidePanel);
+  const hadSidePanel = useRef(hasSidePanel);
+  useEffect(() => {
+    if (hasSidePanel && !hadSidePanel.current) setTasksOpen(false);
+    hadSidePanel.current = hasSidePanel;
+  }, [hasSidePanel]);
+  const closeTasks = useCallback(() => setTasksOpen(false), []);
+  const toggleTasks = useCallback(() => setTasksOpen((value) => !value), []);
+  const teams = props.teamPhones ?? NO_TEAMS;
   return (
     <>
-      {/* Owner, 2026-12-18 ("let's fix the header"): AI Calls and team availability are in the top bar, whose search icon
+      {/* Owner, 2026-12-18 ("let's fix the header"): AI Calls and team availability are in the top bar (every page's, since
+          2026-12-19), whose search icon
           opens this board's message search; the numbers row, desktop-alerts switch, Alerts button and Tasks tab are not
-          shown (tasks are on the Tasks page, in the left menu and the top bar). */}
-      <BbShell active={null} activeBoard={room?.key ?? "command"} utilityExtras={props.utilityExtras} utilitySearch={props.utilitySearch} utilityStart={textsSearch} aside={props.sidePanel ? (
+          shown. Tasks open in the panel beside the board (top-bar Tasks button); the Tasks page stays in the left menu. */}
+      <BbShell active={null} activeBoard={room?.key ?? "command"} searchTexts={props.texts} onSearchMessages={props.onSearchMessages}
+        onOpenTasks={toggleTasks} tasksOpen={tasksOpen} aside={tasksOpen ? (
+        <BoardTasksPanel onClose={closeTasks} teams={teams} />
+      ) : props.sidePanel ? (
         <aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread or private message">
           <div className="ccc-command-panel ccc-right-panel ccc-right-panel-thread-open">{props.sidePanel}</div>
         </aside>
@@ -110,7 +130,7 @@ function BoardBody(props: Props) {
               <div className="bb-roomfaces" aria-label="AI on this board">
                 {team.map((member) => (
                   <span key={member.name} className="bb-roomface" title={`${member.name} · ${member.role}`}>
-                    <img src={member.photo} alt={member.name} />
+                    <button type="button" aria-label={`Ask ${member.name}`} onClick={() => props.onAskTeammate?.(member.name)}><img src={member.photo} alt={member.name} /></button>
                   </span>
                 ))}
               </div>
@@ -133,12 +153,11 @@ function BoardBody(props: Props) {
           )}
           {/* Only a person's performance (opened by clicking a face) shows here; the other numbers are hidden in CSS. */}
           <div className="bb-board-metrics ccc-reference-chat-header">{props.headerMetrics}</div>
-          {/* "Conversation" label on the left, subdued (owner, 2026-12-18); Jump to unread at the right when needed. */}
-          <div className="bb-board-tabs">
-            <span className="bb-board-tab is-active">Conversation</span>
-            {props.unreadCount > 0 ? <span className="bb-board-tabs-end"><button type="button" className="bb-board-jump" onClick={props.onJumpToUnread}>Jump to unread ↓</button></span> : null}
-          </div>
+          {/* No "Conversation" row or line under the header (owner, 2026-12-19: "we really don't need that line and
+              conversation we can use up more of that space for scroll"). Jump to unread floats over the top of the
+              conversation, only when there is something unread. */}
           <div className="bb-board-convo ccc-center-panel">
+            {props.unreadCount > 0 ? <span className="bb-board-tabs-end bb-board-jump-float"><button type="button" className="bb-board-jump" onClick={props.onJumpToUnread}>Jump to unread ↓</button></span> : null}
             {props.conversationTop}
             {props.conversationStream}
             <div className="bb-board-composer">

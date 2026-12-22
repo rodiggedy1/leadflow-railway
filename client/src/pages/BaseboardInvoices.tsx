@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, Copy, Download, ExternalLink, FileText, Loader2, LockKeyhole, Plus, RefreshCw, Search, X } from "lucide-react";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import {
   INVOICE_TABS, boardInvoiceStatus, clientMatchDetail, customerSubtitle, dateRangeShortcut, easternToday, filterInvoices, invoiceInitials,
   invoiceStats, shortInvoiceNumber, statusBadgeClass, tabCount, type InvoiceBoardDetail, type InvoiceClientMatch, type InvoiceTab,
@@ -508,7 +509,7 @@ export default function BaseboardInvoices() {
             <colgroup><col className="c-num" /><col className="c-cust" /><col className="c-date" /><col className="c-date" /><col className="c-status" /><col className="c-amt" /><col className="c-chev" /></colgroup>
             <thead><tr><th>Invoice</th><th>Customer</th><th className="hide-sm">Issued</th><th className="hide-sm">Due date</th><th>Status</th><th className="num">Amount</th><th aria-hidden="true"></th></tr></thead>
             <tbody>
-              {loading && !rows.length ? <tr><td colSpan={7} className="bb-inv-empty-cell"><Loader2 size={16} className="bb-inv-spin" /> Loading invoices…</td></tr>
+              {loading && !rows.length ? <tr><td colSpan={7}><BbLoadingRows label="Loading invoices…" /></td></tr>
                 : shown.length ? shown.map(row => {
                   const status = boardInvoiceStatus(row, today);
                   const detail = details.get(row.id), subtitle = customerSubtitle(detail);

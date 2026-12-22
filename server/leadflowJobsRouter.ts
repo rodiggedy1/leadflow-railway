@@ -282,7 +282,7 @@ function payrollServiceLabel(job: typeof leadflowJobs.$inferSelect) {
  * follows the same LeadFlow job, team-profile, and adjustment-ledger inputs as
  * the Cleaner Portal; no legacy payroll source is consulted.
  */
-async function leadflowPayrollProjection(db: Db, weekStart: string, requestedTeamId?: number) {
+export async function leadflowPayrollProjection(db: Db, weekStart: string, requestedTeamId?: number) {
   const weekEnd = payrollWeekEnd(weekStart);
   const activeBookingFilter = and(
     gte(leadflowJobs.jobDate, weekStart),

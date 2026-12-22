@@ -193,6 +193,21 @@ run("where are the cleaners: real local TiDB, fake texts", { timeout: 30_000 }, 
     expect(await missionFor(paused.cleanerJobId)).toBeUndefined();
   });
 
+  it("Maya's ask without being told to text the customer (owner, 2026-12-19): the cleaner is texted; their answer goes on the card for staff, the customer is not texted", async () => {
+    const { startInstinctEtaRequest } = await import("./etaRequest");
+    const { getEtaHandler } = await import("../missions/getEta");
+    const c = await customer();
+    expect(await startInstinctEtaRequest(db, c.binding as any, { now: () => NOW, isPaused: async () => false, agentName: "Maya" })).toBe("asked");
+    expect(sent).toEqual([{ to: c.cleanerPhone, content: "Hi Ana, your customer Fiona Fictional is asking for your ETA. What time do you expect to arrive?" }]);
+    const mission = await missionFor(c.cleanerJobId);
+    expect(mission).toMatchObject({ agentName: "Maya", status: "waiting" });
+    sent.length = 0;
+    await getEtaHandler.handleInboundMessage!("in 20 minutes", c.cleanerPhone!, mission as any);
+    const [after] = await db.select().from(csMissions).where(eq(csMissions.id, mission.id));
+    expect(after.status).toBe("ready");
+    expect(sent).toEqual([]);
+  });
+
   async function asked(opts: Parameters<typeof customer>[0] = {}) {
     const { startInstinctEtaRequest } = await import("./etaRequest");
     const c = await customer(opts);

@@ -20,7 +20,9 @@ const CSS = read("client/src/baseboard/baseboard-schedule.css");
 
 describe("Baseboard Schedule page", () => {
   it("has its own address and keeps the old Schedule and Day Board pages", () => {
-    expect(APP).toContain('const BaseboardSchedule = lazy(() => import("./pages/BaseboardSchedule"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(APP).toContain('const BaseboardSchedule = SidebarSchedulePage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarSchedulePage = preloadableLazy(() => import("@/pages/BaseboardSchedule"));');
     expect(APP).toContain('<Route path={"/admin/schedule-board"} component={BaseboardSchedule} />');
     expect(APP).toContain('<Route path={"/admin/schedule"} component={AdminScheduleCRMExactRoute} />');
     expect(APP).toContain('<Route path={"/admin/day-board"} component={AdminDayBoardExactLiveRoute} />');

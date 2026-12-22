@@ -13,7 +13,9 @@ const shell = read("client/src/baseboard/shellModel.ts");
 
 describe("Baseboard Home", () => {
   it("has its own address and the Baseboard menu's Home link points to it", () => {
-    expect(app).toContain('const BaseboardHome = lazy(() => import("./pages/BaseboardHome"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(app).toContain('const BaseboardHome = SidebarHomePage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarHomePage = preloadableLazy(() => import("@/pages/BaseboardHome"));');
     expect(app).toContain('<Route path={"/admin/home"} component={BaseboardHome} />');
     expect(shell).toContain('export const HOME_HREF = "/admin/home";');
     expect(shell).toContain('{ key: "home", label: "Home", href: HOME_HREF, glyph: "⌂" }');
@@ -28,9 +30,10 @@ describe("Baseboard Home", () => {
     expect(app).toContain('<Route path={"/admin/dashboard"} component={AdminOperationsDashboardExactLiveRoute} />');
   });
 
-  it("only shows sample content: no server calls, no saving", () => {
-    expect(page).not.toMatch(/trpc\.|useMutation|useQuery|fetch\(/);
+  it("sample content stays sample (no server calls in it); the page's only server calls are the morning update's", () => {
     expect(data).not.toMatch(/trpc|fetch\(/);
+    expect(page.match(/trpc\.[\w.]+/g)).toEqual(["trpc.useUtils", "trpc.morningUpdate.today.useQuery", "trpc.morningUpdate.refresh.useMutation"]);
+    expect(page).not.toMatch(/fetch\(/);
   });
 
   it("keeps the prototype's five AI team updates and four people", () => {
@@ -52,7 +55,7 @@ describe("Morning meeting (owner, 2026-12-18)", () => {
 
   it("Home's Morning meeting button opens the meeting screen, not Command chat", () => {
     expect(page).toContain('<button type="button" className="bb-homecall" onClick={openMeeting}>♧ Morning meeting</button>');
-    expect(page).toContain("<MorningMeeting session={meeting} onChange={setMeeting} onEnd={() => setMeeting(null)} />");
+    expect(page).toContain("<MorningMeeting session={meeting} onChange={setMeeting} onEnd={endMeeting}");
     expect(page).not.toContain("onClick={() => go(COMMAND_CHAT_HREF)}>♧ Morning meeting");
   });
 

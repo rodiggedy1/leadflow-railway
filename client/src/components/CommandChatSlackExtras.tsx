@@ -47,10 +47,11 @@ export function ChatMessageLink({ url, plain }: { url: string; plain: ReactNode 
 
 export type ChatFormatPiece = { kind: "text" | "bold" | "italic" | "strike" | "code"; text: string };
 
-const FORMAT_KIND: Record<string, ChatFormatPiece["kind"]> = { "*": "bold", _: "italic", "~": "strike", "`": "code" };
+const FORMAT_KIND: Record<string, ChatFormatPiece["kind"]> = { "**": "bold", "*": "bold", _: "italic", "~": "strike", "`": "code" };
 // A marker only counts at a word edge, so names like file_name_v2 or 2*3*4 stay as typed.
+// **bold** (two stars, as the AI agents write it) is bold too (owner-approved 2026-12-19: the stars showed in their messages).
 // (No look-behind: older Safari versions cannot read it.)
-const FORMAT_PATTERN = /(^|[^\w*_~`])([*_~`])(?=\S)([^\n]*?\S)\2(?![\w*_~`])/g;
+const FORMAT_PATTERN = /(^|[^\w*_~`])(\*\*|[*_~`])(?=\S)([^\n]*?\S)\2(?![\w*_~`])/g;
 
 /** Splits text into plain and formatted pieces. Lines that start with "- " become bullets ("• "). */
 export function chatFormatPieces(text: string): ChatFormatPiece[] {
@@ -189,11 +190,37 @@ function FileGlyph({ url }: { url: string }) {
   return <FileIcon aria-hidden="true" />;
 }
 
+const FILE_KINDS: Record<string, { kind: string; label: string }> = {
+  pdf: { kind: "pdf", label: "PDF document" }, doc: { kind: "doc", label: "Word document" }, docx: { kind: "doc", label: "Word document" },
+  xls: { kind: "sheet", label: "Excel sheet" }, xlsx: { kind: "sheet", label: "Excel sheet" }, csv: { kind: "sheet", label: "CSV file" }, txt: { kind: "text", label: "Text file" },
+};
+const TRAILING_DAY = /[\s,]+((?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)[\s,]+(January|February|March|April|May|June|July|August|September|October|November|December)[\s,]+(\d{1,2})$/i;
+
+/** A readable name for a file card: "Desmond-morning-report-Sunday-December-20.pdf" → "Desmond morning report" / "Sunday, December 20". */
+export function chatFileDisplay(url: string): { title: string; subtitle: string; badge: string; kind: string } {
+  const name = chatFileName(url);
+  const ext = chatFileExtension(url);
+  const info = (ext && FILE_KINDS[ext]) || { kind: "file", label: "File" };
+  let title = ext ? name.slice(0, -(ext.length + 1)) : name;
+  if (!/\s/.test(title)) title = title.replace(/[-_]+/g, " ").trim();
+  let subtitle = info.label;
+  const day = title.match(TRAILING_DAY);
+  if (day && day.index) {
+    title = title.slice(0, day.index).trim();
+    subtitle = `${day[1][0].toUpperCase()}${day[1].slice(1)}, ${day[2][0].toUpperCase()}${day[2].slice(1)} ${day[3]}`;
+  }
+  return { title: title || name, subtitle, badge: (ext ?? "file").toUpperCase(), kind: info.kind };
+}
+
 export function ChatFileChip({ url }: { url: string }) {
   const name = chatFileName(url);
   const ext = chatFileExtension(url);
-  return <a className="ccc-live-file-chip" href={chatFileHref(url)} target="_blank" rel="noreferrer" download={ext === "pdf" ? undefined : name} title={name}>
+  const card = chatFileDisplay(url);
+  // The compact chip is what the dark Command Chat page shows; the light boards show the page-preview card instead.
+  return <a className="ccc-live-file-chip" data-kind={card.kind} href={chatFileHref(url)} target="_blank" rel="noreferrer" download={ext === "pdf" ? undefined : name} title={name}>
+    <span className="ccc-file-paper" aria-hidden="true"><span className="ccc-file-sheet"><i /><i /><i /><i /><i /><i /><i /></span></span>
     <FileGlyph url={url} /><span><b>{name}</b><small>{(ext ?? "file").toUpperCase()}</small></span>
+    <span className="ccc-file-card-foot"><em>{card.badge}</em><span className="ccc-file-card-text"><strong>{card.title}</strong><small>{card.subtitle}</small></span></span>
   </a>;
 }
 
@@ -298,8 +325,12 @@ export function useTypingSender(channelKey: string) {
   return { typed, stop };
 }
 
-/** Who else is typing here; checked every 3 seconds while the page is visible. */
-export function useTypers(channelKey: string, enabled = true) {
+/** Who else is typing here, and which of them are AI teammates working on an answer (owner-approved 2026-12-20). */
+export type TypingNow = { names: readonly string[]; agents: readonly string[] };
+const NO_TYPERS: readonly string[] = [];
+
+/** Who else is typing here; checked every 3 seconds while the page is visible (and right away when a message arrives). */
+export function useTypers(channelKey: string, enabled = true): TypingNow {
   const visible = usePageVisible();
   const { data } = trpc.opsChat.getTyping.useQuery({ channelKey }, {
     enabled: enabled && Boolean(channelKey),
@@ -308,7 +339,7 @@ export function useTypers(channelKey: string, enabled = true) {
     staleTime: 0,
     trpc: { context: { batch: "background" } },
   });
-  return data?.typers ?? [];
+  return useMemo(() => ({ names: data?.typers ?? NO_TYPERS, agents: data && "agents" in data ? data.agents : NO_TYPERS }), [data]);
 }
 
 export function typingLabel(typers: readonly string[]) {
@@ -319,9 +350,25 @@ export function typingLabel(typers: readonly string[]) {
   return "Several people are typing…";
 }
 
-export function TypingLine({ typers }: { typers: readonly string[] }) {
+function typingInitials(name: string) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("") || "?";
+}
+
+/**
+ * "Maya is typing" (owner-approved 2026-12-20 design): the faces of who is typing (AI teammates keep their rounded square,
+ * people the circle) beside a soft green bubble with moving dots, in place of the old dark pill.
+ */
+export function TypingLine({ typers, agents = NO_TYPERS, photoFor }: { typers: readonly string[]; agents?: readonly string[];
+  photoFor?: (name: string) => string | null | undefined }) {
   const label = typingLabel(typers);
-  return <div className="ccc-live-typing-line" aria-live="polite">{label && <span><i /><i /><i />{label}</span>}</div>;
+  const faces = Array.from(new Set(typers.map((name) => name.trim()).filter(Boolean))).slice(0, 3);
+  return <div className="ccc-live-typing-line" aria-live="polite">{label && <span>
+    <span className="ccc-live-typing-faces" aria-hidden="true">{faces.map((name) => {
+      const photo = photoFor?.(name) ?? null;
+      return <span key={name} className={`ccc-live-typing-face${agents.includes(name) ? " is-agent" : ""}`}>{typingInitials(name)}{photo ? <img src={photo} alt="" onError={(event) => { event.currentTarget.style.display = "none"; }} /> : null}</span>;
+    })}</span>
+    <span className="ccc-live-typing-text"><em>{label.replace(/…$/, "")}</em><b aria-hidden="true"><i /><i /><i /></b></span>
+  </span>}</div>;
 }
 
 export function seenByLabel(names: readonly string[]) {

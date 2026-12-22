@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -115,7 +116,9 @@ describe("SMS exact-live shell", () => {
     expect(objectionsPanel).toContain('cic-objections-assistant-dark');
     expect(worldClassPanel).toContain('cic-worldclass-assistant-dark');
     // /admin/sms now renders the Baseboard Inbox; SmsExactLive stays in the repo for rollback.
-    expect(app).toContain('const Inbox = lazy(() => import("./pages/Inbox"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(app).toContain('const Inbox = SidebarInboxPage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarInboxPage = preloadableLazy(() => import("@/pages/Inbox"));');
     expect(app).toContain('function AdminSmsExactLiveRoute()');
     expect(app).toContain('function AdminSmsExactLiveRoute() {\n  return <Inbox />;');
     expect(app).toContain('<Route path={"/admin/sms"} component={AdminSmsExactLiveRoute} />');

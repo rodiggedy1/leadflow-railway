@@ -13,7 +13,9 @@ const CSS = read("client/src/baseboard/baseboard.css");
 
 describe("Baseboard Calls — page", () => {
   it("has its own route; the old All Calls page keeps its route", () => {
-    expect(APP).toContain('const BaseboardCalls = lazy(() => import("./pages/BaseboardCalls"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(APP).toContain('const BaseboardCalls = SidebarCallsPage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarCallsPage = preloadableLazy(() => import("@/pages/BaseboardCalls"));');
     expect(APP).toContain('<Route path={"/admin/calls-board"} component={BaseboardCalls} />');
     expect(APP).toContain('<Route path={"/admin/calls"} component={AllCalls} />');
   });

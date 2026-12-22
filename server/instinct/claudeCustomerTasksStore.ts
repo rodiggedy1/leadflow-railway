@@ -162,6 +162,55 @@ export function createClaudeCustomerTaskPersistence() {
   return { parseTask, taskRow, saveTask, createTask };
 }
 
+/**
+ * One task per person (owner, 2026-12-19: "it was the same issue and it created 3 separate posts from maya and 3 separate
+ * tasks"; "no time limit needed"). While someone's text conversation has an open task (unclaimed, or claimed and not done),
+ * the work from their later texts is added to it instead of a new card: Instinct's staff steps, "Handled by Instinct" work
+ * and team availability (ticked when LeadFlow already did it). The card moves to the bottom of the board and shows their
+ * newest text, and keeps its one AI line. These stay their own card and never receive other work: booking changes (their
+ * Approve flow), "Changed in Launch27" and "Payment declined" tasks, phone-call and email tasks.
+ */
+export async function openTaskForConversation(tx: Tx, sessionId: number | null | undefined): Promise<CustomerTask | null> {
+  if (!sessionId) return null;
+  const { isLaunch27ChangeTask, isPaymentRecoveryTask } = await import("../../shared/claudeCustomerTasks");
+  const { bookingActionKey } = await import("../../shared/claudeBookingActions");
+  const { parseTask } = createClaudeCustomerTaskPersistence();
+  const found = rows(await tx.execute(sql`SELECT * FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${action}
+    AND sessionId = ${sessionId} ORDER BY id DESC LIMIT 50 FOR UPDATE`));
+  for (const row of found) {
+    let task: CustomerTask;
+    try { task = parseTask(row); } catch { continue; }
+    if (task.status === "done" || "email" in task || "call" in task || isLaunch27ChangeTask(task) || isPaymentRecoveryTask(task)) continue;
+    if (rows(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${bookingActionKey(task.id)} LIMIT 1`)).length) continue;
+    return task;
+  }
+  return null;
+}
+
+/** Adds a later text's work to the person's open task (see openTaskForConversation). `key` names this piece of work: the
+ * same key twice adds nothing the second time. Items marked done are ticked by LeadFlow AI. Returns the task's id. */
+export async function addToOpenTask(tx: Tx, task: CustomerTask, work: { key: string; sourceMessageId: string; text: string;
+  items: Array<{ title: string; done?: boolean }>; itemPrefix?: string }, now: number = Date.now()): Promise<number> {
+  const { LEADFLOW_AI_ACTOR } = await import("../../shared/claudeBookingActions");
+  const { addedStepId } = await import("../../shared/claudeCustomerTasks");
+  const { saveTask } = createClaudeCustomerTaskPersistence();
+  const kind = work.itemPrefix ?? "added", keyHash = hash(work.key).slice(0, 10), prefix = `${kind}-${keyHash}-`;
+  if (task.items.some(item => item.id.startsWith(prefix))) return task.id;
+  const text = work.text.trim() || task.sourceText;
+  work.items.forEach((item, index) => {
+    const done = Boolean(item.done);
+    const id = addedStepId(kind, keyHash, now, index + 1);
+    // The step quotes the later text; that is how the card keeps it (see taskLaterMessages). No new stored fields.
+    task.items.push({ id, title: item.title, evidenceQuote: text, completedBy: done ? { ...LEADFLOW_AI_ACTOR } : null, completedAt: done ? now : null });
+    if (done) task.activity.push({ action: "item_completed", actor: { ...LEADFLOW_AI_ACTOR }, at: now, note: id });
+  });
+  await saveTask(tx, task);
+  // Back to the bottom of the board, where new things appear.
+  await tx.execute(sql`UPDATE ops_chat_messages SET createdAt = ${new Date(now)} WHERE id = ${task.id} AND quickAction = ${action}`);
+  console.log(`[OneTaskPerPerson] session ${task.sessionId}: added ${work.items.length} step(s) to open task #${task.id} instead of a new card (${work.key.slice(0, 80)})`);
+  return task.id;
+}
+
 /** Passive factory: no application DB fetch, network, model, sender, or booking action. */
 export function createClaudeCustomerTasksStore(db: Db, options: {
   /** SMS-only opt-in. Runs after freshness, in the task/reply transaction. */
@@ -330,8 +379,13 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
         receivedAt: claim.binding.receivedAt, receivingPhoneNumberId: claim.binding.receivingPhoneNumberId,
         receivingPhoneNumber: claim.binding.receivingPhoneNumber,
       };
-      // The task and its booking changes (one or several), shared with AI phone calls.
-      const id = await createTaskWithBookingChanges(tx, createTask, identity, plan, taskKeyFor(claim.binding), claim.binding.inboundText);
+      // One task per person (owner, 2026-12-19): a staff task without a booking change goes into the person's open task.
+      // The reply receipt then has no task of its own (taskId null), so the open task's own reply record is never touched.
+      const open = plan.task && plan.task.bookingAction == null ? await openTaskForConversation(tx, identity.sessionId) : null;
+      if (open && plan.task) await addToOpenTask(tx, open, { key: taskKeyFor(claim.binding), sourceMessageId: identity.sourceMessageId,
+        text: identity.sourceText, items: plan.task.items.map(item => ({ title: item.title })) });
+      // Otherwise the task and its booking changes (one or several), shared with AI phone calls.
+      const id = open ? null : await createTaskWithBookingChanges(tx, createTask, identity, plan, taskKeyFor(claim.binding), claim.binding.inboundText);
       const changed = header(await tx.execute(sql`UPDATE madison_sms_drafts SET status = 'SENDING', generatedDraft = ${plan.replyText},
         approvedText = ${plan.replyText}, capabilityResult = ${JSON.stringify({ phase: "submission_started", taskId: id })},
         updatedAt = NOW(3) WHERE id = ${claim.draftId} AND capability = ${capability} AND status = 'TOOLS_RUNNING'`));

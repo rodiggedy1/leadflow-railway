@@ -1,0 +1,155 @@
+/**
+ * Maya in Command Chat, wired to the live app: the database, the salesperson's proven Claude call (same client, model,
+ * effort and token limit), Instinct's reading rules and company knowledge, the live chat update and phone notification.
+ * Started in the background after a Command Chat message is saved; never throws.
+ */
+import { answerAsMaya, boardChatTeammates, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, readChatRow, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
+import { armTimer, fireDueTimers, fireTimer, timerWakeNote, type TimerRow, type TimerWake } from "./timers";
+import { createMayaTools } from "./tools";
+import { startAgentTyping } from "../chatTyping";
+import { dutiesFor, dutiesInstructions, elevenLabsSpeech, mp3Seconds, startMorningUpdates, voiceFor, type MorningDeps } from "./morning";
+import { pagesLine } from "./pageAccess";
+import { recentBoardActivity } from "./boardMemory";
+
+/** Maya's instructions (or a board teammate's: Maya's with their own name, job, chat and voice), then how to read
+ * Instinct's records and Instinct's rules, then the company knowledge. */
+export async function mayaSystemPrompt(teammate: Teammate = MAYA_TEAMMATE): Promise<string> {
+  const [{ AGENT_CONTEXT_INSTRUCTIONS, instinctReadingRules, instinctKnowledge }, rules, { AGENT_PERSONAS }] = await Promise.all([
+    import("../boardAgentContext"), import("../instinct/smsBookingQuoteGeneration"), import("../boardAgentLines")]);
+  const [readingRules, knowledge] = await Promise.all([instinctReadingRules(null), instinctKnowledge().catch(() => null)]);
+  return [
+    teammateInstructions(teammate, AGENT_PERSONAS[teammate.name] ?? null),
+    // Pages by board (owner-approved 2026-12-21, ./pageAccess).
+    pagesLine(teammate.channel), "",
+    "=== CUSTOMER RECORDS (read_customer) ===",
+    AGENT_CONTEXT_INSTRUCTIONS,
+    "", "=== HOW INSTINCT READS THESE RECORDS AND MAKES BOOKING CHANGES ===",
+    `Read a customer's records the same way Instinct does. Where these rules talk about the CURRENT incomingMessage, for you that is the team's request in ${teammate.place}. Where they describe bookingAction, that is the format of your change_booking tool's bookingAction; replyText, task and the other answer fields are Instinct's, not yours: you act with your tools and answer the team in the chat.`,
+    readingRules,
+    "", rules.SMS_BOOK_AGAIN_INSTRUCTIONS,
+    ...(knowledge ? ["", "=== COMPANY KNOWLEDGE AND HOW INSTINCT WRITES TO CUSTOMERS ===",
+      "This is the prompt Instinct uses to text customers. Use it for what you know about the company, and write your texts to customers (text_customer) the same way.",
+      knowledge] : []),
+  ].join("\n");
+}
+
+/** Called after a Command Chat or board message is saved (opsChat.sendMessage): Maya in Command Chat, a board's AI
+ * teammates on their board. */
+export async function answerCommandMessage(messageId: number): Promise<void> {
+  try {
+    const live = await liveMayaDeps();
+    if (!live) return;
+    await answerAsMaya(live.db, messageId, live.deps);
+  } catch (error) {
+    console.error(`[Maya] message ${messageId} stopped:`, error instanceof Error ? error.message : error);
+  }
+}
+
+/** The teammates' chat setup in the live app (shared by their chat answers and their timers). */
+async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<typeof import("../db").getDb>>>; deps: MayaDeps } | null> {
+  const [{ getDb }, { createSalesAgentClient, SALES_AGENT_MODEL }, { broadcastOpsUpdate }, { sendPushToAll }] = await Promise.all([
+    import("../db"), import("../instinct/salesAgent/agent"), import("../sseBroadcast"), import("../webPush")]);
+  const db = await getDb();
+  if (!db) return null;
+  const deps: MayaDeps = {
+    switchOn: () => mayaSwitchOn(),
+    client: () => {
+      const apiKey = process.env.ANTHROPIC_API_KEY;
+      if (!apiKey) return null;
+      return createSalesAgentClient(apiKey);
+    },
+    model: SALES_AGENT_MODEL,
+    // Their morning duties too (owner-approved 2026-12-20), so they can be asked about them, or for a summary, any time.
+    system: async (teammate) => {
+      const [base, duties] = await Promise.all([mayaSystemPrompt(teammate), dutiesFor(db, teammate).catch(() => null)]);
+      const section = dutiesInstructions(duties);
+      return section ? `${base}\n\n${section}` : base;
+    },
+    // A call in a running plan wakes the teammate when it ends (owner-approved 2026-12-19, ./plans).
+    tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push },
+      continueAfterCall: async (note) => { await continueAfterCall(db, message, teammate, deps, note); } }),
+    broadcast: (event, data) => broadcastOpsUpdate(event as never, data as never),
+    push: (input) => sendPushToAll(input as never),
+    // Timers (owner-approved 2026-12-20, ./timers): each one starts in the app once the reply that holds it is posted.
+    armTimers: (replyId, timers) => {
+      for (const timer of timers) {
+        armTimer(timer.dueAt, Date.now(), () => { void fireTimer(db, replyId, timer.id, Date.now(), timerWake(db, deps), timerRefresh(deps)); });
+      }
+    },    // "Typing" while they work on an answer (owner-approved 2026-12-20, ../chatTyping).
+    typing: startAgentTyping,
+    // Board memory (owner-approved 2026-12-21, ./boardMemory): the board's recent main chat and cards, read before answering.
+    boardContext: (message, teammate, rows) => recentBoardActivity(db, { channel: teammate.channel, place: teammate.place, beforeId: message.id,
+      skipIds: rows.map((row) => row.id), nowMs: Date.now() }),
+  };
+  return { db, deps };
+}
+
+/** The teammate who set a timer (the author of the reply it is saved on), in the chat it was set in. */
+export function timerTeammate(row: Pick<TimerRow, "channel" | "authorName">): Teammate | null {
+  const channel = row.channel ?? MAYA_TEAMMATE.channel;
+  if (channel === MAYA_TEAMMATE.channel) return row.authorName === MAYA_TEAMMATE.name ? MAYA_TEAMMATE : null;
+  return boardChatTeammates(channel).find((mate) => mate.name === row.authorName) ?? null;
+}
+
+/** When a timer is up: the teammate is woken in the conversation that asked for it, with what to check and do. */
+function timerWake(db: Parameters<typeof continueAfterCall>[0], deps: MayaDeps): TimerWake {
+  return async (row, timer) => {
+    const teammate = timerTeammate(row);
+    if (!teammate) return "failed";
+    const request = await readChatRow(db, timer.requestId) ?? await readChatRow(db, row.id);
+    if (!request) return "failed";
+    return continueAfterCall(db, request, teammate, deps, timerWakeNote(timer, row.body));
+  };
+}
+
+/** Refreshes the chat that shows the timer (Checking now…, then done). */
+function timerRefresh(deps: MayaDeps): (row: TimerRow) => void {
+  return (row) => deps.broadcast("new_message", { channel: row.channel ?? MAYA_TEAMMATE.channel, threadParentId: row.threadParentId ?? undefined });
+}
+
+/** The every-minute check (scheduled jobs): every teammate timer that is due and still waiting. Never throws. */
+export async function fireDueAgentTimersLive(): Promise<number> {
+  try {
+    const live = await liveMayaDeps();
+    if (!live) return 0;
+    return await fireDueTimers(live.db, Date.now(), timerWake(live.db, live.deps), timerRefresh(live.deps));
+  } catch (error) {
+    console.error("[Agent timer] minute check stopped:", error instanceof Error ? error.message : error);
+    return 0;
+  }
+}
+
+/**
+ * The morning update (owner-approved 2026-12-19, ./morning): the teammates with duties check them with the same AI call,
+ * instructions and lookups as in their chat, post in their chat, and the update is spoken with ElevenLabs and stored like
+ * chat attachments. Called by the 7:00 AM job and by Home's Refresh.
+ */
+export async function startMorningUpdatesLive(trigger: "schedule" | "refresh"): Promise<Awaited<ReturnType<typeof startMorningUpdates>>> {
+  const [{ getDb }, { createSalesAgentClient, SALES_AGENT_MODEL }, { broadcastOpsUpdate }, { sendPushToAll }] = await Promise.all([
+    import("../db"), import("../instinct/salesAgent/agent"), import("../sseBroadcast"), import("../webPush")]);
+  const db = await getDb();
+  if (!db) return { started: false, reason: "The database isn't available." };
+  const deps: MorningDeps = {
+    switchOn: () => mayaSwitchOn(),
+    client: () => {
+      const apiKey = process.env.ANTHROPIC_API_KEY;
+      return apiKey ? createSalesAgentClient(apiKey) : null;
+    },
+    model: SALES_AGENT_MODEL,
+    system: (teammate) => mayaSystemPrompt(teammate),
+    tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push } }),
+    speak: async (text, teammate, date) => {
+      if (!process.env.ELEVENLABS_API_KEY) return null;
+      const [{ storagePut }] = await Promise.all([import("../storage")]);
+      const audio = await elevenLabsSpeech(text, voiceFor(teammate.name));
+      const slug = `${teammate.channel}-${teammate.name}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const { url } = await storagePut(`morning-updates/${date}/${slug}-${Date.now()}.mp3`, audio, "audio/mpeg");
+      return { url, seconds: mp3Seconds(audio.byteLength) };
+    },
+    // The write-up as a PDF on the post (owner-approved 2026-12-20), stored like chat files.
+    document: async (title, text, byline) => (await import("./documents")).storeDocument(title, text, byline),
+    broadcast: (event, data) => broadcastOpsUpdate(event as never, data as never),
+    push: (input) => sendPushToAll(input as never),
+  };
+  return await startMorningUpdates(db, deps, trigger);
+}

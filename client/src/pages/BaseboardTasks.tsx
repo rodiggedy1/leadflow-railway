@@ -5,12 +5,13 @@
 import { useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import { ClaudeCustomerTasksProvider, CustomerTaskPopup, customerTaskIsMine, useCustomerTasks } from "@/components/ClaudeCustomerTasks";
-import type { CustomerTask } from "@shared/claudeCustomerTasks";
+import { latestTaskText, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { COMMAND_CHAT_HREF } from "@/baseboard/shellModel";
 import {
-  BOARD_ROOM, TASK_CHANNEL_LABEL, TASK_FILTERS, TASK_STATUS_LABEL, customerHref, displayPhone, easternDay,
-  initialsOf, matchesTaskFilter, shortWhen, taskChannel, taskRowStatus, taskStats, type TaskChannel, type TaskFilter, type TaskRowStatus,
+  BOARD_ROOM, TASK_CHANNEL_LABEL, TASK_FILTERS, TASK_STATUS_LABEL, displayPhone, easternDay,
+  initialsOf, matchesTaskFilter, shortWhen, taskChannel, taskConversationHref, taskRowStatus, taskStats, type TaskChannel, type TaskFilter, type TaskRowStatus,
 } from "@/baseboard/utilityModel";
 import "@/baseboard/baseboard-pages.css";
 
@@ -18,9 +19,8 @@ type Row = { task: CustomerTask; status: TaskRowStatus; channel: TaskChannel; na
 
 /** "Open full conversation" from a task: texts open the customer's page on its Communication tab; emails open Emails. */
 function openTaskConversation(task: CustomerTask) {
-  if ("call" in task) return;
-  if ("email" in task) { window.location.href = "/admin/emails-board"; return; }
-  if (task.customerPhone) window.location.href = customerHref(task.customerPhone, task.customerName || "Customer", "messages");
+  const href = taskConversationHref(task);
+  if (href) window.location.href = href;
 }
 
 function TaskRowButton({ row, onOpen }: { row: Row; onOpen: () => void }) {
@@ -50,7 +50,7 @@ function ApprovalCard({ row, onOpen }: { row: Row; onOpen: () => void }) {
       <div className="bb-approvalcard">
         <h3>{task.title}</h3>
         <p className="bb-approval-to"><span>To</span>{row.name}{contact ? ` · ${contact}` : ""}</p>
-        {task.sourceText?.trim() ? <blockquote>“{task.sourceText.trim()}”</blockquote> : null}
+        {latestTaskText(task)?.trim() ? <blockquote>“{latestTaskText(task).trim()}”</blockquote> : null}
         <div className="bb-approval-actions">
           {"call" in task || "email" in task ? null : <button type="button" className="bb-btn bb-btn-sm" onClick={() => openTaskConversation(task)}>Open conversation</button>}
           <button type="button" className="bb-btn bb-btn-sm bb-btn-primary" onClick={onOpen}>Review &amp; approve</button>
@@ -120,7 +120,7 @@ function TasksBody() {
           {TASK_FILTERS.map((item) => <button type="button" key={item.key} className={filter === item.key ? "is-on" : ""} aria-pressed={filter === item.key} onClick={() => setFilter(item.key)}>{item.label}</button>)}
           <label className="bb-taskmine"><input type="checkbox" checked={mineOnly} onChange={(event) => setMineOnly(event.target.checked)} />Only mine</label>
         </div>
-        {context.loading ? <p className="bb-taskempty">Loading tasks…</p>
+        {context.loading ? <BbLoadingRows label="Loading tasks…" />
           : shown.length ? <div className="bb-tasklist">{shown.map((row) => <TaskRowButton key={row.task.id} row={row} onOpen={() => setOpenId(row.task.id)} />)}</div>
           : <p className="bb-taskempty">{filter === "all" && !day && channel === "all" && !mineOnly ? "No tasks yet." : "No tasks match these filters."}</p>}
       </> : <>

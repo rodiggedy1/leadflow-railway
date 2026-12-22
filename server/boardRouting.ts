@@ -19,6 +19,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { opsChatMessages } from "../drizzle/schema";
 import { NATIVE_VISIT_TEAM_ONLY_FROM } from "./cleanerPortalOwnership";
+import { CLAUDE_CUSTOMER_TASK_ACTION, isPaymentRecoveryTask } from "../shared/claudeCustomerTasks";
+import { broadcastOpsUpdate } from "./sseBroadcast";
 
 export const COMMAND_BOARD = "command" as const;
 export const SAME_DAY_BOARD = "same-day-operations" as const;
@@ -44,7 +46,7 @@ export const CARD_BOARD_HINTS: Readonly<Record<string, RouteBoard>> = {
   payment_recovery: "payments", madison_payment_result: "payments", madison_invoice_result: "payments",
   low_rating: "renewals", review_confirmed: "renewals",
   kudos_card: "announcements",
-  new_application: "office", sync_ok: "office",
+  new_application: "outbound-sales", sync_ok: COMMAND_BOARD,
   issue: COMMAND_BOARD, general_issue: COMMAND_BOARD, issue_engine_created: COMMAND_BOARD, issue_resolved: COMMAND_BOARD,
   unanswered_alarm: COMMAND_BOARD, escalation_nudge: COMMAND_BOARD, cron_error: COMMAND_BOARD, cron_failure: COMMAND_BOARD,
   sync_watchdog: COMMAND_BOARD, sync_mismatch: COMMAND_BOARD, gmail_reauth_required: COMMAND_BOARD, gmail_watch_expiring: COMMAND_BOARD,
@@ -265,9 +267,38 @@ export type RouteEntry = {
   key: string | null;
   escalation: { by: string | null; reason: string | null; atMs: number } | null;
   unsorted: boolean;
+  /** Other boards that also show this card (a declined payment also shows on Payments). */
+  alsoOn?: string[];
 };
 
-type FeedCard = { id: number; quickAction: string | null; metadata: string | null; sessionId: number | null; authorName: string; authorRole: string; body: string; atMs: number };
+/**
+ * Declined payments (owner, 2026-12-20: the Payment declined card for a customer with a cleaning today was only on Same
+ * day operations). The card and its task always show on Payments; while the conversation is on Same day operations
+ * (a cleaning today) or raised to Command Chat, they show there too. The declined card itself (the one with Retry and
+ * the card link) also always shows on Command Chat (owner, 2026-12-20); its task does not.
+ */
+export const PAYMENTS_BOARD = "payments" as const;
+export function isPaymentCard(card: { quickAction: string | null; metadata: string | null }): boolean {
+  if (card.quickAction === "payment_recovery") return true;
+  if (card.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION || !card.metadata) return false;
+  try { return isPaymentRecoveryTask((JSON.parse(card.metadata) as { task?: Record<string, unknown> })?.task ?? null); } catch { return false; }
+}
+export function paymentRoute(entry: RouteEntry, chargeCard = false): RouteEntry {
+  const board = entry.board === COMMAND_BOARD || entry.board === SAME_DAY_BOARD ? entry.board : PAYMENTS_BOARD;
+  const alsoOn = [PAYMENTS_BOARD, ...(chargeCard ? [COMMAND_BOARD] : [])].filter((other) => other !== board);
+  return alsoOn.length ? { ...entry, board, alsoOn } : { ...entry, board };
+}
+
+type FeedCard = { id: number; quickAction: string | null; metadata: string | null; sessionId: number | null; authorName: string; authorRole: string; body: string; atMs: number;
+  /** When the card last changed: an open text-conversation card resurfaces with each new text (its lastActivityAt). */
+  activityMs: number };
+
+/** The text-conversation card that resurfaces with each new text while it is open (opsChat listChannelMessages' order). */
+export const RESURFACING_CARD_ACTION = "madison_sms_draft";
+export function cardActivityMs(card: { quickAction: string | null; cardStatus?: string | null; lastActivityAt?: unknown; atMs: number }): number {
+  const activity = Number(card.lastActivityAt);
+  return card.quickAction === RESURFACING_CARD_ACTION && card.cardStatus === "active" && Number.isFinite(activity) ? Math.max(card.atMs, activity) : card.atMs;
+}
 
 /**
  * Which board each feed item is on. Refs: "m:<messageId>" for a Command Chat card or message, "s:<sessionId>" for a
@@ -280,10 +311,15 @@ export async function routeFeed(db: any, input: { messageIds: readonly number[];
   const cards: FeedCard[] = messageIds.length ? (await db.select({
     id: opsChatMessages.id, quickAction: opsChatMessages.quickAction, metadata: opsChatMessages.metadata, sessionId: opsChatMessages.sessionId,
     authorName: opsChatMessages.authorName, authorRole: opsChatMessages.authorRole, body: opsChatMessages.body, createdAt: opsChatMessages.createdAt,
+    lastActivityAt: opsChatMessages.lastActivityAt, cardStatus: opsChatMessages.cardStatus,
   }).from(opsChatMessages).where(and(inArray(opsChatMessages.id, messageIds), eq(opsChatMessages.channel, COMMAND_BOARD), isNull(opsChatMessages.threadParentId))))
-    .map((row: any): FeedCard => ({ id: Number(row.id), quickAction: row.quickAction ?? null, metadata: row.metadata ?? null,
-      sessionId: row.sessionId === null || row.sessionId === undefined ? null : Number(row.sessionId), authorName: String(row.authorName ?? ""),
-      authorRole: String(row.authorRole ?? ""), body: String(row.body ?? ""), atMs: row.createdAt instanceof Date ? row.createdAt.getTime() : Number(new Date(row.createdAt)) }))
+    .map((row: any): FeedCard => {
+      const atMs = row.createdAt instanceof Date ? row.createdAt.getTime() : Number(new Date(row.createdAt));
+      return { id: Number(row.id), quickAction: row.quickAction ?? null, metadata: row.metadata ?? null,
+        sessionId: row.sessionId === null || row.sessionId === undefined ? null : Number(row.sessionId), authorName: String(row.authorName ?? ""),
+        authorRole: String(row.authorRole ?? ""), body: String(row.body ?? ""), atMs,
+        activityMs: cardActivityMs({ quickAction: row.quickAction ?? null, cardStatus: row.cardStatus ?? null, lastActivityAt: row.lastActivityAt ?? null, atMs }) };
+    })
     : [];
 
   // Who each card is about.
@@ -325,18 +361,19 @@ export async function routeFeed(db: any, input: { messageIds: readonly number[];
   }
 
   // Everything known about each conversation in this feed.
-  type Convo = { newestAtMs: number; hint: RouteBoard | null; escalation: { atMs: number; by: string; reason: string | null } | null; cardBodies: string[]; isTeamEvent: boolean };
+  type Convo = { newestAtMs: number; newestActivityMs: number; hint: RouteBoard | null; escalation: { atMs: number; by: string; reason: string | null } | null; cardBodies: SortCard[]; isTeamEvent: boolean };
   const convos = new Map<string, Convo>();
-  const convo = (key: string) => { let found = convos.get(key); if (!found) { found = { newestAtMs: 0, hint: null, escalation: null, cardBodies: [], isTeamEvent: false }; convos.set(key, found); } return found; };
+  const convo = (key: string) => { let found = convos.get(key); if (!found) { found = { newestAtMs: 0, newestActivityMs: 0, hint: null, escalation: null, cardBodies: [], isTeamEvent: false }; convos.set(key, found); } return found; };
   for (const card of [...cards].sort((a, b) => a.atMs - b.atMs)) {
     const key = cardKey.get(card.id);
     if (!key) continue;
     const entry = convo(key);
     entry.newestAtMs = Math.max(entry.newestAtMs, card.atMs);
+    entry.newestActivityMs = Math.max(entry.newestActivityMs, card.activityMs);
     const hint = card.quickAction ? CARD_BOARD_HINTS[card.quickAction] ?? null : null;
     if (hint && isSortableBoard(hint)) entry.hint = hint;
     if (card.quickAction && ESCALATION_CARD_ACTIONS.has(card.quickAction)) entry.escalation = { atMs: card.atMs, by: card.authorName || "Ops Bot", reason: clip(card.body, 255) };
-    entry.cardBodies.push(clip(card.body, 300) ?? "");
+    entry.cardBodies.push({ atMs: card.atMs, text: clip(card.body, 300) ?? "" });
   }
   for (const sessionId of teamSessionIds) {
     const key = sessionPhone.get(sessionId);
@@ -371,7 +408,14 @@ export async function routeFeed(db: any, input: { messageIds: readonly number[];
       await openEscalation(db, key, { atMs: signal.atMs, by: signal.by, reason: signal.reason }, now);
       rows.set(key, { ...row, escalatedAtMs: signal.atMs, escalatedBy: clip(signal.by, 64), escalationReason: signal.reason, resolvedAtMs: null, resolvedBy: null });
     }
-    if (needsSorting(rows.get(key)!, entry.newestAtMs)) queueSort({ key, itemAtMs: Math.max(entry.newestAtMs, row.lastItemAtMs), cardBodies: entry.cardBodies.slice(-3),
+    const current = rows.get(key)!;
+    // Owner-approved 2026-12-21: while a conversation is raised to a manager, every new text in it (its card resurfacing)
+    // has the AI look again, so a raised problem that has since been handled is closed. Otherwise sorting is unchanged.
+    const open = escalationOpen(current);
+    const newest = open ? Math.max(entry.newestAtMs, entry.newestActivityMs) : entry.newestAtMs;
+    if (needsSorting(current, newest)) queueSort({ key, itemAtMs: Math.max(newest, row.lastItemAtMs), cardBodies: entry.cardBodies.slice(-3),
+      ...sortContext(current),
+      openFlag: open ? { atMs: current.escalatedAtMs!, by: current.escalatedBy, reason: current.escalationReason } : null,
       isCleaner: today.cleaners.has(key) || entry.isTeamEvent });
   }
   void drainSortQueue(db);
@@ -390,7 +434,10 @@ export async function routeFeed(db: any, input: { messageIds: readonly number[];
     // A lockout (owner-approved 2026-12-18) is always a same-day problem, even when the job isn't a LeadFlow one; while it
     // is raised (escalated) it shows in Command Chat like any escalation, and goes back to Same Day Operations when resolved.
     if (key && card.quickAction === "lockout_case") { const entry = entryFor(key, SAME_DAY_BOARD); refs[`m:${card.id}`] = entry.escalation ? entry : { ...entry, board: SAME_DAY_BOARD }; continue; }
+    const chargeCard = card.quickAction === "payment_recovery";
+    if (key && isPaymentCard(card)) { refs[`m:${card.id}`] = paymentRoute(entryFor(key, PAYMENTS_BOARD), chargeCard); continue; }
     if (key) { refs[`m:${card.id}`] = entryFor(key, "schedule"); continue; }
+    if (isPaymentCard(card)) { refs[`m:${card.id}`] = paymentRoute({ board: PAYMENTS_BOARD, key: null, escalation: null, unsorted: false }, chargeCard); continue; }
     const hint = card.quickAction ? CARD_BOARD_HINTS[card.quickAction] : undefined;
     // Staff messages and team-status posts are the management conversation; unknown system cards stay there too.
     refs[`m:${card.id}`] = { board: hint ?? COMMAND_BOARD, key: null, escalation: null, unsorted: false };
@@ -441,7 +488,39 @@ export async function resolveConversation(db: any, key: string, by: string, boar
 
 // ── The AI sort (after the answer, never blocking) ───────────────────────────────────────────────────────────────────
 
-type SortJob = { key: string; itemAtMs: number; cardBodies: string[]; isCleaner: boolean };
+type SortCard = { atMs: number; text: string };
+type SortJob = {
+  key: string; itemAtMs: number; cardBodies: SortCard[]; isCleaner: boolean;
+  /** Messages after this were not seen at the last sort (0: never sorted by the AI or staff). */
+  newSinceMs: number;
+  /** The last time a manager resolved this conversation, and what it was raised for. */
+  resolved: { atMs: number; by: string | null; reason: string | null } | null;
+  /** The conversation is raised to a manager right now (owner-approved 2026-12-21): when, by whom and why. */
+  openFlag?: { atMs: number; by: string | null; reason: string | null } | null;
+};
+
+/**
+ * What the sorter is told besides the messages (owner, 2026-12-20: a heart reaction to today's schedule brought back
+ * yesterday's resolved emergency, because the sorter saw no dates and no sign it was handled).
+ */
+export function sortContext(row: BoardRow): Pick<SortJob, "newSinceMs" | "resolved"> {
+  return {
+    newSinceMs: row.decidedBy === "rules" ? 0 : row.lastItemAtMs,
+    resolved: row.resolvedAtMs ? { atMs: row.resolvedAtMs, by: row.resolvedBy, reason: row.escalationReason } : null,
+  };
+}
+
+/** "Sun, Dec 20, 4:44 AM" (Eastern time). */
+export function sortTime(ms: number): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(ms));
+}
+/** A message's time in ms (some older history entries are in seconds), or 0 when it has none. */
+const historyMs = (value: unknown) => { const n = Number(value); return Number.isFinite(n) && n > 0 ? (n < 1e12 ? n * 1000 : n) : 0; };
+/** One line of the conversation as the sorter reads it: "[Sun, Dec 20, 4:44 AM] NEW Them: …". */
+export function sortLine(atMs: number, newSinceMs: number, text: string): string {
+  const when = atMs > 0 ? `[${sortTime(atMs)}] ` : "";
+  return `${when}${atMs > newSinceMs ? "NEW " : ""}${text}`;
+}
 const pending = new Map<string, SortJob>();
 const inFlight = new Set<string>();
 const retryAfter = new Map<string, number>();
@@ -460,12 +539,14 @@ export type SortAnswer = { board: SortableBoard | null; needsManagement: boolean
 export const SORT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["board", "confident", "needsManagement", "reason"],
+  required: ["board", "confident", "needsManagement", "reason", "flagHandled", "handledNote"],
   properties: {
     board: { type: "string", enum: [...SORTABLE_BOARDS] },
     confident: { type: "boolean" },
     needsManagement: { type: "boolean" },
     reason: { type: "string" },
+    flagHandled: { type: "boolean" },
+    handledNote: { type: "string" },
   },
 } as const;
 
@@ -476,12 +557,17 @@ export const SORT_INSTRUCTIONS = [
   "- renewals: an existing customer stopping, pausing or cancelling their regular service, unhappy in a way that risks losing them, or coming back after a break.",
   "- payments: charges, cards, invoices, receipts, refunds, billing.",
   "- schedule: future appointments: booking another cleaning, rescheduling, skipping, confirming, changing extras; cleaners' availability and days off.",
-  "- outbound-sales: replies to our own outreach or campaigns.",
-  "- office: job applicants, hiring, vendors and general administration.",
+  "- outbound-sales (Human resources): job applicants and people asking about working here, hiring and interviews; cleaners' pay, payroll and pay questions. Cleaners' availability and days off stay on schedule.",
+  "- office (Quality control): customer complaints and dissatisfaction, poor cleaning quality or missed areas, reclean requests and their follow-ups, negative reviews and low ratings, complaints about a specific cleaning team, damage and service-quality concerns.",
   "Sort by what the latest messages are about. Today's appointments are handled elsewhere automatically; still pick the best board above.",
+  "Each message shows when it was sent (Eastern time). Messages marked NEW arrived since this conversation was last sorted; the others were already seen. Decide needsManagement from the NEW messages and use the earlier ones as background.",
+  "If a manager already resolved an earlier problem in this conversation (shown under \"Already handled\"), it needs management again only when the NEW messages show it is still going on or has come back.",
   "Set confident to false when you cannot tell which board it belongs to.",
   "Set needsManagement to true only for: an emergency (injury, property damage, theft, police, a safety risk), a threat of legal action, a chargeback or a bad public review, the person asking for a manager or the owner, a request for an exception to company policy (a refund or fee waiver outside policy), or a serious complaint that needs oversight. Routine requests are never management.",
   "reason: one short plain sentence (under 15 words) saying why.",
+  // Owner-approved 2026-12-21: a "Needs a manager" card stayed up all day after the problem was dealt with.
+  "If the conversation is raised to a manager right now (shown under \"Open manager flag\"), set flagHandled to true only when the messages since it was raised show that problem is settled: someone dealt with it and nothing about it is still waiting on a manager. If it is still going on, or you cannot tell, set it to false. With no open manager flag, set it to false.",
+  "handledNote: when flagHandled is true, one or two short sentences you post to the team as Maya, our AI teammate, in the first person, saying you closed the manager flag and why, the way a coworker would in a group chat. First names only, no phone numbers. Otherwise an empty string.",
 ].join("\n");
 
 export function readSortAnswer(value: unknown): SortAnswer | null {
@@ -492,7 +578,35 @@ export function readSortAnswer(value: unknown): SortAnswer | null {
   return { board, needsManagement: record.needsManagement, reason: clip(typeof record.reason === "string" ? record.reason : "", 200) ?? "" };
 }
 
-async function conversationText(db: any, job: SortJob): Promise<string> {
+/** The open-flag check (owner-approved 2026-12-21): closed only when the AI says it is handled and wrote the note. */
+export function readFlagCheck(value: unknown): { handled: boolean; note: string } {
+  const record = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const note = clip(typeof record.handledNote === "string" ? record.handledNote : "", 600) ?? "";
+  return { handled: record.flagHandled === true && note.length > 0, note };
+}
+
+/** Who closes a handled flag: Maya, Command Chat's AI teammate (the escalation card is hers). */
+export const FLAG_CLOSER = "Maya";
+
+/**
+ * Maya closes a manager flag the AI found handled (owner-approved 2026-12-21), the same way a manager's Resolve does, and
+ * says so in Command Chat. Only that same flag while still open: a newer raise or a person's Resolve in between wins.
+ */
+export async function closeHandledFlag(db: any, key: string, flagAtMs: number, note: string, now = Date.now()): Promise<boolean> {
+  const result = await db.execute(sql`UPDATE conversation_boards SET resolvedAtMs = ${now}, resolvedBy = ${FLAG_CLOSER}, updatedAtMs = ${now}
+    WHERE conversationKey = ${key} AND escalatedAtMs = ${flagAtMs} AND (resolvedAtMs IS NULL OR resolvedAtMs < escalatedAtMs)`);
+  const header = Array.isArray(result) ? result[0] : result;
+  if (!(Number(header?.affectedRows ?? 0) > 0)) return false;
+  // A conversation the AI was never sure about keeps no Command Chat board once closed (as Resolve does).
+  await db.execute(sql`UPDATE conversation_boards SET board = 'schedule', decidedBy = 'staff', reason = ${clip(`Resolved by ${FLAG_CLOSER}`, 255)}, updatedAtMs = ${now}
+    WHERE conversationKey = ${key} AND board = ${COMMAND_BOARD}`);
+  await db.insert(opsChatMessages).values({ channel: COMMAND_BOARD, authorName: FLAG_CLOSER, authorRole: "agent", body: note.slice(0, 4000),
+    metadata: JSON.stringify({ closedManagerFlag: { conversation: key, raisedAtMs: flagAtMs } }) });
+  try { broadcastOpsUpdate("new_message", { channel: COMMAND_BOARD }); } catch { /* the board refreshes on its own */ }
+  return true;
+}
+
+export async function conversationText(db: any, job: SortJob): Promise<string> {
   const lines: string[] = [];
   if (job.key.startsWith("phone:")) {
     const sessions = rowsOf(await db.execute(sql`SELECT messageHistory FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(job.key).map((v) => sql`${v}`), sql`, `)})
@@ -506,13 +620,15 @@ async function conversationText(db: any, job: SortJob): Promise<string> {
         if (!message || typeof message !== "object") continue;
         const content = clip(typeof message.content === "string" ? message.content : "", 400);
         if (!content) continue;
-        messages.push({ role: message.role === "user" || message.role === "customer" ? "Them" : "Us", content, ts: Number(message.ts ?? 0) });
+        messages.push({ role: message.role === "user" || message.role === "customer" ? "Them" : "Us", content, ts: historyMs(message.ts) });
       }
     }
     messages.sort((a, b) => a.ts - b.ts);
-    for (const message of messages.slice(-8)) lines.push(`${message.role}: ${message.content}`);
+    for (const message of messages.slice(-8)) lines.push(sortLine(message.ts, job.newSinceMs, `${message.role}: ${message.content}`));
   }
-  if (job.cardBodies.length) lines.push("", "Latest staff cards about this conversation:", ...job.cardBodies.map((body) => `- ${body}`));
+  if (job.cardBodies.length) lines.push("", "Latest staff cards about this conversation:", ...job.cardBodies.map((card) => `- ${sortLine(card.atMs, job.newSinceMs, card.text)}`));
+  if (job.resolved) lines.push("", `Already handled: a manager${job.resolved.by ? ` (${job.resolved.by})` : ""} resolved this conversation on ${sortTime(job.resolved.atMs)}${job.resolved.reason ? `. It had been raised for: ${job.resolved.reason}` : "."}`);
+  if (job.openFlag) lines.push("", `Open manager flag: raised on ${sortTime(job.openFlag.atMs)}${job.openFlag.by ? ` by ${escalatedByAiName(job.openFlag.by) ? "our AI" : job.openFlag.by}` : ""}${job.openFlag.reason ? ` for: ${job.openFlag.reason}` : "."}`);
   return lines.join("\n").slice(0, 6000);
 }
 
@@ -521,8 +637,10 @@ async function sortOne(db: any, job: SortJob): Promise<void> {
   if (!apiKey) return;
   const customers = await existingCustomers(db, [job.key]);
   const text = await conversationText(db, job);
-  const facts = [`Person: ${job.isCleaner ? "one of our cleaners" : customers.has(job.key) ? "an existing customer" : "not a customer yet"}`,
-    `Contact: ${job.key.startsWith("email:") ? "email" : "phone (texts and calls)"}`].join("\n");
+  // The name on file, for Maya's note when she closes a flag (first names only).
+  const name = job.openFlag && job.key.startsWith("phone:") ? await savedName(db, job.key).catch(() => null) : null;
+  const facts = [`Now: ${sortTime(Date.now())} (Eastern time)`, `Person: ${job.isCleaner ? "one of our cleaners" : customers.has(job.key) ? "an existing customer" : "not a customer yet"}`,
+    `Contact: ${job.key.startsWith("email:") ? "email" : "phone (texts and calls)"}`, ...(name ? [`Name on file: ${name}`] : [])].join("\n");
   const sdk = new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0 });
   const message = await sdk.messages.create({
     model: BOARD_SORT_MODEL,
@@ -543,6 +661,22 @@ async function sortOne(db: any, job: SortJob): Promise<void> {
   await db.execute(sql`UPDATE conversation_boards SET board = ${board}, decidedBy = 'ai', reason = ${reason}, lastItemAtMs = ${job.itemAtMs}, updatedAtMs = ${now}
     WHERE conversationKey = ${job.key} AND (lastItemAtMs < ${job.itemAtMs} OR (lastItemAtMs = ${job.itemAtMs} AND decidedBy = 'rules'))`);
   if (answer.needsManagement) await openEscalation(db, job.key, { atMs: job.itemAtMs, by: "AI", reason: answer.reason }, now);
+  else if (job.openFlag) {
+    const check = readFlagCheck(parsed);
+    if (check.handled) await closeHandledFlag(db, job.key, job.openFlag.atMs, check.note, now);
+  }
+}
+
+/** Who raised a flag reads as "our AI" when it was the AI or an automatic alert: the board's rule (boardFeed escalatedByAi). */
+export function escalatedByAiName(by: string): boolean {
+  const who = by.trim();
+  return !who || /^(ai|instinct|claude|leadflow|system)$/i.test(who) || /\b(bot|ai|monitor|alarm|engine|alert)s?\b/i.test(who);
+}
+
+async function savedName(db: any, key: string): Promise<string | null> {
+  const [row] = rowsOf(await db.execute(sql`SELECT leadName FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(key).map((v) => sql`${v}`), sql`, `)})
+    AND leadName IS NOT NULL ORDER BY updatedAt DESC LIMIT 1`));
+  return clip(typeof row?.leadName === "string" ? row.leadName : null, 80);
 }
 
 async function drainSortQueue(db: any): Promise<void> {

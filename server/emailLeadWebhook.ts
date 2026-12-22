@@ -44,6 +44,7 @@ import { normalizePhone } from "./routers";
 import { getSetting, getFlowTemplate } from "./settingsRouter";
 import { ENV } from "./_core/env";
 import { and, desc, eq, ne } from "drizzle-orm";
+import { announceNewLead } from "./newLeadSignal";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const CS_SUPPORT_NUMBER = "+12028885362";
@@ -683,6 +684,7 @@ export async function handleYelpInquiryEmail(
       quickAction: "new_lead",
       metadata,
     });
+    announceNewLead(); // open screens show the new lead right away (owner-approved 2026-12-21)
     console.log(`[YelpLead] Posted Yelp lead card to Command Chat (sessionId=${yelpSessionId})`);
   } catch (err) {
     console.error("[YelpLead] Failed to post lead card:", err);
@@ -1063,6 +1065,7 @@ export async function handleFormSubmissionEmail(
       quickAction: "new_lead",
       metadata,
     });
+    announceNewLead(); // open screens show the new lead right away (owner-approved 2026-12-21)
   } catch (err) {
     console.error("[EmailLead] Failed to post lead card to command channel:", err);
   }
@@ -1215,6 +1218,7 @@ export async function handleCallNotificationEmail(
       quickAction: "new_lead",
       metadata,
     });
+    announceNewLead(); // open screens show the new lead right away (owner-approved 2026-12-21)
   } catch (err) {
     console.error("[EmailLead] Failed to post call lead card to command channel:", err);
   }

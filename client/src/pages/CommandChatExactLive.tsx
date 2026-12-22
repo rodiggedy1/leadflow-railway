@@ -1,6 +1,8 @@
-import { Fragment, FormEvent, createContext, memo, type ReactNode, type UIEvent, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, FormEvent, createContext, memo, type ReactNode, type UIEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import CommandChatEmailDetail from "./CommandChatEmailDetail";
+import { BoardEmailPanel } from "@/baseboard/BoardEmailPanel";
+import { NewSiteSwitchButton, NewSiteSwitchPopup } from "@/components/NewSiteSwitch";
 import {
   Activity,
   AlertTriangle,
@@ -62,29 +64,41 @@ import { useTabLeader } from "@/hooks/useTabLeader";
 import { IssueEngineOverlay } from "@/components/IssueEngineOverlay";
 import AllThreadsPanel from "@/components/AllThreadsPanel";
 import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEditor, CommandChatSlackProvider, DirectMessageList, DirectMessagePanel, TeamChatSearchPanel, channelDesktopAlerts, chatMessageFlags, directMessageDesktopAlerts, firstLine, isMyChatName, useDesktopAlerts, useUnreadTabTitle, type ChatPresence, type TeamChatSearchResult } from "@/components/CommandChatSlack";
+import { BOARD_DRAW_MORE, BOARD_DRAW_MORE_AT_PX, BOARD_FIRST_DRAW, boardDrawStart, savedBoardSpot, useBoardOpenPosition } from "@/baseboard/boardScroll";
+import { rememberBoardRoutes, rememberedBoardRoutes } from "@/baseboard/boardRouteMemory";
+import { BoardScrollPill } from "@/baseboard/BoardScrollPill";
+import { SAVED_TEAM_CONVERSATIONS, SAVED_TEAM_TEXTS, forgetBoardFeeds, keepAllRows, saveBoardFeed, savedBoardFeed } from "@/baseboard/boardFeedStore";
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
 import type { BoardTextConversation } from "@/baseboard/boardTextsModel";
+import { phoneKey } from "@/baseboard/boardTasksModel";
 import { BoardRouteStrip } from "@/baseboard/BoardRouteStrip";
-import { boardTeam, roomPlaceholder } from "@/baseboard/boardRoom";
+import { BOARD_TEAMS, boardTeam, roomPlaceholder, teammatePhoto } from "@/baseboard/boardRoom";
 import { COMMAND_BOARD_KEY, boardLabel, boardShowsMessage, boardShowsTeamEvent, nameFromMetadata, leadMomentLine, newestOfEachConversation, routeControl, routeFor, routeRequest, type FeedRoutes } from "@/baseboard/boardFeed";
 import { LeadCallNotesButton, LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
 import { CompactPaymentRecoveryCard } from "@/components/PaymentRecoveryCard";
-import { parsePaymentRecoveryMeta } from "@/components/PaymentRecoveryCard";
 import { CompactLaunch27ChangeCard } from "@/components/Launch27ChangeCard";
-import { parseLaunch27ChangeMeta } from "@/components/Launch27ChangeCard";
 import { FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, leadClaimRoute, LeadFollowUpStrip, LeadLostUndoBar, combineThumbtackCards, followUpStream, isHiddenBarkLead, leadCardTone, newestFirst, readLeadTabAlertMemory, unlistedLeadId, updateLeadTabAlerts, withoutLostLeads, writeLeadTabAlertMemory, type LeadBoardEntry, type LeadLostUndo, type LeadTabAlertMemory, type UnlistedLeadEntry } from "@/components/LeadFollowUp";
 import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
+import { CurrentBoard, boardPoster } from "@/baseboard/boardLead";
+import { AiSpark, COMMAND_AI_TEAM, MAYA_FAILED_ACTION, mentionOptions, type AiTeammate } from "@/baseboard/aiTeammates";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
-import { systemIntro } from "@/baseboard/systemIntro";
-import { AWAY_MS, awayLabel, coveredByTask, taskRefFromMessage } from "@/baseboard/boardHandled";
-import { BoardCustomerButtons } from "@/baseboard/BoardCustomerButtons";
-import { boardDayLabel, callIntroLine, confirmationIntro, displayMentionPattern, displayPhone, easternDay, phoneFromKey, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
+import { AgentCallResult, agentCallFromMetadata } from "@/baseboard/AgentCallResult";
+import { AgentTimers, agentTimersFromMetadata } from "@/baseboard/AgentTimers";
+import { AgentPlanSteps, agentMorningFromMetadata, agentPlanDoneFromMetadata, agentPlanFromMetadata } from "@/baseboard/AgentPlanSteps";
+import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
+import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardStatus } from "@/baseboard/BoardSystemCards";
+import { systemIntro, teammateReminder } from "@/baseboard/systemIntro";
+import { AWAY_MS, awayLabel, confirmationReplyThreads, confirmationThreadKey, coveredByTask, taskRefFromMessage } from "@/baseboard/boardHandled";
+import { readBoardCardState } from "@shared/boardCardState";
+import { SMS_TRANSLATE_MAX_CHARS, looksSpanish } from "@shared/smsTranslate";
+import { customerProfileHref, telHref } from "@/baseboard/BoardCustomerButtons";
+import { boardDayLabel, callIntroLine, confirmationIntro, displayMentionPattern, displayPhone, visitClock, easternDay, phoneFromKey, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
 import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
@@ -103,7 +117,7 @@ import "./command-chat-reference-composition.css";
 import "./command-chat-header-composition.css";
 import "./command-chat-exact-live.css";
 import "@/components/sms-reply-box.css";
-import { isLongSms, smsCountLabel, smsGroupFlags } from "@/components/smsReplyBox";
+import { smsCountLabel, smsGroupFlags } from "@/components/smsReplyBox";
 
 type ModalKind = "issue" | "reminder" | "pin" | "booking" | null;
 type ChannelKey = "command" | "urgent" | "dispatch" | "general" | "cleaners";
@@ -228,6 +242,8 @@ export type SmsInboxConversation = {
   hasUnanswered: boolean;
   aiSummary: string | null;
   personType: "team" | "customer";
+  /** The team's own name from its active cleaner profile (team texts only; owner-approved 2026-12-19). */
+  teamName?: string | null;
   lastInboundPhoneNumberId: string | null;
   receivedAt: number;
   calledAt: number | null;
@@ -570,7 +586,7 @@ export function smsInboxTimestamp(conversation: SmsInboxConversation) {
 }
 
 function smsConversationName(conversation: SmsInboxConversation) {
-  return conversation.leadName?.trim() || (conversation.personType === "team" ? "Team message" : "Customer conversation");
+  return (conversation.personType === "team" ? conversation.teamName?.trim() : "") || conversation.leadName?.trim() || (conversation.personType === "team" ? "Team message" : "Customer conversation");
 }
 
 export function emailThreadName(thread: Pick<EmailInboxThread, "senderName" | "senderEmail">) {
@@ -1050,8 +1066,11 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // management, exceptions and escalations). `board` is used only with layout="board"; the production page shows everything.
   const boardKey = layout === "board" ? (board ?? COMMAND_BOARD_KEY) : null;
   const roomChannel = boardKey && boardKey !== COMMAND_BOARD_KEY ? boardKey : null;
+  // AI teammates you can tag: Maya on Command Chat; on each board the three shown at its top (owner, 2026-12-19: "the
+  // ability to @ the agents that are showing on that board"). Their replies show their pictures.
+  const commandAiTeam: readonly AiTeammate[] = roomChannel ? boardTeam(roomChannel) : boardKey === COMMAND_BOARD_KEY ? COMMAND_AI_TEAM : NO_AI_TEAM;
   const utils = trpc.useUtils();
-  const { data: agentMe, isLoading: agentLoading, isError: agentError, refetch: refetchAgent } = trpc.agents.me.useQuery(undefined, {
+  const { data: agentMe, isLoading: agentLoading, isError: agentError, isSuccess: agentChecked, refetch: refetchAgent } = trpc.agents.me.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
     retry: 2,
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 4000),
@@ -1068,6 +1087,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const [dmFocusId, setDmFocusId] = useState<number | null>(null);
   const [threadFocusId, setThreadFocusId] = useState<number | null>(null);
   const [teamSearchOpen, setTeamSearchOpen] = useState(false);
+  // Command bar (owner-approved 2026-12-22): the top bar search's "Search board messages" row opens this search with its words.
+  const [teamSearchWords, setTeamSearchWords] = useState("");
   const [issueEngineOpen, setIssueEngineOpen] = useState(false);
   const [issueEngineInitialId, setIssueEngineInitialId] = useState<number | null>(null);
   const [unreadMentionIds, setUnreadMentionIds] = useState<number[]>([]);
@@ -1097,6 +1118,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const [optimisticUnbookedSessions, setOptimisticUnbookedSessions] = useState<Record<number, boolean>>({});
   const [leadBookingDraft, setLeadBookingDraft] = useState<{ lead: CommandLead; amount: string; error: string } | null>(null);
   const [selectedEmailThreadId, setSelectedEmailThreadId] = useState<string | null>(null);
+  const closeEmailThread = useCallback(() => setSelectedEmailThreadId(null), []);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [pendingOutgoingMessages, setPendingOutgoingMessages] = useState<ChannelMessage[]>([]);
   const [todayDateStr, setTodayDateStr] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }));
@@ -1148,18 +1170,63 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // separately and starts once the channel feed has loaded. Polling and real-time updates are unchanged.
   const ownRequest = { trpc: { context: { batch: "none" } } } as const;
   const background = { trpc: { context: { batch: "background" } } } as const;
-  const { data: channelMessages = [], isLoading: feedFetching } = trpc.opsChat.listChannelMessages.useQuery(
+  const feedQuery = trpc.opsChat.listChannelMessages.useQuery(
     { channel },
     { enabled: isAuthenticated && feedStreamGate !== "waiting", refetchInterval: 30_000, refetchIntervalInBackground: false, ...ownRequest },
-  );
+  );  // Saved board feed (owner, 2026-12-18, "Build speed plan"; same approach as Slack and WhatsApp Web): boards show the copy
+  // this browser saved last time at once, even after a reload, until the fresh feed arrives and replaces it. Boards
+  // only: the old Command Chat page never sees the saved copy. Sounds, pop-ups, the "New messages" line and the
+  // "new below" count wait for the fresh feed, so nothing already seen alerts again.
+  const savedFeedUser = layout === "board" && agentMe ? String(agentMe.id) : null;
+  const [savedFeed, setSavedFeed] = useState<ChannelMessage[] | null>(null);
+  useEffect(() => {
+    if (!savedFeedUser) return;
+    let current = true;
+    void savedBoardFeed(savedFeedUser, channel).then((messages) => { if (current && messages) setSavedFeed(messages as ChannelMessage[]); });
+    return () => { current = false; };
+  }, [channel, savedFeedUser]);
+  const feedIsSavedCopy = layout === "board" && !feedQuery.data && Boolean(savedFeed);
+  const channelMessages = feedQuery.data ?? (feedIsSavedCopy ? savedFeed! : []);
+  const feedFetching = feedQuery.isLoading && !feedIsSavedCopy;
+  const feedInMemory = feedQuery.isSuccess || feedIsSavedCopy;
+  useEffect(() => {
+    if (!savedFeedUser || !feedQuery.data) return;
+    const fresh = feedQuery.data;
+    const timer = setTimeout(() => { void saveBoardFeed(savedFeedUser, channel, fresh); }, 1_000);
+    return () => clearTimeout(timer);
+  }, [channel, feedQuery.data, savedFeedUser]);
+  // Signed out (the sign-in check answered "nobody"): remove the saved copy from this browser.
+  useEffect(() => { if (agentChecked && !agentMe) void forgetBoardFeeds(); }, [agentChecked, agentMe]);
+
   // A department board's own team chat (its channel), shown with the cards routed to it.
   const roomMessagesQuery = trpc.opsChat.listChannelMessages.useQuery(
     { channel: roomChannel ?? "command" },
     { enabled: isAuthenticated && Boolean(roomChannel), refetchInterval: 8_000, refetchIntervalInBackground: false, ...ownRequest },
   );
-  const roomMessages = roomChannel ? (roomMessagesQuery.data ?? []) as ChannelMessage[] : EMPTY_CHANNEL_MESSAGES;
+  // Smooth boards (owner-approved 2026-12-20): each board's team chat is saved in this browser like the cards above, and
+  // shown at once until the fresh one arrives. Cleared with the cards on sign-out (boardFeedStore.ts).
+  const [savedRoomFeed, setSavedRoomFeed] = useState<ChannelMessage[] | null>(null);
+  useEffect(() => {
+    if (!savedFeedUser || !roomChannel) return;
+    let current = true;
+    void savedBoardFeed(savedFeedUser, roomChannel).then((messages) => { if (current && messages) setSavedRoomFeed(messages as ChannelMessage[]); });
+    return () => { current = false; };
+  }, [roomChannel, savedFeedUser]);
+  const roomIsSavedCopy = Boolean(roomChannel) && !roomMessagesQuery.data && Boolean(savedRoomFeed);
+  const roomMessages = roomChannel ? (roomMessagesQuery.data ?? (roomIsSavedCopy ? savedRoomFeed! : [])) as ChannelMessage[] : EMPTY_CHANNEL_MESSAGES;
+  useEffect(() => {
+    if (!savedFeedUser || !roomChannel || !roomMessagesQuery.data) return;
+    const fresh = roomMessagesQuery.data;
+    const timer = setTimeout(() => { void saveBoardFeed(savedFeedUser, roomChannel, fresh); }, 1_000);
+    return () => clearTimeout(timer);
+  }, [roomChannel, roomMessagesQuery.data, savedFeedUser]);
+  /** The board's own team chat is in from the server (not only the saved copy). */
+  const roomChatFresh = !roomChannel || (!roomIsSavedCopy && (roomMessagesQuery.isSuccess || roomMessagesQuery.isError));
   // Waiting for the stream counts as loading, so the feed shows its spinner rather than an empty channel.
-  const messagesLoading = feedFetching || (isAuthenticated && feedStreamGate === "waiting") || (Boolean(roomChannel) && roomMessagesQuery.isLoading);
+  // Load speed, boards only (owner, 2026-12-18): cards already loaded in this tab show at once; only a first load waits for the stream
+  // (the reload when the stream connects still catches anything new).
+  // Smooth boards (owner-approved 2026-12-20): the cards never wait for the board's team chat; its lines slot in when they arrive.
+  const messagesLoading = feedFetching || (isAuthenticated && feedStreamGate === "waiting" && !(layout === "board" && feedInMemory)) || (Boolean(roomChannel) && roomMessagesQuery.isLoading && !roomIsSavedCopy && !feedInMemory);
   const backgroundReady = isAuthenticated && !messagesLoading && feedStreamGate !== "waiting";
   const { data: profile } = trpc.opsChat.getMyProfile.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
   const { data: photosData } = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
@@ -1185,7 +1252,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const { data: pendingSuperAlerts = [], isFetched: pendingSuperAlertsFetched } = trpc.opsChat.getPendingSuperAlerts.useQuery(undefined, { enabled: isAuthenticated, staleTime: 0, refetchInterval: 3_000, refetchIntervalInBackground: false });
   const { data: superAlertMessageIds = [] } = trpc.opsChat.getSuperAlertMessageIds.useQuery({ channel }, { enabled: backgroundReady, staleTime: 0, refetchInterval: 60_000, ...background });
   const { data: threadDetail } = trpc.opsChat.getThreadReplies.useQuery({ parentId: threadId ?? 0 }, { enabled: isAuthenticated && threadId !== null });
-  const { data: smsInboxRows = [], isLoading: smsInboxLoading } = trpc.commandCenter.listCommandChatInbox.useQuery(
+  const { data: smsInboxData, isLoading: smsInboxLoading } = trpc.commandCenter.listCommandChatInbox.useQuery(
     undefined,
     { enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest },
   );
@@ -1193,9 +1260,9 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     undefined,
     { enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest },
   );
-  const smsInbox = useMemo(() => (smsInboxRows as unknown as SmsInboxConversation[])
+  const smsInbox = useMemo(() => ((smsInboxData ?? []) as unknown as SmsInboxConversation[])
     .filter((conversation) => Boolean(conversation.leadPhone))
-    .sort((left, right) => smsInboxTimestamp(right) - smsInboxTimestamp(left)), [smsInboxRows]);
+    .sort((left, right) => smsInboxTimestamp(right) - smsInboxTimestamp(left)), [smsInboxData]);
   const visibleSmsInbox = useMemo(() => {
     const query = smsSearch.trim().toLowerCase();
     if (!query) return smsInbox;
@@ -1220,18 +1287,59 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       thread.snippet,
     ].some((value) => value?.toLowerCase().includes(query)));
   }, [emailInbox, smsSearch]);
+  // Team texts open instantly (owner-approved 2026-12-19, the same treatment as the board feed): boards show the team
+  // conversations and team texts this browser saved last time at once, until the fresh ones arrive and replace them.
+  // Team texts set off no sounds, pop-ups, "New messages" line or new-below count, so the saved copy can't alert again.
+  // The old Command Chat page is unchanged.
+  const [savedTeamConversations, setSavedTeamConversations] = useState<SmsInboxConversation[] | null>(null);
+  const [savedTeamTexts, setSavedTeamTexts] = useState<TeamSmsStreamEvent[] | null>(null);
+  useEffect(() => {
+    if (!savedFeedUser) return;
+    let current = true;
+    void savedBoardFeed(savedFeedUser, SAVED_TEAM_CONVERSATIONS).then((rows) => { if (current && rows) setSavedTeamConversations(rows as SmsInboxConversation[]); });
+    void savedBoardFeed(savedFeedUser, SAVED_TEAM_TEXTS).then((rows) => { if (current && rows) setSavedTeamTexts(rows as TeamSmsStreamEvent[]); });
+    return () => { current = false; };
+  }, [savedFeedUser]);
+  const freshTeamConversations = useMemo(
+    () => smsInboxData ? smsInbox.filter((conversation) => conversation.personType === "team") : null,
+    [smsInbox, smsInboxData],
+  );
+  const teamConversationList = useMemo(
+    () => freshTeamConversations ?? (layout === "board" ? savedTeamConversations : null) ?? [],
+    [freshTeamConversations, layout, savedTeamConversations],
+  );
+  // Sorted, so the same team conversations always make the same request (the server sorts the texts by time).
   const leftTeamSmsSessionIds = useMemo(
-    () => smsInbox.filter((conversation) => conversation.personType === "team").map((conversation) => conversation.id),
-    [smsInbox],
+    () => teamConversationList.map((conversation) => conversation.id).sort((left, right) => left - right),
+    [teamConversationList],
   );
   const teamSmsConversations = useMemo(
-    () => new Map(smsInbox.filter((conversation) => conversation.personType === "team").map((conversation) => [conversation.id, conversation])),
-    [smsInbox],
+    () => new Map(teamConversationList.map((conversation) => [conversation.id, conversation])),
+    [teamConversationList],
   );
-  const { data: teamSmsEvents = [] } = trpc.commandCenter.listInboundTeamSmsEvents.useQuery(
+  // Tasks panel (owner-approved 2026-12-19): team text numbers → team name, so a cleaning team's task shows its portrait and Team tag.
+  const teamPhones = useMemo(() => new Map(teamConversationList.filter((conversation) => phoneKey(conversation.leadPhone))
+    .map((conversation) => [phoneKey(conversation.leadPhone), smsConversationName(conversation)] as const)), [teamConversationList]);
+  // Boards ask for team texts at once, on their own (not behind the feed and the slower requests), and keep the
+  // previous texts on screen while a newer list of team conversations is read. The old page waits as before.
+  const teamSmsQuery = trpc.commandCenter.listInboundTeamSmsEvents.useQuery(
     { sessionIds: leftTeamSmsSessionIds },
-    { enabled: backgroundReady && leftTeamSmsSessionIds.length > 0, staleTime: 15_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...background },
+    { enabled: (layout === "board" ? isAuthenticated : backgroundReady) && leftTeamSmsSessionIds.length > 0, staleTime: 15_000, refetchOnWindowFocus: false, refetchInterval: 15_000,
+      ...(layout === "board" ? { placeholderData: (previous: TeamSmsStreamEvent[] | undefined) => previous, ...ownRequest } : background) },
   );
+  const teamSmsEvents = teamSmsQuery.data ?? (layout === "board" ? savedTeamTexts : null) ?? [];
+  useEffect(() => {
+    if (!savedFeedUser || !freshTeamConversations) return;
+    const fresh = freshTeamConversations;
+    const timer = setTimeout(() => { void saveBoardFeed(savedFeedUser, SAVED_TEAM_CONVERSATIONS, fresh, keepAllRows); }, 1_000);
+    return () => clearTimeout(timer);
+  }, [freshTeamConversations, savedFeedUser]);
+  useEffect(() => {
+    if (!savedFeedUser || !teamSmsQuery.data || teamSmsQuery.isPlaceholderData) return;
+    const fresh = teamSmsQuery.data;
+    const timer = setTimeout(() => { void saveBoardFeed(savedFeedUser, SAVED_TEAM_TEXTS, fresh, keepAllRows); }, 1_000);
+    return () => clearTimeout(timer);
+  }, [savedFeedUser, teamSmsQuery.data, teamSmsQuery.isPlaceholderData]);
   // Transcripts are loaded on demand when a call card's details are opened.
   const { data: inboundVoiceCallHistory } = trpc.voice.listCalls.useQuery(
     { limit: 50, offset: 0, omitTranscripts: true },
@@ -1339,7 +1447,10 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     onError: () => showNotice("Super Alert could not be acknowledged. Please try again."),
   });
 
-  const photoMap = useMemo(() => photosData?.photos ?? {}, [photosData?.photos]);
+  // Maya in Command Chat (owner-approved 2026-12-19): her messages, thread faces and reply previews show her photo.
+  const photoMap = useMemo(() => commandAiTeam.length ? { ...(photosData?.photos ?? {}), ...Object.fromEntries(commandAiTeam.map((member) => [member.name, member.photo])) } : photosData?.photos ?? {}, [commandAiTeam, photosData?.photos]);
+  // Customer conversations on every board: texts Maya sent show her name and picture (owner, 2026-12-19).
+  const smsPhotoMap = useMemo(() => ({ ...photoMap, ...Object.fromEntries(COMMAND_AI_TEAM.map((member) => [member.name, member.photo])) }), [photoMap]);
   const mentionNames = useMemo(() => {
     const byFirstName: Record<string, string> = {};
     const candidateNames = new Set([...Object.keys(photoMap), ...agents.agents.map((agent) => agent.name)]);
@@ -1360,6 +1471,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     return agents.agents.map((agent) => ({ ...agent, presence: commandPresenceStatus(agent, now) }));
   }, [agents.agents]);
   const [selectedAgentPerformanceId, setSelectedAgentPerformanceId] = useState<number | null>(null);
+  // Clicking Maya at the top of Command Chat puts "@Maya " in the typing box (owner-approved demo, 2026-12-19).
+  const [aiMentionRequest, setAiMentionRequest] = useState<{ name: string; at: number } | null>(null);
   const [agentPerformanceRange, setAgentPerformanceRange] = useState<"today" | "week" | "month">("week");
   const agentPerformanceDropdownRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -1464,8 +1577,14 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     enabled: isAuthenticated && Boolean(boardKey) && !messagesLoading && routeItemCount > 0,
     placeholderData: (previous) => previous, refetchInterval: 30_000, refetchIntervalInBackground: false, retry: 1, ...ownRequest,
   });
-  const feedRoutes = boardKey ? (boardRoutingQuery.data?.refs ?? null) as FeedRoutes | null : null;
+  // Load speed (owner, 2026-12-18): draw at once with the sorting this browser last saw; the fresh answer replaces it.
+  const freshRoutes = boardKey ? (boardRoutingQuery.data?.refs ?? null) as FeedRoutes | null : null;
+  const rememberedRoutes = useMemo(() => boardKey ? rememberedBoardRoutes() : null, [boardKey]);
+  useEffect(() => { if (freshRoutes) rememberBoardRoutes(freshRoutes); }, [freshRoutes]);
+  const feedRoutes = boardKey ? freshRoutes ?? rememberedRoutes : null;
   const routingFailed = boardRoutingQuery.isError && !boardRoutingQuery.data;
+  /** The fresh feed and fresh sorting are in (or not needed): the "New messages" line and "new below" count wait for them. */
+  const routesFresh = !feedIsSavedCopy && roomChatFresh && (!boardKey || routeItemCount === 0 || Boolean(freshRoutes) || routingFailed);
   const routingPending = Boolean(boardKey) && routeItemCount > 0 && !feedRoutes && !routingFailed;
   const feedLoading = messagesLoading || routingPending;
   const visibleRootMessages = useMemo(
@@ -1482,7 +1601,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     return leadQueueLeads.flatMap((lead) => {
       const entry = leadBoard.get(String(lead.id));
       if (entry?.group !== "act_now" || entry.waitingSinceMs === null || !leadMomentLine(entry.actNowReason, lead.name)) return [];
-      return [{ kind: "lead-moment" as const, id: `lead-moment-${lead.id}-${entry.actNowReason}-${entry.waitingSinceMs}`, ts: entry.waitingSinceMs,
+      // Placed when the card shows up (owner, 2026-12-19), so it arrives at the bottom instead of back in time.
+      return [{ kind: "lead-moment" as const, id: `lead-moment-${lead.id}-${entry.actNowReason}-${entry.waitingSinceMs}`, ts: entry.cardAtMs ?? entry.waitingSinceMs,
         moment: { lead, reason: String(entry.actNowReason), followUpReason: entry.followUp?.reason ?? null } }];
     });
   }, [boardKey, leadBoard, leadQueueLeads]);
@@ -1494,6 +1614,9 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     ].sort((left, right) => left.ts - right.ts || left.id.localeCompare(right.id)),
     [leadMomentEntries, visibleTeamSmsEvents, visibleRootMessages],
   );
+  // Smooth boards (owner, 2026-12-20): a board with nothing to show until its own chat arrives shows the loading cards,
+  // not an empty board, for that moment. Display only; the unread line and "new below" still wait on routesFresh.
+  const boardChatStillComing = Boolean(roomChannel) && roomMessagesQuery.isLoading && !roomIsSavedCopy && commandTimeline.length === 0;
   // One set of routing controls per conversation, under its newest item on this board.
   const routeControlIds = useMemo(() => boardKey ? newestOfEachConversation(commandTimeline.map((entry) => ({
     id: entry.id,
@@ -1502,15 +1625,29 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const latestTimelineTimestamp = commandTimeline.at(-1)?.ts ?? 0;
   // Boards (owner, 2026-12-18): a confirmation reply that Maya's task card on this board already covers (same customer,
   // same text) shows as the customer's own text only, without the extra Confirmation reply card.
+  // Owner-approved 2026-12-21: replies to the same confirmation make one card (the newest lists every reply in order); the
+  // older ones show as the customer's own text, like a covered reply. A claimed or done card is never folded into.
+  const confirmationThreads = useMemo(() => {
+    if (!boardKey) return { folded: new Set<number>(), replies: new Map<number, string[]>() };
+    return confirmationReplyThreads(visibleRootMessages.flatMap((message) => {
+      const reply = confirmationReplyFromMessage(message);
+      if (!reply) return [];
+      const state = readBoardCardState(message.metadata ?? null);
+      return [{ id: message.id, ts: message.ts, key: confirmationThreadKey(message.metadata, reply.phone, reply.serviceDate), text: reply.replyText,
+        closed: Boolean(state.claimedBy || state.doneBy) }];
+    }));
+  }, [boardKey, visibleRootMessages]);
   const coveredConfirmationIds = useMemo<ReadonlySet<number>>(() => {
     if (!boardKey) return new Set();
+    const covered = new Set(confirmationThreads.folded);
     const tasks = visibleRootMessages.flatMap((message) => { const ref = taskRefFromMessage(message); return ref ? [ref] : []; });
-    if (!tasks.length) return new Set();
-    return new Set(visibleRootMessages.filter((message) => {
+    if (!tasks.length) return covered;
+    for (const message of visibleRootMessages) {
       const reply = confirmationReplyFromMessage(message);
-      return reply !== null && coveredByTask(tasks, { phone: reply.phone, ts: message.ts });
-    }).map((message) => message.id));
-  }, [boardKey, visibleRootMessages]);
+      if (reply !== null && coveredByTask(tasks, { phone: reply.phone, ts: message.ts })) covered.add(message.id);
+    }
+    return covered;
+  }, [boardKey, confirmationThreads, visibleRootMessages]);
   const effectiveMentionNames = useMemo(() => new Set([callerName, profile?.name].filter((name): name is string => Boolean(name))), [callerName, profile?.name]);
   const mentionPattern = useMemo(() => {
     if (!effectiveMentionNames.size) return null;
@@ -1519,7 +1656,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   }, [effectiveMentionNames]);
   // Boards (owner, 2026-12-18): every teammate's @mention is blue, with the full name, in everyone's messages.
   // Display only: mention alerts and the mentions list still use mentionPattern above.
-  const displayPattern = useMemo(() => boardKey ? displayMentionPattern([...mentionNames, ...Array.from(effectiveMentionNames)]) ?? mentionPattern : mentionPattern, [boardKey, effectiveMentionNames, mentionNames, mentionPattern]);
+  // @Maya is blue too on Command Chat, where she can be tagged (owner, 2026-12-19).
+  const displayPattern = useMemo(() => boardKey ? displayMentionPattern([...mentionNames, ...Array.from(effectiveMentionNames), ...commandAiTeam.map((member) => member.name)]) ?? mentionPattern : mentionPattern, [boardKey, commandAiTeam, effectiveMentionNames, mentionNames, mentionPattern]);
   const mentionStorageKey = useMemo(() => `cmd_lastSeenMsgId_${callerName}`, [callerName]);
   const mentionMessages = useMemo(
     () => mentionPattern ? visibleRootMessages.filter((message) => !effectiveMentionNames.has(message.from) && mentionPattern.test(message.body)) : [],
@@ -1567,12 +1705,13 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     const route = entry.kind === "internal" ? routeFor(feedRoutes, { kind: "message", id: entry.message.id }) : routeFor(feedRoutes, { kind: "team", sessionId: entry.event.sessionId });
     const control = routeControl(boardKey, route);
     if (!control) return null;
-    // Who the conversation is with, and whether an escalation's reason is the card right above (not repeated).
-    const name = entry.kind === "team-sms" ? entry.event.name : nameFromMetadata(entry.message.metadata);
-    const sameAsCard = control.kind === "resolve" && entry.kind === "internal" && Boolean(control.reason) && entry.message.body.trim().startsWith(control.reason!.trim().slice(0, 80));
     // Owner, 2026-12-18: "give the full context in the escalation": the newest text in that conversation.
     const digits = control.kind === "resolve" ? normalizedLeadPhone(phoneFromKey(control.key)) : "";
     const inbox = digits ? smsInbox.find((conversation) => normalizedLeadPhone(conversation.leadPhone) === digits) : undefined;
+    // Who the conversation is with: its saved contact first (owner, 2026-12-19: never whoever posted last, e.g. our staff),
+    // and whether an escalation's reason is the card right above (not repeated).
+    const name = inbox?.leadName?.trim() || (entry.kind === "team-sms" ? entry.event.name : nameFromMetadata(entry.message.metadata));
+    const sameAsCard = control.kind === "resolve" && entry.kind === "internal" && Boolean(control.reason) && entry.message.body.trim().startsWith(control.reason!.trim().slice(0, 80));
     const latest = inbox?.lastMessageText?.trim() ? { text: inbox.lastMessageText.trim(), fromCustomer: inbox.lastSenderRole === "user", ts: inbox.lastMessageTs ?? inbox.lastMsgTs ?? null } : null;
     return <BoardRouteStrip control={control} onNotice={showNotice} name={name} sameAsCard={sameAsCard} at={entry.ts} photoFor={(person) => photoMap[person] ?? null} onOpenConversation={openSmsByPhone} latest={latest} />;
   }, [boardKey, feedRoutes, openSmsByPhone, photoMap, routeControlIds, showNotice, smsInbox]);
@@ -1605,6 +1744,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
 
   // ── Command Chat, Slack-style basics (owner-approved 2026-12-12) ─────────────────────────────────────────
   const { data: chatIdentity = null } = trpc.opsChat.chatIdentity.useQuery(undefined, { enabled: isAuthenticated, staleTime: 5 * 60_000, retry: 1, ...ownRequest });
+  // Card redesign (owner-approved 2026-12-18): who is signed in (for "Jo has it") and anyone's photo by name on board cards.
+  const boardPeople = useMemo(() => ({ me: chatIdentity?.name ?? callerName, photoFor: (name: string) => boardPhotoFor(name, photoMap) }), [chatIdentity?.name, callerName, photoMap]);
   const { data: directInboxData, isLoading: directInboxLoading, isError: directInboxFailed } = trpc.opsChat.directMessageInbox.useQuery(undefined, { enabled: backgroundReady, refetchInterval: 60_000, refetchIntervalInBackground: false, ...background });
   const directInbox = useMemo(() => directInboxData ?? [], [directInboxData]);
   const directUnreadTotal = useMemo(() => directInbox.reduce((sum, person) => sum + person.unread, 0), [directInbox]);
@@ -1627,14 +1768,26 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     setThreadFocusId(focusId);
     setThreadId(parentId);
   }, []);
+  // Boards draw their newest cards first: a message that is loaded but not drawn yet is drawn, then shown.
+  const revealBoardMessageRef = useRef<((messageId: number) => boolean) | null>(null);
   const focusCommandMessage = useCallback((messageId: number) => {
+    const show = (element: HTMLElement) => {
+      scrollWithinList(messageStreamRef.current, element, "center");
+      element.classList.remove("ccc-live-flash");
+      void element.offsetWidth;
+      element.classList.add("ccc-live-flash");
+      window.setTimeout(() => element.classList.remove("ccc-live-flash"), 2400);
+    };
     const element = document.getElementById(`ccc-command-message-${messageId}`);
-    if (!element) { openThreadAt(messageId, null); return; } // older messages open with their context in the side panel
-    scrollWithinList(messageStreamRef.current, element, "center");
-    element.classList.remove("ccc-live-flash");
-    void element.offsetWidth;
-    element.classList.add("ccc-live-flash");
-    window.setTimeout(() => element.classList.remove("ccc-live-flash"), 2400);
+    if (element) { show(element); return; }
+    if (revealBoardMessageRef.current?.(messageId)) {
+      window.setTimeout(() => {
+        const drawn = document.getElementById(`ccc-command-message-${messageId}`);
+        if (drawn) show(drawn); else openThreadAt(messageId, null);
+      }, 60);
+      return;
+    }
+    openThreadAt(messageId, null); // older messages open with their context in the side panel
   }, [openThreadAt]);
   const openSearchResult = useCallback((result: TeamChatSearchResult) => {
     setTeamSearchOpen(false);
@@ -1649,8 +1802,12 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount);
 
   // ── Command Chat part 2 (owner-approved 2026-12-12): "New messages", "Seen by", "Typing…", thread extras ───────
-  const { data: commandReadState } = trpc.opsChat.commandReadState.useQuery(undefined, { enabled: backgroundReady && Boolean(chatIdentity), refetchInterval: 20_000, refetchIntervalInBackground: false, ...background });
-  const markCommandRead = trpc.opsChat.markCommandRead.useMutation();
+  // Smooth boards (owner-approved 2026-12-20): switching boards keeps loaded data in memory, so where you stopped reading is
+  // always asked again when the board opens (as a page reload did) and the "New messages" line waits for that answer.
+  const commandReadQuery = trpc.opsChat.commandReadState.useQuery(undefined, { enabled: backgroundReady && Boolean(chatIdentity), refetchOnMount: "always", refetchInterval: 20_000, refetchIntervalInBackground: false, ...background });
+  const { data: commandReadState } = commandReadQuery;
+  // Board numbers (owner-approved 2026-12-21): the sidebar's Command Chat number updates as soon as it is saved as seen.
+  const markCommandRead = trpc.opsChat.markCommandRead.useMutation({ onSuccess: () => { void utils.opsChat.boardUnreadCounts.invalidate(); } });
   const [unreadAnchorId, setUnreadAnchorId] = useState<number | null>(null);
   const [jumpUnreadOpen, setJumpUnreadOpen] = useState(false);
   const unreadAnchorSetRef = useRef(false);
@@ -1659,14 +1816,16 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const { data: boardReadPosition } = trpc.opsChat.boardReadState.useQuery({ channel: (roomChannel ?? "sales") as BoardRoomChannel },
     { enabled: backgroundReady && Boolean(chatIdentity) && Boolean(roomChannel), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false, ...background });
   const readPosition = roomChannel ? boardReadPosition : commandReadState;
+  /** The board's own read position is never kept between visits (gcTime 0); Command Chat's is fetched again on every open. */
+  const readPositionFresh = Boolean(roomChannel) || commandReadQuery.isFetchedAfterMount;
   // Where you stopped reading is fixed once, when the channel first loads, so the line doesn't move while you read.
   useEffect(() => {
-    if (unreadAnchorSetRef.current || !readPosition || !chatIdentity || feedLoading) return;
+    if (unreadAnchorSetRef.current || !readPosition || !readPositionFresh || !chatIdentity || feedLoading || !routesFresh) return;
     unreadAnchorSetRef.current = true;
     const anchor = firstUnreadMessageId(visibleRootMessages.filter((message) => message.id > 0).map((message) => ({ id: message.id, mine: isMyChatName(message.from, chatIdentity) })), readPosition.lastReadMessageId);
     setUnreadAnchorId(anchor);
     setJumpUnreadOpen(anchor !== null);
-  }, [chatIdentity, feedLoading, readPosition, visibleRootMessages]);
+  }, [chatIdentity, feedLoading, readPosition, readPositionFresh, routesFresh, visibleRootMessages]);
   const unreadSinceCount = useMemo(() => unreadAnchorId === null ? 0 : visibleRootMessages.filter((message) => message.id >= unreadAnchorId && !isMyChatName(message.from, chatIdentity)).length, [chatIdentity, unreadAnchorId, visibleRootMessages]);
   const jumpToUnread = useCallback(() => {
     setJumpUnreadOpen(false);
@@ -1691,15 +1850,23 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const markCommandReadAsync = markCommandRead.mutateAsync;
   const markBoardRead = trpc.opsChat.markBoardRead.useMutation({ onSuccess: () => { void utils.opsChat.boardUnreadCounts.invalidate(); } });
   const markBoardReadAsync = markBoardRead.mutateAsync;
+  // Board numbers (owner-approved 2026-12-21): opening a board counts as seeing it (once its "New messages" line is fixed,
+  // so the line still shows where you left off), even if you don't scroll down. After that, new messages count as seen
+  // only while you are scrolled to the newest one. The old Command Chat page is unchanged.
+  const openedSeenRef = useRef(false);
   const markCommandReadIfSeen = useCallback(() => {
-    if (!chatIdentity || !latestRootId || latestRootId <= markedCommandReadRef.current) return;
-    if (document.visibilityState !== "visible" || !document.hasFocus() || !centerFeedNearBottomRef.current) return;
+    if (!chatIdentity || !latestRootId) return;
+    if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+    const openingBoard = layout === "board" && !openedSeenRef.current && unreadAnchorSetRef.current;
+    if (openingBoard) openedSeenRef.current = true;
+    if (latestRootId <= markedCommandReadRef.current) return;
+    if (!centerFeedNearBottomRef.current && !openingBoard) return;
     markedCommandReadRef.current = latestRootId;
     const saved = roomChannel
       ? markBoardReadAsync({ channel: roomChannel as Parameters<typeof markBoardReadAsync>[0]["channel"], lastMessageId: latestRootId })
       : markCommandReadAsync({ lastMessageId: latestRootId });
-    void saved.catch(() => { markedCommandReadRef.current = 0; });
-  }, [chatIdentity, latestRootId, markBoardReadAsync, markCommandReadAsync, roomChannel]);
+    void saved.catch(() => { markedCommandReadRef.current = 0; if (openingBoard) openedSeenRef.current = false; });
+  }, [chatIdentity, latestRootId, layout, markBoardReadAsync, markCommandReadAsync, roomChannel]);
   useEffect(() => {
     if (!backgroundReady) return;
     const soon = window.setTimeout(markCommandReadIfSeen, 1_500);
@@ -1745,7 +1912,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // Boards: anything new that lands below while you're scrolled up (AI cards too) → "2 new messages ↓" until you look.
   const boardLatestSeenRef = useRef<number | null>(null);
   useEffect(() => {
-    if (layout !== "board" || feedLoading || !chatIdentity) return;
+    if (layout !== "board" || feedLoading || !chatIdentity || !routesFresh) return;
     const real = visibleRootMessages.filter((message) => message.id > 0);
     const latest = real.reduce((highest, message) => Math.max(highest, message.id), 0);
     const previous = boardLatestSeenRef.current;
@@ -1753,7 +1920,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     if (previous === null || latest <= previous) return;
     const added = real.filter((message) => message.id > previous && !isMyChatName(message.from, chatIdentity)).length;
     if (added && !centerFeedNearBottomRef.current) setBoardNewBelow((count) => count + added);
-  }, [chatIdentity, feedLoading, layout, visibleRootMessages]);
+  }, [chatIdentity, feedLoading, layout, routesFresh, visibleRootMessages]);
   const showBoardNewBelow = useCallback(() => {
     setBoardNewBelow(0);
     const stream = messageStreamRef.current;
@@ -2030,17 +2197,17 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const renderLeadMoment = useCallback((moment: LeadMoment, ts: number) => {
     const salesLead = boardTeam("sales")[0];
     const chip = moment.reason === "replied" ? "Replied" : moment.reason === "missed_call" ? "Missed call" : moment.reason === "callback_due" ? "Callback due" : "Follow-up due";
-    return <BoardDelivered name={salesLead?.name ?? "Sales"} photo={salesLead?.photo ?? null} time={feedTime(ts)} line={leadMomentLine(moment.reason, moment.lead.name, moment.followUpReason)}>
-      <div className="bb-feed-card bb-lead-moment">
-        <div className="bb-feed-title-row"><strong>{moment.lead.name}</strong><span className="bb-feed-chip is-attention">{chip}</span></div>
-        <div className="bb-feed-foot">
-          <span className="bb-feed-muted">{moment.lead.sourceLabel || "Lead"}{moment.lead.claimedBy ? ` · Claimed by ${moment.lead.claimedBy}` : " · Unclaimed"}</span>
-          <button type="button" className="bb-feed-button" onClick={() => openSmsDrawerFromLead(moment.lead)}>Open texts</button>
-          <button type="button" className="cct-primary" onClick={() => setSelectedLeadDetail(moment.lead)}>Open lead</button>
-        </div>
-      </div>
+    // Card redesign (owner-approved 2026-12-18): the shared frame with the lead's details in the grey box, Open texts,
+    // Open lead, Call on missed calls and callbacks, and the Leads page's own Claim. Rafael's AI writes the line.
+    const agent = salesLead?.name ?? "Rafael";
+    const status = [leadMomentLine(moment.reason, moment.lead.name, moment.followUpReason), `Lead: ${moment.lead.name} from ${moment.lead.sourceLabel || "a lead source"} (${chip}).`,
+      leadFacts(moment.lead).map(([label, value]) => `${label}: ${value}`).join("; "),
+      moment.lead.isBooked ? "They booked." : moment.lead.claimedBy ? `${cardFirstName(moment.lead.claimedBy)} has it.` : "Nobody has it yet."].filter(Boolean).join(" ");
+    return <BoardDelivered name={agent} photo={salesLead?.photo ?? null} time={feedTime(ts)} line={<AgentNoteLine subject={`Lead: ${chip}`} agent={agent} status={status} phone={moment.lead.phone || null} since={ts} cardId={`lead:${moment.lead.id}:${moment.reason}:${ts}`} />}>
+      <BoardLeadMoment lead={moment.lead} chip={chip} callable={moment.reason === "missed_call" || moment.reason === "callback_due"}
+        onTexts={() => openSmsDrawerFromLead(moment.lead)} onOpen={() => setSelectedLeadDetail(moment.lead)} onClaim={() => claimLeadFromQueue(moment.lead)} />
     </BoardDelivered>;
-  }, [openSmsDrawerFromLead]);
+  }, [openSmsDrawerFromLead, claimLeadFromQueue]);
 
   const addPendingOutgoingMessage = useCallback((message: ChannelMessage) => {
     scrollAfterSendRef.current = true;
@@ -2079,8 +2246,50 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     setReplyTarget((current) => !messageId || current?.id === messageId ? null : current);
   }, []);
 
+  // Load speed (owner, 2026-12-18): a board draws its newest cards first and older ones as you scroll up.
+  const [boardOldestDrawn, setBoardOldestDrawn] = useState<string | null>(null);
+  const boardTimelineKeys = useMemo(() => commandTimeline.map((entry) => entry.id), [commandTimeline]);
+  const boardEntryKeyFor = useCallback((messageId: number | null | undefined) => {
+    if (messageId === null || messageId === undefined) return null;
+    return commandTimeline.find((entry) => entry.kind === "internal" && entry.message.id === messageId)?.id ?? null;
+  }, [commandTimeline]);
+  const boardDrawFrom = layout !== "board" ? 0 : boardDrawStart({
+    keys: boardTimelineKeys, oldestDrawn: boardOldestDrawn, firstDraw: BOARD_FIRST_DRAW,
+    mustShow: [boardEntryKeyFor(unreadAnchorId), boardEntryKeyFor(boardKey ? savedBoardSpot(boardKey)?.messageId : null)],
+  });
+  const drawnTimeline = useMemo(() => boardDrawFrom > 0 ? commandTimeline.slice(boardDrawFrom) : commandTimeline, [boardDrawFrom, commandTimeline]);
+  // Keep drawing from the same oldest card once the board has settled, so new cards never push cards off the top.
+  useEffect(() => {
+    if (layout !== "board" || feedLoading || !routesFresh || boardOldestDrawn !== null) return;
+    const first = commandTimeline[boardDrawFrom];
+    if (first) setBoardOldestDrawn(first.id);
+  }, [boardDrawFrom, boardOldestDrawn, commandTimeline, feedLoading, layout, routesFresh]);
+  const olderDrawPendingRef = useRef<{ height: number; top: number } | null>(null);
+  const showOlderBoardCards = useCallback((reachBack = BOARD_DRAW_MORE, toKey?: string) => {
+    const stream = messageStreamRef.current;
+    if (!stream || boardDrawFrom <= 0 || olderDrawPendingRef.current) return false;
+    const target = toKey ? Math.min(boardTimelineKeys.indexOf(toKey), boardDrawFrom) : Math.max(0, boardDrawFrom - reachBack);
+    if (target < 0 || target >= boardDrawFrom) return false;
+    olderDrawPendingRef.current = { height: stream.scrollHeight, top: stream.scrollTop };
+    setBoardOldestDrawn(boardTimelineKeys[target]);
+    return true;
+  }, [boardDrawFrom, boardTimelineKeys]);
+  // Older cards added above: keep the cards you were looking at where they were (unless the browser already did).
+  useLayoutEffect(() => {
+    const pending = olderDrawPendingRef.current;
+    const stream = messageStreamRef.current;
+    olderDrawPendingRef.current = null;
+    if (!pending || !stream) return;
+    if (Math.abs(stream.scrollTop - pending.top) < 2) stream.scrollTop = pending.top + (stream.scrollHeight - pending.height);
+  }, [boardDrawFrom]);
+  revealBoardMessageRef.current = (messageId) => {
+    const key = boardEntryKeyFor(messageId);
+    return key ? showOlderBoardCards(0, key) : false;
+  };
+
   const trackCommandFeedScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     const stream = event.currentTarget;
+    if (layout === "board" && stream.scrollTop < BOARD_DRAW_MORE_AT_PX) showOlderBoardCards();
     const nearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 250;
     centerFeedNearBottomRef.current = nearBottom;
     if (nearBottom) setBoardNewBelow((count) => count ? 0 : count);
@@ -2088,7 +2297,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       if (incomingCommandMessageTimer.current) clearTimeout(incomingCommandMessageTimer.current);
       setIncomingCommandMessage(null);
     }
-  }, [incomingCommandMessage]);
+  }, [incomingCommandMessage, layout, showOlderBoardCards]);
 
   useEffect(() => () => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
@@ -2119,6 +2328,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       }
       void utils.opsChat.listActiveThreads.invalidate();
       void utils.opsChat.getChannelCounts.invalidate();
+      // A teammate's reply just landed: their "typing" goes away now, not at the next 3-second check (owner-approved 2026-12-20).
+      void utils.opsChat.getTyping.invalidate();
       // Command Chat (owner-approved 2026-12-12): private messages say only "something changed"; each person reloads their own.
       if (updatedChannel === "dm") {
         void utils.opsChat.directMessageInbox.invalidate();
@@ -2163,6 +2374,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       lastSeenCommandMsgIdRef.current = undefined;
       return;
     }
+    if (feedIsSavedCopy) return;
     const realMessages = (channelMessages as ChannelMessage[]).filter((message) => message.id > 0);
     if (!realMessages.length) return;
     const currentMaxId = Math.max(...realMessages.map((message) => message.id));
@@ -2194,7 +2406,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       }
       lastSeenCommandMsgIdRef.current = currentMaxId;
     }
-  }, [channelMessages, effectiveMentionNames, isAuthenticated, isNotifLeader, notifMuted, playSound, showIncomingCommandMessage]);
+  }, [channelMessages, effectiveMentionNames, feedIsSavedCopy, isAuthenticated, isNotifLeader, notifMuted, playSound, showIncomingCommandMessage]);
 
   // Desktop pop-ups (owner-approved 2026-12-12): only in the leader tab, only when switched on, never for what
   // was already there when the page opened, and only while Command Chat is in the background.
@@ -2205,6 +2417,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const desktopAlertsOn = desktopAlerts.enabled && isNotifLeader;
   useEffect(() => {
     if (!isAuthenticated) { alertChannelSinceRef.current = undefined; return; }
+    if (feedIsSavedCopy) return;
     const realMessages = (channelMessages as ChannelMessage[]).filter((message) => message.id > 0);
     if (!realMessages.length) return;
     const maxId = Math.max(...realMessages.map((message) => message.id));
@@ -2218,7 +2431,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       else if (kind === "mention") notifyDesktop({ title: `${message.from} mentioned you`, body: firstLine(message.body), tag: `cmd-message-${message.id}`, onClick: () => parentId ? openThreadAt(parentId, message.id) : focusCommandMessage(message.id) });
       else if (parentId) notifyDesktop({ title: `${message.from} replied in a thread`, body: firstLine(message.body), tag: `cmd-message-${message.id}`, onClick: () => openThreadAt(parentId, message.id) });
     }
-  }, [channelMessages, chatIdentity, desktopAlertsOn, effectiveMentionNames, focusCommandMessage, isAuthenticated, mentionPattern, notifyDesktop, openThreadAt]);
+  }, [channelMessages, chatIdentity, desktopAlertsOn, effectiveMentionNames, feedIsSavedCopy, focusCommandMessage, isAuthenticated, mentionPattern, notifyDesktop, openThreadAt]);
   useEffect(() => {
     if (!directInboxData) return;
     const { next, alerts } = directMessageDesktopAlerts(alertDmSeenRef.current, directInboxData);
@@ -2252,7 +2465,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     const stream = messageStreamRef.current;
     if (!stream) return;
     const nearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 250;
-    const shouldScroll = scrollAfterSendRef.current || !centerFeedInitialScrollDone.current || nearBottom;
+    // Boards choose their own opening spot (useBoardOpenPosition below); the old Command Chat page is unchanged.
+    const shouldScroll = scrollAfterSendRef.current || (layout !== "board" && !centerFeedInitialScrollDone.current) || nearBottom;
     if (!shouldScroll) return;
     const frame = requestAnimationFrame(() => {
       stream.scrollTop = stream.scrollHeight;
@@ -2263,6 +2477,12 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     });
     return () => cancelAnimationFrame(frame);
   }, [latestTimelineTimestamp, pendingRootMessages.length]);
+  // Boards open at the "New messages" line, else where you left off (this tab), else the newest card; held steady while loading.
+  useBoardOpenPosition({
+    enabled: layout === "board", boardKey, streamRef: messageStreamRef, nearBottomRef: centerFeedNearBottomRef,
+    feedReady: !feedLoading, unreadAnchorId,
+    onOpened: (spot) => { centerFeedInitialScrollDone.current = true; if (spot === "unread") setJumpUnreadOpen(false); },
+  });
 
   useEffect(() => {
     setPendingOutgoingMessages((current) => {
@@ -2328,24 +2548,25 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   </span>}
 </span>}<span className="ccc-header-metric-money"><CircleDollarSign /><b>${todayRevenue.toLocaleString()}</b> Today</span><button type="button" className="ccc-header-metric-control ccc-header-metric-issues" onClick={() => openIssueEngine()}><AlertTriangle /><b>{openIssues.length}</b> Issues</button><button type="button" className="ccc-header-metric-control ccc-header-metric-mentions" disabled={!metrics.mentions} aria-label="Open next unread mention" onClick={focusNextMention}><Bell /><b>{metrics.mentions}</b></button></div>;
   const headerTools = <><button type="button" className={`ccc-header-tool-button ${teamSearchOpen ? "is-on" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search team chat" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>{desktopAlerts.supported && <button type="button" className={`ccc-header-tool-button ${desktopAlerts.enabled ? "is-on" : ""}`} aria-pressed={desktopAlerts.enabled} aria-label={desktopAlerts.enabled ? "Turn desktop alerts off" : "Turn desktop alerts on"} title={desktopAlerts.enabled ? "Desktop alerts are on" : "Desktop alerts are off"} onClick={() => void desktopAlerts.toggle()}>{desktopAlerts.enabled ? <BellRing /> : <BellOff />}</button>}<a className="ccc-header-call-link" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><TeamAvailabilityButton /></>;
-  // Baseboard board top bar (owner, 2026-12-18: "top icons should just be notifications, search, phone, team availability,
-  // and tasks"): AI Calls and team availability sit in the page's top bar, and its search icon opens this board's message
-  // search (one search).
-  const boardUtility = <span className="bb-board-utility"><a className="bb-iconbtn" href="/admin/ai-calls" aria-label="Open AI Calls" title="Open AI Calls"><PhoneCall /></a><TeamAvailabilityButton /></span>;
-  const boardSearch = <button type="button" className={`bb-iconbtn${teamSearchOpen ? " is-active" : ""}`} aria-label="Search team chat" aria-expanded={teamSearchOpen} title="Search" onClick={() => setTeamSearchOpen((open) => !open)}><Search /></button>;
-  const presenceFaces = <div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div>;
+  // Baseboard board top bar (owner, 2026-12-18: one search; command bar, owner-approved 2026-12-22): the top bar's one
+  // search has a "Search board messages" row that opens this board's message search with the typed words.
+  const searchBoardMessages = (words: string) => { setTeamSearchWords(words); setTeamSearchOpen(true); };
+  // Command Chat on the board (owner-approved demo, 2026-12-19): Maya first, in the same tile as the team, with a small spark
+  // where staff have their presence dot, and a thin line before the team.
+  const presenceFaces = <div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{commandAiTeam.map((member) => <span className="ccc-live-presence-agent bb-ai-face" key={`ai-${member.name}`} title={`${member.name} · ${member.role}`}><button type="button" className="ccc-live-presence-trigger" aria-label={`Ask ${member.name}`} onClick={() => setAiMentionRequest({ name: member.name, at: Date.now() })}><img src={member.photo} alt={member.name} className="ccc-presence-portrait" /></button><i className="bb-ai-face-spark" aria-hidden="true"><AiSpark /></i></span>)}{commandAiTeam.length > 0 && <span className="bb-ai-face-divider" aria-hidden="true" />}{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div>;
   const conversationTop = <>
-              {teamSearchOpen && <TeamChatSearchPanel onClose={() => setTeamSearchOpen(false)} onOpenResult={openSearchResult} {...(layout === "board" ? { title: "Search", subtitle: "Find a message" } : {})} />}
+              {teamSearchOpen && <TeamChatSearchPanel key={teamSearchWords} startWords={teamSearchWords} onClose={() => { setTeamSearchOpen(false); setTeamSearchWords(""); }} onOpenResult={openSearchResult} {...(layout === "board" ? { title: "Search", subtitle: "Find a message" } : {})} />}
               {commandPins.length > 0 ? <PinsBar pins={commandPins as ChatPin[]} removingId={removeCommandPin.isPending ? removeCommandPin.variables?.pinId ?? null : null} onJump={focusCommandMessage} onRemove={(pinId) => removeCommandPin.mutate({ pinId })} /> : activePin && <div className="ccc-pin"><Pin /><div><strong>Pinned by {activePin.authorName}</strong><span>{activePin.body}</span></div><button type="button" aria-label="Remove pinned note" disabled={dismissPin.isPending} onClick={() => dismissPin.mutate({ channel })}><X /></button></div>}
             </>;
   const conversationStream = <>
               {jumpUnreadOpen && unreadSinceCount > 0 && <JumpToUnread count={unreadSinceCount} onJump={jumpToUnread} onDismiss={() => setJumpUnreadOpen(false)} label={layout === "board" ? awayLabel(unreadSinceCount) : undefined} />}
               <div className="ccc-message-stream" ref={messageStreamRef} onScroll={trackCommandFeedScroll}>
-                <BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CoveredConfirmations.Provider value={coveredConfirmationIds}><CommandTimelineFeed messagesLoading={feedLoading} renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={commandTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></CoveredConfirmations.Provider></BoardConversationOpener.Provider>
+                <CurrentBoard.Provider value={roomChannel}><BoardConversationOpener.Provider value={boardKey ? openSmsByPhone : null}><CoveredConfirmations.Provider value={coveredConfirmationIds}><ConfirmationReplies.Provider value={confirmationThreads.replies}><CommandTimelineFeed messagesLoading={feedLoading || boardChatStillComing}renderRoute={boardKey ? renderRoute : undefined} renderLeadMoment={boardKey ? renderLeadMoment : undefined} unreadAnchorId={unreadAnchorId} seenBy={commandSeenBy} timeline={drawnTimeline} callerName={callerName} photoMap={photoMap} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={displayPattern} dayDividers={Boolean(boardKey)} loadingCards={Boolean(boardKey)} superAlertMessageIdSet={superAlertMessageIdSet} reactionsByMessage={reactionsByMessage} teamSmsConversations={teamSmsConversations} onOpenPhoto={setLightboxUrl} onOpenThread={setThreadId} onReply={startQuotedReply} onReaction={handleReaction} onOpenSmsConversation={(conversation) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); }} /></ConfirmationReplies.Provider></CoveredConfirmations.Provider></BoardConversationOpener.Provider></CurrentBoard.Provider>
               </div>
+              {layout === "board" && <BoardScrollPill streamRef={messageStreamRef} />}
               {layout === "board" && boardNewBelow > 0 && <button type="button" className="ccc-live-new-command-message bb-board-new-below" onClick={showBoardNewBelow}><ChevronDown />{boardNewBelow === 1 ? "1 new message" : `${boardNewBelow} new messages`}</button>}
               {layout !== "board" && incomingCommandMessage && <button type="button" className="ccc-live-new-command-message" onClick={dismissIncomingCommandMessage}><ChevronDown />New message from {incomingCommandMessage.from}</button>}
-              <TypingLine typers={commandTypers} />
+              <TypingLine typers={commandTypers.names} agents={commandTypers.agents} photoFor={(name) => photoMap[name] ?? teammatePhoto(name)} />
             </>;
   const quickActions = <div className="ccc-quick-actions"><AwayStatusControl status={(agentMe?.awayStatus ?? null) as AwayStatus} pending={setAwayStatusMutation.isPending} onSetStatus={setAwayStatus} /><button type="button" onClick={() => setShowNewMessage(true)}><Plus />Start new SMS</button><button type="button" onClick={() => setModal("issue")}><AlertTriangle />Open issue</button><button type="button" onClick={() => setModal("reminder")}><CalendarClock />Set reminder</button><button type="button" onClick={() => setModal("pin")}><Pin />Pin a note</button><button type="button" onClick={() => setModal("booking")}><Sparkles />Announce booking</button><button type="button" onClick={() => showNotice("Use the dedicated SMS workspace for customer broadcasts.")}><Megaphone />Broadcast</button></div>;
   const commandComposer = (
@@ -2354,6 +2575,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
                 {...(roomChannel ? { placeholder: roomPlaceholder(boardLabel(roomChannel)) } : {})}
                 authorName={profile?.name || callerName}
                 mentionNames={mentionNames}
+                aiTeam={commandAiTeam}
+                mentionRequest={aiMentionRequest}
                 photoMap={photoMap}
                 replyTarget={replyTarget}
                 onClearReplyTarget={clearQuotedReply}
@@ -2364,9 +2587,11 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   );
   const sidePanel = dmOpenKey ? <DirectMessagePanel withKey={dmOpenKey} person={dmOpenPerson} presence={dmOpenPerson ? presenceByAgentId.get(dmOpenPerson.agentId) ?? "offline" : "offline"} focusMessageId={dmFocusId} mediaDisplayUrl={commandAttachmentUrl} onClose={closeDirectMessage} onOpenPhoto={setLightboxUrl} onNotice={showNotice} /> : threadId !== null ? <ThreadPanel thread={threadDetail} callerName={callerName} draft={threadDraft} pending={sendThreadMessage.isPending} photoMap={photoMap} onDraft={setThreadDraft} onSend={submitThreadReply} onClose={() => { setThreadId(null); setThreadDraft(""); }} /> : null;
   const overlays = <>
-      {selectedSmsConversation && <SmsConversationDrawer conversation={selectedSmsConversation} conversations={smsInbox} callerName={callerName} callerPhotoUrl={profile?.photoUrl ?? null} photoMap={photoMap} businessDate={todayDateStr} leadCardPhone={selectedLeadCardPhone} leadDraft={selectedLeadCardDraft} leadCardSnapshot={selectedLeadCardSnapshot} lead={selectedConversationLead} onNotice={showNotice} onOpenLeadDetails={setSelectedLeadDetail} onSessionResolved={(sessionId) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation((current) => current ? { ...current, id: sessionId } : current); }} onClose={() => { setSelectedSmsConversation(null); setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedLeadDetail(null); }} />}
+      {selectedSmsConversation && <SmsConversationDrawer conversation={selectedSmsConversation} conversations={smsInbox} callerName={callerName} callerPhotoUrl={profile?.photoUrl ?? null} photoMap={smsPhotoMap} businessDate={todayDateStr} leadCardPhone={selectedLeadCardPhone} leadDraft={selectedLeadCardDraft} leadCardSnapshot={selectedLeadCardSnapshot} lead={selectedConversationLead} onNotice={showNotice} onOpenLeadDetails={setSelectedLeadDetail} onSessionResolved={(sessionId) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation((current) => current ? { ...current, id: sessionId } : current); }} onClose={() => { setSelectedSmsConversation(null); setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedLeadDetail(null); }} />}
       {selectedLeadDetail && <LeadDetailPanel lead={selectedLeadDetail} onClose={() => setSelectedLeadDetail(null)} onClaim={claimLeadFromQueue} onUnclaim={unclaimLeadFromQueue} claimPending={claimCommandLead.isPending || unclaimCommandLead.isPending} bookingPending={markLeadBookedMutation.isPending || unbookLeadMutation.isPending} onMarkBooked={requestLeadBooked} onUnbook={unbookLeadFromQueue} onOpenSms={openSmsDrawerFromLead} onTestBridge={testBridgeFromQueue} bridgePending={testBridgeMutation.isPending} onCopyPhone={(phone) => { void navigator.clipboard?.writeText(phone); }} />}
-      {selectedEmailThreadId && <ExactEmailWorkspaceOverlay threadId={selectedEmailThreadId} onClose={() => setSelectedEmailThreadId(null)} />}
+      {/* Board email panel (owner-approved 2026-12-21): the new boards open the email in the Emails page's right-side panel. */}
+      {selectedEmailThreadId && layout === "board" ? <BoardEmailPanel threadId={selectedEmailThreadId} onClose={closeEmailThread} /> : null}
+      {selectedEmailThreadId && layout !== "board" ? <ExactEmailWorkspaceOverlay threadId={selectedEmailThreadId} onClose={() => setSelectedEmailThreadId(null)} /> : null}
       <AllThreadsPanel className={layout === "board" ? "bb-board-threads" : undefined} open={allThreadsOpen} onClose={() => setAllThreadsOpen(false)} onOpenThread={(parentId) => { setAllThreadsOpen(false); setThreadId(parentId); }} />
       {lightboxUrl && <PhotoLightbox url={lightboxUrl} onClose={() => setLightboxUrl(null)} />}
       {activeSuperAlert && <SuperAlertOverlay alert={activeSuperAlert} pending={acknowledgeSuperAlert.isPending} onReply={() => { acknowledgeSuperAlert.mutate({ alertId: activeSuperAlert.id }); setThreadId(activeSuperAlert.messageId); }} />}
@@ -2404,48 +2629,22 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
           />
         </div>
       )}
-      {!conversationDrawerOpen && <button
-        onClick={() => setMadisonOpen(o => !o)}
-        style={{
-          position: "fixed",
-          bottom: 16,
-          right: 16,
-          width: 52,
-          height: 52,
-          borderRadius: "50%",
-          border: "none",
-          cursor: "pointer",
-          zIndex: 10000,
-          padding: 0,
-          overflow: "hidden",
-          boxShadow: madisonOpen
-            ? "0 0 0 3px #7447f5, 0 4px 20px rgba(116,71,245,0.4)"
-            : "0 2px 12px rgba(0,0,0,0.18)",
-          transition: "box-shadow 0.2s",
-        }}
-        title="Ask Madison"
-        aria-label="Open Madison"
-      >
-        <img
-          src="/madison-avatar.jpg"
-          alt="Madison"
-          style={{ width: "100%", height: "100%", objectFit: "cover" }}
-        />
-      </button>}
       {notice && <div className="ccc-notice" role="status"><CircleDot />{notice}</div>}
       {showNewMessage && <LiveNewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void utils.commandCenter.listCommandChatInbox.invalidate(); }} />}
     </>;
-  if (layout === "board") return <CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
-    headerMetrics={headerMetrics} utilityExtras={boardUtility} utilitySearch={boardSearch} presenceFaces={presenceFaces} people={headerAgentPresence}
+  if (layout === "board") return <BoardPeople.Provider value={boardPeople}><CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
+    headerMetrics={headerMetrics} onSearchMessages={searchBoardMessages} presenceFaces={presenceFaces} onAskTeammate={(name) => setAiMentionRequest({ name, at: Date.now() })} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
-    unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY}
-    texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor }} />;
+    unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} teamPhones={teamPhones}
+    texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor }} /></BoardPeople.Provider>;
 
   return (
     <ClaudeCustomerTasksProvider callerId={String(agentMe.id)} onOpenConversation={openSmsDrawerFromTask}>
     <CommandChatSlackProvider identity={chatIdentity} onNotice={showNotice}>
     <CommandChatExtrasProvider value={chatExtras}>
     <main className="ccc-app ccc-widget-app ccc-live" aria-label="MIB Command workspace">
+      {/* Switch to new site (owner-approved 2026-12-21): Command Chat page only, never on the new site's board. */}
+      <NewSiteSwitchPopup />
       <section className="ccc-workspace">
         <div className="ccc-command-grid">
           <aside className="ccc-command-panel ccc-left-panel">
@@ -2470,7 +2669,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
           </aside>
 
           <section className="ccc-command-panel ccc-center-panel">
-            <div className="ccc-reference-chat-header"><div className="ccc-reference-chat-top"><div className="ccc-reference-chat-identity"><span className="ccc-command-glyph"><MessageSquare /></span><div className="ccc-reference-command-info"><strong>{CHANNELS.find((item) => item.key === channel)?.label || "MIB Command"}</strong>{headerMetrics}</div></div><div className="ccc-reference-chat-actions">{headerTools}{presenceFaces}</div></div></div>
+            <div className="ccc-reference-chat-header"><div className="ccc-reference-chat-top"><div className="ccc-reference-chat-identity"><span className="ccc-command-glyph"><MessageSquare /></span><div className="ccc-reference-command-info"><strong>{CHANNELS.find((item) => item.key === channel)?.label || "MIB Command"}</strong>{headerMetrics}</div></div><NewSiteSwitchButton /><div className="ccc-reference-chat-actions">{headerTools}{presenceFaces}</div></div></div>
             <>
               {conversationTop}
               <div className="ccc-day-divider"><span>Live channel · {dateLabel(Date.now())}</span></div>
@@ -2560,9 +2759,14 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   const { pinnedMessageIds } = useCommandChatExtras();
   // Baseboard board (owner, 2026-12-18): automated cards arrive as messages from an AI employee (display only).
   const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
+  // On a board, an agent who isn't on its team never posts there: the board's lead does (owner-approved 2026-12-21).
+  const hereBoard = useContext(CurrentBoard);
+  const poster = (usual: { name: string; photo: string | null }) => boardPoster(hereBoard, usual);
   const mine = message.from === callerName;
   const team = message.role === "agent" && !mine;
   const system = message.role === "system";
+  // Every post by an AI agent shows their picture (owner, 2026-12-19; .claude/skills/agent-posts).
+  photoUrl = aiPostPhoto(message) ?? photoUrl;
   const media = mediaUrls(message.mediaUrl);
   const photos = media.filter((url) => !isChatFileUrl(url));
   const files = media.filter(isChatFileUrl);
@@ -2584,47 +2788,51 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     callerName: voiceCaller?.callerName || callHandoff.callerName,
     callerPhone: voiceCaller?.callerPhone || callHandoff.callerPhone,
   } : null;
+  // Maya in Command Chat (owner-approved 2026-12-19): when her AI could not answer, a small note says so.
+  if (message.quickAction === MAYA_FAILED_ACTION) return <div id={`ccc-command-message-${message.id}`} className="ccc-message ccc-message-system bb-maya-failed"><span><Activity />{message.body}<time>{formatTime(message.ts)}</time></span></div>;
   if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {
     const at = feedTime(message.ts);
     const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false) => <div id={`ccc-command-message-${message.id}`}>
       <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>{card}</BoardDelivered></div>;
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
     if (message.quickAction === "payment_recovery") {
-      const meta = parsePaymentRecoveryMeta(message.metadata);
-      const who = meta?.customerName || meta?.customerPhone || "A customer";
-      return wrap(BOARD_PERSONAS.mabel, `${who}'s card was declined 😕 I can retry it or text them a link to update their card. Just tap below.`, <LivePaymentRecoveryCard message={message} />);
+      // Card redesign (owner-approved 2026-12-18): Mabel's AI writes her line from the card; the new card frame below.
+      const who = poster(BOARD_PERSONAS.mabel);
+      return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={paymentCardStatus(message.metadata)} />, <BoardPaymentCard message={message} />);
     }
     // Lockouts (owner-approved 2026-12-18): Felix (operations) reports what was done and asks before any call.
-    if (message.quickAction === "lockout_case") return wrap(BOARD_PERSONAS.felix, lockoutIntro(message.body), <LockoutCaseCard messageId={message.id} />);
+    if (message.quickAction === "lockout_case") { const who = poster(BOARD_PERSONAS.felix); return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={lockoutIntro(message.body)} />, <LockoutCaseCard messageId={message.id} />); }
     if (message.quickAction === "launch27_change") {
-      const meta = parseLaunch27ChangeMeta(message.metadata);
-      const who = meta?.customerName?.trim() || "A customer";
-      const what = meta?.kind === "new_booking" ? "booked a new cleaning" : meta?.kind === "cancelled" ? "cancelled a cleaning" : meta?.kind === "added" ? "added a cleaning" : "moved a cleaning";
-      return wrap(BOARD_PERSONAS.felix, `FYI, ${who} just ${what} in Launch27.`, <LiveLaunch27ChangeCard message={message} />);
+      const who = poster(BOARD_PERSONAS.felix);
+      return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={launch27CardStatus(message.metadata)} />, <BoardLaunch27Card message={message} />);
     }
-    if (confirmationReply) return <div id={`ccc-command-message-${message.id}`}><BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} messageId={message.id} /></div>;
+    if (confirmationReply) return <div id={`ccc-command-message-${message.id}`}><BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} messageId={message.id} metadata={message.metadata ?? null} /></div>;
     if (resolvedCallHandoff) {
       // Owner, 2026-12-18: Maya says what the call was about, from the call's own summary, outcome and length.
       const line = callIntroLine({ name: resolvedCallHandoff.callerName, summary: voiceEvidence?.summary || voiceEvidence?.endedReason || null, outcome: resolvedCallHandoff.outcome, durationSeconds: resolvedCallHandoff.durationSeconds, ts: message.ts, now: Date.now() });
-      return wrap(BOARD_PERSONAS.maya, line, <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence ?? null} timestamp={message.ts} />);
+      // Card redesign (owner-approved 2026-12-18): Maya's AI writes the line from the call; the card gets the shared frame.
+      const who = poster(BOARD_PERSONAS.maya);
+      return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={line} />, <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence ?? null} timestamp={message.ts} claimMessage={{ id: message.id, metadata: message.metadata ?? null }} />);
     }
     const boardAlert = system ? systemAlertView(message.body) : null;
     // Owner, 2026-12-18: every automatic alert is introduced by an AI teammate in the first person (display only).
     const intro = system ? systemIntro(message) : null;
+    // A reminder a board teammate set is posted by that teammate (owner-approved 2026-12-19).
+    const aiReminder = system ? teammateReminder(message) : null;
+    if (aiReminder) return wrap({ name: aiReminder.name, photo: teammatePhoto(aiReminder.name) }, renderMessageBody(aiReminder.line, mentionPattern), null);
+    // Card redesign (owner-approved 2026-12-18): alerts that need someone get the shared frame (title, Urgent tag, the
+    // alert's own words in the grey box, a quoted text in the white box) and Claim / Mark done. FYIs stay one line. The
+    // agent's line is written by the agent's AI from the alert (never a fixed line).
     if (intro) {
-      const who = intro.persona === "person" ? { name: message.from, photo: photoMap[message.from] ?? null } : BOARD_PERSONAS[intro.persona];
-      const card = !intro.keepBody ? null : boardAlert ? <div className={`bb-feed-card bb-feed-note is-${boardAlert.tone}`} role="note">
-        <div className="bb-feed-title-row"><strong>{boardAlert.title}</strong></div>
-        {boardAlert.lines.map((line, index) => <p key={index}>{renderMessageBody(line)}</p>)}
-        {boardAlert.quote && <blockquote title={boardAlert.quote}>{boardAlert.quote}</blockquote>}
-      </div> : <div className="bb-feed-card bb-feed-note is-info" role="note"><p>{renderMessageBody(message.body)}</p></div>;
-      return wrap(who, intro.line, card, intro.persona === "person");
+      const person = intro.persona === "person";
+      const who = person ? { name: message.from, photo: photoMap[message.from] ?? null } : poster(BOARD_PERSONAS[intro.persona as "maya" | "felix" | "mabel"]);
+      const card = intro.keepBody ? <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} /> : null;
+      const line = person ? intro.line : <AgentLine messageId={message.id} agent={who.name} status={intro.line} />;
+      return wrap(who, line, card, person);
     }
-    if (boardAlert) return wrap(BOARD_PERSONAS.felix, boardAlert.title, <div className={`bb-feed-card bb-feed-note is-${boardAlert.tone}`} role="note">
-      {boardAlert.lines.map((line, index) => <p key={index}>{renderMessageBody(line)}</p>)}
-      {boardAlert.quote && <blockquote title={boardAlert.quote}>{boardAlert.quote}</blockquote>}
-    </div>);
-    if (!boardAlert && system) return wrap(BOARD_PERSONAS.felix, renderMessageBody(message.body), null);
+    if (boardAlert) return wrap(poster(BOARD_PERSONAS.felix), <AgentLine messageId={message.id} agent={poster(BOARD_PERSONAS.felix).name} status={boardAlert.title} />,
+      <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} />);
+    if (!boardAlert && system) return wrap(poster(BOARD_PERSONAS.felix), renderMessageBody(message.body), null);
   }
   if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return <div id={`ccc-command-message-${message.id}`}><ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} /></div>;
   // Payment declined card (owner-approved 2026-12-16): Retry and the card link, in this page's alert-card style.
@@ -2642,12 +2850,23 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   if (chatMessageFlags(message.metadata).deleted) return <DeletedLiveMessage message={message} mine={mine} team={team} photoUrl={photoUrl} photoMap={photoMap} grouped={grouped} onThread={onThread} />;
   const reactionEntries = Object.entries(reactions);
   const pinned = pinnedMessageIds.has(message.id);
+  // A teammate's call result (owner-approved 2026-12-19): the recording and transcript under their message.
+  const agentCall = agentCallFromMetadata(message.metadata);
+  // A teammate's plan for a multi-step request (owner-approved 2026-12-19): their words, then the list, ticked off as they go.
+  // A plan, or a morning update (owner-approved 2026-12-19), shows as the same plain list.
+  const agentPlan = agentPlanFromMetadata(message.metadata) ?? agentMorningFromMetadata(message.metadata);
+  // A teammate's "all done" message (owner, 2026-12-19): their words, then the plan's same list with every box ticked.
+  const planDone = agentPlan ? null : agentPlanDoneFromMetadata(message.metadata);
+  // A teammate's timers (owner-approved 2026-12-20): when they will check and what, with Cancel, then how it went.
+  const agentTimers = agentTimersFromMetadata(message.metadata);
   return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ${superAlert ? "ccc-live-super-alert-message" : ""}${grouped ? " is-grouped" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div>{grouped
     ? <div className="ccc-message-meta ccc-live-grouped-meta"><time>{formatTime(message.ts)}</time></div>
-    : <div className="ccc-message-meta"><strong>{message.from}</strong><em>{team ? "Team" : mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge"><Zap />Super Alert</em>}{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>}
+    : <div className="ccc-message-meta"><strong>{message.from}</strong><em>{mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge" title="Super Alert"><Zap />Super Alert</em>}{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>}
     {message.replyToBody && <button type="button" className="ccc-live-quoted-reply" onClick={onThread} title={`Replying to ${message.replyToAuthor ?? "a message"}: ${message.replyToBody}`}><b>{message.replyToAuthor}</b><span>{message.replyToBody}</span></button>}
     {editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} /> : boardLook && superAlert ? <BoardSuperAlertBody body={message.body} mentionPattern={mentionPattern} />
-      : <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}{grouped && (pinned || chatMessageFlags(message.metadata).editedAt) && <div className="ccc-live-grouped-notes">{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<ChatEditedMark metadata={message.metadata} /></div>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}
+      : agentPlan ? <TeamChatText mentionPattern={mentionPattern}>{agentPlan.intro && <p>{renderMessageBody(agentPlan.intro, mentionPattern)}</p>}<AgentPlanSteps plan={agentPlan} />{agentPlan.details && <p className="bb-agent-plan-details">{renderMessageBody(agentPlan.details, mentionPattern)}</p>}</TeamChatText>
+      : planDone ? <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p><AgentPlanSteps plan={planDone} /></TeamChatText>
+      : <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}{agentCall && <AgentCallResult call={agentCall} />}{agentTimers.length > 0 && <AgentTimers messageId={Number(message.id)} teammate={message.from} timers={agentTimers} />}{grouped && (pinned || chatMessageFlags(message.metadata).editedAt) && <div className="ccc-live-grouped-notes">{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<ChatEditedMark metadata={message.metadata} /></div>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}
     {reactionEntries.length > 0 && <div className="ccc-live-reaction-strip">{reactionEntries.map(([emoji, value]) => <button type="button" key={emoji} className={value.names.includes(callerName) ? "is-mine" : undefined} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}</div>}
     {message.replyCount > 0 && <ThreadSummaryButton count={message.replyCount} lastReplyAt={message.lastReplyAt} authors={message.replyAuthors ?? []} photoMap={photoMap} onOpen={onThread} />}
     {/* Command Chat polish (owner-approved 2026-12-12): the actions float beside the message on hover (always shown on touch screens). */}
@@ -2665,6 +2884,63 @@ function ThreadSummaryButton({ count, lastReplyAt, authors, photoMap, onOpen }: 
     {authors.length > 0 && <span className="ccc-live-thread-faces">{authors.map((name) => <Avatar key={name} name={name} photoUrl={photoMap[name] ?? null} className="ccc-live-thread-face" />)}</span>}
     <strong>{text.count}</strong>{text.last && <span>{text.last}</span>}<ChevronRight />
   </button>;
+}
+
+/** Card redesign (owner-approved 2026-12-18): a lead's details for its board card, only what the lead record has. */
+function leadFacts(lead: CommandLead): Array<[string, string]> {
+  const home = [lead.bedrooms ? `${lead.bedrooms} bed` : null, lead.bathrooms ? `${lead.bathrooms} bath` : null, lead.homeSize?.trim() || null, lead.propertyType?.trim() || null].filter(Boolean).join(" · ");
+  return ([["Service", lead.serviceType?.trim() || ""], ["Home", home], ["Where", lead.location?.trim() || ""], ["Wants", lead.requestedDates?.trim() || ""],
+    ["How often", lead.frequency?.trim() || ""], [lead.isBooked ? "Booked" : "Quoted", lead.priceLabel?.trim() || ""]] as Array<[string, string]>).filter(([, value]) => value);
+}
+
+/** Card redesign (owner-approved 2026-12-18): a lead that needs someone now, on the Sales board. Claim is the Leads page's own. */
+function BoardLeadMoment({ lead, chip, callable, onTexts, onOpen, onClaim }: { lead: CommandLead; chip: string; callable: boolean; onTexts: () => void; onOpen: () => void; onClaim: () => void }) {
+  const facts = leadFacts(lead);
+  const first = cardFirstName(lead.name) || "them";
+  return <BoardCard icon={<Users aria-hidden="true" />} title={lead.name} label={`Lead: ${lead.name}`} tag={lead.isBooked ? undefined : chip} tagTone="warn" className={lead.isBooked ? "is-done" : undefined}>
+    <CardRows rows={[["Lead", [lead.sourceLabel || "Lead", displayPhone(lead.phone)].filter(Boolean).join(" · ")]]} />
+    <CardPanel>
+      {facts.length > 0 && <CardRows facts rows={facts.map(([label, value]) => [label, value, label === "Quoted" || label === "Booked" ? "is-good" : undefined])} />}
+      {!lead.isBooked && <div className="bcd-links"><CardLink onClick={onTexts}>Open texts</CardLink></div>}
+    </CardPanel>
+    {lead.isBooked ? <DoneLine label="Booked" name={lead.claimedBy || lead.bookedByAgentName} at={null} />
+      : <div className="bcd-foot">
+        {lead.claimedBy ? <HasIt name={lead.claimedBy} /> : null}
+        <CardButton onClick={onOpen}>Open lead</CardButton>
+        {callable && lead.phone ? <a className="bcd-btn is-secondary" href={telHref(lead.phone)}>Call {first}</a> : null}
+        {!lead.claimedBy && <CardButton primary onClick={onClaim}>Claim</CardButton>}
+      </div>}
+  </BoardCard>;
+}
+
+/** Card redesign (owner-approved 2026-12-18): an automatic alert in the shared frame, word for word, with Claim / Mark done. */
+function BoardAlertCard({ messageId, metadata, alert, body }: { messageId: number; metadata: string | null; alert: ReturnType<typeof systemAlertView>; body: string }) {
+  const claim = useBoardCardClaim(messageId, metadata);
+  const urgent = alert?.tone === "urgent";
+  const done = Boolean(claim.state.doneBy);
+  return <BoardCard icon={urgent ? <AlertTriangle aria-hidden="true" /> : <Activity aria-hidden="true" />} title={alert?.title ?? firstLine(body)}
+    label={alert?.title ?? "Alert"} tag={urgent && !done ? "Urgent" : undefined} tagTone="warn">
+    <CardPanel>
+      {(alert ? alert.lines : [body]).map((line, index) => <p key={index} className="bcd-alert-line">{renderMessageBody(line)}</p>)}
+      {alert?.quote && <p className="bcd-said" title={alert.quote}>{alert.quote}</p>}
+    </CardPanel>
+    <ClaimFoot claim={claim} />
+  </BoardCard>;
+}
+
+/** A post by an AI teammate (Maya or a board teammate): their picture, else null (a person's own message; staff post as
+ * "agent" too). Owner, 2026-12-19: "any postings by agents has their picture" (.claude/skills/agent-posts). */
+function aiPostPhoto(message: { from: string; role?: string | null }): string | null {
+  return message.role === "agent" ? teammatePhoto(message.from) : null;
+}
+
+/** Card redesign (owner-approved 2026-12-18): an AI teammate's photo by name (Madison uses Maya's), else the staff photo. */
+function boardPhotoFor(name: string, photoMap: Record<string, string | null>): string | null {
+  const key = name.trim().toLowerCase();
+  const persona = key === "madison" ? BOARD_PERSONAS.maya : Object.values(BOARD_PERSONAS).find((entry) => entry.name.toLowerCase() === key);
+  if (persona) return persona.photo;
+  for (const team of Object.values(BOARD_TEAMS)) for (const bot of team) if (bot.name.toLowerCase() === key) return bot.photo;
+  return photoMap[name] ?? null;
 }
 
 // Command Chat polish (owner-approved 2026-12-12): channel notices as a two-line card (display only; the message is unchanged).
@@ -2697,6 +2973,11 @@ export function outcomeLabel(outcome: string) {
   return outcome.replace(/_/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
+/** Card redesign (owner-approved 2026-12-18): a call someone needs to follow up on (callback, voicemail, a call that didn't finish). */
+export function callNeedsFollowUp(cue: string, outcome: string): boolean {
+  return cue === "Callback" || cue === "Voicemail" || /voicemail|callback|fail|error|abandon|missed|no[_ ]?answer|transfer|hang/i.test(outcome);
+}
+
 export function callCueLabel(value: string | null) {
   const text = value?.toLowerCase() ?? "";
   if (/cancel|stop|refund/.test(text)) return "Cancellation";
@@ -2707,7 +2988,8 @@ export function callCueLabel(value: string | null) {
   return value?.trim() ? "Call summary" : "AI call";
 }
 
-function IncomingCallHandoffCard({ handoff, evidence, timestamp }: { handoff: IncomingCallHandoff; evidence: VoiceCallEvidence | null; timestamp: number }) {
+function IncomingCallHandoffCard({ handoff, evidence, timestamp, claimMessage }: { handoff: IncomingCallHandoff; evidence: VoiceCallEvidence | null; timestamp: number;
+  /** Board cards only: the message that keeps Claim / Mark done. */ claimMessage?: { id: number; metadata: string | null } }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -2723,6 +3005,7 @@ function IncomingCallHandoffCard({ handoff, evidence, timestamp }: { handoff: In
   const transcriptPending = !transcript && Boolean(evidence?.hasTranscript) && transcriptQuery.isLoading;
   const detailText = evidence?.summary?.trim() || evidence?.endedReason?.trim() || null;
   const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
+  const claim = useBoardCardClaim(claimMessage?.id ?? 0, claimMessage?.metadata ?? null);
   const togglePlayback = () => {
     if (!audioRef.current) return;
     if (audioRef.current.paused) void audioRef.current.play();
@@ -2734,23 +3017,29 @@ function IncomingCallHandoffCard({ handoff, evidence, timestamp }: { handoff: In
     // Owner, 2026-12-18: no "—" placeholders when the call's length isn't known.
     const length = formatCallDuration(handoff.durationSeconds);
     const duration = length === "—" ? null : length;
-    return <article className="bb-call-card" aria-label={`AI-handled inbound call from ${handoff.callerName}`}>
+    // Card redesign (owner-approved 2026-12-18): everything inside stays; it sits in the shared frame with the same bottom row.
+    // Calls that need someone (a callback, a voicemail, a call that didn't finish) get Claim / Mark done; calls Madison
+    // finished on her own show "Handled · Madison" with no buttons (owner's default).
+    const followUp = callNeedsFollowUp(cue, handoff.outcome);
+    return <section className="bcd-card bcd-call" aria-label={`AI-handled inbound call from ${handoff.callerName}`}>
       <div className="bb-call-head">
         <span className="bb-call-icon" aria-hidden="true">↙</span>
         <div><strong>{handoff.callerName}</strong><div className="bb-call-muted">{handoff.callerPhone ? formatPhoneDisplay(handoff.callerPhone) : "No number"}</div></div>
-        <span className={`bb-call-outcome${cue === "Callback" ? " bb-call-attention" : ""}`}>{outcomeLabel(handoff.outcome)}</span>
+        <span className={`bb-call-outcome${followUp ? " bb-call-attention" : ""}`}>{outcomeLabel(handoff.outcome)}</span>
       </div>
       <div className="bb-call-meta">{["Inbound", cue, dateLabel(timestamp), formatTime(timestamp), duration].filter(Boolean).join(" · ")}</div>
       {detailText ? <p>{detailText}</p> : null}
       {recordingUrl ? <audio controls preload="none" src={recordingUrl} aria-label={`Call recording for ${handoff.callerName}`} /> : null}
       <div className="bb-call-note">{recordingUrl ? (duration ? `Recording available · ${duration}` : "Recording available") : "No recording stored"}</div>
-      {transcript || evidence?.hasTranscript ? <details onToggle={(event) => setDetailsOpen((event.currentTarget as HTMLDetailsElement).open)}>
+      {transcript || evidence?.hasTranscript ? <details className="bcd-transcript-box" onToggle={(event) => setDetailsOpen((event.currentTarget as HTMLDetailsElement).open)}>
         <summary>View transcript</summary>
         {transcript ? transcriptLines(transcript).map((line, index) => <div className="bb-call-line" key={index}>{line.who ? <strong>{line.who}</strong> : null}<span>{line.text}</span></div>)
           : transcriptPending ? <p className="bb-call-muted">Loading transcript…</p>
           : detailsOpen ? <p className="bb-call-muted">No transcript stored.</p> : null}
       </details> : <div className="bb-call-note">No transcript stored</div>}
-    </article>;
+      {claimMessage ? followUp || claim.state.claimedBy || claim.state.doneBy ? <ClaimFoot claim={claim} />
+        : <DoneLine label="Handled" name="Madison" agent at={timestamp} /> : null}
+    </section>;
   }
   return <article className="ccc-voice-handoff" aria-label={`AI-handled inbound call from ${handoff.callerName}`}>
     <header><div className="ccc-voice-handoff-identity"><img src={customerPortraitFor(handoff.callerName)} alt={`Caller portrait illustration for ${handoff.callerName}`} /><span><strong>{handoff.callerName}</strong><small><AudioLines />AI-handled inbound call{handoff.callerPhone && <>{" · "}{handoff.callerPhone}</>}</small></span></div><b>{outcomeLabel(handoff.outcome)}</b></header>
@@ -2836,15 +3125,21 @@ function BoardSuperAlertBody({ body, mentionPattern }: { body: string; mentionPa
 const BoardConversationOpener = createContext<((phone: string, name: string | null) => void) | null>(null);
 /** Boards (owner, 2026-12-18): confirmation replies Maya's task card already covers (same text): shown as the customer's own text only. */
 const CoveredConfirmations = createContext<ReadonlySet<number>>(new Set());
+/** Boards (owner-approved 2026-12-21): every reply to the same confirmation, in order, for the one card that shows them. */
+const ConfirmationReplies = createContext<ReadonlyMap<number, string[]>>(new Map());
 
 // Baseboard board (owner, 2026-12-18: "these are employees we need full context on the card and in the conversation from
 // the ai agent"): Felix explains the customer's reply to a confirmation, and the card shows who, which cleaning (time,
 // team, address), the exact reply and the buttons to open the conversation or Confirmation Calls. Same data and link as
 // ConfirmationReplyCard, plus the customer profile lookup the SMS pages already use.
-function BoardConfirmationReply({ alert, timestamp, messageId }: { alert: ConfirmationReplyAlert; timestamp: number; messageId: number }) {
+function BoardConfirmationReply({ alert, timestamp, messageId, metadata }: { alert: ConfirmationReplyAlert; timestamp: number; messageId: number; metadata: string | null }) {
   const isCancellation = alert.intent === "cancellation";
   const openConversation = useContext(BoardConversationOpener);
   const covered = useContext(CoveredConfirmations).has(messageId);
+  // Owner-approved 2026-12-21: the board's own agent posts it, and one card holds every reply to the same confirmation.
+  const who = boardPoster(useContext(CurrentBoard), BOARD_PERSONAS.felix);
+  const allReplies = useContext(ConfirmationReplies).get(messageId) ?? null;
+  const claim = useBoardCardClaim(messageId, metadata);
   const phone = alert.phone ?? null;
   const profile = trpc.leadflowJobs.customerProfile.useQuery({ phone: phone ?? "" }, { enabled: Boolean(phone), staleTime: 60_000, refetchOnWindowFocus: false });
   const attachmentHost = alert.replyUrl ? (() => {
@@ -2857,18 +3152,35 @@ function BoardConfirmationReply({ alert, timestamp, messageId }: { alert: Confir
   if (covered) return <BoardDelivered person name={name} time={feedTime(timestamp)} line={alert.replyUrl ? `Sent a link · ${attachmentHost}` : alert.replyText} className="bb-delivered-team">
     {phone && openConversation && <button type="button" className="bb-feed-link" onClick={() => openConversation(phone, name)} aria-label={`Open and reply to ${name}`}><MessageSquare />View conversation and reply →</button>}
   </BoardDelivered>;
-  const line = confirmationIntro({ name, intent: alert.intent, replyText: alert.replyText, serviceDate: alert.serviceDate, isLink: Boolean(alert.replyUrl), now: timestamp });
-  return <BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(timestamp)} line={line}>
-    <div className="bb-feed-card">
-      <div className="bb-feed-title-row"><strong>Confirmation reply</strong><span className={`bb-feed-chip${isCancellation ? " is-attention" : ""}`}>{isCancellation ? "Cancellation request" : "Needs clarification"}</span></div>
-      <dl className="bb-feed-facts">
-        <dt>Customer</dt><dd>{[name, displayPhone(phone)].filter(Boolean).join(" · ")}</dd>
-        {(visit || alert.serviceDate) && <><dt>Cleaning</dt><dd>{visit ? visitLine(visit, timestamp) : visitDay(alert.serviceDate!, timestamp)}{visit?.address ? <small>{visit.address}</small> : null}</dd></>}
-        <dt>Reply</dt><dd>{alert.replyUrl ? <>Sent a link · {attachmentHost}</> : <q>{alert.replyText}</q>}</dd>
-      </dl>
-      {/* Owner, 2026-12-18: no Confirmation Calls link; buttons to act on it right here. */}
-      {phone && <div className="bb-feed-foot"><BoardCustomerButtons phone={phone} name={name} onText={openConversation} /></div>}
-    </div>
+  // Card redesign (owner-approved 2026-12-18): the approved text-card frame. What they replied in the grey box with the
+  // cleaning it's about under it (amber when they want to cancel), the conversation and profile links, Call, Claim / Mark done.
+  const first = cardFirstName(name) && !/^(customer|unknown)/i.test(name) ? cardFirstName(name) : null;
+  const done = Boolean(claim.state.doneBy);
+  const replyLine = (text: string) => /^https?:\/\/\S+$/i.test(text) ? `Sent a link · ${(() => { try { return new URL(text).hostname.replace(/^www\./, ""); } catch { return "external attachment"; } })()}` : text;
+  const repliesText = allReplies && allReplies.length > 1 ? allReplies.map((text) => `"${text}"`).join(", then ") : null;
+  const status = [repliesText ? `${first ?? "The customer"} sent ${allReplies!.length} replies to the confirmation: ${repliesText}.` : null,
+    confirmationIntro({ name, intent: alert.intent, replyText: alert.replyText, serviceDate: alert.serviceDate, isLink: Boolean(alert.replyUrl), now: timestamp }),
+    visit ? `The cleaning: ${visitLine(visit, timestamp)}${visit.address ? ` at ${visit.address}` : ""}.` : null].filter(Boolean).join(" ");
+  const slot = visit || alert.serviceDate ? <CardSlot visit slot={{ label: first ? `The cleaning ${first} means` : "The cleaning", tone: isCancellation ? "gone" : "plain",
+    day: visit ? visitDay(visit.date, timestamp) : visitDay(alert.serviceDate!, timestamp),
+    time: [visitClock(visit?.serviceDateTime), visit?.address?.trim() || null].filter(Boolean).join(" · ") || undefined,
+    team: [visit?.serviceName?.trim() || null, visit?.teamName?.trim() || null].filter(Boolean).join(" · ") || undefined }} /> : null;
+  return <BoardDelivered name={who.name} photo={who.photo} time={feedTime(timestamp)} line={<AgentLine messageId={messageId} agent={who.name} status={status} />}>
+    <BoardCard icon={<TextBubbleIcon />} title="Confirmation reply" label={`Confirmation reply from ${name}`}
+      tag={done ? undefined : isCancellation ? "Cancellation request" : "Needs clarification"} tagTone={isCancellation ? "warn" : "info"}>
+      <CardRows rows={[["From", [name, displayPhone(phone)].filter(Boolean).join(" · ")]]} />
+      <CardPanel label={`${first ?? "They"} replied`}>
+        {allReplies && allReplies.length > 1
+          ? allReplies.map((text, index) => <p key={index} className="bcd-quote">{replyLine(text)}</p>)
+          : <p className="bcd-quote">{alert.replyUrl ? <>Sent a link · {attachmentHost}</> : alert.replyText}</p>}
+        {!done && slot}
+        {phone && <div className="bcd-links">
+          {openConversation && <CardLink onClick={() => openConversation(phone, name)}>Open the conversation</CardLink>}
+          {!done && <CardLink href={customerProfileHref(phone)}>Customer profile</CardLink>}
+        </div>}
+      </CardPanel>
+      <ClaimFoot claim={claim} claimPrimary actions={phone ? <a className="bcd-btn is-secondary" href={telHref(phone)}>Call {first ?? "customer"}</a> : undefined} />
+    </BoardCard>
   </BoardDelivered>;
 }
 
@@ -2895,7 +3207,7 @@ function ThreadPanel({ thread, callerName, draft, pending, photoMap, onDraft, on
     const url = await upload(file, extras.threadMedia);
     if (url) extras.setThreadMedia((current) => [...current, url]);
   };
-  return <section className="ccc-live-thread-panel" aria-label="Command thread"><header><div><MessageSquare /><span><strong>Thread</strong><small>Command discussion</small></span></div><button type="button" aria-label="Close command thread" onClick={onClose}><X /></button></header><div className="ccc-live-thread-messages">{!thread?.parent ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading thread…</div> : <><LiveThreadEntry entry={thread.parent} mine={thread.parent.from === callerName} photo={photoMap[thread.parent.from] ?? null} root />{thread.replies.map((entry) => <LiveThreadEntry entry={entry} key={entry.id} mine={entry.from === callerName} photo={photoMap[entry.from] ?? null} />)}</>}</div><TypingLine typers={typers} /><footer className="ccc-live-dm-composer ccc-live-thread-composer">{mention.suggestions.length > 0 && <div className="ccc-live-mention-picker ccc-live-thread-mention-picker" role="listbox" aria-label="Mention a team member">{mention.suggestions.map((name) => <button type="button" role="option" aria-selected={false} key={name} onMouseDown={(event) => { event.preventDefault(); pickMention(name); }}>@{name}</button>)}</div>}{extras.threadMedia.length > 0 && <div className="ccc-live-attachments">{extras.threadMedia.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => extras.setThreadMedia((current) => current.filter((item) => item !== url))} />)}</div>}<button type="button" className="ccc-live-dm-attach" aria-label="Attach photo or file" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><textarea ref={textareaRef} value={draft} onChange={(event) => { onDraft(event.target.value); setCaret(event.target.selectionStart ?? event.target.value.length); typing.typed(); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (mention.suggestions.length) pickMention(mention.suggestions[0]); else send(); } }} placeholder="Reply in thread…" /><button type="button" aria-label="Send thread reply" disabled={(!draft.trim() && !extras.threadMedia.length) || pending} onClick={send}>{pending ? <Loader2 className="animate-spin" /> : <Send />}</button><input ref={fileRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void attach(file); }} /></footer></section>;
+  return <section className="ccc-live-thread-panel" aria-label="Command thread"><header><div><MessageSquare /><span><strong>Thread</strong><small>Command discussion</small></span></div><button type="button" aria-label="Close command thread" onClick={onClose}><X /></button></header><div className="ccc-live-thread-messages">{!thread?.parent ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading thread…</div> : <><LiveThreadEntry entry={thread.parent} mine={thread.parent.from === callerName} photo={aiPostPhoto(thread.parent) ?? photoMap[thread.parent.from] ?? null} root />{thread.replies.map((entry) => <LiveThreadEntry entry={entry} key={entry.id} mine={entry.from === callerName} photo={aiPostPhoto(entry) ?? photoMap[entry.from] ?? null} />)}</>}</div><TypingLine typers={typers.names} agents={typers.agents} photoFor={(name) => photoMap[name] ?? teammatePhoto(name)} /><footer className="ccc-live-dm-composer ccc-live-thread-composer">{mention.suggestions.length > 0 && <div className="ccc-live-mention-picker ccc-live-thread-mention-picker" role="listbox" aria-label="Mention a team member">{mention.suggestions.map((name) => <button type="button" role="option" aria-selected={false} key={name} onMouseDown={(event) => { event.preventDefault(); pickMention(name); }}>@{name}</button>)}</div>}{extras.threadMedia.length > 0 && <div className="ccc-live-attachments">{extras.threadMedia.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => extras.setThreadMedia((current) => current.filter((item) => item !== url))} />)}</div>}<button type="button" className="ccc-live-dm-attach" aria-label="Attach photo or file" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><textarea ref={textareaRef} value={draft} onChange={(event) => { onDraft(event.target.value); setCaret(event.target.selectionStart ?? event.target.value.length); typing.typed(); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (mention.suggestions.length) pickMention(mention.suggestions[0]); else send(); } }} placeholder="Reply in thread…" /><button type="button" aria-label="Send thread reply" disabled={(!draft.trim() && !extras.threadMedia.length) || pending} onClick={send}>{pending ? <Loader2 className="animate-spin" /> : <Send />}</button><input ref={fileRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void attach(file); }} /></footer></section>;
 }
 
 function SmsInboxRow({ conversation, onOpen }: { conversation: SmsInboxConversation; onOpen: () => void }) {
@@ -2904,7 +3216,7 @@ function SmsInboxRow({ conversation, onOpen }: { conversation: SmsInboxConversat
   const preview = conversation.aiSummary?.trim() || conversation.lastMessageText?.trim() || "No message preview available.";
   const time = timestamp && Date.now() - timestamp < 86_400_000 ? formatTime(timestamp) : timestamp ? dateLabel(timestamp) : "";
   return <button type="button" className="ccc-live-sms-row" onClick={onOpen}>
-    {conversation.personType === "team" ? <span className="ccc-live-sms-team-avatar"><Users /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}
+    {conversation.personType === "team" ? <span className="ccc-live-sms-team-avatar"><img src={customerPortraitFor(name)} alt={`Team portrait illustration for ${name}`} /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}
     <span className="ccc-live-sms-row-copy"><strong>{name}</strong><small>{preview}</small></span>
     <span className="ccc-live-sms-row-meta"><time>{time}</time><i className={conversation.hasUnanswered ? "is-unread" : ""} /></span>
   </button>;
@@ -2922,13 +3234,35 @@ function EmailInboxRow({ thread, onOpen }: { thread: EmailInboxThread; onOpen: (
   </button>;
 }
 
-function TeamSmsFeedMessage({ event, onOpen }: { event: TeamSmsStreamEvent; onOpen: () => void }) {
-  const { name, body, ts: timestamp } = event;
+/** English line under Spanish texts (owner-approved 2026-12-21): the English of an incoming Spanish text, shown under it.
+ *  Asks only when the text looks Spanish, so English texts cost nothing. Display only: nothing is saved or sent. */
+function SmsEnglishLine({ text }: { text: string | null | undefined }) {
+  const source = (text ?? "").trim().slice(0, SMS_TRANSLATE_MAX_CHARS);
+  const spanish = looksSpanish(source);
+  const translation = trpc.commandCenter.translateTextToEnglish.useQuery({ text: source || " " }, {
+    enabled: spanish, retry: false, throwOnError: false, refetchOnWindowFocus: false, staleTime: Infinity, gcTime: 60 * 60_000,
+  });
+  if (!spanish) return null;
+  if (translation.isLoading) return <span className="ccc-sms-english is-loading" aria-live="polite">Translating…</span>;
+  const english = translation.data?.english?.trim();
+  if (!english) return null;
+  return <span className="ccc-sms-english" lang="en"><b>English</b><span>{english}</span></span>;
+}
+
+function TeamSmsFeedMessage({ event, conversation, onOpen }: { event: TeamSmsStreamEvent; conversation?: SmsInboxConversation; onOpen: () => void }) {
+  const { body, ts: timestamp } = event;
+  // The team's own name (its cleaner profile), the same one the text list and the drawer show.
+  const name = conversation ? smsConversationName(conversation) : event.name;
   const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
-  if (boardLook) return <BoardDelivered person name={name} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team">
-    <button type="button" className="bb-feed-link" onClick={onOpen} aria-label={`Open and reply to ${name}`}><MessageSquare />View conversation and reply →</button>
+  // Team texts in Command Chat (owner-approved 2026-12-19, look A): the team's portrait, a "Text" tag, the text in a light
+  // blue bubble, the number it came from, and Reply, which opens the text drawer.
+  if (boardLook) return <BoardDelivered person name={name} photo={customerPortraitFor(name)} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team bb-team-text"
+    tag={<span className="bb-team-text-tag"><MessageSquare aria-hidden="true" />Text</span>}>
+    <SmsEnglishLine text={body} />
+    {conversation?.leadPhone && <small className="bb-team-text-from">From {displayPhone(conversation.leadPhone)}</small>}
+    <div><button type="button" className="bb-feed-button bb-team-text-reply" onClick={onOpen} aria-label={`Reply to ${name}`}><Reply aria-hidden="true" />Reply</button></div>
   </BoardDelivered>;
-  return <article className="ccc-group-message ccc-group-message-team ccc-group-message-left ccc-live-team-sms-message"><span className="ccc-group-avatar ccc-group-avatar-team"><Users /></span><div><div className="ccc-message-meta"><strong>{name}</strong><time>{formatTime(timestamp)}</time></div><button type="button" className="ccc-live-team-sms-card" onClick={onOpen} aria-label={`Open and reply to ${name}`}><p>{renderMessageBody(body)}</p><span className="ccc-live-team-reply-hint"><MessageSquare />Reply</span></button><div className="ccc-live-team-sms-reactions" aria-label="Team message reactions"><span><Heart fill="currentColor" /> <b>3</b></span><span><Users /></span></div></div></article>;
+  return <article className="ccc-group-message ccc-group-message-team ccc-group-message-left ccc-live-team-sms-message"><span className="ccc-group-avatar ccc-group-avatar-team"><Users /></span><div><div className="ccc-message-meta"><strong>{name}</strong><time>{formatTime(timestamp)}</time></div><button type="button" className="ccc-live-team-sms-card" onClick={onOpen} aria-label={`Open and reply to ${name}`}><p>{renderMessageBody(body)}</p><SmsEnglishLine text={body} /><span className="ccc-live-team-reply-hint"><MessageSquare />Reply</span></button><div className="ccc-live-team-sms-reactions" aria-label="Team message reactions"><span><Heart fill="currentColor" /> <b>3</b></span><span><Users /></span></div></div></article>;
 }
 
 /** A normal person-written message (not a notice, task card, call card or confirmation), so it can be grouped. */
@@ -2940,8 +3274,22 @@ function isPlainChatMessage(message: ChannelMessage) {
     && !callHandoffFromMessage(message);
 }
 
-const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, renderRoute, renderLeadMoment, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, dayDividers = false, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
+/** Boards: the shape of a few cards (picture, name line, two text lines) while the first cards load, in place of a spinner. */
+function BoardLoadingCards() {
+  return (
+    <div className="bb-feedskeleton" role="status" aria-busy="true">
+      <span className="sr-only">Loading channel…</span>
+      {[0, 1, 2, 3].map((index) => (
+        <div className="bb-skelcard" key={index} aria-hidden="true"><span className="bb-skelface" /><span className="bb-skellines"><i /><i /><i /></span></div>
+      ))}
+    </div>
+  );
+}
+
+const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, renderRoute, renderLeadMoment, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, dayDividers = false, loadingCards = false, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
   messagesLoading: boolean;
+  /** Baseboard boards only (smooth boards, owner-approved 2026-12-20): grey card outlines while the first cards load. */
+  loadingCards?: boolean;
   /** Baseboard boards only: routing controls under a conversation's newest item. */
   renderRoute?: (entry: CommandTimelineEntry) => ReactNode;
   /** Baseboard Sales board only: a lead waiting on us, as a card from the board's AI lead. */
@@ -2965,6 +3313,7 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
   onReaction: (messageId: number, emoji: string) => void;
   onOpenSmsConversation: (conversation: SmsInboxConversation) => void;
 }) {
+  if (messagesLoading && loadingCards) return <BoardLoadingCards />;
   if (messagesLoading) return <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading channel…</div>;
   if (timeline.length === 0) return <div className="ccc-live-empty"><MessageSquare />No messages match this view.</div>;
   // Command Chat polish (owner-approved 2026-12-12): back-to-back messages from one person within 5 minutes share one name and photo.
@@ -2977,13 +3326,17 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
     if (entry.message.id === unreadAnchorId || seenBy?.messageId === previous.message.id) continue;
     if (superAlertMessageIdSet.has(previous.message.id) || superAlertMessageIdSet.has(entry.message.id)) continue;
     if (!isPlainChatMessage(previous.message) || !isPlainChatMessage(entry.message)) continue;
+    // A teammate's call result always shows their name and picture (owner, 2026-12-19: "their regular message format with the picture").
+    if (agentCallFromMetadata(entry.message.metadata)) continue;
+    // So does every other post by an AI agent (owner, 2026-12-19: "any postings by agents has their picture"; .claude/skills/agent-posts).
+    if (aiPostPhoto(entry.message)) continue;
     if (groupsWithPrevious(previous.message, entry.message)) groupedIds.add(entry.message.id);
   }
   const now = Date.now();
   const dividerIds = new Set<string>();
   if (dayDividers) timeline.forEach((entry, index) => { if (index === 0 || easternDay(timeline[index - 1].ts) !== easternDay(entry.ts)) dividerIds.add(String(entry.id)); });
   const dayDivider = (entry: CommandTimelineEntry) => dividerIds.has(String(entry.id)) ? <div className="ccc-day-divider bb-board-day"><span>{boardDayLabel(entry.ts, now)}</span></div> : null;
-  return <>{timeline.map((entry) => <Fragment key={entry.id}>{dayDivider(entry)}{entry.kind === "lead-moment" ? <Fragment key={entry.id}>{renderLeadMoment?.(entry.moment, entry.ts)}</Fragment> : entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}{renderRoute?.(entry)}</Fragment> : <Fragment key={entry.id}><TeamSmsFeedMessage event={entry.event} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />{renderRoute?.(entry)}</Fragment>}</Fragment>)}</>;
+  return <>{timeline.map((entry) => <Fragment key={entry.id}>{dayDivider(entry)}{entry.kind === "lead-moment" ? <Fragment key={entry.id}>{renderLeadMoment?.(entry.moment, entry.ts)}</Fragment> : entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}{renderRoute?.(entry)}</Fragment> : <Fragment key={entry.id}><TeamSmsFeedMessage event={entry.event} conversation={teamSmsConversations.get(entry.event.sessionId)} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />{renderRoute?.(entry)}</Fragment>}</Fragment>)}</>;
 });
 
 
@@ -3051,11 +3404,15 @@ function AwayStatusControl({
   </div>;
 }
 
+const NO_AI_TEAM: readonly AiTeammate[] = [];
+
 const CommandComposer = memo(function CommandComposer({
   channelKey = "command",
   placeholder = "Message the command channel…",
   authorName,
   mentionNames,
+  aiTeam = [],
+  mentionRequest = null,
   photoMap,
   replyTarget,
   onClearReplyTarget,
@@ -3068,6 +3425,10 @@ const CommandComposer = memo(function CommandComposer({
   placeholder?: string;
   authorName: string;
   mentionNames: string[];
+  /** AI teammates that can be tagged here, listed first (owner, 2026-12-19: Maya on Command Chat). */
+  aiTeam?: readonly AiTeammate[];
+  /** Clicking an AI teammate's face at the top puts "@Name " in this box. */
+  mentionRequest?: { name: string; at: number } | null;
   photoMap: Record<string, string | null>;
   replyTarget: QuoteReplyTarget | null;
   onClearReplyTarget: (messageId?: number) => void;
@@ -3090,10 +3451,12 @@ const CommandComposer = memo(function CommandComposer({
   const streamRef = useRef<MediaStream | null>(null);
   const previousReplyTargetIdRef = useRef<number | null>(null);
   const autoReplyMentionRef = useRef<{ replyId: number; prefix: string } | null>(null);
-  const mentionSuggestions = useMemo(
-    () => mentionQuery === null ? [] : mentionNames.filter((name) => name.toLowerCase().startsWith(mentionQuery.toLowerCase())),
-    [mentionNames, mentionQuery],
+  // AI teammates first, then the team (owner-approved demo, 2026-12-19). Without AI teammates the list is as before.
+  const mentionGroups = useMemo(
+    () => mentionQuery === null ? { ai: [], team: [], all: [] } : mentionOptions(mentionQuery, mentionNames, aiTeam),
+    [aiTeam, mentionNames, mentionQuery],
   );
+  const mentionSuggestions = mentionGroups.all;
   const uploadPhoto = trpc.opsChat.uploadOpsPhoto.useMutation({ onError: () => onNotice("Photo upload failed. Please try again.") });
   // Command Chat part 2 (owner-approved 2026-12-12): files next to photos, and "Typing…" for the others.
   const uploadFile = trpc.opsChat.uploadChatFile.useMutation({ onError: (error) => onNotice(error.message || "File upload failed. Please try again.") });
@@ -3142,6 +3505,19 @@ const CommandComposer = memo(function CommandComposer({
     autoReplyMentionRef.current = null;
     onClearReplyTarget(target?.id);
   }, [onClearReplyTarget, replyTarget]);
+
+  useEffect(() => {
+    if (!mentionRequest) return;
+    const prefix = `@${mentionRequest.name} `;
+    setDraft((value) => value.startsWith(prefix) ? value : `${prefix}${value}`);
+    setMentionQuery(null);
+    requestAnimationFrame(() => {
+      const box = composerRef.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+    });
+  }, [mentionRequest]);
 
   const selectMention = useCallback((name: string) => {
     const selectionEnd = composerRef.current?.selectionStart ?? draft.length;
@@ -3278,7 +3654,17 @@ const CommandComposer = memo(function CommandComposer({
   }, [onNotice, recording, transcribeVoice]);
 
   return <div className="ccc-composer">
-    {mentionQuery !== null && mentionSuggestions.length > 0 && <div className="ccc-live-mention-picker" role="listbox" aria-label="Mention a team member">{mentionSuggestions.map((name, index) => <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? "active" : ""} key={name} onMouseDown={(event) => { event.preventDefault(); selectMention(name); }}><Avatar name={name} photoUrl={photoMap[name] ?? null} /><span>{name}</span><small>@{name}</small></button>)}</div>}
+    {mentionQuery !== null && mentionSuggestions.length > 0 && (boardLook
+      // Baseboard boards (owner-approved demo, 2026-12-19): a light card that matches the board, AI team first with their
+      // job on the right, then the team; the selected row is soft green.
+      ? <div className="ccc-live-mention-picker bb-mention-picker" role="listbox" aria-label="Tag someone">
+        {mentionGroups.ai.length > 0 && <div className="bb-mention-group">AI team</div>}
+        {mentionGroups.ai.map((member, index) => <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? "active" : ""} key={`ai-${member.name}`} onMouseDown={(event) => { event.preventDefault(); selectMention(member.name); }}><span className="bb-mention-avatar is-ai"><img src={member.photo} alt="" /><i><AiSpark /></i></span><span>{member.name}</span><small>{member.role}</small></button>)}
+        {mentionGroups.team.length > 0 && <div className="bb-mention-group">Team</div>}
+        {mentionGroups.team.map((name, teamIndex) => { const index = mentionGroups.ai.length + teamIndex; return <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? "active" : ""} key={name} onMouseDown={(event) => { event.preventDefault(); selectMention(name); }}><Avatar name={name} photoUrl={photoMap[name] ?? null} className="bb-mention-avatar" /><span>{name}</span><small>@{name}</small></button>; })}
+        <div className="bb-mention-keys" aria-hidden="true"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> tag</span><span><kbd>Esc</kbd> close</span></div>
+      </div>
+      : <div className="ccc-live-mention-picker" role="listbox" aria-label="Mention a team member">{mentionSuggestions.map((name, index) => <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? "active" : ""} key={name} onMouseDown={(event) => { event.preventDefault(); selectMention(name); }}><Avatar name={name} photoUrl={photoMap[name] ?? null} /><span>{name}</span><small>@{name}</small></button>)}</div>)}
     <div className="ccc-live-composer-body">
       {replyTarget && (boardLook
         // Baseboard boards (owner, 2026-12-18: "maybe it could be a picture of krystle ... make it cool"): a light card with
@@ -3286,7 +3672,7 @@ const CommandComposer = memo(function CommandComposer({
         ? <div className="ccc-live-reply-preview is-board"><span className="ccc-live-reply-photo">{photoMap[replyTarget.author] ? <img src={photoMap[replyTarget.author]!} alt="" /> : initials(replyTarget.author)}</span><div><strong><small>Replying to</small> {replyTarget.author}</strong><p>{replyTarget.body}</p></div><button type="button" onClick={cancelReply} aria-label="Cancel quoted reply"><X /></button></div>
         : <div className="ccc-live-reply-preview"><span><MessageSquare /></span><div><strong>Replying to @{replyTarget.author}</strong><p>{replyTarget.body}</p></div><button type="button" onClick={cancelReply} aria-label="Cancel quoted reply"><X /></button></div>)}
       {attachmentUrls.length > 0 && <div className="ccc-live-attachments">{attachmentUrls.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => setAttachmentUrls((urls) => urls.filter((item) => item !== url))} />)}</div>}
-      <textarea ref={composerRef} value={draft} onChange={(event) => updateMentionQuery(event.target.value, event.target.selectionStart ?? event.target.value.length)} onKeyDown={(event) => { if (mentionQuery !== null && mentionSuggestions.length > 0) { if (event.key === "ArrowDown") { event.preventDefault(); setMentionIndex((index) => Math.min(index + 1, mentionSuggestions.length - 1)); return; } if (event.key === "ArrowUp") { event.preventDefault(); setMentionIndex((index) => Math.max(index - 1, 0)); return; } if (event.key === "Tab") { event.preventDefault(); selectMention(mentionSuggestions[mentionIndex]); return; } if (event.key === "Escape") { event.preventDefault(); setMentionQuery(null); return; } } if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); setMentionQuery(null); submitMessage(); } }} placeholder={recording ? "Recording voice note…" : placeholder} />
+      <textarea ref={composerRef} value={draft} onChange={(event) => updateMentionQuery(event.target.value, event.target.selectionStart ?? event.target.value.length)} onKeyDown={(event) => { if (mentionQuery !== null && mentionSuggestions.length > 0) { if (event.key === "ArrowDown") { event.preventDefault(); setMentionIndex((index) => Math.min(index + 1, mentionSuggestions.length - 1)); return; } if (event.key === "ArrowUp") { event.preventDefault(); setMentionIndex((index) => Math.max(index - 1, 0)); return; } if (event.key === "Tab" || (boardLook && event.key === "Enter" && !event.shiftKey)) { event.preventDefault(); selectMention(mentionSuggestions[mentionIndex]); return; } if (event.key === "Escape") { event.preventDefault(); setMentionQuery(null); return; } } if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); setMentionQuery(null); submitMessage(); } }} placeholder={recording ? "Recording voice note…" : placeholder} />
       <div className="ccc-composer-tools"><span><button type="button" aria-label="Attach photo or file" disabled={uploadPhoto.isPending || uploadFile.isPending} onClick={() => fileInputRef.current?.click()}>{uploadPhoto.isPending || uploadFile.isPending ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><button type="button" aria-label={recording ? "Stop voice recording" : "Record voice note"} disabled={transcribeVoice.isPending} onClick={() => void toggleRecording()}>{recording ? <span className="ccc-live-recording" /> : transcribeVoice.isPending ? <Loader2 className="animate-spin" /> : <Mic />}</button><button type="button" aria-label="Add check mark" onClick={() => setDraft((value) => `${value}${value ? " " : ""}✅`)}><Check /></button></span><button type="button" className="ccc-send" disabled={sendMessage.isPending || (!draft.trim() && !attachmentUrls.length)} onClick={submitMessage}>{sendMessage.isPending ? <Loader2 className="animate-spin" /> : <Send />}Send</button></div>
     </div>
     <input ref={fileInputRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => void stageImage(event)} />
@@ -3795,7 +4181,6 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
   })), Date.now()), [displayMessages, callerName]);
   const [summaryOpen, setSummaryOpen] = useState(false);
   // Long texts (Thumbtack intros, pasted notices) fold to four lines on the light look; words unchanged.
-  const [expandedSms, setExpandedSms] = useState<Record<string, boolean>>({});
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   useEffect(() => {
     const list = messageListRef.current;
@@ -3824,14 +4209,12 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
       const senderPhotoUrl = automaticSender ? null : photoMap[senderName] ?? (senderName === callerName ? callerPhotoUrl : null);
       const attachments = smsMessageMedia(message);
       const group = smsGroups[index];
-      const messageKey = `${message.ts ?? index}-${message.content}`;
-      const longText = isLongSms(message.content);
-      return <Fragment key={`${message.ts ?? index}-${message.content}`}>{group?.day && <div className="ccc-live-sms-day" role="separator">{group.day}</div>}<article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}${outgoing && (automaticSender || senderName === "Instinct") ? " is-ai" : ""}${group?.start === false ? "" : " is-group-start"}${group?.end === false ? "" : " is-group-end"}${longText ? ` is-long${expandedSms[messageKey] ? " is-open" : ""}` : ""}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}{longText && <button type="button" className="ccc-live-sms-more" aria-expanded={Boolean(expandedSms[messageKey])} onClick={() => setExpandedSms((current) => ({ ...current, [messageKey]: !current[messageKey] }))}>{expandedSms[messageKey] ? "Show less" : "Show full message"}</button>}{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}{group && group.end && !group.start && message.ts ? <time className="ccc-live-sms-time">{formatTime(message.ts)}</time> : null}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
+      return <Fragment key={`${message.ts ?? index}-${message.content}`}>{group?.day && <div className="ccc-live-sms-day" role="separator">{group.day}</div>}<article className={`ccc-live-sms-message ${outgoing ? "is-outgoing" : ""}${outgoing && (automaticSender || senderName === "Instinct") ? " is-ai" : ""}${group?.start === false ? "" : " is-group-start"}${group?.end === false ? "" : " is-group-end"}`} key={`${message.ts ?? index}-${message.content}`}><small>{outgoing ? <span className="ccc-live-sms-outbound-sender"><Avatar name={automaticSender ? "Claude AI" : senderName} photoUrl={senderPhotoUrl} className="ccc-live-sms-outbound-avatar" />{senderLabel}</span> : conversation.personType === "team" ? name : "Customer"}{message.ts ? ` · ${formatTime(message.ts)}` : ""}</small>{(message.content?.trim() || attachments.length === 0) && <p>{renderMessageBody(message.content)}</p>}<SmsEnglishLine text={message.content} />{attachments.length > 0 && <SmsMessageMedia urls={attachments} onOpenPhoto={setSmsPhotoViewer} />}{group && group.end && !group.start && message.ts ? <time className="ccc-live-sms-time">{formatTime(message.ts)}</time> : null}</article>{smsTaskAnchors[index] && afterMessage(smsTaskAnchors[index]!)}</Fragment>;
     })}</ClaudeSmsConversationTasks></div>
   ), [conversation.id, conversation.personType, displayMessages, displayHistoryLoading, displayHistoryError, thumbtackHistorySessionId,
-    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups, expandedSms]);
+    callerName, callerPhotoUrl, photoMap, name, smsTaskAnchors, smsGroups]);
   return <div className="ccc-live-sms-backdrop" onMouseDown={onClose}><aside className="ccc-live-sms-drawer" onMouseDown={(event) => event.stopPropagation()}>
-    <header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team"><Users /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}<span><strong>{name}{!isTeamConversation && <em className="ccc-live-sms-drawer-source">{lead?.sourceLabel || displayLeadSource(conversation.leadSource)}</em>}</strong><small>{isTeamConversation ? "Team text conversation" : conversation.leadPhone ? <button type="button" className="ccc-live-sms-copy" title="Copy number" onClick={() => copyCustomerPhone(conversation.leadPhone!)}>{conversation.leadPhone}</button> : "Text conversation"}</small>{todayVisit && todayLine && <small className={`ccc-live-sms-drawer-today ${teamRouteStatusClass(todayVisit.jobStatus)}`} aria-label={`Today's cleaning: ${todayLine}`} title={todayLine}><TeamRouteStatusIcon status={todayVisit.jobStatus} />{todayLine}</small>}</span></div><div className="ccc-live-sms-drawer-header-actions">{!isTeamConversation && <button type="button" className="ccc-live-sms-drawer-quote" aria-label={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} title={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} aria-busy={prepareQuoteAssistant.isPending} onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}>{prepareQuoteAssistant.isPending ? <Loader2 className="animate-spin" /> : <CircleDollarSign />}<span className="ccc-live-sms-drawer-btn-label">Quote</span></button>}{!isTeamConversation && lead && <button type="button" className="ccc-live-sms-drawer-detail" aria-label={`View lead details for ${name}`} title="View lead details" onClick={() => onOpenLeadDetails(lead)}><Eye /><span className="ccc-live-sms-drawer-btn-label">Lead</span></button>}<button type="button" aria-label="Close text conversation" onClick={onClose}><X /></button></div></header>
+    <header><div>{isTeamConversation ? <span className="ccc-live-sms-drawer-team"><img src={customerPortraitFor(name)} alt={`Team portrait illustration for ${name}`} /></span> : <img src={customerPortraitFor(name)} alt={`Client portrait illustration for ${name}`} />}<span><strong>{name}{!isTeamConversation && <em className="ccc-live-sms-drawer-source">{lead?.sourceLabel || displayLeadSource(conversation.leadSource)}</em>}</strong><small>{isTeamConversation ? "Team text conversation" : conversation.leadPhone ? <button type="button" className="ccc-live-sms-copy" title="Copy number" onClick={() => copyCustomerPhone(conversation.leadPhone!)}>{conversation.leadPhone}</button> : "Text conversation"}</small>{todayVisit && todayLine && <small className={`ccc-live-sms-drawer-today ${teamRouteStatusClass(todayVisit.jobStatus)}`} aria-label={`Today's cleaning: ${todayLine}`} title={todayLine}><TeamRouteStatusIcon status={todayVisit.jobStatus} />{todayLine}</small>}</span></div><div className="ccc-live-sms-drawer-header-actions">{!isTeamConversation && <button type="button" className="ccc-live-sms-drawer-quote" aria-label={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} title={prepareQuoteAssistant.isPending ? "Reading lead details…" : "Create quote with AI"} aria-busy={prepareQuoteAssistant.isPending} onClick={openQuoteAssistant} disabled={prepareQuoteAssistant.isPending}>{prepareQuoteAssistant.isPending ? <Loader2 className="animate-spin" /> : <CircleDollarSign />}<span className="ccc-live-sms-drawer-btn-label">Quote</span></button>}{!isTeamConversation && lead && <button type="button" className="ccc-live-sms-drawer-detail" aria-label={`View lead details for ${name}`} title="View lead details" onClick={() => onOpenLeadDetails(lead)}><Eye /><span className="ccc-live-sms-drawer-btn-label">Lead</span></button>}<button type="button" aria-label="Close text conversation" onClick={onClose}><X /></button></div></header>
     {/* What Instinct knows (owner, 2026-12-01): the AI's own booking information for this customer, read-only. */}
     {!isTeamConversation && conversation.id > 0 && <InstinctCustomerCard sessionId={conversation.id} />}
     {isTeamConversation && activeScheduleTeam && <section className="ccc-live-sms-team-schedule" aria-label={`${activeScheduleTeam.name} schedule for today`}><header><span><CalendarClock />Today&apos;s schedule</span><b>{teamRoute.length} {teamRoute.length === 1 ? "stop" : "stops"}</b></header>{teamRoute.length ? <ol>{teamRoute.slice(0, 4).map((job) => { const etaLabel = teamRouteEtaLabel(job.jobStatus, job.etaTimestamp); return <li key={job.id}><time>{scheduleTimeLabel(job.serviceDateTime)}</time><strong>{job.customerName || "Customer"}</strong><span className={`ccc-live-sms-job-status ${teamRouteStatusClass(job.jobStatus)}`}><TeamRouteStatusIcon status={job.jobStatus} /><b>{teamRouteStatusLabel(job.jobStatus)}</b>{etaLabel && <small>{etaLabel}</small>}</span></li>; })}</ol> : <p>No scheduled stops today.</p>}{teamRoute.length > 4 && <a href="/admin/schedule">View all {teamRoute.length} stops <ChevronRight /></a>}</section>}

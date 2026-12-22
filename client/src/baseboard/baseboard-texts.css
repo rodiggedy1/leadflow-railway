@@ -1,20 +1,27 @@
-/* Texts search bar in the boards' top bar (owner-approved 2026-12-22, "Approve search bar"). Every rule is under .bb-root.
-   The bar is the first item of the top bar (.bb-utility, a flex row aligned right); its margin pushes the icons right. */
-.bb-root .bb-textsearch { position: relative; z-index: 40; flex: 0 1 380px; min-width: 0; margin-right: auto; }
-.bb-root .bb-textsearch-field { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 12px; border: 1px solid var(--bb-border); border-radius: 10px; background: var(--bb-card); color: var(--bb-text); cursor: text; transition: border-color .15s ease, box-shadow .15s ease; }
-.bb-root .bb-textsearch-field:focus-within { border-color: var(--bb-green-light); box-shadow: 0 0 0 3px rgba(49, 90, 73, .12); }
+/* The top bar's one search (owner-approved 2026-12-22: "Approve search bar", then the command bar, "Build option B").
+   Every rule is under .bb-root. The search is the middle column of the top bar (.bb-utility). */
+.bb-root .bb-textsearch { position: relative; z-index: 40; width: 100%; min-width: 0; }
+.bb-root .bb-textsearch-field { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px 0 15px; border: 1px solid transparent; border-radius: 999px; background: #ecece8; color: var(--bb-text); cursor: text; transition: border-color .15s ease, box-shadow .15s ease; }
+.bb-root .bb-textsearch-field:focus-within { background: var(--bb-card); border-color: var(--bb-green-light); box-shadow: 0 0 0 3px rgba(49, 90, 73, .12); }
 .bb-root .bb-textsearch-field > svg { flex: 0 0 auto; width: 16px; height: 16px; color: var(--bb-faint); }
 .bb-root .bb-textsearch-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--bb-text-strong); font: inherit; font-size: 13.5px; }
-.bb-root .bb-textsearch-field input::placeholder { color: var(--bb-faint); }
+.bb-root .bb-textsearch-field input::placeholder { color: #7c7c77; }
+.bb-root .bb-textsearch-kbd { flex: 0 0 auto; padding: 3px 6px; border: 1px solid #dcdcd7; border-bottom-width: 2px; border-radius: 6px; background: #ffffff; color: #6b6b66; font: inherit; font-size: 11px; font-weight: 600; line-height: 1; }
 .bb-root .bb-textsearch-clear { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--bb-faint); cursor: pointer; }
 .bb-root .bb-textsearch-clear:hover { background: var(--bb-hover); color: var(--bb-text); }
 .bb-root .bb-textsearch-clear svg { width: 14px; height: 14px; }
 
-.bb-root .bb-textsearch-drop { position: absolute; top: 42px; left: 0; width: min(520px, calc(100vw - 40px)); max-height: min(560px, calc(100vh - 90px)); overflow-y: auto; overscroll-behavior: contain; padding: 6px; border: 1px solid var(--bb-border); border-radius: 14px; background: var(--bb-card); box-shadow: 0 18px 50px rgba(20, 30, 25, .16); animation: bb-textsearch-in .14s ease-out; }
+.bb-root .bb-textsearch-drop { position: absolute; top: 44px; left: 0; width: max(100%, min(460px, calc(100vw - 40px))); max-height: min(560px, calc(100vh - 90px)); overflow-y: auto; overscroll-behavior: contain; padding: 6px; border: 1px solid var(--bb-border); border-radius: 14px; background: var(--bb-card); box-shadow: 0 18px 50px rgba(20, 30, 25, .16); animation: bb-textsearch-in .14s ease-out; }
 @keyframes bb-textsearch-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .bb-root .bb-textsearch-group { margin: 0; padding: 10px 12px 4px; color: var(--bb-label); font-size: 12px; font-weight: 600; }
 .bb-root .bb-textsearch-row { display: flex; align-items: flex-start; gap: 11px; width: 100%; padding: 9px 12px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .bb-root .bb-textsearch-row.is-active { background: var(--bb-hover); }
+.bb-root a.bb-textsearch-row { text-decoration: none; }
+.bb-root .bb-textsearch-row.is-compact { align-items: center; padding-top: 7px; padding-bottom: 7px; }
+.bb-root .bb-textsearch-icon { display: grid; flex: 0 0 auto; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: #f0f0ec; color: #5d605a; }
+.bb-root .bb-textsearch-icon svg { width: 16px; height: 16px; }
+.bb-root .bb-textsearch-row.is-compact .bb-textsearch-copy > strong { overflow: hidden; color: var(--bb-text-strong); font-size: 14px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.bb-root .bb-textsearch-kind { flex: 0 0 auto; color: var(--bb-faint); font-size: 12px; }
 .bb-root .bb-textsearch-face { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%; object-fit: cover; background: var(--bb-track); }
 .bb-root .bb-textsearch-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .bb-root .bb-textsearch-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -32,7 +39,14 @@
 .bb-root .bb-textsearch-foot { margin: 6px 0 0; padding: 8px 12px 4px; border-top: 1px solid var(--bb-divider); color: var(--bb-faint); font-size: 12px; }
 
 @media (max-width: 720px) {
-  .bb-root .bb-textsearch { flex: 1 1 auto; }
+  /* Phone: a round search button; tapping it opens the search across the top of the screen. */
+  .bb-root .bb-textsearch { flex: 0 0 32px; width: 32px; }
+  .bb-root .bb-textsearch-field { justify-content: center; width: 32px; height: 32px; padding: 0; }
+  .bb-root .bb-textsearch-field input { flex: 0 0 0; width: 0; }
+  .bb-root .bb-textsearch.is-open .bb-textsearch-field { position: fixed; z-index: 80; top: 6px; right: 10px; left: 10px; width: auto; height: 36px; justify-content: flex-start; padding: 0 8px 0 15px; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); }
+  .bb-root .bb-textsearch.is-open .bb-textsearch-field input { flex: 1 1 auto; width: auto; }
+  .bb-root .bb-textsearch-kbd { display: none; }
+  .bb-root .bb-textsearch-drop { position: fixed; top: 54px; right: 10px; left: 10px; width: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bb-root .bb-textsearch-drop { animation: none; }

@@ -23,6 +23,11 @@ type Send = (input: { to: string; content: string; fromNumberId?: string }) => P
 export interface AutopilotDeps extends Partial<TeamNoticeDeps> {
   readSetting?(key: string): Promise<string>;
   sendSms?: Send;
+  /** false: no confirmation text to the customer (Maya, unless the team asked her to text them; owner 2026-12-19).
+   * Left out (Instinct): the confirmation is sent as before. */
+  textCustomer?: boolean;
+  /** The name the customer confirmation shows under in the conversation (default LeadFlow AI; Maya's own: "Maya"). */
+  senderName?: string;
 }
 export type AutopilotResult = "off" | Autopilot["outcome"];
 type SmsTask = Extract<CustomerTask, { sessionId: number }>;
@@ -143,6 +148,7 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // 5. Confirm with the customer (the existing confirmation steps; approved wording). Book again: the usual booking
   // confirmation text already goes to the customer when the booking is made (no second text).
   if (bookAgain) done.push("The customer gets the usual booking confirmation text.");
+  else if (deps.textCustomer === false) done.push("The customer was not texted (not asked to). The confirmation can still be sent from the card.");
   else {
     const confirmation = await confirmCustomer(db, taskId, current, task as CustomerTask & { customerPhone: string }, deps);
     if (confirmation.state === "sent") done.push(`Confirmation sent to the customer: “${confirmation.text}”`);
@@ -257,7 +263,7 @@ async function confirmCustomer(db: BookingActionDb, taskId: number, record: Book
   }
   if (begun.sessionId) try {
     const now = Date.now();
-    const entry = { role: "assistant", content: begun.text, ts: now, senderName: AI.name, ...(result.messageId ? { opMsgId: result.messageId } : {}),
+    const entry = { role: "assistant", content: begun.text, ts: now, senderName: deps.senderName ?? AI.name, ...(result.messageId ? { opMsgId: result.messageId } : {}),
       ...(fromNumberId ? { fromNumberId, receivingPhoneNumberId: fromNumberId } : {}), to: [task.customerPhone] };
     await db.execute(sql`UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(${JSON.stringify(entry)} AS JSON)),
       lastMessageText = ${begun.text.slice(0, 255)}, lastMessageTs = ${now}, lastMessageRole = 'assistant', messageCount = messageCount + 1 WHERE id = ${begun.sessionId}`);

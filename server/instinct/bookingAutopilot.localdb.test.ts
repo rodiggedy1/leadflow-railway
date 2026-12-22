@@ -204,6 +204,27 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect((await jobOf(c3.next)).customerNotes).toContain("Please use the side door.");
   });
 
+  it("INSTRUCTIONS with textCustomer false (Maya, not asked to text): saved, verified, team texted; the customer is NOT texted", async () => {
+    const quote = "please use the side door";
+    const c = await customer({ nextInDays: 0 });
+    const a = await request(c, `From now on ${quote}.`, { type: "update_instructions", ...base(c.nextDate, quote), scope: "visit", instructions: "Please use the side door." });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, a.id, { ...f.deps, textCustomer: false })).toBe("resolved");
+    expect(f.texts.map(t => t.to)).toEqual(["+13025550901"]); // the team only
+    expect((await jobOf(c.next)).customerNotes).toContain("Please use the side door.");
+    const record = (await view(a.id)).record;
+    expect(record.autopilot!.done.join(" ")).toContain("The customer was not texted (not asked to).");
+    expect(record.confirmation?.status).toBe("ready"); // staff can still send it from the card
+  });
+  it("Maya told to text the customer: the confirmation goes out and shows in the conversation from Maya", async () => {
+    const quote = "please use the side door";
+    const c = await customer({ nextInDays: 0 });
+    const a = await request(c, `From now on ${quote}.`, { type: "update_instructions", ...base(c.nextDate, quote), scope: "visit", instructions: "Please use the side door." });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, a.id, { ...f.deps, textCustomer: true, senderName: "Maya" })).toBe("resolved");
+    expect(f.texts.map(t => t.to)).toEqual(["+13025550901", c.phone]);
+    expect((await historyOf(a.sessionId)).at(-1)).toMatchObject({ role: "assistant", senderName: "Maya", content: f.texts[1].content });
+  });
   it("INSTRUCTIONS while the team is on the way or already working (owner, 2026-12-05: never a requirement): saved, team texted, customer confirmed", async () => {
     for (const [jobStatus, started] of [["on_the_way", false], ["in_progress", true]] as const) {
       const quote = "Code is 0404. The team can park in the rear and go through the back door.";

@@ -10,6 +10,7 @@
 .ccc-lead-followup.is-replied .ccc-lead-followup-line strong,.ccc-lead-followup.is-missed_call .ccc-lead-followup-line strong{color:#ff9a9a}
 .ccc-lead-followup-line time{font-weight:600;color:inherit}
 .ccc-lead-followup-dots{display:inline-flex;gap:3px;flex:none}
+.ccc-lead-followup-count{display:none}
 .ccc-lead-followup-dots i{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.16)}
 .ccc-lead-followup-dots i.is-made{background:#7fd3a0}
 .ccc-lead-followup-last{margin:0;color:#a5a5ae;overflow-wrap:anywhere}

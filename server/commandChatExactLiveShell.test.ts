@@ -126,11 +126,12 @@ describe("Command Chat exact live shell", () => {
     expect(page).toContain('onClose={() => setMadisonOpen(false)}');
     expect(page).toContain('            dark\n');
     expect(page).toContain('background: "#17191f",');
-    expect(page).toContain('src="/madison-avatar.jpg"');
-    expect(page).toContain('title="Ask Madison"');
-    expect(page).toContain('aria-label="Open Madison"');
+    // Owner request (2026-12-21): the floating "Ask Madison" button is removed from Command Chat.
+    expect(page).not.toContain('src="/madison-avatar.jpg"');
+    expect(page).not.toContain('title="Ask Madison"');
+    expect(page).not.toContain('aria-label="Open Madison"');
+    expect(page).not.toContain('setMadisonOpen(o => !o)');
     expect(page).toContain('width: 380,');
-    expect(page).toContain('width: 52,');
     const concierge = read("client/src/components/AiConcierge.tsx");
     expect(concierge).toContain('compact, dark, onSwitchToCSSession');
     expect(concierge).toContain('madison-compact-dark');
@@ -280,7 +281,8 @@ describe("Command Chat exact live shell", () => {
     expect(page).toContain('import CommandChatEmailDetail from "./CommandChatEmailDetail";');
     expect(page).toContain('function ExactEmailWorkspaceOverlay({ threadId, onClose }');
     expect(page).toContain('<CommandChatEmailDetail initialThreadId={threadId} onCloseDetail={onClose} detailOnly />');
-    expect(page).toContain('selectedEmailThreadId && <ExactEmailWorkspaceOverlay');
+    // Board email panel (owner-approved 2026-12-21): the old page keeps this window; the new boards use BoardEmailPanel.
+    expect(page).toContain('selectedEmailThreadId && layout !== "board" ? <ExactEmailWorkspaceOverlay');
     expect(page).not.toContain('function EmailConversationDrawer({ threadId, onClose }');
     expect(page).not.toContain('trpc.gmail.getStoredThread.useQuery');
     expect(page).not.toContain('trpc.gmail.sendReply.useMutation');
@@ -401,7 +403,8 @@ describe("Command Chat exact live shell", () => {
     expect(page).toContain('{leftRailTab === "email" ? <div className="ccc-conversation-list ccc-inbox-list ccc-live-sms-list" aria-label="Email conversations">');
     expect(page).toContain('{visibleSmsInbox.map((conversation) => <SmsInboxRow');
     expect(page).toContain('const leftTeamSmsSessionIds = useMemo(');
-    expect(page).toContain('() => smsInbox.filter((conversation) => conversation.personType === "team").map((conversation) => conversation.id)');
+    expect(page).toContain('() => smsInboxData ? smsInbox.filter((conversation) => conversation.personType === "team") : null,');
+    expect(page).toContain('() => teamConversationList.map((conversation) => conversation.id).sort((left, right) => left - right),');
     expect(page).toContain('trpc.commandCenter.listInboundTeamSmsEvents.useQuery');
     expect(page).toContain('{ sessionIds: leftTeamSmsSessionIds }');
     expect(page).toContain('const commandTimeline = useMemo<CommandTimelineEntry[]>(');

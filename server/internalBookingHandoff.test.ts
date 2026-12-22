@@ -67,7 +67,8 @@ describe("staff-only explicit review", () => {
 describe("Apple Pay uses existing native saved-card setup", () => {
   it("returns only verified native metadata for the existing wallet's deferred amount/date", async () => { const link = await create("apple_pay"); expect(await getInternalHandoffCard(db as any, link.token)).toEqual({ customerName: "Saved Customer", customerPhone: "+12025550123", jobDate: "2037-02-15", jobAddress: "123 Main Street", bookingId: 1, publicBookingNumber: "BK-1", firstCleaningTotalCents: link.amountCents, requestedStartAt: db.state.bookings[0].requestedStartAt }); expect(db.trace).not.toContain("table-presence"); expect(mocks.stripe.setupIntents.create).not.toHaveBeenCalled(); });
   it("shares card_v1 SetupIntent creation/confirmation, including Apple-tokenized card PM and idempotent completion", async () => { const link = await create("apple_pay"); await savedSetup(link.token); const params = mocks.stripe.setupIntents.create.mock.calls[0][0] as any; expect(params).toMatchObject({ customer: "cus_real", usage: "off_session", payment_method_types: ["card"], metadata: { internalBookingHandoff: "card_v1", cardAuthToken: link.token, bookingId: "1", bookingPaymentProfileId: "3" } }); expect(params).not.toHaveProperty("amount"); expect(params.metadata).not.toHaveProperty("wallet"); await createInternalHandoffSetup(db as any, link.token); expect(mocks.stripe.setupIntents.create).toHaveBeenCalledTimes(1); mocks.stripe.paymentMethods.retrieve.mockResolvedValue({ id: "pm_card", type: "card", customer: "cus_real", card: { brand: "visa", last4: "4242", exp_month: 2, exp_year: 2040, wallet: { type: "apple_pay" } } }); expect(await confirmInternalHandoffCard(db as any, link.token, "pm_card")).toMatchObject({ success: true, cardBrand: "visa", cardLast4: "4242" }); await confirmInternalHandoffCard(db as any, link.token, "pm_card"); expect(db.state.cardAuthTokens[0].used).toBe(1); expect(db.state.bookingPaymentProfiles[0]).toMatchObject({ version: 2, paymentStatus: "card_on_file", stripePaymentMethodId: "pm_card" }); expect(db.trace).not.toContain("table-presence"); expect(db.trace).not.toContain("claim-lock"); expect(mocks.stripe.paymentIntents.create).not.toHaveBeenCalled(); expect(mocks.stripe.paymentIntents.retrieve).not.toHaveBeenCalled(); expect(db.state.invoice).toEqual([]); expect(db.state.manual).toEqual([]); await expect(create("apple_pay")).rejects.toThrow(); expect(db.state.cardAuthTokens).toHaveLength(1); });
-  it("rejects expired or wrong-customer Apple capability before setup, and stale booking before metadata exposure", async () => { const link = await create("apple_pay"); db.state.cardAuthTokens[0].expiresAt = Date.now() - 1; await expect(createInternalHandoffSetup(db as any, link.token)).rejects.toMatchObject({ code: "FORBIDDEN" }); await expect(create("apple_pay")).rejects.toThrow(); db.state.cardAuthTokens[0].expiresAt = Date.now() + 10000; db.state.cardAuthTokens[0].customerPhone = "+12025550999"; await expect(createInternalHandoffSetup(db as any, link.token)).rejects.toThrow(); db.state.cardAuthTokens[0].customerPhone = db.state.bookings[0].customerPhone; db.state.bookings[0].requestedLocalDate = "2037-02-16"; await expect(getInternalHandoffCard(db as any, link.token)).rejects.toThrow(); expect(mocks.stripe.setupIntents.create).not.toHaveBeenCalled(); });
+  // Owner request (2026-12-21): a changed phone or date no longer blocks the link; an expired link still does.
+  it("rejects an expired Apple capability before setup; a changed phone or date no longer blocks it", async () => { const link = await create("apple_pay"); db.state.cardAuthTokens[0].expiresAt = Date.now() - 1; await expect(createInternalHandoffSetup(db as any, link.token)).rejects.toMatchObject({ code: "FORBIDDEN" }); await expect(create("apple_pay")).rejects.toThrow(); expect(mocks.stripe.setupIntents.create).not.toHaveBeenCalled(); db.state.cardAuthTokens[0].expiresAt = Date.now() + 10000; db.state.cardAuthTokens[0].customerPhone = "+12025550999"; db.state.bookings[0].requestedLocalDate = "2037-02-16"; expect(await getInternalHandoffCard(db as any, link.token)).toMatchObject({ bookingId: 1, jobDate: "2037-02-16" }); expect(await createInternalHandoffSetup(db as any, link.token)).toEqual({ clientSecret: "setup_secret" }); });
   it("rejects an invalid persisted deferred date", async () => { const link = await create("apple_pay"); db.state.bookings[0].requestedStartAt = NaN; await expect(getInternalHandoffCard(db as any, link.token)).rejects.toThrow(); });
   it("rejects a stale reviewed amount for Apple Pay and ordinary card without storing capabilities", async () => { for (const method of ["apple_pay", "card"] as const) await expect(createInternalHandoffLink(db as any, { bookingId: 1, method, requestId, confirmed: true, expectedAmountCents: db.state.bookings[0].firstCleaningTotalCents + 1 })).rejects.toThrow("amount changed"); expect(db.state.cardAuthTokens).toHaveLength(0); expect(mocks.stripe.setupIntents.create).not.toHaveBeenCalled(); });
   it("rejects wrong SetupIntent and payment-method customers without writes", async () => { const link = await create("apple_pay"); await savedSetup(link.token); const before = structuredClone(db.state); currentIntent.customer = "cus_other"; await expect(confirmInternalHandoffCard(db as any, link.token, "pm_card")).rejects.toThrow(); currentIntent.customer = "cus_real"; mocks.stripe.paymentMethods.retrieve.mockResolvedValue({ id: "pm_card", type: "card", customer: "cus_other", card: { brand: "visa", last4: "4242" } }); await expect(confirmInternalHandoffCard(db as any, link.token, "pm_card")).rejects.toThrow(); expect(db.state).toEqual(before); });
@@ -97,4 +98,83 @@ describe("Cash App first-cleaning ownership and signed retry", () => {
 });
 describe("legacy source preservation", () => {
   it("all original tracked Production handler bytes remain in order with only new additive import/dispatch hunks", () => { const files = ["server/stripeRouter.ts", "server/cashAppRouter.ts", "server/bookingPaymentAdminRouter.ts", "server/stripeWebhookRoute.ts"]; for (const file of files) { const original = execFileSync("git", ["show", `2e7b7c082a9db5aa1624485d69f0972621cf5fd9:${file}`], { encoding: "utf8" }); const current = readFileSync(new URL(`../${file}`, import.meta.url), "utf8"); let position = 0; for (const line of original.split("\n")) { const next = current.indexOf(line, position); expect(next, `${file}: ${line}`).toBeGreaterThanOrEqual(position); position = next + line.length; } } });
+});
+// Owner request (2026-12-21): the New booking card link kept failing ("This link is invalid or has expired") after
+// ordinary edits to the booking. It now only has to be the real link for this booking, unused, unexpired, the booking
+// not cancelled, and no hold or charge in progress.
+describe("card link keeps working after the booking is edited", () => {
+  const editBooking = () => {
+    const booking = db.state.bookings[0];
+    booking.customerName = "SAVED CUSTOMER";
+    booking.customerPhone = "+12025550999";
+    booking.customerEmail = "new@example.test";
+    booking.address = "456 Other Street";
+    booking.companyNotes = "Gate code 1234";
+    booking.specialRequestNotes = "Please use the side door";
+    booking.requestedLocalDate = "2037-02-16";
+    db.state.bookingPaymentProfiles[0].version = 5;
+  };
+  it("opens, sets up and saves the card after name, phone, address, notes, date and payment-version edits", async () => {
+    const link = await create("card");
+    editBooking();
+    expect(await getInternalHandoffCard(db as any, link.token)).toMatchObject({ bookingId: 1, customerName: "SAVED CUSTOMER", jobAddress: "456 Other Street", jobDate: "2037-02-16" });
+    await savedSetup(link.token);
+    expect(await confirmInternalHandoffCard(db as any, link.token, "pm_card")).toMatchObject({ success: true, cardLast4: "4242" });
+    expect(db.state.cardAuthTokens[0].used).toBe(1);
+    expect(db.state.bookingPaymentProfiles[0]).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_card", version: 6 });
+    expect(db.state.bookings[0].paymentStatus).toBe("card_on_file");
+    // Saving the same card again is still a harmless repeat, not a second write.
+    await confirmInternalHandoffCard(db as any, link.token, "pm_card");
+    expect(db.state.bookingPaymentProfiles[0].version).toBe(6);
+  });
+  it("the Apple Pay version of the link works after edits too", async () => {
+    const link = await create("apple_pay");
+    editBooking();
+    expect(await getInternalHandoffCard(db as any, link.token)).toMatchObject({ bookingId: 1 });
+    await savedSetup(link.token);
+    expect(await confirmInternalHandoffCard(db as any, link.token, "pm_card")).toMatchObject({ success: true });
+  });
+  it("Stripe's card event for the link is still accepted after edits", async () => {
+    const link = await create("card");
+    await savedSetup(link.token);
+    editBooking();
+    const signed = { id: "evt_card", type: "setup_intent.succeeded", data: { object: { object: "setup_intent", ...currentIntent } } } as any;
+    expect(await processSignedInternalHandoffEvent(db as any, signed)).toEqual({ status: "processed" });
+  });
+  it("keeps refusing a link that isn't a real link for this booking", async () => {
+    await expect(getInternalHandoffCard(db as any, "hc1_" + "A".repeat(43))).rejects.toThrow("Invalid payment link");
+    const link = await create("card");
+    db.state.bookings[0].id = 9; db.state.bookingPaymentProfiles[0].bookingId = 9; db.state.bookingFunnelRecords[0].bookingId = 9;
+    await expect(getInternalHandoffCard(db as any, link.token)).rejects.toThrow();
+  });
+  it("keeps refusing an expired link", async () => {
+    const link = await create("card");
+    editBooking();
+    db.state.cardAuthTokens[0].expiresAt = Date.now() - 1;
+    await expect(getInternalHandoffCard(db as any, link.token)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(createInternalHandoffSetup(db as any, link.token)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mocks.stripe.setupIntents.create).not.toHaveBeenCalled();
+  });
+  it("keeps refusing a used link for a new card setup", async () => {
+    const link = await create("card");
+    await savedSetup(link.token);
+    await confirmInternalHandoffCard(db as any, link.token, "pm_card");
+    await expect(getInternalHandoffCard(db as any, link.token)).rejects.toThrow("already been completed");
+  });
+  it("keeps refusing a cancelled booking", async () => {
+    const link = await create("card");
+    db.state.bookings[0].status = "cancelled";
+    await expect(getInternalHandoffCard(db as any, link.token)).rejects.toThrow("cancelled");
+    await expect(createInternalHandoffSetup(db as any, link.token)).rejects.toThrow("cancelled");
+    expect(mocks.stripe.setupIntents.create).not.toHaveBeenCalled();
+  });
+  it("keeps refusing a new card while a hold or charge is in progress", async () => {
+    for (const state of ["charge_pending", "authorization_pending", "capture_pending", "action_required"]) {
+      db = new MemoryDb(); fixture(); mocks.getDb.mockResolvedValue(db);
+      const link = await create("card");
+      db.state.bookingPaymentProfiles[0].paymentStatus = state;
+      await expect(createInternalHandoffSetup(db as any, link.token)).rejects.toThrow();
+    }
+    expect(mocks.stripe.setupIntents.create).not.toHaveBeenCalled();
+  });
 });

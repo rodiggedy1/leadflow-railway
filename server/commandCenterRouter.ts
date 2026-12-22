@@ -15,6 +15,7 @@ import { z } from "zod";
 import { adminAgentProcedure, agentPageProcedure, agentProcedure, router } from "./_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
+import { translateSmsToEnglish } from "./smsTranslate";
 import {
   conversationSessions,
   bookings,
@@ -439,15 +440,23 @@ export const commandCenterRouter = router({
         .map(normalizePhone)
         .filter(Boolean);
       const teamPhoneSet = new Set<string>();
+      // Team texts in Command Chat (owner-approved 2026-12-19): a team is named from its own active cleaner profile
+      // (the Launch27 team name), not from whatever name the text conversation carries. Oldest profile wins on a shared phone.
+      const teamNameByPhone = new Map<string, string>();
       if (phoneDigits.length > 0) {
         const profiles = await db.execute(sql`
-          SELECT RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) AS phone10
+          SELECT RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) AS phone10, name
           FROM cleaner_profiles
           WHERE isActive = 1
             AND RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) IN (${sql.raw(phoneDigits.map((phone) => `'${phone}'`).join(","))})
+          ORDER BY id ASC
         `);
-        for (const row of (profiles as any)[0] as Array<{ phone10: string | null }>) {
-          if (row.phone10) teamPhoneSet.add(String(row.phone10));
+        for (const row of (profiles as any)[0] as Array<{ phone10: string | null; name: string | null }>) {
+          if (!row.phone10) continue;
+          const phone10 = String(row.phone10);
+          teamPhoneSet.add(phone10);
+          const profileName = row.name?.trim();
+          if (profileName && !teamNameByPhone.has(phone10)) teamNameByPhone.set(phone10, profileName);
         }
       }
 
@@ -461,6 +470,7 @@ export const commandCenterRouter = router({
           personType: session.csQueue === "Teams" || teamPhoneSet.has(normalizePhone(session.leadPhone ?? ""))
             ? "team" as const
             : "customer" as const,
+          teamName: teamNameByPhone.get(normalizePhone(session.leadPhone ?? "")) ?? null,
         }))
         .sort((left, right) => right.lastMsgTs - left.lastMsgTs);
     }),
@@ -539,6 +549,14 @@ export const commandCenterRouter = router({
       };
     }),
 
+
+  /**
+   * English line under Spanish texts (owner-approved 2026-12-21): the English of one incoming text, for display under
+   * it in Command Chat. Read-only: nothing is saved and nothing is sent. Answers are kept in memory.
+   */
+  translateTextToEnglish: agentProcedure
+    .input(z.object({ text: z.string().min(1).max(4000) }))
+    .query(async ({ input }) => ({ english: await translateSmsToEnglish(input.text) })),
 
   /**
    * Read-only event source for Command Chat's middle timeline. The client

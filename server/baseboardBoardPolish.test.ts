@@ -76,7 +76,7 @@ describe("new-booking notices on the boards", () => {
 
   it("the escalation card is titled New booking for these, Needs a manager otherwise", () => {
     const strip = read("client/src/baseboard/BoardRouteStrip.tsx");
-    expect(strip).toContain('{newBookingNotice(control.reason) ? "New booking" : "Needs a manager"}');
+    expect(strip).toContain('const title = newBookingNotice(control.reason) ? "New booking" : "Needs a manager";');
   });
 });
 
@@ -96,12 +96,15 @@ describe("round photos for people, rounded squares for AI", () => {
   it("customers, team members and staff are marked as people; AI teammates are not", () => {
     expect(delivered).toContain('className={`bb-delivered${person ? " is-person" : ""}');
     // Owner, 2026-12-18 (card context): Felix now explains a confirmation reply, so that card is an AI card.
-    expect(live).toContain("<BoardDelivered name={BOARD_PERSONAS.felix.name} photo={BOARD_PERSONAS.felix.photo} time={feedTime(timestamp)} line={line}>");
-    expect(live).toContain('<BoardDelivered person name={name} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team">');
-    expect(live).toContain('return wrap(who, intro.line, card, intro.persona === "person");');
+    // Owner-approved 2026-12-21: the card's agent posts only on boards whose team they are on, else the board's lead.
+    expect(live).toContain('<BoardDelivered name={who.name} photo={who.photo} time={feedTime(timestamp)} line={<AgentLine messageId={messageId} agent={who.name} status={status} />}>');
+    // Team texts (owner-approved 2026-12-19): still a person (round photo), now with the team's portrait and look A.
+    expect(live).toContain('<BoardDelivered person name={name} photo={customerPortraitFor(name)} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team bb-team-text"');
+    expect(live).toContain('const person = intro.persona === "person";');
+    expect(live).toContain("return wrap(who, line, card, person);");
     expect(strip).toContain("person={!intro.fromAi}");
     // Maya, Felix and Mabel cards are not marked.
-    expect(live).toContain("return wrap(BOARD_PERSONAS.felix, lockoutIntro(message.body), <LockoutCaseCard messageId={message.id} />);");
+    expect(live).toContain('const who = poster(BOARD_PERSONAS.felix); return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={lockoutIntro(message.body)} />, <LockoutCaseCard messageId={message.id} />)');
   });
 });
 

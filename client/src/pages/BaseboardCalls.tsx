@@ -7,6 +7,7 @@
 import { useMemo, useState } from "react";
 import AdminPageGuard from "@/components/AdminPageGuard";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { transcriptLines } from "@/baseboard/callTranscript";
@@ -127,7 +128,7 @@ function BaseboardCallsPage() {
         {["all", ...outcomes].map((value) => <button type="button" key={value} className={value === outcome ? "bb-calls-on" : undefined} aria-pressed={value === outcome} onClick={() => setOutcome(value)}>{value === "all" ? "All" : outcomeLabel(value)}</button>)}
       </div>
       {!isAuthenticated ? <p className="bb-calls-muted">Sign in to see calls. <a href="/admin/command-chat">Open Command Chat to sign in</a>.</p>
-        : firstPage.isLoading ? <p className="bb-calls-muted">Loading calls…</p>
+        : firstPage.isLoading ? <BbLoadingRows label="Loading calls…" />
         : firstPage.isError && !firstPage.data ? <p className="bb-calls-muted" role="alert">Calls could not be loaded. <button type="button" className="bb-calls-btn" onClick={() => void firstPage.refetch()}>Try again</button></p>
         : <>
           <div className="bb-calls-grid">

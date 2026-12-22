@@ -143,7 +143,8 @@ describe("wiring", () => {
   it("the card is styled on the old Command Chat page too (dark look), without touching the Baseboard look", () => {
     const card = src("client/src/baseboard/LockoutCaseCard.tsx");
     expect(card).toContain('import "./lockout-classic.css";');
-    expect(card).toContain('useTaskPopupLook()["data-cct-look"] ? "" : " bb-lockout-classic"');
+    expect(card).toContain('const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);');
+    expect(card).toContain('const base = `bb-feed-card bb-lockout${boardLook ? "" : " bb-lockout-classic"}`;');
     // Every rule in the old-page file needs the old-page class, so nothing leaks into other cards or the boards.
     const rules = src("client/src/baseboard/lockout-classic.css").replace(/\/\*[\s\S]*?\*\//g, "").split("}").map(rule => rule.split("{")[0].trim()).filter(Boolean);
     expect(rules.length).toBeGreaterThan(10);

@@ -46,11 +46,15 @@ import { runScheduleConfirmSend, runScheduleConfirmNudge } from "./scheduleConfi
 import { postOpsSummary } from "./opsSummaryEngine";
 import { runEscalationCalls } from "./escalationEngine";
 import { runMessageIntegrityCheck } from "./messageIntegrityEngine";
+import { isWatchdogMorningWarmup } from "./cronWatchdogWindow";
 import { setupGmailWatch, alertInvalidGrant } from "./gmailService";
 import { opsReminders, opsChatMessages, agents, jobAlerts, gmailState, conversationSessions, madisonSmsDrafts } from "../drizzle/schema";
 import { and, eq, isNull, lte, lt, gte, isNotNull, desc, sql, ne, inArray, or } from "drizzle-orm";
 
-async function recordHeartbeat(jobName: string, resultSummary: string, didWork: boolean): Promise<void> {
+/** "Cron failed: <job>" cards on Command Chat. Off (owner, 2026-12-19); set to true to bring them back. */
+export const CRON_ERROR_CARDS_ON = false;
+
+export async function recordHeartbeat(jobName: string, resultSummary: string, didWork: boolean): Promise<void> {
   try {
     const db = await getDb();
     if (!db) return;
@@ -62,7 +66,9 @@ async function recordHeartbeat(jobName: string, resultSummary: string, didWork: 
     });
     // If this is an error, post a red card to Command Chat so it's never silent.
     // Deduplicate within 30 minutes per job so repeated failures don't spam.
-    if (resultSummary.startsWith("error:")) {
+    // Turned off (owner, 2026-12-19: "I just don't want these stupid cards showing all the time"): the failure is still
+    // saved in cron_heartbeats and in the server log; no card and no owner notification.
+    if (CRON_ERROR_CARDS_ON && resultSummary.startsWith("error:")) {
       try {
         const THIRTY_MIN_MS = 30 * 60 * 1000;
         const recentCutoff = new Date(Date.now() - THIRTY_MIN_MS);
@@ -361,6 +367,26 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] TrackerLinkSend: ENABLED (8 AM ET daily, CS number)");
 
+  // ── AI teammates' morning update (owner-approved 2026-12-19): 7:00 AM ET daily ───────────────────────────────────
+  // Each AI teammate with duties checks them (lookups only), posts its update in its chat and Home plays it (ElevenLabs).
+  // Once a day: the run is claimed in app_settings, so a restart or a second server never runs it twice. Does nothing
+  // until someone gives a teammate duties; off with the AI teammates' switch in Settings. Sends no texts and places no calls.
+  cron.schedule("0 0 7 * * *", async () => {
+    try {
+      const { startMorningUpdatesLive } = await import("./maya/live");
+      const started = await startMorningUpdatesLive("schedule");
+      if (!started.started) { console.log(`[InternalCron] MorningUpdate — not run: ${started.reason}`); return; }
+      const result = await started.done;
+      const summary = `checked: ${result.checked}, failed: ${result.failed}`;
+      console.log(`[InternalCron] MorningUpdate — ${summary}`);
+      await recordHeartbeat("agent-morning-update", summary, result.checked > 0);
+    } catch (err) {
+      console.error("[InternalCron] MorningUpdate failed:", err);
+      await recordHeartbeat("agent-morning-update", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] MorningUpdate: scheduled (7 AM ET daily; only teammates with duties)");
+
   // ── Native recurring visits, rolling 90 days (owner-approved 2026-11-30): 11:40 PM ET nightly. Does nothing unless the
   // owner has switched it on (Settings → General, "nativeRecurrenceHorizon", off by default). Native bookings only.
   cron.schedule("0 40 23 * * *", async () => {
@@ -543,6 +569,20 @@ export function startInternalCron(): void {
       if (result.checked > 0) console.log(`[InternalCron] Lockout checks — open cases: ${result.checked}`);
     } catch (err) {
       console.error("[InternalCron] Lockout checks failed:", err);
+    }
+  }, { timezone: "America/New_York" });
+
+  // ── AI teammate timers: every minute (owner-approved 2026-12-20) ────────────
+  // A timer an AI teammate set for itself ("if she doesn't text back in 5 minutes, call her", server/maya/timers.ts) is
+  // started in the app when it is set; this catches any the app lost on a restart. A timer is claimed before it runs, so
+  // it never runs twice. Nothing to do (one indexed read) while no timer is waiting.
+  cron.schedule("15 * * * * *", async () => {
+    try {
+      const { fireDueAgentTimersLive } = await import("./maya/live");
+      const fired = await fireDueAgentTimersLive();
+      if (fired > 0) console.log(`[InternalCron] AI teammate timers checked: ${fired}`);
+    } catch (err) {
+      console.error("[InternalCron] AI teammate timers failed:", err);
     }
   }, { timezone: "America/New_York" });
 
@@ -911,6 +951,8 @@ export function startInternalCron(): void {
     }
 
     cron.schedule("0 */5 6-22 * * *", async () => {
+      // Skip 6:00 and 6:05 AM ET: the last run is still last night's, which is normal.
+      if (isWatchdogMorningWarmup()) return;
       try {
         const db = await getDb();
         if (!db) return;
@@ -1425,6 +1467,26 @@ function alarmBody(leadName: string | null, preview: string | null, ageMs: numbe
   return `${label}\n${name}\n${msg}`;
 }
 
+/**
+ * Our own sending line (owner, 2026-12-19). Its texts to the office line are LeadFlow's automatic notices ("New booking: …"),
+ * which already show as cards the moment they happen, so they never raise an unanswered alarm 30 minutes later. The same
+ * line is already ignored by the AI drafts (madisonSmsAgent.ts) and Instinct (instinct/claudeCustomerSms.ts).
+ */
+const ALARM_IGNORED_LINES = new Set(["7259009272"]);
+
+/** Whether texts from this number never raise the unanswered alarm (our own automatic notices). */
+export function alarmIgnoresPhone(phone: string | null | undefined): boolean {
+  const digits = String(phone ?? "").replace(/\D/g, "");
+  return ALARM_IGNORED_LINES.has(digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits);
+}
+
+/**
+ * The unanswered-text alarm is turned off (owner, 2026-12-19: "turn off the unanswered text notification altogether").
+ * The job still runs on its schedule, but only to clear the alarms already showing: no new alarm cards, and no Madison
+ * card is raised or bumped for waiting. Set back to true to turn the alarm on again.
+ */
+export const UNANSWERED_ALARM_ON = false;
+
 export async function runUnansweredAlarmCron(): Promise<void> {
   const db = await getDb();
   if (!db) return;
@@ -1433,7 +1495,7 @@ export async function runUnansweredAlarmCron(): Promise<void> {
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
   // ── Step 1: Find sessions that need an alarm ──────────────────────────────
-  const unanswered = await db
+  const unansweredRows = !UNANSWERED_ALARM_ON ? [] : await db
     .select({
       id: conversationSessions.id,
       leadName: conversationSessions.leadName,
@@ -1450,6 +1512,8 @@ export async function runUnansweredAlarmCron(): Promise<void> {
         gte(conversationSessions.lastCustomerMessageTs, now - THIRTY_DAYS_MS),
       )
     );
+  // Our own automatic notices are not unanswered customers; an alarm already open for one is dismissed below.
+  const unanswered = unansweredRows.filter(s => !alarmIgnoresPhone(s.leadPhone));
 
   const unansweredSessionIds = new Set(unanswered.map(s => s.id));
 

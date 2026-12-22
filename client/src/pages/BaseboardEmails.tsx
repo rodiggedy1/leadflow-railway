@@ -7,6 +7,7 @@
 // unchanged. The checklist is in docs/claude/baseboard/PARITY.md and server/baseboardEmailsParity.test.ts.
 import { useEffect, useMemo, useState } from "react";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import { trpc } from "@/lib/trpc";
 import { useOpsStream } from "@/hooks/useOpsStream";
 import CommandChatEmailDetail from "@/pages/CommandChatEmailDetail";
@@ -102,7 +103,7 @@ function BaseboardEmailsPage() {
         </button>)}
       </div>
       {!isAuthenticated ? <p className="bb-emails-muted">Sign in to see emails. <a href="/admin/command-chat">Open Command Chat to sign in</a>.</p>
-        : inbox.isLoading ? <p className="bb-emails-muted">Loading email conversations…</p>
+        : inbox.isLoading ? <BbLoadingRows label="Loading email conversations…" />
         : inbox.isError ? <p className="bb-emails-muted" role="alert">Emails could not be loaded. <button type="button" className="bb-emails-btn" onClick={() => void inbox.refetch()}>Try again</button></p>
         : <>
           <div className="bb-emails-rows">

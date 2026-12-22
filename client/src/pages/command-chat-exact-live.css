@@ -473,16 +473,29 @@
 .ccc-live-file-chip span{display:grid;min-width:0}
 .ccc-live-file-chip b{overflow:hidden;font-size:11px;font-weight:700;text-overflow:ellipsis;white-space:nowrap}
 .ccc-live-file-chip small{color:#9a9aa2;font-size:9px}
+.ccc-live-file-chip .ccc-file-paper,.ccc-live-file-chip .ccc-file-card-foot{display:none}
 .ccc-live-attachments>span.ccc-live-pending-file{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:6px;background:#252528;color:#ddd}
 .ccc-live-attachments>span.ccc-live-pending-file svg{width:18px;height:18px;color:#8fb7ff}
 .ccc-live-attachments>span.ccc-live-pending-file b{width:100%;overflow:hidden;font-size:8px;text-align:center;text-overflow:ellipsis;white-space:nowrap}
 .ccc-live-attachments>span.ccc-live-pending-file button svg{width:11px;height:11px;color:#eee}
 .ccc-live-typing-line{position:relative;z-index:6;height:0;overflow:visible;pointer-events:none}
-.ccc-live-typing-line>span{position:absolute;left:18px;bottom:4px;display:inline-flex;align-items:center;gap:3px;padding:3px 9px;border-radius:999px;background:rgba(27,27,30,.92);color:#b8b8bf;font-size:10px;font-style:italic}
-.ccc-live-typing-line i{width:4px;height:4px;border-radius:50%;background:#9a9aa2;animation:ccc-live-typing 1.2s infinite ease-in-out}
+/* "Maya is typing" (owner-approved 2026-12-20): faces + a soft green bubble with moving dots, in place of the dark pill. */
+.ccc-live-typing-line>span{position:absolute;left:18px;bottom:6px;display:inline-flex;align-items:center;gap:8px;max-width:calc(100% - 36px)}
+.ccc-live-typing-faces{display:inline-flex;flex:none}
+.ccc-live-typing-face{position:relative;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;overflow:hidden;background:#315a49;color:#fff;font-size:9px;font-weight:700;letter-spacing:0;box-shadow:0 0 0 2px #fafaf9}
+.ccc-live-typing-face.is-agent{border-radius:7px}
+.ccc-live-typing-face+.ccc-live-typing-face{margin-left:-8px}
+.ccc-live-typing-face img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ccc-live-typing-text{display:inline-flex;align-items:center;gap:8px;min-width:0;padding:5px 11px;border:1px solid #d3e2d8;border-radius:14px 14px 14px 5px;background:#e7efe9;color:#315a49;font-size:12px;font-weight:500;line-height:1.25;box-shadow:0 4px 14px -8px rgba(31,36,33,.35)}
+.ccc-live-typing-text em{font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ccc-live-typing-text b{display:inline-flex;gap:3px;flex:none}
+.ccc-live-typing-line i{width:5px;height:5px;border-radius:50%;background:#315a49;animation:ccc-live-typing 1.15s infinite ease-in-out}
 .ccc-live-typing-line i:nth-child(2){animation-delay:.15s}
-.ccc-live-typing-line i:nth-child(3){margin-right:4px;animation-delay:.3s}
-@keyframes ccc-live-typing{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.ccc-live-typing-line i:nth-child(3){animation-delay:.3s}
+@media (prefers-reduced-motion:reduce){.ccc-live-typing-line i{animation:none;opacity:.7}}
+/* Room under the last message so the bubble never covers it. */
+.ccc-live-thread-messages{padding-bottom:46px}
+@keyframes ccc-live-typing{0%,60%,100%{transform:translateY(0);opacity:.4}30%{transform:translateY(-3px);opacity:1}}
 .ccc-live-seen-by{margin:2px 0 0;color:#8d8d95;font-size:9px;text-align:right}
 .ccc-message-stream>.ccc-live-seen-by{margin:-6px 4px 0 0}
 .ccc-live-thread-entry>div>p.ccc-live-seen-by{margin:3px 0 0;padding:0;border:0;border-radius:0;background:none;color:#8d8d95;font-size:9px;line-height:1.3;text-align:right}
@@ -622,3 +635,11 @@
 .ccc-widget-app.ccc-live .ccc-center-panel .ccc-message-stream{background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22280%22%20height%3D%22280%22%20viewBox%3D%220%200%20280%20280%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-opacity%3D%22.055%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cg%20transform%3D%22translate(30%2028)%20rotate(0)%20scale(1)%22%3E%3Cpath%20d%3D%22M0-9C1-3%203-1%209%200C3%201%201%203%200%209C-1%203-3%201-9%200C-3-1-1-3%200-9Z%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(110%2040)%20rotate(-8)%20scale(1)%22%3E%3Cpath%20d%3D%22M-10%201L0-8L10%201M-7-2V9H7V-2M-2%209V3H2V9%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(200%2030)%20rotate(12)%20scale(1)%22%3E%3Cpath%20d%3D%22M-5-1H4V11H-5ZM-3-1V-5H3L7-3M2-5V-8H-2M8-6L11-7M8-3H11M8%200L11%201%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(255%2095)%20rotate(-20)%20scale(0.9)%22%3E%3Ccircle%20cx%3D%22-6%22%20cy%3D%220%22%20r%3D%224%22%2F%3E%3Cpath%20d%3D%22M-2%200H10M6%200V4M9%200V3%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(60%20100)%20rotate(0)%20scale(1)%22%3E%3Ccircle%20cx%3D%22-3%22%20cy%3D%222%22%20r%3D%225%22%2F%3E%3Ccircle%20cx%3D%225%22%20cy%3D%22-5%22%20r%3D%223%22%2F%3E%3Ccircle%20cx%3D%227%22%20cy%3D%225%22%20r%3D%221.8%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(150%20110)%20rotate(6)%20scale(0.95)%22%3E%3Crect%20x%3D%22-8%22%20y%3D%22-6%22%20width%3D%2216%22%20height%3D%2214%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M-8-1H8M-4-9V-4M4-9V-4M-4%204H-2M1%204H3%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(230%20170)%20rotate(10)%20scale(1)%22%3E%3Cpath%20d%3D%22M8-10L0%202M-4%200L3%205L-1%2011L-10%206ZM-6%204L-3%209M-3%202L0%207%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(30%20175)%20rotate(0)%20scale(1)%22%3E%3Cpath%20d%3D%22M-7%200L-2%205L8-6%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(105%20185)%20rotate(-6)%20scale(0.9)%22%3E%3Cpath%20d%3D%22M-9-7H9V5H-2L-7%209V5H-9Z%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(175%20230)%20rotate(4)%20scale(1)%22%3E%3Cpath%20d%3D%22M-8-3H8L6%209H-6ZM-8-3C-8-11%208-11%208-3%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(250%20250)%20rotate(0)%20scale(1)%22%3E%3Cpath%20d%3D%22M0-5C.6-1.6%201.6-.6%205%200C1.6.6.6%201.6%200%205C-.6%201.6-1.6.6-5%200C-1.6-.6-.6-1.6%200-5Z%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(40%20245)%20rotate(-10)%20scale(0.9)%22%3E%3Cpath%20d%3D%22M-5%209V-2L-8-6C-9-8-7-9-6-8L-4-5V-9C-4-11-1-11-1-9V-4V-10C-1-12%202-12%202-10V-4V-9C2-11%205-11%205-9V-3V-7C5-9%208-9%208-7V3C8%207%205%209%202%209Z%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(140%20165)%20rotate(0)%20scale(1)%22%3E%3Cpath%20d%3D%22M0-5C.6-1.6%201.6-.6%205%200C1.6.6.6%201.6%200%205C-.6%201.6-1.6.6-5%200C-1.6-.6-.6-1.6%200-5Z%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(205%20105)%20rotate(0)%20scale(0.7)%22%3E%3Cpath%20d%3D%22M0-9C1-3%203-1%209%200C3%201%201%203%200%209C-1%203-3%201-9%200C-3-1-1-3%200-9Z%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate(105%20262)%20rotate(35)%20scale(0.8)%22%3E%3Ccircle%20cx%3D%22-6%22%20cy%3D%220%22%20r%3D%224%22%2F%3E%3Cpath%20d%3D%22M-2%200H10M6%200V4M9%200V3%22%2F%3E%3C%2Fg%3E%3C%2Fg%3E%3C%2Fsvg%3E") 0 0/280px 280px,#1b1b1d}
 .ccc-live .ccc-group-message .ccc-live-quoted-reply{background:#232326}
 .ccc-live .ccc-live-thread-summary{background:#1b1b1d}
+/* Team portraits (owner-approved 2026-12-19): a team's generated portrait fills its round avatar in the text list and drawer. */
+.ccc-live .ccc-live-sms-team-avatar img,.ccc-live-sms-drawer>header .ccc-live-sms-drawer-team img{display:block;width:100%;height:100%;flex:none;border:0;border-radius:50%;object-fit:cover}
+/* English line under Spanish texts (owner-approved 2026-12-21): the English under an incoming Spanish text. */
+.ccc-sms-english{display:block;margin:4px 0 0;padding:1px 0 1px 8px;border-left:2px solid currentColor;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}
+.ccc-sms-english b{display:block;margin-bottom:1px;font-size:.78em;font-weight:700;letter-spacing:.04em;text-transform:uppercase;opacity:.8}
+.ccc-sms-english.is-loading{border-left-color:transparent;font-style:italic;opacity:.65}
+.ccc-live-sms-message .ccc-sms-english{margin:5px 2px 0;color:#b9c3cc;font-size:11px}
+.ccc-live .ccc-live-team-sms-card .ccc-sms-english{margin:-4px 16px 12px;color:#bfe6d5;font-size:13px}

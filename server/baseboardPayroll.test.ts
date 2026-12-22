@@ -33,7 +33,9 @@ const ROWS = [row(1, "Team Juniper", 4, 1000, 25), row(2, "Harbor Crew", 2, 500,
 
 describe("Baseboard Payroll page", () => {
   it("has its own address and keeps both old Payroll Summary pages", () => {
-    expect(APP).toContain('const BaseboardPayroll = lazy(() => import("./pages/BaseboardPayroll"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(APP).toContain('const BaseboardPayroll = SidebarPayrollPage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarPayrollPage = preloadableLazy(() => import("@/pages/BaseboardPayroll"));');
     expect(APP).toContain('<Route path={"/admin/payroll-board"} component={BaseboardPayroll} />');
     expect(APP).toContain('<Route path={"/admin/payroll-summary"} component={PayrollSummary} />');
     expect(APP).toContain('<Route path={"/admin/payroll-summary-live"} component={AdminPayrollSummaryExactLiveRoute} />');

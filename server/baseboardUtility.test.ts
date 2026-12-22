@@ -124,11 +124,12 @@ describe("Routes, links and styles", () => {
     const nav = read("client/src/baseboard/shellModel.ts");
     expect(nav).toContain('{ key: "tasks", label: "Tasks", href: "/admin/tasks", icon: "tasks" }');
     expect(nav).toContain('{ key: "customers", label: "Customers", href: "/admin/customers", icon: "customers" }');
-    expect(shell).toContain("<UtilityTasksLink />");
-    expect(shell).toContain("<UtilitySearch />");
+    // Every page (owner, 2026-12-19): the Tasks button opens the tasks panel; the Tasks page is in the left menu.
+    expect(shell).toContain("<UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />");
+    expect(utility).toContain('<button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`}');
+    expect(shell).toContain("<CommandSearch texts={searchTexts}");
     expect(shell).toContain("<UtilityNotifications myName={myName} />");
-    expect(utility).toContain("href={TASKS_HREF}");
-    expect(utility).toContain("trpc.opsChat.searchCustomers.useQuery(");
+    expect(read("client/src/baseboard/BoardTexts.tsx")).toContain("trpc.opsChat.searchCustomers.useQuery(");
   });
 
   it("keeps every new page style inside Baseboard", () => {

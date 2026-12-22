@@ -55,6 +55,31 @@ export async function validateHandoffToken(db: HandoffDb, kind: HandoffKind, tok
   assertHandoffCapability(cap, target, options);
   return { cap, target };
 }
+/** Customer-facing card link (/pay/hc1_…), owner request 2026-12-21. The link keeps working after the booking is edited
+ * (name, phone, address, notes, date, price, payment version). It only has to be the real link for this booking, not used,
+ * not expired, and the booking not cancelled. The "no hold or charge in progress" check stays where the card is saved. */
+export async function getCardLinkTarget(db: HandoffDb | HandoffTx, bookingId: number, lock = false): Promise<HandoffTarget> {
+  const bookingQuery = db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+  const [booking] = await (lock ? bookingQuery.for("update") : bookingQuery);
+  const profileQuery = db.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, bookingId)).limit(1);
+  const [profile] = await (lock ? profileQuery.for("update") : profileQuery);
+  const funnelQuery = db.select().from(bookingFunnelRecords).where(eq(bookingFunnelRecords.bookingId, bookingId)).limit(1);
+  const [funnel] = await (lock ? funnelQuery.for("update") : funnelQuery);
+  if (!booking || !profile || !funnel) handoffConflict("Invalid payment link.");
+  if (["cancelled", "canceled"].includes(booking.status) || funnel.stage === "cancelled") handoffConflict("This booking was cancelled.");
+  return { booking, profile, funnel };
+}
+export function assertCardLinkUsable(cap: HandoffCapability, target: HandoffTarget, options: { allowExpired?: boolean; allowUsed?: boolean } = {}) {
+  if (cap.kind !== "card" || cap.scope.bookingId !== target.booking.id || cap.scope.profileId !== target.profile.id) handoffConflict("Invalid payment link.");
+  if (!options.allowExpired && cap.row.expiresAt <= Date.now()) throw new TRPCError({ code: "FORBIDDEN", message: "This link has expired. Review the existing payment before creating another link." });
+  if (!options.allowUsed && cap.row.used) handoffConflict("This payment link has already been completed or closed.");
+}
+export async function validateCardLink(db: HandoffDb, token: string, options: { allowExpired?: boolean; allowUsed?: boolean } = {}) {
+  const cap = await lookupHandoffToken(db, "card", token);
+  const target = await getCardLinkTarget(db, cap.scope.bookingId);
+  assertCardLinkUsable(cap, target, options);
+  return { cap, target };
+}
 /** Only persisted exact-scope candidates can reproduce a caller's reviewed UUID.
  * This includes older versions after setup/completion; stale retries fail closed.
  * No request UUID is stored in a presentation, provider or unrelated column. */

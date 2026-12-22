@@ -161,6 +161,14 @@ describe("one-extra-generation recovery exact local scope", () => {
     // The new salesperson (owner-approved 2026-12-15, Settings switch, off by default): new customers' texts are written by it,
     // chosen once per text inside generate; delivery, pause and the rest of this file are unchanged.
     "server/instinct/claudeCustomerSmsApplication.ts": "c77f852d09c709698c5baf6fba8e369d513546ec1c8f0aaa131f8542ad3ac69e",
+    // Card link keeps working after edits (owner-approved 2026-12-21): the New booking card link (/pay/hc1_) only checks that it
+    // is the real link for this booking, not used, not expired, the booking not cancelled and no hold or charge in progress.
+    // The link, its text and the rest of this file are unchanged.
+    "server/internalBookingHandoffCard.ts": "84593ca5dabdb7df2fd022475c9433688c946a8d397871fbad350c4e4292d1ec",
+    // New lead pops up right away (owner-approved 2026-12-21): after a new lead is saved, open screens get the existing live
+    // "refresh" signal (announceNewLead). It carries no lead details and sends nothing to customers; nothing else changed.
+    "server/thumbtackWebhook.ts": "959abb0f031840728f94d990483bffa41076760807fbe09bc3f7215db2ccfb21",
+    "server/thumbtackWebhookCapture.ts": "a757f1684d3071372cda1950cf9e2410bbf6e5ca6ded53eda793e27ee5633656",
     // Up to 7 bathrooms (owner, 2026-12-01): the booking-link pricing check allows 1-7 bathrooms; nothing else changed.
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.

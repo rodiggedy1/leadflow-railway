@@ -91,6 +91,10 @@ export function isArrivalOrSchedulingOnly(text: string | null | undefined): bool
   if (!value || !ARRIVAL_OR_SCHEDULING.some(pattern => pattern.test(value))) return false;
   return !CLEANING_QUALITY.test(value.replace(MISSED_VISIT, " "));
 }
+/** True when the text says something about the cleaning itself (a missed visit is not a missed area). */
+export function mentionsCleaning(text: string | null | undefined): boolean {
+  return CLEANING_QUALITY.test((text ?? "").replace(MISSED_VISIT, " "));
+}
 /** Why a saved incident does not count against a team (null when it counts). Shown next to the kept record. */
 export function qualityExclusionReason(incident: IncidentForScoring): string | null {
   if (incident.status === "dismissed") return "dismissed by staff";

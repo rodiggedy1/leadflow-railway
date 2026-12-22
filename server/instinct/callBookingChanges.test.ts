@@ -80,7 +80,7 @@ describe("after the call: Claude's answer, read by the SMS code", () => {
 describe("one piece of code for texts and calls", () => {
   it("the SMS store and the call store save tasks and their booking changes with the same function; no copies", () => {
     const sms = read("claudeCustomerTasksStore.ts"), calls = read("claudeCustomerCallsStore.ts"), callCode = read("callBookingChanges.ts");
-    expect(sms).toContain("const id = await createTaskWithBookingChanges(tx, createTask, identity, plan, taskKeyFor(claim.binding), claim.binding.inboundText);");
+    expect(sms).toContain("const id = open ? null : await createTaskWithBookingChanges(tx, createTask, identity, plan, taskKeyFor(claim.binding), claim.binding.inboundText);");
     expect(calls).toContain("const taskId = await createTaskWithBookingChanges(tx, tasks.createTask, identity, plan, taskKey(source.providerCallId), identity.sourceText);");
     for (const file of [calls, callCode]) expect(file).not.toMatch(/attachProposedBookingAction|:change-|other\.action\.newDate/);
     expect(read("structuredAnswer.ts")).toContain("const task = taskWithBookingChanges(answer.task, inboundText, dropped);");

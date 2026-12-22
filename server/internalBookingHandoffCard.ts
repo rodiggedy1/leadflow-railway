@@ -3,12 +3,12 @@ import { bookingPaymentProfiles, bookingFunnelRecords, cardAuthTokens, stripeCus
 import { getStripeClient } from "./stripeClient";
 import { bookingPaymentMetadata } from "./bookingPaymentService";
 import { verifyCanonicalCardSetup } from "./bookingPaymentVerification";
-import { assertHandoffCapability, getHandoffTarget, lookupHandoffToken, updateHandoffPaymentOnly, validateHandoffToken, type HandoffDb } from "./internalBookingHandoffContext";
+import { assertCardLinkUsable, getCardLinkTarget, lookupHandoffToken, updateHandoffPaymentOnly, validateCardLink, type HandoffDb } from "./internalBookingHandoffContext";
 import { handoffConflict } from "./internalBookingHandoffToken";
 import { broadcastOpsUpdate } from "./sseBroadcast";
 
 export async function getInternalHandoffCard(db: HandoffDb, token: string) {
-  const { target } = await validateHandoffToken(db, "card", token);
+  const { target } = await validateCardLink(db, token);
   const { booking } = target;
   if (!Number.isSafeInteger(booking.requestedStartAt) || !Number.isFinite(new Date(booking.requestedStartAt).getTime())) handoffConflict("The saved cleaning date needs review.");
   return { customerName: booking.customerName, customerPhone: booking.customerPhone, jobDate: booking.requestedLocalDate, jobAddress: booking.address, bookingId: booking.id, publicBookingNumber: booking.publicBookingNumber, firstCleaningTotalCents: booking.firstCleaningTotalCents, requestedStartAt: booking.requestedStartAt };
@@ -21,8 +21,8 @@ export async function createInternalHandoffSetup(db: HandoffDb, token: string) {
   // no placeholder customer or SetupIntent IDs are ever persisted.
   return db.transaction(async tx => {
     const cap = await lookupHandoffToken(tx, "card", token);
-    const target = await getHandoffTarget(tx, cap.scope.bookingId, true);
-    assertHandoffCapability(cap, target);
+    const target = await getCardLinkTarget(tx, cap.scope.bookingId, true);
+    assertCardLinkUsable(cap, target);
     const { profile, booking } = target;
     if (profile.stripePaymentMethodId || [profile.paymentStatus, booking.paymentStatus].some(value => ["charge_pending", "authorization_pending", "capture_pending", "action_required"].includes(value))) handoffConflict("The current payment or saved card needs review before a new card can be saved.");
     const stripe = getStripeClient();
@@ -46,7 +46,7 @@ export async function createInternalHandoffSetup(db: HandoffDb, token: string) {
 }
 
 export async function confirmInternalHandoffCard(db: HandoffDb, token: string, paymentMethodId: string) {
-  const { target: before, cap: original } = await validateHandoffToken(db, "card", token, { allowUsed: true, allowUsedPreviousVersion: true });
+  const { target: before, cap: original } = await validateCardLink(db, token, { allowUsed: true });
   const stripe = getStripeClient();
   if (!before.profile.stripeSetupIntentId || !before.profile.stripeCustomerId) handoffConflict("No booking-bound secure card entry was found.");
   const stripeCustomerId = before.profile.stripeCustomerId;
@@ -58,9 +58,9 @@ export async function confirmInternalHandoffCard(db: HandoffDb, token: string, p
   const wallet = pm.card.wallet?.type;
   const paymentMethod = wallet === "apple_pay" || wallet === "google_pay" ? wallet : "card";
   const changed = await db.transaction(async tx => {
-    const target = await getHandoffTarget(tx, before.booking.id, true);
+    const target = await getCardLinkTarget(tx, before.booking.id, true);
     const cap = await lookupHandoffToken(tx, "card", token, true);
-    assertHandoffCapability(cap, target, { allowUsed: true, allowUsedPreviousVersion: true });
+    assertCardLinkUsable(cap, target, { allowUsed: true });
     if (cap.kind !== "card" || target.profile.stripeSetupIntentId !== before.profile.stripeSetupIntentId || target.profile.stripeCustomerId !== before.profile.stripeCustomerId) handoffConflict();
     if (cap.row.used) {
       if (target.profile.stripePaymentMethodId !== paymentMethodId) handoffConflict();

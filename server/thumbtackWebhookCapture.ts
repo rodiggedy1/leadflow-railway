@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { getDb } from "./db";
+import { announceNewLead } from "./newLeadSignal";
 import { handleNativeThumbTackLead, type ThumbTackNativePayload } from "./thumbtackWebhook";
 import { thumbtackFirstResponseConfig } from "./instinct/claudeThumbtackFirstResponse";
 
@@ -225,6 +226,8 @@ export async function handleThumbTackWebhookCapture(req: Request, res: Response)
       );
       console.log("[ThumbTackCapture] persisted payload summary", JSON.stringify(summary));
       res.status(200).json({ received: true, summary, persisted: true });
+      // A new Thumbtack lead is on the lead list as soon as it is saved: open screens show it right away (owner-approved 2026-12-21).
+      if (eventType === "NegotiationCreatedV4") announceNewLead();
 
       if (thumbtackFirstResponseConfig()) {
         // Active mode has one native owner; no legacy fallback after rejection/failure.

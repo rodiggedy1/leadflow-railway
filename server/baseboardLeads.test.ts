@@ -21,7 +21,9 @@ const calls = (source: string, kind: "useQuery" | "useMutation") =>
 
 describe("Baseboard Leads page", () => {
   it("has its own route and the sidebar's Leads link opens it", () => {
-    expect(APP).toContain('const BaseboardLeads = lazy(() => import("./pages/BaseboardLeads"));');
+    // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.
+    expect(APP).toContain('const BaseboardLeads = SidebarLeadsPage; // smooth pages: loads ahead of time (boardNav.ts)');
+    expect(readFileSync(new URL("../client/src/baseboard/boardNav.ts", import.meta.url), "utf8")).toContain('export const SidebarLeadsPage = preloadableLazy(() => import("@/pages/BaseboardLeads"));');
     expect(APP).toContain('<Route path={"/admin/leads-board"} component={BaseboardLeads} />');
     expect(SHELL_MODEL).toContain('{ key: "leads", label: "Leads", href: "/admin/leads-board", icon: "leads" }');
     expect(PAGE).toContain('<BbShell active="leads">');

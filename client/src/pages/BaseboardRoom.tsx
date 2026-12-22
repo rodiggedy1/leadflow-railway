@@ -2,7 +2,7 @@
 // pictures for each of the other boards"; then "a different team of three bots for each board" (BOARD_TEAMS in
 // baseboard/boardRoom.ts). Board routing (owner-approved 2026-12-18): "Every incoming message should be classified and
 // routed directly to the appropriate departmental board." Each board (Announcements, Same day operations, Sales,
-// Renewals, Payments, Schedule, Outbound Sales, Office) at /admin/boards/<key> is the same board page as Command Chat
+// Renewals, Payments, Schedule, Outbound Sales (now Human resources), Office (now Quality control)) at /admin/boards/<key> is the same board page as Command Chat
 // (CommandChatExactLive, layout="board"), showing the cards routed to it plus its own team chat, with every card's
 // buttons and pop-ups unchanged. Messages typed here go to the board's own chat channel.
 import { BbShell } from "@/baseboard/BbShell";

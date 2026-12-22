@@ -16,6 +16,8 @@ export type FeedRoute = {
   key: string | null;
   escalation: { by: string | null; reason: string | null; atMs: number } | null;
   unsorted: boolean;
+  /** Other boards that also show it (a declined payment also shows on Payments, owner 2026-12-20). */
+  alsoOn?: string[];
 };
 export type FeedRoutes = Record<string, FeedRoute>;
 
@@ -45,16 +47,17 @@ export function boardShowsMessage(boardKey: string, message: FeedMessage, routes
   const route = routes?.[`m:${message.id}`];
   // A raised new-booking notice shows on Command Chat and on Sales (owner, 2026-12-18).
   if (route && boardKey === NEW_BOOKING_BOARD && newBookingNotice(route.escalation?.reason)) return true;
-  if (route) return route.board === boardKey;
+  if (route) return route.board === boardKey || Boolean(route.alsoOn?.includes(boardKey));
   if (boardKey !== COMMAND_BOARD_KEY) return false;
   return routingFailed || !message.quickAction;
 }
 
-/** Whether a board shows a cleaner's text conversation (same rules; Command Chat shows them all if routing fails). */
+/** Whether a board shows a cleaner's text conversation. Command Chat shows every team text (owner-approved 2026-12-19);
+ *  the other boards keep their own rule (Schedule, or Same Day Operations when the team works today). */
 export function boardShowsTeamEvent(boardKey: string, sessionId: number, routes: FeedRoutes | null, routingFailed: boolean): boolean {
+  if (boardKey === COMMAND_BOARD_KEY) return true;
   const route = routes?.[`s:${sessionId}`];
-  if (route) return route.board === boardKey;
-  return routingFailed && boardKey === COMMAND_BOARD_KEY;
+  return route ? route.board === boardKey : false;
 }
 
 /** The route for a timeline item, if any. */
@@ -91,9 +94,11 @@ export function newestOfEachConversation(entries: readonly { id: string; route: 
 // ── AI employee wording for routing cards (owner, 2026-12-18: "get rid of this card and build a regular card introduced
 // by ai ... make the actions showing the ai operating like a real employee"). Display only; nothing is sent or saved.
 
-const NAME_FIELDS = ["customerName", "leadName", "callerName", "contactName", "cleanerName", "fromName", "senderName", "name"] as const;
+// Owner, 2026-12-19 (Rizalina, support staff, was called the customer): only fields that name the customer. A sender
+// (senderName, fromName), a cleaner (cleanerName) or a bare "name" can be one of our staff, so they are never read here.
+const NAME_FIELDS = ["customerName", "leadName", "callerName", "contactName"] as const;
 
-/** Who a feed card is about, from its saved details (one or two levels deep), or null. */
+/** Who a feed card is about (the customer), from its saved details (one or two levels deep), or null. */
 export function nameFromMetadata(metadata: string | null | undefined): string | null {
   if (!metadata) return null;
   let parsed: unknown;
@@ -183,6 +188,17 @@ export function escalationIntro(input: { name: string | null; by: string | null;
     return { fromAi: true, line: escalationSentence(reason, input.name), detail: null };
   }
   return { fromAi: false, line: `Sending ${whose} to management.`, detail: reason };
+}
+
+/**
+ * Owner-approved 2026-12-21 (a 10:46 AM "Needs a manager" card sat under a 3:07 PM card): the manager card sits under the
+ * conversation's newest card, so it shows that card's time, and says when it was first raised once the conversation has
+ * moved on. Its line is written again for the new moment (a new line id), so it speaks to where things stand now.
+ */
+export function escalationTiming(key: string, raisedAt: number, newestAt: number | null | undefined): { shownAt: number; movedOn: boolean; lineId: string } {
+  const shownAt = Math.max(raisedAt, newestAt ?? raisedAt);
+  const movedOn = shownAt - raisedAt >= 60_000;
+  return { shownAt, movedOn, lineId: movedOn ? `escalation:${key}:${raisedAt}:${shownAt}` : `escalation:${key}:${raisedAt}` };
 }
 
 /** How a conversation the AI couldn't place reads on Command Chat. */

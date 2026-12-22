@@ -9,6 +9,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import AdminPageGuard from "@/components/AdminPageGuard";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 import { useBaseboardLeads, type CommandLead } from "@/baseboard/useBaseboardLeads";
 import {
   FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadCallHistory, LeadFollowUpStrip, LeadLostUndoBar, followUpStream, leadCardTone,
@@ -53,7 +54,7 @@ function matchesSearch(lead: CommandLead, term: string) {
   return haystack.includes(term) || (digits.length >= 3 && (lead.phone ?? "").replace(/\D/g, "").includes(digits));
 }
 
-function BookingAmountDialog({ lead, amount, error, pending, onAmount, onClose, onSubmit }: { lead: CommandLead; amount: string; error: string; pending: boolean; onAmount: (value: string) => void; onClose: () => void; onSubmit: () => void }) {
+export function BookingAmountDialog({ lead, amount, error, pending, onAmount, onClose, onSubmit }: { lead: CommandLead; amount: string; error: string; pending: boolean; onAmount: (value: string) => void; onClose: () => void; onSubmit: () => void }) {
   return <div className="bb-leads-modal-backdrop" onMouseDown={onClose}>
     <section className="bb-leads-modal" role="dialog" aria-modal="true" aria-label="Confirm booking" onMouseDown={(event) => event.stopPropagation()}>
       <header><div><strong>Confirm booking</strong><small>{lead.name}</small></div><button type="button" className="bb-leads-close" onClick={onClose} aria-label="Close booking amount prompt">×</button></header>
@@ -65,7 +66,7 @@ function BookingAmountDialog({ lead, amount, error, pending, onAmount, onClose, 
   </div>;
 }
 
-function LeadPanel({ lead, entry, smsInbox, hasCalls, claimPending, bookingPending, bridgePending, onClose, onClaim, onUnclaim, onBook, onUnbook, onText, onBridge, onOpenNotes, onSaved, onNotice, onLost }: {
+export function LeadPanel({ lead, entry, smsInbox, hasCalls, claimPending, bookingPending, bridgePending, onClose, onClaim, onUnclaim, onBook, onUnbook, onText, onBridge, onOpenNotes, onSaved, onNotice, onLost }: {
   lead: CommandLead; entry: LeadBoardEntry | null; smsInbox: Parameters<typeof leadCardStatus>[1]; hasCalls: boolean | null;
   claimPending: boolean; bookingPending: boolean; bridgePending: boolean;
   onClose: () => void; onClaim: (lead: CommandLead) => void; onUnclaim: (lead: CommandLead) => void; onBook: (lead: CommandLead) => void; onUnbook: (lead: CommandLead) => void;
@@ -277,7 +278,7 @@ function BaseboardLeadsPage() {
           </button>;
         })}
       </div>
-      {data.leadsLoading && !leads.length ? <p className="bb-leads-muted">Loading leads…</p>
+      {data.leadsLoading && !leads.length ? <BbLoadingRows label="Loading leads…" />
         : data.leadsError && !leads.length ? <p className="bb-leads-muted" role="alert">Leads could not be loaded. <button type="button" className="bb-leads-btn" onClick={data.retryLeads}>Try again</button></p>
         : !data.isAuthenticated ? <p className="bb-leads-muted">Sign in to see leads. <a href="/admin/command-chat">Open Command Chat to sign in</a>.</p>
         : visible.length ? <div className="bb-leads-rows">

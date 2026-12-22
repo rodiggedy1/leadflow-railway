@@ -1,0 +1,916 @@
+/**
+ * Maya's tools in Command Chat (owner-approved 2026-12-19). Every tool calls a function LeadFlow already uses; nothing here
+ * is a new way to text, book or change anything:
+ * - lookups: booking search (Booking CRM), everything Instinct reads for a customer, their upcoming LeadFlow visits, the
+ *   Day Board's cleanings for a date, the salesperson's price tool, the open tasks;
+ * - texting a customer: the Command Chat "text client" path (customer service line, added to the conversation). Texts she
+ *   sends are AI texts, so they don't pause Instinct (owner-approved recommendation 1);
+ * - a booking change: Instinct's own path (a task with the change, then LeadFlow AI makes it, checks it, tells the team and
+ *   texts the customer the confirmation). Staff asked for it, so the "make booking changes automatically" switches don't
+ *   stop it; a team reassignment stays on the task card for staff (as for Instinct);
+ * - a new booking: the salesperson's booking (booking + payment link) and its "You're booked" text;
+ * - the booking payment link text, the Get ETA, tasks (create, claim, tick an item, mark done) and office notes.
+ * No card charges or refunds (owner-approved recommendation 4): there is no tool for them.
+ * - calls (owner-approved 2026-12-19, "not just maya, any agent"): a cleaner's number from the cleaner profiles, and a call
+ *   with the AI Caller the AI Calls page uses; the teammate comes back with the result (./calls).
+ * - reminders and team texts (owner-approved 2026-12-19): a reminder is an ordinary ops_reminders row (the every-minute
+ *   job posts it, the board popup shows it to the person); a team is found by name among the active teams ("Alba" = "Team
+ *   Alba") with the phone and language Settings → Team phones uses, and texted the way staff text a team from Command
+ *   Chat (customer service line, added to the team's text conversation). Only when someone in the chat asked.
+ * - plans for multi-step requests (owner-approved 2026-12-19, ./plans): the teammate writes the steps as a checklist and
+ *   asks for the OK (nothing else is done in that turn), then does them and ticks each one off; a call in a running plan
+ *   wakes the teammate with the result so they carry on.
+ * - morning duties (owner-approved 2026-12-19, ./morning): what the team makes the teammate responsible for, checked every
+ *   morning and reported in its chat and out loud on Home.
+ * - team call-outs (owner-approved 2026-12-20, every agent): team_availability reads the list behind Command Chat's
+ *   team-availability alert (listTeamAvailabilityNotes): cleaners' texts about being off, available or starting late. Read-only.
+ * - payments check (owner-approved 2026-12-20, every agent, ./paymentsCheck): card holds today, uncharged cleanings of the
+ *   two days before, declined payments today/tomorrow, missing or expiring cards tomorrow, and charge discrepancies of the
+ *   last 3 days, from LeadFlow's own records. Read-only: never calls Stripe, never holds, charges or texts.
+ * - quality check (owner-approved 2026-12-20, every agent, ./qualityCheck): complaints, low ratings, team requests and
+ *   call-outs for tomorrow, and team trends, from LeadFlow's own records. Read-only: never texts, assigns or changes.
+ * - sales check (owner-approved 2026-12-20, every agent, ./salesCheck): leads to call or answer, missed calls, unclaimed
+ *   leads, callbacks and follow-ups due, calls due, finished call plans, booking links not finished, quiet leads,
+ *   yesterday's results and lost leads, with the Command chat lead list's own rules. Read-only: never texts, calls,
+ *   claims or changes a lead.
+ * - HR check (owner-approved 2026-12-20, every agent, ./hrCheck): hiring (new applications, interviews done and waiting,
+ *   interviews scheduled, stuck applicants, missing requirements, hiring numbers) and payroll (unpaid cleanings, $0 pay,
+ *   pay adjustments, pay % changes, pay totals, pay changed after the cleaning was done), with the Payroll page's own
+ *   numbers. Read-only: never texts, moves an applicant or changes pay.
+ * - timers (owner-approved 2026-12-20, ./timers): "if you don't hear a response in 5 minutes call the person". The
+ *   teammate sets a timer on their own reply; when it's due they're woken with what to check and decide for themselves.
+ * - closing a task for someone (owner-approved 2026-12-20): "tell agents to close out a task for me and the agent assigns
+ *   me to the task and marks it done". complete_task with forPerson puts the task in that person's name (taking it over
+ *   from whoever had it, and saying so) and marks it done, with a note that the teammate closed it for them.
+ * - pages by board (owner-approved 2026-12-21, ./pageAccess): each board's teammates get the read tools for that board's
+ *   pages (every board: Bookings, Customers, Inbox, Calls, Emails; Command Chat: everything). Actions are unchanged.
+ * - bookings_report and metrics_report (owner-approved 2026-12-21): new bookings for any days with the Metrics page's own
+ *   "booked" count (getUnifiedBookingDetails), and the Metrics page overview (metricsOverview). Read-only.
+ * - board_history (owner-approved 2026-12-21, ./boardMemory): search the board's whole history. Read-only.
+ */
+import type Anthropic from "@anthropic-ai/sdk";
+import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
+import type { startAgentCall } from "./calls";
+import { matchTeams, personNamed, reminderOwnerKey, reminderTime, reminderWhen } from "./remindersAndTeams";
+import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type AgentPlan, type PlanStepStatus } from "./plans";
+import { loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
+import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
+import { documentsMedia, MAX_DOCUMENTS_PER_MESSAGE, storeDocument, type DocumentStore, type StoredDocument } from "./documents";
+import { cleanCardPicks, MAX_CARDS, SHOW_RECORDS_TOOL, type CardPick } from "./meetingCards";
+import { AGENT_TIMER_MAX_DAYS, cancelTimer, easternTime, messagesWithWaitingTimers, newTimer, timersFromMetadata, type AgentTimer } from "./timers";
+import { allowedHrChecks, boardPages, notOnBoard, toolAllowed, toolsForBoard } from "./pageAccess";
+import { BOOKING_NOTES_TOOL, SCHEDULE_WEEK_TOOL } from "./pageReaders";
+import { CALLS_LIST_TOOL, EMAILS_LIST_TOOL, INBOX_LIST_TOOL, INVOICES_LIST_TOOL, PAYROLL_REPORT_TOOL } from "./pageReadersB";
+import { DAY_TEXTS_TOOL } from "./dayTexts";
+import { BOARD_HISTORY_TOOL, searchBoardHistory } from "./boardMemory";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = any;
+
+/** Who Maya is on tasks, notes and booking records. */
+export const MAYA_ACTOR = { id: "maya-ai", name: "Maya" } as const;
+/** The source id prefix on tasks and booking changes Maya makes (one per Command Chat message and action). */
+export const MAYA_SOURCE_PREFIX = "maya-chat:";
+const MAX_LIST = 40;
+
+const phoneProp = { type: "string", description: "The customer's phone number (any format)." };
+/** Owner, 2026-12-19: Maya never texts a customer unless the team told her to. Off unless set to true. */
+const TEXT_CUSTOMER_PROP = { type: "boolean", description: "true ONLY when the person in the chat told you to text, tell or let the customer know. Otherwise leave it out: the customer is not texted." };
+const withTextCustomer = (schema: Anthropic.Tool["input_schema"]): Anthropic.Tool["input_schema"] =>
+  ({ ...schema, properties: { ...(schema.properties as Record<string, unknown> ?? {}), textCustomer: TEXT_CUSTOMER_PROP } }) as Anthropic.Tool["input_schema"];
+const string = (description: string) => ({ type: "string", description });
+const integer = (description: string) => ({ type: "integer", description });
+
+export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"], priceSchema: Anthropic.Tool["input_schema"]): Anthropic.Tool[] {
+  return [
+    { name: "find_customer", description: "Search bookings and customers by name, phone, email, address or booking number (the Booking CRM search). Use it to find who someone means.",
+      input_schema: { type: "object", properties: { query: string("What to search for.") }, required: ["query"] } },
+    { name: "read_customer", description: "Everything Instinct reads for this customer: saved contact, the whole text conversation, bookings, visits, customer card, today's live status, open tasks, the quote in progress and the salesperson's memory. Read it before you answer about a customer or act for them.",
+      input_schema: { type: "object", properties: { phone: phoneProp }, required: ["phone"] } },
+    { name: "upcoming_visits", description: "The customer's upcoming LeadFlow cleanings (booking id, booking number, date, time or arrival window, service, address, team).",
+      input_schema: { type: "object", properties: { phone: phoneProp }, required: ["phone"] } },
+    { name: "schedule_for_day", description: "Every cleaning on the Day Board for one date (customer, time, service, team, status).",
+      input_schema: { type: "object", properties: { date: string("YYYY-MM-DD (New York time).") }, required: ["date"] } },
+    { name: "get_price", description: "The price of a cleaning (the salesperson's price tool).", input_schema: priceSchema },
+    { name: "open_tasks", description: "Open customer tasks (not done yet): id, title, customer, who claimed it, and its items.",
+      input_schema: { type: "object", properties: {} } },
+    { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first.",
+      input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name, if known."), text: string("The text, written the way Instinct texts customers.") }, required: ["phone", "text"] } },
+    { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it and tells the team. The customer is texted the confirmation only with textCustomer true. A team reassignment is left on the task card for staff. The result says what was done and what is left.",
+      input_schema: { type: "object", properties: {
+        phone: phoneProp,
+        title: string("Short task title, for example \"Reschedule Friday's cleaning to Monday\"."),
+        bookingAction: { type: "object", description: "The change, in Instinct's bookingAction format (type, visitDate, newDate, newTime, scope, instructions, extras, teamName, shortGapConfirmed). evidenceQuote: the words from the team's request.", additionalProperties: true },
+        textCustomer: TEXT_CUSTOMER_PROP,
+      }, required: ["phone", "title", "bookingAction"] } },
+    { name: "book_cleaning", description: "Book a new cleaning for a customer (the salesperson's booking: the booking and its payment link; the \"You're booked\" text goes to the customer only with textCustomer true). Only when the team asks you to book it and you have the details.",
+      input_schema: withTextCustomer(bookingSchema) },
+    { name: "send_payment_link", description: "Text the customer the secure link to add or update the card for a LeadFlow booking, only when the person in the chat told you to send it.",
+      input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id (from upcoming_visits)."), text: string("Optional: your own text; it must contain {link} where the link goes.") }, required: ["bookingId"] } },
+    { name: "get_eta", description: "Ask today's team for their arrival time for this customer's cleaning (the Get ETA). With textCustomer true the customer is texted the team's answer; otherwise the answer goes on the Get ETA card for staff.",
+      input_schema: { type: "object", properties: { phone: phoneProp, textCustomer: TEXT_CUSTOMER_PROP }, required: ["phone"] } },
+    { name: "create_task", description: "Create a task card for a customer in Command Chat (for something a person has to do).",
+      input_schema: { type: "object", properties: { phone: phoneProp, title: string("Task title."), items: { type: "array", items: { type: "string" }, description: "The steps (at least one)." } }, required: ["phone", "title", "items"] } },
+    { name: "claim_task", description: "Claim a task (it becomes yours).", input_schema: { type: "object", properties: { taskId: integer("Task id.") }, required: ["taskId"] } },
+    { name: "complete_task_item", description: "Tick one item of a task as done.", input_schema: { type: "object", properties: { taskId: integer("Task id."), itemId: string("Item id, for example item-1.") }, required: ["taskId", "itemId"] } },
+    { name: "complete_task", description: "Mark a task done (claims it first if nobody has). When someone asks you to close out or mark done a task for them (or for someone else on the team), give forPerson: the task goes in that person's name and is marked done, with a note that you closed it for them. If someone else had claimed it, it's taken over from them and the result says who had it: tell the person who asked.",
+      input_schema: { type: "object", properties: { taskId: integer("Task id."), note: string("What was done."),
+        forPerson: string("Optional: who it is closed out for, by name (\"me\" means the person who asked you). Leave empty to close it as yourself.") }, required: ["taskId"] } },
+    { name: "add_note", description: "Add an office note to a LeadFlow booking.", input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id."), text: string("The note.") }, required: ["bookingId", "text"] } },
+    { name: "find_team_member", description: "Find a cleaner by name: their full name, phone number and language (the cleaner profiles).",
+      input_schema: { type: "object", properties: { name: string("The name, or part of it.") }, required: ["name"] } },
+    { name: "call_person", description: "Call a person (customer, cleaner or team) with the AI caller, only when the person in the chat asked you to. Say what the call should tell them. The call starts right after your reply is posted and runs in the background: when it ends you post what happened here, with the recording and transcript, tagging the person who asked. So just say you're calling.",
+      input_schema: { type: "object", properties: {
+        phone: string("Their phone number (any format; +country code for numbers outside the US)."),
+        personName: string("Their name."),
+        about: string("A few words on what the call is about, for example \"the team running late today\"."),
+        instructions: string("What the caller should tell them or ask, in full."),
+        who: { type: "string", enum: ["customer", "cleaner"], description: "customer, or cleaner (a cleaner or a team)." },
+        language: { type: "string", enum: ["en", "es"], description: "The call's language (en unless they speak Spanish)." },
+      }, required: ["phone", "personName", "about", "instructions", "who"] } },
+    { name: "set_reminder", description: "Set a reminder for someone on the team, when they ask you to remind them (or someone else) of something. At that time it pops up on their screen with your name and photo, and you post it here tagging them. Give either inMinutes or at. Times are New York time; the time of each message is shown in the chat.",
+      input_schema: { type: "object", properties: {
+        text: string("What to remind them, written to them, for example \"Call Casey Lark back about Tuesday's charge\"."),
+        at: string("When, as \"YYYY-MM-DD HH:MM\" (24-hour, New York time)."),
+        inMinutes: integer("Or: how many minutes from now."),
+        forPerson: string("Who it is for, by name, if not the person who asked you."),
+      }, required: ["text"] } },
+    { name: "team_availability", description: "Cleaners calling out: what our cleaners texted the office in the last 14 days about being off (today or later), available again, or only able to start at a certain time, newest first. It is the same list as the team-availability alert at the top of Command Chat: who, when, what they said, what LeadFlow did or staff still need to do (for example cleanings to move), and whether staff still need to act. Read-only.",
+      input_schema: { type: "object", properties: {} } },
+    { name: "payments_check", description: "Check payments, from LeadFlow's own payment records (not Stripe; read-only: it never holds, charges or texts). Checks: card_holds (today's card appointments without a successful hold or charge), uncharged (completed cleanings of the two days before today that weren't charged; a day with more than 3 isn't listed and means the whole day wasn't charged), declined (today's and tomorrow's appointments whose payment was declined: customer, amount, how long outstanding), missing_cards (tomorrow's card appointments without a usable card, or a card that expires before the cleaning), discrepancies (charges of the last 3 days: two charges for one appointment, the same customer charged the same amount twice within 24 hours, a charge different from the appointment's price, more collected than the price). Leave checks empty for all five. Customers still billed through Launch27 are charged in Launch27 and only counted.",
+      input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["card_holds", "uncharged", "declined", "missing_cards", "discrepancies"] },
+        description: "Which checks to run. Empty or left out: all five." } } } },
+    { name: "quality_check", description: "Check quality, from LeadFlow's own records (complaints recorded from texts, calls, emails, ratings and cleaner sign-offs; the schedule; notes; texts; the published team leaderboard). Read-only: it never texts, assigns or changes anything. Checks: new_complaints (complaints of the last 24 hours: who, what they said, the team, and whether we texted them since or a reclean/refund is recorded), open_complaints (still open after 48 hours with no reclean and no refund), complaint_customers_tomorrow (customers who complained in the last 60 days and have a cleaning tomorrow), low_ratings (1-3 star ratings given yesterday with no text from us since), requested_team (today's or tomorrow's notes ask for a team that isn't assigned), avoided_team (today's or tomorrow's notes ask not to send the team that is assigned), same_team_after_complaint (the team a customer complained about in the last 90 days is with them today or tomorrow), called_out_team (a team marked off today or tomorrow still has cleanings that day), first_time_low_team (a first-time customer today or tomorrow is with one of the 3 lowest-scoring teams of the latest published leaderboard week), team_trends (teams with 2 or more complaints in 7 days, and the 3 lowest scores). Leave checks empty for all ten.",
+      input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["new_complaints", "open_complaints", "complaint_customers_tomorrow", "low_ratings", "requested_team", "avoided_team", "same_team_after_complaint", "called_out_team", "first_time_low_team", "team_trends"] },
+        description: "Which checks to run. Empty or left out: all ten." } } } },
+    { name: "sales_check", description: "Check sales leads, from LeadFlow's own records (lead conversations from every source: website quotes, web forms, Thumbtack, Bark, Yelp, email, texts and calls; lead calls and their results; follow-up dates; booking links; quote records), with the same rules as the Command chat lead list. Read-only: it never texts, calls, claims or changes a lead. Checks: new_not_called (leads of the last 14 days not called yet, and whether we texted them; website quotes with no conversation are listed here too), waiting_on_us (the customer texted last and nobody answered), missed_calls (the lead called us, nobody picked up and nobody called back), unclaimed (open leads nobody on staff claimed), follow_ups_due (callbacks and follow-ups due today, and overdue ones), calls_due (calls 2 to 5 of the call plan due today), call_plan_finished (5 calls or 7 days and never reached), started_paying (opened the booking link and started paying but didn't finish), quiet_after_link (got the booking link, no booking and no answer since), quiet_after_price (got the price, never answered), yesterday_results (yesterday's new leads by source, how many booked or were lost, the booking rate, and every lead booked yesterday), lost_leads (leads of the last 7 days that are lost or not interested, with the reason). Leave checks empty for all twelve.",
+      input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["new_not_called", "waiting_on_us", "missed_calls", "unclaimed", "follow_ups_due", "calls_due", "call_plan_finished", "started_paying", "quiet_after_link", "quiet_after_price", "yesterday_results", "lost_leads"] },
+        description: "Which checks to run. Empty or left out: all twelve." } } } },
+    { name: "hr_check", description: "Check hiring and payroll, from LeadFlow's own records (the hiring pipeline: applications, AI interview results, scheduled interviews and the applicant's answers; payroll exactly as the Payroll page works it out, pay adjustments, the pay % history and the team app's completed cleanings). Read-only: it never texts, moves an applicant or changes pay. Applicants' phone numbers, emails and addresses are left out. Hiring checks: new_applications (applications of the last 24 hours, with the AI score and summary and their answers), waiting_on_decision (finished the AI interview but nobody moved them on yet), interviews_scheduled (interviews today and tomorrow), stuck_applicants (applied 3 to 30 days ago and never did the AI interview), missing_requirements (applicants of the last 30 days who said No to bank account, work authorization or background-check consent), hiring_numbers (applications in the last 7 days and how many people are at each step now). Payroll checks (this pay week and last, Sunday to Saturday): unpaid_cleanings (cleanings up to today that won't be paid: no team, unassigned, or no payout profile), zero_pay ($0 or negative pay), pay_adjustments (added yesterday), pay_percent_changes (made yesterday), pay_totals (pay per team, this pay week so far and last pay week), pay_changed_after_done (cleanings the team marked complete that then dropped off payroll, moved to another team, lost their team, or changed on a later day with no staff, customer, AI or team change recorded; the old amount isn't saved, so it can't be shown). Leave checks empty for all twelve.",
+      input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["new_applications", "waiting_on_decision", "interviews_scheduled", "stuck_applicants", "missing_requirements", "hiring_numbers", "unpaid_cleanings", "zero_pay", "pay_adjustments", "pay_percent_changes", "pay_totals", "pay_changed_after_done"] },
+        description: "Which checks to run. Empty or left out: all twelve." } } } },
+    { name: "ratings", description: "Every star rating customers gave, 1 to 5, on cleanings in the dates you choose (default yesterday), from LeadFlow's own visit records: the customer portal review (stars, the tags they picked and what they wrote) and ratings texted back or given on the tracker page (the same records Metrics counts). Read-only: it never texts or changes anything. Returns the count, the average and how many of each star, overall and per team, and each rating (customer, phone, stars, cleaning date, team, tags, comment), newest first; it lists the newest 100, and the count and averages include all. Dates are cleaning dates. For 1-3 stars nobody followed up on, use quality_check low_ratings.",
+      input_schema: { type: "object", properties: { from: { type: "string", description: "First cleaning date, YYYY-MM-DD. Left out: yesterday." },
+        to: { type: "string", description: "Last cleaning date, YYYY-MM-DD. Left out: the same as from." },
+        team: { type: "string", description: "Only this team's ratings. Left out: every team." } } } },
+    { name: "find_team", description: "Find a cleaning team by name. People often say just the name (\"Alba\" means \"Team Alba\"). Returns each matching active team with its phone and language. Leave name empty to list every team. To find the team on a customer's cleaning, use upcoming_visits (or schedule_for_day) instead: each cleaning shows its team.",
+      input_schema: { type: "object", properties: { name: string("The team's name, or part of it (with or without \"Team\").") } } },
+    { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation.",
+      input_schema: { type: "object", properties: {
+        team: string("The team's name."),
+        phone: string("Or: a cleaner's phone (from find_team_member)."),
+        text: string("The text."),
+      }, required: ["text"] } },
+    { name: "plan_steps", description: "When a request has two or more things to do (for example: call a customer, then text the team what they said, then set a reminder), FIRST write the steps with this tool, before doing any of them. Then do nothing else this turn: your reply tells the person who asked that this is your plan and asks them to OK it (the checklist is shown under your reply, so don't repeat the steps). When they OK it, do the steps in order and tick each one off with tick_step. If they change something, write the plan again. A one-step request needs no plan.",
+      input_schema: { type: "object", properties: {
+        steps: { type: "array", items: { type: "string" }, description: "The steps in order, one short line each, for example \"Call Casey Lark: Team Alba is outside\", \"Text Team Alba what Casey says\", \"Remind Rohan at 4 to check it's done\"." },
+      }, required: ["steps"] } },
+    { name: "tick_step", description: "Tick off a step of your plan (its checklist updates for everyone): done once it's done; failed or skipped with a short note why; waiting while a call you started is under way (when the call ends you're told how it went and carry on with the next steps). If a step needs an answer from the person who asked, ask them and wait.",
+      input_schema: { type: "object", properties: {
+        step: integer("The step number (1 is the first)."),
+        result: { type: "string", enum: ["done", "failed", "skipped", "waiting"], description: "What happened." },
+        note: string("Optional: a few words, for example \"Casey will be out in 5 minutes\"."),
+      }, required: ["step", "result"] } },
+    { name: "my_duties", description: `Your morning duties: what someone on the team made you responsible for. Every morning at ${MORNING_TIME_LABEL} (New York time) you check each one with your lookups, post your update here for them and say it out loud on Home; anything that needs fixing becomes a plan they OK. Use add when they give you something to take care of or check every morning (one duty per call, a short line in their words), remove with its number when they take one off, and list when they ask what you're responsible for.`,
+      input_schema: { type: "object", properties: {
+        action: { type: "string", enum: ["add", "remove", "list"], description: "add, remove or list." },
+        duty: string("With add: the duty, for example \"Every job tomorrow has a team\"."),
+        number: integer("With remove: the duty's number in your list (1 is the first)."),
+      }, required: ["action"] } },
+    // Long write-ups as PDFs (owner-approved 2026-12-20: "they can intro and give the summary but when it comes to these
+    // long details they should probably create a pdf"); the AI decides when.
+    { name: "attach_document", description: `Attach a PDF to your reply with the full detail, when what you have to give is long: a list of customers, leads, cleanings, phones or times, or anything someone would have to scroll through in the chat. Then keep your reply short, like a person would: the gist (how many, what matters most, what needs doing) and that the full detail is in the PDF. At most ${MAX_DOCUMENTS_PER_MESSAGE} per reply.`,
+      input_schema: { type: "object", properties: {
+        title: string("The PDF's title, for example \"Lead calls due, Dec 20\"."),
+        text: string("The full detail. Plain text with line breaks; short headings and dashes for list lines are fine."),
+      }, required: ["title", "text"] } },
+    // Posting on a board (owner-approved 2026-12-20: "i can tell them to post something in the sales board and they get it").
+    { name: "post_on_board", description: `Post a message from you on one of the team's boards, only when someone asked you to post, share or put something there. It is a new message in that board's main chat, with a PDF of the full detail if you give documentTitle and documentText. The boards and their AI teammates: ${boardDirectory()}. People name a board loosely ("the sales board", "HR", "Rafael's board"); "the board" on its own usually means the board you're on, or the one the conversation is about. If it could be two boards, ask. To answer in this chat, just reply: don't use this tool for that.`,
+      input_schema: { type: "object", properties: {
+        board: { type: "string", enum: boardLabels(), description: "The board to post on." },
+        text: string("The message, short like a chat message."),
+        documentTitle: string("Optional: the title of a PDF with the full detail."),
+        documentText: string("Optional: the PDF's full text."),
+      }, required: ["board", "text"] } },
+  ];
+}
+
+/** Read-only page readers (owner-approved 2026-12-21): the Booking CRM's and Metrics page's own numbers, and board history. */
+export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
+  { name: "bookings_report", description: `New bookings made on the days you choose (default today), New York time: the same "booked" count and revenue the Metrics page shows (LeadFlow bookings, AI and staff bookings from text conversations, and bookings announced in Command Chat; one per customer, cancelled ones left out). Returns how many, the revenue, the count and revenue per person who booked, and each booking (customer, who booked it, amount). Read-only. Cancellations aren't in this report: if asked about cancellations, say this report doesn't show them.`,
+    input_schema: { type: "object", properties: {
+      from: { type: "string", description: "First day, YYYY-MM-DD New York time. Left out: today." },
+      to: { type: "string", description: "Last day, YYYY-MM-DD New York time. Left out: the same as from. At most 92 days." },
+    } } },
+  { name: "metrics_report", description: "The Metrics page overview for a period, the same numbers the page shows: revenue, completed jobs, leads, leads booked, average job value and conversion rate; 5-star %, photo % and rebook rate; average first response time and close rate after a quote; leads and bookings by source; service types; the lead funnel; and the month-by-month figures. Periods: today, 7d, 30d, 90d or 12m (the page's default). For bookings on particular days use bookings_report. Read-only.",
+    input_schema: { type: "object", properties: {
+      range: { type: "string", enum: ["today", "7d", "30d", "90d", "12m"], description: "The period. Left out: 12m." },
+    } } },
+  BOARD_HISTORY_TOOL as unknown as Anthropic.Tool,
+  // Phase 2, Batch A (owner-approved 2026-12-21, ./pageReaders): read-only.
+  BOOKING_NOTES_TOOL as unknown as Anthropic.Tool,
+  SCHEDULE_WEEK_TOOL as unknown as Anthropic.Tool,
+  // Phase 2, Batch B (owner-approved 2026-12-21, ./pageReadersB): read-only.
+  INBOX_LIST_TOOL as unknown as Anthropic.Tool,
+  CALLS_LIST_TOOL as unknown as Anthropic.Tool,
+  EMAILS_LIST_TOOL as unknown as Anthropic.Tool,
+  INVOICES_LIST_TOOL as unknown as Anthropic.Tool,
+  PAYROLL_REPORT_TOOL as unknown as Anthropic.Tool,
+  // A day's customers' texts (60 days) and recorded complaints in one call (owner-approved 2026-12-21, ./dayTexts): read-only.
+  DAY_TEXTS_TOOL as unknown as Anthropic.Tool,
+];
+const BOOKINGS_REPORT_MAX_DAYS = 92;
+const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`));
+const nextDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+/** Timers the teammate sets for themselves (owner-approved 2026-12-20, ./timers). Only where the teammate can be woken
+ * (their chats; not the morning update). */
+export const TIMER_TOOLS: Anthropic.Tool[] = [
+  { name: "set_timer", description: "Set a timer for yourself, when someone asks you to do something later or only if something doesn't happen by then, for example \"if Lisa doesn't answer in 5 minutes, call her\" or \"check in an hour whether Team Alba replied\". When it's up you are woken with what you wrote in check: you look for yourself (their texts and calls with read_customer, this chat) and decide, then do what they asked or say why it's no longer needed. In your reply, tell them when you'll check. The timer shows under your reply with a Cancel button. Give either inMinutes or at (New York time).",
+    input_schema: { type: "object", properties: {
+      check: { type: "string", description: "What to check then and what to do, in their words, with the names and phone numbers you'll need, for example \"If Lisa Park (+1 302 555 0111) hasn't texted back, call her about today's 2 PM cleaning\"." },
+      inMinutes: { type: "integer", description: "How many minutes from now." },
+      at: { type: "string", description: "Or when, as \"YYYY-MM-DD HH:MM\" (24-hour, New York time)." },
+    }, required: ["check"] } },
+  { name: "my_timers", description: "Your timers still waiting: list them when someone asks, or cancel one when someone asks you to (\"cancel that\", \"no need to call her\").",
+    input_schema: { type: "object", properties: {
+      action: { type: "string", enum: ["list", "cancel"], description: "list or cancel." },
+      timerId: { type: "string", description: "With cancel: the timer's id from list." },
+    }, required: ["action"] } },
+];
+
+const COMMAND_LABEL = "Command Chat";
+/** Every board's name, as people see it in the sidebar (Command Chat first). */
+export function boardLabels(): string[] {
+  return [COMMAND_LABEL, ...Object.values(BOARD_TEAM_ROSTER).map((board) => board.label)];
+}
+/** The boards with their AI teammates, for the AI to know who is where. */
+export function boardDirectory(): string {
+  return [`${COMMAND_LABEL} (Maya)`, ...Object.values(BOARD_TEAM_ROSTER).map((board) => `${board.label} (${board.team.map((mate) => mate.name).join(", ")})`)].join("; ");
+}
+/** A board's chat channel from its name ("Sales" → sales), or null. */
+export function boardChannel(label: string): string | null {
+  const wanted = label.trim().toLowerCase();
+  if (wanted === COMMAND_LABEL.toLowerCase()) return "command";
+  const found = Object.entries(BOARD_TEAM_ROSTER).find(([key, board]) => board.label.toLowerCase() === wanted || key === wanted);
+  return found ? found[0] : null;
+}
+
+const errorOf = (error: unknown) => error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300);
+const fail = (tool: string, error: string): MayaToolResult => ({ output: { error }, action: { tool, ok: false, summary: error } });
+const done = (tool: string, output: unknown, summary: string): MayaToolResult => ({ output, action: { tool, ok: true, summary } });
+const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+const positive = (value: unknown) => { const n = Number(value); return Number.isSafeInteger(n) && n > 0 ? n : null; };
+
+/** `teammate`: who uses the tools (Maya unless given): their name is on tasks, notes, texts and booking records. */
+export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "name" | "channel" | "place">;
+  /** How a call's message back is posted (the live chat update and phone notification); without it there is no call tool. */
+  post?: MayaPostDeps;
+  /** Tests only: the call's own dependencies (no real call). */
+  calls?: Partial<Parameters<typeof startAgentCall>[4]>;
+  /** Wakes the teammate after a call in a running plan, with what happened (./chat continueAfterCall). */
+  continueAfterCall?: (note: string) => Promise<void>;
+  /** Tests only: where PDFs are made and stored (./documents; the chat's file storage otherwise). */
+  document?: DocumentStore;
+};
+
+/** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
+ * board teammate's carries their name, so two teammates answering one message never share a source id). */
+export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> | null): { actor: { id: string; name: string }; sourcePrefix: string } {
+  if (!teammate || teammate.name === MAYA_ACTOR.name) return { actor: { ...MAYA_ACTOR }, sourcePrefix: MAYA_SOURCE_PREFIX };
+  const slug = teammate.name.toLowerCase().replace(/[^a-z]/g, "");
+  return { actor: { id: `${slug}-ai`, name: teammate.name }, sourcePrefix: `board-ai:${slug}:` };
+}
+
+/** The tools for one Command Chat message: the definitions and the runner. */
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; cards: () => CardPick[]; timers: () => AgentTimer[] }> {
+  const now = deps.nowMs ?? Date.now;
+  const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
+  const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
+  // The salesperson's own schemas for its price and booking tools (the booking without its customer-agreement check:
+  // here the team asked for the booking).
+  const { SALES_AGENT_TOOLS } = await import("../instinct/salesAgent/tools");
+  const price = SALES_AGENT_TOOLS.find((tool) => tool.name === "get_price")!.input_schema as unknown as Anthropic.Tool["input_schema"];
+  const prepare = SALES_AGENT_TOOLS.find((tool) => tool.name === "prepare_booking")!.input_schema as unknown as { properties: Record<string, unknown>; required?: string[] };
+  const { customer_agreement: _agreement, ...properties } = prepare.properties;
+  const booking = { ...prepare, type: "object", properties: { phone: phoneProp, ...properties }, required: ["phone", ...(prepare.required ?? []).filter((key) => key !== "customer_agreement")] };
+  // Live cards (owner-approved 2026-12-20, ./meetingCards): a request from the morning meeting can show its records as cards.
+  const inMeeting = fromMeeting(message.metadata);
+  // Timers (owner-approved 2026-12-20, ./timers) where the teammate can be woken when one is up (their chats).
+  const canWake = Boolean(deps.continueAfterCall);
+  // Pages by board (owner-approved 2026-12-21, ./pageAccess): read tools only for this board's pages; actions unchanged.
+  const pages = boardPages(deps.teammate?.channel ?? "command");
+  const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : [])], pages);
+  /** Timers set this turn: saved on the teammate's reply. */
+  const timersSet: AgentTimer[] = [];
+  const AGENT_TIMER_MAX_MS = AGENT_TIMER_MAX_DAYS * 24 * 60 * 60 * 1000;
+  /** The cards picked this turn (show_records). */
+  const shown: CardPick[] = [];
+  let sequence = 0;
+  /** Calls wait until the teammate's reply is posted (owner, 2026-12-19: "post the response first and then call"). */
+  const queuedCalls: Array<() => Promise<unknown>> = [];
+  const request = `${message.authorName} in ${place}: ${message.body}`.slice(0, 2000);
+  /** A plan written this turn (posted with the reply; nothing else is done until the OK). */
+  let proposed: string[] | null = null;
+  /** The plan this turn finished (every step ticked): shown, all ticked, under the teammate's reply (owner, 2026-12-19). */
+  let finished: AgentPlan | null = null;
+  const teammateName = deps.teammate?.name ?? MAYA_ACTOR.name;
+  const planPlace = { channel: deps.teammate?.channel ?? "command", threadParentId: message.threadParentId ?? null };
+  const broadcast = (event: string, data: Record<string, unknown>) => { try { deps.post?.broadcast(event, data); } catch { /* refresh only */ } };
+  /** PDFs attached to this reply (./documents). */
+  const attached: StoredDocument[] = [];
+  const makeDocument = async (title: string, body: string) => {
+    const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(new Date(now()));
+    return (deps.document ?? storeDocument)(title.slice(0, 120), body, `${teammateName} · ${place} · ${day}`);
+  };
+
+  async function phoneOf(raw: unknown): Promise<string | null> {
+    const { normalizePhone } = await import("../utils/phone");
+    return normalizePhone(text(raw));
+  }
+
+  /** The customer as the "message" Instinct's shared task, booking-change and Get ETA code work from. */
+  async function binding(phone: string, purpose: string) {
+    const [{ callerSession }, { ENV }, { CS_LINE_NUMBER }] = await Promise.all([
+      import("../instinct/callInstinctParity"), import("../_core/env"), import("../instinct/etaRequest")]);
+    const session = await callerSession(db, phone, false);
+    const at = now();
+    return { sessionId: session.id, providerMessageId: `${sourcePrefix}${message.id}:${purpose}:${++sequence}`.slice(0, 120), fromPhone: phone,
+      receivingPhoneNumberId: ENV.openPhoneCsNumberId, receivingPhoneNumber: CS_LINE_NUMBER, inboundText: request,
+      createdAt: at, receivedAt: at, customerName: session.name, historyHash: "" };
+  }
+
+  async function sendText(phone: string, body: string, name: string | null): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
+    const [{ sendSms }, { ENV }, { appendCsOutboundMessage }] = await Promise.all([
+      import("../openphone"), import("../_core/env"), import("../sms/appendCsOutboundMessage")]);
+    const result = await sendSms({ to: phone, content: body, fromNumberId: ENV.openPhoneCsNumberId || undefined });
+    if (!result.success) return { ok: false, error: `The text was not sent (${result.error ?? "unknown error"}).` };
+    await appendCsOutboundMessage({ db, recipientPhone: phone, ...(name ? { recipientName: name } : {}), message: body, senderName: ACTOR.name,
+      ...(result.messageId ? { openPhoneMessageId: result.messageId } : {}) });
+    return { ok: true, messageId: result.messageId ?? null };
+  }
+
+  /** A text already sent by another existing sender, added to the conversation as Maya. */
+  async function recordAsMaya(phone: string, body: string, messageId: string | null) {
+    const { appendCsOutboundMessage } = await import("../sms/appendCsOutboundMessage");
+    await appendCsOutboundMessage({ db, recipientPhone: phone, message: body, senderName: ACTOR.name, ...(messageId ? { openPhoneMessageId: messageId } : {}) });
+  }
+
+  async function tasksStore() {
+    return (await import("../instinct/claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db);
+  }
+
+  /** Everyone on the team (active staff logins), for whom a reminder is for. */
+  async function activePeople(): Promise<string[]> {
+    const [{ agents }, { eq }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+    const rows = await db.select({ name: agents.name }).from(agents).where(eq(agents.isActive, 1));
+    return [message.authorName, ...(Array.isArray(rows) ? rows.map((row: { name: string | null }) => row.name ?? "") : [])];
+  }
+
+  /** A person on the team as a task owner, by name: the owner's sign-in when it is the owner, else their staff login. */
+  async function staffMember(wanted: string): Promise<{ id: string; name: string } | null> {
+    const found = personNamed(wanted, await activePeople());
+    if (!found) return null;
+    const [{ agents, users }, { eq }, { ENV }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm"), import("../_core/env")]);
+    const same = (name: string | null | undefined) => (name ?? "").trim().replace(/\s+/g, " ").toLowerCase() === found.toLowerCase();
+    if (ENV.ownerOpenId) {
+      const owners = await db.select({ openId: users.openId, name: users.name }).from(users).where(eq(users.openId, ENV.ownerOpenId)).limit(1);
+      const owner = Array.isArray(owners) ? owners[0] : null;
+      if (owner && same(owner.name)) return { id: owner.openId, name: owner.name ?? found };
+    }
+    const rows = await db.select({ id: agents.id, name: agents.name }).from(agents).where(eq(agents.isActive, 1));
+    const staff = (Array.isArray(rows) ? rows : []).filter((row: { name: string | null }) => same(row.name));
+    return staff.length === 1 ? { id: String(staff[0].id), name: staff[0].name ?? found } : null;
+  }
+
+  /** The active teams (Settings → Team phones) with each team's language from its cleaner profile. */
+  async function teamsWithLanguage(): Promise<Array<{ teamName: string; phone: string | null; language: string }>> {
+    const [{ listTeamPhones }, { cleanerProfiles }, { and, eq, inArray }] = await Promise.all([import("../teamPhones"), import("../../drizzle/schema"), import("drizzle-orm")]);
+    const teams = await listTeamPhones(db);
+    const phones = teams.map((team) => team.phone).filter((phone): phone is string => Boolean(phone));
+    const profiles = phones.length ? await db.select({ phone: cleanerProfiles.phone, language: cleanerProfiles.language }).from(cleanerProfiles)
+      .where(and(inArray(cleanerProfiles.phone, phones), eq(cleanerProfiles.isActive, 1))) : [];
+    const language = new Map<string, string>((Array.isArray(profiles) ? profiles : []).map((row: { phone: string | null; language: string | null }) => [row.phone ?? "", row.language || "en"]));
+    return teams.map((team) => ({ teamName: team.teamName, phone: team.phone, language: (team.phone && language.get(team.phone)) || "en" }));
+  }
+
+  /** The active cleaner profile (a team or a cleaner) with this phone: its name, or null. */
+  async function cleanerByPhone(phone: string): Promise<string | null> {
+    const [{ cleanerProfiles }, { and, eq, sql }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+    const digits = phone.replace(/\D/g, "").slice(-10);
+    const rows = await db.select({ name: cleanerProfiles.name }).from(cleanerProfiles)
+      .where(and(eq(cleanerProfiles.isActive, 1), sql`RIGHT(REGEXP_REPLACE(${cleanerProfiles.phone}, '[^0-9]', ''), 10) = ${digits}`)).limit(1);
+    return Array.isArray(rows) && rows[0]?.name ? String(rows[0].name) : null;
+  }
+
+  const taskSummary = (task: Record<string, any>) => ({ id: task.id, title: task.title, status: task.status, customerName: task.customerName ?? null,
+    customerPhone: task.customerPhone ?? null, owner: task.owner?.name ?? null,
+    items: Array.isArray(task.items) ? task.items.map((item: Record<string, any>) => ({ id: item.id, title: item.title, done: Boolean(item.completedAt) })) : [] });
+
+  const run: MayaToolRunner = async (name, input) => {
+    switch (name) {
+      case "find_customer": {
+        const query = text(input.query);
+        if (!query) return { output: { error: "Say what to search for." } };
+        const [{ searchBookings }, { getEasternBusinessDate }] = await Promise.all([import("../bookingSearchService"), import("../leadflowJobsService")]);
+        const results = await searchBookings(db, query, getEasternBusinessDate(new Date(now())));
+        return { output: { results: results.slice(0, 10).map(({ visits: _visits, ...result }) => result), total: results.length } };
+      }
+      case "read_customer": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return { output: { error: "That isn't a US phone number." } };
+        const { readAgentContext, instinctReadingRules } = await import("../boardAgentContext");
+        const context = await readAgentContext(db, { phone, nowMs: now() });
+        if (!context.records) return { output: { customerName: context.customerName, records: context.payload, note: "No conversation or records for this number." } };
+        // The reading rules for what this customer's records hold, beyond the ones in your instructions.
+        const [base, full] = await Promise.all([instinctReadingRules(null), instinctReadingRules(context.records)]);
+        const extra = full.startsWith(base) ? full.slice(base.length).trim() : full;
+        return { output: { customerName: context.customerName, records: context.payload, ...(extra ? { readingRulesForTheseRecords: extra } : {}) } };
+      }
+      case "upcoming_visits": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return { output: { error: "That isn't a US phone number." } };
+        const [{ upcomingVisits }, { getEasternBusinessDate }] = await Promise.all([import("../instinct/claudeBookingActions"), import("../leadflowJobsService")]);
+        return { output: { visits: await upcomingVisits(db, phone, getEasternBusinessDate(new Date(now()))) } };
+      }
+      case "schedule_for_day": {
+        const date = text(input.date);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { output: { error: "Give the date as YYYY-MM-DD." } };
+        const [{ leadflowJobs }, { and, asc, eq, notInArray }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+        // The Day Board's own filter (leadflowScheduleRouter activeJobPredicate): that date, without cancelled, rescheduled
+        // or missing-from-Launch27 visits.
+        const activeJobPredicate = (day: string) => and(eq(leadflowJobs.jobDate, day), notInArray(leadflowJobs.bookingStatus, ["cancelled", "rescheduled", "missing_from_launch27"]));
+        const rows = await db.select({ jobId: leadflowJobs.id, bookingId: leadflowJobs.bookingId, customerName: leadflowJobs.customerName, customerPhone: leadflowJobs.customerPhone,
+          serviceDateTime: leadflowJobs.serviceDateTime, serviceName: leadflowJobs.serviceName, teamName: leadflowJobs.teamName, status: leadflowJobs.bookingStatus })
+          .from(leadflowJobs).where(activeJobPredicate(date)).orderBy(asc(leadflowJobs.serviceDateTime));
+        return { output: { date, cleanings: rows, count: rows.length } };
+      }
+      case "get_price": {
+        const { runSalesAgentTool } = await import("../instinct/salesAgent/tools");
+        const empty = { leadRequest: async () => null, customerCard: async () => null, upcomingVisits: async () => [] };
+        return { output: (await runSalesAgentTool("get_price", input, { nowMs: now(), readers: empty })).output };
+      }
+      case "open_tasks": {
+        const tasks = (await (await tasksStore()).list()).filter((task) => task.status !== "done");
+        return { output: { tasks: tasks.slice(-MAX_LIST).map((task) => taskSummary(task as never)), total: tasks.length } };
+      }
+      case "text_customer": {
+        const phone = await phoneOf(input.phone);
+        const body = text(input.text);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        if (!body) return fail(name, "The text is empty.");
+        if (body.length > 1600) return fail(name, "The text is too long (1600 characters at most).");
+        const sent = await sendText(phone, body, text(input.customerName) || null);
+        if (!sent.ok) return fail(name, sent.error);
+        return done(name, { sent: true, to: phone }, `Texted ${text(input.customerName) || phone}: "${body.slice(0, 160)}"`);
+      }
+      case "change_booking": {
+        const phone = await phoneOf(input.phone);
+        const title = text(input.title) || "Booking change";
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        if (!input.bookingAction || typeof input.bookingAction !== "object") return fail(name, "No change was given.");
+        const [{ createClaudeCustomerTaskPersistence }, { attachProposedBookingAction, getBookingActionView }, { sourceFromBinding }, { runBookingAutopilot }] = await Promise.all([
+          import("../instinct/claudeCustomerTasksStore"), import("../instinct/claudeBookingActions"), import("../instinct/etaRequest"), import("../instinct/bookingAutopilot")]);
+        const source = sourceFromBinding(await binding(phone, "booking"));
+        const persistence = createClaudeCustomerTaskPersistence();
+        const action = { ...(input.bookingAction as Record<string, unknown>), evidenceQuote: source.sourceText };
+        let attached = false;
+        const taskId = await db.transaction(async (tx: Db) => {
+          const id = await persistence.createTask(tx, source, { replyText: "No reply was sent for this message.", task: { title, items: [{ title, evidenceQuote: source.sourceText }] } },
+            `${source.sourceMessageId}`.slice(0, 128));
+          if (id === null) return null;
+          attached = await attachProposedBookingAction(tx, { id, items: [{ id: "item-1", evidenceQuote: source.sourceText }] }, action, source.sourceText);
+          const task = persistence.parseTask(await persistence.taskRow(tx, id));
+          await persistence.saveTask(tx, { ...task, reply: { text: "No reply was sent for this message.", status: "suppressed", providerMessageId: null } } as never);
+          return id;
+        });
+        if (taskId === null) return fail(name, "The task could not be created.");
+        try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
+        if (!attached) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
+        // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
+        const outcome = await runBookingAutopilot(db, taskId, { readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: ACTOR.name });
+        const view = await getBookingActionView(db, taskId).catch(() => null);
+        const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
+        const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [] };
+        if (outcome === "off") return done(name, { ...result, note: "LeadFlow doesn't make this kind of change by itself; it's on the task card for staff to confirm." }, `Task #${taskId} "${title}": left for staff to confirm`);
+        return { output: result, action: { tool: name, ok: outcome === "resolved", summary: `Task #${taskId} "${title}": ${outcome}` } };
+      }
+      case "book_cleaning": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        const { createSalesAgentBooker } = await import("../instinct/salesAgent/booking");
+        const { phone: _phone, textCustomer: _text, ...raw } = input;
+        // The team asked for this booking, so the AI booking switch and pause don't stop it.
+        const book = createSalesAgentBooker(db, phone, { allowed: async () => true, nowMs: now });
+        const result = await book(raw as never, []);
+        if (!result.booked) return fail(name, result.reason);
+        const base = { booked: true, bookingId: result.booking.bookingId, bookingNumber: result.booking.publicBookingNumber, paymentUrl: result.booking.paymentUrl };
+        if (input.textCustomer !== true) return done(name, { ...base, confirmationText: "not sent (not asked to text the customer)" }, `Booked #${result.booking.publicBookingNumber}; customer not texted`);
+        const sent = await sendText(phone, result.booking.confirmationText, null);
+        const output = { ...base, confirmationText: sent.ok ? "sent" : `not sent: ${sent.error}` };
+        return { output, action: { tool: name, ok: sent.ok, summary: `Booked #${result.booking.publicBookingNumber}${sent.ok ? "; You're booked text sent" : "; confirmation text NOT sent"}` } };
+      }
+      case "send_payment_link": {
+        const bookingId = positive(input.bookingId);
+        if (!bookingId) return fail(name, "Give the LeadFlow booking id.");
+        const [{ createPaymentLink, sendPaymentLink }, { sendSms }] = await Promise.all([import("../bookingPaymentLink"), import("../openphone")]);
+        const link = await createPaymentLink(db, bookingId);
+        const own = text(input.text);
+        const body = own ? (own.includes("{link}") ? own.replace("{link}", link.url) : `${own}\n${link.url}`) : link.message;
+        // Sent with the existing sender, and added to the customer's conversation as Maya (her name and picture).
+        const sendAsMaya: typeof sendSms = async (params) => {
+          const result = await sendSms(params);
+          if (result.success) await recordAsMaya(params.to, params.content, result.messageId ?? null).catch(() => undefined);
+          return result;
+        };
+        await sendPaymentLink(db, { bookingId, token: link.token, message: body }, sendAsMaya);
+        return done(name, { sent: true, to: link.customerName }, `Sent the payment link for booking ${bookingId} to ${link.customerName}`);
+      }
+      case "get_eta": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        const { startInstinctEtaRequest } = await import("../instinct/etaRequest");
+        // The team asked for it, so a pause on Instinct for this customer doesn't stop it.
+        const textCustomer = input.textCustomer === true;
+        const outcome = await startInstinctEtaRequest(db, await binding(phone, "eta"), { isPaused: async () => false, ...(textCustomer ? {} : { agentName: ACTOR.name }) });
+        const ok = ["asked", "asked_again", "already_asked", "not_needed"].includes(outcome);
+        const meaning: Record<string, string> = { asked: textCustomer ? "The team was texted for their ETA; the customer gets it when they answer." : "The team was texted for their ETA; their answer goes on the Get ETA card (the customer isn't texted).", asked_again: "The team was asked again.",
+          already_asked: "The team was already asked and we're waiting for them.", not_needed: "An update already came in; nothing to ask.",
+          task: "It couldn't be asked automatically; a task card was made for staff.", failed_task: "Something went wrong; a task card was made for staff.", paused: "Paused." };
+        return { output: { outcome, meaning: meaning[outcome] ?? outcome }, action: { tool: name, ok, summary: `Get ETA: ${outcome}` } };
+      }
+      case "create_task": {
+        const phone = await phoneOf(input.phone);
+        const title = text(input.title);
+        const items = (Array.isArray(input.items) ? input.items : []).map(text).filter(Boolean).slice(0, 10);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        if (!title || !items.length) return fail(name, "A task needs a title and at least one step.");
+        const { createInstinctTask, sourceFromBinding } = await import("../instinct/etaRequest");
+        const source = sourceFromBinding(await binding(phone, "task"));
+        const id = await createInstinctTask(db, source, { title, items: items.map((item) => ({ title: item })) }, source.sourceMessageId.slice(0, 128), now);
+        if (id === null) return fail(name, "The task could not be created.");
+        return done(name, { taskId: id }, `Created task #${id} "${title}"`);
+      }
+      case "claim_task": {
+        const id = positive(input.taskId);
+        if (!id) return fail(name, "Give the task id.");
+        const task = await (await tasksStore()).claimTask(id, { ...ACTOR });
+        return done(name, { task: taskSummary(task as never) }, `Claimed task #${id}`);
+      }
+      case "complete_task_item": {
+        const id = positive(input.taskId);
+        const itemId = text(input.itemId);
+        if (!id || !itemId) return fail(name, "Give the task id and the item id.");
+        const task = await (await tasksStore()).completeItem(id, itemId, { ...ACTOR });
+        return done(name, { task: taskSummary(task as never) }, `Ticked ${itemId} on task #${id}`);
+      }
+      case "complete_task": {
+        const id = positive(input.taskId);
+        if (!id) return fail(name, "Give the task id.");
+        const store = await tasksStore();
+        const current = await store.get(id);
+        if (!current) return fail(name, `Task #${id} not found.`);
+        if (current.status === "done") return done(name, { task: taskSummary(current as never) }, `Task #${id} was already done`);
+        // Closing it out for someone (owner-approved 2026-12-20): in their name, taken over from whoever had it.
+        const forPerson = text(input.forPerson);
+        if (forPerson) {
+          const person = await staffMember(/^(me|myself)$/i.test(forPerson) ? message.authorName : forPerson);
+          if (!person) return fail(name, `I couldn't tell who "${forPerson}" is on the team. Use their full name.`);
+          const previous = current.owner && current.owner.id !== person.id ? current.owner : null;
+          if (!current.owner) await store.claimTask(id, person);
+          else if (previous) await store.claimTask(id, person, previous.id);
+          const note = [`Closed by ${ACTOR.name} for ${person.name}.`, text(input.note)].filter(Boolean).join(" ");
+          const task = await store.completeTask(id, note, person);
+          return done(name, { task: taskSummary(task as never), closedFor: person.name, ...(previous ? { tookOverFrom: previous.name } : {}) },
+            `Marked task #${id} done for ${person.name}${previous ? ` (taken over from ${previous.name})` : ""}`);
+        }
+        if (current.owner && current.owner.id !== ACTOR.id) return fail(name, `Task #${id} is claimed by ${current.owner.name}; only they can mark it done.`);
+        if (!current.owner) await store.claimTask(id, { ...ACTOR });
+        const task = await store.completeTask(id, text(input.note) || undefined, { ...ACTOR });
+        return done(name, { task: taskSummary(task as never) }, `Marked task #${id} done`);
+      }
+      case "add_note": {
+        const bookingId = positive(input.bookingId);
+        const note = text(input.text);
+        if (!bookingId || !note) return fail(name, "Give the booking id and the note.");
+        const { addOfficeNote } = await import("../bookingNotesService");
+        await db.transaction(async (tx: Db) => addOfficeNote(tx, { bookingId, text: note, actor: { ...ACTOR } }));
+        return done(name, { saved: true }, `Added a note to booking ${bookingId}: "${note.slice(0, 120)}"`);
+      }
+      case "find_team_member": {
+        const query = text(input.name);
+        if (!query) return { output: { error: "Say which name to look for." } };
+        const [{ cleanerProfiles }, { and, eq, like }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+        const rows = await db.select({ name: cleanerProfiles.name, phone: cleanerProfiles.phone, language: cleanerProfiles.language })
+          .from(cleanerProfiles).where(and(eq(cleanerProfiles.isActive, 1), like(cleanerProfiles.name, `%${query.replace(/[%_\\]/g, "")}%`))).limit(10);
+        return { output: { cleaners: rows, total: rows.length } };
+      }
+      case "call_person": {
+        const phone = text(input.phone);
+        const personName = text(input.personName);
+        const about = text(input.about);
+        const instructions = text(input.instructions);
+        if (!phone || !personName) return fail(name, "Give their phone number and name.");
+        if (!about || instructions.length < 10) return fail(name, "Say what the call is about and what to tell them.");
+        if (!deps.post) return fail(name, "Calls can't be made from here.");
+        const post = deps.post;
+        const [{ placeQueuedAgentCall, pretendCallsOnly }, { MAYA_TEAMMATE }] = await Promise.all([import("./calls"), import("./chat")]);
+        const teammate: Teammate = deps.teammate ? { role: "", ...deps.teammate } : MAYA_TEAMMATE;
+        const pretend = deps.calls?.pretend ?? await pretendCallsOnly();
+        const call = { phone, personName, about: about.slice(0, 200), instructions: instructions.slice(0, 1000),
+          audience: input.who === "cleaner" ? "cleaner" as const : "customer" as const, language: input.language === "es" ? "es" as const : "en" as const };
+        // In a running plan, the teammate carries on with the next steps when the call ends (owner-approved 2026-12-19).
+        const inPlan = deps.continueAfterCall ? await activePlanFor(db, planPlace, teammateName).catch(() => null) : null;
+        const continueAfterCall = deps.continueAfterCall;
+        const then = inPlan && continueAfterCall ? async (result: import("./calls").AgentCallCheck | null) => {
+          const latest = await activePlanFor(db, planPlace, teammateName);
+          const outcome = !result ? "Its result never came back." : `Outcome: ${result.status}${result.endedReason && result.status === "failed" ? ` (${result.endedReason})` : ""}. ${result.summary?.trim() ?? ""}`.trim();
+          await continueAfterCall(afterCallNote({ personName, outcomeText: outcome, transcript: result?.transcript ?? null, plan: latest?.plan ?? null, requester: message.authorName }));
+        } : undefined;
+        queuedCalls.push(() => placeQueuedAgentCall(db, message, teammate, call, { post, nowMs: now, byName: ACTOR.name, ...deps.calls, pretend, ...(then ? { then } : {}) }));
+        return done(name, { calling: true, startsAfterYourReply: true, ...(pretend ? { note: "Staging: a pretend call (nobody is dialled)." } : {}) },
+          `Calling ${personName}${pretend ? " (staging pretend call)" : ""}`);
+      }
+      case "set_timer": {
+        if (!canWake) return fail(name, "Timers can't be set from here.");
+        const check = text(input.check);
+        if (check.length < 5) return fail(name, "Say what to check then and what to do.");
+        const when = reminderTime({ at: input.at, inMinutes: input.inMinutes }, now());
+        if (!when.ok) return fail(name, when.error);
+        if (when.ms - now() > AGENT_TIMER_MAX_MS) return fail(name, "A timer can be at most 30 days ahead; set a reminder for someone instead.");
+        const timer = newTimer({ dueAt: when.ms, check, requester: message.authorName, requestId: message.id, setAt: now(), sequence: timersSet.length + 1 });
+        timersSet.push(timer);
+        return done(name, { set: true, checksAt: easternTime(when.ms) }, `Timer: check at ${easternTime(when.ms)}: "${check.slice(0, 120)}"`);
+      }
+      case "my_timers": {
+        if (!canWake) return fail(name, "Timers can't be used from here.");
+        const mine = (await messagesWithWaitingTimers(db, now(), teammateName))
+          .flatMap((row) => timersFromMetadata(row.metadata).filter((timer) => timer.status === "waiting").map((timer) => ({ row, timer })));
+        if (input.action === "cancel") {
+          const id = text(input.timerId);
+          const found = mine.find((entry) => entry.timer.id === id);
+          if (!found) return fail(name, "There's no waiting timer with that id; list them first.");
+          const cancelled = await cancelTimer(db, found.row.id, id, message.authorName);
+          if (!cancelled) return fail(name, "That timer isn't waiting any more (it already ran or was cancelled).");
+          broadcast("new_message", { channel: found.row.channel ?? "command", threadParentId: found.row.threadParentId ?? undefined });
+          return done(name, { cancelled: true }, `Cancelled the timer for ${easternTime(found.timer.dueAt)}: "${found.timer.check.slice(0, 120)}"`);
+        }
+        return { output: { timers: mine.map(({ timer }) => ({ timerId: timer.id, checksAt: easternTime(timer.dueAt), check: timer.check, setBy: timer.requester })), total: mine.length } };
+      }
+      case "set_reminder": {
+        const body = text(input.text);
+        if (!body) return fail(name, "Say what to remind them.");
+        const when = reminderTime({ at: input.at, inMinutes: input.inMinutes }, now());
+        if (!when.ok) return fail(name, when.error);
+        const wanted = text(input.forPerson);
+        let person = message.authorName.trim();
+        if (wanted) {
+          const found = personNamed(wanted, await activePeople());
+          if (!found) return fail(name, `I couldn't tell who "${wanted}" is on the team. Use their full name.`);
+          person = found;
+        }
+        const [{ opsReminders }] = await Promise.all([import("../../drizzle/schema")]);
+        const reminderBody = `@${person} ${body}`.slice(0, 1000);
+        await db.insert(opsReminders).values({ channel: deps.teammate?.channel ?? "command", body: reminderBody, authorName: ACTOR.name,
+          triggerAt: when.ms, callerId: reminderOwnerKey(person) });
+        return done(name, { set: true, for: person, at: reminderWhen(when.ms) }, `Reminder for ${person} at ${reminderWhen(when.ms)}: "${body.slice(0, 120)}"`);
+      }
+      case "team_availability": {
+        const { listTeamAvailabilityNotes } = await import("../instinct/cleanerNotices");
+        const zone = { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
+        const notes = (await listTeamAvailabilityNotes(db, now())).slice(0, MAX_LIST).map((note) => ({
+          from: note.from, texted: note.at ? new Date(note.at).toLocaleString("en-US", zone) : null, said: note.said,
+          items: note.items, staffStillNeedToAct: note.needsStaff, taskId: note.taskId,
+        }));
+        return { output: { notes, total: notes.length, covers: "the last 14 days" } };
+      }
+      case "payments_check": {
+        const { paymentsCheck, PAYMENT_CHECKS } = await import("./paymentsCheck");
+        const checks = (Array.isArray(input.checks) ? input.checks : []).filter((check): check is typeof PAYMENT_CHECKS[number] => (PAYMENT_CHECKS as readonly unknown[]).includes(check));
+        return { output: await paymentsCheck(db, now(), checks) };
+      }
+      case "quality_check": {
+        const { qualityCheck, QUALITY_CHECKS } = await import("./qualityCheck");
+        const checks = (Array.isArray(input.checks) ? input.checks : []).filter((check): check is typeof QUALITY_CHECKS[number] => (QUALITY_CHECKS as readonly unknown[]).includes(check));
+        return { output: await qualityCheck(db, now(), checks) };
+      }
+      case "sales_check": {
+        const { salesCheck, SALES_CHECKS } = await import("./salesCheck");
+        const checks = (Array.isArray(input.checks) ? input.checks : []).filter((check): check is typeof SALES_CHECKS[number] => (SALES_CHECKS as readonly unknown[]).includes(check));
+        return { output: await salesCheck(db, now(), checks) };
+      }
+      case "hr_check": {
+        const { hrCheck, HR_CHECKS } = await import("./hrCheck");
+        // Only the hiring or payroll checks this board's pages cover (./pageAccess); all of them on Command Chat.
+        const allowed = allowedHrChecks(pages);
+        const asked = (Array.isArray(input.checks) ? input.checks : []).filter((check): check is typeof HR_CHECKS[number] => (HR_CHECKS as readonly unknown[]).includes(check));
+        const checks = asked.filter((check) => allowed.includes(check));
+        if (asked.length && !checks.length) return { output: notOnBoard(name, pages) };
+        const all = allowed.length === HR_CHECKS.length;
+        return { output: await hrCheck(db, now(), checks.length ? checks : all ? [] : allowed as typeof HR_CHECKS[number][]) };
+      }
+      case "bookings_report": {
+        const { getEasternBusinessDate } = await import("../leadflowJobsService");
+        const from = text(input.from) || getEasternBusinessDate(new Date(now()));
+        const to = text(input.to) || from;
+        if (!isDay(from) || !isDay(to)) return { output: { error: "Give the days as YYYY-MM-DD." } };
+        if (to < from) return { output: { error: "The last day is before the first day." } };
+        const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
+        if (days > BOOKINGS_REPORT_MAX_DAYS) return { output: { error: `At most ${BOOKINGS_REPORT_MAX_DAYS} days at a time.` } };
+        const [{ getUnifiedBookingDetails }, { businessLocalDateTimeToUtcMs }, { BOOKING_TIME_ZONE }] = await Promise.all([
+          import("../unifiedBookingMetrics"), import("../utils/businessTime"), import("../../shared/easternTime")]);
+        // The Metrics page's "booked today" (bookings.todayStats): New York midnight to New York midnight.
+        const start = new Date(businessLocalDateTimeToUtcMs(from, "00:00", BOOKING_TIME_ZONE));
+        const end = new Date(businessLocalDateTimeToUtcMs(nextDay(to), "00:00", BOOKING_TIME_ZONE));
+        const details = await getUnifiedBookingDetails(db, start, end);
+        const dollars = (cents: unknown) => Math.round(Number(cents ?? 0) / 100);
+        const byPerson = new Map<string, { bookedBy: string; count: number; revenue: number }>();
+        for (const row of details) {
+          const who = row.bookedByAgentName || "Not recorded";
+          const entry = byPerson.get(who) ?? { bookedBy: who, count: 0, revenue: 0 };
+          entry.count += 1;
+          entry.revenue += dollars(row.totalCents);
+          byPerson.set(who, entry);
+        }
+        return { output: { from, to, count: details.length, revenueDollars: details.reduce((sum, row) => sum + dollars(row.totalCents), 0),
+          byPerson: Array.from(byPerson.values()).sort((a, b) => b.count - a.count),
+          bookings: details.slice(0, 100).map((row) => ({ customer: row.customerName, bookedBy: row.bookedByAgentName || null, amountDollars: dollars(row.totalCents) })),
+          ...(details.length > 100 ? { note: "Only the first 100 bookings are listed; the count and revenue include all." } : {}) } };
+      }
+      case "metrics_report": {
+        const range = ["today", "7d", "30d", "90d", "12m"].includes(text(input.range)) ? text(input.range) : "12m";
+        const { metricsOverview } = await import("../metricsRouter");
+        const overview = await metricsOverview(db, range);
+        return { output: { range, ...overview, note: "Revenue is from completed jobs; leads and booked are from lead conversations, as on the Metrics page." } };
+      }
+      case "booking_notes": {
+        const bookingId = Number(input.bookingId);
+        const phone = input.phone == null || input.phone === "" ? null : await phoneOf(input.phone);
+        if (input.phone && !phone && !(bookingId > 0)) return { output: { error: "That isn't a US phone number." } };
+        const [{ bookingNotesFor }, { getEasternBusinessDate }] = await Promise.all([import("./pageReaders"), import("../leadflowJobsService")]);
+        return { output: await bookingNotesFor(db, { phone, bookingId: bookingId > 0 ? bookingId : null }, getEasternBusinessDate(new Date(now()))) };
+      }
+      case "schedule_week": {
+        const [{ scheduleWeek }, { getEasternBusinessDate }] = await Promise.all([import("./pageReaders"), import("../leadflowJobsService")]);
+        return { output: await scheduleWeek(db, input, getEasternBusinessDate(new Date(now())), now()) };
+      }
+      case "inbox_list": case "calls_list": case "emails_list": case "invoices_list": case "payroll_report": {
+        const [readers, { getEasternBusinessDate }] = await Promise.all([import("./pageReadersB"), import("../leadflowJobsService")]);
+        const today = getEasternBusinessDate(new Date(now()));
+        if (name === "inbox_list") return { output: await readers.inboxList(db, input, today, now()) };
+        if (name === "calls_list") return { output: await readers.callsList(db, input, today) };
+        if (name === "emails_list") return { output: await readers.emailsList(db, input, today) };
+        if (name === "invoices_list") return { output: await readers.invoicesList(input, today) };
+        return { output: await readers.payrollReport(db, input, today) };
+      }
+      case "day_texts": {
+        const [{ dayTexts }, { getEasternBusinessDate }] = await Promise.all([import("./dayTexts"), import("../leadflowJobsService")]);
+        return { output: await dayTexts(db, input, getEasternBusinessDate(new Date(now())), now()) };
+      }
+      case "board_history": {
+        // A teammate searches their own board; Maya in Command Chat (who reads every page) can search any board.
+        const own = deps.teammate?.channel ?? "command";
+        const wanted = text(input.board);
+        const board = own === "command" && wanted ? boardChannel(wanted) : own;
+        if (!board) return { output: { error: `There's no board called "${wanted}". The boards: ${boardLabels().join(", ")}.` } };
+        return { output: await searchBoardHistory(db, board, input, now()) };
+      }
+      case "ratings": {
+        const { ratingsCheck } = await import("./ratingsCheck");
+        return { output: await ratingsCheck(db, now(), { from: input.from, to: input.to, team: input.team }) };
+      }
+      case "find_team": {
+        const teams = matchTeams(await teamsWithLanguage(), text(input.name));
+        return { output: { teams, total: teams.length } };
+      }
+      case "text_team": {
+        const body = text(input.text);
+        if (!body) return fail(name, "The text is empty.");
+        if (body.length > 1600) return fail(name, "The text is too long (1600 characters at most).");
+        const wantedTeam = text(input.team);
+        let to: string | null = null;
+        let who = "";
+        if (wantedTeam) {
+          const teams = matchTeams(await teamsWithLanguage(), wantedTeam);
+          if (!teams.length) return fail(name, `No active team is called "${wantedTeam}".`);
+          if (teams.length > 1) return fail(name, `"${wantedTeam}" could be ${teams.map((team) => team.teamName).join(", ")}. Which one?`);
+          const team = teams[0]!;
+          if (!team.phone) return fail(name, `${team.teamName} has no phone saved (Settings → Team phones).`);
+          to = await phoneOf(team.phone);
+          who = team.teamName;
+        } else {
+          to = await phoneOf(input.phone);
+          if (!to) return fail(name, "Give the team's name, or a cleaner's phone from find_team_member.");
+          const cleaner = await cleanerByPhone(to);
+          if (!cleaner) return fail(name, "That number isn't a team or cleaner. For a customer use text_customer.");
+          who = cleaner;
+        }
+        if (!to) return fail(name, `${who}'s phone isn't a US number.`);
+        const sent = await sendText(to, body, who);
+        if (!sent.ok) return fail(name, sent.error);
+        return done(name, { sent: true, to: who }, `Texted ${who}: "${body.slice(0, 160)}"`);
+      }
+      case "plan_steps": {
+        const steps = cleanSteps(input.steps);
+        if (!steps.ok) return { output: { error: steps.error } };
+        proposed = steps.steps;
+        return { output: { planned: true, steps: steps.steps.length,
+          next: `Don't do any step yet. In your reply, tell ${message.authorName} this is your plan and ask them to OK it. The checklist is shown under your reply, so don't list the steps again.` } };
+      }
+      case "tick_step": {
+        const active = await activePlanFor(db, planPlace, teammateName);
+        if (!active) return { output: { error: "You have no plan in progress here." } };
+        const ticked = tickPlan(active.plan, Number(input.step), text(input.result) as PlanStepStatus, text(input.note) || null);
+        if (!ticked.ok) return { output: { error: ticked.error } };
+        await savePlan(db, active.row, ticked.plan, broadcast);
+        const step = ticked.plan.steps[Number(input.step) - 1]!;
+        const allTicked = ticked.plan.state === "finished";
+        finished = allTicked ? ticked.plan : null;
+        return { output: { ticked: true, plan: ticked.plan.steps.map((current, index) => `${index + 1}. ${current.status}: ${current.text}`), finished: allTicked,
+          ...(allTicked ? { next: `Every step is ticked. Your plan's checklist, all ticked, is shown under your reply, so don't list the steps again: tell ${message.authorName} it's done, plus anything they still need to know or decide.` } : {}) },
+          action: { tool: name, ok: true, summary: `Step ${input.step} ${step.status}: ${step.text}` } };
+      }
+      case "my_duties": {
+        const me = { name: teammateName, channel: planPlace.channel, place };
+        const action = text(input.action);
+        if (action === "list") {
+          const mine = (await loadDuties(db)).find((agent) => agent.name.trim().toLowerCase() === me.name.trim().toLowerCase());
+          return { output: { duties: (mine?.duties ?? []).map((duty, index) => `${index + 1}. ${duty.text}`), updatesFor: mine?.forPerson ?? null,
+            checkedEveryMorningAt: `${MORNING_TIME_LABEL} New York time` } };
+        }
+        if (action !== "add" && action !== "remove") return { output: { error: "action must be add, remove or list." } };
+        const saved = await saveDutyChange(db, me, message.authorName, action === "add" ? { action, text: text(input.duty) } : { action, number: Number(input.number) }, now());
+        if (!saved.ok) return fail(name, saved.error);
+        const list = saved.agent.duties.map((duty, index) => `${index + 1}. ${duty.text}`);
+        return done(name, { saved: true, duties: list, updatesFor: saved.agent.forPerson, checkedEveryMorningAt: `${MORNING_TIME_LABEL} New York time` },
+          action === "add" ? `Added to my morning duties: "${text(input.duty).slice(0, 160)}"` : `Removed duty ${input.number} from my morning duties`);
+      }
+      case "show_records": {
+        if (!inMeeting) return { output: { error: "Cards are only shown in the morning meeting." } };
+        const picks = cleanCardPicks(input);
+        if (!picks.length) return { output: { error: "Give the records from your lookups: a cleaning's jobId or bookingId, or a customer's or lead's phone." } };
+        if (shown.length >= MAX_CARDS) return { output: { error: `You already showed ${MAX_CARDS} cards.` } };
+        shown.push(picks[0]);
+        return { output: { shown: true, next: "Now answer as usual." } };
+      }
+      case "attach_document": {
+        const title = text(input.title);
+        const body = text(input.text);
+        if (!title || !body) return { output: { error: "Give the PDF a title and its text." } };
+        if (attached.length >= MAX_DOCUMENTS_PER_MESSAGE) return { output: { error: `You already attached ${MAX_DOCUMENTS_PER_MESSAGE} PDFs to this reply.` } };
+        const document = await makeDocument(title, body);
+        attached.push(document);
+        return { output: { attached: document.name, next: "It is attached to your reply. Keep your reply short: the gist, and that the full detail is in the PDF." } };
+      }
+      case "post_on_board": {
+        const channel = boardChannel(text(input.board));
+        if (!channel) return { output: { error: `There's no board called "${text(input.board)}". The boards: ${boardLabels().join(", ")}.` } };
+        const body = text(input.text);
+        if (!body) return { output: { error: "Write the message to post." } };
+        if (!deps.post) return { output: { error: "Posting on a board isn't available here." } };
+        const docTitle = text(input.documentTitle);
+        const docText = text(input.documentText);
+        const document = docTitle && docText ? await makeDocument(docTitle, docText) : null;
+        const label = boardLabels().find((one) => boardChannel(one) === channel)!;
+        const { postMayaMessage } = await import("./chat");
+        const me = { name: teammateName, role: "", channel: planPlace.channel, place };
+        const id = await postMayaMessage(db, message, body.slice(0, 4000), deps.post, null, me, { channel, mediaUrl: document ? documentsMedia([document]) : null });
+        return done(name, { posted: true, board: label, messageId: id, ...(document ? { attached: document.name } : {}) },
+          `Posted on ${label === COMMAND_LABEL ? label : `the ${label} board`}${document ? ` with ${document.name}` : ""}`);
+      }
+      default:
+        return { output: { error: `Unknown tool ${name}.` } };
+    }
+  };
+
+  // attach_document only adds a PDF to the reply, so it is not an action either.
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report"];
+  const PLAN_TOOLS = ["plan_steps", "tick_step"];
+  const wrapped: MayaToolRunner = async (name, input) => {
+    // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
+    if (!toolAllowed(name, pages)) return { output: notOnBoard(name, pages) };
+    // Listing their morning duties is a lookup; adding or removing one is a change.
+    const acts = !READ_ONLY.includes(name) && !PLAN_TOOLS.includes(name) && !(name === "my_duties" && text(input.action) === "list");
+    try {
+      // The owner's rule (2026-12-19): the plan is shown and OK'd before anything is done.
+      if (acts && proposed) return fail(name, "Wait for their OK first: your plan is shown to them with your reply, and nothing is done until they OK it.");
+      if (acts || name === "tick_step") {
+        // Acting on a plan that was awaiting the OK: the person OK'd it, so it is now running.
+        const active = await activePlanFor(db, planPlace, teammateName).catch(() => null);
+        if (active && active.plan.state === "awaiting_ok") await savePlan(db, active.row, { ...active.plan, state: "running" }, broadcast);
+      }
+      return await run(name, input);
+    } catch (error) {
+      const why = errorOf(error);
+      return acts ? fail(name, why) : { output: { error: why } };
+    }
+  };
+  const afterReply = async () => { for (const call of queuedCalls.splice(0)) await call(); };
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), cards: () => shown.slice(), timers: () => timersSet.slice() };
+}
+
+/** Whether a message was asked in the morning meeting (posted by ./meeting with {"via":"morning_meeting"}). */
+export function fromMeeting(metadata: unknown): boolean {
+  if (typeof metadata !== "string" || !metadata.includes("morning_meeting")) return false;
+  try { return (JSON.parse(metadata) as { via?: unknown } | null)?.via === "morning_meeting"; } catch { return false; }
+}

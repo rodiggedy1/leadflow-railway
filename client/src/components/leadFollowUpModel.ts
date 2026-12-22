@@ -13,6 +13,8 @@ export type LeadBoardEntry = {
   /** The lead's follow-up (from the conversation or set by staff), when it decides the card. */
   followUp?: LeadFollowUpInfo | null;
   waitingSinceMs: number | null;
+  /** When the "Act now" card shows up on the board (older server answers may not have it). */
+  cardAtMs?: number | null;
   label: string;
   sessionId?: number | null;
   calls: Array<{

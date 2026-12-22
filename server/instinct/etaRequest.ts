@@ -82,13 +82,28 @@ export async function createInstinctTask(db: Db, source: EtaTaskSource, content:
   dedupKey: string, now: () => number = Date.now,
   /** closeWhenAllDone (owner, 2026-12-16, team availability from a cleaner's text): when every item was done and checked,
    * LeadFlow AI closes the task right away (it is kept under Done; nothing waits for staff). */
-  options: { closeWhenAllDone?: boolean } = {}): Promise<number | null> {
+  options: { closeWhenAllDone?: boolean;
+    /** One task per person (owner, 2026-12-19): when the person's conversation already has an open task, these items are
+     * added to it (ticked ones stay ticked) instead of a new card. `itemPrefix` marks the added items. */
+    mergeIntoOpenTask?: { itemPrefix: string } } = {}): Promise<number | null> {
   const { createClaudeCustomerTaskPersistence } = await import("./claudeCustomerTasksStore");
   const { LEADFLOW_AI_ACTOR } = await import("../../shared/claudeBookingActions");
   const persistence = createClaudeCustomerTaskPersistence();
   try {
+    let merged = false;
     const id = await db.transaction(async tx => {
+      // Same lock order as Instinct's reply (conversation first), so a simultaneous text can't make a second card.
+      if (options.mergeIntoOpenTask && source.sessionId) await tx.execute(sql`SELECT id FROM conversation_sessions WHERE id = ${source.sessionId} FOR UPDATE`);
       if (rows(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${dedupKey} FOR UPDATE`)).length) return null;
+      if (options.mergeIntoOpenTask) {
+        const { openTaskForConversation, addToOpenTask } = await import("./claudeCustomerTasksStore");
+        const open = await openTaskForConversation(tx as never, source.sessionId);
+        if (open) {
+          merged = true;
+          return addToOpenTask(tx as never, open, { key: dedupKey, sourceMessageId: source.sourceMessageId, text: source.sourceText,
+            items: content.items, itemPrefix: options.mergeIntoOpenTask.itemPrefix }, now());
+        }
+      }
       const [receipt] = rows(await tx.execute(sql`SELECT status, generatedDraft, outboundOpenPhoneId FROM madison_sms_drafts
         WHERE inboundOpenPhoneId = ${source.sourceMessageId} AND capability = ${CAPABILITY} LIMIT 1`));
       const sent = receipt?.status === "SENT" && typeof receipt.generatedDraft === "string" && receipt.generatedDraft.trim();
@@ -116,7 +131,9 @@ export async function createInstinctTask(db: Db, source: EtaTaskSource, content:
         : { text: replyText, status: "suppressed", providerMessageId: null } } as never);
       return taskId;
     });
-    if (id !== null) {
+    if (id !== null && merged) {
+      try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
+    } else if (id !== null) {
       console.log(`[InstinctTask] task #${id} created for session ${source.sessionId}: ${content.title} (${content.items.map(item => `${item.done ? "done" : "to do"}: ${item.title}`).join("; ").slice(0, 400)})`);
       try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
     }
@@ -134,6 +151,9 @@ export interface EtaRequestDeps {
   isPaused?: (db: Db, phone: string) => Promise<boolean>;
   /** The Get ETA card's title (default "Get ETA"; Madison's calls use CALL_ETA_TITLE). */
   missionTitle?: string;
+  /** Who asks (default Instinct: the cleaner's answer is texted to the customer). Any other name (Maya when the team didn't
+   * ask her to text the customer, owner 2026-12-19): the answer goes on the Get ETA card for staff, like a staff ask. */
+  agentName?: string;
 }
 export type EtaRequestOutcome = "asked" | "asked_again" | "already_asked" | "not_needed" | "paused" | "task" | "failed_task";
 const STILL_WAITING = ["active", "waiting", "needs_attention"];
@@ -164,7 +184,7 @@ export async function startInstinctEtaRequest(db: Db, binding: ClaudeCustomerSms
   const customerName = binding.customerName ?? askTarget.customerName;
   let created: { missionId: number; created: boolean };
   try {
-    created = await createMission({ sessionId: binding.sessionId, agentId: 0, agentName: INSTINCT_ETA_AGENT, title: deps.missionTitle ?? "Get ETA", emoji: "🚕", missionType: "GET_ETA",
+    created = await createMission({ sessionId: binding.sessionId, agentId: 0, agentName: deps.agentName ?? INSTINCT_ETA_AGENT, title: deps.missionTitle ?? "Get ETA", emoji: "🚕", missionType: "GET_ETA",
       jobId: askTarget.cleanerJobId, cleanerPhone: askTarget.cleanerPhone, cleanerName: askTarget.cleanerName ?? undefined, customerPhone: binding.fromPhone,
       customerName: customerName ?? undefined, activeDedupKey: etaMissionKey(askTarget.cleanerJobId), stages: buildInitialStages(askTarget.cleanerName, customerName) });
   } catch (error) {

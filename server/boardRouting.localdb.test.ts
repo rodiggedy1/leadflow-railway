@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { drizzle } from "drizzle-orm/mysql2";
-import { escalateConversation, resetBoardRoutingForTests, resolveConversation, routeFeed } from "./boardRouting";
+import { closeHandledFlag, escalateConversation, resetBoardRoutingForTests, resolveConversation, routeFeed } from "./boardRouting";
+import { boardUnreadCounts } from "./boardRooms";
 
 const url = process.env.BOARD_ROUTING_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -140,5 +141,55 @@ run("conversation_boards on a real local TiDB", () => {
     await Promise.all([routeFeed(db, { messageIds: [one], teamSessionIds: [] }, T), routeFeed(db, { messageIds: [one], teamSessionIds: [] }, T)]);
     const [rows]: any = await pool.query("SELECT COUNT(*) AS n FROM conversation_boards WHERE conversationKey = 'phone:+13025550160'");
     expect(Number(rows[0].n)).toBe(1);
+  });
+  // Owner, 2026-12-20: a declined payment for a customer with a cleaning today was only on Same day operations.
+  it("declined payments and their tasks also show on Payments (the Retry card also on Command Chat), and count there", async () => {
+    // An earlier test moved Cal's visit to today; put it back on Sunday (not today).
+    await pool.query("UPDATE leadflow_jobs SET jobDate = '2026-12-20' WHERE customerName = 'Cal Test'");
+    resetBoardRoutingForTests();
+    const identity = { key: "owner@example.com", legacyKey: "owner", agentId: 1, name: "Test Owner", names: ["Test Owner"], canModerate: true } as any;
+    const before = await boardUnreadCounts(db as any, identity, T + 5_000);
+    const today = await card("Ada's pre-authorization was declined", { customerPhone: "+13025550111" }, "payment_recovery", T + 1_000, "LeadFlow");
+    const later = await card("Cal's pre-authorization was declined", { customerPhone: "+13025550113" }, "payment_recovery", T + 2_000, "LeadFlow");
+    const task = await card("Payment declined: Cal Test", { taskId: 1, task: { sourceMessageId: "payment-recovery:1", customerPhone: "+13025550113" } }, "claude_customer_task", T + 3_000, "Instinct");
+    const other = await card("Cal asked about extras", { taskId: 2, task: { sourceMessageId: "sms-1", customerPhone: "+13025550113" } }, "claude_customer_task", T + 4_000, "Instinct");
+    const { refs } = await routeFeed(db, { messageIds: [today, later, task, other], teamSessionIds: [] }, T + 5_000);
+    expect(refs[`m:${today}`]).toMatchObject({ board: "same-day-operations", alsoOn: ["payments", "command"] }); // cleaning today
+    expect(refs[`m:${later}`]).toMatchObject({ board: "payments", alsoOn: ["command"] }); // cleaning on Sunday; the Retry card is also on Command Chat
+    expect(refs[`m:${task}`]).toMatchObject({ board: "payments" });
+    expect(refs[`m:${task}`].alsoOn).toBeUndefined(); // the task is not on Command Chat
+    expect(refs[`m:${other}`]).toMatchObject({ board: "schedule" }); // other tasks unchanged
+    expect(refs[`m:${other}`].alsoOn).toBeUndefined();
+    expect((await boardRow("phone:+13025550113")).board).toBe("schedule"); // the conversation's own board is untouched
+    const after = await boardUnreadCounts(db as any, identity, T + 5_000);
+    expect(after.payments - before.payments).toBe(3);
+    expect(after["same-day-operations"] - before["same-day-operations"]).toBe(1);
+    expect(after.schedule - before.schedule).toBe(1);
+    expect(after.command - before.command).toBe(2); // both Retry cards
+  });
+
+  // Owner-approved 2026-12-21: Maya closes a manager flag the AI found handled, like Resolve, and says so in Command Chat.
+  it("Maya closes a handled flag once, only that flag, and posts her note in Command Chat", async () => {
+    const key = "phone:+13025550170";
+    const first = await card("Onilda texted", { phone: "+13025550170" }, null, T);
+    await routeFeed(db, { messageIds: [first], teamSessionIds: [] }, T);
+    await pool.query("UPDATE conversation_boards SET board = 'schedule', decidedBy = 'ai' WHERE conversationKey = ?", [key]);
+    await escalateConversation(db, key, "AI", "Onilda had an accident on the way to a job", T + 1000);
+    // A stale check (the flag was raised again since) changes nothing.
+    expect(await closeHandledFlag(db, key, T + 999, "Old note", T + 5000)).toBe(false);
+    expect(await closeHandledFlag(db, key, T + 1000, "Closing Onilda's flag: she's OK and her 2 PM is covered.", T + 6000)).toBe(true);
+    expect(await boardRow(key)).toMatchObject({ board: "schedule", resolvedBy: "Maya", escalatedBy: "AI" });
+    expect(Number((await boardRow(key)).resolvedAtMs)).toBe(T + 6000);
+    const entry = (await routeFeed(db, { messageIds: [first], teamSessionIds: [] }, T + 7000)).refs[`m:${first}`];
+    expect(entry).toMatchObject({ board: "schedule", escalation: null });
+    // Already closed: a second check does nothing and posts nothing.
+    expect(await closeHandledFlag(db, key, T + 1000, "Again", T + 8000)).toBe(false);
+    const [notes]: any = await pool.query("SELECT channel, authorName, authorRole, body, metadata FROM ops_chat_messages WHERE authorName = 'Maya' AND authorRole = 'agent'");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ channel: "command", body: "Closing Onilda's flag: she's OK and her 2 PM is covered." });
+    expect(JSON.parse(typeof notes[0].metadata === "string" ? notes[0].metadata : JSON.stringify(notes[0].metadata))).toEqual({ closedManagerFlag: { conversation: key, raisedAtMs: T + 1000 } });
+    // The note itself is Command Chat's own message (no customer on it), so it stays there.
+    const [[note]]: any = await pool.query("SELECT id FROM ops_chat_messages WHERE authorName = 'Maya' AND authorRole = 'agent'");
+    expect((await routeFeed(db, { messageIds: [Number(note.id)], teamSessionIds: [] }, T + 9000)).refs[`m:${note.id}`]).toEqual({ board: "command", key: null, escalation: null, unsorted: false });
   });
 });

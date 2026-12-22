@@ -76,8 +76,9 @@ describe("line and label together", () => {
 describe("only the Baseboard board card changes", () => {
   const src = readFileSync("client/src/components/ClaudeCustomerTasks.tsx", "utf8");
   it("the board card uses the new line and label", () => {
-    expect(src).toContain("const boardLine = intro.line;");
-    expect(src).toContain('<span className={`bb-feed-chip${intro.attention ? " is-attention" : ""}`}>{intro.chip}</span>');
+    // Card redesign (owner-approved 2026-12-18): the agent's AI line (typing while it's written) and the card's tag.
+    expect(src).toContain("const boardLine = <BoardAgentLine taskId={task.id} status={intro.line} agent={announcer.name} />;");
+    expect(src).toContain('title={boardTitle} tag={boardTag} tagTone={bookingLink ? "ok" : "warn"}>');
     expect(src).not.toContain("finished ${first}'s request");
   });
   it("the production task popup label is unchanged", () => {

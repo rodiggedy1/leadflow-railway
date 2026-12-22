@@ -1,0 +1,13 @@
+/* An AI teammate's plan under their message (owner-approved 2026-12-19): a plain list, no card. Every rule is scoped to
+   .bb-agent-plan, so nothing else on the page changes. */
+.bb-agent-plan { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
+.bb-agent-plan li { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 0; font-size: 14px; line-height: 1.45; color: inherit; }
+.bb-agent-plan .bb-agent-plan-mark { flex: 0 0 18px; text-align: center; line-height: 1.45; }
+.bb-agent-plan .bb-agent-plan-text { min-width: 0; overflow-wrap: anywhere; }
+.bb-agent-plan .bb-agent-plan-text small { display: block; font-size: 12px; opacity: 0.65; }
+.bb-agent-plan li.is-done .bb-agent-plan-text,
+.bb-agent-plan li.is-skipped .bb-agent-plan-text { opacity: 0.6; }
+.bb-agent-plan.is-replaced { opacity: 0.5; }
+.bb-agent-plan .bb-agent-plan-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* A morning update's full write-up under its list (owner-approved 2026-12-20): line breaks kept as written. */
+.bb-agent-plan-details { margin-top: 10px; white-space: pre-wrap; }

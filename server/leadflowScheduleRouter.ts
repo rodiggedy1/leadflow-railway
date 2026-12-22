@@ -187,7 +187,8 @@ async function geocodeWithCache(db: Db, address: string): Promise<GeoPoint | nul
   return result;
 }
 
-async function loadAvailability(db: Db, date: string, teams: TeamRow[]): Promise<Map<number, Availability>> {
+/** Exported (unchanged) so the AI teammates' week schedule reads the same team availability as this page. Read-only. */
+export async function loadAvailability(db: Db, date: string, teams: TeamRow[]): Promise<Map<number, Availability>> {
   const [weeklyRows, overrideRows, unavailableRows] = await Promise.all([
     db.select().from(teamWorkSchedule),
     db.select().from(teamDayOverride).where(eq(teamDayOverride.date, date)),

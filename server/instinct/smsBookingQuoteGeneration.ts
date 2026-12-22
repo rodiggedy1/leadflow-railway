@@ -124,6 +124,7 @@ export const SMS_TODAY_ARRIVAL_INSTRUCTIONS = `TODAY'S ARRIVAL STATUS (bookingCo
 - issue_reported: say you're checking with the team and add a task; don't describe the issue.
 - no_update: there is no current update (earlierEtaPassed is a time that has passed: never give it as the arrival time). Then askTeam decides. allowed: set askTeamForEta to true and say you're checking with the team now and will text them as soon as you hear back (LeadFlow texts the team right after your reply; never say you already heard from them). already_asked (teamAskedAt shown): set askTeamForEta to true and say you've asked the team again and will text them as soon as you hear back (LeadFlow texts the team again and adds the staff task itself; don't add one). too_early: give the scheduled time (and the arrival window when bookingContext shows one); no task. not_possible: say you're checking with the team and add a task titled "Customer is asking for the team's ETA".
 - Several cleanings today: answer about the one the customer means.
+- The customer says the team is already there or cleaning, whatever the status shows (owner-approved 2026-12-20): believe them. They can see their own home, and the cleaner app can lag (teams don't always tap arrived, and a time changed today can be out of date). Thank them warmly and go with it. Never tell them what the app shows, that nothing is confirmed, or what time it is, and don't ask them to double-check. If something about the visit doesn't match (for example the scheduled time), add a task for staff instead of raising it with the customer.
 askTeamForEta is true ONLY when askTeam is allowed or already_asked and the CURRENT incomingMessage asks about the team's arrival; otherwise false.`;
 
 /** Cleaner texts (gap #1, owner-approved 2026-12-05). Given to the AI ONLY when the text is from one of our cleaners
@@ -147,8 +148,8 @@ function templateNeutralText(template: string): string {
 }
 
 /** Model-facing copy of one saved SMS turn: who, what, when, plus the turn index.
- * The saved conversation itself is never changed. */
-function modelSmsTurn(turn: any, turnIndex: number): Record<string, unknown> {
+ * The saved conversation itself is never changed. Also used by the board agents (server/boardAgentContext.ts). */
+export function modelSmsTurn(turn: any, turnIndex: number): Record<string, unknown> {
   const media = Array.isArray(turn?.media) ? turn.media.length : 0;
   return {
     turnIndex, role: turn?.role, content: turn?.content,

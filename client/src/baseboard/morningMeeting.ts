@@ -41,3 +41,66 @@ export function meetingLabel(startedMs: number): string {
   const day = new Date(startedMs).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
   return `${day} · #${MEETING_ROOM}`;
 }
+
+/**
+ * The tiles' size so everyone fits on the stage without scrolling, pictures whole (owner, 2026-12-20: "the ui is a bit
+ * cut off ... i'm not sure it's showing everybody"): the largest square picture (up to the prototype's 310px) for which
+ * all tiles fit in the stage, trying every number of columns. foot = the name row under the picture.
+ */
+export function fitTiles(count: number, width: number, height: number, gap = 18, foot = 84, largest = 310): number {
+  if (count <= 0 || width <= 0 || height <= 0) return largest;
+  let best = 0;
+  for (let columns = 1; columns <= count; columns += 1) {
+    const rows = Math.ceil(count / columns);
+    const side = Math.min((width - gap * (columns - 1)) / columns, (height - gap * (rows - 1)) / rows - foot);
+    if (side > best) best = side;
+  }
+  return Math.max(56, Math.min(largest, Math.floor(best)));
+}
+
+// Moving the meeting along (owner, 2026-12-20): no update starts by itself after the first. The AI decides when the
+// owner hands the floor over or moves the meeting along, in whatever words ("why are we hardcoding the handover, this
+// is ai"): the live voices call move_meeting (server/maya/meeting.ts) and a typed message is decided the same way on the
+// server. Its answer is "next", "carry_on" or a teammate's first name.
+export type MeetingCommand = { kind: "next" } | { kind: "resume" } | { kind: "person"; key: string };
+
+export const MEETING_MOVE_TOOL_NAME = "move_meeting";
+
+const firstName = (name: string) => name.trim().toLowerCase().split(/\s+/)[0] ?? "";
+
+/** The AI's move ("next", "carry_on", or a teammate's first name) as a meeting command; null when it names nobody here. */
+export function meetingMove(to: unknown, members: ReadonlyArray<{ key: string; name: string }>): MeetingCommand | null {
+  if (typeof to !== "string") return null;
+  const said = to.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!said) return null;
+  if (said === "next") return { kind: "next" };
+  if (said === "carry_on") return { kind: "resume" };
+  const wanted = firstName(to);
+  const member = members.find((entry) => firstName(entry.name) === wanted);
+  return member ? { kind: "person", key: member.key } : null;
+}
+
+/** The move_meeting calls in a live-call "tool-calls" message (both shapes Vapi sends), as meeting commands. */
+export function meetingMovesIn(message: unknown, members: ReadonlyArray<{ key: string; name: string }>): MeetingCommand[] {
+  const body = (message ?? {}) as { type?: unknown; toolCallList?: unknown; toolCalls?: unknown };
+  if (body.type !== "tool-calls") return [];
+  const list = Array.isArray(body.toolCallList) ? body.toolCallList : Array.isArray(body.toolCalls) ? body.toolCalls : [];
+  return list.flatMap((raw) => {
+    const call = (raw ?? {}) as { name?: unknown; parameters?: unknown; arguments?: unknown; function?: { name?: unknown; arguments?: unknown } };
+    const name = typeof call.name === "string" ? call.name : call.function?.name;
+    if (name !== MEETING_MOVE_TOOL_NAME) return [];
+    let args: unknown = call.parameters ?? call.arguments ?? call.function?.arguments ?? {};
+    if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = {}; } }
+    const command = meetingMove((args as { to?: unknown } | null)?.to, members);
+    return command ? [command] : [];
+  });
+}
+
+/** What a teammate's tile shows in the live meeting (owner-approved 2026-12-22: "we need a clearer way to know that they
+ *  are still engaged"). The teammate whose turn it is never looks idle: speaking, checking something, or listening. */
+export type MeetingTileState = "speaking" | "checking" | "listening" | "idle";
+export function meetingTileState(input: { member: string; speaking: string | null; floor: string | null; callOn: boolean; checking: boolean }): MeetingTileState {
+  if (input.speaking === input.member) return "speaking";
+  if (!input.callOn || input.floor !== input.member || input.speaking) return "idle";
+  return input.checking ? "checking" : "listening";
+}

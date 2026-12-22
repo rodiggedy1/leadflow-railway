@@ -40,6 +40,16 @@ const holdRefreshAndEndedChanges = (file: string, source: string) => {
 
 function withoutSavedHoldSupport(file: string, source: string): string {
   if (phase1Files.has(file)) return holdRefreshAndEndedChanges(file, source);
+  // Portal visit times in Eastern Time (owner-approved 2026-12-20): the only change to the customer portal page.
+  if (file === "client/src/pages/CustomerPortal.tsx") return source
+    .replace('import { formatCustomerPortalServiceTime } from "@/lib/customerPortalTime";\n', "")
+    .replace("formatCustomerPortalServiceTime(job.serviceDateTime)", 'new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(job.serviceDateTime))');
+  // Card link keeps working after edits (owner-approved 2026-12-21): the only change is the added card-link checks block.
+  if (file === "server/internalBookingHandoffContext.ts") {
+    const start = source.indexOf("/** Customer-facing card link (/pay/hc1_");
+    const end = source.indexOf("/** Only persisted exact-scope candidates", start);
+    if (start >= 0 && end > start) return source.slice(0, start) + source.slice(end);
+  }
   // Up to 7 bathrooms (owner, 2026-12-01): the only change to the Cash App quote check.
   if (file === "server/bookingCashAppRouter.ts") source = source.replace("    bathrooms: z.number().int().min(1).max(7),\n", "    bathrooms: z.number().int().min(1).max(5),\n");
   if (file === "server/bookingPaymentAdminRouter.ts") {

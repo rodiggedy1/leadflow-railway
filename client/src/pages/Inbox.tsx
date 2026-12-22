@@ -30,6 +30,7 @@ import CsRightPanelTeam from "@/components/CsRightPanelTeam";
 import { InstinctCustomerCard } from "@/components/InstinctCustomerCard";
 import { InstinctPauseBar } from "@/components/InstinctPauseBar";
 import { BbShell } from "@/baseboard/BbShell";
+import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
 // Command chat's "Get Claude draft" box, same rules (owner, 2026-12-17).
 import { useInboxClaudeDraft } from "@/baseboard/useInboxClaudeDraft";
 // Faster Inbox (owner, 2026-12-18): newest 50 first, load more, search on the server, instant open from a browser copy.
@@ -558,7 +559,7 @@ export default function Inbox() {
             ];
           })}
           {/* Same history states as Command chat: loading, could not load, or empty. */}
-          {!renderableTimeline.length && (detailLoading ? <p className="bb-empty bb-thread-empty">Loading text history…</p> : detailError ? <p className="bb-empty bb-thread-empty" role="status">Text history could not be loaded.</p> : <p className="bb-empty bb-thread-empty">No messages yet.</p>)}
+          {!renderableTimeline.length && (detailLoading ? <BbLoadingRows label="Loading text history…" rows={4} /> : detailError ? <p className="bb-empty bb-thread-empty" role="status">Text history could not be loaded.</p> : <p className="bb-empty bb-thread-empty">No messages yet.</p>)}
         </div>
       )}
       <FAQPanel open={faqOpen} onClose={() => setFaqOpen(false)} context="CS Chat" />
@@ -625,7 +626,7 @@ export default function Inbox() {
               </button>
             );
           })}
-          {!rows.length && <p className="bb-inbox-empty">{inboxLoading ? "Loading conversations…" : "No conversations"}</p>}
+          {!rows.length && (inboxLoading ? <BbLoadingRows label="Loading conversations…" rows={7} /> : <p className="bb-inbox-empty">No conversations</p>)}
           {hasMore ? <button type="button" className="bb-btn bb-btn-sm bb-inbox-more" disabled={inboxFetching} onClick={() => setLimit(current => current + INBOX_PAGE_SIZE)}>{inboxFetching ? "Loading…" : "Load more conversations"}</button> : null}
         </div>
       </section>

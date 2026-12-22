@@ -120,7 +120,8 @@ describe("native Thumbtack first-response offline", () => {
     expect(source).toContain("generate: generateClaudeInitialLeadContent, send: sendSms");
   });
   it("legacy sequence files are byte-equivalent baseline and no new forbidden dependencies exist", () => {
-    for (const [file, expected] of Object.entries({"server/emailLeadWebhook.ts": "ee07dc2b13740de4ed34f16c359e2d9174a312d32d4983acab7b6a6cccb11296", "server/thumbtackWebhook.ts": "8cb96184f3dc98de9bcb4bcb2b0bcc3688fd51c6aba831110e0b6661aa4e1345"})) {
+    // New lead pops up right away (owner-approved 2026-12-21): both files only add the live "refresh" signal after a lead card is saved.
+    for (const [file, expected] of Object.entries({"server/emailLeadWebhook.ts": "056b749266c9b2edca8d33d5f0296a374ac909610c13fe513214911808097bde", "server/thumbtackWebhook.ts": "959abb0f031840728f94d990483bffa41076760807fbe09bc3f7215db2ccfb21"})) {
       expect(createHash("sha256").update(readFileSync(file)).digest("hex")).toBe(expected);
     }
     for (const file of ["server/instinct/claudeThumbtackFirstResponse.ts", "server/instinct/claudeThumbtackFirstResponseStore.ts", "server/instinct/claudeThumbtackFirstResponseApplication.ts", "shared/thumbtackNativeLead.ts"])

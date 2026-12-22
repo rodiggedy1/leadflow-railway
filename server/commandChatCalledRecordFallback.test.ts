@@ -476,8 +476,10 @@ describe("Production-only retained-call read pause", () => {
     const original = body.replace(guard, "")
       .replace(membership, "and(retainedOutboundCallActivityFilter, isNull(conversationSessions.csResolvedAt))")
       .replace(late, "if (calledPhoneDigits.length > 0)");
+    // Team texts in Command Chat (owner-approved 2026-12-19): the team-profile read also takes the profile's name
+    // (teamName), so the frozen handler's fingerprint moved from 617fdd7e… to this one. Nothing else in it changed.
     expect(createHash("sha256").update(original).digest("hex"))
-      .toBe("617fdd7e0e49fe751e4dfb637d9aa41194d033f42702d6ddb773433eb92396c2");
+      .toBe("505ab96c7f53411a7bd236fafc27f096ff3a69bdb079a91d7d586adc0a42ed1f");
   });
 
   it.each(["false", "true", undefined])("pauses both actual recording reads in production with PREVIEW_MODE=%s", async previewMode => {
@@ -505,7 +507,7 @@ describe("Production-only retained-call read pause", () => {
     expect(queries.filter(q => q.sql.includes("FROM openphone_call_recordings"))).toHaveLength(1);
   });
 
-  it("preserves voice canonical choice, manual propagation, roles, team/CS history, ordering and 19-field shape in production", async () => {
+  it("preserves voice canonical choice, manual propagation, roles, team/CS history, ordering and 20-field shape in production", async () => {
     const options = {
       sessions: [
         session({ id: 1, lastMessageTs: 100, lastCalledAt: new Date(callAt + 1000) }),
@@ -528,6 +530,8 @@ describe("Production-only retained-call read pause", () => {
     expect(paused.result[3].personType).toBe("team");
     for (const row of paused.result) expect(Object.keys(row).sort()).toEqual([
       "id", "leadPhone", "leadName", "leadSource", "csQueue", "aiSummary", "lastInboundPhoneNumberId", "lastMessageText", "lastMessageTs", "lastMessageRole", "lastCalledAt", "createdAt", "updatedAt", "lastMsgTs", "calledAt", "receivedAt", "hasUnanswered", "lastSenderRole", "personType",
+      // Team texts in Command Chat (owner-approved 2026-12-19): the team's name from its cleaner profile.
+      "teamName",
     ].sort());
   });
 

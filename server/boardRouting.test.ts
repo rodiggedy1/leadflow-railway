@@ -23,7 +23,7 @@ vi.mock("@anthropic-ai/sdk", () => ({
 }));
 
 import {
-  BOARD_SORT_MODEL, CARD_BOARD_HINTS, CONVERSATION_KEY_PATTERN, SORTABLE_BOARDS, SORT_SCHEMA, contactFromMetadata, displayBoard,
+  BOARD_SORT_MODEL, CARD_BOARD_HINTS, CONVERSATION_KEY_PATTERN, SORTABLE_BOARDS, SORT_INSTRUCTIONS, SORT_SCHEMA, contactFromMetadata, displayBoard,
   emailKey, escalateConversation, escalationOpen, firstBoard, needsSorting, phoneKey, readSortAnswer, resetBoardRoutingForTests,
   resolveConversation, routeFeed, sameDayKeys, type BoardRow,
 } from "./boardRouting";
@@ -131,7 +131,22 @@ describe("which board a conversation is on", () => {
     expect(CARD_BOARD_HINTS.payment_recovery).toBe("payments");
     expect(CARD_BOARD_HINTS.cleaner_status).toBe("same-day-operations");
     expect(CARD_BOARD_HINTS.kudos_card).toBe("announcements");
-    expect(CARD_BOARD_HINTS.new_application).toBe("office");
+    // Office became Quality control (owner-approved 2026-12-20): sync notices go to Command Chat. Outbound Sales became
+    // Human resources (owner-approved 2026-12-20, "with cards"): job applications go there.
+    expect(CARD_BOARD_HINTS.new_application).toBe("outbound-sales");
+    expect(CARD_BOARD_HINTS.sync_ok).toBe("command");
+    expect(Object.values(CARD_BOARD_HINTS)).not.toContain("office");
+  });
+
+  it("the sorter sends quality issues to Quality control (owner-approved 2026-12-20); the other boards' rules are unchanged", () => {
+    const office = SORT_INSTRUCTIONS.split("\n").find((line) => line.startsWith("- office"))!;
+    for (const topic of ["complaints", "missed areas", "reclean", "low ratings", "specific cleaning team", "damage"]) expect(office, topic).toContain(topic);
+    expect(office).not.toMatch(/hiring|applicant/);
+    const hr = SORT_INSTRUCTIONS.split("\n").find((line) => line.startsWith("- outbound-sales"))!;
+    for (const topic of ["Human resources", "job applicants", "hiring", "payroll", "pay questions"]) expect(hr, topic).toContain(topic);
+    expect(SORT_INSTRUCTIONS).toContain("- renewals: an existing customer stopping, pausing or cancelling their regular service");
+    expect(SORT_INSTRUCTIONS).toContain("- payments: charges, cards, invoices, receipts, refunds, billing.");
+    expect(SORT_INSTRUCTIONS).toContain("Today's appointments are handled elsewhere automatically");
     for (const kind of ["issue", "unanswered_alarm", "cron_error", "gmail_reauth_required"]) expect(CARD_BOARD_HINTS[kind], kind).toBe("command");
   });
 });
@@ -207,7 +222,8 @@ describe("routing the feed", () => {
     });
     const { refs } = await routeFeed(db, { messageIds: [1, 2, 3, 4, 5, 6, 7, 8], teamSessionIds: [71, 72] }, NOW);
     expect(refs["m:1"]).toMatchObject({ board: "sales", key: "phone:+15555550101", escalation: null, unsorted: false });
-    expect(refs["m:2"]).toMatchObject({ board: "renewals", key: "phone:+15555550102" });
+    // A declined payment shows on Payments (owner, 2026-12-20); the conversation's saved board stays Renewals (checked below).
+    expect(refs["m:2"]).toMatchObject({ board: "payments", key: "phone:+15555550102" });
     expect(refs["m:3"]).toEqual({ board: "command", key: null, escalation: null, unsorted: false });
     expect(refs["m:4"]).toEqual({ board: "command", key: null, escalation: null, unsorted: false });
     expect(refs["m:5"]).toEqual({ board: "schedule", key: null, escalation: null, unsorted: false });
@@ -380,8 +396,8 @@ describe("migration 0090 and the server", () => {
     const manifest = JSON.parse(read("server/versioned-migrations/manifest.json"));
     const ids = manifest.migrations.map((m: { id: string }) => m.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.at(-1)).toBe("0090_create_conversation_boards");
-    const entry = manifest.migrations.at(-1);
+    expect(ids).toContain("0090_create_conversation_boards");
+    const entry = manifest.migrations.find((m: { id: string }) => m.id === "0090_create_conversation_boards");
     const sqlText = read(`server/versioned-migrations/${entry.sqlFile}`);
     expect(entry).toMatchObject({ mode: "create-table", replayMode: "verified-idempotent", sha256: createHash("sha256").update(sqlText).digest("hex") });
     expect(sqlText).toContain("CREATE TABLE IF NOT EXISTS `conversation_boards`");
@@ -426,7 +442,7 @@ describe("board page filter (client)", () => {
 
   it("uses the same sortable boards as the server, with the sidebar's names", () => {
     expect([...SORTABLE_BOARD_KEYS]).toEqual([...SORTABLE_BOARDS]);
-    expect(boardLabel("outbound-sales")).toBe("Outbound Sales");
+    expect(boardLabel("outbound-sales")).toBe("Human resources");
   });
 
   it("shows each card only on its board; your sending message and the board's own chat always show", () => {
@@ -441,8 +457,12 @@ describe("board page filter (client)", () => {
     expect(boardShowsMessage("command", { id: 601, quickAction: "new_lead" }, null, none, true)).toBe(true);
     expect(boardShowsMessage("sales", { id: 601, quickAction: "new_lead" }, null, none, true)).toBe(false);
     expect(boardShowsTeamEvent("same-day-operations", 9, routes, false)).toBe(true);
-    expect(boardShowsTeamEvent("command", 9, routes, false)).toBe(false);
+    // Team texts in Command Chat (owner-approved 2026-12-19): Command Chat shows every team text; the others keep their rule.
+    expect(boardShowsTeamEvent("command", 9, routes, false)).toBe(true);
     expect(boardShowsTeamEvent("command", 10, null, true)).toBe(true);
+    expect(boardShowsTeamEvent("command", 11, null, false)).toBe(true);
+    expect(boardShowsTeamEvent("schedule", 9, routes, false)).toBe(false);
+    expect(boardShowsTeamEvent("schedule", 11, null, true)).toBe(false);
   });
 
   it("gives one set of controls per conversation, under its newest item", () => {

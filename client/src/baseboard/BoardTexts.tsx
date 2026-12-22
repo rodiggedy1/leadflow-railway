@@ -1,25 +1,46 @@
-// Texts search bar in the top bar of every board (owner-approved 2026-12-22, "Approve search bar"; the waiting strip,
-// texts tab and ⌘K pop-up were dropped at the owner's request). Click it for the recent texts and their status, type a
-// name, number or word to narrow them (past texts too), and pick one to open it in the existing Command Chat reply drawer
-// (same send, same AI draft, same AI pause). Nothing here sends a text, saves anything or changes a conversation.
+// The top bar's one search (owner-approved 2026-12-22: first "Approve search bar" for texts on the boards, then "Build
+// option B" / "Approve top bar": one search for texts, customers, boards and pages). Click it (or press ⌘K / Ctrl K) for
+// the recent texts and the boards; type to narrow the texts (past texts too), find customers, boards and pages, and on a
+// board, search that board's messages. Picking a text opens the existing Command Chat reply drawer (same send, same AI
+// draft, same AI pause); customers, boards and pages are ordinary links; "Search board messages" opens the board's
+// existing message search. Nothing here sends a text, saves anything or changes a conversation.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Search, X } from "lucide-react";
+import { Hash, LayoutGrid, MessageSquareText, Search, UserRound, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import {
   highlightParts, pastTextResults, searchTexts, textName, textPreview, textStatus, textTime, timeLabel,
   type BoardTextConversation, type DeepSearchRow,
 } from "./boardTextsModel";
+import { goToRows, isSearchShortcut, shortcutHint, type GoToRow } from "./commandBarModel";
+import { customerHref, displayPhone } from "./utilityModel";
 import "./baseboard-texts.css";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
 const PAST_SEARCH_PAUSE_MS = 350;
+const CUSTOMER_LIMIT = 8;
 
-type Props = {
+export type CommandSearchTexts = {
   conversations: readonly BoardTextConversation[];
   /** Opens the existing reply drawer for this conversation. */
   onOpen: (conversation: BoardTextConversation) => void;
   portraitFor: (name: string) => string;
 };
+
+type Props = {
+  /** The texts list, on the boards (Command Chat's own text list). Other pages search customers, boards and pages. */
+  texts?: CommandSearchTexts;
+  /** On a board: opens the board's existing message search with these words. */
+  onSearchMessages?: (words: string) => void;
+  /** ⌘K / Ctrl K jumps here (off on the Bookings page, which uses it for its own search). */
+  shortcut?: boolean;
+};
+
+type Customer = { phone: string; name: string; address: string | null };
+type Row =
+  | { kind: "text"; conversation: BoardTextConversation }
+  | { kind: "go"; row: GoToRow }
+  | { kind: "customer"; customer: Customer }
+  | { kind: "messages" };
 
 function Highlight({ text, query }: { text: string; query: string }) {
   const parts = highlightParts(text, query);
@@ -27,7 +48,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
   return <>{parts[0]}<mark>{parts[1]}</mark>{parts[2]}</>;
 }
 
-export function TextsSearchBar({ conversations, onOpen, portraitFor }: Props) {
+export function CommandSearch({ texts, onSearchMessages, shortcut = true }: Props) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -37,6 +58,8 @@ export function TextsSearchBar({ conversations, onOpen, portraitFor }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const term = query.trim();
+  const conversations = texts?.conversations;
+  const hint = useMemo(() => shortcutHint(typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent), []);
 
   // Wait times move while the list is open; the texts themselves refresh with Command Chat's existing text list.
   useEffect(() => {
@@ -46,20 +69,56 @@ export function TextsSearchBar({ conversations, onOpen, portraitFor }: Props) {
     return () => window.clearInterval(timer);
   }, [open]);
 
-  // Past texts are searched after a short pause, with the search the old inbox uses (read-only).
+  // ⌘K / Ctrl K jumps into the search from anywhere on the page.
+  useEffect(() => {
+    if (!shortcut) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isSearchShortcut(event)) return;
+      event.preventDefault();
+      inputRef.current?.focus();
+      inputRef.current?.select();
+      setOpen(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [shortcut]);
+
+  // Past texts and customers are searched after a short pause, with the same read-only searches as before (the old
+  // inbox's past-text search and the old search panel's customer search).
   useEffect(() => {
     const timer = window.setTimeout(() => setPastTerm(term), PAST_SEARCH_PAUSE_MS);
     return () => window.clearTimeout(timer);
   }, [term]);
-  const past = trpc.leads.searchCsInbox.useQuery({ q: pastTerm || " " }, { ...QUIET, enabled: open && pastTerm.length >= 3, staleTime: 30_000 });
+  const settled = pastTerm === term;
+  const past = trpc.leads.searchCsInbox.useQuery({ q: pastTerm || " " }, { ...QUIET, enabled: Boolean(texts) && open && pastTerm.length >= 3, staleTime: 30_000 });
+  const people = trpc.opsChat.searchCustomers.useQuery({ query: pastTerm || " " }, { ...QUIET, enabled: open && pastTerm.length >= 2, staleTime: 30_000 });
 
-  const recent = useMemo(() => searchTexts(conversations, term), [conversations, term]);
+  const recent = useMemo(() => (conversations ? searchTexts(conversations, term) : []), [conversations, term]);
   const found = useMemo(
-    () => (term.length >= 3 && pastTerm === term ? pastTextResults(recent, conversations, (past.data ?? []) as DeepSearchRow[]) : []),
-    [recent, conversations, past.data, term, pastTerm],
+    () => (conversations && term.length >= 3 && settled ? pastTextResults(recent, conversations, (past.data ?? []) as DeepSearchRow[]) : []),
+    [recent, conversations, past.data, term, settled],
   );
-  const rows = useMemo(() => [...recent, ...found], [recent, found]);
-  const searchingPast = open && term.length >= 3 && (pastTerm !== term || past.isFetching);
+  const customers = useMemo(
+    () => (term.length >= 2 && settled ? ((people.data as { customers?: Customer[] } | undefined)?.customers ?? []).slice(0, CUSTOMER_LIMIT) : []),
+    [people.data, term, settled],
+  );
+  const goTo = useMemo(() => goToRows(term), [term]);
+
+  // With nothing typed: recent texts, then the boards. With words typed: matching boards and pages first (a few at
+  // most), then texts, past texts, customers, and on a board, the board's own message search.
+  const groups = useMemo(() => {
+    const list: Array<{ label: string; rows: Row[] }> = [];
+    const goRows: Row[] = goTo.map((row) => ({ kind: "go", row }));
+    if (term && goRows.length) list.push({ label: "Go to", rows: goRows });
+    if (recent.length) list.push({ label: term ? "Texts" : "Recent texts", rows: recent.map((conversation) => ({ kind: "text", conversation })) });
+    if (found.length) list.push({ label: "Found in past texts", rows: found.map((conversation) => ({ kind: "text", conversation })) });
+    if (customers.length) list.push({ label: "Customers", rows: customers.map((customer) => ({ kind: "customer", customer })) });
+    if (!term && goRows.length) list.push({ label: "Boards", rows: goRows });
+    if (onSearchMessages) list.push({ label: "This board", rows: [{ kind: "messages" }] });
+    return list;
+  }, [goTo, recent, found, customers, term, onSearchMessages]);
+  const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
+  const searching = open && term.length >= 2 && (!settled || people.isFetching || (Boolean(texts) && term.length >= 3 && past.isFetching));
 
   useEffect(() => { setActive(0); }, [term]);
   useEffect(() => {
@@ -74,28 +133,34 @@ export function TextsSearchBar({ conversations, onOpen, portraitFor }: Props) {
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
-  const pick = (conversation: BoardTextConversation) => {
-    setOpen(false);
-    inputRef.current?.blur();
-    onOpen(conversation);
-  };
+  const close = () => { setOpen(false); inputRef.current?.blur(); };
+  const pickText = (conversation: BoardTextConversation) => { close(); texts?.onOpen(conversation); };
+  const searchMessages = () => { close(); onSearchMessages?.(term); };
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape") { event.preventDefault(); setOpen(false); inputRef.current?.blur(); }
+    if (event.key === "Escape") { event.preventDefault(); close(); }
     else if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); setActive((value) => Math.min(rows.length - 1, value + 1)); }
     else if (event.key === "ArrowUp") { event.preventDefault(); setActive((value) => Math.max(0, value - 1)); }
-    else if (event.key === "Enter") { const row = rows[active]; if (open && row) { event.preventDefault(); pick(row); } }
+    else if (event.key === "Enter" && open && rows[active]) {
+      // The highlighted row does what a click on it does (links go through the app's own page switching).
+      event.preventDefault();
+      listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.click();
+    }
   };
 
-  const row = (conversation: BoardTextConversation, index: number) => {
+  const rowProps = (index: number) => ({
+    role: "option" as const, "aria-selected": index === active, "data-index": index,
+    onMouseEnter: () => setActive(index), onMouseDown: (event: { preventDefault: () => void }) => event.preventDefault(),
+  });
+  const rowClass = (index: number, extra = "") => `bb-textsearch-row${extra}${index === active ? " is-active" : ""}`;
+
+  const textRow = (conversation: BoardTextConversation, index: number) => {
     const name = textName(conversation);
     const status = textStatus(conversation, now);
     const at = textTime(conversation);
     return (
-      <button key={`${index}-${conversation.id}`} type="button" role="option" aria-selected={index === active} data-index={index}
-        className={`bb-textsearch-row${index === active ? " is-active" : ""}`}
-        onMouseEnter={() => setActive(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => pick(conversation)}>
-        <img className="bb-textsearch-face" src={portraitFor(name)} alt="" />
+      <button key={`t-${index}-${conversation.id}`} type="button" {...rowProps(index)} className={rowClass(index)} onClick={() => pickText(conversation)}>
+        <img className="bb-textsearch-face" src={texts?.portraitFor(name)} alt="" />
         <span className="bb-textsearch-copy">
           <span className="bb-textsearch-top">
             <strong><Highlight text={name} query={term} /></strong>
@@ -112,11 +177,43 @@ export function TextsSearchBar({ conversations, onOpen, portraitFor }: Props) {
     );
   };
 
+  const renderRow = (row: Row, index: number) => {
+    if (row.kind === "text") return textRow(row.conversation, index);
+    if (row.kind === "go") {
+      return (
+        <a key={`g-${row.row.key}`} href={row.row.href} {...rowProps(index)} className={rowClass(index, " is-compact")} onClick={() => setOpen(false)}>
+          <span className="bb-textsearch-icon" aria-hidden="true">{row.row.kind === "board" ? <Hash /> : <LayoutGrid />}</span>
+          <span className="bb-textsearch-copy"><strong><Highlight text={row.row.label} query={term.replace(/^#/, "")} /></strong></span>
+          <span className="bb-textsearch-kind">{row.row.kind === "board" ? "Board" : "Page"}</span>
+        </a>
+      );
+    }
+    if (row.kind === "customer") {
+      const { customer } = row;
+      return (
+        <a key={`c-${customer.phone}-${customer.name}`} href={customerHref(customer.phone, customer.name)} {...rowProps(index)} className={rowClass(index, " is-compact")} onClick={() => setOpen(false)}>
+          <span className="bb-textsearch-icon" aria-hidden="true"><UserRound /></span>
+          <span className="bb-textsearch-copy">
+            <strong><Highlight text={customer.name || displayPhone(customer.phone)} query={term} /></strong>
+            <small>{customer.address || displayPhone(customer.phone)}</small>
+          </span>
+        </a>
+      );
+    }
+    return (
+      <button key="messages" type="button" {...rowProps(index)} className={rowClass(index, " is-compact")} onClick={searchMessages}>
+        <span className="bb-textsearch-icon" aria-hidden="true"><MessageSquareText /></span>
+        <span className="bb-textsearch-copy"><strong>{term ? <>Search board messages for “{term}”</> : "Search board messages"}</strong></span>
+      </button>
+    );
+  };
+
+  let index = 0;
   return (
     <div className={`bb-textsearch${open ? " is-open" : ""}`} ref={boxRef}>
       <label className="bb-textsearch-field">
         <Search aria-hidden="true" />
-        <input ref={inputRef} value={query} placeholder="Search texts — name, number or words" aria-label="Search texts"
+        <input ref={inputRef} value={query} placeholder="Search or jump to anything…" aria-label="Search texts, customers, boards and pages"
           role="combobox" aria-expanded={open} aria-controls="bb-textsearch-list" autoComplete="off" spellCheck={false}
           onFocus={() => setOpen(true)} onChange={(event) => { setQuery(event.target.value); setOpen(true); }} onKeyDown={onKeyDown} />
         {query ? (
@@ -124,18 +221,19 @@ export function TextsSearchBar({ conversations, onOpen, portraitFor }: Props) {
             onMouseDown={(event) => event.preventDefault()} onClick={() => { setQuery(""); inputRef.current?.focus(); }}>
             <X aria-hidden="true" />
           </button>
-        ) : null}
+        ) : shortcut ? <kbd className="bb-textsearch-kbd" aria-hidden="true">{hint}</kbd> : null}
       </label>
       {open ? (
-        <div className="bb-textsearch-drop" id="bb-textsearch-list" role="listbox" aria-label="Texts" ref={listRef}>
-          {recent.length ? <p className="bb-textsearch-group">Recent texts</p> : null}
-          {recent.map((conversation, index) => row(conversation, index))}
-          {found.length ? <p className="bb-textsearch-group">Found in past texts</p> : null}
-          {found.map((conversation, index) => row(conversation, recent.length + index))}
-          {!rows.length ? (
-            <p className="bb-textsearch-empty">{searchingPast ? "Searching past texts…" : term ? `No texts match “${term}”.` : "No texts yet."}</p>
-          ) : searchingPast ? <p className="bb-textsearch-more">Searching past texts…</p> : null}
-          <p className="bb-textsearch-foot">Searches every customer and team text. Click one to reply.</p>
+        <div className="bb-textsearch-drop" id="bb-textsearch-list" role="listbox" aria-label="Search results" ref={listRef}>
+          {groups.map((group) => (
+            <div key={group.label} role="group" aria-label={group.label}>
+              <p className="bb-textsearch-group">{group.label}</p>
+              {group.rows.map((row) => renderRow(row, index++))}
+            </div>
+          ))}
+          {searching ? <p className="bb-textsearch-more">Searching…</p> : null}
+          {!searching && term && !rows.some((row) => row.kind !== "messages") ? <p className="bb-textsearch-empty">Nothing matches “{term}”.</p> : null}
+          <p className="bb-textsearch-foot">{texts ? "Texts, customers, boards and pages. Click a text to reply." : "Customers, boards and pages."}</p>
         </div>
       ) : null}
     </div>

@@ -37,7 +37,9 @@ export function useBaseboardLeads() {
   const background = { trpc: { context: { batch: "background" } } } as const;
   const channelQuery = trpc.opsChat.listChannelMessages.useQuery(
     { channel: CHANNEL },
-    { enabled: isAuthenticated, refetchInterval: 30_000, refetchIntervalInBackground: false, ...ownRequest },
+    // New lead pops up right away (owner-approved 2026-12-21): the lead list keeps checking every 30 seconds even while
+    // the tab is in the background, as a safety net behind the live "new lead" signal.
+    { enabled: isAuthenticated, refetchInterval: 30_000, refetchIntervalInBackground: true, ...ownRequest },
   );
   const { data: channelMessages = [], isLoading: messagesLoading } = channelQuery;
   const backgroundReady = isAuthenticated && !messagesLoading;
@@ -47,7 +49,7 @@ export function useBaseboardLeads() {
     ...ownRequest,
     enabled: isAuthenticated,
     refetchInterval: 30_000,
-    refetchIntervalInBackground: false,
+    refetchIntervalInBackground: true, // keeps checking in a background tab too (owner-approved 2026-12-21)
   });
   const { data: nativeThumbtackLeads = [], isLoading: nativeThumbtackLoading } = nativeThumbtackQuery;
   const { data: smsInboxRows = [] } = trpc.commandCenter.listCommandChatInbox.useQuery(
@@ -162,7 +164,11 @@ export function useBaseboardLeads() {
   const [selectedSmsConversation, setSelectedSmsConversation] = useState<SmsInboxConversation | null>(null);
   useOpsStream({
     onNewMessage: (updatedChannel) => {
-      if (!updatedChannel || updatedChannel === CHANNEL) void utils.opsChat.listChannelMessages.invalidate({ channel: CHANNEL });
+      if (!updatedChannel || updatedChannel === CHANNEL) {
+        void utils.opsChat.listChannelMessages.invalidate({ channel: CHANNEL });
+        // New Thumbtack leads live in their own list; refresh it on the same signal (owner-approved 2026-12-21).
+        void utils.thumbtackLead.listNative.invalidate();
+      }
     },
     onLeadUpdate: () => {
       void utils.commandCenter.listCommandChatInbox.invalidate();

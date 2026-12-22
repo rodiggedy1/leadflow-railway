@@ -1204,7 +1204,9 @@ function OneTimeDialog({ model, onClose }: { model: any; onClose: () => void }) 
 
 type DrawerTab = "overview" | "appointments" | "payments" | "notes" | "field" | "activity";
 
-export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onReclean }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void; onReclean?: (bookingId: number) => void }) {
+export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onReclean, openOn }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void; onReclean?: (bookingId: number) => void;
+  /** A link opened this booking on one of its tabs (Baseboard Bookings, from the morning meeting's cards, 2026-12-20). */
+  openOn?: { key: string; tab: string } | null }) {
   const { active } = model;
   const [commercialDraft, setCommercialDraft] = useState<{
     bookingKey: string;
@@ -1219,7 +1221,7 @@ export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain,
   // Details / Activity (owner, 2026-11-30): each booking opens on its details.
   // Drawer V10 (owner, 2026-12-09): Overview, Appointments, Payments, Notes, Field management and Activity. Every booking
   // opens on its Overview. The tabs only arrange the existing sections; every section stays mounted (hidden when not shown).
-  const [drawerTab, setDrawerTab] = useState<{ key: string | null; tab: DrawerTab }>({ key: null, tab: "overview" });
+  const [drawerTab, setDrawerTab] = useState<{ key: string | null; tab: DrawerTab }>(() => openOn ? { key: openOn.key, tab: openOn.tab as DrawerTab } : { key: null, tab: "overview" });
   const activityShown = Boolean(active) && active.source === "booking" && drawerTab?.key === active.key && drawerTab?.tab === "activity";
   const [editPriceFor, setEditPriceFor] = useState<string | null>(null);   // "Edit price" popup (owner, 2026-12-01)
   const [editDetailsFor, setEditDetailsFor] = useState<string | null>(null);   // "Edit details" popup: name, address, email (owner, 2026-12-16)

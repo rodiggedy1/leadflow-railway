@@ -66,6 +66,7 @@ import {
 import CallGuide from "@/components/CallGuide";
 import { useLocation } from "wouter";
 import { usePageVisibility } from "@/hooks/usePageVisibility";
+import { forgetBoardFeeds } from "@/baseboard/boardFeedStore";
 
 // ── Helpers ─────────────────────────────────────────────────────────────────────────────────
 
@@ -1844,6 +1845,7 @@ export default function AgentDashboard() {
 
   const logoutMutation = trpc.agents.logout.useMutation({
     onSuccess: () => {
+      void forgetBoardFeeds(); // also remove the saved board feed from this browser (boardFeedStore.ts)
       utils.agents.me.invalidate();
       toast.success("Signed out");
     },

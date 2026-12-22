@@ -56,9 +56,13 @@ import { ENV } from "./_core/env";
 import { broadcastOpsUpdate } from "./sseBroadcast";
 import { markReactivationContactBooked } from "./campaignRouter";
 import { getAgentFromRequest } from "./_core/agentAuth";
+import { reminderOwnerKey } from "./maya/remindersAndTeams";
+import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
 import * as slackChat from "./commandChatSlack";
 import * as boardRooms from "./boardRooms";
 import * as boardRouting from "./boardRouting";
+import { boardAgentLine, boardCardLine, boardNoteLine } from "./boardAgentLines";
+import { MAX_BOARD_CARD_NOTE, applyBoardCardAction } from "./boardCardActions";
 
 const MAX_MANUAL_BOOKING_DOLLARS = Math.floor(Number.MAX_SAFE_INTEGER / 100);
 import { invokeLLM } from "./_core/llm";
@@ -158,8 +162,7 @@ export async function deactivateOpsEmailCard(draftId: number): Promise<void> {
   }
 }
 // ── router ────────────────────────────────────────────────────────────────────
-// In-memory typing presence store (ephemeral, no DB needed)
-const typingStore = new Map<string, Map<string, { name: string; expiresAt: number }>>();
+// In-memory typing presence store (ephemeral, no DB needed): ./chatTyping, shared with the AI teammates.
 
 // ── Shared unresolved-Madison-cards helper ───────────────────────────────────
 // Single source of truth for both getUnresolvedMadisonCount and getFocusCards.
@@ -385,6 +388,40 @@ export const opsChatRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
       return boardRouting.routeFeed(db, input);
     }),
+  // Maya's line (owner, 2026-12-18): a small AI writes the line above each board task card. It never changes a task or sends
+  // anything; null while the line is being written. Written once and saved in board_agent_lines (owner-approved 2026-12-19).
+  boardAgentLine: opsChatProcedure
+    .input(z.object({ taskId: z.number().int().positive(), status: z.string(), agent: z.string().trim().min(1).optional() }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      return boardAgentLine(db, input);
+    }),
+  // Card redesign (owner-approved 2026-12-18): every agent's line on every other board card, written by AI once and saved.
+  boardCardLine: opsChatProcedure
+    .input(z.object({ messageId: z.number().int().positive(), status: z.string(), agent: z.string().trim().min(1) }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      return boardCardLine(db, input);
+    }),
+  // Card redesign (owner-approved 2026-12-18): the line on a board card that has no message of its own (escalations, cards
+  // waiting for a board, lead moments), written by AI once and saved; cardId names the card (owner-approved 2026-12-19).
+  boardNoteLine: opsChatProcedure
+    .input(z.object({ subject: z.string().trim().min(1), status: z.string(), agent: z.string().trim().min(1), phone: z.string().trim().nullish(), since: z.number().positive().nullish(), cardId: z.string().trim().nullish() }))
+    .query(async ({ input }) => boardNoteLine(input, await getDb())),
+  // Card redesign (owner-approved 2026-12-18): Claim / Take over / Mark done on board cards. Saved inside the card's own
+  // message (metadata.boardCard) under the signed-in person's chat name. Never deletes a card, never changes cardStatus,
+  // never sends anything.
+  boardCardAction: opsChatProcedure
+    .input(z.object({ messageId: z.number().int().positive(), action: z.enum(["claim", "take_over", "done"]), note: z.string().max(MAX_BOARD_CARD_NOTE).optional() }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      const result = await applyBoardCardAction(db, { messageId: input.messageId, action: input.action, actor: identity.name, note: input.note ?? null });
+      // "task_update": open boards reload their cards (the same refresh a task claim uses).
+      if (result.ok) broadcastOpsUpdate("task_update", { channel: "command" });
+      return result;
+    })),
   escalateConversation: opsChatProcedure
     .input(z.object({ key: z.string().regex(boardRouting.CONVERSATION_KEY_PATTERN).max(191), reason: z.string().trim().min(1).max(255) }))
     .mutation(({ ctx, input }) => slackChatAction(async () => {
@@ -920,6 +957,17 @@ export const opsChatRouter = router({
         jobId: input.cleanerJobId,
         threadParentId: input.threadParentId,
       });
+
+      // Maya in Command Chat (owner-approved 2026-12-19), and each board's AI teammates on their own board (owner,
+      // 2026-12-19: "give each agent maya's skills as a baseline and us the ability to @ the agents that are showing on
+      // that board"): a tag, a quote-reply or a thread reply may be for one of them. They answer in the background (sending
+      // never waits for them); ./maya/chat decides who, if anyone, answers.
+      const aiChat = input.channel === "command" || (boardRooms.BOARD_ROOM_KEYS as readonly string[]).includes(input.channel ?? "");
+      if (aiChat && !input.cleanerJobId && input.authorRole !== "system"
+        && (input.body.includes("@") || input.replyToId || input.threadParentId)) {
+        void import("./maya/live").then((maya) => maya.answerCommandMessage(newMessageId))
+          .catch((error) => console.error("[Maya] could not start:", error instanceof Error ? error.message : error));
+      }
 
       return { success: true, messageId: newMessageId, superAlertTargets: superAlertTargets ?? [] };
     }),
@@ -2574,13 +2622,8 @@ export const opsChatRouter = router({
       }
       const callerId = ctx.opsCaller.id;
       const name = ctx.opsCaller.name;
-      const map = typingStore.get(input.channelKey) ?? new Map<string, { name: string; expiresAt: number }>();
-      if (input.isTyping) {
-        map.set(callerId, { name, expiresAt: Date.now() + 4_000 });
-      } else {
-        map.delete(callerId);
-      }
-      typingStore.set(input.channelKey, map);
+      if (input.isTyping) markTyping(input.channelKey, callerId, name, PERSON_TYPING_MS);
+      else clearTyping(input.channelKey, callerId);
       return { ok: true };
     }),
 
@@ -2593,17 +2636,8 @@ export const opsChatRouter = router({
         const { identity } = await slackChatContext(ctx);
         if (!slackChat.typingKeyAllowed(input.channelKey, identity)) return { typers: [] };
       }
-      const callerId = ctx.opsCaller.id;
-      const map = typingStore.get(input.channelKey);
-      if (!map) return { typers: [] };
-      const now = Date.now();
-      const typers: string[] = [];
-      for (const entry of Array.from(map.entries())) {
-        const [id, { name, expiresAt }] = entry;
-        if (expiresAt < now) { map.delete(id); continue; }
-        if (id !== callerId) typers.push(name);
-      }
-      return { typers };
+      // `agents`: which of them are AI teammates working on an answer (owner-approved 2026-12-20), shown with their photo.
+      return typersFor(input.channelKey, ctx.opsCaller.id);
     }),
 
   /**
@@ -2656,12 +2690,17 @@ export const opsChatRouter = router({
       const callerId = ctx.opsCaller.id;
       const now = Date.now();
       try {
+        // Reminders a board teammate set for this person by name (owner-approved 2026-12-19), whichever way they signed in.
+        const names = new Set([ctx.opsCaller.name]);
+        const agent = await getAgentFromRequest(ctx.req).catch(() => null);
+        if (agent?.agentName) names.add(agent.agentName);
+        const owners = [callerId, ...Array.from(names).filter((name) => name?.trim()).map(reminderOwnerKey)];
         const rows = await db
           .select()
           .from(opsReminders)
           .where(
             and(
-              eq(opsReminders.callerId, callerId),
+              inArray(opsReminders.callerId, owners),
               lte(opsReminders.triggerAt, now),
               isNull(opsReminders.dismissedAt),
               // not snoozed or snooze has expired

@@ -40,6 +40,15 @@ describe("simple formatting", () => {
       expect(extras.chatFormatPieces(plain)).toEqual([{ kind: "text", text: plain }]);
     }
   });
+  it("reads **two stars** as bold too, as the AI agents write it (owner, 2026-12-19: the stars showed)", () => {
+    expect(extras.chatFormatPieces("• **Call:** Rohan said yes\n• **Text:** I texted Riz")).toEqual([
+      { kind: "text", text: "• " }, { kind: "bold", text: "Call:" }, { kind: "text", text: " Rohan said yes\n• " }, { kind: "bold", text: "Text:" }, { kind: "text", text: " I texted Riz" },
+    ]);
+    expect(extras.chatFormatPieces("**Done** and *checked*")).toEqual([
+      { kind: "bold", text: "Done" }, { kind: "text", text: " and " }, { kind: "bold", text: "checked" },
+    ]);
+    for (const plain of ["2**3**4", "x ** 2"]) expect(extras.chatFormatPieces(plain)).toEqual([{ kind: "text", text: plain }]);
+  });
   it("turns lines that start with \"- \" into bullets and keeps every other line as typed", () => {
     expect(extras.chatFormatPieces("Today:\n- kitchen\n  - oven\n-5 degrees")).toEqual([{ kind: "text", text: "Today:\n• kitchen\n  • oven\n-5 degrees" }]);
   });
@@ -213,7 +222,10 @@ describe("\"New messages\" and \"Jump to unread\"", () => {
   });
   it("fixes the line once, moves your read position only while you can see the newest message, and clears it when you send", () => {
     expect(page).toContain("if (unreadAnchorSetRef.current || !readPosition || !chatIdentity || feedLoading) return;");
-    expect(page).toContain('if (document.visibilityState !== "visible" || !document.hasFocus() || !centerFeedNearBottomRef.current) return;');
+    expect(page).toContain('if (document.visibilityState !== "visible" || !document.hasFocus()) return;');
+    // Board numbers (owner-approved 2026-12-21): opening a board counts as seen once; afterwards only at the newest message.
+    expect(page).toContain("if (!centerFeedNearBottomRef.current && !openingBoard) return;");
+    expect(page).toContain('const openingBoard = layout === "board" && !openedSeenRef.current && unreadAnchorSetRef.current;');
     expect(page).toContain("{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message}");
     const addPending = page.slice(page.indexOf("const addPendingOutgoingMessage = useCallback"), page.indexOf("const restoreFailedOutgoingMessage"));
     expect(addPending).toContain("setUnreadAnchorId(null);");

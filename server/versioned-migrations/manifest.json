@@ -679,6 +679,14 @@
       "sha256": "5350b25ac55035d05a3e97d1cff641b76b66684567673017803dacc7a7ff20e5",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0090_create_conversation_boards.postconditions.json"
+    },
+    {
+      "id": "0091_create_board_agent_lines",
+      "mode": "create-table",
+      "sqlFile": "0091_create_board_agent_lines.sql",
+      "sha256": "9909097c4947943f72dadf2289274f060551f7faa2ff4acccf13168309d1a683",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0091_create_board_agent_lines.postconditions.json"
     }
   ]
 }

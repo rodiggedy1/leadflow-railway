@@ -1,6 +1,7 @@
 import { Check, MapPin, NotebookPen, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getCustomerPortalLiveStatusView, type CustomerPortalTodayJob } from "@shared/customerPortalLiveStatus";
+import { formatCustomerPortalServiceTime } from "@/lib/customerPortalTime";
 
 const STATUS_STEPS = ["Confirmed", "On the way", "Arrived", "Complete"];
 type PortalBookingDetail = {
@@ -15,8 +16,7 @@ type PortalBookingDetail = {
 
 function formatScheduledTime(value: string | null) {
   if (!value) return "Time will be confirmed here.";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(date);
+  return formatCustomerPortalServiceTime(value); // Eastern Time, whatever the customer's phone is set to
 }
 
 export function PortalTodayStatus({ job, booking, onViewBooking, onUpdateNote, savingNote = false }: { job: CustomerPortalTodayJob; booking: PortalBookingDetail | null; onViewBooking: () => void; onUpdateNote?: (note: string) => void; savingNote?: boolean }) {

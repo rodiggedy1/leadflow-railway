@@ -68,6 +68,11 @@ describe("customer and cleaning details on the cards", () => {
     expect(visitClock("2026-12-19 14:30")).toBe("2:30 PM");
     expect(visitClock("2026-12-19T00:15:00")).toBe("12:15 AM");
     expect(visitClock(null)).toBeNull();
+    // Saved UTC instants show New York time (owner: a 2:30 PM cleaning showed as "7:30 PM … tonight").
+    expect(visitClock("2026-12-18T19:30:00.000Z")).toBe("2:30 PM");
+    expect(visitClock("2026-12-18T14:00:00Z")).toBe("9 AM");
+    expect(visitClock("2026-07-10T13:15:00.000Z")).toBe("9:15 AM");
+    expect(visitClock("2026-12-18T14:30:00-05:00")).toBe("2:30 PM");
     expect(visitDay("2026-12-18", NOW)).toBe("Today, Fri, Dec 18");
     expect(visitDay("2026-12-19", NOW)).toBe("Tomorrow, Sat, Dec 19");
     expect(visitDay("2026-12-22", NOW)).toBe("Tue, Dec 22");
@@ -140,9 +145,12 @@ describe("a booking the AI made is celebrated by the Sales AI", () => {
   it("the board card uses the Sales AI, the new title and a 'Card link sent' chip", () => {
     expect(boardTeam("sales")[0]?.name).toBeTruthy();
     const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
-    expect(tasks).toContain('const announcer = bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya;');
+    // On a board, the board's lead posts instead (owner, 2026-12-20); elsewhere the Sales AI still announces it.
+    expect(tasks).toContain('const announcer = hereLead ?? (bookingLink ? boardTeam("sales")[0] ?? BOARD_PERSONAS.maya : BOARD_PERSONAS.maya);');
     expect(tasks).toContain('"New booking · follow up on the payment"');
-    expect(tasks).toContain('{bookingLink && <span className="bb-feed-chip">Card link sent</span>}');
+    // Card redesign (owner-approved 2026-12-18): the chip is the card's green tag.
+    expect(tasks).toContain('const boardTag = bookingLink ? "Card link sent" :');
+    expect(tasks).toContain('tag={boardTag} tagTone={bookingLink ? "ok" : "warn"}');
   });
 });
 
@@ -152,16 +160,25 @@ describe("markup: buttons and scoping", () => {
   const css = read("client/src/baseboard/baseboard-board.css");
   it("'Needs a manager' card shows the customer, the next cleaning, their latest text, Text / Call / Customer profile and Resolve", () => {
     expect(strip).toContain("trpc.leadflowJobs.customerProfile.useQuery");
-    expect(strip).toContain("<dt>Customer</dt>");
-    expect(strip).toContain("<dt>Next cleaning</dt>");
-    expect(strip).toContain('{latest.fromCustomer ? "They said" : "Our last text"}');
-    expect(strip).toContain("<BoardCustomerButtons phone={phone} name={customer} onText={onOpenConversation} />");
-    expect(strip).toContain("Resolve");
+    // Card redesign (owner-approved 2026-12-18): same facts and buttons in the shared card frame.
+    // Owner-approved 2026-12-21: a "First raised" row follows once the conversation has moved on (boardCardTriggers.test.ts).
+    expect(strip).toContain('<CardRows rows={[["Customer", contact], firstRaised ? ["First raised", firstRaised] : null]} />');
+    // "Next cleaning", or "Today's cleaning" once today's visit has started or finished (owner-approved 2026-12-18).
+    expect(strip).toContain("label: slot.label");
+    expect(strip).toContain("const slot = upcoming ? visitSlotLabel(upcoming, Date.now()) : null;");
+    expect(strip).toContain('{latest.fromCustomer ? `${first ?? "They"} said` : "Our last text"}');
+    expect(strip).toContain("<CardLink onClick={() => onOpenConversation(phone, customer)}>Open the conversation</CardLink>");
+    expect(strip).toContain("<CardLink href={customerProfileHref(phone)}>Customer profile</CardLink>");
+    expect(strip).toContain('href={telHref(phone)}>Call {first ?? "customer"}</a>');
+    expect(strip).toContain('onClick={() => resolve.mutate({ key: control.key })}>{busy ? "Saving…" : "Resolve"}</CardButton>');
   });
   it("confirmation reply card shows the reply and Text / Call / Customer profile (no Confirmation Calls link); the old Command Chat card is untouched", () => {
-    expect(page).toContain("<dt>Reply</dt>");
+    // Card redesign (owner-approved 2026-12-18): the reply in the shared card frame, same links and Call.
+    expect(page).toContain('<CardPanel label={`${first ?? "They"} replied`}>');
     expect(page).not.toContain("Open Confirmation Calls ↗");
-    expect(page).toContain("<BoardCustomerButtons phone={phone} name={name} onText={openConversation} />");
+    expect(page).toContain("<CardLink onClick={() => openConversation(phone, name)}>Open the conversation</CardLink>");
+    expect(page).toContain("<CardLink href={customerProfileHref(phone)}>Customer profile</CardLink>");
+    expect(page).toContain('href={telHref(phone)}>Call {first ?? "customer"}</a>');
     expect(page).toContain('<a className="ccc-live-confirmation-action" href="/admin/confirmation-calls">Open Confirmation Calls <ChevronRight /></a>');
   });
   it("the conversation opener is only given on the boards", () => {
@@ -172,5 +189,14 @@ describe("markup: buttons and scoping", () => {
     const rules = css.split("\n").filter((line) => line.includes("bb-super-alert-body") || line.includes("bb-feed-facts"));
     expect(rules.length).toBeGreaterThan(0);
     for (const rule of rules.filter((line) => line.trimStart().startsWith("."))) expect(rule.startsWith(".bb-root .bb-board.ccc-live.ccc-widget-app ")).toBe(true);
+  });
+  it("Super Alert on boards (owner picked option 2): bolt only, white card, amber-to-coral bar inside the edge", () => {
+    expect(css).toContain("em.ccc-live-super-alert-badge { display: inline-grid !important; place-items: center; width: 22px; height: 22px;");
+    expect(css).toContain("color: transparent !important; font-size: 0 !important;");
+    expect(css).toContain(".bb-super-alert-body::before { content: \"\"; position: absolute; top: 12px; bottom: 12px; left: 9px; width: 4px; border-radius: 999px; background: linear-gradient(180deg, #f2a93b 0%, #e45a4a 100%); }");
+    expect(css).not.toContain("border-left: 4px solid #d64545");
+    expect(page).toContain('<em className="ccc-live-super-alert-badge" title="Super Alert"><Zap />Super Alert</em>');
+    // The old Command Chat page keeps its own look.
+    expect(read("client/src/pages/command-chat-exact-live.css")).toContain(".ccc-live .ccc-live-super-alert-badge{display:inline-flex!important");
   });
 });

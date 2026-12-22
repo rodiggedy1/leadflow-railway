@@ -4,7 +4,7 @@
 
 /* ---------- Old Command Chat look: unchanged ---------- */
 .ccc-live-sms-day, .ccc-live-sms-time, .ccc-live-sms-tools, .ccc-live-sms-claude-quick, .ccc-live-sms-jump,
-.ccc-live-sms-more, .ccc-live-sms-drawer-btn-label { display: none; }
+.ccc-live-sms-drawer-btn-label { display: none; }
 .ccc-live-sms-drawer > header .ccc-live-sms-copy { display: inline; width: auto; height: auto; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; cursor: copy; }
 
 /* ---------- Header ---------- */
@@ -42,11 +42,6 @@
 .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing.is-group-end p { border-bottom-right-radius: 5px; }
 .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing.is-ai p { background: #e5ede7; color: #242522; }
 .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing.is-ai p a { color: #315a49; }
-/* Four lines, cut cleanly: the space above and below the words is a see-through border, so the cut never shows half a line. */
-.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-long:not(.is-open) > p { display: -webkit-box; overflow: hidden; padding-top: 0; padding-bottom: 0; border-top: 9px solid transparent; border-bottom: 9px solid transparent; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
-.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-more { display: block; margin: 4px 6px 0; padding: 0; border: 0; background: none; color: #315a49; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing .ccc-live-sms-more { margin-left: auto; }
-.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-more:hover { text-decoration: underline; }
 .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-time { display: block; margin: 4px 6px 0; color: #888888; font-size: 11.5px; }
 .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message.is-outgoing .ccc-live-sms-time { text-align: right; }
 .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-message .ccc-sms-english { margin: 5px 6px 0; font-size: 13.5px; }

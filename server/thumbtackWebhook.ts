@@ -30,6 +30,7 @@ import { logActivity } from "./activityLogger";
 import { notifyOwner } from "./_core/notification";
 import { normalizePhone } from "./routers";
 import { getSetting } from "./settingsRouter";
+import { announceNewLead } from "./newLeadSignal";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const CS_SUPPORT_NUMBER = "+12028885362";
@@ -506,6 +507,7 @@ export async function handleThumbTackLead(body: ThumbTackZapierPayload): Promise
       quickAction: "new_lead",
       metadata,
     });
+    announceNewLead(); // open screens show the new lead right away (owner-approved 2026-12-21)
     console.log(`[ThumbTackWebhook] Posted new_lead card with sessionId=${ttSessionId}`);
   } catch (err) {
     console.error("[ThumbTackWebhook] Failed to post lead card to command channel:", err);

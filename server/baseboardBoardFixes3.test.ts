@@ -85,9 +85,11 @@ describe("No third copy of a confirmation reply when Maya's task covers it", () 
     expect(live).toContain("const covered = useContext(CoveredConfirmations).has(messageId);");
     expect(live).toContain("if (covered) return <BoardDelivered person name={name}");
     expect(live).toContain("coveredByTask(tasks, { phone: reply.phone, ts: message.ts })");
-    expect(live).toContain("<CoveredConfirmations.Provider value={coveredConfirmationIds}><CommandTimelineFeed");
+    // Owner-approved 2026-12-21: the replies provider sits between them (one card per confirmation).
+    expect(live).toContain("<CoveredConfirmations.Provider value={coveredConfirmationIds}><ConfirmationReplies.Provider value={confirmationThreads.replies}><CommandTimelineFeed");
     // Cleaner texts keep their own bubble (owner: keep both texts).
-    expect(live).toContain('if (boardLook) return <BoardDelivered person name={name} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team">');
+    // Team texts in Command Chat (owner-approved 2026-12-19): the bubble is now look A (portrait, Text tag, Reply).
+    expect(live).toContain('if (boardLook) return <BoardDelivered person name={name} photo={customerPortraitFor(name)} time={feedTime(timestamp)} line={renderMessageBody(body)} className="bb-delivered-team bb-team-text"');
   });
 });
 
