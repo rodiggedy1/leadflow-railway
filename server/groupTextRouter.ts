@@ -1,5 +1,5 @@
 /**
- * The group text card's buttons (owner-approved 2026-12-23, ./groupTexts): see it, Send (once), Stop, Retry, Remind,
+ * The group text card's buttons (owner-approved 2026-12-23, ./groupTexts): see it, Send (once), Stop, Retry, Remind, Resume,
  * and while it is a draft: tick/untick people, change the words, Cancel. Anyone in the chat can use them; the card says
  * who pressed Send.
  */
@@ -31,9 +31,14 @@ export const groupTextRouter = router({
     const database = await db();
     return groupTexts.cancelGroupText(database, input.id, liveGroupTextDeps(database));
   }),
-  retry: opsChatProcedure.input(id.extend({ recipientIds: z.array(z.number().int().positive()).max(groupTexts.GROUP_TEXT_MAX_PEOPLE).optional() })).mutation(async ({ input }) => {
+  retry: opsChatProcedure.input(id.extend({ recipientIds: z.array(z.number().int().positive()).max(groupTexts.GROUP_TEXT_MAX_PEOPLE).optional(),
+    confirmUncertain: z.boolean().optional() })).mutation(async ({ input }) => {
     const database = await db();
-    return groupTexts.retryGroupText(database, input.id, liveGroupTextDeps(database), input.recipientIds);
+    return groupTexts.retryGroupText(database, input.id, liveGroupTextDeps(database), input.recipientIds, { confirmUncertain: input.confirmUncertain === true });
+  }),
+  resume: opsChatProcedure.input(id).mutation(async ({ input, ctx }) => {
+    const database = await db();
+    return groupTexts.resumeGroupText(database, input.id, caller(ctx), liveGroupTextDeps(database));
   }),
   remind: opsChatProcedure.input(id).mutation(async ({ input }) => {
     const database = await db();

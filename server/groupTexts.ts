@@ -22,9 +22,11 @@ export const GROUP_TEXT_GAP_MS = 1_000;
 export const GROUP_TEXT_STALE_MS = 90_000;
 /** How long after sending the replies are still collected, the summary posted and the Remind button offered. */
 export const GROUP_TEXT_FOLLOW_MS = 2 * 24 * 60 * 60 * 1000;
-export const GROUP_TEXT_UNSURE_NOTE = "The server restarted while this text was going out, so it may or may not have arrived. It won't be sent again unless someone presses Retry.";
+export const GROUP_TEXT_UNSURE_NOTE = "Delivery uncertain: this text may or may not have arrived (Quo didn't give a clear answer, or the server restarted while it was going out). It won't be sent again unless someone retries this person and confirms.";
+/** A send interrupted for longer than this (a rollback, a long outage) waits for staff to press Resume instead of carrying on by itself. */
+export const GROUP_TEXT_RESUME_LIMIT_MS = 15 * 60 * 1000;
 
-export type GroupTextStatus = "draft" | "sending" | "sent" | "stopped" | "cancelled";
+export type GroupTextStatus = "draft" | "sending" | "paused" | "sent" | "stopped" | "cancelled";
 export type RecipientStatus = "waiting" | "sending" | "sent" | "failed" | "unsure" | "skipped";
 export type ReplyKind = "yes" | "no" | "other";
 export type SendResult = { ok: true; messageId: string | null } | { ok: false; error: string; unsure?: boolean };
@@ -235,7 +237,7 @@ export async function sendGroupText(db: Db, id: number, by: string, deps: GroupT
 
 /** Stop: nobody else gets it (the text going out this second still finishes). Reminders still waiting stop too. */
 export async function stopGroupText(db: Db, id: number, deps: Pick<GroupTextDeps, "changed"> = {}): Promise<ActionResult> {
-  const stopped = await db.execute(sql`UPDATE group_texts SET status = 'stopped' WHERE id = ${id} AND status IN ('sending', 'sent')`);
+  const stopped = await db.execute(sql`UPDATE group_texts SET status = 'stopped' WHERE id = ${id} AND status IN ('sending', 'paused', 'sent')`);
   if (affected(stopped) !== 1) return { ok: false, reason: "This group text isn't sending." };
   await db.execute(sql`UPDATE group_text_recipients SET status = 'skipped' WHERE groupTextId = ${id} AND status = 'waiting'`);
   await db.execute(sql`UPDATE group_text_recipients SET reminderStatus = 'skipped' WHERE groupTextId = ${id} AND reminderStatus = 'waiting'`);
@@ -253,21 +255,46 @@ export async function cancelGroupText(db: Db, id: number, deps: Pick<GroupTextDe
   return { ok: true };
 }
 
-/** Retry: the people whose text failed (or, when named one by one, whose text is unsure) get it again. */
-export async function retryGroupText(db: Db, id: number, deps: GroupTextDeps, recipientIds?: number[]): Promise<ActionResult & { retried?: number }> {
+/**
+ * Retry: the people whose text was not sent get it again. Bulk Retry never includes "Delivery uncertain" people; one of
+ * them is retried only when named one by one AND the person pressing confirmed the warning that the first text may
+ * already have arrived (confirmUncertain).
+ */
+export async function retryGroupText(db: Db, id: number, deps: GroupTextDeps, recipientIds?: number[], options: { confirmUncertain?: boolean } = {}): Promise<ActionResult & { retried?: number }> {
   const group = await loadGroupText(db, id);
-  if (!group || !["sending", "sent", "stopped"].includes(group.status)) return { ok: false, reason: "This group text hasn't been sent." };
+  if (!group || !["sending", "sent", "stopped"].includes(group.status)) {
+    return { ok: false, reason: group?.status === "paused" ? "This group text was interrupted. Press Resume or Stop first." : "This group text hasn't been sent." };
+  }
   const picked = recipientIds?.filter((value) => Number.isInteger(value) && value > 0) ?? [];
+  if (picked.length && !options.confirmUncertain) {
+    const uncertain = rowsOf(await db.execute(sql`SELECT id FROM group_text_recipients WHERE groupTextId = ${id} AND status = 'unsure'
+      AND id IN (${sql.join(picked.map((value) => sql`${value}`), sql`, `)})`));
+    if (uncertain.length) return { ok: false, reason: "Delivery is uncertain for this person: the first text may already have arrived. Confirm to send it again." };
+  }
   const reset = picked.length
     ? await db.execute(sql`UPDATE group_text_recipients SET status = 'waiting', error = NULL WHERE groupTextId = ${id}
-        AND status IN ('failed', 'unsure') AND id IN (${sql.join(picked.map((value) => sql`${value}`), sql`, `)})`)
+        AND status IN ${options.confirmUncertain ? sql`('failed', 'unsure')` : sql`('failed')`} AND id IN (${sql.join(picked.map((value) => sql`${value}`), sql`, `)})`)
     : await db.execute(sql`UPDATE group_text_recipients SET status = 'waiting', error = NULL WHERE groupTextId = ${id} AND status = 'failed'`);
   const retried = affected(reset);
   if (!retried) return { ok: false, reason: "Nobody to retry." };
-  await db.execute(sql`UPDATE group_texts SET status = 'sending', finishedAtMs = NULL, heartbeatAtMs = ${now(deps)} WHERE id = ${id}`);
+  await db.execute(sql`UPDATE group_texts SET status = 'sending', finishedAtMs = NULL, heartbeatAtMs = ${now(deps)} WHERE id = ${id}
+    AND status IN ('sending', 'sent', 'stopped')`);
   deps.changed?.(group);
   void startGroupTextJob(db, id, "first", deps);
   return { ok: true, retried };
+}
+
+/** Resume: an interrupted send (paused by the minute check) carries on only when a person confirms it. */
+export async function resumeGroupText(db: Db, id: number, by: string, deps: GroupTextDeps): Promise<ActionResult & { remaining?: number }> {
+  const at = now(deps);
+  const resumed = await db.execute(sql`UPDATE group_texts SET status = 'sending', heartbeatAtMs = ${at}, finishedAtMs = NULL WHERE id = ${id} AND status = 'paused'`);
+  if (affected(resumed) !== 1) return { ok: false, reason: "This group text isn't paused." };
+  const [row] = rowsOf(await db.execute(sql`SELECT COUNT(*) AS n FROM group_text_recipients WHERE groupTextId = ${id} AND included = 1 AND status = 'waiting'`));
+  console.log(`[Group text] ${id} resumed by ${by.slice(0, 80)} (${Number(row?.n ?? 0)} waiting)`);
+  const group = await loadGroupText(db, id);
+  if (group) deps.changed?.(group);
+  void startGroupTextJob(db, id, "first", deps);
+  return { ok: true, remaining: Number(row?.n ?? 0) };
 }
 
 /** Remind: the same text again, once, only to people it reached who haven't answered. */
@@ -347,6 +374,7 @@ export type GroupTextView = {
   people: Array<{ id: number; name: string; language: string; included: boolean; note: string | null; status: RecipientStatus; error: string | null;
     sentAtMs: number | null; reply: Reply | null; reminder: RecipientStatus | null }>;
   canRemind: boolean;
+  canResume: boolean;
 };
 
 export async function groupTextView(db: Db, id: number, deps: Pick<GroupTextDeps, "nowMs"> = {}): Promise<GroupTextView | null> {
@@ -370,15 +398,15 @@ export async function groupTextView(db: Db, id: number, deps: Pick<GroupTextDeps
     counts: { ...counts, people: people.length, ticked: people.filter((person) => person.included).length, yes, no, other, noAnswer, reminded },
     people: people.map((person) => ({ id: person.id, name: person.name, language: person.language, included: person.included, note: person.note, status: person.status,
       error: person.status === "unsure" ? GROUP_TEXT_UNSURE_NOTE : person.error, sentAtMs: person.sentAtMs, reply: replies.get(person.id) ?? null, reminder: person.reminderStatus })),
-    canRemind };
+    canRemind, canResume: group.status === "paused" };
 }
 
 /** The teammate's line once everyone the text reached has answered: posted once (claimed first). */
 export function summaryLine(view: Pick<GroupTextView, "title" | "counts">): string {
   const parts = [`${view.counts.yes} yes`, `${view.counts.no} no`];
   if (view.counts.other) parts.push(`${view.counts.other} other ${view.counts.other === 1 ? "answer" : "answers"} to read`);
-  const missed = view.counts.failed + view.counts.unsure;
-  return `Everyone has answered "${view.title}": ${parts.join(", ")}.${missed ? ` ${missed} didn't get the text (see the card).` : ""}`;
+  const missed = [view.counts.failed ? `${view.counts.failed} not sent` : "", view.counts.unsure ? `${view.counts.unsure} delivery uncertain` : ""].filter(Boolean);
+  return `Everyone has answered "${view.title}": ${parts.join(", ")}.${missed.length ? ` Also ${missed.join(", ")} (see the card).` : ""}`;
 }
 export async function maybePostSummary(db: Db, id: number, deps: GroupTextDeps): Promise<boolean> {
   if (!deps.postSummary) return false;
@@ -395,8 +423,10 @@ export async function maybePostSummary(db: Db, id: number, deps: GroupTextDeps):
 // ── The every-minute check (scheduled jobs) ────────────────────────────────────────────────────────────────────────
 /**
  * After a restart: a group text whose job stopped is taken over (only by one server: the takeover is claimed), anyone
- * left mid-send becomes "unsure" (never resent on its own), and the rest carry on. Also posts the summary line once
- * everyone has answered. Nothing to do (one indexed read) while no group text is sending.
+ * left mid-send becomes "unsure" (never resent on its own), and the rest carry on. A send interrupted for longer than
+ * GROUP_TEXT_RESUME_LIMIT_MS (a rollback, then a redeploy days later) is paused instead, and waits for a person to press
+ * Resume; reminders left waiting that long are put back so Remind can be pressed again. Also posts the summary line
+ * once everyone has answered. Nothing to do (one indexed read) while no group text is sending.
  */
 export async function resumeGroupTexts(db: Db, deps: GroupTextDeps): Promise<number> {
   const at = now(deps);
@@ -415,11 +445,21 @@ export async function resumeGroupTexts(db: Db, deps: GroupTextDeps): Promise<num
           WHERE groupTextId = ${group.id} AND status = 'sending' AND claimedAtMs < ${stale}`))
           + affected(await db.execute(sql`UPDATE group_text_recipients SET reminderStatus = 'unsure', reminderError = ${GROUP_TEXT_UNSURE_NOTE}
           WHERE groupTextId = ${group.id} AND reminderStatus = 'sending' AND reminderClaimedAtMs < ${stale}`));
+        const lastSeen = group.heartbeatAtMs ?? group.sendStartedAtMs ?? group.createdAtMs;
+        const longInterrupted = lastSeen < at - GROUP_TEXT_RESUME_LIMIT_MS;
         if (group.status === "sending") {
-          if (await takeOver(group)) { void startGroupTextJob(db, group.id, "first", deps); touched += 1; }
+          if (longInterrupted) {
+            // Only one server pauses it (the same claim as a takeover), and nothing is sent until a person presses Resume.
+            const paused = affected(await db.execute(sql`UPDATE group_texts SET status = 'paused' WHERE id = ${group.id} AND status = 'sending'
+              AND (heartbeatAtMs IS NULL OR heartbeatAtMs < ${at - GROUP_TEXT_RESUME_LIMIT_MS})`));
+            if (paused) { console.log(`[Group text] ${group.id} was interrupted; paused until someone presses Resume`); deps.changed?.(group); touched += 1; }
+          } else if (await takeOver(group)) { void startGroupTextJob(db, group.id, "first", deps); touched += 1; }
         } else {
           const [waiting] = rowsOf(await db.execute(sql`SELECT COUNT(*) AS n FROM group_text_recipients WHERE groupTextId = ${group.id} AND reminderStatus = 'waiting'`));
-          if (Number(waiting?.n) && await takeOver(group)) { void startGroupTextJob(db, group.id, "reminder", deps); touched += 1; }
+          if (Number(waiting?.n) && longInterrupted) {
+            const putBack = affected(await db.execute(sql`UPDATE group_text_recipients SET reminderStatus = NULL WHERE groupTextId = ${group.id} AND reminderStatus = 'waiting'`));
+            if (putBack) { deps.changed?.(group); touched += 1; }
+          } else if (Number(waiting?.n) && await takeOver(group)) { void startGroupTextJob(db, group.id, "reminder", deps); touched += 1; }
         }
         if (unsure) { deps.changed?.(group); touched += 1; }
       }

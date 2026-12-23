@@ -9,11 +9,18 @@ type Db = any;
 const lastRefresh = new Map<number, number>();
 const REFRESH_GAP_MS = 5_000;
 
-/** Quo answered and said no: not sent. Anything else (no answer, a dropped connection): it may have gone out. */
+/**
+ * Not sent: Quo clearly refused it (a 4xx answer, including a 429 after the rate limiter's own retries), or Quo isn't set
+ * up. Delivery uncertain: a Quo server error (500-504), a timeout (408), no answer or a dropped connection, since the
+ * text may have gone out anyway. Uncertain texts are never resent by bulk Retry or on their own.
+ */
 export function sendOutcome(error: string | undefined): SendResult {
   const text = error ?? "unknown error";
-  const definite = /^OpenPhone API returned \d{3}/.test(text) || /credentials not configured/i.test(text);
-  return { ok: false, error: `The text was not sent (${text}).`, ...(definite ? {} : { unsure: true }) };
+  const status = /^OpenPhone API returned (\d{3})/.exec(text);
+  const code = status ? Number(status[1]) : null;
+  const definite = (code !== null && code >= 400 && code < 500 && code !== 408) || (code === null && /credentials not configured/i.test(text));
+  return definite ? { ok: false, error: `The text was not sent (${text}).` }
+    : { ok: false, unsure: true, error: `Delivery uncertain (${text}). It may have arrived.` };
 }
 
 export function liveGroupTextDeps(db: Db): GroupTextDeps {

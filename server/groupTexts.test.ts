@@ -81,7 +81,7 @@ describe("reading the answers", () => {
     const counts = { yes: 5, no: 1, other: 0, failed: 0, unsure: 0 } as any;
     expect(summaryLine({ title: "Working tomorrow?", counts })).toBe('Everyone has answered "Working tomorrow?": 5 yes, 1 no.');
     expect(summaryLine({ title: "Working tomorrow?", counts: { ...counts, other: 2, failed: 1, unsure: 1 } }))
-      .toBe('Everyone has answered "Working tomorrow?": 5 yes, 1 no, 2 other answers to read. 2 didn\'t get the text (see the card).');
+      .toBe('Everyone has answered "Working tomorrow?": 5 yes, 1 no, 2 other answers to read. Also 1 not sent, 1 delivery uncertain (see the card).');
   });
 });
 
@@ -92,6 +92,23 @@ describe("a send's outcome", () => {
     expect(sendOutcome("OpenPhone credentials not configured")).not.toHaveProperty("unsure");
     expect(sendOutcome("fetch failed")).toMatchObject({ ok: false, unsure: true });
     expect(sendOutcome(undefined)).toMatchObject({ ok: false, unsure: true });
+  });
+  it("Quo server errors (500-504) and timeouts are 'Delivery uncertain', never 'Not sent' (owner-approved fix before release)", () => {
+    for (const code of [500, 501, 502, 503, 504]) {
+      const outcome = sendOutcome(`OpenPhone API returned ${code}: upstream error`);
+      expect(outcome).toMatchObject({ ok: false, unsure: true });
+      expect(!outcome.ok && outcome.error).toMatch(/^Delivery uncertain .* It may have arrived\.$/);
+    }
+    expect(sendOutcome("OpenPhone API returned 408: Request Timeout")).toMatchObject({ ok: false, unsure: true });
+    for (const timeout of ["The operation was aborted due to timeout", "This operation was aborted", "fetch failed", "socket hang up", "ETIMEDOUT"]) {
+      expect(sendOutcome(timeout)).toMatchObject({ ok: false, unsure: true });
+    }
+    // A clear refusal stays "Not sent" (bulk Retry may resend it): bad number, not allowed, and 429 after the limiter's own retries.
+    for (const code of [400, 401, 403, 404, 422, 429]) {
+      const outcome = sendOutcome(`OpenPhone API returned ${code}: refused`);
+      expect(outcome).not.toHaveProperty("unsure");
+      expect(!outcome.ok && outcome.error).toMatch(/^The text was not sent/);
+    }
   });
 });
 
@@ -174,7 +191,7 @@ describe("the card", () => {
     expect(personStatus(base, false).text).toBe("Sent · no answer yet");
     expect(personStatus({ ...base, reminder: "sent" }, false).text).toBe("Reminded · no answer yet");
     expect(personStatus({ ...base, reply: { kind: "yes", text: "Sí", at: NOW } }, false)).toEqual({ className: "yes", text: "Yes" });
-    expect(personStatus({ ...base, status: "unsure" }, false).text).toBe("Unsure if it arrived");
+    expect(personStatus({ ...base, status: "unsure" }, false).text).toBe("Delivery uncertain");
     expect(personStatus({ ...base, status: "failed" }, false).text).toBe("Not sent");
   });
   it("is shown under the teammate's message, and its styles stay inside the card", () => {
@@ -185,6 +202,23 @@ describe("the card", () => {
     for (const rule of css.split("}").map((part) => part.split("{")[0]!.trim()).filter((selector) => selector && !selector.startsWith("@"))) {
       for (const selector of rule.split(",")) expect(selector.trim().startsWith(".bb-group-text")).toBe(true);
     }
+  });
+  it("Delivery uncertain: Retry on that person first shows a warning; only its 'Send again anyway' button confirms. Bulk Retry counts only 'Not sent'", () => {
+    const card = read("client/src/baseboard/GroupTextCard.tsx");
+    expect(card).toContain('person.status === "unsure" ? setConfirmRetry(person.id)');
+    expect(card).toContain("may already have arrived. Retrying could text them twice.");
+    expect(card.match(/confirmUncertain: true/g)).toHaveLength(1);
+    expect(card.indexOf("confirmUncertain: true")).toBeGreaterThan(card.indexOf("Retrying could text them twice"));
+    expect(card).toContain("{c.failed > 0 && <button type=\"button\" className=\"bb-gt-btn\" disabled={busy} onClick={() => retry.mutate({ id }, handle)}>{`Retry the ${c.failed} not sent`}");
+  });
+  it("an interrupted send shows Paused with Resume and Stop; nothing more goes out until Resume", () => {
+    const card = read("client/src/baseboard/GroupTextCard.tsx");
+    expect(card).toContain('data.status === "paused" ? { className: "stopped", text: "Paused · interrupted" }');
+    expect(card).toContain("resume.mutate({ id }, handle)");
+    expect(card).toContain("Nothing more goes out until someone presses Resume.");
+    const routerFile = read("server/groupTextRouter.ts");
+    expect(routerFile).toContain("resume: opsChatProcedure");
+    expect(routerFile).toContain("confirmUncertain: input.confirmUncertain === true");
   });
 });
 

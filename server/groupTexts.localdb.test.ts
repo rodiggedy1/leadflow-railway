@@ -14,9 +14,10 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
 import {
   clearGroupTextReplyCache, createGroupTextDraft, forgetGroupTextJobsForTest, groupTextJobsIdle, groupTextView, loadGroupText, loadRecipients,
-  maybePostSummary, remindGroupText, resumeGroupTexts, retryGroupText, sendGroupText, setIncluded, startGroupTextJob, stopGroupText,
-  GROUP_TEXT_STALE_MS, type GroupTextDeps, type SendResult,
+  maybePostSummary, remindGroupText, resumeGroupText, resumeGroupTexts, retryGroupText, sendGroupText, setIncluded, startGroupTextJob, stopGroupText,
+  GROUP_TEXT_RESUME_LIMIT_MS, GROUP_TEXT_STALE_MS, type GroupTextDeps, type SendResult,
 } from "./groupTexts";
+import { sendOutcome } from "./groupTextLive";
 import { createMayaTools } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
 
@@ -153,9 +154,12 @@ run("Group texts on a real local TiDB", () => {
     const view = await groupTextView(db, id, { nowMs: () => clock });
     const person = view!.people.find((one) => one.status === "unsure")!;
     expect(person.error).toMatch(/may or may not have arrived/);
-    // "Retry the failed" doesn't touch the unsure person; only a Retry on that person does.
+    // "Retry the failed" doesn't touch the unsure person; a Retry on that person needs the warning confirmed first.
     expect(await retryGroupText(db, id, depsWith(after.send))).toMatchObject({ ok: false, reason: "Nobody to retry." });
-    expect(await retryGroupText(db, id, depsWith(after.send), [person.id])).toMatchObject({ ok: true, retried: 1 });
+    expect(await retryGroupText(db, id, depsWith(after.send), [person.id])).toMatchObject({ ok: false, reason: expect.stringMatching(/may already have arrived/) });
+    await groupTextJobsIdle();
+    expect(after.attempts.has(stuck)).toBe(false);
+    expect(await retryGroupText(db, id, depsWith(after.send), [person.id], { confirmUncertain: true })).toMatchObject({ ok: true, retried: 1 });
     await groupTextJobsIdle();
     expect(after.delivered.get(stuck)).toBe(1);
     expect(await statuses(id)).toEqual({ sent: 100 });
@@ -284,6 +288,133 @@ run("Group texts on a real local TiDB", () => {
     await groupTextJobsIdle();
     everyoneOnce(quo.delivered, 120);
     expect(quo.bodies.get(phoneFor(0))).toBe("Hola Theo, cerramos el 25.");
+  }, 120_000);
+
+  it("10. Quo answers 500-504 or times out: 'Delivery uncertain', left out of bulk Retry and the minute check; one person only after the warning", async () => {
+    const { id } = await draft(20);
+    const answers: Record<string, string> = {
+      [phoneFor(2)]: "OpenPhone API returned 500: Internal Server Error", [phoneFor(5)]: "OpenPhone API returned 502: Bad Gateway",
+      [phoneFor(8)]: "OpenPhone API returned 503: Service Unavailable", [phoneFor(11)]: "OpenPhone API returned 504: Gateway Timeout",
+      [phoneFor(14)]: "The operation was aborted due to timeout", [phoneFor(17)]: "OpenPhone API returned 400: invalid number",
+    };
+    // The real sorting of Quo's answer (groupTextLive.sendOutcome) on a fake Quo; a 5xx/timeout may still have been delivered.
+    const quo = fakeQuo((phone, attempt) => (answers[phone] && attempt === 1 ? sendOutcome(answers[phone]) : null));
+    await sendGroupText(db, id, "Robin Vale", depsWith(quo.send));
+    await groupTextJobsIdle();
+    expect(await statuses(id)).toEqual({ sent: 14, unsure: 5, failed: 1 });
+    const view = await groupTextView(db, id, { nowMs: () => clock });
+    for (const person of view!.people.filter((one) => one.status === "unsure")) expect(person.error).toMatch(/^Delivery uncertain.*may or may not have arrived/);
+    // Bulk Retry: only the clear refusal (400) goes again.
+    expect(await retryGroupText(db, id, depsWith(quo.send))).toMatchObject({ ok: true, retried: 1 });
+    await groupTextJobsIdle();
+    expect(await statuses(id)).toEqual({ sent: 15, unsure: 5 });
+    expect(await retryGroupText(db, id, depsWith(quo.send))).toMatchObject({ ok: false, reason: "Nobody to retry." });
+    // The minute check, now and days later, never resends them.
+    for (const later of [GROUP_TEXT_STALE_MS * 2, 3 * 86_400_000]) {
+      clock = T0 + later;
+      await resumeGroupTexts(db, depsWith(quo.send));
+      await groupTextJobsIdle();
+    }
+    expect(await statuses(id)).toEqual({ sent: 15, unsure: 5 });
+    for (const phone of [2, 5, 8, 11, 14].map(phoneFor)) expect(quo.attempts.get(phone)).toBe(1);
+    // One person, named one by one: refused without the confirmation, sent once with it.
+    const one = (await loadRecipients(db, id)).find((person) => person.phone === phoneFor(8))!;
+    expect(await retryGroupText(db, id, depsWith(quo.send), [one.id])).toMatchObject({ ok: false });
+    expect(quo.attempts.get(phoneFor(8))).toBe(1);
+    expect(await retryGroupText(db, id, depsWith(quo.send), [one.id], { confirmUncertain: true })).toMatchObject({ ok: true, retried: 1 });
+    await groupTextJobsIdle();
+    expect(quo.attempts.get(phoneFor(8))).toBe(2);
+    expect(await statuses(id)).toEqual({ sent: 16, unsure: 4 });
+    for (const phone of [2, 5, 11, 14].map(phoneFor)) expect(quo.attempts.get(phone)).toBe(1);
+  }, 120_000);
+
+  it("11. a send interrupted for days (a rollback, then a redeploy) is paused, not resumed: nothing goes out until a person presses Resume", async () => {
+    const { id } = await draft(60);
+    const stuck = phoneFor(25);
+    const before = fakeQuo((phone) => (phone === stuck ? "hang" : null));
+    await sendGroupText(db, id, "Robin Vale", depsWith(before.send));
+    for (let i = 0; i < 400 && !before.attempts.has(stuck); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(before.delivered.size).toBe(25);
+    // Rolled back: the job is gone. Three days later this code is deployed again and the minute check runs on two servers.
+    forgetGroupTextJobsForTest();
+    const after = fakeQuo();
+    clock = T0 + 3 * 86_400_000;
+    expect(await resumeGroupTexts(db, depsWith(after.send))).toBeGreaterThan(0);
+    forgetGroupTextJobsForTest();
+    await resumeGroupTexts(db, depsWith(after.send));
+    await groupTextJobsIdle();
+    expect(after.attempts.size).toBe(0);
+    expect((await loadGroupText(db, id))!.status).toBe("paused");
+    expect(await statuses(id)).toEqual({ sent: 25, unsure: 1, waiting: 34 });
+    let view = await groupTextView(db, id, { nowMs: () => clock });
+    expect(view).toMatchObject({ status: "paused", canResume: true, canRemind: false });
+    // More minute checks, a bulk Retry and a Remind send nothing while it is paused.
+    for (let k = 1; k <= 3; k += 1) { clock += 60_000; await resumeGroupTexts(db, depsWith(after.send)); }
+    expect(await retryGroupText(db, id, depsWith(after.send))).toMatchObject({ ok: false, reason: expect.stringMatching(/Resume or Stop/) });
+    expect(await remindGroupText(db, id, depsWith(after.send))).toMatchObject({ ok: false });
+    await groupTextJobsIdle();
+    expect(after.attempts.size).toBe(0);
+    // A person presses Resume (twice, in two browsers): the 34 waiting get it once each; the 25 already texted and the uncertain one don't.
+    const [first, second] = await Promise.all([resumeGroupText(db, id, "Jo Park", depsWith(after.send)), resumeGroupText(db, id, "Sam Lee", depsWith(after.send))]);
+    expect([first.ok, second.ok].sort()).toEqual([false, true]);
+    await groupTextJobsIdle();
+    for (let i = 0; i < 400 && (await loadGroupText(db, id))!.status !== "sent"; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    everyoneOnce(after.delivered, 34);
+    for (const phone of Array.from(before.delivered.keys())) expect(after.attempts.has(phone)).toBe(false);
+    expect(after.attempts.has(stuck)).toBe(false);
+    expect(await statuses(id)).toEqual({ sent: 59, unsure: 1 });
+    view = await groupTextView(db, id, { nowMs: () => clock });
+    expect(view!.canResume).toBe(false);
+  }, 120_000);
+
+  it("12. a short restart (a normal deploy) still carries on by itself; Stop works on a paused send", async () => {
+    const { id } = await draft(10);
+    const stuck = phoneFor(4);
+    const before = fakeQuo((phone) => (phone === stuck ? "hang" : null));
+    await sendGroupText(db, id, "Robin Vale", depsWith(before.send));
+    for (let i = 0; i < 400 && !before.attempts.has(stuck); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    forgetGroupTextJobsForTest();
+    const after = fakeQuo();
+    clock = T0 + GROUP_TEXT_RESUME_LIMIT_MS - 60_000;
+    await resumeGroupTexts(db, depsWith(after.send));
+    await groupTextJobsIdle();
+    expect(after.delivered.size).toBe(5);
+    expect(await statuses(id)).toEqual({ sent: 9, unsure: 1 });
+
+    const { id: second } = await draft(10, { title: "Second" });
+    const hang = fakeQuo((phone) => (phone === phoneFor(4) ? "hang" : null));
+    clock = T0;
+    await sendGroupText(db, second, "Robin Vale", depsWith(hang.send));
+    for (let i = 0; i < 400 && !hang.attempts.has(phoneFor(4)); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    forgetGroupTextJobsForTest();
+    clock = T0 + GROUP_TEXT_RESUME_LIMIT_MS + 60_000;
+    await resumeGroupTexts(db, depsWith(after.send));
+    expect((await loadGroupText(db, second))!.status).toBe("paused");
+    expect(await stopGroupText(db, second)).toEqual({ ok: true });
+    expect(await resumeGroupText(db, second, "Jo Park", depsWith(after.send))).toMatchObject({ ok: false });
+    await groupTextJobsIdle();
+    expect(await statuses(second)).toEqual({ sent: 4, unsure: 1, skipped: 5 });
+  }, 120_000);
+
+  it("13. reminders left waiting through a long interruption are not sent by themselves; Remind can be pressed again", async () => {
+    const { id } = await draft(8);
+    const quo = fakeQuo((phone, attempt) => (phone === phoneFor(3) && attempt === 2 ? "hang" : null));
+    await sendGroupText(db, id, "Robin Vale", depsWith(quo.send));
+    await groupTextJobsIdle();
+    expect(await remindGroupText(db, id, depsWith(quo.send))).toMatchObject({ ok: true, reminding: 8 });
+    for (let i = 0; i < 400 && quo.attempts.get(phoneFor(3)) !== 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    forgetGroupTextJobsForTest();
+    const sentSoFar = Array.from(quo.attempts.values()).reduce((sum, n) => sum + n, 0);
+    clock = T0 + 60 * 60_000;
+    await resumeGroupTexts(db, depsWith(quo.send));
+    await groupTextJobsIdle();
+    expect(Array.from(quo.attempts.values()).reduce((sum, n) => sum + n, 0)).toBe(sentSoFar);
+    const people = await loadRecipients(db, id);
+    expect(people.find((person) => person.phone === phoneFor(3))!.reminderStatus).toBe("unsure");
+    expect(people.filter((person) => person.reminderStatus === null)).toHaveLength(4);
+    expect(await remindGroupText(db, id, depsWith(quo.send))).toMatchObject({ ok: true, reminding: 4 });
+    await groupTextJobsIdle();
+    for (const person of await loadRecipients(db, id)) expect(quo.attempts.get(person.phone)!).toBeLessThanOrEqual(2);
   }, 120_000);
 
   it("9. the database itself refuses a second row for the same person in a group text", async () => {

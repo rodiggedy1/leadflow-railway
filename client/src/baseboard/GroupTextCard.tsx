@@ -1,7 +1,8 @@
 /**
  * A group text card under an AI teammate's message (owner-approved 2026-12-23, server/groupTexts.ts; the approved demo):
  * the teammate drafts it, a person checks who gets it and presses Send, and the app sends it to each person once. The
- * card then shows who got it and their answers (Yes / No / Other), with Stop, Retry and Remind.
+ * card then shows who got it and their answers (Yes / No / Other), with Stop, Retry and Remind (and Resume when a send was
+ * interrupted for a long time).
  * The group text's id is in the message's metadata (groupText.id).
  */
 import { useMemo, useState } from "react";
@@ -17,7 +18,7 @@ export function groupTextIdFromMetadata(metadata: string | null | undefined): nu
   } catch { return null; }
 }
 
-type Filter = "all" | "yes" | "no" | "other" | "none" | "notSent";
+type Filter = "all" | "yes" | "no" | "other" | "none" | "notSent" | "uncertain";
 type Person = { id: number; name: string; language: string; included: boolean; note: string | null; status: string; error: string | null;
   sentAtMs: number | null; reply: { kind: "yes" | "no" | "other"; text: string; at: number } | null; reminder: string | null };
 
@@ -33,7 +34,7 @@ export function personStatus(person: Person, draft: boolean): { className: strin
     case "sending": return { className: "sending", text: "Sending…" };
     case "sent": return { className: "sent", text: person.reminder === "sent" ? "Reminded · no answer yet" : "Sent · no answer yet" };
     case "failed": return { className: "fail", text: "Not sent" };
-    case "unsure": return { className: "fail", text: "Unsure if it arrived" };
+    case "unsure": return { className: "fail", text: "Delivery uncertain" };
     default: return { className: "off", text: "Not sent" };
   }
 }
@@ -45,7 +46,7 @@ export function GroupTextCard({ id }: { id: number }) {
     refetchInterval: (query) => {
       const data = query.state.data as { status?: string; finishedAtMs?: number | null } | null | undefined;
       if (!data) return false;
-      if (data.status === "sending") return 2_000;
+      if (data.status === "sending" || data.status === "paused") return 2_000;
       if (data.status === "sent" && data.finishedAtMs && Date.now() - data.finishedAtMs < 48 * 3600_000) return 15_000;
       return false;
     },
@@ -59,17 +60,21 @@ export function GroupTextCard({ id }: { id: number }) {
   const cancel = trpc.groupText.cancel.useMutation(handle);
   const retry = trpc.groupText.retry.useMutation(handle);
   const remind = trpc.groupText.remind.useMutation(handle);
+  const resume = trpc.groupText.resume.useMutation(handle);
+  // A "Delivery uncertain" person is retried only after this in-card warning is confirmed.
+  const [confirmRetry, setConfirmRetry] = useState<number | null>(null);
   const include = trpc.groupText.setIncluded.useMutation(handle);
   const edit = trpc.groupText.edit.useMutation(handle);
   const [editing, setEditing] = useState<{ en: string; es: string } | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
-  const busy = send.isPending || stop.isPending || cancel.isPending || retry.isPending || remind.isPending || edit.isPending;
+  const busy = send.isPending || stop.isPending || cancel.isPending || retry.isPending || remind.isPending || resume.isPending || edit.isPending;
   const data = view.data;
   const people = (data?.people ?? []) as Person[];
   const shown = useMemo(() => people.filter((person) => {
     if (filter === "all") return true;
     if (filter === "none") return person.status === "sent" && !person.reply;
-    if (filter === "notSent") return ["failed", "unsure"].includes(person.status);
+    if (filter === "notSent") return person.status === "failed";
+    if (filter === "uncertain") return person.status === "unsure";
     return person.reply?.kind === filter;
   }), [people, filter]);
   if (view.isLoading) return <div className="bb-group-text"><div className="bb-gt-head"><span className="bb-gt-title">Group text</span><span className="bb-gt-sub">Loading…</span></div></div>;
@@ -83,6 +88,7 @@ export function GroupTextCard({ id }: { id: number }) {
   const total = draft ? c.ticked : c.people - (people.filter((person) => !person.included).length);
   const pill = draft ? { className: "draft", text: "Draft" } : data.status === "sending" ? { className: "live", text: `Sending ${Math.min(done, total)} of ${total}` }
     : data.status === "sent" ? { className: c.noAnswer === 0 && c.sent > 0 ? "done" : "live", text: c.noAnswer === 0 && c.sent > 0 ? "Everyone answered" : "Sent · collecting answers" }
+    : data.status === "paused" ? { className: "stopped", text: "Paused · interrupted" }
     : data.status === "stopped" ? { className: "stopped", text: "Stopped" } : { className: "draft", text: "Cancelled" };
   const sub = draft ? `${c.ticked} ${c.ticked === 1 ? "person" : "people"} · not sent yet`
     : data.status === "cancelled" ? "Nothing was sent" : `Sent by ${data.sentBy ?? "someone"} at ${clock(data.sendStartedAtMs)}`;
@@ -115,7 +121,7 @@ export function GroupTextCard({ id }: { id: number }) {
     {!draft && data.status !== "cancelled" && <div className="bb-gt-sec">
       <div className="bb-gt-counts" role="group" aria-label="Show">
         {([["all", c.people - c.skipped, "Everyone"], ["yes", c.yes, "Yes"], ["no", c.no, "No"], ["other", c.other, "Other answer"], ["none", c.noAnswer, "No answer yet"],
-          ...(c.failed + c.unsure ? [["notSent", c.failed + c.unsure, "Not sent"]] : [])] as Array<[Filter, number, string]>).map(([key, count, label]) =>
+          ...(c.failed ? [["notSent", c.failed, "Not sent"]] : []), ...(c.unsure ? [["uncertain", c.unsure, "Delivery uncertain"]] : [])] as Array<[Filter, number, string]>).map(([key, count, label]) =>
           <button type="button" key={key} className={`bb-gt-count is-${key}${filter === key ? " is-on" : ""}`} onClick={() => setFilter(key)}><b>{count}</b>{label}</button>)}
       </div>
       {c.sent > 0 && <div className="bb-gt-bar" aria-hidden="true"><i className="is-yes" style={{ width: pct(c.yes) }} /><i className="is-no" style={{ width: pct(c.no) }} /><i className="is-other" style={{ width: pct(c.other) }} /></div>}
@@ -137,9 +143,16 @@ export function GroupTextCard({ id }: { id: number }) {
             <span className="bb-gt-note">{person.note ?? ""}</span>
             <span className="bb-gt-right">
               <span className={`bb-gt-status is-${status.className}`}>{status.text}</span>
-              {!draft && ["failed", "unsure"].includes(person.status) && data.status !== "cancelled" &&
-                <button type="button" className="bb-gt-link" disabled={busy} onClick={() => retry.mutate({ id, recipientIds: [person.id] }, handle)}>Retry</button>}
+              {!draft && ["failed", "unsure"].includes(person.status) && !["cancelled", "paused"].includes(data.status) && confirmRetry !== person.id &&
+                <button type="button" className="bb-gt-link" disabled={busy} onClick={() => person.status === "unsure" ? setConfirmRetry(person.id)
+                  : retry.mutate({ id, recipientIds: [person.id] }, handle)}>Retry</button>}
             </span>
+            {confirmRetry === person.id && person.status === "unsure" && <div className="bb-gt-confirm" role="alert">
+              <span>⚠️ The first text to {person.name} may already have arrived. Retrying could text them twice.</span>
+              <button type="button" className="bb-gt-btn is-primary" disabled={busy}
+                onClick={() => { setConfirmRetry(null); retry.mutate({ id, recipientIds: [person.id], confirmUncertain: true }, handle); }}>Send again anyway</button>
+              <button type="button" className="bb-gt-btn" disabled={busy} onClick={() => setConfirmRetry(null)}>Don't send</button>
+            </div>}
           </li>;
         })}
         {!shown.length && <li className="bb-gt-empty">Nobody here.</li>}
@@ -162,6 +175,11 @@ export function GroupTextCard({ id }: { id: number }) {
         {data.canRemind && <button type="button" className="bb-gt-btn is-primary" disabled={busy} onClick={() => remind.mutate({ id }, handle)}>{`Remind the ${c.noAnswer} who haven't answered`}</button>}
         {c.failed > 0 && <button type="button" className="bb-gt-btn" disabled={busy} onClick={() => retry.mutate({ id }, handle)}>{`Retry the ${c.failed} not sent`}</button>}
         <span className="bb-gt-safe">🔒 Sent once{data.finishedAtMs ? ` · finished at ${clock(data.finishedAtMs)}` : ""}{c.reminded ? ` · ${c.reminded} reminded` : ""}</span>
+      </>}
+      {data.status === "paused" && <>
+        <button type="button" className="bb-gt-btn is-primary" disabled={busy || !c.waiting} onClick={() => resume.mutate({ id }, handle)}>{`Resume sending to ${c.waiting} ${c.waiting === 1 ? "person" : "people"}`}</button>
+        <button type="button" className="bb-gt-btn" disabled={busy} onClick={() => stop.mutate({ id }, handle)}>Stop</button>
+        <span className="bb-gt-safe">This send was interrupted. Nothing more goes out until someone presses Resume.{c.sent ? ` ${c.sent} already got it and won't get it again.` : ""}</span>
       </>}
       {data.status === "stopped" && <span className="bb-gt-safe">Stopped. {c.sent} got it; the rest weren't sent.</span>}
       {data.status === "cancelled" && <span className="bb-gt-safe">Cancelled. Nothing was sent.</span>}
