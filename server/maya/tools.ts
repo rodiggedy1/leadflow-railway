@@ -63,6 +63,7 @@ import { allowedHrChecks, boardPages, notOnBoard, toolAllowed, toolsForBoard } f
 import { BOOKING_NOTES_TOOL, SCHEDULE_WEEK_TOOL } from "./pageReaders";
 import { CALLS_LIST_TOOL, EMAILS_LIST_TOOL, INBOX_LIST_TOOL, INVOICES_LIST_TOOL, PAYROLL_REPORT_TOOL } from "./pageReadersB";
 import { DAY_TEXTS_TOOL } from "./dayTexts";
+import { ATTACH_PHOTOS_TOOL, CLEANING_PHOTOS_TOOL, type CleaningPhotosMetadata } from "./cleaningPhotos";
 import { BOARD_HISTORY_TOOL, searchBoardHistory } from "./boardMemory";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -197,6 +198,8 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         title: string("The PDF's title, for example \"Lead calls due, Dec 20\"."),
         text: string("The full detail. Plain text with line breaks; short headings and dashes for list lines are fine."),
       }, required: ["title", "text"] } },
+    // A cleaning's before/after photos under the reply (owner-approved 2026-12-23, ./cleaningPhotos).
+    ATTACH_PHOTOS_TOOL as unknown as Anthropic.Tool,
     // Posting on a board (owner-approved 2026-12-20: "i can tell them to post something in the sales board and they get it").
     { name: "post_on_board", description: `Post a message from you on one of the team's boards, only when someone asked you to post, share or put something there. It is a new message in that board's main chat, with a PDF of the full detail if you give documentTitle and documentText. The boards and their AI teammates: ${boardDirectory()}. People name a board loosely ("the sales board", "HR", "Rafael's board"); "the board" on its own usually means the board you're on, or the one the conversation is about. If it could be two boards, ask. To answer in this chat, just reply: don't use this tool for that.`,
       input_schema: { type: "object", properties: {
@@ -231,6 +234,8 @@ export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
   PAYROLL_REPORT_TOOL as unknown as Anthropic.Tool,
   // A day's customers' texts (60 days) and recorded complaints in one call (owner-approved 2026-12-21, ./dayTexts): read-only.
   DAY_TEXTS_TOOL as unknown as Anthropic.Tool,
+  // A cleaning's before/after photos from the team portal (owner-approved 2026-12-23, ./cleaningPhotos): read-only.
+  CLEANING_PHOTOS_TOOL as unknown as Anthropic.Tool,
 ];
 const BOOKINGS_REPORT_MAX_DAYS = 92;
 const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`));
@@ -298,7 +303,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void> }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void> }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -334,6 +339,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const broadcast = (event: string, data: Record<string, unknown>) => { try { deps.post?.broadcast(event, data); } catch { /* refresh only */ } };
   /** PDFs attached to this reply (./documents). */
   const attached: StoredDocument[] = [];
+  /** A cleaning's photos shown under this reply (./cleaningPhotos): one cleaning per reply. */
+  let photoCard: CleaningPhotosMetadata | null = null;
   /** Phones texted with text_team this turn (owner-approved 2026-12-23, rule A): a third one means use group_text. A group
    * text drafted afterwards lists them as already texted (owner-approved 2026-12-23: one card with everyone). */
   const textedThisTurn = new Map<string, { phone: string; name: string; language: string; at: number }>();
@@ -1010,6 +1017,21 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         attached.push(document);
         return { output: { attached: document.name, next: "It is attached to your reply. Keep your reply short: the gist, and that the full detail is in the PDF." } };
       }
+      case "cleaning_photos": {
+        const phone = input.phone == null || input.phone === "" ? null : await phoneOf(input.phone);
+        if (input.phone && !phone && !(Number(input.jobId) > 0)) return { output: { error: "That isn't a US phone number." } };
+        const [{ cleaningPhotosLookup }, { getEasternBusinessDate }] = await Promise.all([import("./cleaningPhotos"), import("../leadflowJobsService")]);
+        return { output: await cleaningPhotosLookup(db, { phone, date: input.date, jobId: input.jobId }, getEasternBusinessDate(new Date(now()))) };
+      }
+      case "attach_photos": {
+        const { photosForReply } = await import("./cleaningPhotos");
+        const result = await photosForReply(db, input);
+        if ("error" in result) return { output: { error: result.error } };
+        photoCard = result.photos;
+        const count = (kind: string) => result.photos.photos.filter((photo) => photo.kind === kind).length;
+        return { output: { attached: true, before: count("before"), after: count("after"), other: count("general"),
+          next: "They show under your reply as a Before / After card. Keep your reply short." } };
+      }
       case "post_on_board": {
         const channel = boardChannel(text(input.board));
         if (!channel) return { output: { error: `There's no board called "${text(input.board)}". The boards: ${boardLabels().join(", ")}.` } };
@@ -1032,7 +1054,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report"];
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "cleaning_photos", "attach_photos"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
@@ -1073,7 +1095,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
     } catch (error) { console.error("[Group text] card not placed:", error instanceof Error ? error.message : error); }
   };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), cards: () => shown.slice(), timers: () => timersSet.slice(),
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
     groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts };
 }
 

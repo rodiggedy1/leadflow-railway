@@ -43,13 +43,17 @@ beforeEach(() => { vi.clearAllMocks(); });
 describe("reading stays separate from acting", () => {
   // The actions every teammate had before Phase 2. Reading more must never add or remove one.
   const ACTIONS = ["text_customer", "change_booking", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item",
-    "complete_task", "add_note", "call_person", "set_reminder", "text_team", "group_text", "plan_steps", "tick_step", "my_duties", "attach_document", "post_on_board"];
+    "complete_task", "add_note", "call_person", "set_reminder", "text_team", "group_text", "plan_steps", "tick_step", "my_duties", "attach_document",
+    // Photos under the reply (owner-approved 2026-12-23): like attach_document, it only adds to the teammate's own post.
+    "attach_photos", "post_on_board"];
   const READS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "team_availability",
     "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
     // Batch B (owner-approved 2026-12-21), also read-only; see agentLookupsB.test.ts.
     "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report",
     // A day's customers' texts and complaints (owner-approved 2026-12-21), also read-only; see agentDayTexts.test.ts.
-    "day_texts"];
+    "day_texts",
+    // A cleaning's before/after photos (owner-approved 2026-12-23), also read-only; see cleaningPhotos.test.ts.
+    "cleaning_photos"];
   it("every board has the two new lookups, and nothing else changed: the same actions as before", async () => {
     for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) {
       const names = (await toolsFor(channel, queuedDb([]))).definitions.map((tool) => tool.name);

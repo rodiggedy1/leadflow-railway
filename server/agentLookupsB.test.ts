@@ -47,7 +47,7 @@ describe("every board gets the five lookups, read-only", () => {
       expect(names, channel).toEqual(expect.arrayContaining(NEW));
     }
     expect(NEW.map((name) => READ_TOOL_PAGES[name])).toEqual(["inbox", "calls", "emails", "payments", "payroll"]);
-    expect(read("server/maya/tools.ts")).toMatch(/const READ_ONLY = \[[^\]]*"inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report"\]/);
+    expect(read("server/maya/tools.ts")).toMatch(/const READ_ONLY = \[[^\]]*"inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report"[,\]]/);
     const { run } = await toolsFor(Object.keys(BOARD_TEAM_ROSTER).at(-1)!, fakeDb([[], []]));
     const result = await run("calls_list", {});
     expect(result.action).toBeUndefined();

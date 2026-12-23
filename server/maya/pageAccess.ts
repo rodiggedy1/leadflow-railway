@@ -40,6 +40,7 @@ export const READ_TOOL_PAGES: Readonly<Record<string, Page>> = {
   upcoming_visits: "customers",
   bookings_report: "bookings",
   booking_notes: "bookings",
+  cleaning_photos: "bookings",
   metrics_report: "metrics",
   schedule_for_day: "schedule",
   team_availability: "schedule",
