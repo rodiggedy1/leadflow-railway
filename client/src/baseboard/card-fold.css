@@ -17,9 +17,6 @@
 .bb-fold .bb-fold-line:focus-visible { outline: 2px solid #3f7a57; outline-offset: 2px; }
 .bb-thread-wrapup .bb-fold-line.is-static { cursor: default; }
 .bb-fold-line .bb-fold-check { flex: none; width: 18px; height: 18px; }
-/* On the board the line lines up under the message text (past the 42px face + 12px gap), as wide as the card. */
-.bb-fold > .bb-fold-line { margin-left: 54px; width: calc(100% - 54px); max-width: 706px; }
-.bb-fold > .bb-fold-hint { margin-left: 54px; }
 .bb-fold-line .bb-fold-faces { flex: none; display: inline-flex; align-items: center; }
 .bb-fold-line .bb-fold-faces .bcd-face { width: 24px; height: 24px; font-size: 10px; border-radius: 8px; box-shadow: 0 0 0 2px #edf3ee; background: #dbe8de; color: #3f7a57; overflow: hidden; }
 .bb-fold-line .bb-fold-faces .bcd-face + .bcd-face { margin-left: -4px; }
@@ -40,8 +37,6 @@
 @media (prefers-reduced-motion: reduce) { .bb-fold.is-opening .bb-fold-body, .bb-fold-body, .bb-fold-line, .bb-fold-bar i, .bb-fold-toggle { animation: none !important; transition: none !important; } }
 @media (max-width: 560px) {
   .bb-fold .bb-fold-line, .bb-thread-wrapup .bb-fold-line { min-height: 46px; padding: 10px 14px; gap: 10px; font-size: 15px; }
-  .bb-fold > .bb-fold-line { margin-left: 0; width: 100%; }
-  .bb-fold > .bb-fold-hint { margin-left: 0; }
   .bb-fold-line .bb-fold-small { display: none; }
 }
 .bb-thread-wrapup { padding: 10px 2px 4px; }

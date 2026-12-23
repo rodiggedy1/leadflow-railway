@@ -562,7 +562,10 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       ? <>{receipt.closer ? <ClosedBy name={task.completedBy?.name ?? receipt.closer} at={receipt.closedAt} agent={false} />
         : <ClosedBy name={receipt.agent} photo={receiptPhoto} at={receipt.closedAt} />}{conversationLinks}</>
       : footButtons} /> : null;
+  // The message stays; under it the green line once the task is closed, and the card opens below the line (owner, 2026-12-23).
   const boardCard = boardFeed ? <BoardDelivered name={announcer.name} photo={announcer.photo} time={feedTime(task.receivedAt)} line={boardLine}>
+    <CardFold cardKey={`task:${task.id}`} info={receipt ? { state: receipt.state === "closed" ? "closed" : "open", summary: receipt.title, team: receipt.team.length ? receipt.team : [receipt.agent],
+      startedAt: receipt.startedAt, doneAt: receipt.closedAt, closedBy: receipt.closer } : null}>
     {receiptCard ?? <><BoardCard className={done || instinctDone ? "is-done" : undefined} label={`Task: ${task.title}`}
       icon={call ? <Phone aria-hidden="true" /> : "email" in task ? <GmailIcon /> : <TextBubbleIcon />}
       title={boardTitle} tag={boardTag} tagTone={bookingLink ? "ok" : "warn"}>
@@ -582,11 +585,11 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       {boardFoot}
     </BoardCard>
     <FollowThroughLine cardId={task.id} /></>}
+    </CardFold>
   </BoardDelivered> : null;
   return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}${slim ? " cct-card-slim" : ""}${boardFeed ? " bb-task-delivered" : ""}`} {...look} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
     {/* Folds into its green line only once the task is closed (a handled task still open keeps its buttons). */}
-    {boardCard ? <CardFold cardKey={`task:${task.id}`} info={receipt ? { state: receipt.state === "closed" ? "closed" : "open", summary: receipt.title, team: receipt.team.length ? receipt.team : [receipt.agent],
-      startedAt: receipt.startedAt, doneAt: receipt.closedAt, closedBy: receipt.closer } : null}>{boardCard}</CardFold>
+    {boardCard ? boardCard
       : compactInstinct ? <InstinctCompactCard task={task} state={instinct!} placement={placement} now={now} onReview={open} />
       : compactWork ? <InstinctWorkCard task={task} at={handledAt!} placement={placement} now={now} onReview={open} />
       : slimDone ? <SlimDoneCard title={task.title} onOpen={open} meta={<>{name} · {channel} · <span className="cct-slim-by">Done by {task.completedBy?.name || "Staff"}</span> · <time dateTime={new Date(task.receivedAt).toISOString()} title={taskTimestamp(task.receivedAt)}>{taskAge(task.receivedAt, now)}</time></>} />

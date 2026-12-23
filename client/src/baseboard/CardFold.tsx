@@ -28,7 +28,9 @@ export function WrapUpLine({ info, folded, onToggle }: { info: FoldInfo; folded?
   </>;
   if (!onToggle) return <div className="bb-fold-line is-static" role="status">{body}</div>;
   const label = folded ? "Open card" : "Fold card";
-  return <button type="button" className="bb-fold-line" aria-expanded={!folded} aria-label={`${foldHeadline(info.summary)}. ${label}`} title={label} onClick={onToggle}>
+  // A mouse click doesn't leave the keyboard focus ring on the line; the keyboard still gets it.
+  return <button type="button" className="bb-fold-line" aria-expanded={!folded} aria-label={`${foldHeadline(info.summary)}. ${label}`} title={label}
+    onClick={(event) => { if (event.detail > 0) event.currentTarget.blur(); onToggle(); }}>
     {body}<ChevronDown className="bb-fold-toggle" aria-hidden="true" />
   </button>;
 }
@@ -81,13 +83,11 @@ export function CardFold({ cardKey, info, children }: { cardKey: string; info: F
   }, [opening]);
 
   if (!canFold || !info) return <>{children}</>;
-  // A card you opened shows its line on top and opens downward, so the line stays under your mouse. A card that has just
-  // finished (never folded yet) keeps the line under it, as in the demo, and folds up into it.
-  const lineOnTop = folded || chosen === "open";
-  const line = <WrapUpLine key="line" info={info} folded={folded} onToggle={toggle} />;
-  const body = folded ? null : <div key="body" className="bb-fold-body"><div className="bb-fold-inner">{children}</div></div>;
-  return <div ref={boxRef} className={`bb-fold${folded ? " is-folded" : ""}${folding ? " is-folding" : ""}${opening ? " is-opening" : ""}${lineOnTop ? " is-line-top" : ""}`}>
-    {lineOnTop ? [line, body] : [body, line]}
+  // Inside the message: the agent's (or person's) words, then this green line, then the card, which opens below the line
+  // and folds back up into it, so the line never moves (owner, 2026-12-23: "person's comment, green card, then bigger card").
+  return <div ref={boxRef} className={`bb-fold${folded ? " is-folded" : ""}${folding ? " is-folding" : ""}${opening ? " is-opening" : ""}`}>
+    <WrapUpLine info={info} folded={folded} onToggle={toggle} />
+    {folded ? null : <div className="bb-fold-body"><div className="bb-fold-inner">{children}</div></div>}
     {waiting ? <div className="bb-fold-hint"><span className="bb-fold-bar"><i /></span>Done, so it folds in a moment</div> : null}
   </div>;
 }

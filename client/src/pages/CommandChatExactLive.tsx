@@ -2825,12 +2825,13 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {
     const at = feedTime(message.ts);
     // Finished cards fold into one green line (owner-approved 2026-12-23, @/baseboard/CardFold).
+    // The message stays; under it the green line, and the card opens below the line (owner, 2026-12-23).
     const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false) => <div id={`ccc-command-message-${message.id}`}>
+      <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>
       <CardFold cardKey={`card:${message.id}`} info={followDone ? { state: followDone.state, summary: followDone.summary, team: followDone.team?.length ? followDone.team : [followDone.name],
-        startedAt: followDone.startedAt, doneAt: followDone.at } : null}>
-      <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>{card}{followDone
+        startedAt: followDone.startedAt, doneAt: followDone.at } : null}>{card}{followDone
         ? <FollowThroughDone info={followDone} cardId={message.id} onOpen={onThread} senderDone={!person && followDone.name === who.name} />
-        : <FollowThroughLine cardId={message.id} onOpen={onThread} />}</BoardDelivered></CardFold></div>;
+        : <FollowThroughLine cardId={message.id} onOpen={onThread} />}</CardFold></BoardDelivered></div>;
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
     if (message.quickAction === "payment_recovery") {
       // Card redesign (owner-approved 2026-12-18): Mabel's AI writes her line from the card; the new card frame below.

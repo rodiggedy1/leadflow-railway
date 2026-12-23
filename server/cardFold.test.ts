@@ -207,13 +207,12 @@ describe("finished cards fold into one green line", () => {
     expect(html).not.toContain("<span>Open card</span>");
   });
 
-  it("opened by you: the green line stays on top and the card opens below it, so the page doesn't jump", () => {
+  it("opened by you: the green line, then the whole card below it, so the line never moves", () => {
     saveFoldChoice("card:1", "open");
     const html = fold({});
     expect(html).toContain("Full card");
     expect(html).toContain('aria-expanded="true"');
     expect(html.indexOf("bb-fold-line")).toBeLessThan(html.indexOf("Full card"));
-    expect(html).toContain("is-line-top");
   });
 
   it("needs-you, working and unknown cards are untouched: just the card, no line", () => {
@@ -279,5 +278,17 @@ describe("opening a green line doesn't make the page jump (owner, 2026-12-23)", 
     expect(scroll).toMatch(/if \(boardScrollHeld\(\)\) \{ nearBottomRef\.current = isNearBottom\(stream\); return; \}/);
     const component = read("client/src/baseboard/CardFold.tsx");
     expect(component).toMatch(/function toggle\(\) \{\n    holdBoardScroll\(/);
+    // No focus ring left behind by a mouse click.
+    expect(component).toContain("if (event.detail > 0) event.currentTarget.blur()");
+  });
+});
+
+describe("order inside a finished message (owner, 2026-12-23: person's comment, green card, then bigger card)", () => {
+  it("the fold sits inside the message, under its words, on agent cards and task cards", () => {
+    const live = read("client/src/pages/CommandChatExactLive.tsx");
+    expect(live).toMatch(/<BoardDelivered name=\{who\.name\}[^>]*>\n\s*<CardFold cardKey=\{`card:\$\{message\.id\}`\}/);
+    const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
+    expect(tasks).toMatch(/line=\{boardLine\}>\n\s*<CardFold cardKey=\{`task:\$\{task\.id\}`\}/);
+    expect(tasks).not.toMatch(/\{boardCard\}<\/CardFold>/);
   });
 });
