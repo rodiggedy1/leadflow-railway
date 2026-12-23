@@ -136,3 +136,10 @@
   .bb-root .bb-board-side .ccc-live-thread-panel > footer.bb-thread-composer { padding: 8px 10px 14px; }
   .bb-root .bb-board-side .ccc-live-thread-entry .ccc-live-message-media button { height: 150px; }
 }
+
+/* A narrow pane (dragged in): Add teammate shows its icon only, so the title keeps room. */
+.bb-root .bb-board-side .bb-thread-panel { container-type: inline-size; }
+@container (max-width: 640px) {
+  .bb-root .bb-board-side .bb-thread-add { padding: 0 9px; font-size: 0; gap: 0; }
+  .bb-root .bb-board-side .bb-thread-add svg { width: 17px; height: 17px; }
+}
